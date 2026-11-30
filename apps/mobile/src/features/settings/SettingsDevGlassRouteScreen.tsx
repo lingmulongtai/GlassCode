@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -27,6 +27,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
 const SPEED_PRESETS = [0.5, 1, 2] as const;
+const PREVIEW_SPECIMEN = "Aa";
 
 function formatParameterValue(parameter: GlassParameter, value: number): string {
   if (parameter === "frost") return `${Math.round(value)} dp`;
@@ -42,9 +43,11 @@ export function SettingsDevGlassRouteScreen() {
   const [group, setGroup] = useState<GlassSurfaceGroup>("containers");
   const isDark = themeAppearance === "dark";
 
+  const clearPreviewOnUnmount = useEffectEvent(() => previewGlassSettings(null));
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any unsaved live preview override when leaving Dev glass tuning
   useEffect(() => {
-    return () => previewGlassSettings(null);
+    return () => clearPreviewOnUnmount();
   }, []);
 
   const groupLabels: ReadonlyArray<{ readonly value: GlassSurfaceGroup; readonly label: string }> = [
@@ -133,7 +136,7 @@ export function SettingsDevGlassRouteScreen() {
           >
             <View className="items-center gap-1.5">
               <Text textRole="display" className="font-t3-bold text-foreground">
-                Aa
+                {PREVIEW_SPECIMEN}
               </Text>
               <Text textRole="footnote" className="font-t3-medium text-foreground-secondary">
                 {gt("Live Liquid Glass preview")}

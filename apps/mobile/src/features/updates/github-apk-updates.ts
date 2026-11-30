@@ -1,5 +1,7 @@
 import { File, Paths } from "expo-file-system";
+import { msg } from "gt-react-native";
 
+import { m } from "../../i18n/messages";
 import { openAndroidApkInstaller } from "../../native/T3LiquidGlass";
 
 export const GLASSCODE_REPOSITORY = "lingmulongtai/GlassCode";
@@ -207,10 +209,10 @@ export async function downloadAndInstallGitHubApk(
 ): Promise<GitHubApkInstallResult> {
   const artifact = update.artifact;
   if (!artifact) {
-    return { kind: "error", message: "No APK asset is attached to this release." };
+    return { kind: "error", message: m(msg("No APK asset is attached to this release.")) };
   }
   if (!isTrustedGlassCodeApkUrl(artifact.downloadUrl, update.tagName, artifact.assetName)) {
-    return { kind: "error", message: "Refused untrusted APK download URL." };
+    return { kind: "error", message: m(msg("Refused untrusted APK download URL.")) };
   }
   try {
     const safeName = artifact.assetName.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -220,22 +222,31 @@ export async function downloadAndInstallGitHubApk(
     }
     await File.downloadFileAsync(artifact.downloadUrl, destination, { idempotent: true });
     if (!destination.exists || destination.size <= 0) {
-      return { kind: "error", message: "Downloaded APK file is empty or missing." };
+      return { kind: "error", message: m(msg("Downloaded APK file is empty or missing.")) };
     }
     if (artifact.size > 0 && destination.size !== artifact.size) {
       destination.delete();
-      return { kind: "error", message: "Downloaded APK size did not match GitHub Release metadata." };
+      return {
+        kind: "error",
+        message: m(msg("Downloaded APK size did not match GitHub Release metadata.")),
+      };
     }
     const status = await openAndroidApkInstaller(destination.uri);
     if (status === "needs-permission") return { kind: "needs-permission" };
     if (status === "unavailable") {
-      return { kind: "error", message: "In-app APK installation is only available on Android." };
+      return {
+        kind: "error",
+        message: m(msg("In-app APK installation is only available on Android.")),
+      };
     }
     return { kind: "launched" };
   } catch (error) {
     return {
       kind: "error",
-      message: error instanceof Error ? error.message : "Failed to download or launch APK installer.",
+      message:
+        error instanceof Error
+          ? error.message
+          : m(msg("Failed to download or launch APK installer.")),
     };
   }
 }

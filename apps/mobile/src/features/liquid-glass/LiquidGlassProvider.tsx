@@ -2,11 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { Directory, File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
-import { createContext, use, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Platform } from "react-native";
 
 import {
-  DEFAULT_GLASS_DEVELOPER_SETTINGS,
   normalizeGlassDeveloperSettings,
   type GlassDeveloperSettings,
 } from "../../lib/liquidGlass";
@@ -199,41 +198,30 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   const hasAccessKey = stored?.wallpaperHasAccessKey ?? false;
 
   const [wallpaperStatus, setWallpaperStatus] = useState<WallpaperStatus>("ready");
-  const [cachedFileUri, setCachedFileUri] = useState<string | null>(
-    stored?.wallpaperFileUri ?? null,
-  );
-  const [activePhoto, setActivePhoto] = useState<WallpaperPhoto | null>(
-    stored?.wallpaperPhoto ?? null,
-  );
-  const [activeDay, setActiveDay] = useState<string | null>(stored?.wallpaperDate ?? null);
+  const [cachedFileUri, setCachedFileUri] = useState<string | null>(null);
+  const [activePhoto, setActivePhoto] = useState<WallpaperPhoto | null>(null);
+  const [activeDay, setActiveDay] = useState<string | null>(null);
   const capabilities = useMemo(() => getLiquidGlassCapabilities(), []);
 
+  const effectivePhoto = activePhoto ?? stored?.wallpaperPhoto ?? null;
+  const effectiveDay = activeDay ?? stored?.wallpaperDate ?? null;
+  const storedFileUri = stored?.wallpaperFileUri ?? null;
+  const effectiveFileUri =
+    cachedFileUri ?? (storedFileUri && cachedFileExists(storedFileUri) ? storedFileUri : null);
+
   const refreshInFlightRef = useRef(false);
-  const activePhotoRef = useRef<WallpaperPhoto | null>(activePhoto);
-  const activeDayRef = useRef<string | null>(activeDay);
-  const cachedFileUriRef = useRef<string | null>(cachedFileUri);
+  const activePhotoRef = useRef<WallpaperPhoto | null>(effectivePhoto);
+  const activeDayRef = useRef<string | null>(effectiveDay);
+  const cachedFileUriRef = useRef<string | null>(effectiveFileUri);
   const wallpaperEnabledRef = useRef(wallpaperEnabled);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates local wallpaper display refs once SQLite preferences finish loading
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps async wallpaper fetch refs aligned with latest hydrated state
   useEffect(() => {
     wallpaperEnabledRef.current = wallpaperEnabled;
-    if (!isReady) return;
-    if (stored?.wallpaperPhoto && !activePhotoRef.current) {
-      activePhotoRef.current = stored.wallpaperPhoto;
-      setActivePhoto(stored.wallpaperPhoto);
-    }
-    if (stored?.wallpaperDate && !activeDayRef.current) {
-      activeDayRef.current = stored.wallpaperDate;
-      setActiveDay(stored.wallpaperDate);
-    }
-    if (stored?.wallpaperFileUri && !cachedFileUriRef.current) {
-      const existing = new File(stored.wallpaperFileUri);
-      if (existing.exists) {
-        cachedFileUriRef.current = stored.wallpaperFileUri;
-        setCachedFileUri(stored.wallpaperFileUri);
-      }
-    }
-  }, [isReady, stored?.wallpaperDate, stored?.wallpaperFileUri, stored?.wallpaperPhoto, wallpaperEnabled]);
+    activePhotoRef.current = effectivePhoto;
+    activeDayRef.current = effectiveDay;
+    cachedFileUriRef.current = effectiveFileUri;
+  }, [effectiveDay, effectiveFileUri, effectivePhoto, wallpaperEnabled]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes live Liquid Glass tuning, animation speed, and haptic preference to Android native views
   useEffect(() => {
@@ -278,12 +266,16 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     });
   };
 
+  const triggerWallpaperSync = useEffectEvent(() => {
+    void refreshWallpaper(false);
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches today's Unsplash wallpaper on initial load and day rollover when returning to foreground
   useEffect(() => {
     if (Platform.OS !== "android" || !isReady || !wallpaperEnabled) return;
-    void refreshWallpaper(false);
+    triggerWallpaperSync();
     const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") void refreshWallpaper(false);
+      if (state === "active") triggerWallpaperSync();
     });
     return () => sub.remove();
   }, [isReady, wallpaperEnabled]);
@@ -336,9 +328,9 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     wallpaper: {
       enabled: wallpaperEnabled,
       status: wallpaperStatus,
-      photo: activePhoto,
-      fileUri: cachedFileUri,
-      day: activeDay,
+      photo: effectivePhoto,
+      fileUri: effectiveFileUri,
+      day: effectiveDay,
       hasAccessKey,
     },
     previewGlassSettings,

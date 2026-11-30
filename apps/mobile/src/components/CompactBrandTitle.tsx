@@ -11,6 +11,8 @@ import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
+const WORDMARK_PREFIX = "Glass";
+const WORDMARK_SUFFIX = "Code";
 
 export function brandTitleOffset(): number {
   if (Platform.OS !== "ios") return 0;
@@ -69,7 +71,7 @@ export function CompactBrandTitle(
             ...(isAndroid ? { color: "#FFFFFF" } : null),
           }}
         >
-          Glass
+          {WORDMARK_PREFIX}
         </Text>
         <Text
           allowFontScaling={props.allowFontScaling}
@@ -81,7 +83,7 @@ export function CompactBrandTitle(
             ...(isAndroid ? { color: "rgba(255, 255, 255, 0.78)" } : null),
           }}
         >
-          Code
+          {WORDMARK_SUFFIX}
         </Text>
       </View>
       {showStage ? (

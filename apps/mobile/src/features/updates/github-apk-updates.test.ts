@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("expo-file-system", () => ({
-  File: class MockFile {},
+  File: vi.fn(),
   Paths: { cache: "/tmp" },
 }));
 

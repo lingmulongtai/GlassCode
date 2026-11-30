@@ -16,6 +16,10 @@ import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-
 import { useOptionalLiquidGlass } from "../../liquid-glass/LiquidGlassProvider";
 import { useAndroidTabPagerSetter } from "./AndroidTabPagerContext";
 
+function createPanGesture() {
+  return Gesture.Pan();
+}
+
 /**
  * CodexBar-android continuous horizontal workspace track:
  * adjacent tabs slide smoothly with the finger, support reversal/cancellation,
@@ -88,7 +92,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   };
 
   const canSwipe = Boolean(props.swipeEnabled && props.onSelectTab && trackTabs.length > 1);
-  const panGesture = Gesture.Pan()
+  const panGesture = createPanGesture()
     .enabled(canSwipe)
     .activeOffsetX([-24, 24])
     .failOffsetY([-12, 12])

@@ -98,7 +98,7 @@ function GlassCodeEditionSection() {
       : checkResult?.kind === "up-to-date"
         ? gt("GlassCode is up to date.")
         : checkResult?.kind === "version-not-comparable"
-          ? gt("Preview or custom version string — compare releases manually on GitHub.")
+          ? gt("Preview or custom version string; compare releases manually on GitHub.")
           : checkResult?.kind === "unavailable"
             ? gt("No GitHub Release found yet or network is unavailable.")
             : null;

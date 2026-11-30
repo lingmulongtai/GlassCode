@@ -5,6 +5,8 @@ import { buildUnsplashAttributionUrl } from "../../lib/liquidGlassWallpaper";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useOptionalLiquidGlass } from "./LiquidGlassProvider";
 
+const UNSPLASH_BRAND = "Unsplash";
+
 /**
  * Exact CodexBar-android photographer/Unsplash attribution pill placed at the end of each
  * scrollable page, never fixed above the floating navigation bar.
@@ -40,11 +42,11 @@ export function WallpaperAttributionFooter() {
         </Text>
         <Pressable
           accessibilityRole="link"
-          accessibilityLabel="Unsplash"
+          accessibilityLabel={UNSPLASH_BRAND}
           onPress={() => openUrl("https://unsplash.com")}
         >
           <Text textRole="micro" className="font-t3-medium text-foreground">
-            Unsplash
+            {UNSPLASH_BRAND}
           </Text>
         </Pressable>
       </View>

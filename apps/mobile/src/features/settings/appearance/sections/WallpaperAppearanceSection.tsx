@@ -29,9 +29,9 @@ export function WallpaperAppearanceSection() {
     wallpaper.status === "updating"
       ? gt("Updating daily photo…")
       : wallpaper.status === "offline"
-        ? gt("Offline — showing cached wallpaper or ambient gradient.")
+        ? gt("Offline: showing cached wallpaper or ambient gradient.")
         : wallpaper.status === "api-unavailable"
-          ? gt("Unsplash Editorial API unavailable — check your access key.")
+          ? gt("Unsplash Editorial API unavailable: check your access key.")
           : wallpaper.hasAccessKey
             ? gt("Daily Editorial photography via personal Unsplash API key.")
             : gt("Curated six-photo daily rotation (no API key required).");

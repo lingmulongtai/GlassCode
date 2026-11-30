@@ -46,7 +46,7 @@ export function LiquidGlassAppearanceSection() {
         target="SettingsDevGlass"
       />
       <SettingsRow
-        icon="sparkles"
+        icon="info.circle"
         label={gt("Renderer")}
         value={renderTier}
         valuePosition="trailing"
