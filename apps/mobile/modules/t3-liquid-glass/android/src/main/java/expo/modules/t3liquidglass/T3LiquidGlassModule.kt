@@ -67,16 +67,19 @@ class T3LiquidGlassModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     View(T3GlassWallpaperView::class) {
+      Name("T3GlassWallpaperView")
       Prop("dark") { view: T3GlassWallpaperView, value: Boolean -> view.dark = value }
       Prop("wallpaperEnabled") { view: T3GlassWallpaperView, value: Boolean -> view.wallpaperEnabled = value }
       Prop("imageUri") { view: T3GlassWallpaperView, value: String? -> view.imageUri = value }
     }
 
     View(T3GlassBackdropScopeView::class) {
+      Name("T3GlassBackdropScopeView")
       Prop("active") { view: T3GlassBackdropScopeView, value: Boolean -> view.active = value }
     }
 
     View(T3GlassSurfaceView::class) {
+      Name("T3GlassSurfaceView")
       Prop("tuningGroup") { view: T3GlassSurfaceView, value: String? ->
         view.tuningGroup = GlassSurfaceGroup.fromKey(value)
       }
@@ -105,6 +108,7 @@ class T3LiquidGlassModule : Module() {
     }
 
     View(T3GlassSwitchView::class) {
+      Name("T3GlassSwitchView")
       Prop("value") { view: T3GlassSwitchView, value: Boolean -> view.checked = value }
       Prop("enabled") { view: T3GlassSwitchView, value: Boolean -> view.controlEnabled = value }
       Prop("dark") { view: T3GlassSwitchView, value: Boolean -> view.dark = value }
@@ -112,6 +116,7 @@ class T3LiquidGlassModule : Module() {
     }
 
     View(T3GlassSliderView::class) {
+      Name("T3GlassSliderView")
       Prop("value") { view: T3GlassSliderView, value: Float -> view.value = value }
       Prop("minValue") { view: T3GlassSliderView, value: Float -> view.minValue = value }
       Prop("maxValue") { view: T3GlassSliderView, value: Float -> view.maxValue = value }
@@ -122,6 +127,7 @@ class T3LiquidGlassModule : Module() {
     }
 
     View(T3GlassSegmentedControlView::class) {
+      Name("T3GlassSegmentedControlView")
       Prop("labels") { view: T3GlassSegmentedControlView, value: List<String> -> view.labels = value }
       Prop("selectedIndex") { view: T3GlassSegmentedControlView, value: Int -> view.selectedIndex = value }
       Prop("dark") { view: T3GlassSegmentedControlView, value: Boolean -> view.dark = value }
@@ -130,6 +136,7 @@ class T3LiquidGlassModule : Module() {
     }
 
     View(T3GlassButtonView::class) {
+      Name("T3GlassButtonView")
       Prop("label") { view: T3GlassButtonView, value: String -> view.label = value }
       Prop("tone") { view: T3GlassButtonView, value: String -> view.tone = value }
       Prop("enabled") { view: T3GlassButtonView, value: Boolean -> view.controlEnabled = value }
@@ -142,6 +149,7 @@ class T3LiquidGlassModule : Module() {
     }
 
     View(T3GlassFabView::class) {
+      Name("T3GlassFabView")
       Prop("label") { view: T3GlassFabView, value: String -> view.label = value }
       Prop("expanded") { view: T3GlassFabView, value: Boolean -> view.expanded = value }
       Prop("dark") { view: T3GlassFabView, value: Boolean -> view.dark = value }
@@ -151,6 +159,7 @@ class T3LiquidGlassModule : Module() {
     }
 
     View(T3GlassNavigationBarView::class) {
+      Name("T3GlassNavigationBarView")
       Prop("rail") { view: T3GlassNavigationBarView, value: Boolean -> view.rail = value }
       Prop("tabs") { view: T3GlassNavigationBarView, value: List<String> -> view.tabs = value }
       Prop("tabTitles") { view: T3GlassNavigationBarView, value: Map<String, String> -> view.tabTitles = value }

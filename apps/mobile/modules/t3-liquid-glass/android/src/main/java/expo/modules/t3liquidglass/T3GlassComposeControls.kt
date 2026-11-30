@@ -78,14 +78,15 @@ import expo.modules.kotlin.views.ExpoView
 import kotlin.math.roundToInt
 
 /** Native Glisse Liquid Glass switch with elongated refracting pressed lens and horizontal drag. */
-class T3GlassSwitchView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class T3GlassSwitchView(context: Context, appContext: AppContext) :
+  BaseGlassComposeView(context, appContext) {
   var checked by mutableStateOf(false)
   var controlEnabled by mutableStateOf(true)
   var dark by mutableStateOf(true)
   private val onValueChange by EventDispatcher()
 
   init {
-    addComposeChild {
+    addGlassComposeContent(isDarkProvider = { dark }) {
       GlassSwitchComposable(
         checked = checked,
         enabled = controlEnabled,
@@ -208,7 +209,8 @@ private fun GlassSwitchComposable(
 }
 
 /** Native Glisse Liquid Glass slider with slim track and stretched refracting thumb lens. */
-class T3GlassSliderView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class T3GlassSliderView(context: Context, appContext: AppContext) :
+  BaseGlassComposeView(context, appContext) {
   var value by mutableFloatStateOf(0f)
   var minValue by mutableFloatStateOf(0f)
   var maxValue by mutableFloatStateOf(1f)
@@ -219,7 +221,7 @@ class T3GlassSliderView(context: Context, appContext: AppContext) : ExpoView(con
   private val onValueChangeFinished by EventDispatcher()
 
   init {
-    addComposeChild {
+    addGlassComposeContent(isDarkProvider = { dark }) {
       GlassSliderComposable(
         value = value,
         range = minValue..maxValue.coerceAtLeast(minValue + 0.0001f),
@@ -354,7 +356,8 @@ private fun GlassSliderComposable(
 }
 
 /** Native Glisse segmented control with press-and-drag refracting glass pill. */
-class T3GlassSegmentedControlView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
+  BaseGlassComposeView(context, appContext) {
   var labels by mutableStateOf<List<String>>(emptyList())
   var selectedIndex by mutableIntStateOf(0)
   var dark by mutableStateOf(true)
@@ -362,7 +365,7 @@ class T3GlassSegmentedControlView(context: Context, appContext: AppContext) : Ex
   private val onSelect by EventDispatcher()
 
   init {
-    addComposeChild {
+    addGlassComposeContent(isDarkProvider = { dark }) {
       GlassSegmentedComposable(
         labels = labels,
         selected = selectedIndex,
@@ -444,7 +447,9 @@ private fun GlassSegmentedComposable(
         )
       },
   ) {
-    val cell = maxWidth / labels.size
+    if (maxWidth <= 8.dp) return@BoxWithConstraints
+    val cell = (maxWidth / labels.size).coerceAtLeast(4.dp)
+    val pillWidth = (cell - 4.dp).coerceAtLeast(1.dp)
     val visual = if (rtl) labels.lastIndex - position else position
     val foreground = if (dark) Color.White else Color(0xFF111114)
     val trackFallback = if (nested) {
@@ -477,11 +482,11 @@ private fun GlassSegmentedComposable(
       rim = Color.White.copy(alpha = if (dark) 0.15f else 0.40f),
       modifier = Modifier
         .align(AbsoluteAlignment.TopLeft)
-        .width(cell - 4.dp)
+        .width(pillWidth)
         .height(30.dp)
         .absoluteOffset { IntOffset((2.dp.toPx() + cell.toPx() * visual).roundToInt(), 9.dp.roundToPx()) }
         .graphicsLayer {
-          scaleX = 1f + lift * (24.dp.toPx() / (cell - 4.dp).toPx().coerceAtLeast(1f))
+          scaleX = 1f + lift * (24.dp.toPx() / pillWidth.toPx().coerceAtLeast(1f))
           scaleY = 1f + lift * (16f / 30f)
         },
       blurRadius = 0.1.dp,
@@ -522,7 +527,8 @@ private fun GlassSegmentedComposable(
 }
 
 /** Native Glisse Liquid Glass button with press-widening lens spring physics. */
-class T3GlassButtonView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class T3GlassButtonView(context: Context, appContext: AppContext) :
+  BaseGlassComposeView(context, appContext) {
   var label by mutableStateOf("")
   var tone by mutableStateOf("secondary")
   var controlEnabled by mutableStateOf(true)
@@ -534,7 +540,7 @@ class T3GlassButtonView(context: Context, appContext: AppContext) : ExpoView(con
   private val onPress by EventDispatcher()
 
   init {
-    addComposeChild {
+    addGlassComposeContent(isDarkProvider = { dark }) {
       GlassButtonComposable(
         label = label,
         tone = tone,
@@ -648,7 +654,8 @@ private fun GlassButtonComposable(
 }
 
 /** Floating Liquid Glass Compose FAB aligned beside the floating GlassNavigationBar. */
-class T3GlassFabView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class T3GlassFabView(context: Context, appContext: AppContext) :
+  BaseGlassComposeView(context, appContext) {
   var label by mutableStateOf("New thread")
   var expanded by mutableStateOf(false)
   var dark by mutableStateOf(true)
@@ -657,7 +664,7 @@ class T3GlassFabView(context: Context, appContext: AppContext) : ExpoView(contex
   private val onPress by EventDispatcher()
 
   init {
-    addComposeChild {
+    addGlassComposeContent(isDarkProvider = { dark }) {
       GlassFabComposable(
         label = label,
         expanded = expanded,
@@ -743,17 +750,4 @@ private fun GlassFabComposable(
       }
     }
   }
-}
-
-internal fun ExpoView.addComposeChild(content: @Composable () -> Unit) {
-  addView(
-    ComposeView(context).apply {
-      setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-      layoutParams = ViewGroup.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.MATCH_PARENT,
-      )
-      setContent(content)
-    },
-  )
 }

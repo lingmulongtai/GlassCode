@@ -9,7 +9,9 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 /** Native Android 13+ AGSL backdrop lens ported from CodexBar-android / LiquidGlass-Android-Kit. */
 @RequiresApi(33)
 class GlassLens {
-  private val shader by lazy(LazyThreadSafetyMode.NONE) { RuntimeShader(SOURCE) }
+  private val shader: RuntimeShader? by lazy(LazyThreadSafetyMode.NONE) {
+    runCatching { RuntimeShader(SOURCE) }.getOrNull()
+  }
   private var previous: Parameters? = null
   private var cachedAndroidEffect: RenderEffect? = null
   private var cachedComposeEffect: androidx.compose.ui.graphics.RenderEffect? = null
@@ -42,7 +44,13 @@ class GlassLens {
     rimShine: Float,
     saturation: Float,
     density: Float,
-  ): RenderEffect {
+  ): RenderEffect? {
+    val activeShader = shader ?: return if (blur > 0f) {
+      RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
+    } else {
+      null
+    }
+    if (width <= 1f || height <= 1f) return null
     val parameters = Parameters(
       width = width,
       height = height,
@@ -58,21 +66,27 @@ class GlassLens {
       density = density,
     )
     if (previous == parameters) cachedAndroidEffect?.let { return it }
-    shader.setFloatUniform("panelSize", width, height)
-    shader.setFloatUniform("corners", topLeft, topRight, bottomRight, bottomLeft)
-    shader.setFloatUniform("bend", bend)
-    shader.setFloatUniform("dispersion", dispersion)
-    shader.setFloatUniform("rimShine", rimShine)
-    shader.setFloatUniform("saturation", saturation)
-    shader.setFloatUniform("density", density)
-    val lens = RenderEffect.createRuntimeShaderEffect(shader, "backdrop")
-    val effect = if (blur > 0f) {
-      RenderEffect.createChainEffect(
-        lens,
-        RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP),
-      )
+    val effect = runCatching {
+      activeShader.setFloatUniform("panelSize", width, height)
+      activeShader.setFloatUniform("corners", topLeft, topRight, bottomRight, bottomLeft)
+      activeShader.setFloatUniform("bend", bend)
+      activeShader.setFloatUniform("dispersion", dispersion)
+      activeShader.setFloatUniform("rimShine", rimShine)
+      activeShader.setFloatUniform("saturation", saturation)
+      activeShader.setFloatUniform("density", density)
+      val lens = RenderEffect.createRuntimeShaderEffect(activeShader, "backdrop")
+      if (blur > 0f) {
+        RenderEffect.createChainEffect(
+          lens,
+          RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP),
+        )
+      } else {
+        lens
+      }
+    }.getOrNull() ?: return if (blur > 0f) {
+      RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
     } else {
-      lens
+      null
     }
     previous = parameters
     cachedAndroidEffect = effect
@@ -93,7 +107,7 @@ class GlassLens {
     rimShine: Float,
     saturation: Float,
     density: Float,
-  ): androidx.compose.ui.graphics.RenderEffect {
+  ): androidx.compose.ui.graphics.RenderEffect? {
     val effect = androidEffect(
       width = width,
       height = height,
@@ -107,7 +121,7 @@ class GlassLens {
       rimShine = rimShine,
       saturation = saturation,
       density = density,
-    )
+    ) ?: return null
     return cachedComposeEffect ?: effect.asComposeRenderEffect().also { cachedComposeEffect = it }
   }
 

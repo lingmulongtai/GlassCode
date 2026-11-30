@@ -63,9 +63,20 @@ fun Modifier.composeGlassBackdropSource(backdrop: ComposeGlassBackdrop): Modifie
   }
   .graphicsLayer()
   .drawWithContent {
-    backdrop.layer.record { this@drawWithContent.drawContent() }
-    drawLayer(backdrop.layer)
-    Snapshot.withoutReadObservation { backdrop.generation++ }
+    if (size.width >= 1f && size.height >= 1f) {
+      val recorded = runCatching {
+        backdrop.layer.record { this@drawWithContent.drawContent() }
+        drawLayer(backdrop.layer)
+        true
+      }.getOrDefault(false)
+      if (recorded) {
+        Snapshot.withoutReadObservation { backdrop.generation++ }
+      } else {
+        drawContent()
+      }
+    } else {
+      drawContent()
+    }
   }
 
 private class ComposePositionHolder {
@@ -130,6 +141,7 @@ fun ComposeGlassSurface(
       }
       .graphicsLayer()
       .drawBehind {
+        if (size.width < 1f || size.height < 1f) return@drawBehind
         val outline = shape.createOutline(size, layoutDirection, this)
         val path = Path().apply { addOutline(outline) }
         val drewBackdrop = drawComposeBackdrop(
@@ -178,75 +190,80 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   effectiveTint: Color,
 ): Boolean {
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-  val canSampleLocal = localBackdrop != null &&
-    position.coordinateRoot != null &&
-    position.coordinateRoot === localBackdrop.coordinateRoot
-  val canSampleNative = !canSampleLocal &&
-    nativeSlot != null &&
-    nativeSlot.renderNode != null &&
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-
-  if (!canSampleLocal && !canSampleNative) return false
-
-  val radius = material.frost.dp.toPx()
-  val rounded = (outline as? Outline.Rounded)?.roundRect
-  val uniformCorners = rounded == null || (
-    rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
-      rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius &&
-      rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
-    )
-  blurLayer.renderEffect = if (
-    lens != null &&
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-    material.bend > 0f &&
-    outline !is Outline.Generic &&
-    uniformCorners
-  ) {
-    lens.composeEffect(
-      width = size.width,
-      height = size.height,
-      topLeft = rounded?.topLeftCornerRadius?.x ?: 0f,
-      topRight = rounded?.topRightCornerRadius?.x ?: 0f,
-      bottomRight = rounded?.bottomRightCornerRadius?.x ?: 0f,
-      bottomLeft = rounded?.bottomLeftCornerRadius?.x ?: 0f,
-      blur = radius,
-      bend = material.bend * material.reach,
-      dispersion = material.dispersion,
-      rimShine = material.shine,
-      saturation = material.saturation,
-      density = density,
-    )
-  } else if (radius > 0f) {
-    BlurEffect(radius, radius, TileMode.Clamp)
+  val effectiveSlot = if (nativeSlot != null && !nativeSlot.isRecording && nativeSlot.renderNode != null) {
+    nativeSlot
+  } else if (nativeSlot?.channel == GlassBackdropChannel.CONTENT) {
+    T3GlassBackdropRegistry.wallpaper.takeIf { !it.isRecording && it.renderNode != null }
   } else {
     null
   }
+  val canSampleLocal = localBackdrop != null &&
+    position.coordinateRoot != null &&
+    position.coordinateRoot === localBackdrop.coordinateRoot
+  val canSampleNative = !canSampleLocal && effectiveSlot != null
 
-  var recorded = false
-  if (canSampleLocal && localBackdrop != null) {
-    localBackdrop.generation
-    val offset = position.value - localBackdrop.originInRoot
-    blurLayer.record { translate(-offset.x, -offset.y) { drawLayer(localBackdrop.layer) } }
-    recorded = true
-  } else if (canSampleNative && nativeSlot != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-    nativeSlot.generation
-    val hostLoc = IntArray(2)
-    hostView.getLocationInWindow(hostLoc)
-    val consumerX = hostLoc[0] + position.value.x.toInt()
-    val consumerY = hostLoc[1] + position.value.y.toInt()
-    blurLayer.record {
-      drawIntoCanvas { canvas ->
-        if (canvas.nativeCanvas.isHardwareAccelerated) {
-          recorded = nativeSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY)
+  if (!canSampleLocal && !canSampleNative) return false
+
+  return runCatching {
+    val radius = material.frost.dp.toPx()
+    val rounded = (outline as? Outline.Rounded)?.roundRect
+    val uniformCorners = rounded == null || (
+      rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
+        rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius &&
+        rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
+      )
+    blurLayer.renderEffect = if (
+      lens != null &&
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      material.bend > 0f &&
+      outline !is Outline.Generic &&
+      uniformCorners
+    ) {
+      lens.composeEffect(
+        width = size.width,
+        height = size.height,
+        topLeft = rounded?.topLeftCornerRadius?.x ?: 0f,
+        topRight = rounded?.topRightCornerRadius?.x ?: 0f,
+        bottomRight = rounded?.bottomRightCornerRadius?.x ?: 0f,
+        bottomLeft = rounded?.bottomLeftCornerRadius?.x ?: 0f,
+        blur = radius,
+        bend = material.bend * material.reach,
+        dispersion = material.dispersion,
+        rimShine = material.shine,
+        saturation = material.saturation,
+        density = density,
+      )
+    } else if (radius > 0f) {
+      BlurEffect(radius, radius, TileMode.Clamp)
+    } else {
+      null
+    }
+
+    var recorded = false
+    if (canSampleLocal && localBackdrop != null) {
+      localBackdrop.generation
+      val offset = position.value - localBackdrop.originInRoot
+      blurLayer.record { translate(-offset.x, -offset.y) { drawLayer(localBackdrop.layer) } }
+      recorded = true
+    } else if (canSampleNative && effectiveSlot != null) {
+      val hostLoc = IntArray(2)
+      hostView.getLocationInWindow(hostLoc)
+      val consumerX = hostLoc[0] + position.value.x.toInt()
+      val consumerY = hostLoc[1] + position.value.y.toInt()
+      blurLayer.record {
+        drawIntoCanvas { canvas ->
+          if (canvas.nativeCanvas.isHardwareAccelerated) {
+            recorded = effectiveSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY)
+          }
         }
       }
     }
-  }
-  if (!recorded) return false
+    if (!recorded) return@runCatching false
 
-  clipPath(path) {
-    drawLayer(blurLayer)
-    drawRect(effectiveTint)
-  }
-  return true
+    clipPath(path) {
+      drawLayer(blurLayer)
+      drawRect(effectiveTint)
+    }
+    true
+  }.getOrDefault(false)
 }

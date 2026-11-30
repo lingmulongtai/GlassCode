@@ -73,7 +73,6 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
-import expo.modules.kotlin.views.ExpoView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -81,7 +80,8 @@ import kotlin.math.roundToInt
  * CodexBar-android Liquid Glass floating navigation bar (with Glisse press-and-drag refracting
  * lens, live CONTENT backdrop refraction, and continuous horizontal pager sync) + frosted rail.
  */
-class T3GlassNavigationBarView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
+  BaseGlassComposeView(context, appContext) {
   var rail by mutableStateOf(false)
   var tabs by mutableStateOf<List<String>>(emptyList())
   var tabTitles by mutableStateOf<Map<String, String>>(emptyMap())
@@ -105,7 +105,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) : ExpoV
   init {
     clipChildren = false
     clipToPadding = false
-    addComposeChild {
+    addGlassComposeContent(isDarkProvider = { dark }) {
       if (rail) {
         GlassNavigationRail()
       } else {
@@ -202,7 +202,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) : ExpoV
           )
         },
     ) {
-      val cell = (maxWidth - 8.dp) / tabs.size
+      if (maxWidth <= 8.dp || maxHeight <= 8.dp) return@BoxWithConstraints
+      val cell = ((maxWidth - 8.dp) / tabs.size).coerceAtLeast(1.dp)
       val logical = if (dragPosition != null || releasedTab != null) {
         settledPosition
       } else {
@@ -289,9 +290,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) : ExpoV
               (4.dp.toPx() - liftHeight.toPx() / 2f).roundToInt(),
             )
           }
-          .width(cell + 24.dp * lift)
+          .width((cell + 24.dp * lift).coerceAtLeast(1.dp))
           .wrapContentHeight(Alignment.Top, unbounded = true)
-          .height(maxHeight - 8.dp + liftHeight),
+          .height((maxHeight - 8.dp + liftHeight).coerceAtLeast(1.dp)),
       ) {}
     }
   }

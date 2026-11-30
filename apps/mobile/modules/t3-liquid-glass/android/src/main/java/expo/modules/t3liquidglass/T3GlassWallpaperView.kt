@@ -58,6 +58,12 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   private var dirty: Boolean = true
   private var lastW: Int = 0
   private var lastH: Int = 0
+  private var notifyPosted: Boolean = false
+
+  private val notifyRunnable = Runnable {
+    notifyPosted = false
+    T3GlassBackdropRegistry.wallpaper.notifyPublished()
+  }
 
   init {
     setWillNotDraw(false)
@@ -66,6 +72,12 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   private fun markBackdropDirty() {
     dirty = true
     invalidate()
+  }
+
+  private fun scheduleNotifyPublished() {
+    if (notifyPosted) return
+    notifyPosted = true
+    post(notifyRunnable)
   }
 
   private fun loadBitmapAsync(uri: String?) {
@@ -91,6 +103,8 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   override fun onDetachedFromWindow() {
+    removeCallbacks(notifyRunnable)
+    notifyPosted = false
     super.onDetachedFromWindow()
     T3GlassBackdropRegistry.wallpaper.clear(backdropNode)
   }
@@ -99,24 +113,43 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     if (width <= 0 || height <= 0) return
     val node = backdropNode
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && canvas.isHardwareAccelerated) {
-      if (dirty || lastW != width || lastH != height || !node.hasDisplayList()) {
+      val needsRecord = dirty || lastW != width || lastH != height || !node.hasDisplayList()
+      if (needsRecord) {
         lastW = width
         lastH = height
         dirty = false
-        node.setPosition(0, 0, width, height)
-        val recording = node.beginRecording(width, height)
-        drawWallpaperLayers(recording, width.toFloat(), height.toFloat())
-        node.endRecording()
-        getLocationInWindow(windowLocation)
-        T3GlassBackdropRegistry.wallpaper.publish(
-          node = node,
-          x = windowLocation[0],
-          y = windowLocation[1],
-          w = width,
-          h = height,
-        )
+        val recordedOk = runCatching {
+          T3GlassBackdropRegistry.wallpaper.isRecording = true
+          try {
+            node.setPosition(0, 0, width, height)
+            val recording = node.beginRecording(width, height)
+            drawWallpaperLayers(recording, width.toFloat(), height.toFloat())
+            node.endRecording()
+          } finally {
+            T3GlassBackdropRegistry.wallpaper.isRecording = false
+          }
+          getLocationInWindow(windowLocation)
+          T3GlassBackdropRegistry.wallpaper.updateSnapshot(
+            node = node,
+            x = windowLocation[0],
+            y = windowLocation[1],
+            w = width,
+            h = height,
+          )
+          true
+        }.getOrDefault(false)
+        if (recordedOk) {
+          scheduleNotifyPublished()
+        } else {
+          drawWallpaperLayers(canvas, width.toFloat(), height.toFloat())
+          return
+        }
       }
-      canvas.drawRenderNode(node)
+      if (node.hasDisplayList()) {
+        canvas.drawRenderNode(node)
+      } else {
+        drawWallpaperLayers(canvas, width.toFloat(), height.toFloat())
+      }
     } else {
       drawWallpaperLayers(canvas, width.toFloat(), height.toFloat())
     }

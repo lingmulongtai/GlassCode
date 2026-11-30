@@ -80,6 +80,9 @@ object T3GlassRuntimeState {
  * Dual-channel hardware RenderNode backdrop registry:
  * - WALLPAPER: daily Unsplash photo + Liquid Glass scrim (sampled by cards, composer, sheets)
  * - CONTENT: wallpaper + scrolling page body (sampled by pinned GlassTopBar & floating GlassNavigationBar)
+ *
+ * IMPORTANT: Never mutate Compose Snapshot state synchronously during View.onDraw/dispatchDraw,
+ * and never draw a RenderNode while its slot is actively recording.
  */
 object T3GlassBackdropRegistry {
   class Slot(val channel: GlassBackdropChannel) {
@@ -103,7 +106,11 @@ object T3GlassBackdropRegistry {
     var height: Int = 0
       private set
 
-    var generation by mutableLongStateOf(0L)
+    @Volatile
+    var isRecording: Boolean = false
+
+    @Volatile
+    var version: Long = 0L
       private set
 
     private val listeners = CopyOnWriteArrayList<WeakReference<() -> Unit>>()
@@ -115,43 +122,44 @@ object T3GlassBackdropRegistry {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    fun publish(node: RenderNode, x: Int, y: Int, w: Int, h: Int) {
+    fun updateSnapshot(node: RenderNode, x: Int, y: Int, w: Int, h: Int) {
       renderNode = node
       windowX = x
       windowY = y
       width = w
       height = h
-      generation += 1L
-      notifyListeners()
+      version += 1L
     }
 
-    fun clear(node: Any?) {
-      if (renderNode !== node) return
-      renderNode = null
-      generation += 1L
-      notifyListeners()
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    fun drawInto(canvas: Canvas, consumerWindowX: Int, consumerWindowY: Int): Boolean {
-      val node = renderNode as? RenderNode ?: return false
-      if (!node.hasDisplayList() || width <= 0 || height <= 0) return false
-      val dx = (windowX - consumerWindowX).toFloat()
-      val dy = (windowY - consumerWindowY).toFloat()
-      canvas.save()
-      canvas.translate(dx, dy)
-      canvas.drawRenderNode(node)
-      canvas.restore()
-      return true
-    }
-
-    private fun notifyListeners() {
+    fun notifyPublished() {
       val stale = ArrayList<WeakReference<() -> Unit>>()
       for (ref in listeners) {
         val target = ref.get()
         if (target == null) stale.add(ref) else target.invoke()
       }
       if (stale.isNotEmpty()) listeners.removeAll(stale.toSet())
+    }
+
+    fun clear(node: Any?) {
+      if (renderNode !== node) return
+      renderNode = null
+      version += 1L
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    fun drawInto(canvas: Canvas, consumerWindowX: Int, consumerWindowY: Int): Boolean {
+      if (isRecording) return false
+      val node = renderNode as? RenderNode ?: return false
+      if (!node.hasDisplayList() || width <= 0 || height <= 0) return false
+      return runCatching {
+        val dx = (windowX - consumerWindowX).toFloat()
+        val dy = (windowY - consumerWindowY).toFloat()
+        canvas.save()
+        canvas.translate(dx, dy)
+        canvas.drawRenderNode(node)
+        canvas.restore()
+        true
+      }.getOrDefault(false)
     }
   }
 

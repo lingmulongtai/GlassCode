@@ -11,7 +11,6 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
-import android.view.ViewTreeObserver
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import kotlin.math.min
@@ -163,8 +162,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val boundsRect = RectF()
   private val radii = FloatArray(8)
   private val windowLocation = IntArray(2)
-  private var lastDrawnWindowX = Int.MIN_VALUE
-  private var lastDrawnWindowY = Int.MIN_VALUE
   private val lensNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassSurfaceLens") else null
   private val lens: GlassLens? =
@@ -172,16 +169,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   private var removeStyleListener: (() -> Unit)? = null
   private var removeBackdropListener: (() -> Unit)? = null
-
-  private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
-    if (!nested && backdropChannel != GlassBackdropChannel.NONE && isShown) {
-      getLocationInWindow(windowLocation)
-      if (windowLocation[0] != lastDrawnWindowX || windowLocation[1] != lastDrawnWindowY) {
-        invalidate()
-      }
-    }
-    true
-  }
 
   init {
     setWillNotDraw(false)
@@ -191,7 +178,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     super.onAttachedToWindow()
     removeStyleListener = T3GlassRuntimeState.addListener { postInvalidate() }
     resubscribeBackdrop()
-    viewTreeObserver.addOnPreDrawListener(preDrawListener)
   }
 
   override fun onDetachedFromWindow() {
@@ -200,17 +186,15 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     removeStyleListener = null
     removeBackdropListener?.invoke()
     removeBackdropListener = null
-    if (viewTreeObserver.isAlive) {
-      viewTreeObserver.removeOnPreDrawListener(preDrawListener)
-    }
   }
 
   private fun resubscribeBackdrop() {
     removeBackdropListener?.invoke()
     removeBackdropListener = null
     if (!isAttachedToWindow) return
-    val slot = T3GlassBackdropRegistry.slotFor(backdropChannel) ?: return
-    removeBackdropListener = slot.addListener { postInvalidate() }
+    if (backdropChannel == GlassBackdropChannel.NONE) return
+    // Subscribe to wallpaper updates only so panels never form a dispatchDraw invalidation loop.
+    removeBackdropListener = T3GlassBackdropRegistry.wallpaper.addListener { postInvalidate() }
   }
 
   override fun onDraw(canvas: Canvas) {
@@ -281,58 +265,71 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     if (nested || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canvas.isHardwareAccelerated) {
       return false
     }
-    val slot = T3GlassBackdropRegistry.slotFor(backdropChannel) ?: return false
-    val node = lensNode ?: return false
-    getLocationInWindow(windowLocation)
-    lastDrawnWindowX = windowLocation[0]
-    lastDrawnWindowY = windowLocation[1]
-
-    node.setPosition(0, 0, width, height)
-    val recording = node.beginRecording(width, height)
-    val drawn = slot.drawInto(recording, windowLocation[0], windowLocation[1])
-    node.endRecording()
-    if (!drawn) return false
-
-    val frostPx = (material.frost * density).coerceAtLeast(0f)
-    val uniformCorners = tl == tr && tl == br && tl == bl
-    val activeLens = lens
-    val renderEffect = if (
-      activeLens != null &&
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      material.bend > 0f &&
-      (uniformCorners || allowAsymmetricCorners)
-    ) {
-      activeLens.androidEffect(
-        width = w,
-        height = h,
-        topLeft = tl,
-        topRight = tr,
-        bottomRight = br,
-        bottomLeft = bl,
-        blur = frostPx,
-        bend = material.bend * material.reach,
-        dispersion = material.dispersion,
-        rimShine = material.shine,
-        saturation = material.saturation,
-        density = density,
-      )
-    } else if (frostPx > 0f) {
-      RenderEffect.createBlurEffect(frostPx, frostPx, Shader.TileMode.CLAMP)
+    val preferred = T3GlassBackdropRegistry.slotFor(backdropChannel) ?: return false
+    val slot = if (preferred.isRecording || preferred.renderNode == null) {
+      if (preferred.channel == GlassBackdropChannel.CONTENT) {
+        T3GlassBackdropRegistry.wallpaper
+      } else {
+        return false
+      }
     } else {
-      null
+      preferred
     }
-    node.setRenderEffect(renderEffect)
+    if (slot.isRecording || slot.renderNode == null) return false
+    val node = lensNode ?: return false
 
-    canvas.save()
-    canvas.clipPath(clipPath)
-    canvas.drawRenderNode(node)
-    if (Color.alpha(effectiveTint) > 0) {
-      fillPaint.color = effectiveTint
-      canvas.drawRect(0f, 0f, w, h, fillPaint)
-    }
-    if (headerScrim) drawHeaderScrim(canvas, h)
-    canvas.restore()
-    return true
+    return runCatching {
+      getLocationInWindow(windowLocation)
+      node.setPosition(0, 0, width, height)
+      val recording = node.beginRecording(width, height)
+      val drawn = try {
+        slot.drawInto(recording, windowLocation[0], windowLocation[1])
+      } finally {
+        node.endRecording()
+      }
+      if (!drawn || !node.hasDisplayList()) return@runCatching false
+
+      val frostPx = (material.frost * density).coerceAtLeast(0f)
+      val uniformCorners = tl == tr && tl == br && tl == bl
+      val activeLens = lens
+      val renderEffect = if (
+        activeLens != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        material.bend > 0f &&
+        (uniformCorners || allowAsymmetricCorners)
+      ) {
+        activeLens.androidEffect(
+          width = w,
+          height = h,
+          topLeft = tl,
+          topRight = tr,
+          bottomRight = br,
+          bottomLeft = bl,
+          blur = frostPx,
+          bend = material.bend * material.reach,
+          dispersion = material.dispersion,
+          rimShine = material.shine,
+          saturation = material.saturation,
+          density = density,
+        )
+      } else if (frostPx > 0f) {
+        RenderEffect.createBlurEffect(frostPx, frostPx, Shader.TileMode.CLAMP)
+      } else {
+        null
+      }
+      node.setRenderEffect(renderEffect)
+
+      canvas.save()
+      canvas.clipPath(clipPath)
+      canvas.drawRenderNode(node)
+      if (Color.alpha(effectiveTint) > 0) {
+        fillPaint.color = effectiveTint
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+      }
+      if (headerScrim) drawHeaderScrim(canvas, h)
+      canvas.restore()
+      true
+    }.getOrDefault(false)
   }
 
   private fun drawHeaderScrim(canvas: Canvas, h: Float) {
