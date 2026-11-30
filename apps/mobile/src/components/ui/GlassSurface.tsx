@@ -25,6 +25,10 @@ const ThemedGlassView = withUniwind(GlassView, {
   tintColor: { fromClassName: "tintColorClassName", styleProperty: "accentColor" },
 });
 
+const ThemedAndroidGlassView = withUniwind(T3GlassSurfaceView, {
+  style: { fromClassName: "className" },
+});
+
 interface GlassSurfaceProps extends ViewProps {
   readonly ref?: Ref<ViewInstance>;
   readonly children: ReactNode;
@@ -113,7 +117,7 @@ export function GlassSurface({
 
     return (
       <GlassPanelDepthContext value={depth + 1}>
-        <T3GlassSurfaceView
+        <ThemedAndroidGlassView
           {...props}
           tuningGroup={tuningGroup}
           backdropChannel={nested ? "none" : backdropChannel}
@@ -138,7 +142,7 @@ export function GlassSurface({
           style={[{ borderRadius: resolvedRadius, overflow: "hidden" }, style]}
         >
           {children}
-        </T3GlassSurfaceView>
+        </ThemedAndroidGlassView>
       </GlassPanelDepthContext>
     );
   }

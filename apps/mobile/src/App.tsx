@@ -5,8 +5,8 @@ import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
-import { Platform, StatusBar } from "react-native";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import { Platform, StatusBar, Text as RNText, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -143,6 +143,9 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
+    "glasscode://",
+    "glasscode-dev://",
+    "glasscode-preview://",
     "t3code://",
     "t3code-dev://",
     "t3code-preview://",
@@ -228,35 +231,85 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
 // Cached shells are local reads that end in a fraction of this time; the limit keeps a failed
 // read, or a list that does not lay out, from holding the splash screen.
 const SPLASH_WAIT_MS = 1_500;
+// Absolute upper bound so a delayed preference load can never hold the native splash screen forever.
+const SPLASH_FAILSAFE_MS = 3_500;
+
+const LAUNCH_ERROR_TITLE = "GlassCode startup error";
+
+class LaunchErrorBoundary extends Component<
+  { readonly children: ReactNode },
+  { readonly error: Error | null }
+> {
+  override state: { readonly error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  override componentDidCatch() {
+    settleLaunchSplashHomeRows();
+    void SplashScreen.hide();
+  }
+
+  override render() {
+    if (!this.state.error) return this.props.children;
+    const message = this.state.error.message || String(this.state.error);
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: "#0B1020",
+          justifyContent: "center",
+          padding: 24,
+          gap: 12,
+        }}
+      >
+        <RNText style={{ color: "#FFFFFF", fontSize: 18, fontWeight: "700" }}>
+          {LAUNCH_ERROR_TITLE}
+        </RNText>
+        <RNText selectable style={{ color: "#CBD5E1", fontSize: 13 }}>
+          {message}
+        </RNText>
+      </View>
+    );
+  }
+}
 
 function SplashScreenCoordinator() {
   const { isReady } = useAppearancePreferences();
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
   const [waitEnded, setWaitEnded] = useState(false);
+  const [failsafeEnded, setFailsafeEnded] = useState(false);
   const hidden = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the limit on how long the native splash screen waits for cached shells and their rows
   useEffect(() => {
     const timer = setTimeout(() => setWaitEnded(true), SPLASH_WAIT_MS);
-    return () => clearTimeout(timer);
+    const failsafe = setTimeout(() => setFailsafeEnded(true), SPLASH_FAILSAFE_MS);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(failsafe);
+    };
   }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the native splash screen once preferences have loaded and the cached rows are laid out
   useEffect(() => {
-    const canHide = splashCanHide({
-      preferencesReady: isReady,
-      shellCachesRead,
-      // Home holds the splash in a layout effect of the commit that gives it rows. That can be
-      // this commit, after this render read the store.
-      homeRowsPending: homeRowsPending || launchSplashHomeRowsPending(),
-      waitEnded,
-    });
+    const canHide =
+      failsafeEnded ||
+      splashCanHide({
+        preferencesReady: isReady,
+        shellCachesRead,
+        // Home holds the splash in a layout effect of the commit that gives it rows. That can be
+        // this commit, after this render read the store.
+        homeRowsPending: homeRowsPending || launchSplashHomeRowsPending(),
+        waitEnded,
+      });
     if (!canHide || hidden.current) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded]);
+  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, failsafeEnded]);
 
   return null;
 }
@@ -276,17 +329,19 @@ function QuickActionsLanguage() {
 
 export default function App() {
   return (
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <CloudAuthProvider>
-        <AppearancePreferencesProvider>
-          <LiquidGlassProvider>
-            <I18nProvider>
-              <AppContent />
-            </I18nProvider>
-          </LiquidGlassProvider>
-        </AppearancePreferencesProvider>
-      </CloudAuthProvider>
-    </RegistryContext.Provider>
+    <LaunchErrorBoundary>
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <CloudAuthProvider>
+          <AppearancePreferencesProvider>
+            <LiquidGlassProvider>
+              <I18nProvider>
+                <AppContent />
+              </I18nProvider>
+            </LiquidGlassProvider>
+          </AppearancePreferencesProvider>
+        </CloudAuthProvider>
+      </RegistryContext.Provider>
+    </LaunchErrorBoundary>
   );
 }
 

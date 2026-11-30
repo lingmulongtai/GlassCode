@@ -1,5 +1,6 @@
 import { requireNativeModule, requireNativeView } from "expo";
-import { processColor } from "react-native";
+import type { ComponentType } from "react";
+import { processColor, View, type ViewProps } from "react-native";
 
 import type { GlassDeveloperSettings } from "../lib/liquidGlass";
 import type {
@@ -49,6 +50,39 @@ function getNativeModule(): T3LiquidGlassNativeModule | null {
   return cachedModule;
 }
 
+function FallbackNativeView(props: ViewProps) {
+  return <View {...props} />;
+}
+
+interface ExpoGlobalWithViewConfig {
+  readonly expo?: {
+    readonly getViewConfig?: (moduleName: string, viewName?: string) => unknown;
+  };
+}
+
+function hasNativeViewConfig(viewName: string): boolean {
+  const getViewConfig = (globalThis as ExpoGlobalWithViewConfig).expo?.getViewConfig;
+  if (typeof getViewConfig !== "function") {
+    return true;
+  }
+  try {
+    return Boolean(getViewConfig("T3LiquidGlass", viewName));
+  } catch {
+    return false;
+  }
+}
+
+function safeRequireNativeView<P extends object>(viewName: string): ComponentType<P> {
+  if (!hasNativeViewConfig(viewName)) {
+    return FallbackNativeView as unknown as ComponentType<P>;
+  }
+  try {
+    return requireNativeView<P>("T3LiquidGlass", viewName);
+  } catch {
+    return FallbackNativeView as unknown as ComponentType<P>;
+  }
+}
+
 export function nativeArgbColor(value: string | undefined, fallback = 0): number {
   if (!value) return fallback;
   const processed = processColor(value);
@@ -60,7 +94,11 @@ export function getLiquidGlassCapabilities(): LiquidGlassCapabilities {
   if (!mod) {
     return { apiLevel: 0, supportsRefraction: false, supportsBlur: false, deviceModel: "Android" };
   }
-  return mod.getCapabilities();
+  try {
+    return mod.getCapabilities();
+  } catch {
+    return { apiLevel: 0, supportsRefraction: false, supportsBlur: false, deviceModel: "Android" };
+  }
 }
 
 export function syncNativeGlassSettings(
@@ -94,47 +132,29 @@ export async function openAndroidApkInstaller(
   return mod.openApkInstaller(fileUri);
 }
 
-export const T3GlassWallpaperView = requireNativeView<NativeGlassWallpaperProps>(
-  "T3LiquidGlass",
-  "T3GlassWallpaperView",
-);
+export const T3GlassWallpaperView =
+  safeRequireNativeView<NativeGlassWallpaperProps>("T3GlassWallpaperView");
 
-export const T3GlassBackdropScopeView = requireNativeView<NativeGlassBackdropScopeProps>(
-  "T3LiquidGlass",
-  "T3GlassBackdropScopeView",
-);
+export const T3GlassBackdropScopeView =
+  safeRequireNativeView<NativeGlassBackdropScopeProps>("T3GlassBackdropScopeView");
 
-export const T3GlassSurfaceView = requireNativeView<NativeGlassSurfaceProps>(
-  "T3LiquidGlass",
-  "T3GlassSurfaceView",
-);
+export const T3GlassSurfaceView =
+  safeRequireNativeView<NativeGlassSurfaceProps>("T3GlassSurfaceView");
 
-export const T3GlassSwitchView = requireNativeView<NativeGlassSwitchProps>(
-  "T3LiquidGlass",
-  "T3GlassSwitchView",
-);
+export const T3GlassSwitchView =
+  safeRequireNativeView<NativeGlassSwitchProps>("T3GlassSwitchView");
 
-export const T3GlassSliderView = requireNativeView<NativeGlassSliderProps>(
-  "T3LiquidGlass",
-  "T3GlassSliderView",
-);
+export const T3GlassSliderView =
+  safeRequireNativeView<NativeGlassSliderProps>("T3GlassSliderView");
 
-export const T3GlassSegmentedControlView = requireNativeView<NativeGlassSegmentedControlProps>(
-  "T3LiquidGlass",
-  "T3GlassSegmentedControlView",
-);
+export const T3GlassSegmentedControlView =
+  safeRequireNativeView<NativeGlassSegmentedControlProps>("T3GlassSegmentedControlView");
 
-export const T3GlassButtonView = requireNativeView<NativeGlassButtonProps>(
-  "T3LiquidGlass",
-  "T3GlassButtonView",
-);
+export const T3GlassButtonView =
+  safeRequireNativeView<NativeGlassButtonProps>("T3GlassButtonView");
 
-export const T3GlassFabView = requireNativeView<NativeGlassFabProps>(
-  "T3LiquidGlass",
-  "T3GlassFabView",
-);
+export const T3GlassFabView =
+  safeRequireNativeView<NativeGlassFabProps>("T3GlassFabView");
 
-export const T3GlassNavigationBarView = requireNativeView<NativeGlassNavigationBarProps>(
-  "T3LiquidGlass",
-  "T3GlassNavigationBarView",
-);
+export const T3GlassNavigationBarView =
+  safeRequireNativeView<NativeGlassNavigationBarProps>("T3GlassNavigationBarView");

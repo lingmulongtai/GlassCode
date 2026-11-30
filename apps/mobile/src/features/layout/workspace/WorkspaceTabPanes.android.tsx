@@ -92,6 +92,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   };
 
   const canSwipe = Boolean(props.swipeEnabled && props.onSelectTab && trackTabs.length > 1);
+  const snapDuration = scaleAnimationDuration(240, animationSpeed);
   const panGesture = createPanGesture()
     .enabled(canSwipe)
     .activeOffsetX([-24, 24])
@@ -118,10 +119,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
         maxIndex,
         Math.max(0, Math.round(progressSv.get() + velocityBoost)),
       );
-      const duration = scaleAnimationDuration(240, animationSpeed);
       progressSv.set(
         withTiming(targetIndex, {
-          duration,
+          duration: snapDuration,
           easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.System,
         }),

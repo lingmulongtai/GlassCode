@@ -58,7 +58,7 @@ export function ScreenContent({
   return (
     <T3GlassBackdropScopeView
       active={!fitToContents}
-      className={fitToContents ? "shrink" : "flex-1"}
+      style={fitToContents ? { flexShrink: 1 } : { flex: 1 }}
     >
       <View
         collapsable={false}

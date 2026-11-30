@@ -12,11 +12,12 @@ export function GlassWallpaperBackdrop() {
 
   return (
     <T3GlassWallpaperView
+      collapsable={false}
       pointerEvents="none"
       dark={themeAppearance === "dark"}
       wallpaperEnabled={wallpaper.enabled}
       imageUri={wallpaper.fileUri}
-      style={StyleSheet.absoluteFill}
+      style={[StyleSheet.absoluteFill, { zIndex: 0 }]}
     />
   );
 }
