@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 
 const SURFACE_CLASS_NAMES = {
   sheet: "bg-sheet-solid",
@@ -11,8 +13,9 @@ const SURFACE_CLASS_NAMES = {
 } as const;
 
 /**
- * The body below a screen's AppBar. On Android it is the rounded card every pane and sheet
- * draws under its bar; a screen picks only the card's surface.
+ * The body below a screen's AppBar. On Android Liquid Glass, screens float cleanly over the daily
+ * wallpaper and publish their live content RenderNode so pinned headers and floating tabs refract
+ * scrolling cards in real time. Conversation canvases apply a subtle reading veil for legibility.
  */
 export function ScreenContent({
   children,
@@ -23,12 +26,13 @@ export function ScreenContent({
 }: {
   readonly children: ReactNode;
   readonly surface?: keyof typeof SURFACE_CLASS_NAMES;
-  /** Keeps the card off the window edge. Defaults to on wherever the workspace is split. */
   readonly insetHorizontal?: boolean;
   readonly fitToContents?: boolean;
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
+  const { themeAppearance } = useAppearancePreferences();
+
   if (Platform.OS !== "android") {
     return onLayout ? (
       <View className="flex-1" onLayout={onLayout}>
@@ -39,10 +43,24 @@ export function ScreenContent({
     );
   }
 
+  const isDark = themeAppearance === "dark";
+  const androidSurfaceBackground =
+    surface === "canvas"
+      ? isDark
+        ? "rgba(8, 15, 30, 0.72)"
+        : "rgba(244, 246, 251, 0.80)"
+      : surface === "drawer"
+        ? isDark
+          ? "rgba(11, 18, 34, 0.56)"
+          : "rgba(235, 240, 248, 0.58)"
+        : "transparent";
+
   return (
-    <View className={fitToContents ? "shrink bg-header" : "flex-1 bg-header"}>
+    <T3GlassBackdropScopeView
+      active={!fitToContents}
+      className={fitToContents ? "shrink" : "flex-1"}
+    >
       <View
-        className={`overflow-hidden rounded-t-[28px] ${SURFACE_CLASS_NAMES[surface]}`}
         collapsable={false}
         onLayout={onLayout}
         style={{
@@ -50,10 +68,11 @@ export function ScreenContent({
           flexGrow: fitToContents ? 0 : 1,
           flexBasis: fitToContents ? "auto" : 0,
           marginHorizontal: (insetHorizontal ?? layout.usesSplitView) ? 4 : 0,
+          backgroundColor: androidSurfaceBackground,
         }}
       >
         {children}
       </View>
-    </View>
+    </T3GlassBackdropScopeView>
   );
 }

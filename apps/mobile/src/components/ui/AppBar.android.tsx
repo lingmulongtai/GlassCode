@@ -14,6 +14,7 @@ import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHea
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
+import { GlassSurface } from "./GlassSurface";
 import { SearchField } from "./SearchField";
 import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
 import type { AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";
@@ -252,14 +253,31 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     <>
       {options}
       {searching ? (
-        <View
-          className="border-b border-header-border bg-header"
-          // Match Material TopAppBar's 4dp icon inset so buttons stay where the bar drew them.
+        <GlassSurface
+          tuningGroup="header"
+          backdropChannel="content"
+          headerScrim
+          allowAsymmetricCorners
+          topLeftRadius={0}
+          topRightRadius={0}
+          bottomLeftRadius={24}
+          bottomRightRadius={24}
+          tintColor={null}
+          blurRadius={0}
+          refraction={0.45}
+          dispersion={0.4}
+          bendReachScale={4}
+          shaderRimShine={0}
+          saturation={1}
+          forceNested={false}
           style={{
             paddingTop,
             paddingBottom,
             paddingHorizontal: 4,
-            borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
+            borderRadius: 0,
+            borderBottomLeftRadius: 24,
+            borderBottomRightRadius: 24,
+            zIndex: 4,
           }}
         >
           <View className="flex-row items-center gap-1" style={{ height }}>
@@ -288,7 +306,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             {inline ? menuView : null}
             {inline ? confirmButton : null}
           </View>
-        </View>
+        </GlassSurface>
       ) : (
         header
       )}

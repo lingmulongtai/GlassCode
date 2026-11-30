@@ -8,10 +8,10 @@ import type { AppSymbolName } from "./AppSymbol";
 import { NativeAppBar } from "./NativeAppBar.android";
 import { IconButton } from "./IconButton";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
+import { GlassSurface } from "./GlassSurface";
 import { splitAndroidHeaderActions } from "./headerMenu.android";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 import { useToolbarLayout } from "./useToolbarLayout";
-import { useControlTheme } from "./useControlTheme";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 export interface AndroidHeaderAction {
@@ -35,7 +35,7 @@ export function AndroidHeaderIconButton(props: {
   readonly selected?: boolean;
   readonly iconScale?: number;
 }) {
-  return <IconButton {...props} tintColorClassName="accent-header-foreground" />;
+  return <IconButton {...props} tintColor="#FFFFFF" />;
 }
 
 export function AndroidScreenHeader(props: {
@@ -50,7 +50,6 @@ export function AndroidScreenHeader(props: {
   readonly hideBottomBorder?: boolean;
 }) {
   const gt = useGT();
-  const { colors } = useControlTheme();
   const titleTypography = useScaledTextRole("title");
   const subtitleTypography = useScaledTextRole("label");
   const inFormSheet = use(RoutedFormSheetContext);
@@ -62,13 +61,31 @@ export function AndroidScreenHeader(props: {
   );
 
   return (
-    <View
+    <GlassSurface
+      tuningGroup="header"
+      backdropChannel="content"
+      headerScrim
+      allowAsymmetricCorners
+      topLeftRadius={0}
+      topRightRadius={0}
+      bottomLeftRadius={24}
+      bottomRightRadius={24}
+      tintColor={null}
+      blurRadius={0}
+      refraction={0.45}
+      dispersion={0.4}
+      bendReachScale={4}
+      shaderRimShine={0}
+      saturation={1}
+      forceNested={false}
       onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
-      className="border-b border-header-border bg-header"
       style={{
         paddingTop,
         paddingBottom,
-        borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
+        borderRadius: 0,
+        borderBottomLeftRadius: 24,
+        borderBottomRightRadius: 24,
+        zIndex: 4,
       }}
     >
       {inFormSheet ? (
@@ -85,7 +102,7 @@ export function AndroidScreenHeader(props: {
                 <IconButton
                   accessibilityLabel={gt("Navigate up")}
                   icon="arrow.left"
-                  tintColorClassName="accent-header-foreground"
+                  tintColor="#FFFFFF"
                   onPress={props.onBack}
                 />
               ) : null}
@@ -100,27 +117,17 @@ export function AndroidScreenHeader(props: {
               <View collapsable={false}>{props.titleContent}</View>
             </RNHostView>
           ) : !props.subtitle ? (
-            <NativeText
-              color={colors["--color-header-foreground"]}
-              maxLines={1}
-              overflow="ellipsis"
-              style={titleTypography}
-            >
+            <NativeText color="#FFFFFF" maxLines={1} overflow="ellipsis" style={titleTypography}>
               {props.title}
             </NativeText>
           ) : (
             <Column>
-              <NativeText
-                color={colors["--color-header-foreground"]}
-                maxLines={1}
-                overflow="ellipsis"
-                style={titleTypography}
-              >
+              <NativeText color="#FFFFFF" maxLines={1} overflow="ellipsis" style={titleTypography}>
                 {props.title}
               </NativeText>
               {props.subtitle ? (
                 <NativeText
-                  color={colors["--color-foreground-muted"]}
+                  color="rgba(255, 255, 255, 0.72)"
                   maxLines={1}
                   overflow="ellipsis"
                   style={subtitleTypography}
@@ -186,6 +193,6 @@ export function AndroidScreenHeader(props: {
           ) : undefined
         }
       />
-    </View>
+    </GlassSurface>
   );
 }

@@ -1,33 +1,28 @@
 import { RNHostView, TopAppBar } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth, height } from "@expo/ui/jetpack-compose/modifiers";
 import type { ReactElement } from "react";
+
 import { NativeThemeHost } from "./NativeThemeHost.android";
-import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
 
-/** Internal renderer. The surrounding screen owns status-bar and sheet insets. */
+/** Transparent top bar seated inside our bottom-rounded CodexBar-android GlassTopBar surface. */
 export function NativeAppBar(props: {
   readonly title: ReactElement;
   readonly navigationIcon?: ReactElement;
   readonly actions?: ReactElement;
-  /** Compose nodes laid out by the bar itself, so they never wait on a React Native measure. */
   readonly nativeActions?: ReactElement;
 }) {
-  const { colors } = useControlTheme();
   const layout = useToolbarLayout();
   return (
-    // The bar's height is fixed, so React Native lays out the screen below it from the first frame
-    // instead of at zero height until Compose has measured and reported the bar.
     <NativeThemeHost style={{ width: "100%", height: layout.height }}>
       <TopAppBar
         windowInsets={{}}
-        // Every header shares the list toolbar's height, so titles line up across panes.
         modifiers={[fillMaxWidth(), height(layout.height)]}
         colors={{
-          containerColor: colors["--color-header"],
-          titleContentColor: colors["--color-header-foreground"],
-          navigationIconContentColor: colors["--color-header-foreground"],
-          actionIconContentColor: colors["--color-header-foreground"],
+          containerColor: "#00000000",
+          titleContentColor: "#FFFFFF",
+          navigationIconContentColor: "#FFFFFF",
+          actionIconContentColor: "#FFFFFF",
         }}
       >
         <TopAppBar.Title>{props.title}</TopAppBar.Title>

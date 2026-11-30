@@ -1,8 +1,9 @@
-import { MOBILE_SHAPE } from "../../lib/designTokens";
 import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
+import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { AppText as Text } from "./AppText";
+import { GlassSurface } from "./GlassSurface";
 
 export function ListSection(props: {
   readonly title?: string;
@@ -30,15 +31,27 @@ export function ListSection(props: {
           {props.trailing}
         </View>
       ) : null}
-      <View
-        className="overflow-hidden border-continuous bg-grouped-card"
-        style={{
-          borderRadius:
-            Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
-        }}
-      >
-        {props.children}
-      </View>
+      {Platform.OS === "android" ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={26}
+          blurRadius={16}
+          refraction={0.18}
+          className="overflow-hidden"
+        >
+          {props.children}
+        </GlassSurface>
+      ) : (
+        <View
+          className="overflow-hidden border-continuous bg-grouped-card"
+          style={{
+            borderRadius: MOBILE_SHAPE.group.ios,
+          }}
+        >
+          {props.children}
+        </View>
+      )}
       {props.footer ? (
         <Text textRole="footnote" className="px-4 text-foreground-muted">
           {props.footer}

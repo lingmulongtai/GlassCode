@@ -1,6 +1,6 @@
 import { useRoute } from "@react-navigation/native";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { AppBar } from "../../../components/ui/AppBar";
@@ -34,7 +34,12 @@ export function SettingsScreen(
   // Opened as a workspace tab, the Settings list has nothing to go back to.
   const workspaceRoot = props.workspaceRoot || (workspace !== null && route.name === "Settings");
 
-  const surfaceClassName = workspaceRoot || cover ? "bg-screen" : "bg-sheet";
+  const surfaceClassName =
+    Platform.OS === "android"
+      ? "bg-transparent"
+      : workspaceRoot || cover
+        ? "bg-screen"
+        : "bg-sheet";
 
   return (
     <View collapsable={false} className={`flex-1 ${surfaceClassName}`}>

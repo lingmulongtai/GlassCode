@@ -1,19 +1,16 @@
-import { Slider } from "@expo/ui/jetpack-compose";
-import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
-import * as Haptics from "expo-haptics";
-import { useRef } from "react";
 import { View } from "react-native";
 
-import { AppText as Text } from "./AppText";
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { T3GlassSliderView } from "../../native/T3LiquidGlass";
 import { SymbolView } from "./AppSymbol";
-import { NativeThemeHost } from "./NativeThemeHost.android";
-import { useControlTheme } from "./useControlTheme";
+import { AppText as Text } from "./AppText";
 import type { SliderRowProps } from "./SliderRow.types";
 
+/** CodexBar-android Glisse Liquid Glass slider row with stretched refracting thumb lens. */
 export function SliderRow(props: SliderRowProps) {
-  const { colors } = useControlTheme();
-  // The value of the drag in progress; null between drags.
-  const draft = useRef<number | null>(null);
+  const { themeAppearance } = useAppearancePreferences();
+  const steps = Math.max(0, Math.round((props.max - props.min) / props.step) - 1);
+
   const commit = (value: number) => {
     if (props.disabled) return;
     const next = Math.min(
@@ -21,15 +18,15 @@ export function SliderRow(props: SliderRowProps) {
       Math.max(props.min, props.min + Math.round((value - props.min) / props.step) * props.step),
     );
     if (next === props.value) return;
-    void Haptics.selectionAsync().catch(() => undefined);
     props.onChange(next);
   };
+
   return (
     <View className={props.disabled ? "gap-2 p-4 opacity-45" : "gap-2 p-4"}>
       <View className="flex-row items-center gap-4">
         <SymbolView name={props.icon} size={24} tintColorClassName="accent-icon" />
         <Text className="min-w-0 flex-1 text-base">{props.label}</Text>
-        <Text className="text-sm text-foreground-muted">{props.valueLabel}</Text>
+        <Text className="text-sm font-t3-medium text-foreground-muted">{props.valueLabel}</Text>
       </View>
       <View
         accessible
@@ -48,31 +45,17 @@ export function SliderRow(props: SliderRowProps) {
           else if (nativeEvent.actionName === "decrement") commit(props.value - props.step);
         }}
       >
-        <View importantForAccessibility="no-hide-descendants">
-          <NativeThemeHost style={{ height: 48, width: "100%" }}>
-            <Slider
-              min={props.min}
-              max={props.max}
-              value={props.value}
-              steps={Math.max(0, Math.round((props.max - props.min) / props.step) - 1)}
-              enabled={!props.disabled}
-              modifiers={[fillMaxWidth()]}
-              colors={{
-                thumbColor: colors["--color-primary"],
-                activeTrackColor: colors["--color-primary"],
-                inactiveTrackColor: colors["--color-secondary"],
-              }}
-              onValueChange={(value) => {
-                draft.current = value;
-              }}
-              onValueChangeFinished={() => {
-                const value = draft.current;
-                draft.current = null;
-                if (value !== null) commit(value);
-              }}
-            />
-          </NativeThemeHost>
-        </View>
+        <T3GlassSliderView
+          value={props.value}
+          minValue={props.min}
+          maxValue={props.max}
+          steps={steps}
+          enabled={!props.disabled}
+          dark={themeAppearance === "dark"}
+          onValueChange={(event) => commit(event.nativeEvent.value)}
+          onValueChangeFinished={(event) => commit(event.nativeEvent.value)}
+          style={{ height: 48, width: "100%" }}
+        />
       </View>
     </View>
   );

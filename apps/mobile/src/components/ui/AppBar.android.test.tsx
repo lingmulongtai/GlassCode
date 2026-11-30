@@ -27,6 +27,9 @@ vi.mock("./AndroidAnchoredMenu.android", () => ({
   }) => (typeof props.children === "function" ? props.children(() => {}) : props.children),
 }));
 vi.mock("./ScreenHeaderButton.android", () => ({ ScreenHeaderButton: () => null }));
+vi.mock("./GlassSurface", () => ({
+  GlassSurface: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+}));
 vi.mock("./SearchField", () => ({ SearchField: () => null }));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({

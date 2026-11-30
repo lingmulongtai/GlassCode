@@ -1,41 +1,34 @@
-import { NativeThemeHost } from "./NativeThemeHost.android";
-import { Switch as ComposeSwitch } from "@expo/ui/jetpack-compose";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
+
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { T3GlassSwitchView } from "../../native/T3LiquidGlass";
 import type { ThemedSwitchProps } from "./NativeSwitch.types";
 
-import { useControlTheme } from "./useControlTheme";
-
-/** RN Pressable must own touch: Compose-handled switch taps can activate the parent row instead. */
+/** CodexBar-android Glisse Liquid Glass switch with held refracting lens and horizontal drag. */
 export function NativeSwitch(props: ThemedSwitchProps) {
-  const { colors } = useControlTheme();
+  const { themeAppearance } = useAppearancePreferences();
 
   return (
-    <Pressable
-      disabled={props.disabled}
-      onPress={() => props.onValueChange?.(!props.value)}
+    <View
+      accessible
       accessibilityLabel={props.accessibilityLabel}
       accessibilityHint={props.accessibilityHint}
       accessibilityRole="switch"
       accessibilityState={{ checked: Boolean(props.value), disabled: Boolean(props.disabled) }}
-      style={props.style}
+      accessibilityActions={[{ name: "activate" }]}
+      onAccessibilityAction={() => {
+        if (!props.disabled) props.onValueChange?.(!props.value);
+      }}
+      style={[{ width: 64, height: 48 }, props.style]}
       testID={props.testID}
     >
-      <View importantForAccessibility="no-hide-descendants" pointerEvents="none">
-        <NativeThemeHost ignoreSafeAreaKeyboardInsets style={{ width: 52, height: 48 }}>
-          <ComposeSwitch
-            value={Boolean(props.value)}
-            enabled={!props.disabled}
-            colors={{
-              checkedTrackColor: colors["--color-switch-active-track"],
-              checkedThumbColor: colors["--color-switch-active-thumb"],
-              checkedBorderColor: colors["--color-switch-active-track"],
-              uncheckedTrackColor: colors["--color-switch-inactive-track"],
-              uncheckedThumbColor: colors["--color-switch-inactive-thumb"],
-              uncheckedBorderColor: colors["--color-switch-inactive-thumb"],
-            }}
-          />
-        </NativeThemeHost>
-      </View>
-    </Pressable>
+      <T3GlassSwitchView
+        value={Boolean(props.value)}
+        enabled={!props.disabled}
+        dark={themeAppearance === "dark"}
+        onValueChange={(event) => props.onValueChange?.(event.nativeEvent.value)}
+        style={{ width: 64, height: 48 }}
+      />
+    </View>
   );
 }

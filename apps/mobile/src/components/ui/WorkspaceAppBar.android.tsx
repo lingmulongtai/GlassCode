@@ -16,8 +16,8 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
+import { GlassSurface } from "./GlassSurface";
 import { NativeAppBar } from "./NativeAppBar.android";
-import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
 
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
@@ -135,8 +135,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
   const { search, filter } = props;
   const searching = search?.active === true;
-  const { colors } = useControlTheme();
-  const tint = colors["--color-header-foreground"];
+  const tint = "#FFFFFF";
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
@@ -168,7 +167,32 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
     </AndroidAnchoredMenu>
   ) : null;
   return (
-    <View className="bg-header" style={{ paddingTop, paddingBottom }}>
+    <GlassSurface
+      tuningGroup="header"
+      backdropChannel="content"
+      headerScrim
+      allowAsymmetricCorners
+      topLeftRadius={0}
+      topRightRadius={0}
+      bottomLeftRadius={24}
+      bottomRightRadius={24}
+      tintColor={null}
+      blurRadius={0}
+      refraction={0.45}
+      dispersion={0.4}
+      bendReachScale={4}
+      shaderRimShine={0}
+      saturation={1}
+      forceNested={false}
+      style={{
+        paddingTop,
+        paddingBottom,
+        borderRadius: 0,
+        borderBottomLeftRadius: 24,
+        borderBottomRightRadius: 24,
+        zIndex: 4,
+      }}
+    >
       {searching ? (
         <View
           className="flex-row items-center gap-1"
@@ -193,7 +217,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                   style={{ height: ACTION_SIZE }}
                 >
                   {props.titleContent ?? (
-                    <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
+                    <AppText textRole="title" numberOfLines={1} style={{ color: "#FFFFFF" }}>
                       {props.title}
                     </AppText>
                   )}
@@ -236,6 +260,6 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           ) : null}
         </View>
       )}
-    </View>
+    </GlassSurface>
   );
 }

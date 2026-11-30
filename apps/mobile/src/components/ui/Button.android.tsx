@@ -1,116 +1,130 @@
+import { Pressable, View } from "react-native";
+
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { nativeArgbColor, T3GlassButtonView, triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
+import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
-import { NativeThemeHost } from "./NativeThemeHost.android";
-import {
-  Box,
-  Button as ComposeButton,
-  LoadingIndicator,
-  FilledTonalButton,
-  Row,
-  RNHostView,
-  Text,
-  TextButton,
-} from "@expo/ui/jetpack-compose";
-import { defaultMinSize, fillMaxWidth, size } from "@expo/ui/jetpack-compose/modifiers";
-import { View } from "react-native";
-
-import { useControlTheme } from "./useControlTheme";
-import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { AppText } from "./AppText";
 import type { ButtonProps } from "./Button";
+import { GlassSurface } from "./GlassSurface";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
+import { useControlTheme } from "./useControlTheme";
 
+/** CodexBar-android Glisse Liquid Glass button with press-widening lens and SegmentTick haptics. */
 export function Button(props: ButtonProps) {
   const { colors } = useControlTheme();
-  const typography = useScaledTextRole("footnote");
-  const { scale, mediumIconSize } = useAndroidControlSizing();
+  const { themeAppearance } = useAppearancePreferences();
+  const { mediumIconSize } = useAndroidControlSizing();
+  const isDark = themeAppearance === "dark";
   const tone = props.tone ?? "secondary";
-  const Component =
-    tone === "text" ? TextButton : tone === "secondary" ? FilledTonalButton : ComposeButton;
+  const disabled = Boolean(props.disabled || props.loading);
+
   const containerColor =
     tone === "contrast"
       ? colors["--color-foreground"]
       : tone === "primary"
         ? colors["--color-primary"]
         : tone === "danger"
-          ? colors["--color-danger"]
+          ? colors["--color-danger-foreground"]
           : tone === "text"
             ? "#00000000"
-            : colors["--color-secondary"];
+            : isDark
+              ? "rgba(44, 48, 66, 0.72)"
+              : "rgba(255, 255, 255, 0.68)";
+
   const contentColor =
     tone === "contrast"
       ? colors["--color-screen"]
       : tone === "primary"
         ? colors["--color-primary-foreground"]
         : tone === "danger"
-          ? colors["--color-danger-foreground"]
+          ? "#FFFFFF"
           : tone === "text"
             ? colors["--color-primary-text"]
-            : colors["--color-secondary-foreground"];
+            : colors["--color-foreground"];
+
+  if (!props.icon) {
+    return (
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel ?? props.label}
+        accessibilityHint={props.accessibilityHint}
+        accessibilityState={{ disabled, busy: Boolean(props.loading) }}
+        accessibilityActions={[{ name: "activate" }]}
+        onAccessibilityAction={() => {
+          if (!disabled) props.onPress();
+        }}
+        style={
+          props.fullWidth
+            ? { width: "100%", height: 48 }
+            : { alignSelf: "flex-start", minWidth: 96, height: 48 }
+        }
+      >
+        <T3GlassButtonView
+          label={props.label}
+          tone={tone}
+          enabled={!props.disabled}
+          loading={Boolean(props.loading)}
+          dark={isDark}
+          fullWidth={Boolean(props.fullWidth)}
+          containerColor={nativeArgbColor(containerColor)}
+          contentColor={nativeArgbColor(contentColor)}
+          onPress={props.onPress}
+          style={{ width: "100%", height: 48 }}
+        />
+      </View>
+    );
+  }
+
   return (
-    <View
-      accessible
+    <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityHint={props.accessibilityHint}
-      accessibilityState={{
-        disabled: Boolean(props.disabled || props.loading),
-        busy: Boolean(props.loading),
+      accessibilityState={{ disabled, busy: Boolean(props.loading) }}
+      disabled={disabled}
+      onPressIn={() => {
+        if (!disabled) triggerGlassSegmentTick();
       }}
-      accessibilityActions={[{ name: "activate" }]}
-      onAccessibilityAction={() => {
-        if (!props.disabled && !props.loading) props.onPress();
-      }}
+      onPress={props.onPress}
       style={props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" }}
     >
-      <View importantForAccessibility="no-hide-descendants">
-        <NativeThemeHost
-          matchContents={props.fullWidth ? { vertical: true } : true}
-          ignoreSafeAreaKeyboardInsets
-          style={props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" }}
+      <GlassSurface
+        tuningGroup="controls"
+        backdropChannel="wallpaper"
+        cornerRadius={24}
+        tintColor={tone === "text" ? null : containerColor}
+        fallbackColor={containerColor}
+        blurRadius={6}
+        refraction={tone === "text" ? 0 : 0.35}
+        style={{
+          minHeight: 48,
+          paddingHorizontal: 18,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 8,
+          opacity: disabled ? 0.5 : 1,
+        }}
+      >
+        {props.loading ? (
+          <AppActivityIndicator colorClassName="accent-foreground-muted" />
+        ) : (
+          <SymbolView
+            name={props.icon}
+            size={mediumIconSize}
+            tintColor={disabled ? colors["--color-foreground-muted"] : contentColor}
+          />
+        )}
+        <AppText
+          textRole="footnote"
+          className="font-t3-medium"
+          style={{ color: disabled ? colors["--color-foreground-muted"] : contentColor }}
         >
-          <Component
-            enabled={!props.disabled && !props.loading}
-            onClick={props.onPress}
-            modifiers={[
-              defaultMinSize({ minHeight: 48 }),
-              ...(props.fullWidth ? [fillMaxWidth()] : []),
-            ]}
-            colors={{
-              containerColor,
-              contentColor,
-              disabledContainerColor: colors["--color-subtle-strong"],
-              disabledContentColor: colors["--color-foreground-muted"],
-            }}
-          >
-            <Row verticalAlignment="center">
-              {props.loading ? (
-                <>
-                  <LoadingIndicator
-                    modifiers={[size(mediumIconSize, mediumIconSize)]}
-                    color={colors["--color-foreground-muted"]}
-                  />
-                  <Box modifiers={[size(8 * scale, 1)]} />
-                </>
-              ) : props.icon ? (
-                <>
-                  <RNHostView matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
-                    <View style={{ width: mediumIconSize, height: mediumIconSize }}>
-                      <SymbolView
-                        name={props.icon}
-                        size={mediumIconSize}
-                        tintColor={
-                          props.disabled ? colors["--color-foreground-muted"] : contentColor
-                        }
-                      />
-                    </View>
-                  </RNHostView>
-                  <Box modifiers={[size(8 * scale, 1)]} />
-                </>
-              ) : null}
-              <Text style={{ ...typography, fontWeight: "500" }}>{props.label}</Text>
-            </Row>
-          </Component>
-        </NativeThemeHost>
-      </View>
-    </View>
+          {props.label}
+        </AppText>
+      </GlassSurface>
+    </Pressable>
   );
 }
