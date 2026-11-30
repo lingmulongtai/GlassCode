@@ -106,7 +106,7 @@ class T3LiquidGlassModule : Module() {
 
     View(T3GlassSwitchView::class) {
       Prop("value") { view: T3GlassSwitchView, value: Boolean -> view.checked = value }
-      Prop("enabled") { view: T3GlassSwitchView, value: Boolean -> view.enabled = value }
+      Prop("enabled") { view: T3GlassSwitchView, value: Boolean -> view.controlEnabled = value }
       Prop("dark") { view: T3GlassSwitchView, value: Boolean -> view.dark = value }
       Events("onValueChange")
     }
@@ -116,7 +116,7 @@ class T3LiquidGlassModule : Module() {
       Prop("minValue") { view: T3GlassSliderView, value: Float -> view.minValue = value }
       Prop("maxValue") { view: T3GlassSliderView, value: Float -> view.maxValue = value }
       Prop("steps") { view: T3GlassSliderView, value: Int -> view.steps = value }
-      Prop("enabled") { view: T3GlassSliderView, value: Boolean -> view.enabled = value }
+      Prop("enabled") { view: T3GlassSliderView, value: Boolean -> view.controlEnabled = value }
       Prop("dark") { view: T3GlassSliderView, value: Boolean -> view.dark = value }
       Events("onValueChange", "onValueChangeFinished")
     }
@@ -132,7 +132,7 @@ class T3LiquidGlassModule : Module() {
     View(T3GlassButtonView::class) {
       Prop("label") { view: T3GlassButtonView, value: String -> view.label = value }
       Prop("tone") { view: T3GlassButtonView, value: String -> view.tone = value }
-      Prop("enabled") { view: T3GlassButtonView, value: Boolean -> view.enabled = value }
+      Prop("enabled") { view: T3GlassButtonView, value: Boolean -> view.controlEnabled = value }
       Prop("loading") { view: T3GlassButtonView, value: Boolean -> view.loading = value }
       Prop("dark") { view: T3GlassButtonView, value: Boolean -> view.dark = value }
       Prop("fullWidth") { view: T3GlassButtonView, value: Boolean -> view.fullWidth = value }

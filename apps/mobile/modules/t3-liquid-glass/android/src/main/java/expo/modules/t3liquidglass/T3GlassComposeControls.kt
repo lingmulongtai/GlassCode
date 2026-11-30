@@ -80,7 +80,7 @@ import kotlin.math.roundToInt
 /** Native Glisse Liquid Glass switch with elongated refracting pressed lens and horizontal drag. */
 class T3GlassSwitchView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   var checked by mutableStateOf(false)
-  var enabled by mutableStateOf(true)
+  var controlEnabled by mutableStateOf(true)
   var dark by mutableStateOf(true)
   private val onValueChange by EventDispatcher()
 
@@ -88,7 +88,7 @@ class T3GlassSwitchView(context: Context, appContext: AppContext) : ExpoView(con
     addComposeChild {
       GlassSwitchComposable(
         checked = checked,
-        enabled = enabled,
+        enabled = controlEnabled,
         dark = dark,
         onCheckedChange = { next -> onValueChange(mapOf("value" to next)) },
       )
@@ -213,7 +213,7 @@ class T3GlassSliderView(context: Context, appContext: AppContext) : ExpoView(con
   var minValue by mutableFloatStateOf(0f)
   var maxValue by mutableFloatStateOf(1f)
   var steps by mutableIntStateOf(0)
-  var enabled by mutableStateOf(true)
+  var controlEnabled by mutableStateOf(true)
   var dark by mutableStateOf(true)
   private val onValueChange by EventDispatcher()
   private val onValueChangeFinished by EventDispatcher()
@@ -224,7 +224,7 @@ class T3GlassSliderView(context: Context, appContext: AppContext) : ExpoView(con
         value = value,
         range = minValue..maxValue.coerceAtLeast(minValue + 0.0001f),
         steps = steps,
-        enabled = enabled,
+        enabled = controlEnabled,
         dark = dark,
         onValueChange = { next -> onValueChange(mapOf("value" to next)) },
         onFinished = { finalValue -> onValueChangeFinished(mapOf("value" to finalValue)) },
@@ -525,7 +525,7 @@ private fun GlassSegmentedComposable(
 class T3GlassButtonView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   var label by mutableStateOf("")
   var tone by mutableStateOf("secondary")
-  var enabled by mutableStateOf(true)
+  var controlEnabled by mutableStateOf(true)
   var loading by mutableStateOf(false)
   var dark by mutableStateOf(true)
   var fullWidth by mutableStateOf(false)
@@ -538,7 +538,7 @@ class T3GlassButtonView(context: Context, appContext: AppContext) : ExpoView(con
       GlassButtonComposable(
         label = label,
         tone = tone,
-        enabled = enabled && !loading,
+        enabled = controlEnabled && !loading,
         loading = loading,
         dark = dark,
         fullWidth = fullWidth,
