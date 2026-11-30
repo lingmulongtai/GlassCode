@@ -1,8 +1,4 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-
-import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
-import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
@@ -26,22 +22,37 @@ it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", 
 });
 
 it.each([
-  [undefined, "com.t3tools.t3code"],
-  ["development", "com.t3tools.t3code.dev"],
-  ["preview", "com.t3tools.t3code.preview"],
-  ["production", "com.t3tools.t3code"],
-])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
-  const config = await loadConfig(value);
-  expect(config.ios?.bundleIdentifier).toBe(identifier);
-  expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t3.codes lists it.
-  const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
-  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
-    `${config.ios?.appleTeamId}.${identifier}`,
+  [undefined, "GlassCode", "com.lingmulongtai.glasscode", "glasscode"],
+  ["development", "GlassCode Dev", "com.lingmulongtai.glasscode.dev", "glasscode-dev"],
+  ["preview", "GlassCode Preview", "com.lingmulongtai.glasscode.preview", "glasscode-preview"],
+  ["production", "GlassCode", "com.lingmulongtai.glasscode", "glasscode"],
+])(
+  "uses independent GlassCode identifiers for APP_VARIANT=%j so it coexists with official T3 Code",
+  async (value, expectedName, identifier, scheme) => {
+    const config = await loadConfig(value);
+    expect(config.name).toBe(expectedName);
+    expect(config.slug).toBe("glasscode");
+    expect(config.scheme).toBe(scheme);
+    expect(config.ios?.bundleIdentifier).toBe(identifier);
+    expect(config.android?.package).toBe(identifier);
+    expect(config.updates?.enabled).toBe(false);
+    expect(config.owner).toBeUndefined();
+    expect(config.extra?.glasscode).toEqual({
+      repository: "lingmulongtai/GlassCode",
+      unofficialFork: true,
+    });
+  },
+);
+
+it("registers CodexBar Inter and IBM Plex Mono fonts for Android", async () => {
+  const config = await loadConfig("production");
+  const fontPlugin = config.plugins?.find(
+    (entry): entry is [string, { android?: { fonts?: Array<{ fontFamily: string }> } }] =>
+      Array.isArray(entry) && entry[0] === "expo-font",
   );
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
-  ]);
-  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+  const families = fontPlugin?.[1]?.android?.fonts?.map((font) => font.fontFamily) ?? [];
+  expect(families).toContain("Inter-Regular");
+  expect(families).toContain("Inter-Medium");
+  expect(families).toContain("Inter-Bold");
+  expect(families).toContain("IBMPlexMono-Regular");
 });
