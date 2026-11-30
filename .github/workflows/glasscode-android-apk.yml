@@ -163,13 +163,15 @@ jobs:
           const fs = require("fs");
           const p = "app/build.gradle";
           const original = fs.readFileSync(p, "utf8");
-          const block = `
-        release {
-            storeFile file(findProperty("GLASSCODE_UPLOAD_STORE_FILE"))
-            storePassword findProperty("GLASSCODE_UPLOAD_STORE_PASSWORD")
-            keyAlias findProperty("GLASSCODE_UPLOAD_KEY_ALIAS")
-            keyPassword findProperty("GLASSCODE_UPLOAD_KEY_PASSWORD")
-        }`;
+          const block = [
+            "",
+            "        release {",
+            "            storeFile file(findProperty(\"GLASSCODE_UPLOAD_STORE_FILE\"))",
+            "            storePassword findProperty(\"GLASSCODE_UPLOAD_STORE_PASSWORD\")",
+            "            keyAlias findProperty(\"GLASSCODE_UPLOAD_KEY_ALIAS\")",
+            "            keyPassword findProperty(\"GLASSCODE_UPLOAD_KEY_PASSWORD\")",
+            "        }",
+          ].join("\n");
           if (!original.includes("signingConfigs {")) {
             throw new Error("Could not find signingConfigs block in app/build.gradle");
           }
