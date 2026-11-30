@@ -143,13 +143,13 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" && -n "${ANDROID_KEYSTORE_PASSWORD:-}" && -n "${ANDROID_KEY_ALIAS:-}" ]]; then
-            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > app/glasscode-release.keystore
-            cat >> gradle.properties <<EOF
-          GLASSCODE_UPLOAD_STORE_FILE=glasscode-release.keystore
-          GLASSCODE_UPLOAD_STORE_PASSWORD=${ANDROID_KEYSTORE_PASSWORD}
-          GLASSCODE_UPLOAD_KEY_ALIAS=${ANDROID_KEY_ALIAS}
-          GLASSCODE_UPLOAD_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}
-          EOF
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > app/glasscode-release.keystore
+            {
+              printf '\nGLASSCODE_UPLOAD_STORE_FILE=glasscode-release.keystore\n'
+              printf 'GLASSCODE_UPLOAD_STORE_PASSWORD=%s\n' "${ANDROID_KEYSTORE_PASSWORD}"
+              printf 'GLASSCODE_UPLOAD_KEY_ALIAS=%s\n' "${ANDROID_KEY_ALIAS}"
+              printf 'GLASSCODE_UPLOAD_KEY_PASSWORD=%s\n' "${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            } >> gradle.properties
             echo "configured=release" >> "$GITHUB_OUTPUT"
           else
             echo "configured=debug-fallback" >> "$GITHUB_OUTPUT"
@@ -162,20 +162,25 @@ jobs:
           node -e '
           const fs = require("fs");
           const p = "app/build.gradle";
-          let s = fs.readFileSync(p, "utf8");
+          const original = fs.readFileSync(p, "utf8");
           const block = `
-                  release {
-                      storeFile file(GLASSCODE_UPLOAD_STORE_FILE)
-                      storePassword GLASSCODE_UPLOAD_STORE_PASSWORD
-                      keyAlias GLASSCODE_UPLOAD_KEY_ALIAS
-                      keyPassword GLASSCODE_UPLOAD_KEY_PASSWORD
-                  }
-          `;
-          s = s.replace("signingConfigs {", "signingConfigs {" + block);
-          s = s.replace(/buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?signingConfig\s+signingConfigs\.debug/, (m) =>
-            m.replace("signingConfigs.debug", "signingConfigs.release")
-          );
-          fs.writeFileSync(p, s);
+        release {
+            storeFile file(findProperty("GLASSCODE_UPLOAD_STORE_FILE"))
+            storePassword findProperty("GLASSCODE_UPLOAD_STORE_PASSWORD")
+            keyAlias findProperty("GLASSCODE_UPLOAD_KEY_ALIAS")
+            keyPassword findProperty("GLASSCODE_UPLOAD_KEY_PASSWORD")
+        }`;
+          if (!original.includes("signingConfigs {")) {
+            throw new Error("Could not find signingConfigs block in app/build.gradle");
+          }
+          let updated = original.replace("signingConfigs {", "signingConfigs {" + block);
+          const releasePattern = /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/;
+          if (!releasePattern.test(updated)) {
+            throw new Error("Could not find release signingConfig in app/build.gradle");
+          }
+          updated = updated.replace(releasePattern, "$1signingConfig signingConfigs.release");
+          fs.writeFileSync(p, updated);
+          console.log("Wired persistent release keystore signing into app/build.gradle");
           '
 
       - name: Run native Liquid Glass Kotlin unit tests
@@ -186,7 +191,7 @@ jobs:
         working-directory: apps/mobile/android
         run: ./gradlew assembleRelease -PreactNativeArchitectures="${REACT_NATIVE_ARCHITECTURES}" --no-daemon
 
-      - name: Package APK artifact and SHA256SUMS
+      - name: Package and verify APK artifact and SHA256SUMS
         id: package
         working-directory: apps/mobile/android
         run: |
@@ -203,6 +208,15 @@ jobs:
           fi
           APK_NAME="GlassCode-v${{ steps.meta.outputs.version }}${VARIANT_SUFFIX}.apk"
           cp "${APK_SRC}" "dist/${APK_NAME}"
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -n "${APKSIGNER}" ]]; then
+            CERT_INFO="$("${APKSIGNER}" verify --print-certs "dist/${APK_NAME}")"
+            echo "${CERT_INFO}"
+            if [[ "${{ steps.signing.outputs.configured }}" == "release" ]] && grep -q "CN=Android Debug" <<<"${CERT_INFO}"; then
+              echo "ERROR: Expected release keystore signature but APK was signed with Android Debug key!" >&2
+              exit 1
+            fi
+          fi
           (cd dist && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
           ls -lh dist/
           cat dist/SHA256SUMS.txt
@@ -224,10 +238,37 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          APK_PATH="apps/mobile/android/dist/${{ steps.package.outputs.apk_name }}"
+          APK_NAME="${{ steps.package.outputs.apk_name }}"
+          APK_PATH="apps/mobile/android/dist/${APK_NAME}"
           SUM_PATH="apps/mobile/android/dist/SHA256SUMS.txt"
-          gh release create "${TAG}" "${APK_PATH}" "${SUM_PATH}" \
-            --title "GlassCode ${TAG}" \
-            --notes "Unofficial Android Liquid Glass edition derived from \`pingdotgg/t3code\`. Installs side-by-side as \`com.lingmulongtai.glasscode\`." \
-            --verify-tag || \
-          gh release upload "${TAG}" "${APK_PATH}" "${SUM_PATH}" --clobber
+          SHA256="$(awk '{print $1}' "${SUM_PATH}")"
+          NOTES_FILE="$(mktemp)"
+          cat > "${NOTES_FILE}" <<EOF
+          ## GlassCode ${TAG} (Android Liquid Glass Edition)
+
+          **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
+
+          ### Highlights
+          - **Native AGSL Liquid Glass** (\`modules/t3-liquid-glass\`): real-time edge refraction, chromatic dispersion, specular rim highlights, and dual-channel wallpaper/content backdrop sampling.
+          - **CodexBar-android UI & Controls**: floating Glisse \`GlassNavigationBar\` with live horizontal swipe pager sync, \`GlassTopBar\` scrim headers, frosted glass composer, Glisse switches/sliders/segmented controls, and \`SegmentTick\` haptics.
+          - **Daily Unsplash Wallpaper & Dev Glass Tuning**: curated daily photography rotation + optional personal Unsplash API key and live 4-group × 8-parameter AGSL tuning in **Settings → Appearance**.
+          - **Coexistence & In-App Updates**: installs side-by-side as \`com.lingmulongtai.glasscode\` alongside official T3 Code, with T3 Connect + LAN/Tailscale support and in-app GitHub Release update checks in **Settings → About**.
+
+          ### Verification
+          - Package ID: \`com.lingmulongtai.glasscode\`
+          - Architecture: \`${REACT_NATIVE_ARCHITECTURES}\`
+          - SHA-256 (\`${APK_NAME}\`): \`${SHA256}\`
+
+          > **Unofficial Fork Notice**: GlassCode is an independent personal fork derived from the MIT-licensed \`pingdotgg/t3code\` source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
+          EOF
+          sed -i 's/^          //' "${NOTES_FILE}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_PATH}" "${SUM_PATH}" --clobber
+            gh release edit "${TAG}" --title "GlassCode ${TAG}" --notes-file "${NOTES_FILE}" --latest
+          else
+            gh release create "${TAG}" "${APK_PATH}" "${SUM_PATH}" \
+              --title "GlassCode ${TAG}" \
+              --notes-file "${NOTES_FILE}" \
+              --latest \
+              --verify-tag
+          fi
