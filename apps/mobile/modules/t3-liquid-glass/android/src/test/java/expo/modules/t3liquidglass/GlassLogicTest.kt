@@ -1,0 +1,66 @@
+package expo.modules.t3liquidglass
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GlassLogicTest {
+  @Test
+  fun tabPositionClampsAndRespectsRtl() {
+    assertEquals(0f, glassTabPosition(0f, 300f, 3, rtl = false), 0.001f)
+    assertEquals(1f, glassTabPosition(150f, 300f, 3, rtl = false), 0.001f)
+    assertEquals(2f, glassTabPosition(300f, 300f, 3, rtl = false), 0.001f)
+    assertEquals(2f, glassTabPosition(0f, 300f, 3, rtl = true), 0.001f)
+    assertEquals(0f, glassTabPosition(300f, 300f, 3, rtl = true), 0.001f)
+  }
+
+  @Test
+  fun dragPositionPreservesAnchorAndReversesInRtl() {
+    assertEquals(1.5f, glassTabDragPosition(1f, 50f, 100f, 4, rtl = false), 0.001f)
+    assertEquals(0.5f, glassTabDragPosition(1f, 50f, 100f, 4, rtl = true), 0.001f)
+    assertEquals(3f, glassTabDragPosition(2f, 500f, 100f, 4, rtl = false), 0.001f)
+  }
+
+  @Test
+  fun switchAndSliderGeometryClampAndSnap() {
+    assertEquals(1f, glassSwitchPosition(0f, 40f, 20f, rtl = false), 0.001f)
+    assertEquals(0.5f, glassSwitchPosition(1f, 10f, 20f, rtl = true), 0.001f)
+    assertEquals(0.5f, glassSliderValue(0.46f, 0f..1f, steps = 3), 0.001f)
+    assertEquals(1f, glassSliderValue(1.8f, 0f..1f, steps = 0), 0.001f)
+  }
+
+  @Test
+  fun glassTuningResolvesCodexBarDefaultsAndClampsRanges() {
+    val style = GlassStyle()
+    val base = GlassMaterial(16f, 0.18f, 0.4f, 0.18f, 0.14f, 1.12f, 0.74f, 1f)
+    val resolved = style.containers.resolve(base)
+    assertEquals(8f, resolved.frost, 0.001f)
+    assertEquals(0.18f * 0.7f, resolved.bend, 0.001f)
+    assertEquals(0.3f, resolved.dispersion, 0.001f)
+    assertEquals(1.4f, resolved.saturation, 0.001f)
+    assertEquals(0.2f, resolved.tint, 0.001f)
+
+    val clamped = GlassTuning(frost = 999f, bend = -5f, reach = 0.01f).normalized()
+    assertEquals(40f, clamped.frost!!, 0.001f)
+    assertEquals(0f, clamped.bend!!, 0.001f)
+    assertEquals(0.25f, clamped.reach!!, 0.001f)
+  }
+
+  @Test
+  fun hapticGateCoalescesWithin80MsAndRespectsEnabled() {
+    var now = 1000L
+    var enabled = true
+    val gate = GlassHapticGate(enabled = { enabled }, clockMillis = { now })
+
+    assertTrue(gate.shouldEmit())
+    now += 40L
+    assertFalse(gate.shouldEmit())
+    now += 40L
+    assertTrue(gate.shouldEmit())
+
+    enabled = false
+    now += 200L
+    assertFalse(gate.shouldEmit())
+  }
+}

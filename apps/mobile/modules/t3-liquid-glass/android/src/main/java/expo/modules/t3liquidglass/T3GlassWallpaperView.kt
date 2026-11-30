@@ -1,0 +1,196 @@
+package expo.modules.t3liquidglass
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RenderNode
+import android.graphics.Shader
+import android.net.Uri
+import android.os.Build
+import expo.modules.kotlin.AppContext
+import expo.modules.kotlin.views.ExpoView
+import java.io.File
+import java.util.concurrent.Executors
+import kotlin.math.max
+
+/**
+ * Renders CodexBar-android's Liquid Glass background (ambient gradient + daily Unsplash photo +
+ * calibrated vertical scrim) and publishes a hardware RenderNode for frosted panels to refract.
+ */
+class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  var dark: Boolean = true
+    set(value) {
+      if (field == value) return
+      field = value
+      markBackdropDirty()
+    }
+
+  var wallpaperEnabled: Boolean = true
+    set(value) {
+      if (field == value) return
+      field = value
+      markBackdropDirty()
+    }
+
+  var imageUri: String? = null
+    set(value) {
+      if (field == value) return
+      field = value
+      loadBitmapAsync(value)
+    }
+
+  private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  private val cropMatrix = Matrix()
+  private val windowLocation = IntArray(2)
+  private val backdropNode: RenderNode? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassWallpaper") else null
+
+  @Volatile
+  private var decodedBitmap: Bitmap? = null
+  private var loadGeneration: Int = 0
+  private var dirty: Boolean = true
+  private var lastW: Int = 0
+  private var lastH: Int = 0
+
+  init {
+    setWillNotDraw(false)
+  }
+
+  private fun markBackdropDirty() {
+    dirty = true
+    invalidate()
+  }
+
+  private fun loadBitmapAsync(uri: String?) {
+    val targetGeneration = ++loadGeneration
+    if (uri.isNullOrBlank()) {
+      decodedBitmap = null
+      markBackdropDirty()
+      return
+    }
+    decodeExecutor.execute {
+      val bitmap = decodeWallpaperBitmap(uri)
+      post {
+        if (targetGeneration != loadGeneration) return@post
+        decodedBitmap = bitmap
+        markBackdropDirty()
+      }
+    }
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    markBackdropDirty()
+  }
+
+  override fun onDetachedFromWindow() {
+    super.onDetachedFromWindow()
+    T3GlassBackdropRegistry.wallpaper.clear(backdropNode)
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    if (width <= 0 || height <= 0) return
+    val node = backdropNode
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && canvas.isHardwareAccelerated) {
+      if (dirty || lastW != width || lastH != height || !node.hasDisplayList()) {
+        lastW = width
+        lastH = height
+        dirty = false
+        node.setPosition(0, 0, width, height)
+        val recording = node.beginRecording(width, height)
+        drawWallpaperLayers(recording, width.toFloat(), height.toFloat())
+        node.endRecording()
+        getLocationInWindow(windowLocation)
+        T3GlassBackdropRegistry.wallpaper.publish(
+          node = node,
+          x = windowLocation[0],
+          y = windowLocation[1],
+          w = width,
+          h = height,
+        )
+      }
+      canvas.drawRenderNode(node)
+    } else {
+      drawWallpaperLayers(canvas, width.toFloat(), height.toFloat())
+    }
+  }
+
+  private fun drawWallpaperLayers(canvas: Canvas, w: Float, h: Float) {
+    // Base Liquid Glass gradient from CodexBarThemeProfile.kt.
+    val gradientColors = if (dark) DARK_BG_COLORS else LIGHT_BG_COLORS
+    bgPaint.shader = LinearGradient(0f, 0f, w, h, gradientColors, null, Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+    val bitmap = if (wallpaperEnabled) decodedBitmap else null
+    if (bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
+      val scale = max(w / bitmap.width.toFloat(), h / bitmap.height.toFloat())
+      val dx = (w - bitmap.width * scale) * 0.5f
+      val dy = (h - bitmap.height * scale) * 0.5f
+      cropMatrix.reset()
+      cropMatrix.setScale(scale, scale)
+      cropMatrix.postTranslate(dx, dy)
+      canvas.drawBitmap(bitmap, cropMatrix, bitmapPaint)
+
+      // Exact CodexBar-android LiquidGlassWallpaper vertical scrim.
+      val shade = if (dark) Color.rgb(7, 16, 31) else Color.rgb(244, 245, 250)
+      val alphas = if (dark) DARK_SCRIM_ALPHAS else LIGHT_SCRIM_ALPHAS
+      val scrimColors = IntArray(alphas.size) { index ->
+        Color.argb((alphas[index] * 255f).toInt(), Color.red(shade), Color.green(shade), Color.blue(shade))
+      }
+      scrimPaint.shader = LinearGradient(
+        0f,
+        0f,
+        0f,
+        h,
+        scrimColors,
+        floatArrayOf(0f, 0.5f, 1f),
+        Shader.TileMode.CLAMP,
+      )
+      canvas.drawRect(0f, 0f, w, h, scrimPaint)
+    }
+  }
+
+  private fun decodeWallpaperBitmap(uriString: String): Bitmap? = runCatching {
+    val path = if (uriString.startsWith("file://")) Uri.parse(uriString).path else uriString
+    val file = path?.let(::File) ?: return@runCatching null
+    if (!file.isFile || file.length() <= 0L) return@runCatching null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth !in 1..MAX_IMAGE_EDGE || bounds.outHeight !in 1..MAX_IMAGE_EDGE) {
+      return@runCatching null
+    }
+    var sampleSize = 1
+    while (max(bounds.outWidth, bounds.outHeight) / sampleSize > TARGET_MAX_EDGE) {
+      sampleSize *= 2
+    }
+    BitmapFactory.decodeFile(
+      file.absolutePath,
+      BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+      },
+    )
+  }.getOrNull()
+
+  private companion object {
+    const val MAX_IMAGE_EDGE = 8192
+    const val TARGET_MAX_EDGE = 2400
+    val DARK_BG_COLORS = intArrayOf(0xFF111B36.toInt(), 0xFF29234A.toInt(), 0xFF162C47.toInt())
+    val LIGHT_BG_COLORS = intArrayOf(
+      0xFFDCEBFF.toInt(),
+      0xFFEEE7F8.toInt(),
+      0xFFF7E9EF.toInt(),
+      0xFFD8E9FC.toInt(),
+    )
+    val DARK_SCRIM_ALPHAS = floatArrayOf(0.76f, 0.34f, 0.52f)
+    val LIGHT_SCRIM_ALPHAS = floatArrayOf(0.76f, 0.26f, 0.38f)
+    val decodeExecutor = Executors.newSingleThreadExecutor()
+  }
+}

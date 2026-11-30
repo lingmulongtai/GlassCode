@@ -1,0 +1,759 @@
+package expo.modules.t3liquidglass
+
+import android.content.Context
+import android.view.ViewGroup
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import expo.modules.kotlin.AppContext
+import expo.modules.kotlin.viewevent.EventDispatcher
+import expo.modules.kotlin.views.ExpoView
+import kotlin.math.roundToInt
+
+/** Native Glisse Liquid Glass switch with elongated refracting pressed lens and horizontal drag. */
+class T3GlassSwitchView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  var checked by mutableStateOf(false)
+  var enabled by mutableStateOf(true)
+  var dark by mutableStateOf(true)
+  private val onValueChange by EventDispatcher()
+
+  init {
+    addComposeChild {
+      GlassSwitchComposable(
+        checked = checked,
+        enabled = enabled,
+        dark = dark,
+        onCheckedChange = { next -> onValueChange(mapOf("value" to next)) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun GlassSwitchComposable(
+  checked: Boolean,
+  enabled: Boolean,
+  dark: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+) {
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val speed = T3GlassRuntimeState.animationSpeed
+  val latestChecked by rememberUpdatedState(checked)
+  val latestChange by rememberUpdatedState(onCheckedChange)
+  val interaction = remember { MutableInteractionSource() }
+  val pressed by interaction.collectIsPressedAsState()
+  var dragPosition by remember { mutableStateOf<Float?>(null) }
+  GlassLiftHaptics(enabled && (pressed || dragPosition != null))
+  var downX by remember { mutableFloatStateOf(0f) }
+  var from by remember { mutableFloatStateOf(0f) }
+  val settled by animateFloatAsState(
+    targetValue = dragPosition ?: if (checked) 1f else 0f,
+    animationSpec = if (dragPosition != null) {
+      snap()
+    } else {
+      spring(dampingRatio = 1f, stiffness = AppAnimationSpeed.stiffness(1000f, speed))
+    },
+    label = "switch_pos",
+  )
+  val lift by animateFloatAsState(
+    targetValue = if (pressed || dragPosition != null) 1f else 0f,
+    animationSpec = spring(dampingRatio = 0.89f, stiffness = AppAnimationSpeed.stiffness(2000f, speed)),
+    label = "switch_lift",
+  )
+  val position = dragPosition ?: settled
+  val green = if (dark) Color(0xFF30D158) else Color(0xFF34C759)
+  val grey = if (dark) Color(0xFFEBEBF5).copy(alpha = 0.3f) else Color(0xFF3B3B42).copy(alpha = 0.3f)
+  val trackBackdrop = rememberComposeGlassBackdrop()
+
+  Box(
+    Modifier
+      .size(64.dp, 48.dp)
+      .toggleable(
+        value = checked,
+        enabled = enabled,
+        role = Role.Switch,
+        interactionSource = interaction,
+        indication = null,
+        onValueChange = onCheckedChange,
+      )
+      .pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        awaitEachGesture {
+          downX = awaitFirstDown(requireUnconsumed = false).position.x
+          waitForUpOrCancellation()
+        }
+      }
+      .pointerInput(enabled, rtl) {
+        if (!enabled) return@pointerInput
+        detectHorizontalDragGestures(
+          onDragStart = {
+            from = if (latestChecked) 1f else 0f
+            dragPosition = from
+          },
+          onHorizontalDrag = { change, _ ->
+            change.consume()
+            dragPosition = glassSwitchPosition(from, change.position.x - downX, 21.7.dp.toPx(), rtl)
+          },
+          onDragEnd = {
+            val next = dragPosition?.let { it > 0.5f }
+            dragPosition = null
+            if (next != null && next != latestChecked) latestChange(next)
+          },
+          onDragCancel = { dragPosition = null },
+        )
+      },
+    contentAlignment = Alignment.Center,
+  ) {
+    val track = lerp(grey, green, position.coerceIn(0f, 1f))
+    Box(Modifier.size(60.dp, 25.125.dp).graphicsLayer { alpha = if (enabled) 1f else 0.35f }) {
+      Box(Modifier.matchParentSize().composeGlassBackdropSource(trackBackdrop).background(track, CircleShape))
+      val visual = if (rtl) 1f - position else position
+      ComposeGlassSurface(
+        localBackdrop = if (lift > 0.01f) trackBackdrop else null,
+        nativeChannel = if (lift > 0.01f) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
+        shape = CircleShape,
+        tint = Color.White.copy(alpha = 0.94f - lift * 0.48f),
+        fallback = Color.White,
+        rim = Color.White.copy(alpha = 0.95f),
+        blurRadius = 2.dp,
+        refraction = 0.45f + lift * 0.35f,
+        elevation = 2.dp,
+        modifier = Modifier
+          .align(AbsoluteAlignment.TopLeft)
+          .size(35.6.dp, 22.4.dp)
+          .absoluteOffset {
+            IntOffset((1.35.dp.toPx() + 21.7.dp.toPx() * visual).roundToInt(), 1.35.dp.roundToPx())
+          }
+          .graphicsLayer {
+            scaleX = 1f + lift * 0.385f
+            scaleY = 1f + lift * 0.385f
+          },
+      ) {
+        Box(
+          Modifier
+            .fillMaxWidth(0.90f)
+            .height(18.dp)
+            .background(track.copy(alpha = lift * 0.25f), CircleShape),
+        )
+      }
+    }
+  }
+}
+
+/** Native Glisse Liquid Glass slider with slim track and stretched refracting thumb lens. */
+class T3GlassSliderView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  var value by mutableFloatStateOf(0f)
+  var minValue by mutableFloatStateOf(0f)
+  var maxValue by mutableFloatStateOf(1f)
+  var steps by mutableIntStateOf(0)
+  var enabled by mutableStateOf(true)
+  var dark by mutableStateOf(true)
+  private val onValueChange by EventDispatcher()
+  private val onValueChangeFinished by EventDispatcher()
+
+  init {
+    addComposeChild {
+      GlassSliderComposable(
+        value = value,
+        range = minValue..maxValue.coerceAtLeast(minValue + 0.0001f),
+        steps = steps,
+        enabled = enabled,
+        dark = dark,
+        onValueChange = { next -> onValueChange(mapOf("value" to next)) },
+        onFinished = { finalValue -> onValueChangeFinished(mapOf("value" to finalValue)) },
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GlassSliderComposable(
+  value: Float,
+  range: ClosedFloatingPointRange<Float>,
+  steps: Int,
+  enabled: Boolean,
+  dark: Boolean,
+  onValueChange: (Float) -> Unit,
+  onFinished: (Float) -> Unit,
+) {
+  val interaction = remember { MutableInteractionSource() }
+  val pressed by interaction.collectIsPressedAsState()
+  val dragged by interaction.collectIsDraggedAsState()
+  val speed = T3GlassRuntimeState.animationSpeed
+  GlassLiftHaptics(enabled && (pressed || dragged))
+  val lift by animateFloatAsState(
+    targetValue = if (pressed || dragged) 1f else 0f,
+    animationSpec = spring(dampingRatio = 0.89f, stiffness = AppAnimationSpeed.stiffness(2000f, speed)),
+    label = "slider_lift",
+  )
+  var rawValue by remember(range, steps) { mutableFloatStateOf(value) }
+  val interacting = pressed || dragged
+  LaunchedEffect(value, interacting) { if (!interacting) rawValue = value }
+  val visualValue = if (interacting) rawValue else value
+  val onSurface = if (dark) Color(0xFFF2F2F7) else Color(0xFF111114)
+  val fill = if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
+  val trackBackdrop = rememberComposeGlassBackdrop()
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+  Slider(
+    value = visualValue.coerceIn(range.start, range.endInclusive),
+    onValueChange = { raw ->
+      rawValue = raw
+      val selected = glassSliderValue(raw, range, steps)
+      if (selected != value) onValueChange(selected)
+    },
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 48.dp)
+      .then(
+        if (steps > 0) {
+          Modifier.semantics { progressBarRangeInfo = ProgressBarRangeInfo(value, range, steps) }
+        } else {
+          Modifier
+        },
+      ),
+    enabled = enabled,
+    valueRange = range,
+    steps = 0,
+    onValueChangeFinished = {
+      onFinished(glassSliderValue(rawValue, range, steps))
+    },
+    interactionSource = interaction,
+    thumb = {
+      ComposeGlassSurface(
+        localBackdrop = if (lift > 0.01f) trackBackdrop else null,
+        nativeChannel = if (lift > 0.01f) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
+        shape = CircleShape,
+        tint = Color.White.copy(alpha = 0.94f - lift * 0.70f),
+        fallback = Color.White,
+        rim = Color.White.copy(alpha = 0.95f),
+        blurRadius = 2.dp,
+        refraction = 0.45f + lift * 0.35f,
+        elevation = 3.dp,
+        modifier = Modifier.size(36.dp, 24.dp).graphicsLayer {
+          scaleX = 1f + lift * 0.667f
+          scaleY = 1f + lift * 0.667f
+          alpha = if (enabled) 1f else 0.5f
+        },
+      ) {
+        Canvas(Modifier.fillMaxSize()) {
+          val middle = size.height / 2
+          val inset = 3.dp.toPx()
+          drawLine(
+            onSurface.copy(alpha = 0.18f * lift),
+            Offset(inset, middle),
+            Offset(size.width - inset, middle),
+            8.dp.toPx(),
+            StrokeCap.Round,
+          )
+          if (visualValue > range.start) {
+            val from = if (rtl) size.width - inset else inset
+            drawLine(
+              fill.copy(alpha = 0.25f * lift),
+              Offset(from, middle),
+              Offset(size.width / 2, middle),
+              8.dp.toPx(),
+              StrokeCap.Round,
+            )
+          }
+        }
+      }
+    },
+    track = {
+      val span = range.endInclusive - range.start
+      val fraction = if (span > 0f) ((visualValue - range.start) / span).coerceIn(0f, 1f) else 0f
+      Canvas(Modifier.fillMaxWidth().height(40.dp).composeGlassBackdropSource(trackBackdrop)) {
+        val middle = size.height / 2
+        val start = if (rtl) size.width else 0f
+        val end = if (rtl) size.width * (1f - fraction) else size.width * fraction
+        drawLine(
+          onSurface.copy(alpha = 0.12f),
+          Offset(0f, middle),
+          Offset(size.width, middle),
+          6.dp.toPx(),
+          StrokeCap.Round,
+        )
+        drawLine(
+          fill.copy(alpha = if (enabled) 1f else 0.35f),
+          Offset(start, middle),
+          Offset(end, middle),
+          6.dp.toPx(),
+          StrokeCap.Round,
+        )
+      }
+    },
+  )
+}
+
+/** Native Glisse segmented control with press-and-drag refracting glass pill. */
+class T3GlassSegmentedControlView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  var labels by mutableStateOf<List<String>>(emptyList())
+  var selectedIndex by mutableIntStateOf(0)
+  var dark by mutableStateOf(true)
+  var nested by mutableStateOf(false)
+  private val onSelect by EventDispatcher()
+
+  init {
+    addComposeChild {
+      GlassSegmentedComposable(
+        labels = labels,
+        selected = selectedIndex,
+        dark = dark,
+        nested = nested,
+        onSelect = { index -> onSelect(mapOf("index" to index)) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun GlassSegmentedComposable(
+  labels: List<String>,
+  selected: Int,
+  dark: Boolean,
+  nested: Boolean,
+  onSelect: (Int) -> Unit,
+) {
+  if (labels.isEmpty()) return
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val speed = T3GlassRuntimeState.animationSpeed
+  val latestSelected by rememberUpdatedState(selected)
+  val latestSelect by rememberUpdatedState(onSelect)
+  val lensBackdrop = rememberComposeGlassBackdrop()
+  var dragPosition by remember { mutableStateOf<Float?>(null) }
+  var pressedIndex by remember { mutableStateOf<Int?>(null) }
+  GlassLiftHaptics(pressedIndex != null || dragPosition != null)
+  var anchor by remember { mutableFloatStateOf(0f) }
+  var downX by remember { mutableFloatStateOf(0f) }
+  val target = dragPosition ?: pressedIndex?.toFloat() ?: selected.coerceIn(labels.indices).toFloat()
+  val position by animateFloatAsState(
+    targetValue = target,
+    animationSpec = spring(
+      dampingRatio = if (dragPosition != null) 0.94f else 0.92f,
+      stiffness = AppAnimationSpeed.stiffness(if (dragPosition != null) 2500f else 1024f, speed),
+    ),
+    label = "seg_pos",
+  )
+  val lift by animateFloatAsState(
+    targetValue = if (dragPosition != null || pressedIndex != null) 1f else 0f,
+    animationSpec = spring(dampingRatio = 0.92f, stiffness = AppAnimationSpeed.stiffness(676f, speed)),
+    label = "seg_lift",
+  )
+  BoxWithConstraints(
+    Modifier
+      .fillMaxWidth()
+      .height(48.dp)
+      .selectableGroup()
+      .pointerInput(labels.size, rtl) {
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false)
+          downX = down.position.x
+          pressedIndex = glassTabPosition(down.position.x, size.width.toFloat(), labels.size, rtl).roundToInt()
+          try {
+            waitForUpOrCancellation()
+          } finally {
+            pressedIndex = null
+          }
+        }
+      }
+      .pointerInput(labels.size, rtl) {
+        detectHorizontalDragGestures(
+          onDragStart = {
+            anchor = glassTabPosition(downX, size.width.toFloat(), labels.size, rtl).roundToInt().toFloat()
+            dragPosition = anchor
+          },
+          onHorizontalDrag = { change, _ ->
+            change.consume()
+            val slotWidth = size.width.toFloat() / labels.size
+            dragPosition = glassTabDragPosition(anchor, change.position.x - downX, slotWidth, labels.size, rtl)
+          },
+          onDragEnd = {
+            val idx = dragPosition?.roundToInt()
+            dragPosition = null
+            if (idx != null && idx != latestSelected) latestSelect(idx)
+          },
+          onDragCancel = { dragPosition = null },
+        )
+      },
+  ) {
+    val cell = maxWidth / labels.size
+    val visual = if (rtl) labels.lastIndex - position else position
+    val foreground = if (dark) Color.White else Color(0xFF111114)
+    val trackFallback = if (nested) {
+      if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+    } else {
+      if (dark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)
+    }
+    Box(Modifier.fillMaxSize().composeGlassBackdropSource(lensBackdrop)) {
+      ComposeGlassSurface(
+        nativeChannel = if (nested) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
+        shape = CircleShape,
+        tint = if (dark) Color(0xFF282828).copy(alpha = 0.62f) else Color(0xFF767680).copy(alpha = 0.12f),
+        fallback = trackFallback,
+        rim = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f),
+        modifier = Modifier.fillMaxWidth().height(34.dp).align(Alignment.Center),
+        blurRadius = 3.dp,
+        refraction = 0f,
+        elevation = if (dark) 0.dp else 1.dp,
+      ) {}
+    }
+    ComposeGlassSurface(
+      localBackdrop = lensBackdrop,
+      shape = CircleShape,
+      tint = if (dark) {
+        Color(0xFFEBEBF5).copy(alpha = 0.30f * (1f - lift))
+      } else {
+        Color.White.copy(alpha = 1f - lift * 0.97f)
+      },
+      fallback = if (dark) Color(0xFF3A3A3C) else Color.White,
+      rim = Color.White.copy(alpha = if (dark) 0.15f else 0.40f),
+      modifier = Modifier
+        .align(AbsoluteAlignment.TopLeft)
+        .width(cell - 4.dp)
+        .height(30.dp)
+        .absoluteOffset { IntOffset((2.dp.toPx() + cell.toPx() * visual).roundToInt(), 9.dp.roundToPx()) }
+        .graphicsLayer {
+          scaleX = 1f + lift * (24.dp.toPx() / (cell - 4.dp).toPx().coerceAtLeast(1f))
+          scaleY = 1f + lift * (16f / 30f)
+        },
+      blurRadius = 0.1.dp,
+      refraction = 0.55f * lift,
+      elevation = lift.dp * if (dark) 0 else 4,
+    ) {}
+    Row(Modifier.fillMaxSize()) {
+      labels.forEachIndexed { index, label ->
+        val interaction = remember { MutableInteractionSource() }
+        val focused by interaction.collectIsFocusedAsState()
+        Box(
+          Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .then(if (focused) Modifier.border(2.dp, Color(0xFF6E9BFF), CircleShape) else Modifier)
+            .selectable(
+              selected = index == selected,
+              onClick = { onSelect(index) },
+              role = Role.Tab,
+              interactionSource = interaction,
+              indication = null,
+            ),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = label,
+            color = foreground,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
+            fontWeight = if (index == selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+  }
+}
+
+/** Native Glisse Liquid Glass button with press-widening lens spring physics. */
+class T3GlassButtonView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  var label by mutableStateOf("")
+  var tone by mutableStateOf("secondary")
+  var enabled by mutableStateOf(true)
+  var loading by mutableStateOf(false)
+  var dark by mutableStateOf(true)
+  var fullWidth by mutableStateOf(false)
+  var containerColor by mutableIntStateOf(0)
+  var contentColor by mutableIntStateOf(0)
+  private val onPress by EventDispatcher()
+
+  init {
+    addComposeChild {
+      GlassButtonComposable(
+        label = label,
+        tone = tone,
+        enabled = enabled && !loading,
+        loading = loading,
+        dark = dark,
+        fullWidth = fullWidth,
+        customContainer = containerColor,
+        customContent = contentColor,
+        onClick = { onPress(emptyMap<String, Any>()) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun GlassButtonComposable(
+  label: String,
+  tone: String,
+  enabled: Boolean,
+  loading: Boolean,
+  dark: Boolean,
+  fullWidth: Boolean,
+  customContainer: Int,
+  customContent: Int,
+  onClick: () -> Unit,
+) {
+  val interaction = remember { MutableInteractionSource() }
+  val pressed by interaction.collectIsPressedAsState()
+  val speed = T3GlassRuntimeState.animationSpeed
+  GlassLiftHaptics(enabled && pressed)
+  var widthPx by remember { mutableIntStateOf(0) }
+  val lift by animateFloatAsState(
+    targetValue = if (pressed && enabled) 1f else 0f,
+    animationSpec = spring(dampingRatio = 0.89f, stiffness = AppAnimationSpeed.stiffness(2000f, speed)),
+    label = "btn_lift",
+  )
+  val isText = tone == "text"
+  val tint = when {
+    isText -> Color.Transparent
+    customContainer != 0 -> Color(customContainer).copy(alpha = if (tone == "secondary") 0.56f else 0.86f)
+    tone == "primary" -> Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF).copy(alpha = 0.88f)
+    tone == "danger" -> Color(if (dark) 0xFFFF6961 else 0xFFD93025).copy(alpha = 0.88f)
+    else -> (if (dark) Color(0xFF2C2C2E) else Color.White).copy(alpha = 0.56f)
+  }
+  val foreground = when {
+    customContent != 0 -> Color(customContent)
+    tone == "primary" -> if (dark) Color(0xFF00215E) else Color.White
+    tone == "danger" -> Color.White
+    tone == "text" -> Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF)
+    else -> if (dark) Color(0xFFF2F2F7) else Color(0xFF111114)
+  }
+  val widthModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier
+
+  Box(
+    modifier = widthModifier
+      .heightIn(min = 48.dp)
+      .onSizeChanged { widthPx = it.width }
+      .clickable(
+        enabled = enabled,
+        role = Role.Button,
+        interactionSource = interaction,
+        indication = null,
+        onClick = onClick,
+      ),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (!isText) {
+      ComposeGlassSurface(
+        nativeChannel = GlassBackdropChannel.WALLPAPER,
+        shape = CircleShape,
+        tint = tint.copy(alpha = tint.alpha * (1f - lift * 0.25f) * if (enabled) 1f else 0.45f),
+        fallback = tint.copy(alpha = if (enabled) 0.92f else 0.45f),
+        rim = Color.White.copy(alpha = if (dark) 0.20f else 0.65f),
+        blurRadius = 6.dp,
+        refraction = 0.35f + lift * 0.30f,
+        elevation = if (enabled) 3.dp else 0.dp,
+        modifier = Modifier
+          .matchParentSize()
+          .graphicsLayer {
+            val extra = 10.dp.toPx()
+            val w = widthPx.toFloat().coerceAtLeast(1f)
+            scaleX = 1f + lift * (extra / w)
+            scaleY = 1f + lift * 0.08f
+          },
+      ) {}
+    }
+    Row(
+      modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (loading) {
+        CircularProgressIndicator(
+          modifier = Modifier.size(16.dp),
+          strokeWidth = 2.dp,
+          color = foreground,
+        )
+      }
+      Text(
+        text = label,
+        color = foreground.copy(alpha = if (enabled) 1f else 0.48f),
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+/** Floating Liquid Glass Compose FAB aligned beside the floating GlassNavigationBar. */
+class T3GlassFabView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  var label by mutableStateOf("New thread")
+  var expanded by mutableStateOf(false)
+  var dark by mutableStateOf(true)
+  var accentColor by mutableIntStateOf(0)
+  var contentColor by mutableIntStateOf(0)
+  private val onPress by EventDispatcher()
+
+  init {
+    addComposeChild {
+      GlassFabComposable(
+        label = label,
+        expanded = expanded,
+        dark = dark,
+        accentColor = accentColor,
+        contentColor = contentColor,
+        onClick = { onPress(emptyMap<String, Any>()) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun GlassFabComposable(
+  label: String,
+  expanded: Boolean,
+  dark: Boolean,
+  accentColor: Int,
+  contentColor: Int,
+  onClick: () -> Unit,
+) {
+  val interaction = remember { MutableInteractionSource() }
+  val pressed by interaction.collectIsPressedAsState()
+  val speed = T3GlassRuntimeState.animationSpeed
+  GlassLiftHaptics(pressed)
+  val lift by animateFloatAsState(
+    targetValue = if (pressed) 1f else 0f,
+    animationSpec = spring(dampingRatio = 0.89f, stiffness = AppAnimationSpeed.stiffness(2000f, speed)),
+    label = "fab_lift",
+  )
+  val fill = if (accentColor != 0) Color(accentColor) else Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF)
+  val fg = if (contentColor != 0) Color(contentColor) else Color.White
+
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .clickable(
+        role = Role.Button,
+        interactionSource = interaction,
+        indication = null,
+        onClick = onClick,
+      ),
+    contentAlignment = Alignment.Center,
+  ) {
+    ComposeGlassSurface(
+      nativeChannel = GlassBackdropChannel.CONTENT,
+      shape = CircleShape,
+      tint = fill.copy(alpha = 0.86f - lift * 0.22f),
+      fallback = fill,
+      rim = Color.White.copy(alpha = if (dark) 0.34f else 0.72f),
+      blurRadius = 4.dp,
+      refraction = 0.45f + lift * 0.30f,
+      elevation = if (dark) 4.dp else 8.dp,
+      tuningGroup = GlassSurfaceGroup.NAVIGATION,
+      modifier = Modifier
+        .fillMaxSize()
+        .graphicsLayer {
+          scaleX = 1f + lift * 0.08f
+          scaleY = 1f + lift * 0.08f
+        },
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = if (expanded) 18.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          painter = painterResource(R.drawable.t3_new_thread),
+          contentDescription = label,
+          tint = fg,
+          modifier = Modifier.size(24.dp),
+        )
+        if (expanded) {
+          Text(
+            text = label,
+            color = fg,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+  }
+}
+
+internal fun ExpoView.addComposeChild(content: @Composable () -> Unit) {
+  addView(
+    ComposeView(context).apply {
+      setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+      layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+      )
+      setContent(content)
+    },
+  )
+}

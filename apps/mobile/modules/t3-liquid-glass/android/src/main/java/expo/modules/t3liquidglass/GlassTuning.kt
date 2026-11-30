@@ -1,0 +1,182 @@
+package expo.modules.t3liquidglass
+
+import org.json.JSONObject
+import kotlin.math.roundToLong
+
+enum class GlassSurfaceGroup {
+  CONTAINERS,
+  HEADER,
+  NAVIGATION,
+  CONTROLS;
+
+  companion object {
+    fun fromKey(key: String?): GlassSurfaceGroup = when (key?.lowercase()) {
+      "header" -> HEADER
+      "navigation", "tabbar", "tabs" -> NAVIGATION
+      "controls", "control" -> CONTROLS
+      else -> CONTAINERS
+    }
+  }
+}
+
+enum class GlassParameter(val min: Float, val max: Float) {
+  FROST(0f, 40f),
+  BEND(0f, 2f),
+  DISPERSION(0f, 1f),
+  RIM(0f, 1f),
+  SHINE(0f, 1f),
+  SATURATION(0f, 2f),
+  TINT(0f, 1f),
+  REACH(0.25f, 2f),
+}
+
+object AppAnimationSpeed {
+  const val DEFAULT = 1f
+  const val MIN = 0.25f
+  const val MAX = 3f
+
+  fun normalize(value: Float): Float =
+    if (value.isFinite()) value.coerceIn(MIN, MAX) else DEFAULT
+
+  fun durationScale(speed: Float): Float = 1f / normalize(speed)
+
+  fun durationMillis(base: Long, speed: Float): Long =
+    (base * durationScale(speed)).roundToLong()
+
+  fun stiffness(base: Float, speed: Float): Float {
+    val s = normalize(speed)
+    return base * s * s
+  }
+}
+
+/** Null keeps each component's base material, including pressed/resting transitions. */
+data class GlassTuning(
+  val frost: Float? = null,
+  val bend: Float? = null,
+  val dispersion: Float? = null,
+  val rim: Float? = null,
+  val shine: Float? = null,
+  val saturation: Float? = null,
+  val tint: Float? = null,
+  val reach: Float? = null,
+) {
+  fun value(parameter: GlassParameter): Float? = when (parameter) {
+    GlassParameter.FROST -> frost
+    GlassParameter.BEND -> bend
+    GlassParameter.DISPERSION -> dispersion
+    GlassParameter.RIM -> rim
+    GlassParameter.SHINE -> shine
+    GlassParameter.SATURATION -> saturation
+    GlassParameter.TINT -> tint
+    GlassParameter.REACH -> reach
+  }
+
+  fun withValue(parameter: GlassParameter, value: Float?): GlassTuning {
+    val safe = value?.takeIf { it.isFinite() }?.coerceIn(parameter.min, parameter.max)
+    return when (parameter) {
+      GlassParameter.FROST -> copy(frost = safe)
+      GlassParameter.BEND -> copy(bend = safe)
+      GlassParameter.DISPERSION -> copy(dispersion = safe)
+      GlassParameter.RIM -> copy(rim = safe)
+      GlassParameter.SHINE -> copy(shine = safe)
+      GlassParameter.SATURATION -> copy(saturation = safe)
+      GlassParameter.TINT -> copy(tint = safe)
+      GlassParameter.REACH -> copy(reach = safe)
+    }
+  }
+
+  fun normalized(): GlassTuning =
+    GlassParameter.entries.fold(this) { acc, param -> acc.withValue(param, value(param)) }
+
+  fun resolve(base: GlassMaterial): GlassMaterial {
+    val safe = normalized()
+    return GlassMaterial(
+      frost = safe.frost ?: base.frost,
+      bend = base.bend * (safe.bend ?: 1f),
+      dispersion = safe.dispersion ?: base.dispersion,
+      rim = safe.rim ?: base.rim,
+      shine = safe.shine ?: base.shine,
+      saturation = safe.saturation ?: base.saturation,
+      tint = safe.tint ?: base.tint,
+      reach = base.reach * (safe.reach ?: 1f),
+    )
+  }
+
+  companion object {
+    fun fromJson(obj: JSONObject?): GlassTuning {
+      if (obj == null) return GlassTuning()
+      fun optFloat(key: String): Float? =
+        if (obj.has(key) && !obj.isNull(key)) obj.optDouble(key, Double.NaN).toFloat() else null
+      return GlassTuning(
+        frost = optFloat("frost"),
+        bend = optFloat("bend"),
+        dispersion = optFloat("dispersion"),
+        rim = optFloat("rim"),
+        shine = optFloat("shine"),
+        saturation = optFloat("saturation"),
+        tint = optFloat("tint"),
+        reach = optFloat("reach"),
+      ).normalized()
+    }
+  }
+}
+
+data class GlassMaterial(
+  val frost: Float,
+  val bend: Float,
+  val dispersion: Float,
+  val rim: Float,
+  val shine: Float,
+  val saturation: Float,
+  val tint: Float,
+  val reach: Float,
+)
+
+/** Matches CodexBar-android v0.16.6 Liquid Glass default material presets. */
+data class GlassStyle(
+  val containers: GlassTuning = GlassTuning(
+    frost = 8f,
+    bend = 0.7f,
+    dispersion = 0.3f,
+    shine = 0.15f,
+    saturation = 1.4f,
+    tint = 0.2f,
+    reach = 1f,
+  ),
+  val header: GlassTuning = GlassTuning(),
+  val navigation: GlassTuning = GlassTuning(),
+  val controls: GlassTuning = GlassTuning(),
+) {
+  fun tuning(group: GlassSurfaceGroup): GlassTuning = when (group) {
+    GlassSurfaceGroup.CONTAINERS -> containers
+    GlassSurfaceGroup.HEADER -> header
+    GlassSurfaceGroup.NAVIGATION -> navigation
+    GlassSurfaceGroup.CONTROLS -> controls
+  }
+
+  fun normalized(): GlassStyle = copy(
+    containers = containers.normalized(),
+    header = header.normalized(),
+    navigation = navigation.normalized(),
+    controls = controls.normalized(),
+  )
+
+  companion object {
+    fun fromJson(raw: String?): GlassStyle {
+      if (raw.isNullOrBlank()) return GlassStyle()
+      return runCatching {
+        val root = JSONObject(raw)
+        GlassStyle(
+          containers = if (root.has("containers")) {
+            GlassTuning.fromJson(root.optJSONObject("containers"))
+          } else {
+            GlassStyle().containers
+          },
+          header = GlassTuning.fromJson(root.optJSONObject("header")),
+          navigation = GlassTuning.fromJson(root.optJSONObject("navigation")),
+          controls = GlassTuning.fromJson(root.optJSONObject("controls")),
+        ).normalized()
+      }.getOrElse { GlassStyle() }
+    }
+  }
+}
