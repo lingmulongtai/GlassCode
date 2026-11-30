@@ -48,6 +48,8 @@ import {
   installAppearanceRuntime,
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
+import { GlassWallpaperBackdrop } from "./features/liquid-glass/GlassWallpaperBackdrop";
+import { LiquidGlassProvider } from "./features/liquid-glass/LiquidGlassProvider";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
@@ -277,9 +279,11 @@ export default function App() {
     <RegistryContext.Provider value={appAtomRegistry}>
       <CloudAuthProvider>
         <AppearancePreferencesProvider>
-          <I18nProvider>
-            <AppContent />
-          </I18nProvider>
+          <LiquidGlassProvider>
+            <I18nProvider>
+              <AppContent />
+            </I18nProvider>
+          </LiquidGlassProvider>
         </AppearancePreferencesProvider>
       </CloudAuthProvider>
     </RegistryContext.Provider>
@@ -312,7 +316,16 @@ function AppContent() {
       >
         <KeyboardProvider statusBarTranslucent>
           <SafeAreaProvider>
-            <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
+            <GlassWallpaperBackdrop />
+            <StatusBar
+              barStyle={
+                Platform.OS === "android"
+                  ? "light-content"
+                  : themeAppearance === "dark"
+                    ? "light-content"
+                    : "dark-content"
+              }
+            />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>

@@ -6,14 +6,14 @@ import { resolveAndroidNavigationStyle } from "../../../lib/androidNavigationSty
 it.each([
   [undefined, "Samsung", false, "one-ui"],
   [undefined, "samsung", false, "one-ui"],
-  [undefined, "Google", false, "material"],
-  [undefined, null, false, "material"],
+  [undefined, "Google", false, "one-ui"],
+  [undefined, null, false, "one-ui"],
   [undefined, "Google", true, "one-ui"],
-  ["material", "Samsung", false, "material"],
+  ["material", "Samsung", false, "one-ui"],
   ["one-ui", "Google", false, "one-ui"],
-  ["material", "Google", true, "material"],
+  ["material", "Google", true, "one-ui"],
 ] as const)(
-  "resolves navigation preference %s on %s with preview %s",
+  "resolves Liquid Glass floating navigation for preference %s on %s with preview %s",
   (preference, manufacturer, preview, expected) => {
     expect(resolveAndroidNavigationStyle(preference, manufacturer, preview)).toBe(expected);
   },

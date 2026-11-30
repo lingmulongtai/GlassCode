@@ -25,6 +25,11 @@ import {
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
+import {
+  normalizeGlassDeveloperSettings,
+  type GlassDeveloperSettings,
+} from "../lib/liquidGlass";
+import { isWallpaperUrl, type WallpaperPhoto } from "../lib/liquidGlassWallpaper";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
@@ -201,6 +206,13 @@ export interface Preferences {
   readonly workspaceSelections?: WorkspaceSelections;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
+  readonly glassDeveloperSettings?: GlassDeveloperSettings;
+  readonly hapticsEnabled?: boolean;
+  readonly wallpaperEnabled?: boolean;
+  readonly wallpaperDate?: string;
+  readonly wallpaperPhoto?: WallpaperPhoto;
+  readonly wallpaperFileUri?: string;
+  readonly wallpaperHasAccessKey?: boolean;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -296,6 +308,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workspaceSelections?: WorkspaceSelections;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
+    glassDeveloperSettings?: GlassDeveloperSettings;
+    hapticsEnabled?: boolean;
+    wallpaperEnabled?: boolean;
+    wallpaperDate?: string;
+    wallpaperPhoto?: WallpaperPhoto;
+    wallpaperFileUri?: string;
+    wallpaperHasAccessKey?: boolean;
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -362,8 +381,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;
   }
   if (typeof parsed.baseFontSize === "number") preferences.baseFontSize = parsed.baseFontSize;
-  if (parsed.fontId === "system" || parsed.fontId === "dm-sans") preferences.fontId = parsed.fontId;
-  if (parsed.monoFontId === "system" || parsed.monoFontId === "meslo") {
+  if (parsed.fontId === "inter" || parsed.fontId === "system" || parsed.fontId === "dm-sans") {
+    preferences.fontId = parsed.fontId;
+  }
+  if (
+    parsed.monoFontId === "ibm-plex-mono" ||
+    parsed.monoFontId === "system" ||
+    parsed.monoFontId === "meslo"
+  ) {
     preferences.monoFontId = parsed.monoFontId;
   }
   if (typeof parsed.terminalFontSize === "number" || parsed.terminalFontSize === null) {
@@ -496,7 +521,47 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.issueSavedViews)) {
     preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView);
   }
+  if (parsed.glassDeveloperSettings !== undefined) {
+    preferences.glassDeveloperSettings = normalizeGlassDeveloperSettings(
+      parsed.glassDeveloperSettings,
+    );
+  }
+  if (typeof parsed.hapticsEnabled === "boolean") {
+    preferences.hapticsEnabled = parsed.hapticsEnabled;
+  }
+  if (typeof parsed.wallpaperEnabled === "boolean") {
+    preferences.wallpaperEnabled = parsed.wallpaperEnabled;
+  }
+  if (typeof parsed.wallpaperDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.wallpaperDate)) {
+    preferences.wallpaperDate = parsed.wallpaperDate;
+  }
+  if (isStoredWallpaperPhoto(parsed.wallpaperPhoto)) {
+    preferences.wallpaperPhoto = parsed.wallpaperPhoto;
+  }
+  if (typeof parsed.wallpaperFileUri === "string" && parsed.wallpaperFileUri.length > 0) {
+    preferences.wallpaperFileUri = parsed.wallpaperFileUri;
+  }
+  if (typeof parsed.wallpaperHasAccessKey === "boolean") {
+    preferences.wallpaperHasAccessKey = parsed.wallpaperHasAccessKey;
+  }
   return preferences;
+}
+
+function isStoredWallpaperPhoto(value: unknown): value is WallpaperPhoto {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    record.id.length > 0 &&
+    typeof record.photographer === "string" &&
+    record.photographer.length > 0 &&
+    typeof record.profileUrl === "string" &&
+    isWallpaperUrl(record.profileUrl, "unsplash.com") &&
+    typeof record.photoUrl === "string" &&
+    isWallpaperUrl(record.photoUrl, "unsplash.com") &&
+    typeof record.imageUrl === "string" &&
+    isWallpaperUrl(record.imageUrl, "images.unsplash.com")
+  );
 }
 
 const make = Effect.fn("MobilePreferencesStore.make")(function* () {

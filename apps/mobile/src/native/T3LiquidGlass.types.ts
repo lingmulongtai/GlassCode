@@ -1,0 +1,110 @@
+import type { NativeSyntheticEvent, ViewProps } from "react-native";
+
+import type { GlassSurfaceGroup } from "../lib/liquidGlass";
+
+export interface LiquidGlassCapabilities {
+  readonly apiLevel: number;
+  readonly supportsRefraction: boolean;
+  readonly supportsBlur: boolean;
+  readonly deviceModel: string;
+}
+
+export interface NativeGlassWallpaperProps extends ViewProps {
+  readonly dark: boolean;
+  readonly wallpaperEnabled: boolean;
+  readonly imageUri?: string | null;
+}
+
+export interface NativeGlassBackdropScopeProps extends ViewProps {
+  readonly active?: boolean;
+}
+
+export interface NativeGlassSurfaceProps extends ViewProps {
+  readonly tuningGroup?: GlassSurfaceGroup;
+  readonly backdropChannel?: "wallpaper" | "content" | "none";
+  readonly nested?: boolean;
+  readonly headerScrim?: boolean;
+  readonly allowAsymmetricCorners?: boolean;
+  readonly cornerRadius?: number;
+  readonly topLeftRadius?: number;
+  readonly topRightRadius?: number;
+  readonly bottomRightRadius?: number;
+  readonly bottomLeftRadius?: number;
+  readonly tintColor?: number;
+  readonly fallbackColor?: number;
+  readonly rimColor?: number;
+  readonly blurRadius?: number;
+  readonly refraction?: number;
+  readonly dispersion?: number;
+  readonly bendReachScale?: number;
+  readonly shaderRimShine?: number;
+  readonly saturation?: number;
+}
+
+export interface NativeGlassSwitchProps extends ViewProps {
+  readonly value: boolean;
+  readonly enabled?: boolean;
+  readonly dark: boolean;
+  readonly onValueChange?: (event: NativeSyntheticEvent<{ readonly value: boolean }>) => void;
+}
+
+export interface NativeGlassSliderProps extends ViewProps {
+  readonly value: number;
+  readonly minValue: number;
+  readonly maxValue: number;
+  readonly steps?: number;
+  readonly enabled?: boolean;
+  readonly dark: boolean;
+  readonly onValueChange?: (event: NativeSyntheticEvent<{ readonly value: number }>) => void;
+  readonly onValueChangeFinished?: (event: NativeSyntheticEvent<{ readonly value: number }>) => void;
+}
+
+export interface NativeGlassSegmentedControlProps extends ViewProps {
+  readonly labels: readonly string[];
+  readonly selectedIndex: number;
+  readonly dark: boolean;
+  readonly nested?: boolean;
+  readonly onSelect?: (event: NativeSyntheticEvent<{ readonly index: number }>) => void;
+}
+
+export interface NativeGlassButtonProps extends ViewProps {
+  readonly label: string;
+  readonly tone?: string;
+  readonly enabled?: boolean;
+  readonly loading?: boolean;
+  readonly dark: boolean;
+  readonly fullWidth?: boolean;
+  readonly containerColor?: number;
+  readonly contentColor?: number;
+  readonly onPress?: () => void;
+}
+
+export interface NativeGlassFabProps extends ViewProps {
+  readonly label: string;
+  readonly expanded?: boolean;
+  readonly dark: boolean;
+  readonly accentColor?: number;
+  readonly contentColor?: number;
+  readonly onPress?: () => void;
+}
+
+export interface NativeGlassNavigationBarProps extends ViewProps {
+  readonly rail: boolean;
+  readonly tabs: readonly string[];
+  readonly tabTitles: Readonly<Record<string, string>>;
+  readonly expandedTabTitles: Readonly<Record<string, string>>;
+  readonly newThreadTitle: string;
+  readonly selectedTab: string;
+  readonly dark: boolean;
+  readonly textScale: number;
+  readonly newEnabled: boolean;
+  readonly safeAreaTop: number;
+  readonly safeAreaBottom: number;
+  readonly headerHeight: number;
+  readonly pagerPosition: number;
+  readonly actionColor: number;
+  readonly actionContentColor: number;
+  readonly onTabSelected?: (event: NativeSyntheticEvent<{ readonly tab: string }>) => void;
+  readonly onNewThread?: () => void;
+  readonly onOverlayChange?: (event: NativeSyntheticEvent<{ readonly overlay: boolean }>) => void;
+}

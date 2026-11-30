@@ -1,5 +1,6 @@
 import { DarkTheme, DefaultTheme, type Theme } from "@react-navigation/native";
 import { useMemo } from "react";
+import { Platform } from "react-native";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useUniwindTheme } from "./useUniwindTheme";
@@ -14,7 +15,10 @@ export function useMobileNavigationTheme(surface: "screen" | "sidebar" = "screen
       colors: {
         ...base.colors,
         primary: variables["--color-primary-text"],
-        background: variables[surface === "sidebar" ? "--color-drawer" : "--color-screen"],
+        background:
+          Platform.OS === "android"
+            ? "transparent"
+            : variables[surface === "sidebar" ? "--color-drawer" : "--color-screen"],
         card: variables[surface === "sidebar" ? "--color-drawer" : "--color-sheet-solid"],
         text: variables[
           surface === "sidebar" ? "--color-drawer-foreground" : "--color-header-foreground"

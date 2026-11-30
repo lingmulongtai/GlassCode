@@ -27,6 +27,13 @@ interface FontChoice<Id extends string> {
 
 const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
   {
+    id: "inter",
+    label: msg("Inter", { $context: "font choice: the Inter typeface name" }),
+    detail: msg("Liquid Glass default", {
+      $context: "font choice detail: default font for the Liquid Glass design system",
+    }),
+  },
+  {
     id: "system",
     label: msg("System", { $context: "font choice: the device's own system font" }),
     // oxlint-disable-next-line t3code/no-untranslated-copy -- typeface names are not translated
@@ -36,6 +43,13 @@ const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
 ];
 
 const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
+  {
+    id: "ibm-plex-mono",
+    label: msg("IBM Plex Mono", { $context: "font choice: the IBM Plex Mono typeface name" }),
+    detail: msg("Liquid Glass code default", {
+      $context: "font choice detail: default monospace font for Liquid Glass",
+    }),
+  },
   {
     id: "system",
     label: msg("System", { $context: "font choice: the device's own system font" }),
