@@ -126,6 +126,62 @@ async function trackEditorialDownload(photo: WallpaperPhoto, accessKey: string):
   }
 }
 
+type DailyWallpaperFetchResult =
+  | {
+      readonly ok: true;
+      readonly photo: WallpaperPhoto;
+      readonly fileUri: string;
+      readonly usedAccessKey: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly usedAccessKey: boolean;
+    };
+
+function cachedFileExists(uri: string): boolean {
+  try {
+    return new File(uri).exists;
+  } catch {
+    return false;
+  }
+}
+
+async function downloadDailyWallpaper(
+  today: string,
+  currentPhotoId: string | null,
+  changePhoto: boolean,
+): Promise<DailyWallpaperFetchResult> {
+  let usedAccessKey = false;
+  try {
+    const key = (await SecureStore.getItemAsync(UNSPLASH_KEY_STORE).catch(() => null))?.trim();
+    const accessKey = key && isValidUnsplashAccessKey(key) ? key : null;
+    usedAccessKey = accessKey !== null;
+    const photo = accessKey
+      ? await fetchEditorialPhoto(accessKey, today, currentPhotoId, changePhoto)
+      : curatedWallpaper(today, {
+          currentId: currentPhotoId,
+          changePhoto,
+          avoidRepeat: changePhoto,
+        });
+    if (!isWallpaperUrl(photo.imageUrl, "images.unsplash.com")) {
+      return { ok: false, usedAccessKey };
+    }
+    const target = wallpaperFileFor(photo.id);
+    if (!target.exists) {
+      await File.downloadFileAsync(`${photo.imageUrl}?auto=format&fit=crop&w=1600&q=84`, target, {
+        idempotent: true,
+      });
+    }
+    if (accessKey) {
+      await trackEditorialDownload(photo, accessKey);
+    }
+    pruneOldWallpaperFiles(target.name);
+    return { ok: true, photo, fileUri: target.uri, usedAccessKey };
+  } catch {
+    return { ok: false, usedAccessKey };
+  }
+}
+
 export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -191,65 +247,35 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     }
     const today = localDateKey();
     const existingUri = cachedFileUriRef.current;
-    if (!changePhoto && activeDayRef.current === today && existingUri) {
-      try {
-        if (new File(existingUri).exists) {
-          setWallpaperStatus("ready");
-          return;
-        }
-      } catch {
-        // Re-download below if cache check fails.
-      }
+    if (!changePhoto && activeDayRef.current === today && existingUri && cachedFileExists(existingUri)) {
+      setWallpaperStatus("ready");
+      return;
     }
 
     refreshInFlightRef.current = true;
     setWallpaperStatus("updating");
-    let usedAccessKey = false;
-    try {
-      const key = (await SecureStore.getItemAsync(UNSPLASH_KEY_STORE).catch(() => null))?.trim();
-      const accessKey = key && isValidUnsplashAccessKey(key) ? key : null;
-      usedAccessKey = accessKey !== null;
-      const photo = accessKey
-        ? await fetchEditorialPhoto(accessKey, today, activePhotoRef.current?.id ?? null, changePhoto)
-        : curatedWallpaper(today, {
-            currentId: activePhotoRef.current?.id ?? null,
-            changePhoto,
-            avoidRepeat: changePhoto,
-          });
-      if (!isWallpaperUrl(photo.imageUrl, "images.unsplash.com")) {
-        throw new Error("Rejected non-Unsplash image URL.");
-      }
+    const result = await downloadDailyWallpaper(today, activePhotoRef.current?.id ?? null, changePhoto);
+    refreshInFlightRef.current = false;
 
-      const target = wallpaperFileFor(photo.id);
-      if (!target.exists) {
-        await File.downloadFileAsync(`${photo.imageUrl}?auto=format&fit=crop&w=1600&q=84`, target, {
-          idempotent: true,
-        });
-      }
-      if (accessKey) {
-        await trackEditorialDownload(photo, accessKey);
-      }
-      if (!wallpaperEnabledRef.current) return;
-
-      pruneOldWallpaperFiles(target.name);
-      activePhotoRef.current = photo;
-      activeDayRef.current = today;
-      cachedFileUriRef.current = target.uri;
-      setActivePhoto(photo);
-      setActiveDay(today);
-      setCachedFileUri(target.uri);
-      setWallpaperStatus("ready");
-      void savePreferences({
-        wallpaperDate: today,
-        wallpaperPhoto: photo,
-        wallpaperFileUri: target.uri,
-        wallpaperHasAccessKey: usedAccessKey,
-      });
-    } catch {
-      setWallpaperStatus(usedAccessKey ? "api-unavailable" : "offline");
-    } finally {
-      refreshInFlightRef.current = false;
+    if (!result.ok) {
+      setWallpaperStatus(result.usedAccessKey ? "api-unavailable" : "offline");
+      return;
     }
+    if (!wallpaperEnabledRef.current) return;
+
+    activePhotoRef.current = result.photo;
+    activeDayRef.current = today;
+    cachedFileUriRef.current = result.fileUri;
+    setActivePhoto(result.photo);
+    setActiveDay(today);
+    setCachedFileUri(result.fileUri);
+    setWallpaperStatus("ready");
+    void savePreferences({
+      wallpaperDate: today,
+      wallpaperPhoto: result.photo,
+      wallpaperFileUri: result.fileUri,
+      wallpaperHasAccessKey: result.usedAccessKey,
+    });
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches today's Unsplash wallpaper on initial load and day rollover when returning to foreground

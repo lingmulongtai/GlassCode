@@ -31,6 +31,7 @@ import { useSavedRemoteConnections } from "../../state/use-remote-environment-re
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -230,6 +231,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
             detail={gt("No settings match “{query}”.", { query: query.trim() })}
           />
         )}
+        <WallpaperAttributionFooter />
       </ScrollView>
     </View>
   );
@@ -268,6 +270,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         page("SettingsOrganization", "gearshape", gt("General")),
         page("SettingsAppearance", "paintbrush", gt("Appearance")),
+        ...(Platform.OS === "android"
+          ? [page("SettingsDevGlass", "slider.horizontal.3", gt("Dev glass tuning"))]
+          : []),
         page("SettingsThreadRows", "text.alignleft", gt("Thread rows")),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Chat")),
         ...(navigationCustomizationAvailable()

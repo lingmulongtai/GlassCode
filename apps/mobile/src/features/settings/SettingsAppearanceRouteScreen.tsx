@@ -1,15 +1,17 @@
 import { useGT } from "gt-react-native";
 import { Platform } from "react-native";
-import { AndroidNavigationAppearanceSection } from "./appearance/sections/AndroidNavigationAppearanceSection";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SettingsScreen } from "./components/SettingsScreen";
+import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import { CodeAppearanceSection } from "./appearance/sections/CodeAppearanceSection";
+import { LiquidGlassAppearanceSection } from "./appearance/sections/LiquidGlassAppearanceSection";
 import { TerminalAppearanceSection } from "./appearance/sections/TerminalAppearanceSection";
 import { TextAppearanceSection } from "./appearance/sections/TextAppearanceSection";
 import { ThemeAppearanceSection } from "./appearance/sections/ThemeAppearanceSection";
 import { ToolCallsAppearanceSection } from "./appearance/sections/ToolCallsAppearanceSection";
+import { WallpaperAppearanceSection } from "./appearance/sections/WallpaperAppearanceSection";
+import { SettingsScreen } from "./components/SettingsScreen";
 
 export function SettingsAppearanceRouteScreen() {
   const gt = useGT();
@@ -27,11 +29,13 @@ export function SettingsAppearanceRouteScreen() {
         }}
       >
         <ThemeAppearanceSection />
-        {Platform.OS === "android" ? <AndroidNavigationAppearanceSection /> : null}
+        {Platform.OS === "android" ? <LiquidGlassAppearanceSection /> : null}
+        {Platform.OS === "android" ? <WallpaperAppearanceSection /> : null}
         <TextAppearanceSection />
         <TerminalAppearanceSection />
         <CodeAppearanceSection />
         <ToolCallsAppearanceSection />
+        <WallpaperAttributionFooter />
       </ScrollView>
     </SettingsScreen>
   );
