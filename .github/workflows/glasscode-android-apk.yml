@@ -75,7 +75,7 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Prepare Android SDK licenses and packages
+      - name: Prepare Android SDK licenses
         shell: bash
         run: |
           set -euo pipefail
@@ -83,18 +83,9 @@ jobs:
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
           SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
-          if [[ -z "${SDKMANAGER}" ]]; then
-            echo "sdkmanager not found under ${SDK_ROOT}/cmdline-tools" >&2
-            exit 1
+          if [[ -n "${SDKMANAGER}" ]]; then
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
           fi
-          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
-          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" \
-            "platform-tools" \
-            "platforms;android-36" \
-            "platforms;android-37" \
-            "build-tools;37.0.0" \
-            "ndk;27.1.12297006" \
-            "cmake;3.22.1"
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
