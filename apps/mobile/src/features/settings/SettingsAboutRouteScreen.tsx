@@ -5,18 +5,29 @@ import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { BrandMark } from "../../components/BrandMark";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { Button } from "../../components/ui/Button";
 import { useDeadlinePassed } from "../../lib/clock";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import {
   type AppUpdateCheckState,
   isAppUpdateCheckAvailable,
   registerHiddenUpdateTap,
   runAppUpdateCheck,
 } from "../updates/app-updates";
+import {
+  checkForGitHubApkUpdate,
+  downloadAndInstallGitHubApk,
+  GLASSCODE_PROJECT_URL,
+  GLASSCODE_RELEASES_PAGE_URL,
+  type GitHubApkUpdateCheckResult,
+} from "../updates/github-apk-updates";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -34,9 +45,121 @@ export function SettingsAboutRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <GlassCodeEditionSection />
         <AppSettingsSection />
+        <WallpaperAttributionFooter />
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function GlassCodeEditionSection() {
+  const gt = useGT();
+  const version = Constants.expoConfig?.version ?? "0.0.0";
+  const build = Application.nativeBuildVersion;
+  const versionText = build ? `v${version} (${build})` : `v${version}`;
+
+  const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [checkResult, setCheckResult] = useState<GitHubApkUpdateCheckResult | null>(null);
+
+  const handleCheckGitHub = () => {
+    if (checking || installing) return;
+    setChecking(true);
+    void checkForGitHubApkUpdate(version)
+      .then((result) => setCheckResult(result))
+      .finally(() => setChecking(false));
+  };
+
+  const handleInstallApk = () => {
+    if (installing || checkResult?.kind !== "available") return;
+    if (!checkResult.update.artifact) {
+      void tryOpenExternalUrl(checkResult.update.releasePageUrl);
+      return;
+    }
+    setInstalling(true);
+    void downloadAndInstallGitHubApk(checkResult.update)
+      .then((outcome) => {
+        if (outcome.kind === "needs-permission") {
+          Dialog.alert(
+            gt("Allow app installs"),
+            gt("Enable \"Install unknown apps\" for GlassCode in Android settings, then tap Install APK again."),
+          );
+        } else if (outcome.kind === "error") {
+          Dialog.alert(gt("Update install failed"), outcome.message);
+        }
+      })
+      .finally(() => setInstalling(false));
+  };
+
+  const statusText =
+    checkResult?.kind === "available"
+      ? gt("Update available: v{version}", { version: checkResult.update.version })
+      : checkResult?.kind === "up-to-date"
+        ? gt("GlassCode is up to date.")
+        : checkResult?.kind === "version-not-comparable"
+          ? gt("Preview or custom version string — compare releases manually on GitHub.")
+          : checkResult?.kind === "unavailable"
+            ? gt("No GitHub Release found yet or network is unavailable.")
+            : null;
+
+  return (
+    <SettingsSection
+      title={gt("GlassCode")}
+      footer={gt(
+        "GlassCode is an unofficial Android Liquid Glass edition derived from the MIT-licensed pingdotgg/t3code source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.",
+      )}
+    >
+      <View className="gap-4 p-4">
+        <BrandMark />
+        <Text textRole="caption" className="text-foreground-muted">
+          {gt("Installed build: {version}", { version: versionText })}
+        </Text>
+        <View className="flex-row flex-wrap items-center gap-2">
+          {Platform.OS === "android" ? (
+            <Button
+              tone="primary"
+              label={checking ? gt("Checking…") : gt("Check for GitHub update")}
+              loading={checking}
+              disabled={checking || installing}
+              onPress={handleCheckGitHub}
+            />
+          ) : null}
+          <Button
+            tone="secondary"
+            label={gt("GitHub repo")}
+            onPress={() => void tryOpenExternalUrl(GLASSCODE_PROJECT_URL)}
+          />
+          <Button
+            tone="text"
+            label={gt("Releases")}
+            onPress={() => void tryOpenExternalUrl(GLASSCODE_RELEASES_PAGE_URL)}
+          />
+        </View>
+        {statusText ? (
+          <Text textRole="caption" className="text-foreground-muted">
+            {statusText}
+          </Text>
+        ) : null}
+        {Platform.OS === "android" && checkResult?.kind === "available" ? (
+          <View className="flex-row flex-wrap items-center gap-2">
+            <Button
+              tone="primary"
+              label={
+                installing
+                  ? gt("Downloading APK…")
+                  : checkResult.update.artifact
+                    ? gt("Download & install v{version}", { version: checkResult.update.version })
+                    : gt("Open release page")
+              }
+              loading={installing}
+              disabled={installing}
+              onPress={handleInstallApk}
+            />
+          </View>
+        ) : null}
+      </View>
+    </SettingsSection>
   );
 }
 
