@@ -178,7 +178,7 @@ export function ComposerSurface(props: {
   const colors = useUniwindTheme();
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
-  const shouldAnimate = props.animateLayout !== false && Platform.OS !== "android";
+  const shouldAnimate = props.animateLayout !== false;
   const animatedBorderRadius = useDerivedValue(() =>
     shouldAnimate
       ? withTiming(targetBorderRadius, {
@@ -192,7 +192,8 @@ export function ComposerSurface(props: {
     borderRadius: animatedBorderRadius.value,
     ...(borderCurve ? { borderCurve } : {}),
   }));
-  const layoutTransition = shouldAnimate ? COMPOSER_LAYOUT_TRANSITION : undefined;
+  const layoutTransition =
+    shouldAnimate && Platform.OS !== "android" ? COMPOSER_LAYOUT_TRANSITION : undefined;
 
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
@@ -210,11 +211,16 @@ export function ComposerSurface(props: {
     >
       <AnimatedGlassSurface
         chrome="none"
+        tuningGroup="controls"
+        backdropChannel="content"
+        cornerRadius={targetBorderRadius || 27}
+        blurRadius={14}
+        refraction={0.28}
+        tintColor={Platform.OS === "android" ? colors["--color-composer-surface"] : "transparent"}
         fallbackColor={colors["--color-composer-surface"]}
         fallbackClassName="border border-composer-border"
         glassEffectStyle="regular"
         pointerEvents="none"
-        tintColor="transparent"
         layout={layoutTransition}
         style={[{ position: "absolute", inset: 0 }, animatedShapeStyle]}
       >

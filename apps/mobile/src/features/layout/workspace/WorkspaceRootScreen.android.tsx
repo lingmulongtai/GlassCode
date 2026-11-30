@@ -26,6 +26,9 @@ import {
   useWorkspaceTabsSelector,
 } from "./WorkspaceTabsContext";
 import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
+import { AndroidTabPagerProvider } from "./AndroidTabPagerContext";
+import { useHiddenNavigationTabs, useNavigationTabOrder } from "./navigation-tabs";
+import { visibleNavigationTabs } from "./navigation-tab-order";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 import { usePaneRole } from "../../../components/ui/Pane";
 import { AndroidWorkspaceSidebar } from "./AndroidWorkspaceSidebar.android";
@@ -49,6 +52,9 @@ function WorkspaceRoot() {
     (state) => state.tabs[state.selectedTab].searchMode === "resting",
   );
   const enabled = useEnabledNavigationTabs();
+  const tabOrder = useNavigationTabOrder();
+  const hiddenTabs = useHiddenNavigationTabs();
+  const visibleWorkspaceTabs = visibleNavigationTabs(tabOrder, hiddenTabs, 4);
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
   // Each pane gets values for its own tab, so switching tabs leaves every pane's context alone
@@ -130,37 +136,46 @@ function WorkspaceRoot() {
     );
 
   return (
-    <WorkspaceTabsContext value={panes[tab].context}>
-      <View className={layout.usesSplitView ? "flex-1 bg-screen" : "flex-1 bg-header"}>
-        {!layout.usesSplitView ? (
-          <NativeStackScreenOptions options={{ headerShown: false }} />
-        ) : null}
-        {enabled.length === 0 ? (
-          <SafeAreaInsetsContext value={panes[tab].insets}>
-            {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
-          </SafeAreaInsetsContext>
-        ) : (
-          <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
-            <WorkspaceTabPanes
-              tabs={TABS}
-              selected={tab}
-              renderTab={(tab) => (
-                <WorkspaceTabsContext value={panes[tab].context}>
-                  <SafeAreaInsetsContext value={panes[tab].insets}>
-                    {renderPane(tab)}
-                  </SafeAreaInsetsContext>
-                </WorkspaceTabsContext>
+    <AndroidTabPagerProvider>
+      <WorkspaceTabsContext value={panes[tab].context}>
+        <View className="flex-1 bg-transparent">
+          {!layout.usesSplitView ? (
+            <NativeStackScreenOptions options={{ headerShown: false }} />
+          ) : null}
+          {enabled.length === 0 ? (
+            <SafeAreaInsetsContext value={panes[tab].insets}>
+              {layout.usesSplitView ? (
+                <View className="flex-1 bg-transparent" />
+              ) : (
+                <WorkspaceNoTabs />
               )}
-            />
-          </WorkspaceAppBarScope>
-        )}
-        {layout.usesSplitView ? null : floatingTabsEnabled ? (
-          <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
-        ) : (
-          <AndroidWorkspaceNavigation onNewThread={startNewTask} />
-        )}
-      </View>
-    </WorkspaceTabsContext>
+            </SafeAreaInsetsContext>
+          ) : (
+            <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
+              <WorkspaceTabPanes
+                tabs={TABS}
+                swipeTabs={visibleWorkspaceTabs}
+                swipeEnabled={!layout.usesSplitView && searchResting === true}
+                selected={tab}
+                onSelectTab={selectTab}
+                renderTab={(tab) => (
+                  <WorkspaceTabsContext value={panes[tab].context}>
+                    <SafeAreaInsetsContext value={panes[tab].insets}>
+                      {renderPane(tab)}
+                    </SafeAreaInsetsContext>
+                  </WorkspaceTabsContext>
+                )}
+              />
+            </WorkspaceAppBarScope>
+          )}
+          {layout.usesSplitView ? null : floatingTabsEnabled ? (
+            <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
+          ) : (
+            <AndroidWorkspaceNavigation onNewThread={startNewTask} />
+          )}
+        </View>
+      </WorkspaceTabsContext>
+    </AndroidTabPagerProvider>
   );
 }
 

@@ -12,6 +12,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly tabs: readonly Tab[];
   readonly selected: Tab;
   readonly renderTab: (tab: Tab) => ReactNode;
+  readonly swipeTabs?: readonly Tab[];
+  readonly swipeEnabled?: boolean;
+  readonly onSelectTab?: (tab: Tab) => void;
 }) {
   const [visited, setVisited] = useState<readonly Tab[]>(() => [props.selected]);
   if (!visited.includes(props.selected)) {

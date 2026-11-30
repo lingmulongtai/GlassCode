@@ -45,6 +45,7 @@ import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
+import { T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import {
   deriveBottomControlInsets,
   deriveContentSideInsets,
@@ -1543,7 +1544,7 @@ function ThreadDetailBody(
           draftViewportHeight,
         )
       ) : showContent ? (
-        <View
+        <T3GlassBackdropScopeView
           style={{ flex: 1 }}
           onTouchStart={handleFeedTouchStart}
           onTouchMove={handleFeedTouchMove}
@@ -1552,10 +1553,15 @@ function ThreadDetailBody(
         >
           <View
             pointerEvents="none"
-            className={
+            className={Platform.OS === "android" ? "absolute inset-0" : "absolute inset-0 bg-screen"}
+            style={
               Platform.OS === "android"
-                ? "absolute inset-0 bg-thread-canvas"
-                : "absolute inset-0 bg-screen"
+                ? {
+                    backgroundColor: isDarkMode
+                      ? "rgba(9, 13, 21, 0.42)"
+                      : "rgba(241, 245, 251, 0.56)",
+                  }
+                : undefined
             }
           />
           <RenderErrorBoundary
@@ -1629,7 +1635,7 @@ function ThreadDetailBody(
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
-        </View>
+        </T3GlassBackdropScopeView>
       ) : (
         <View className="flex-1" />
       )}

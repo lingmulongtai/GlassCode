@@ -1,84 +1,94 @@
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+
 import type { FloatingActionButtonProps } from "./FloatingActionButton.types";
-import { NativeThemeHost } from "./NativeThemeHost.android";
-import {
-  Box,
-  ExtendedFloatingActionButton,
-  FloatingActionButton as ComposeFloatingActionButton,
-  LargeFloatingActionButton,
-  Text,
-} from "@expo/ui/jetpack-compose";
-import { defaultMinSize, height, size, width } from "@expo/ui/jetpack-compose/modifiers";
-import { View } from "react-native";
+import { AppText as Text } from "./AppText";
+import { SymbolView } from "./AppSymbol";
+import { GlassSurface } from "./GlassSurface";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
-import { SymbolView } from "./AppSymbol";
+import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 
+/** CodexBar Liquid Glass FAB with AGSL edge refraction, press lift, and SegmentTick haptic. */
 export function FloatingActionButton(props: FloatingActionButtonProps) {
-  const { themeVariables: colors } = useAppearancePreferences();
+  const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const typography = useScaledTextRole("footnote");
   const { scale, iconSize: standardIconSize, fabSize, largeFabSize } = useAndroidControlSizing();
+  const [pressed, setPressed] = useState(false);
+
   const buttonSize = props.variant === "large" ? largeFabSize : fabSize;
   const primary = props.tone === "primary";
-  const containerColor = colors[primary ? "--color-primary" : "--color-secondary"];
-  const contentColor =
-    colors[primary ? "--color-primary-foreground" : "--color-secondary-foreground"];
-  const Component =
-    props.variant === "extended"
-      ? ExtendedFloatingActionButton
-      : props.variant === "large"
-        ? LargeFloatingActionButton
-        : ComposeFloatingActionButton;
-  const iconSize = props.variant === "large" ? Math.round(36 * scale) : standardIconSize;
+  const isExtended = props.variant === "extended" && (props.expanded ?? true);
+  const iconSize = props.variant === "large" ? Math.round(32 * scale) : standardIconSize;
+  const radius = Math.round(buttonSize / 2);
+
+  const containerTint = primary
+    ? themeAppearance === "dark"
+      ? "#CC6E9BFF"
+      : "#CC2F6BFF"
+    : themeAppearance === "dark"
+      ? "#B81C2434"
+      : "#CCF5F8FD";
+  const contentColor = primary
+    ? "#FFFFFF"
+    : colors["--color-secondary-foreground"];
+
   return (
-    <View
+    <Pressable
       accessible
       accessibilityRole="button"
       accessibilityLabel={props.label}
       accessibilityActions={[{ name: "activate" }]}
       onAccessibilityAction={props.onPress}
+      onPressIn={() => {
+        setPressed(true);
+        triggerGlassSegmentTick();
+      }}
+      onPressOut={() => setPressed(false)}
+      onPress={props.onPress}
       className={props.className}
-      style={props.style}
+      style={[
+        {
+          height: buttonSize,
+          minWidth: buttonSize,
+          ...(isExtended ? null : { width: buttonSize }),
+          borderRadius: radius,
+          transform: [{ scale: pressed ? 1.06 : 1 }],
+        },
+        props.style,
+      ]}
     >
-      <View importantForAccessibility="no-hide-descendants">
-        <NativeThemeHost matchContents ignoreSafeAreaKeyboardInsets>
-          <Component
-            modifiers={[
-              defaultMinSize({ minWidth: buttonSize }),
-              height(buttonSize),
-              ...(props.variant === "extended" ? [] : [width(buttonSize)]),
-            ]}
-            containerColor={containerColor}
-            onClick={props.onPress}
-            expanded={props.expanded}
-          >
-            <Component.Icon>
-              <Box modifiers={[size(iconSize, iconSize)]} />
-            </Component.Icon>
-            {props.variant === "extended" ? (
-              <ExtendedFloatingActionButton.Text>
-                <Text color={contentColor} style={{ ...typography, fontWeight: "500" }}>
-                  {props.label}
-                </Text>
-              </ExtendedFloatingActionButton.Text>
-            ) : null}
-          </Component>
-        </NativeThemeHost>
-      </View>
-      {/* The RN icon stays outside Compose so it cannot intercept native button taps. */}
-      <View
-        pointerEvents="none"
-        className="absolute inset-y-0 justify-center"
-        style={
-          props.variant === "extended" ? { left: 16 } : { left: 0, right: 0, alignItems: "center" }
-        }
+      <GlassSurface
+        tuningGroup="navigation"
+        backdropChannel="content"
+        cornerRadius={radius}
+        tintColor={containerTint}
+        style={{
+          flex: 1,
+          minWidth: buttonSize,
+          height: buttonSize,
+          borderRadius: radius,
+          elevation: themeAppearance === "dark" ? 4 : 8,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: isExtended ? 8 : 0,
+          paddingHorizontal: isExtended ? 18 : 0,
+        }}
       >
-        <SymbolView
-          name={props.icon}
-          size={iconSize}
-          tintColorClassName={primary ? "accent-primary-foreground" : "accent-secondary-foreground"}
-        />
-      </View>
-    </View>
+        <View pointerEvents="none" className="flex-row items-center justify-center gap-2">
+          <SymbolView name={props.icon} size={iconSize} tintColor={contentColor} />
+          {isExtended ? (
+            <Text
+              numberOfLines={1}
+              style={{ ...typography, fontWeight: "600", color: contentColor }}
+            >
+              {props.label}
+            </Text>
+          ) : null}
+        </View>
+      </GlassSurface>
+    </Pressable>
   );
 }
