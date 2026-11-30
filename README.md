@@ -1,121 +1,92 @@
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
+  <img src="./apps/mobile/assets/glasscode-icon-prod.png" width="88" height="88" alt="GlassCode icon" />
 </p>
 
-<h1 align="center">T3 Code</h1>
+<h1 align="center">GlassCode</h1>
 
-<p align="center">The open-source control plane for coding agents.</p>
+<p align="center"><strong>Unofficial Android Liquid Glass edition</strong> derived from the MIT-licensed <a href="https://github.com/pingdotgg/t3code">pingdotgg/t3code</a> source code.</p>
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+> **Unofficial Fork Notice (`TRADEMARK.md`)**  
+> GlassCode is an independent personal fork and custom Android build based on the MIT-licensed source code of T3 Code (`pingdotgg/t3code`). It is **not affiliated with, endorsed by, sponsored by, or maintained by T3 Tools, Inc.** All official T3 Code branding, icons, and package identifiers have been replaced so GlassCode installs side-by-side (`com.lingmulongtai.glasscode`) without colliding with official T3 Code (`com.t3tools.t3code`).
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+---
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+## What Makes GlassCode Different on Android
 
-It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+GlassCode rebuilds the Android experience around the **[CodexBar-android](https://github.com/lingmulongtai/CodexBar-android)** / **[LiquidGlass-Android-Kit](https://github.com/lingmulongtai/LiquidGlass-Android-Kit)** design system:
 
-## What you get
+- **Native AGSL Real-Time Liquid Glass (`modules/t3-liquid-glass`)**
+  - Hardware `RenderNode` dual-channel (`WALLPAPER` + `CONTENT`) backdrop sampling with AGSL `RuntimeShader` refractive edge bending, RGB chromatic dispersion, diagonal `0.8dp` specular rim highlights, and frosted blur on Android 13+ (with smooth blur on Android 12 and clean fallback on older versions).
+  - Strict nested-glass suppression so cards inside sheets never double-resample.
+- **Daily Unsplash Photography Backdrop**
+  - Rotates curated Unsplash ambient photography daily behind every frosted glass card, pinned header, conversation veil, and floating tab bar (plus optional encrypted personal Unsplash Editorial API key in **Settings → Appearance** and scroll-end attribution footer).
+- **CodexBar Floating Navigation & Continuous Horizontal Swipe Pager**
+  - Floating bottom `GlassNavigationBar` with Glisse press-and-drag lifted lens and spring settle.
+  - Continuous finger-following horizontal swipe between workspace tabs (`WorkspaceTabPanes.android.tsx`) synced live to the glass tab indicator pill.
+- **Glisse Tactile Controls & Android `SegmentTick` Haptics**
+  - Custom Liquid Glass switches, sliders, segmented controls, buttons, frosted `ComposerSurface`, `GlassTopBar` black-to-clear refractive headers, and a refractive glass FAB — backed by single-pulse `SegmentTick` haptics with an 80 ms coalescing gate.
+- **Inter + IBM Plex Mono Typography & Dev Glass Tuning**
+  - Bundled `Inter-Variable.ttf` and `IBMPlexMono` (`Regular`/`Medium`/`SemiBold`) fonts on Android.
+  - Full CodexBar **Dev glass tuning** screen (**Settings → Appearance → Dev glass tuning**) with global animation speed (`0.25×`–`3×`) and 4-group × 8-parameter live AGSL tuning (`frost`, `bend`, `dispersion`, `bendReach`, `rimShine`, `saturation`, `opacity`, `rimOpacity`).
+- **Coexistence, Connectivity & In-App GitHub Release Updates**
+  - Independent Android package IDs (`com.lingmulongtai.glasscode`, `.preview`, `.dev`) and URL schemes (`glasscode://`) so it installs cleanly alongside official T3 Code.
+  - Works with local LAN / Tailscale servers as well as public **T3 Connect** relay & Clerk sign-in (configured via `.env.example` in CI or local builds).
+  - Upstream Expo OTA updates disabled by default; includes a CodexBar-style **GitHub Releases APK updater** in **Settings → About**.
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+---
 
-## Install
+## Install & Build Android APK
 
-### Desktop app
+### Download from GitHub Releases / Actions
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
+1. Download the latest `GlassCode-v*.apk` from [Releases](https://github.com/lingmulongtai/GlassCode/releases) (or from the latest **GlassCode Android APK** GitHub Actions workflow artifact).
+2. Install directly on your Android device (Android 13+ recommended for full AGSL refraction).
+3. Inside **Settings → About**, tap **Check for GitHub update** anytime to download and install newer releases in-app.
 
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
+### Build Locally
 
-### Command line
-
-This installs the `t3` command. Run `t3` to start the server and open the web app.
+Requirements: Node.js 26, pnpm 12.14.0, Java 21, Android SDK.
 
 ```bash
-curl -fsSL https://t3.codes/install.sh | sh
+pnpm install
+# Optional: enable public T3 Connect relay & Clerk client configuration
+cp .env.example .env
+
+# Typecheck & verify tests
+./node_modules/.bin/vp run --filter @t3tools/mobile typecheck
+./node_modules/.bin/vp run --filter @t3tools/mobile test
+
+# Prebuild & assemble Android Release APK
+cd apps/mobile
+EXPO_NO_GIT_STATUS=1 pnpm exec expo prebuild --clean --platform android
+cd android
+./gradlew :t3-liquid-glass:testDebugUnitTest assembleRelease
 ```
 
-On Windows, in PowerShell:
+The signed APK is output at `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`.
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
+### Trigger Automated Cloud APK Build (GitHub Actions)
+
+Run the **GlassCode Android APK** workflow manually from the Actions tab (or push a `v*` tag to publish a GitHub Release automatically with `SHA256SUMS.txt`). To sign releases with your own persistent upload keystore, set repository secrets:
+
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+---
+
+## Keeping Up to Date with Upstream
+
+```bash
+git fetch upstream
+git rebase upstream/main   # or merge upstream/main
 ```
 
-To try it once without an install, run `npx t3@latest`.
+The native Liquid Glass implementation lives cleanly in `apps/mobile/modules/t3-liquid-glass/` and `apps/mobile/src/features/liquid-glass/` to minimize upstream merge conflicts.
 
-### Phone
+## License & Attribution
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
-
-### Sign in to an agent
-
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
-
-## Documentation
-
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
-
-## Contributing
-
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
-
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
-
-## License
-
-The source code in this repository is licensed under the [MIT License](./LICENSE).
-
-## Trademarks and forks
-
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
-
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+- Source code is licensed under the [MIT License](./LICENSE), derived from [pingdotgg/t3code](https://github.com/pingdotgg/t3code).
+- Liquid Glass AGSL shader & Glisse control architecture inspired by [CodexBar-android](https://github.com/lingmulongtai/CodexBar-android) and [LiquidGlass-Android-Kit](https://github.com/lingmulongtai/LiquidGlass-Android-Kit).
+- Third-party font notices (`Inter`, `IBM Plex Mono`) are documented in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
