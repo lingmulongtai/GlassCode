@@ -255,6 +255,13 @@ vi.mock("../adaptive-workspace-context", () => ({
 }));
 vi.mock("./navigation-tabs", () => ({
   useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],
+  useNavigationTabOrder: () => ["threads", "pullRequests", "usage"],
+  useHiddenNavigationTabs: () => [],
+  visibleNavigationTabs: (
+    order: readonly string[],
+    hidden: readonly string[],
+    enabled: readonly string[],
+  ) => order.filter((tab) => enabled.includes(tab) && !hidden.includes(tab)),
 }));
 vi.mock("./WorkspaceTabsContext", () => ({
   WorkspaceTabsContext: createContext(null),

@@ -120,6 +120,8 @@ vi.mock("../components/ui/Button", () => ({
 }));
 vi.mock("expo", () => ({
   requireNativeModule: () => ({ is24HourFormat: () => true }),
+  requireNativeView: () => (props: { children?: ReactNode }) =>
+    createElement("div", null, props.children),
   useEvent: (_player: unknown, _event: unknown, initial: unknown) => initial,
   useReleasingSharedObjectWithLifecycle: (
     lifecycle: {
@@ -249,7 +251,9 @@ vi.mock("expo-haptics", () => ({ selectionAsync: async () => {} }));
 vi.mock("expo-image", () => ({ Image: () => null }));
 vi.mock("expo/fetch", () => ({}));
 vi.mock("react-native-svg", () => ({}));
-vi.mock("uniwind", () => ({}));
+vi.mock("uniwind", () => ({
+  withUniwind: (component: unknown) => component,
+}));
 vi.mock("../components/ui/Dialog", () => ({}));
 vi.mock("../components/ui/Sheet", () => ({
   Sheet: ({ children }: { children?: ReactNode }) => children,
