@@ -22,6 +22,15 @@ on:
         required: false
         default: ""
         type: string
+      architectures:
+        description: Android ABIs to compile (arm64-v8a covers all modern Android 13+ devices)
+        required: false
+        default: arm64-v8a
+        type: choice
+        options:
+          - arm64-v8a
+          - arm64-v8a,armeabi-v7a
+          - arm64-v8a,armeabi-v7a,x86_64
   push:
     tags:
       - "v*"
@@ -40,22 +49,25 @@ jobs:
     timeout-minutes: 45
     env:
       APP_VARIANT: ${{ github.event.inputs.app_variant || 'production' }}
+      REACT_NATIVE_ARCHITECTURES: ${{ github.event.inputs.architectures || 'arm64-v8a' }}
       EXPO_NO_GIT_STATUS: "1"
       EXPO_NO_TYPESCRIPT_SETUP: "1"
+      NODE_OPTIONS: --max-old-space-size=6144
       CI: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 26
-        uses: actions/setup-node@v4
-        with:
-          node-version: "26"
-
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
           version: "12.14.0"
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: pnpm
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -63,8 +75,26 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Prepare Android SDK licenses and packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -z "${SDKMANAGER}" ]]; then
+            echo "sdkmanager not found under ${SDK_ROOT}/cmdline-tools" >&2
+            exit 1
+          fi
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" \
+            "platform-tools" \
+            "platforms;android-36" \
+            "platforms;android-37" \
+            "build-tools;37.0.0" \
+            "ndk;27.1.12297006" \
+            "cmake;3.22.1"
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
@@ -163,7 +193,7 @@ jobs:
 
       - name: Assemble Android Release APK
         working-directory: apps/mobile/android
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease -PreactNativeArchitectures="${REACT_NATIVE_ARCHITECTURES}" --no-daemon
 
       - name: Package APK artifact and SHA256SUMS
         id: package
