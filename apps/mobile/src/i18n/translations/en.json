@@ -5870,5 +5870,7 @@
   "f8cfb0a4af931a49": "Favorites",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
+  "9888fe9dc43723ad": "Sign in with email on {product}",
+  "30e412c19deb3ec7": "OAuth (Google, GitHub, Apple, Microsoft) and passkeys are restricted to the official {official} package on {host}. Enter your T3 account email above to sign in with an email verification code or password."
 }
