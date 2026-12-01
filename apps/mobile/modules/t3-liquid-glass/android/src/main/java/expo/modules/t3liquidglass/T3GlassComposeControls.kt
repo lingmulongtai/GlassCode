@@ -12,9 +12,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -35,9 +35,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +57,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
@@ -66,6 +65,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -173,18 +173,24 @@ private fun GlassSwitchComposable(
     contentAlignment = Alignment.Center,
   ) {
     val track = lerp(grey, green, position.coerceIn(0f, 1f))
+    val activeLens = lift > 0.01f
     Box(Modifier.size(60.dp, 25.125.dp).graphicsLayer { alpha = if (enabled) 1f else 0.35f }) {
-      Box(Modifier.matchParentSize().composeGlassBackdropSource(trackBackdrop).background(track, CircleShape))
+      Box(
+        Modifier
+          .matchParentSize()
+          .then(if (activeLens) Modifier.composeGlassBackdropSource(trackBackdrop) else Modifier)
+          .background(track, CircleShape),
+      )
       val visual = if (rtl) 1f - position else position
       ComposeGlassSurface(
-        localBackdrop = if (lift > 0.01f) trackBackdrop else null,
-        nativeChannel = if (lift > 0.01f) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
+        localBackdrop = if (activeLens) trackBackdrop else null,
+        nativeChannel = GlassBackdropChannel.NONE,
         shape = CircleShape,
         tint = Color.White.copy(alpha = 0.94f - lift * 0.48f),
         fallback = Color.White,
         rim = Color.White.copy(alpha = 0.95f),
-        blurRadius = 2.dp,
-        refraction = 0.45f + lift * 0.35f,
+        blurRadius = if (activeLens) 2.dp else 0.dp,
+        refraction = if (activeLens) 0.45f + lift * 0.35f else 0f,
         elevation = 2.dp,
         modifier = Modifier
           .align(AbsoluteAlignment.TopLeft)
@@ -235,7 +241,6 @@ class T3GlassSliderView(context: Context, appContext: AppContext) :
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GlassSliderComposable(
   value: Float,
@@ -246,68 +251,167 @@ private fun GlassSliderComposable(
   onValueChange: (Float) -> Unit,
   onFinished: (Float) -> Unit,
 ) {
-  val interaction = remember { MutableInteractionSource() }
-  val pressed by interaction.collectIsPressedAsState()
-  val dragged by interaction.collectIsDraggedAsState()
   val speed = T3GlassRuntimeState.animationSpeed
-  GlassLiftHaptics(enabled && (pressed || dragged))
+  val density = LocalDensity.current
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val latestValue by rememberUpdatedState(value)
+  val latestOnValueChange by rememberUpdatedState(onValueChange)
+  val latestOnFinished by rememberUpdatedState(onFinished)
+
+  var pressed by remember { mutableStateOf(false) }
+  var dragged by remember { mutableStateOf(false) }
+  val interacting = pressed || dragged
+  GlassLiftHaptics(enabled && interacting)
   val lift by animateFloatAsState(
-    targetValue = if (pressed || dragged) 1f else 0f,
+    targetValue = if (interacting) 1f else 0f,
     animationSpec = spring(dampingRatio = 0.89f, stiffness = AppAnimationSpeed.stiffness(2000f, speed)),
     label = "slider_lift",
   )
   var rawValue by remember(range, steps) { mutableFloatStateOf(value) }
-  val interacting = pressed || dragged
   LaunchedEffect(value, interacting) { if (!interacting) rawValue = value }
-  val visualValue = if (interacting) rawValue else value
+  val visualValue = (if (interacting) rawValue else value).coerceIn(range.start, range.endInclusive)
   val onSurface = if (dark) Color(0xFFF2F2F7) else Color(0xFF111114)
   val fill = if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
   val trackBackdrop = rememberComposeGlassBackdrop()
-  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
+  val fraction = ((visualValue - range.start) / span).coerceIn(0f, 1f)
 
-  Slider(
-    value = visualValue.coerceIn(range.start, range.endInclusive),
-    onValueChange = { raw ->
-      rawValue = raw
-      val selected = glassSliderValue(raw, range, steps)
-      if (selected != value) onValueChange(selected)
-    },
+  BoxWithConstraints(
     modifier = Modifier
       .fillMaxWidth()
-      .heightIn(min = 48.dp)
-      .then(
-        if (steps > 0) {
-          Modifier.semantics { progressBarRangeInfo = ProgressBarRangeInfo(value, range, steps) }
-        } else {
-          Modifier
-        },
-      ),
-    enabled = enabled,
-    valueRange = range,
-    steps = 0,
-    onValueChangeFinished = {
-      onFinished(glassSliderValue(rawValue, range, steps))
-    },
-    interactionSource = interaction,
-    thumb = {
+      .height(48.dp)
+      .semantics {
+        progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(range.start, range.endInclusive), range, steps)
+        if (enabled) {
+          setProgress { target ->
+            val clamped = glassSliderValue(target.coerceIn(range.start, range.endInclusive), range, steps)
+            if (clamped != latestValue) {
+              latestOnValueChange(clamped)
+              latestOnFinished(clamped)
+              true
+            } else {
+              false
+            }
+          }
+        }
+      },
+  ) {
+    val thumbWidth = 36.dp
+    val thumbHeight = 24.dp
+    val maxWidthPx = with(density) { maxWidth.toPx() }
+    val thumbWidthPx = with(density) { thumbWidth.toPx() }
+    val thumbHeightPx = with(density) { thumbHeight.toPx() }
+    val heightPx = with(density) { 48.dp.toPx() }
+    val trackStartPx = thumbWidthPx * 0.5f
+    val trackSpanPx = (maxWidthPx - thumbWidthPx).coerceAtLeast(1f)
+
+    fun xToRaw(x: Float): Float {
+      val normalized = ((x - trackStartPx) / trackSpanPx).coerceIn(0f, 1f)
+      val directed = if (rtl) 1f - normalized else normalized
+      return range.start + span * directed
+    }
+
+    val gestureModifier = Modifier
+      .fillMaxSize()
+      .pointerInput(enabled, range, steps, rtl, maxWidthPx) {
+        if (!enabled) return@pointerInput
+        detectTapGestures(
+          onPress = {
+            pressed = true
+            tryAwaitRelease()
+            pressed = false
+          },
+          onTap = { offset ->
+            val tapped = xToRaw(offset.x)
+            rawValue = tapped
+            val selected = glassSliderValue(tapped, range, steps)
+            if (selected != latestValue) latestOnValueChange(selected)
+            latestOnFinished(selected)
+          },
+        )
+      }
+      .pointerInput(enabled, range, steps, rtl, maxWidthPx) {
+        if (!enabled) return@pointerInput
+        detectHorizontalDragGestures(
+          onDragStart = { offset ->
+            dragged = true
+            val nextRaw = xToRaw(offset.x)
+            rawValue = nextRaw
+            val selected = glassSliderValue(nextRaw, range, steps)
+            if (selected != latestValue) latestOnValueChange(selected)
+          },
+          onHorizontalDrag = { change, _ ->
+            change.consume()
+            val nextRaw = xToRaw(change.position.x)
+            rawValue = nextRaw
+            val selected = glassSliderValue(nextRaw, range, steps)
+            if (selected != latestValue) latestOnValueChange(selected)
+          },
+          onDragEnd = {
+            dragged = false
+            latestOnFinished(glassSliderValue(rawValue, range, steps))
+          },
+          onDragCancel = {
+            dragged = false
+          },
+        )
+      }
+
+    val activeLens = lift > 0.01f
+    Box(gestureModifier) {
+      Canvas(
+        Modifier
+          .fillMaxWidth()
+          .height(40.dp)
+          .align(Alignment.Center)
+          .then(if (activeLens) Modifier.composeGlassBackdropSource(trackBackdrop) else Modifier),
+      ) {
+        val middle = size.height / 2f
+        val left = (thumbWidthPx * 0.5f).coerceAtMost(size.width * 0.5f)
+        val right = (size.width - left).coerceAtLeast(left)
+        val activeStart = if (rtl) right else left
+        val activeEnd = if (rtl) right - (right - left) * fraction else left + (right - left) * fraction
+        drawLine(
+          onSurface.copy(alpha = 0.14f),
+          Offset(left, middle),
+          Offset(right, middle),
+          6.dp.toPx(),
+          StrokeCap.Round,
+        )
+        drawLine(
+          fill.copy(alpha = if (enabled) 1f else 0.35f),
+          Offset(activeStart, middle),
+          Offset(activeEnd, middle),
+          6.dp.toPx(),
+          StrokeCap.Round,
+        )
+      }
+
+      val visualFraction = if (rtl) 1f - fraction else fraction
+      val thumbLeftPx = (trackSpanPx * visualFraction).roundToInt()
+      val thumbTopPx = ((heightPx - thumbHeightPx) * 0.5f).roundToInt()
       ComposeGlassSurface(
-        localBackdrop = if (lift > 0.01f) trackBackdrop else null,
-        nativeChannel = if (lift > 0.01f) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
+        localBackdrop = if (activeLens) trackBackdrop else null,
+        nativeChannel = GlassBackdropChannel.NONE,
         shape = CircleShape,
         tint = Color.White.copy(alpha = 0.94f - lift * 0.70f),
         fallback = Color.White,
         rim = Color.White.copy(alpha = 0.95f),
-        blurRadius = 2.dp,
-        refraction = 0.45f + lift * 0.35f,
+        blurRadius = if (activeLens) 2.dp else 0.dp,
+        refraction = if (activeLens) 0.45f + lift * 0.35f else 0f,
         elevation = 3.dp,
-        modifier = Modifier.size(36.dp, 24.dp).graphicsLayer {
-          scaleX = 1f + lift * 0.667f
-          scaleY = 1f + lift * 0.667f
-          alpha = if (enabled) 1f else 0.5f
-        },
+        modifier = Modifier
+          .align(AbsoluteAlignment.TopLeft)
+          .size(thumbWidth, thumbHeight)
+          .absoluteOffset { IntOffset(thumbLeftPx, thumbTopPx) }
+          .graphicsLayer {
+            scaleX = 1f + lift * 0.667f
+            scaleY = 1f + lift * 0.667f
+            alpha = if (enabled) 1f else 0.5f
+          },
       ) {
         Canvas(Modifier.fillMaxSize()) {
-          val middle = size.height / 2
+          val middle = size.height / 2f
           val inset = 3.dp.toPx()
           drawLine(
             onSurface.copy(alpha = 0.18f * lift),
@@ -321,38 +425,15 @@ private fun GlassSliderComposable(
             drawLine(
               fill.copy(alpha = 0.25f * lift),
               Offset(from, middle),
-              Offset(size.width / 2, middle),
+              Offset(size.width / 2f, middle),
               8.dp.toPx(),
               StrokeCap.Round,
             )
           }
         }
       }
-    },
-    track = {
-      val span = range.endInclusive - range.start
-      val fraction = if (span > 0f) ((visualValue - range.start) / span).coerceIn(0f, 1f) else 0f
-      Canvas(Modifier.fillMaxWidth().height(40.dp).composeGlassBackdropSource(trackBackdrop)) {
-        val middle = size.height / 2
-        val start = if (rtl) size.width else 0f
-        val end = if (rtl) size.width * (1f - fraction) else size.width * fraction
-        drawLine(
-          onSurface.copy(alpha = 0.12f),
-          Offset(0f, middle),
-          Offset(size.width, middle),
-          6.dp.toPx(),
-          StrokeCap.Round,
-        )
-        drawLine(
-          fill.copy(alpha = if (enabled) 1f else 0.35f),
-          Offset(start, middle),
-          Offset(end, middle),
-          6.dp.toPx(),
-          StrokeCap.Round,
-        )
-      }
-    },
-  )
+    }
+  }
 }
 
 /** Native Glisse segmented control with press-and-drag refracting glass pill. */
@@ -457,7 +538,12 @@ private fun GlassSegmentedComposable(
     } else {
       if (dark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)
     }
-    Box(Modifier.fillMaxSize().composeGlassBackdropSource(lensBackdrop)) {
+    val activeLens = lift > 0.01f
+    Box(
+      Modifier
+        .fillMaxSize()
+        .then(if (activeLens) Modifier.composeGlassBackdropSource(lensBackdrop) else Modifier),
+    ) {
       ComposeGlassSurface(
         nativeChannel = if (nested) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
         shape = CircleShape,
@@ -471,7 +557,7 @@ private fun GlassSegmentedComposable(
       ) {}
     }
     ComposeGlassSurface(
-      localBackdrop = lensBackdrop,
+      localBackdrop = if (activeLens) lensBackdrop else null,
       shape = CircleShape,
       tint = if (dark) {
         Color(0xFFEBEBF5).copy(alpha = 0.30f * (1f - lift))
@@ -489,8 +575,8 @@ private fun GlassSegmentedComposable(
           scaleX = 1f + lift * (24.dp.toPx() / pillWidth.toPx().coerceAtLeast(1f))
           scaleY = 1f + lift * (16f / 30f)
         },
-      blurRadius = 0.1.dp,
-      refraction = 0.55f * lift,
+      blurRadius = if (activeLens) 0.1.dp else 0.dp,
+      refraction = if (activeLens) 0.55f * lift else 0f,
       elevation = lift.dp * if (dark) 0 else 4,
     ) {}
     Row(Modifier.fillMaxSize()) {
