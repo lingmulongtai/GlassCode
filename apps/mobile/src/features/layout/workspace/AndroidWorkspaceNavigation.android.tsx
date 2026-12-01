@@ -74,7 +74,13 @@ export function AndroidWorkspaceNavigation(props: {
   const barWidth =
     (props.paneWidth ?? window.width) -
     (Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.edge);
+  const reserveComposeSlot = selectedTab === "threads" && connectionState.hasConnections;
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
+  const fullCenteredPillWidth = Math.max(
+    metrics.pill,
+    (props.paneWidth ?? window.width) - 2 * Math.max(insets.left, insets.right, FLOATING_TABS.edge),
+  );
+  const pillWidth = reserveComposeSlot ? metrics.pill : fullCenteredPillWidth;
 
   if (!rail && keyboardVisible) return null;
 
@@ -127,7 +133,7 @@ export function AndroidWorkspaceNavigation(props: {
             ? { flex: 1 }
             : floating
               ? {
-                  width: metrics.pill + 2 * FLOATING_TABS.shadow,
+                  width: pillWidth + 2 * FLOATING_TABS.shadow,
                   height: floatingHeight + 2 * FLOATING_TABS.shadow,
                 }
               : { height: 76 }
@@ -144,13 +150,14 @@ export function FloatingWorkspaceTabs(props: {
   readonly onSelect?: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const horizontalEdge = Math.max(insets.left, insets.right, FLOATING_TABS.edge);
   return (
     <View
       pointerEvents="box-none"
       style={{
         position: "absolute",
-        left: Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.shadow,
-        right: 0,
+        left: horizontalEdge - FLOATING_TABS.shadow,
+        right: horizontalEdge - FLOATING_TABS.shadow,
         bottom: insets.bottom + FLOATING_TABS.bottom - FLOATING_TABS.shadow,
         alignItems: "flex-start",
         zIndex: 8,

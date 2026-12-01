@@ -25,11 +25,11 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
 
   const containerTint = primary
     ? themeAppearance === "dark"
-      ? "#CC6E9BFF"
-      : "#CC2F6BFF"
+      ? "rgba(47, 107, 255, 0.86)"
+      : "rgba(47, 107, 255, 0.90)"
     : themeAppearance === "dark"
-      ? "#B81C2434"
-      : "#CCF5F8FD";
+      ? "rgba(28, 36, 52, 0.78)"
+      : "rgba(245, 248, 253, 0.86)";
   const contentColor = primary
     ? "#FFFFFF"
     : colors["--color-secondary-foreground"];
@@ -54,7 +54,7 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
           minWidth: buttonSize,
           ...(isExtended ? null : { width: buttonSize }),
           borderRadius: radius,
-          transform: [{ scale: pressed ? 1.06 : 1 }],
+          transform: [{ scale: pressed ? 1.04 : 1 }],
         },
         props.style,
       ]}
@@ -64,8 +64,10 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
         backdropChannel="content"
         cornerRadius={radius}
         tintColor={containerTint}
+        fallbackColor={containerTint}
+        blurRadius={8}
+        refraction={0.28}
         style={{
-          flex: 1,
           minWidth: buttonSize,
           height: buttonSize,
           borderRadius: radius,
@@ -73,8 +75,7 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
-          gap: isExtended ? 8 : 0,
-          paddingHorizontal: isExtended ? 18 : 0,
+          paddingHorizontal: isExtended ? 22 : 0,
         }}
       >
         <View pointerEvents="none" className="flex-row items-center justify-center gap-2">

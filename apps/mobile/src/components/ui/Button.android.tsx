@@ -1,7 +1,8 @@
-import { Pressable, View } from "react-native";
+import { useState } from "react";
+import { Pressable } from "react-native";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import { nativeArgbColor, T3GlassButtonView, triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
+import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
@@ -10,11 +11,12 @@ import { GlassSurface } from "./GlassSurface";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useControlTheme } from "./useControlTheme";
 
-/** CodexBar-android Glisse Liquid Glass button with press-widening lens and SegmentTick haptics. */
+/** CodexBar-android Liquid Glass button with Yoga-native sizing, press lift, and SegmentTick haptics. */
 export function Button(props: ButtonProps) {
   const { colors } = useControlTheme();
   const { themeAppearance } = useAppearancePreferences();
   const { mediumIconSize } = useAndroidControlSizing();
+  const [pressed, setPressed] = useState(false);
   const isDark = themeAppearance === "dark";
   const tone = props.tone ?? "secondary";
   const disabled = Boolean(props.disabled || props.loading);
@@ -23,59 +25,27 @@ export function Button(props: ButtonProps) {
     tone === "contrast"
       ? colors["--color-foreground"]
       : tone === "primary"
-        ? colors["--color-primary"]
+        ? isDark
+          ? "rgba(47, 107, 255, 0.88)"
+          : "rgba(47, 107, 255, 0.92)"
         : tone === "danger"
-          ? colors["--color-danger-foreground"]
+          ? isDark
+            ? "rgba(220, 56, 56, 0.84)"
+            : "rgba(210, 42, 42, 0.90)"
           : tone === "text"
             ? "#00000000"
             : isDark
-              ? "rgba(44, 48, 66, 0.72)"
-              : "rgba(255, 255, 255, 0.68)";
+              ? "rgba(38, 44, 64, 0.76)"
+              : "rgba(255, 255, 255, 0.72)";
 
   const contentColor =
     tone === "contrast"
       ? colors["--color-screen"]
-      : tone === "primary"
-        ? colors["--color-primary-foreground"]
-        : tone === "danger"
-          ? "#FFFFFF"
-          : tone === "text"
-            ? colors["--color-primary-text"]
-            : colors["--color-foreground"];
-
-  if (!props.icon) {
-    return (
-      <View
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={props.accessibilityLabel ?? props.label}
-        accessibilityHint={props.accessibilityHint}
-        accessibilityState={{ disabled, busy: Boolean(props.loading) }}
-        accessibilityActions={[{ name: "activate" }]}
-        onAccessibilityAction={() => {
-          if (!disabled) props.onPress();
-        }}
-        style={
-          props.fullWidth
-            ? { width: "100%", height: 48 }
-            : { alignSelf: "flex-start", minWidth: 96, height: 48 }
-        }
-      >
-        <T3GlassButtonView
-          label={props.label}
-          tone={tone}
-          enabled={!props.disabled}
-          loading={Boolean(props.loading)}
-          dark={isDark}
-          fullWidth={Boolean(props.fullWidth)}
-          containerColor={nativeArgbColor(containerColor)}
-          contentColor={nativeArgbColor(contentColor)}
-          onPress={props.onPress}
-          style={{ width: "100%", height: 48 }}
-        />
-      </View>
-    );
-  }
+      : tone === "primary" || tone === "danger"
+        ? "#FFFFFF"
+        : tone === "text"
+          ? colors["--color-primary-text"]
+          : colors["--color-foreground"];
 
   return (
     <Pressable
@@ -85,22 +55,31 @@ export function Button(props: ButtonProps) {
       accessibilityState={{ disabled, busy: Boolean(props.loading) }}
       disabled={disabled}
       onPressIn={() => {
-        if (!disabled) triggerGlassSegmentTick();
+        if (!disabled) {
+          setPressed(true);
+          triggerGlassSegmentTick();
+        }
       }}
+      onPressOut={() => setPressed(false)}
       onPress={props.onPress}
-      style={props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" }}
+      style={[
+        props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" },
+        { transform: [{ scale: pressed ? 1.03 : 1 }] },
+      ]}
     >
       <GlassSurface
         tuningGroup="controls"
-        backdropChannel="wallpaper"
+        backdropChannel={tone === "text" ? "none" : "wallpaper"}
         cornerRadius={24}
         tintColor={tone === "text" ? null : containerColor}
         fallbackColor={containerColor}
-        blurRadius={6}
-        refraction={tone === "text" ? 0 : 0.35}
+        blurRadius={tone === "text" ? 0 : 8}
+        refraction={tone === "text" ? 0 : 0.3}
         style={{
-          minHeight: 48,
-          paddingHorizontal: 18,
+          minHeight: 46,
+          minWidth: tone === "text" ? 44 : 88,
+          paddingHorizontal: tone === "text" ? 12 : 20,
+          paddingVertical: 10,
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
@@ -110,16 +89,17 @@ export function Button(props: ButtonProps) {
       >
         {props.loading ? (
           <AppActivityIndicator colorClassName="accent-foreground-muted" />
-        ) : (
+        ) : props.icon ? (
           <SymbolView
             name={props.icon}
             size={mediumIconSize}
             tintColor={disabled ? colors["--color-foreground-muted"] : contentColor}
           />
-        )}
+        ) : null}
         <AppText
           textRole="footnote"
           className="font-t3-medium"
+          numberOfLines={1}
           style={{ color: disabled ? colors["--color-foreground-muted"] : contentColor }}
         >
           {props.label}

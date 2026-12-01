@@ -15,7 +15,7 @@ import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -415,7 +415,7 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
       ? undefined
       : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === route.params.runId);
   return (
-    <View className="flex-1 bg-screen">
+    <View className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-screen"}>
       <AppBar
         title={
           node?.run.workflow ?? gt("Run", { $context: "noun, page title for one workflow run" })

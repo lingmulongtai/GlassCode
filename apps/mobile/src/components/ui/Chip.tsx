@@ -1,5 +1,5 @@
 import { GlassView } from "expo-glass-effect";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { withUniwind } from "uniwind";
 
 import { cn } from "../../lib/cn";
@@ -42,7 +42,11 @@ export function Chip(props: {
           "shrink",
           !small && "max-w-[180px]",
           !small && "font-t3-medium",
-          props.selected ? "text-primary-foreground" : "text-foreground-muted",
+          props.selected
+            ? "text-primary-foreground"
+            : Platform.OS === "android"
+              ? "text-foreground"
+              : "text-foreground-muted",
         )}
       >
         {props.label}
@@ -66,7 +70,13 @@ export function Chip(props: {
       <View
         className={cn(
           layout,
-          props.selected ? "bg-primary" : small ? "bg-grouped-card" : "bg-subtle",
+          props.selected
+            ? "bg-primary"
+            : Platform.OS === "android"
+              ? "border border-border bg-card/75"
+              : small
+                ? "bg-grouped-card"
+                : "bg-subtle",
         )}
       >
         {content}

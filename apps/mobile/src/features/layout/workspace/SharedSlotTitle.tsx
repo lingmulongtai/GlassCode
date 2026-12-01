@@ -42,14 +42,24 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
           maxFontSizeMultiplier={1.4}
           numberOfLines={1}
           className="font-t3-bold text-foreground"
-          style={{ fontSize: 20 * scale, letterSpacing: -0.4 * scale }}
+          style={
+            Platform.OS === "android"
+              ? {
+                  color: "#FFFFFF",
+                  fontSize: Math.round(25 * scale),
+                  lineHeight: Math.round(31 * scale),
+                  letterSpacing: -0.5,
+                }
+              : { fontSize: 20 * scale, letterSpacing: -0.4 * scale }
+          }
         >
           {messages(TITLES[props.tab])}
         </Text>
         <SymbolView
           name="chevron.down"
-          size={Math.round(12 * scale)}
-          tintColorClassName="accent-icon-muted"
+          size={Math.round((Platform.OS === "android" ? 14 : 12) * scale)}
+          tintColor={Platform.OS === "android" ? "rgba(255, 255, 255, 0.78)" : undefined}
+          tintColorClassName={Platform.OS === "android" ? undefined : "accent-icon-muted"}
           type="monochrome"
           weight="semibold"
         />

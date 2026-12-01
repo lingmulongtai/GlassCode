@@ -275,7 +275,15 @@ export function PullRequestsScreen(
     />
   );
   const list = (
-    <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
+    <View
+      className={
+        sidebar
+          ? "flex-1 bg-drawer"
+          : Platform.OS === "android"
+            ? "flex-1 bg-transparent"
+            : "flex-1 bg-screen"
+      }
+    >
       <LegendList
         ref={listRef}
         data={entries}
