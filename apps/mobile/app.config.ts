@@ -447,8 +447,7 @@ const config: ExpoConfig = {
     [
       "expo-camera",
       {
-        cameraPermission:
-          "Allow GlassCode to access your camera so you can scan pairing QR codes.",
+        cameraPermission: "Allow GlassCode to access your camera so you can scan pairing QR codes.",
         microphonePermission: false,
         barcodeScannerEnabled: true,
         recordAudioAndroid: false,
@@ -475,9 +474,11 @@ const config: ExpoConfig = {
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
+          // Omit duplicate dark.image: light and dark share androidSplashIcon, and expo-splash-screen's
+          // parallel light/dark cache writes race on cold .expo caches while values-night still applies #080d18.
           image: variant.assets.androidSplashIcon,
           imageWidth: 288,
-          dark: { image: variant.assets.androidSplashIcon },
+          dark: { image: undefined },
         },
       },
     ],

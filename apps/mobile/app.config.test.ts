@@ -59,3 +59,21 @@ it("registers CodexBar Inter and IBM Plex Mono fonts for Android", async () => {
   expect(families).toContain("Inter-Bold");
   expect(families).toContain("IBMPlexMono-Regular");
 });
+
+it("avoids duplicate light/dark Android splash cache writes on cold prebuild", async () => {
+  const config = await loadConfig("production");
+  const splashPlugin = config.plugins?.find(
+    (
+      entry,
+    ): entry is [
+      string,
+      {
+        dark?: { backgroundColor?: string };
+        android?: { image?: string; dark?: { image?: string } };
+      },
+    ] => Array.isArray(entry) && entry[0] === "expo-splash-screen",
+  );
+  expect(splashPlugin?.[1]?.dark?.backgroundColor).toBe("#080d18");
+  expect(splashPlugin?.[1]?.android?.image).toBe("./assets/android-splash-icon-prod.png");
+  expect(splashPlugin?.[1]?.android?.dark?.image).toBeUndefined();
+});
