@@ -49,6 +49,10 @@ export async function openAndroidApkInstaller(
   return "unavailable";
 }
 
+export async function sha256AndroidFile(_fileUri: string): Promise<string | null> {
+  return null;
+}
+
 function PassthroughView(props: ViewProps) {
   return <View style={props.style} className={props.className}>{props.children}</View>;
 }

@@ -63,4 +63,18 @@ class GlassLogicTest {
     now += 200L
     assertFalse(gate.shouldEmit())
   }
+
+  @Test
+  fun sha256HexMatchesKnownDigest() {
+    val file = java.io.File.createTempFile("glasscode", ".apk")
+    try {
+      file.writeText("abc")
+      assertEquals(
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        sha256Hex(file),
+      )
+    } finally {
+      file.delete()
+    }
+  }
 }

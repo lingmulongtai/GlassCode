@@ -9,6 +9,20 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.functions.Queues
 import java.io.File
 import java.net.URI
+import java.security.MessageDigest
+
+internal fun sha256Hex(file: File): String {
+  val digest = MessageDigest.getInstance("SHA-256")
+  file.inputStream().buffered().use { input ->
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+      val read = input.read(buffer)
+      if (read < 0) break
+      digest.update(buffer, 0, read)
+    }
+  }
+  return digest.digest().joinToString("") { "%02x".format(it) }
+}
 
 class T3LiquidGlassModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -38,6 +52,11 @@ class T3LiquidGlassModule : Module() {
     AsyncFunction("triggerSegmentTick") {
       GlobalGlassHaptics.gate.performOnView(appContext.currentActivity?.window?.decorView)
     }.runOnQueue(Queues.MAIN)
+
+    // Runs on the module's background queue: hashing a ~100 MB APK on MAIN would freeze the UI.
+    AsyncFunction("sha256File") { fileUri: String ->
+      sha256Hex(File(URI(fileUri)))
+    }
 
     AsyncFunction("openApkInstaller") { fileUri: String ->
       val activity = appContext.currentActivity ?: error("The app is not active.")

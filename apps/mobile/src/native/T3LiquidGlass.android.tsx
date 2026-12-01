@@ -36,6 +36,7 @@ interface T3LiquidGlassNativeModule {
   setHapticsEnabled(enabled: boolean): Promise<void>;
   triggerSegmentTick(): Promise<boolean>;
   openApkInstaller(fileUri: string): Promise<"launched" | "needs-permission">;
+  sha256File(fileUri: string): Promise<string>;
 }
 
 let cachedModule: T3LiquidGlassNativeModule | null | undefined;
@@ -130,6 +131,12 @@ export async function openAndroidApkInstaller(
   const mod = getNativeModule();
   if (!mod) return "unavailable";
   return mod.openApkInstaller(fileUri);
+}
+
+export async function sha256AndroidFile(fileUri: string): Promise<string | null> {
+  const mod = getNativeModule();
+  if (!mod) return null;
+  return mod.sha256File(fileUri);
 }
 
 export const T3GlassWallpaperView =
