@@ -5,6 +5,7 @@ import {
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
 import {
+  androidWorkspaceDestinationAnimation,
   linkedThreadStep,
   parentThreadIsBelow,
   resetAndroidWorkspace,
@@ -256,5 +257,39 @@ describe("Android Settings tab", () => {
     const list = openTab(usage, "pullRequests");
     expect(names(list)).toEqual(["Home"]);
     expect(list.routes[0]?.key).toBe(previous.routes[0]?.key);
+  });
+
+  it("slides compact transparent Settings and detail pages edge-to-edge without overlap ghosting", () => {
+    const compactRoutes = [
+      { key: "home", name: "Home" },
+      { key: "appearance", name: "SettingsAppearance" },
+      { key: "licenses", name: "SettingsOpenSourceLicenses" },
+      { key: "auth", name: "SettingsAuth" },
+    ];
+    expect(androidWorkspaceDestinationAnimation(compactRoutes[1]!, compactRoutes, false)).toBe(
+      "slide_from_right",
+    );
+    expect(androidWorkspaceDestinationAnimation(compactRoutes[2]!, compactRoutes, false)).toBe(
+      "slide_from_right",
+    );
+    expect(androidWorkspaceDestinationAnimation(compactRoutes[3]!, compactRoutes, false)).toBe(
+      undefined,
+    );
+    expect(
+      androidWorkspaceDestinationAnimation(
+        { key: "thread", name: "Thread" },
+        [{ key: "home", name: "Home" }, { key: "thread", name: "Thread" }],
+        false,
+      ),
+    ).toBe("slide_from_right");
+
+    const splitRoutes = [
+      { key: "home", name: "Home" },
+      { key: "settings", name: "Settings" },
+      { key: "appearance", name: "SettingsAppearance" },
+      { key: "licenses", name: "SettingsOpenSourceLicenses" },
+    ];
+    expect(androidWorkspaceDestinationAnimation(splitRoutes[2]!, splitRoutes, true)).toBe("none");
+    expect(androidWorkspaceDestinationAnimation(splitRoutes[3]!, splitRoutes, true)).toBe("fade");
   });
 });

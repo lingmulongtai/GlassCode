@@ -67,6 +67,21 @@ export function returnToAndroidWorkspaceList(
   resetRootStack(navigation, () => ({ ...state, index, routes: state.routes.slice(0, index + 1) }));
 }
 
+// Compact transparent Liquid Glass screens cannot use Android 13+'s default transition
+// (`rns_default_enter_out` holds the outgoing screen at alpha 1.0 for 450ms), which ghosts
+// both screens' glass cards over each other. Sliding edge-to-edge keeps zero overlap.
+const COMPACT_SLIDE_PUSH_ROUTES = new Set([
+  "Thread",
+  "PullRequest",
+  "PullRequestFile",
+  "PullRequestGuideStop",
+  "PullRequestDiscussion",
+  "Issue",
+  "WorkflowRun",
+  "ThreadFiles",
+  "ThreadFile",
+]);
+
 // Split view: Thread, PullRequest, and a Settings page picked from the list swap the detail pane
 // rather than stack, so they don't animate. Pages opened from a Settings page crossfade inside the
 // pane's card; the default push edge-extends the incoming page, bleeding a stripe beside the list.
@@ -75,7 +90,15 @@ export function androidWorkspaceDestinationAnimation(
   routes: readonly { readonly key: string; readonly name: string }[],
   usesSplitView: boolean,
 ) {
-  if (!usesSplitView) return undefined;
+  if (!usesSplitView) {
+    if (
+      (isSettingsRoute(route.name) && route.name !== "Settings") ||
+      COMPACT_SLIDE_PUSH_ROUTES.has(route.name)
+    ) {
+      return "slide_from_right" as const;
+    }
+    return undefined;
+  }
   if (route.name === "Thread" || route.name === "PullRequest" || route.name === "Issue")
     return "none" as const;
   if (route.name === "Settings" || !isSettingsRoute(route.name)) return undefined;
