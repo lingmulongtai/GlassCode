@@ -22,12 +22,11 @@ import {
   runAppUpdateCheck,
 } from "../updates/app-updates";
 import {
-  checkForGitHubApkUpdate,
-  downloadAndInstallGitHubApk,
-  GLASSCODE_PROJECT_URL,
-  GLASSCODE_RELEASES_PAGE_URL,
-  type GitHubApkUpdateCheckResult,
-} from "../updates/github-apk-updates";
+  checkAndDownloadGlassCodeUpdate,
+  installReadyGlassCodeUpdate,
+  useGlassCodeAutoUpdate,
+} from "../updates/glasscode-auto-updater";
+import { GLASSCODE_PROJECT_URL, GLASSCODE_RELEASES_PAGE_URL } from "../updates/github-apk-updates";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -58,50 +57,61 @@ function GlassCodeEditionSection() {
   const version = Constants.expoConfig?.version ?? "0.0.0";
   const build = Application.nativeBuildVersion;
   const versionText = build ? `v${version} (${build})` : `v${version}`;
+  const autoUpdate = useGlassCodeAutoUpdate();
 
-  const [checking, setChecking] = useState(false);
-  const [installing, setInstalling] = useState(false);
-  const [checkResult, setCheckResult] = useState<GitHubApkUpdateCheckResult | null>(null);
+  const checking = autoUpdate.phase === "checking";
+  const downloading = autoUpdate.phase === "downloading";
+  const installing = autoUpdate.phase === "installing";
+  const ready = autoUpdate.phase === "ready";
+  const awaitingPermission = autoUpdate.phase === "awaiting-permission";
+  const percent = Math.max(0, Math.min(100, Math.round(autoUpdate.progress * 100)));
 
-  const handleCheckGitHub = () => {
-    if (checking || installing) return;
-    setChecking(true);
-    void checkForGitHubApkUpdate(version)
-      .then((result) => setCheckResult(result))
-      .finally(() => setChecking(false));
-  };
-
-  const handleInstallApk = () => {
-    if (installing || checkResult?.kind !== "available") return;
-    if (!checkResult.update.artifact) {
-      void tryOpenExternalUrl(checkResult.update.releasePageUrl);
+  const handleCheckOrResume = () => {
+    if (checking || downloading || installing) return;
+    if (ready || awaitingPermission) {
+      void installReadyGlassCodeUpdate();
       return;
     }
-    setInstalling(true);
-    void downloadAndInstallGitHubApk(checkResult.update)
-      .then((outcome) => {
-        if (outcome.kind === "needs-permission") {
-          Dialog.alert(
-            gt("Allow app installs"),
-            gt("Enable \"Install unknown apps\" for GlassCode in Android settings, then tap Install APK again."),
-          );
-        } else if (outcome.kind === "error") {
-          Dialog.alert(gt("Update install failed"), outcome.message);
-        }
-      })
-      .finally(() => setInstalling(false));
+    void checkAndDownloadGlassCodeUpdate({ manual: true });
   };
 
-  const statusText =
-    checkResult?.kind === "available"
-      ? gt("Update available: v{version}", { version: checkResult.update.version })
-      : checkResult?.kind === "up-to-date"
-        ? gt("GlassCode is up to date.")
-        : checkResult?.kind === "version-not-comparable"
-          ? gt("Preview or custom version string; compare releases manually on GitHub.")
-          : checkResult?.kind === "unavailable"
-            ? gt("No GitHub Release found yet or network is unavailable.")
-            : null;
+  const handleInstallAction = () => {
+    if (checking || downloading || installing) return;
+    if (ready || awaitingPermission) {
+      void installReadyGlassCodeUpdate();
+      return;
+    }
+    if (autoUpdate.availableUpdate && !autoUpdate.availableUpdate.artifact) {
+      void tryOpenExternalUrl(autoUpdate.availableUpdate.releasePageUrl);
+      return;
+    }
+    void checkAndDownloadGlassCodeUpdate({ manual: true });
+  };
+
+  const statusText = downloading
+    ? gt("Downloading update v{version} ({percent}%)", {
+        version: autoUpdate.availableUpdate?.version ?? "",
+        percent,
+      })
+    : ready
+      ? gt("Update v{version} downloaded and verified. Ready to install.", {
+          version: autoUpdate.downloadedVersion ?? autoUpdate.availableUpdate?.version ?? "",
+        })
+      : installing
+        ? gt("Starting Android package installer…")
+        : awaitingPermission
+          ? gt(
+              'Enable "Install unknown apps" for GlassCode; installation will resume automatically.',
+            )
+          : autoUpdate.phase === "up-to-date"
+            ? gt("GlassCode is up to date.")
+            : autoUpdate.phase === "error"
+              ? autoUpdate.errorMessage
+              : autoUpdate.availableUpdate
+                ? gt("Update available: v{version}", {
+                    version: autoUpdate.availableUpdate.version,
+                  })
+                : null;
 
   return (
     <SettingsSection
@@ -119,10 +129,27 @@ function GlassCodeEditionSection() {
           {Platform.OS === "android" ? (
             <Button
               tone="primary"
-              label={checking ? gt("Checking…") : gt("Check for GitHub update")}
-              loading={checking}
-              disabled={checking || installing}
-              onPress={handleCheckGitHub}
+              label={
+                checking
+                  ? gt("Checking…")
+                  : downloading
+                    ? gt("Downloading {percent}%", { percent })
+                    : installing
+                      ? gt("Installing…")
+                      : ready
+                        ? gt("Install v{version}", {
+                            version:
+                              autoUpdate.downloadedVersion ??
+                              autoUpdate.availableUpdate?.version ??
+                              "",
+                          })
+                        : awaitingPermission
+                          ? gt("Allow unknown apps")
+                          : gt("Check for GitHub update")
+              }
+              loading={checking || downloading || installing}
+              disabled={checking || downloading || installing}
+              onPress={ready || awaitingPermission ? handleInstallAction : handleCheckOrResume}
             />
           ) : null}
           <Button
@@ -136,25 +163,28 @@ function GlassCodeEditionSection() {
             onPress={() => void tryOpenExternalUrl(GLASSCODE_RELEASES_PAGE_URL)}
           />
         </View>
+        {downloading ? (
+          <View className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
+            <View className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
+          </View>
+        ) : null}
         {statusText ? (
           <Text textRole="caption" className="text-foreground-muted">
             {statusText}
           </Text>
         ) : null}
-        {Platform.OS === "android" && checkResult?.kind === "available" ? (
+        {Platform.OS === "android" &&
+        autoUpdate.availableUpdate &&
+        !autoUpdate.availableUpdate.artifact ? (
           <View className="flex-row flex-wrap items-center gap-2">
             <Button
-              tone="primary"
-              label={
-                installing
-                  ? gt("Downloading APK…")
-                  : checkResult.update.artifact
-                    ? gt("Download & install v{version}", { version: checkResult.update.version })
-                    : gt("Open release page")
+              tone="secondary"
+              label={gt("Open release page")}
+              onPress={() =>
+                void tryOpenExternalUrl(
+                  autoUpdate.availableUpdate?.releasePageUrl ?? GLASSCODE_RELEASES_PAGE_URL,
+                )
               }
-              loading={installing}
-              disabled={installing}
-              onPress={handleInstallApk}
             />
           </View>
         ) : null}

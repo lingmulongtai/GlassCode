@@ -4,6 +4,10 @@ import { processColor, View, type ViewProps } from "react-native";
 
 import type { GlassDeveloperSettings } from "../lib/liquidGlass";
 import type {
+  AndroidApkInstallLaunchResult,
+  ApkDownloadProgressEvent,
+  ApkInstallStatusEvent,
+  DownloadedAndroidApk,
   LiquidGlassCapabilities,
   NativeGlassBackdropScopeProps,
   NativeGlassButtonProps,
@@ -17,6 +21,11 @@ import type {
 } from "./T3LiquidGlass.types";
 
 export type {
+  AndroidApkInstallLaunchResult,
+  AndroidApkInstallStatus,
+  ApkDownloadProgressEvent,
+  ApkInstallStatusEvent,
+  DownloadedAndroidApk,
   LiquidGlassCapabilities,
   NativeGlassBackdropScopeProps,
   NativeGlassButtonProps,
@@ -36,7 +45,23 @@ interface T3LiquidGlassNativeModule {
   setHapticsEnabled(enabled: boolean): Promise<void>;
   setPagerPosition(position: number): void;
   triggerSegmentTick(): Promise<boolean>;
-  openApkInstaller(fileUri: string): Promise<"launched" | "needs-permission">;
+  canRequestPackageInstalls(): boolean;
+  downloadApk(
+    url: string,
+    fileName: string,
+    expectedSize: number,
+    expectedSha256: string | null,
+  ): Promise<DownloadedAndroidApk>;
+  installApk(filePathOrUri: string): Promise<AndroidApkInstallLaunchResult>;
+  openApkInstaller(fileUri: string): Promise<AndroidApkInstallLaunchResult>;
+  addListener(
+    event: "onApkDownloadProgress",
+    listener: (event: ApkDownloadProgressEvent) => void,
+  ): { remove(): void };
+  addListener(
+    event: "onApkInstallStatus",
+    listener: (event: ApkInstallStatusEvent) => void,
+  ): { remove(): void };
 }
 
 let cachedModule: T3LiquidGlassNativeModule | null | undefined;
@@ -148,12 +173,59 @@ export function triggerGlassSegmentTick(): void {
   void mod.triggerSegmentTick().catch(() => undefined);
 }
 
-export async function openAndroidApkInstaller(
-  fileUri: string,
-): Promise<"launched" | "needs-permission" | "unavailable"> {
+export function canRequestAndroidPackageInstalls(): boolean {
+  const mod = getNativeModule();
+  if (!mod) return false;
+  try {
+    return mod.canRequestPackageInstalls();
+  } catch {
+    return false;
+  }
+}
+
+export async function downloadAndroidUpdateApk(input: {
+  readonly url: string;
+  readonly fileName: string;
+  readonly expectedSize: number;
+  readonly expectedSha256: string | null;
+}): Promise<DownloadedAndroidApk> {
+  const mod = getNativeModule();
+  if (!mod) {
+    throw new Error("T3LiquidGlass native updater module is unavailable.");
+  }
+  return mod.downloadApk(input.url, input.fileName, input.expectedSize, input.expectedSha256);
+}
+
+export async function installAndroidUpdateApk(
+  filePathOrUri: string,
+): Promise<AndroidApkInstallLaunchResult> {
   const mod = getNativeModule();
   if (!mod) return "unavailable";
-  return mod.openApkInstaller(fileUri);
+  return mod.installApk(filePathOrUri);
+}
+
+export function subscribeApkDownloadProgress(
+  listener: (event: ApkDownloadProgressEvent) => void,
+): () => void {
+  const mod = getNativeModule();
+  if (!mod) return () => undefined;
+  const sub = mod.addListener("onApkDownloadProgress", listener);
+  return () => sub.remove();
+}
+
+export function subscribeApkInstallStatus(
+  listener: (event: ApkInstallStatusEvent) => void,
+): () => void {
+  const mod = getNativeModule();
+  if (!mod) return () => undefined;
+  const sub = mod.addListener("onApkInstallStatus", listener);
+  return () => sub.remove();
+}
+
+export async function openAndroidApkInstaller(
+  fileUri: string,
+): Promise<AndroidApkInstallLaunchResult> {
+  return installAndroidUpdateApk(fileUri);
 }
 
 export const T3GlassWallpaperView =

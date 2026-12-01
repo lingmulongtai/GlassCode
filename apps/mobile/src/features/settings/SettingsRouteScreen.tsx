@@ -37,6 +37,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
+import { useGlassCodeAutoUpdate } from "../updates/glasscode-auto-updater";
 import { useGT, useMessages } from "gt-react-native";
 
 export function SettingsRouteScreen() {
@@ -245,6 +246,15 @@ function useSettingsIndexSections(): SettingsListSection[] {
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
+  const autoUpdate = useGlassCodeAutoUpdate();
+  const aboutBadge =
+    Platform.OS !== "android"
+      ? undefined
+      : autoUpdate.phase === "ready" || autoUpdate.phase === "awaiting-permission"
+        ? `v${autoUpdate.downloadedVersion ?? autoUpdate.availableUpdate?.version ?? ""}`
+        : autoUpdate.phase === "downloading"
+          ? `${Math.round(autoUpdate.progress * 100)}%`
+          : undefined;
   const scopedProjectMembers =
     selectedProject?.members
       .map((member) => member.project)
@@ -314,7 +324,12 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt("Maintenance")),
         page("SettingsLabs", "flask", gt("Labs")),
-        page("SettingsAbout", "info.circle", gt("About")),
+        page(
+          "SettingsAbout",
+          "info.circle",
+          gt("About"),
+          aboutBadge ? { value: aboutBadge } : undefined,
+        ),
         page("SettingsArchive", "archivebox", gt("Archive")),
       ],
     },

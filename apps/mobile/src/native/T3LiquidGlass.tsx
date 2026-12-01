@@ -3,6 +3,10 @@ import { View, type ViewProps } from "react-native";
 
 import type { GlassDeveloperSettings } from "../lib/liquidGlass";
 import type {
+  AndroidApkInstallLaunchResult,
+  ApkDownloadProgressEvent,
+  ApkInstallStatusEvent,
+  DownloadedAndroidApk,
   LiquidGlassCapabilities,
   NativeGlassBackdropScopeProps,
   NativeGlassButtonProps,
@@ -16,6 +20,11 @@ import type {
 } from "./T3LiquidGlass.types";
 
 export type {
+  AndroidApkInstallLaunchResult,
+  AndroidApkInstallStatus,
+  ApkDownloadProgressEvent,
+  ApkInstallStatusEvent,
+  DownloadedAndroidApk,
   LiquidGlassCapabilities,
   NativeGlassBackdropScopeProps,
   NativeGlassButtonProps,
@@ -45,9 +54,40 @@ export function setNativeGlassPagerPosition(_position: number): void {}
 
 export function triggerGlassSegmentTick(): void {}
 
+export function canRequestAndroidPackageInstalls(): boolean {
+  return false;
+}
+
+export async function downloadAndroidUpdateApk(_input: {
+  readonly url: string;
+  readonly fileName: string;
+  readonly expectedSize: number;
+  readonly expectedSha256: string | null;
+}): Promise<DownloadedAndroidApk> {
+  throw new Error("In-app APK download is only supported on Android.");
+}
+
+export async function installAndroidUpdateApk(
+  _filePathOrUri: string,
+): Promise<AndroidApkInstallLaunchResult> {
+  return "unavailable";
+}
+
+export function subscribeApkDownloadProgress(
+  _listener: (event: ApkDownloadProgressEvent) => void,
+): () => void {
+  return () => undefined;
+}
+
+export function subscribeApkInstallStatus(
+  _listener: (event: ApkInstallStatusEvent) => void,
+): () => void {
+  return () => undefined;
+}
+
 export async function openAndroidApkInstaller(
   _fileUri: string,
-): Promise<"launched" | "needs-permission" | "unavailable"> {
+): Promise<AndroidApkInstallLaunchResult> {
   return "unavailable";
 }
 

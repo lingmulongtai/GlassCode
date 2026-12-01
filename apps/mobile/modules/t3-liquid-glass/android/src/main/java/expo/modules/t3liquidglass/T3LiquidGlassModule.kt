@@ -1,16 +1,11 @@
 package expo.modules.t3liquidglass
 
-import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
-import androidx.core.content.FileProvider
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.functions.Queues
-import java.io.File
-import java.net.URI
 
 class T3LiquidGlassModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -24,6 +19,24 @@ class T3LiquidGlassModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("T3LiquidGlass")
+
+    Events("onApkDownloadProgress", "onApkInstallStatus")
+
+    OnCreate {
+      GlassCodeApkInstallReceiver.onInstallStatus = { status, message ->
+        sendEvent(
+          "onApkInstallStatus",
+          mapOf(
+            "status" to status,
+            "message" to message,
+          ),
+        )
+      }
+    }
+
+    OnDestroy {
+      GlassCodeApkInstallReceiver.onInstallStatus = null
+    }
 
     Function("getCapabilities") {
       mapOf(
@@ -60,32 +73,47 @@ class T3LiquidGlassModule : Module() {
       GlobalGlassHaptics.gate.performOnView(appContext.currentActivity?.window?.decorView)
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("openApkInstaller") { fileUri: String ->
-      val activity = appContext.currentActivity ?: error("The app is not active.")
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
-        val permIntent = Intent(
-          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-          android.net.Uri.parse("package:${activity.packageName}"),
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        activity.startActivity(permIntent)
-        return@AsyncFunction "needs-permission"
+    Function("canRequestPackageInstalls") {
+      val context = appContext.reactContext ?: return@Function false
+      GlassCodeApkUpdater.canRequestPackageInstalls(context)
+    }
+
+    AsyncFunction("downloadApk") { url: String, fileName: String, expectedSize: Double, expectedSha256: String? ->
+      val context = appContext.reactContext ?: error("The app is not active.")
+      val result = GlassCodeApkUpdater.downloadApk(
+        context = context,
+        url = url,
+        fileName = fileName,
+        expectedSize = expectedSize.toLong().coerceAtLeast(0L),
+        expectedSha256 = expectedSha256,
+      ) { bytesWritten, totalBytes, progress ->
+        sendEvent(
+          "onApkDownloadProgress",
+          mapOf(
+            "bytesWritten" to bytesWritten.toDouble(),
+            "totalBytes" to totalBytes.toDouble(),
+            "progress" to progress,
+          ),
+        )
       }
-      val file = File(URI(fileUri)).canonicalFile
-      require(file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
-        "Downloaded APK file is missing."
-      }
-      val contentUri = FileProvider.getUriForFile(
-        activity,
-        "${activity.packageName}.FileSystemFileProvider",
-        file,
+      mapOf(
+        "filePath" to result.filePath,
+        "fileUri" to result.fileUri,
+        "sha256" to result.sha256,
+        "bytes" to result.bytes.toDouble(),
+        "cached" to result.cached,
       )
-      val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(contentUri, "application/vnd.android.package-archive")
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-      activity.startActivity(intent)
-      "launched"
-    }.runOnQueue(Queues.MAIN)
+    }
+
+    AsyncFunction("installApk") { filePathOrUri: String ->
+      val context = appContext.currentActivity ?: appContext.reactContext ?: error("The app is not active.")
+      GlassCodeApkUpdater.installApk(context, filePathOrUri)
+    }
+
+    AsyncFunction("openApkInstaller") { fileUri: String ->
+      val context = appContext.currentActivity ?: appContext.reactContext ?: error("The app is not active.")
+      GlassCodeApkUpdater.installApk(context, fileUri)
+    }
 
     View(T3GlassWallpaperView::class) {
       Name("T3GlassWallpaperView")

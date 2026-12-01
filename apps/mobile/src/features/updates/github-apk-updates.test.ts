@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-vi.mock("expo-file-system", () => ({
-  File: vi.fn(),
-  Paths: { cache: "/tmp" },
-}));
-
 vi.mock("../../native/T3LiquidGlass", () => ({
-  openAndroidApkInstaller: vi.fn(async () => "launched"),
+  downloadAndroidUpdateApk: vi.fn(async () => ({
+    filePath: "/tmp/GlassCode-v2.5.0.apk",
+    fileUri: "file:///tmp/GlassCode-v2.5.0.apk",
+    sha256: "a".repeat(64),
+    bytes: 48_123_456,
+    cached: false,
+  })),
+  installAndroidUpdateApk: vi.fn(async () => "installing"),
 }));
 
 import {
@@ -14,6 +16,8 @@ import {
   isNewerStableVersion,
   isTrustedGlassCodeApkUrl,
   parseGitHubReleaseUpdate,
+  parseSha256Sums,
+  resolveArtifactSha256,
   stableVersionParts,
   trustedGlassCodeReleaseUrl,
 } from "./github-apk-updates";
@@ -91,7 +95,10 @@ describe("github-apk-updates", () => {
       parseGitHubReleaseUpdate({ tag_name: "v2.4.0", prerelease: false, assets: [] }, "2.4.0"),
     ).toEqual({ kind: "up-to-date" });
     expect(
-      parseGitHubReleaseUpdate({ tag_name: "v2.5.0", html_url: "https://evil.example/x", assets: [] }, "2.4.0"),
+      parseGitHubReleaseUpdate(
+        { tag_name: "v2.5.0", html_url: "https://evil.example/x", assets: [] },
+        "2.4.0",
+      ),
     ).toEqual({
       kind: "available",
       update: {
@@ -99,8 +106,52 @@ describe("github-apk-updates", () => {
         tagName: "v2.5.0",
         releasePageUrl: GLASSCODE_RELEASES_PAGE_URL,
         downloadUrl: GLASSCODE_RELEASES_PAGE_URL,
+        checksumsUrl: null,
         artifact: null,
       },
     });
+  });
+
+  it("parses SHA256SUMS.txt and resolves missing API digest", async () => {
+    const expectedHex = "b".repeat(64);
+    const sumsText = `${expectedHex.toUpperCase()}  GlassCode-v2.5.0.apk\n`;
+    expect(parseSha256Sums(sumsText, "GlassCode-v2.5.0.apk")).toBe(expectedHex);
+    expect(parseSha256Sums(sumsText, "other.apk")).toBeNull();
+
+    const checksumsUrl =
+      "https://github.com/lingmulongtai/GlassCode/releases/download/v2.5.0/SHA256SUMS.txt";
+    const result = parseGitHubReleaseUpdate(
+      {
+        tag_name: "v2.5.0",
+        html_url: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.5.0",
+        draft: false,
+        prerelease: false,
+        assets: [
+          {
+            name: "GlassCode-v2.5.0.apk",
+            browser_download_url:
+              "https://github.com/lingmulongtai/GlassCode/releases/download/v2.5.0/GlassCode-v2.5.0.apk",
+            size: 48_123_456,
+            digest: null,
+          },
+          {
+            name: "SHA256SUMS.txt",
+            browser_download_url: checksumsUrl,
+            size: 128,
+          },
+        ],
+      },
+      "2.4.0",
+    );
+
+    expect(result.kind).toBe("available");
+    if (result.kind === "available") {
+      expect(result.update.checksumsUrl).toBe(checksumsUrl);
+      const resolved = await resolveArtifactSha256(result.update, (async () => ({
+        ok: true,
+        text: async () => sumsText,
+      })) as unknown as typeof fetch);
+      expect(resolved).toBe(expectedHex);
+    }
   });
 });

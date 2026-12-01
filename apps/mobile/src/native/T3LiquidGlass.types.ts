@@ -9,6 +9,33 @@ export interface LiquidGlassCapabilities {
   readonly deviceModel: string;
 }
 
+export interface ApkDownloadProgressEvent {
+  readonly bytesWritten: number;
+  readonly totalBytes: number;
+  readonly progress: number;
+}
+
+export interface DownloadedAndroidApk {
+  readonly filePath: string;
+  readonly fileUri: string;
+  readonly sha256: string;
+  readonly bytes: number;
+  readonly cached: boolean;
+}
+
+export type AndroidApkInstallLaunchResult =
+  | "installing"
+  | "launched"
+  | "needs-permission"
+  | "unavailable";
+
+export type AndroidApkInstallStatus = "pending-user-action" | "installed" | "cancelled" | "failed";
+
+export interface ApkInstallStatusEvent {
+  readonly status: AndroidApkInstallStatus;
+  readonly message?: string | null;
+}
+
 export interface NativeGlassWallpaperProps extends ViewProps {
   readonly dark: boolean;
   readonly wallpaperEnabled: boolean;

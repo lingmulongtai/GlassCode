@@ -1,17 +1,22 @@
-import { File, Paths } from "expo-file-system";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
-import { openAndroidApkInstaller } from "../../native/T3LiquidGlass";
+import {
+  downloadAndroidUpdateApk,
+  installAndroidUpdateApk,
+  type DownloadedAndroidApk,
+} from "../../native/T3LiquidGlass";
 
 export const GLASSCODE_REPOSITORY = "lingmulongtai/GlassCode";
 export const GLASSCODE_PROJECT_URL = `https://github.com/${GLASSCODE_REPOSITORY}`;
 export const GLASSCODE_RELEASES_PAGE_URL = `${GLASSCODE_PROJECT_URL}/releases/latest`;
 export const GLASSCODE_LATEST_RELEASE_API_URL = `https://api.github.com/repos/${GLASSCODE_REPOSITORY}/releases/latest`;
 const TRUSTED_RELEASE_PATH_PREFIX = `/${GLASSCODE_REPOSITORY}/releases/`;
+const CHECKSUMS_ASSET_NAME = "SHA256SUMS.txt";
 
 const STABLE_VERSION_REGEX = /^v?(\d+(?:\.\d+){1,3})$/;
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
+const SHA256_LINE_REGEX = /^([0-9a-fA-F]{64})\s+\*?(.+)$/;
 const MAX_APK_BYTES = 250 * 1024 * 1024;
 
 export interface GitHubReleaseApkArtifact {
@@ -27,6 +32,7 @@ export interface AvailableGitHubApkUpdate {
   readonly tagName: string;
   readonly releasePageUrl: string;
   readonly downloadUrl: string;
+  readonly checksumsUrl: string | null;
   readonly artifact: GitHubReleaseApkArtifact | null;
 }
 
@@ -37,6 +43,7 @@ export type GitHubApkUpdateCheckResult =
   | { readonly kind: "unavailable" };
 
 export type GitHubApkInstallResult =
+  | { readonly kind: "installing" }
   | { readonly kind: "launched" }
   | { readonly kind: "needs-permission" }
   | { readonly kind: "error"; readonly message: string };
@@ -116,6 +123,41 @@ function parseSha256Digest(digest: unknown): string | null {
   return SHA256_HEX_REGEX.test(hex) ? hex : null;
 }
 
+export function parseSha256Sums(content: string, assetName: string): string | null {
+  for (const rawLine of content.split(/\r?\n/)) {
+    const match = SHA256_LINE_REGEX.exec(rawLine.trim());
+    if (!match?.[1] || !match[2]) continue;
+    const lineAsset = match[2].trim().replace(/^\.\//, "");
+    if (lineAsset === assetName) {
+      return match[1].toLowerCase();
+    }
+  }
+  return null;
+}
+
+export async function resolveArtifactSha256(
+  update: AvailableGitHubApkUpdate,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | null> {
+  const artifact = update.artifact;
+  if (!artifact) return null;
+  if (artifact.sha256) return artifact.sha256;
+  if (!update.checksumsUrl) return null;
+  if (!isTrustedGlassCodeApkUrl(update.checksumsUrl, update.tagName, CHECKSUMS_ASSET_NAME)) {
+    return null;
+  }
+  try {
+    const response = await fetchImpl(update.checksumsUrl, {
+      headers: { Accept: "text/plain" },
+    });
+    if (!response.ok) return null;
+    const body = await response.text();
+    return parseSha256Sums(body, artifact.assetName);
+  } catch {
+    return null;
+  }
+}
+
 export function parseGitHubReleaseUpdate(
   payload: unknown,
   currentVersion: string,
@@ -144,6 +186,21 @@ export function parseGitHubReleaseUpdate(
     "app-release.apk",
   ];
   const rawAssets = Array.isArray(release.assets) ? release.assets : [];
+
+  let checksumsUrl: string | null = null;
+  for (const entry of rawAssets) {
+    if (!entry || typeof entry !== "object") continue;
+    const asset = entry as GitHubReleaseAssetPayload;
+    const name = typeof asset.name === "string" ? asset.name : "";
+    const url = typeof asset.browser_download_url === "string" ? asset.browser_download_url : "";
+    if (
+      name === CHECKSUMS_ASSET_NAME &&
+      isTrustedGlassCodeApkUrl(url, tagName, CHECKSUMS_ASSET_NAME)
+    ) {
+      checksumsUrl = url;
+      break;
+    }
+  }
 
   let selected: GitHubReleaseApkArtifact | null = null;
   for (const preferredName of preferredNames) {
@@ -179,6 +236,7 @@ export function parseGitHubReleaseUpdate(
       tagName,
       releasePageUrl,
       downloadUrl: selected?.downloadUrl ?? releasePageUrl,
+      checksumsUrl,
       artifact: selected,
     },
   };
@@ -204,42 +262,52 @@ export async function checkForGitHubApkUpdate(
   }
 }
 
+export async function downloadVerifiedGitHubApk(
+  update: AvailableGitHubApkUpdate,
+  fetchImpl: typeof fetch = fetch,
+): Promise<DownloadedAndroidApk> {
+  const artifact = update.artifact;
+  if (!artifact) {
+    throw new Error(m(msg("No APK asset is attached to this release.")));
+  }
+  if (!isTrustedGlassCodeApkUrl(artifact.downloadUrl, update.tagName, artifact.assetName)) {
+    throw new Error(m(msg("Refused untrusted APK download URL.")));
+  }
+  const expectedSha256 = await resolveArtifactSha256(update, fetchImpl);
+  return downloadAndroidUpdateApk({
+    url: artifact.downloadUrl,
+    fileName: artifact.assetName,
+    expectedSize: artifact.size,
+    expectedSha256,
+  });
+}
+
+export async function installDownloadedGitHubApk(
+  filePathOrUri: string,
+): Promise<GitHubApkInstallResult> {
+  try {
+    const status = await installAndroidUpdateApk(filePathOrUri);
+    if (status === "needs-permission") return { kind: "needs-permission" };
+    if (status === "installing") return { kind: "installing" };
+    if (status === "launched") return { kind: "launched" };
+    return {
+      kind: "error",
+      message: m(msg("In-app APK installation is only available on Android.")),
+    };
+  } catch (error) {
+    return {
+      kind: "error",
+      message: error instanceof Error ? error.message : m(msg("Failed to launch APK installer.")),
+    };
+  }
+}
+
 export async function downloadAndInstallGitHubApk(
   update: AvailableGitHubApkUpdate,
 ): Promise<GitHubApkInstallResult> {
-  const artifact = update.artifact;
-  if (!artifact) {
-    return { kind: "error", message: m(msg("No APK asset is attached to this release.")) };
-  }
-  if (!isTrustedGlassCodeApkUrl(artifact.downloadUrl, update.tagName, artifact.assetName)) {
-    return { kind: "error", message: m(msg("Refused untrusted APK download URL.")) };
-  }
   try {
-    const safeName = artifact.assetName.replace(/[^A-Za-z0-9._-]/g, "_");
-    const destination = new File(Paths.cache, safeName);
-    if (destination.exists) {
-      destination.delete();
-    }
-    await File.downloadFileAsync(artifact.downloadUrl, destination, { idempotent: true });
-    if (!destination.exists || destination.size <= 0) {
-      return { kind: "error", message: m(msg("Downloaded APK file is empty or missing.")) };
-    }
-    if (artifact.size > 0 && destination.size !== artifact.size) {
-      destination.delete();
-      return {
-        kind: "error",
-        message: m(msg("Downloaded APK size did not match GitHub Release metadata.")),
-      };
-    }
-    const status = await openAndroidApkInstaller(destination.uri);
-    if (status === "needs-permission") return { kind: "needs-permission" };
-    if (status === "unavailable") {
-      return {
-        kind: "error",
-        message: m(msg("In-app APK installation is only available on Android.")),
-      };
-    }
-    return { kind: "launched" };
+    const downloaded = await downloadVerifiedGitHubApk(update);
+    return installDownloadedGitHubApk(downloaded.filePath);
   } catch (error) {
     return {
       kind: "error",

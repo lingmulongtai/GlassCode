@@ -96,4 +96,53 @@ class GlassLogicTest {
     now += 200L
     assertFalse(gate.shouldEmit())
   }
+
+  @Test
+  fun apkUpdaterValidatesUrlsSanitizesNamesAndNormalizesSha256() {
+    assertTrue(
+      GlassCodeApkUpdater.isTrustedDownloadUrl(
+        "https://github.com/lingmulongtai/GlassCode/releases/download/v2.4.5/GlassCode-v2.4.5.apk",
+      ),
+    )
+    assertFalse(
+      GlassCodeApkUpdater.isTrustedDownloadUrl(
+        "http://github.com/lingmulongtai/GlassCode/releases/download/v2.4.5/GlassCode-v2.4.5.apk",
+      ),
+    )
+    assertFalse(
+      GlassCodeApkUpdater.isTrustedDownloadUrl(
+        "https://github.com/other/GlassCode/releases/download/v2.4.5/GlassCode-v2.4.5.apk",
+      ),
+    )
+    assertFalse(
+      GlassCodeApkUpdater.isTrustedDownloadUrl(
+        "https://github.com/lingmulongtai/GlassCode/releases/download/v2.4.5/../secret.apk",
+      ),
+    )
+    assertFalse(
+      GlassCodeApkUpdater.isTrustedDownloadUrl(
+        "https://github.com/lingmulongtai/GlassCode/releases/download/v2.4.5/GlassCode-v2.4.5.apk?token=1",
+      ),
+    )
+
+    assertTrue(
+      GlassCodeApkUpdater.isAllowedRedirectUrl("https://objects.githubusercontent.com/github-production/release.apk"),
+    )
+    assertFalse(
+      GlassCodeApkUpdater.isAllowedRedirectUrl("http://objects.githubusercontent.com/release.apk"),
+    )
+    assertFalse(
+      GlassCodeApkUpdater.isAllowedRedirectUrl("https://user@objects.githubusercontent.com/release.apk"),
+    )
+
+    assertEquals("GlassCode-v2.4.5.apk", GlassCodeApkUpdater.sanitizeApkFileName("GlassCode-v2.4.5.apk"))
+    assertEquals("evil_name.apk", GlassCodeApkUpdater.sanitizeApkFileName("../../evil name.apk"))
+    assertEquals("GlassCode-update.apk", GlassCodeApkUpdater.sanitizeApkFileName("..."))
+
+    val hex = "a".repeat(64)
+    assertEquals(hex, GlassCodeApkUpdater.normalizeSha256("sha256:" + "A".repeat(64)))
+    assertEquals(hex, GlassCodeApkUpdater.normalizeSha256("  $hex  "))
+    assertEquals(null, GlassCodeApkUpdater.normalizeSha256("sha256:short"))
+    assertEquals(null, GlassCodeApkUpdater.normalizeSha256("g".repeat(64)))
+  }
 }
