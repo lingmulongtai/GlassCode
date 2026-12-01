@@ -26,6 +26,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
@@ -224,6 +225,7 @@ export function WorkflowsScreen() {
   const { environments, isReady } = useEnvironments();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const gt = useGT();
   const m = useMessages();
   const live = useAtomValue(
@@ -235,11 +237,19 @@ export function WorkflowsScreen() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   if (isReady && environments.length === 0) {
     return (
-      <EmptyState
-        variant="plain"
-        title={gt("No environment connected")}
-        detail={gt("Connect an environment to see its workflow runs.")}
-      />
+      <View
+        className="flex-1 items-center justify-center px-8"
+        style={{
+          paddingTop: glassHeaderTopInset + 16,
+          paddingBottom: insets.bottom + 96,
+        }}
+      >
+        <EmptyState
+          variant="plain"
+          title={gt("No environment connected")}
+          detail={gt("Connect an environment to see its workflow runs.")}
+        />
+      </View>
     );
   }
   const sections = environments.map((environment) => {

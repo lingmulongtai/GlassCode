@@ -56,14 +56,14 @@ export function AndroidWorkspaceSidebar() {
               <WorkspaceThreadSidebar />
             </AndroidHomeFabLayout>
           ) : tab === "usage" || tab === "workflows" ? (
-            <View className="flex-1 bg-screen" />
+            <View className="flex-1 bg-transparent" />
           ) : tab === "issues" ? (
             <WorkspaceTabsContext value={context}>
               <IssuesScreen
                 sidebar
                 selectedIssueKey={selectedIssue}
                 renderFrame={(filters, list) => (
-                  <View className="flex-1 bg-header">
+                  <View className="flex-1 bg-transparent">
                     <ListSearchToolbar
                       tab="issues"
                       filters={filters}
@@ -80,7 +80,7 @@ export function AndroidWorkspaceSidebar() {
                 sidebar
                 selectedPullRequestKey={selectedPullRequest}
                 renderFrame={(filters, list) => (
-                  <View className="flex-1 bg-header">
+                  <View className="flex-1 bg-transparent">
                     <ListSearchToolbar
                       tab="pullRequests"
                       filters={filters}

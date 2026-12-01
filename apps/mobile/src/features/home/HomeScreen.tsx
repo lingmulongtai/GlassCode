@@ -1,6 +1,7 @@
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
@@ -166,8 +167,8 @@ const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 72;
 // rows that are already built instead of rows still being rebuilt.
 const THREAD_LIST_V2_DRAW_DISTANCE = 1_000;
 
-function HomeTopContentSpacer() {
-  return <View className="h-4" />;
+function HomeTopContentSpacer(props: { readonly extraTop?: number }) {
+  return <View style={{ height: 14 + (props.extraTop ?? 0) }} />;
 }
 
 function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
@@ -211,8 +212,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
   const containerClassName = cn(
     "flex-1",
-    Platform.OS === "android" ? "bg-header" : contentBackground,
+    Platform.OS === "android" ? "bg-transparent" : contentBackground,
   );
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const columnMetrics = useNativeColumnLayoutMetrics();
   const activeNewTask = useActiveNewTask();
   const sidebarRowThreadKey = useSidebarRowThreadKey(primaryColumn?.selectedThreadKey ?? null);
@@ -658,8 +660,10 @@ export function HomeScreen(props: HomeScreenProps) {
             )}
             style={{
               paddingBottom:
-                Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
-              paddingTop: emptyTopInset,
+                Platform.OS === "ios"
+                  ? iosBottomClearance
+                  : Math.max(insets.bottom, workspace?.bottomClearance ?? 24),
+              paddingTop: Platform.OS === "android" ? glassHeaderTopInset + 16 : emptyTopInset,
               paddingLeft: 32 + (contentSideInsets?.left ?? 0),
               paddingRight: 32 + (contentSideInsets?.right ?? 0),
             }}
@@ -695,7 +699,8 @@ export function HomeScreen(props: HomeScreenProps) {
     );
   }
 
-  const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
+  const listHeader =
+    Platform.OS === "ios" ? undefined : <HomeTopContentSpacer extraTop={glassHeaderTopInset} />;
 
   const v2ListHeader = (
     <>
@@ -770,7 +775,10 @@ export function HomeScreen(props: HomeScreenProps) {
       <ScreenContent surface="screen">
         <View
           className="flex-1 items-center justify-center px-4"
-          style={{ paddingBottom: insets.bottom }}
+          style={{
+            paddingTop: glassHeaderTopInset + 16,
+            paddingBottom: Math.max(insets.bottom, workspace?.bottomClearance ?? 24),
+          }}
         >
           {v2ListEmpty}
         </View>

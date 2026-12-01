@@ -34,6 +34,7 @@ import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { usePaneRole } from "../../components/ui/Pane";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -124,6 +125,7 @@ export function IssuesScreen(
   const projects = useProjects();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   // UIKit insets the list by its column's safe area, which this context can report as 0.
   const columnSafeBottom = useNativeColumnLayoutMetrics()?.safeArea.bottom;
   const bottomSafeArea =
@@ -333,7 +335,13 @@ export function IssuesScreen(
             refreshing={list.isPending && list.answers.length > 0}
             onRefresh={list.refresh}
             // The list already accounts for the navigation header in its content inset.
-            progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
+            progressViewOffset={
+              Platform.OS === "ios"
+                ? 60
+                : glassHeaderTopInset > 0
+                  ? glassHeaderTopInset
+                  : undefined
+            }
           />
         }
         alwaysBounceVertical
@@ -346,6 +354,7 @@ export function IssuesScreen(
           initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
         }
         contentContainerStyle={{
+          paddingTop: Platform.OS === "android" ? glassHeaderTopInset : undefined,
           paddingBottom: Math.max(bottomSafeArea, workspace.bottomClearance),
         }}
         onScroll={(event) => {
