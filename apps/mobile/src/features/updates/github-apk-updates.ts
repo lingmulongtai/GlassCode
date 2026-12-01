@@ -2,7 +2,7 @@ import { File, Paths } from "expo-file-system";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
-import { openAndroidApkInstaller } from "../../native/T3LiquidGlass";
+import { openAndroidApkInstaller, sha256AndroidFile } from "../../native/T3LiquidGlass";
 
 export const GLASSCODE_REPOSITORY = "lingmulongtai/GlassCode";
 export const GLASSCODE_PROJECT_URL = `https://github.com/${GLASSCODE_REPOSITORY}`;
@@ -229,6 +229,15 @@ export async function downloadAndInstallGitHubApk(
       return {
         kind: "error",
         message: m(msg("Downloaded APK size did not match GitHub Release metadata.")),
+      };
+    }
+    // Fail closed: GitHub publishes a sha256 digest for every release asset.
+    const actualSha256 = artifact.sha256 ? await sha256AndroidFile(destination.uri) : null;
+    if (!artifact.sha256 || actualSha256 !== artifact.sha256) {
+      destination.delete();
+      return {
+        kind: "error",
+        message: m(msg("Downloaded APK checksum did not match GitHub Release metadata.")),
       };
     }
     const status = await openAndroidApkInstaller(destination.uri);

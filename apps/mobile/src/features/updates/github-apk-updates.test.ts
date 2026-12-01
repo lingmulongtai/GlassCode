@@ -1,15 +1,34 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-vi.mock("expo-file-system", () => ({
-  File: vi.fn(),
-  Paths: { cache: "/tmp" },
+const fileMocks = vi.hoisted(() => ({
+  delete: vi.fn(),
+  size: 0,
+  sha256: "",
 }));
+
+vi.mock("expo-file-system", () => {
+  class MockFile {
+    static downloadFileAsync = vi.fn(async () => undefined);
+    readonly uri = "file:///tmp/GlassCode-v2.5.0.apk";
+    exists = true;
+    get size() {
+      return fileMocks.size;
+    }
+    delete() {
+      fileMocks.delete();
+    }
+  }
+  return { File: MockFile, Paths: { cache: "/tmp" } };
+});
 
 vi.mock("../../native/T3LiquidGlass", () => ({
   openAndroidApkInstaller: vi.fn(async () => "launched"),
+  sha256AndroidFile: vi.fn(async () => fileMocks.sha256),
 }));
 
+import { openAndroidApkInstaller } from "../../native/T3LiquidGlass";
 import {
+  downloadAndInstallGitHubApk,
   GLASSCODE_RELEASES_PAGE_URL,
   isNewerStableVersion,
   isTrustedGlassCodeApkUrl,
@@ -101,6 +120,46 @@ describe("github-apk-updates", () => {
         downloadUrl: GLASSCODE_RELEASES_PAGE_URL,
         artifact: null,
       },
+    });
+  });
+
+  describe("downloadAndInstallGitHubApk", () => {
+    const downloadUrl =
+      "https://github.com/lingmulongtai/GlassCode/releases/download/v2.5.0/GlassCode-v2.5.0.apk";
+    const update = (sha256: string | null) => ({
+      version: "2.5.0",
+      tagName: "v2.5.0",
+      releasePageUrl: GLASSCODE_RELEASES_PAGE_URL,
+      downloadUrl,
+      artifact: { version: "2.5.0", assetName: "GlassCode-v2.5.0.apk", downloadUrl, size: 10, sha256 },
+    });
+
+    function reset(sha256: string) {
+      fileMocks.size = 10;
+      fileMocks.sha256 = sha256;
+      fileMocks.delete.mockClear();
+      vi.mocked(openAndroidApkInstaller).mockClear();
+    }
+
+    it("launches the installer when the checksum matches", async () => {
+      reset("b".repeat(64));
+      expect(await downloadAndInstallGitHubApk(update("b".repeat(64)))).toEqual({ kind: "launched" });
+      expect(openAndroidApkInstaller).toHaveBeenCalledOnce();
+    });
+
+    it("deletes the APK and refuses to install on checksum mismatch", async () => {
+      reset("c".repeat(64));
+      const result = await downloadAndInstallGitHubApk(update("b".repeat(64)));
+      expect(result.kind).toBe("error");
+      expect(fileMocks.delete).toHaveBeenCalled();
+      expect(openAndroidApkInstaller).not.toHaveBeenCalled();
+    });
+
+    it("refuses to install when the release has no digest", async () => {
+      reset("b".repeat(64));
+      const result = await downloadAndInstallGitHubApk(update(null));
+      expect(result.kind).toBe("error");
+      expect(openAndroidApkInstaller).not.toHaveBeenCalled();
     });
   });
 });
