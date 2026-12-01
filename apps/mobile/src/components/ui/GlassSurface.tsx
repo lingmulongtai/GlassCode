@@ -35,6 +35,7 @@ interface GlassSurfaceProps extends ViewProps {
   readonly chrome?: "default" | "none";
   readonly fallbackColor?: ColorValue;
   readonly fallbackClassName?: string;
+  readonly rimColor?: ColorValue;
   readonly tuningGroup?: GlassSurfaceGroup;
   readonly backdropChannel?: "wallpaper" | "content" | "none";
   readonly cornerRadius?: number;
@@ -62,6 +63,7 @@ export function GlassSurface({
   tintColorClassName,
   fallbackColor,
   fallbackClassName,
+  rimColor,
   tuningGroup = "containers",
   backdropChannel = "wallpaper",
   cornerRadius,
@@ -92,7 +94,7 @@ export function GlassSurface({
     const resolvedRadius =
       cornerRadius ??
       (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : MOBILE_SHAPE.glass);
-    const defaultTint = isDarkMode ? "rgba(20, 24, 38, 0.64)" : "rgba(255, 255, 255, 0.72)";
+    const defaultTint = isDarkMode ? "rgba(20, 24, 38, 0.70)" : "rgba(255, 255, 255, 0.74)";
     const nestedFlat = isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
     const resolvedTint =
       tintColor === null
@@ -100,16 +102,20 @@ export function GlassSurface({
         : typeof tintColor === "string"
           ? tintColor
           : defaultTint;
-    const resolvedFallback = nested
-      ? nestedFlat
-      : typeof fallbackColor === "string"
+    const resolvedFallback =
+      typeof fallbackColor === "string"
         ? fallbackColor
-        : themeVariables["--color-glass-fallback"];
-    const resolvedRim = headerScrim
-      ? "rgba(255, 255, 255, 0.16)"
-      : isDarkMode
-        ? "rgba(255, 255, 255, 0.18)"
-        : "rgba(255, 255, 255, 0.72)";
+        : nested
+          ? nestedFlat
+          : themeVariables["--color-glass-fallback"];
+    const resolvedRim =
+      typeof rimColor === "string"
+        ? rimColor
+        : headerScrim
+          ? "rgba(255, 255, 255, 0.13)"
+          : isDarkMode
+            ? "rgba(255, 255, 255, 0.20)"
+            : "rgba(255, 255, 255, 0.72)";
     const containerRadiusStyle: ViewStyle = allowAsymmetricCorners
       ? {
           borderTopLeftRadius: topLeftRadius ?? resolvedRadius,
@@ -122,9 +128,10 @@ export function GlassSurface({
           borderRadius: resolvedRadius,
           overflow: "hidden",
         };
+    const nextDepth = headerScrim ? depth : depth + 1;
 
     return (
-      <GlassPanelDepthContext value={depth + 1}>
+      <GlassPanelDepthContext value={nextDepth}>
         <View
           ref={ref}
           {...props}

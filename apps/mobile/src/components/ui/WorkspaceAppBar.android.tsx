@@ -15,6 +15,10 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+} from "./GlassHeaderOverlayContext";
 import { GlassSurface } from "./GlassSurface";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
@@ -71,8 +75,8 @@ const WorkspaceAppBarStoreContext = createContext<ReturnType<
 > | null>(null);
 
 /**
- * Hosts one CodexBar-android GlassPageHeader above a set of workspace tab panes, so a tab switch
- * swaps the header's contents smoothly without remounting the glass surface.
+ * Hosts one CodexBar-android PinnedGlassHeader above a set of workspace tab panes, so scrolling
+ * content passes behind the bottom 24dp refracting lens and tab switches keep the surface mounted.
  */
 export function WorkspaceAppBarScope(props: {
   readonly children: ReactNode;
@@ -81,10 +85,32 @@ export function WorkspaceAppBarScope(props: {
 }) {
   const [store] = useState(createWorkspaceAppBarStore);
   const enabled = props.enabled ?? true;
+  const insets = useSafeAreaInsets();
+  const [measuredHeight, setMeasuredHeight] = useState(0);
+  const estimatedHeight = Math.max(insets.top, 12) + 84;
+  const headerInset = enabled ? (measuredHeight > 0 ? measuredHeight : estimatedHeight) : 0;
+
   return (
     <WorkspaceAppBarStoreContext value={enabled ? store : null}>
-      {enabled ? <WorkspaceAppBarHost /> : null}
-      {props.children}
+      <GlassHeaderOverlayHostedContext value={enabled}>
+        <GlassHeaderTopInsetContext value={headerInset}>
+          <View className="flex-1">
+            {props.children}
+            {enabled ? (
+              <View
+                pointerEvents="box-none"
+                style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
+                onLayout={(event) => {
+                  const next = Math.round(event.nativeEvent.layout.height);
+                  if (next > 0 && next !== measuredHeight) setMeasuredHeight(next);
+                }}
+              >
+                <WorkspaceAppBarHost />
+              </View>
+            ) : null}
+          </View>
+        </GlassHeaderTopInsetContext>
+      </GlassHeaderOverlayHostedContext>
     </WorkspaceAppBarStoreContext>
   );
 }
@@ -161,6 +187,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       bottomRightRadius={24}
       tintColor={null}
       fallbackColor="rgba(0, 0, 0, 0)"
+      rimColor="rgba(255, 255, 255, 0.13)"
       blurRadius={0}
       refraction={0.45}
       dispersion={0.4}
@@ -169,17 +196,17 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       saturation={1}
       forceNested={false}
       style={{
-        paddingTop: Math.max(insets.top, 12) + 8,
-        paddingBottom: 14,
-        paddingLeft: searching ? 8 : 20,
-        paddingRight: 10,
-        minHeight: Math.max(insets.top, 12) + 76,
+        paddingTop: Math.max(insets.top, 12) + 12,
+        paddingBottom: 16,
+        paddingLeft: searching ? 12 : 20,
+        paddingRight: 12,
+        minHeight: Math.max(insets.top, 12) + 84,
         justifyContent: "center",
-        zIndex: 8,
+        zIndex: 10,
       }}
     >
       {searching ? (
-        <View className="min-h-12 flex-row items-center gap-1">
+        <View className="min-h-12 flex-row items-center gap-1.5">
           <AndroidHeaderIconButton
             accessibilityLabel={gt("Close search")}
             icon="arrow.left"
@@ -197,8 +224,8 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                 className="font-t3-bold"
                 style={{
                   color: "#FFFFFF",
-                  fontSize: Math.round(25 * scale),
-                  lineHeight: Math.round(31 * scale),
+                  fontSize: Math.round(28 * scale),
+                  lineHeight: Math.round(34 * scale),
                   letterSpacing: -0.5,
                 }}
               >
@@ -207,7 +234,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
             )}
           </View>
           {search || filterMenu ? (
-            <View className="flex-row items-center">
+            <View className="flex-row items-center gap-1.5">
               {search ? (
                 <AndroidHeaderIconButton
                   accessibilityLabel={search.accessibilityLabel}

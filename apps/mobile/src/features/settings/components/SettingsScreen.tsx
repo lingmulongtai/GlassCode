@@ -1,9 +1,15 @@
 import { useRoute } from "@react-navigation/native";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { AppBar } from "../../../components/ui/AppBar";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+  useHasHostedGlassHeaderOverlay,
+} from "../../../components/ui/GlassHeaderOverlayContext";
 import { ScreenContent as SettingsScreenContent } from "../../../components/ui/ScreenContent";
 import { useWorkspaceTabControls } from "../../layout/workspace/WorkspaceTabsContext";
 import { useDeviceType } from "../../../native/native-layout-metrics";
@@ -30,6 +36,9 @@ export function SettingsScreen(
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
   const back = useSettingsPageBack();
+  const insets = useSafeAreaInsets();
+  const hostedOverlay = useHasHostedGlassHeaderOverlay();
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   const cover = deviceType === "duo-folded";
   // Opened as a workspace tab, the Settings list has nothing to go back to.
   const workspaceRoot = props.workspaceRoot || (workspace !== null && route.name === "Settings");
@@ -41,24 +50,56 @@ export function SettingsScreen(
         ? "bg-screen"
         : "bg-sheet";
 
+  const appBar = (
+    <AppBar
+      title={props.title}
+      actions={props.actions}
+      refresh={props.refresh}
+      search={props.search}
+      trailing={props.trailing}
+      menus={props.menus}
+      onBack={workspaceRoot ? undefined : back}
+      guardBack={props.guardBack}
+      hideBottomBorder
+    />
+  );
+
+  const body = (
+    <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
+      <ScreenScrollViewSurface value={surfaceClassName}>
+        <SettingsScreenContent>{props.children}</SettingsScreenContent>
+      </ScreenScrollViewSurface>
+    </ScreenScrollViewBottomInset>
+  );
+
+  if (Platform.OS === "android" && !hostedOverlay) {
+    const headerInset =
+      measuredHeaderHeight > 0 ? measuredHeaderHeight : Math.max(insets.top, 12) + 84;
+    return (
+      <GlassHeaderOverlayHostedContext value={true}>
+        <GlassHeaderTopInsetContext value={headerInset}>
+          <View collapsable={false} className="flex-1 bg-transparent">
+            {body}
+            <View
+              pointerEvents="box-none"
+              style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
+              onLayout={(event) => {
+                const next = Math.round(event.nativeEvent.layout.height);
+                if (next > 0 && next !== measuredHeaderHeight) setMeasuredHeaderHeight(next);
+              }}
+            >
+              {appBar}
+            </View>
+          </View>
+        </GlassHeaderTopInsetContext>
+      </GlassHeaderOverlayHostedContext>
+    );
+  }
+
   return (
     <View collapsable={false} className={`flex-1 ${surfaceClassName}`}>
-      <AppBar
-        title={props.title}
-        actions={props.actions}
-        refresh={props.refresh}
-        search={props.search}
-        trailing={props.trailing}
-        menus={props.menus}
-        onBack={workspaceRoot ? undefined : back}
-        guardBack={props.guardBack}
-        hideBottomBorder
-      />
-      <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
-        <ScreenScrollViewSurface value={surfaceClassName}>
-          <SettingsScreenContent>{props.children}</SettingsScreenContent>
-        </ScreenScrollViewSurface>
-      </ScreenScrollViewBottomInset>
+      {appBar}
+      {body}
     </View>
   );
 }

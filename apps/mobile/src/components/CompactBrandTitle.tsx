@@ -58,7 +58,7 @@ export function CompactBrandTitle(
       <GlassCodeMark
         color={isAndroid ? "#FFFFFF" : undefined}
         colorClassName={isAndroid ? undefined : "accent-icon"}
-        height={Math.round(18 * scale)}
+        height={Math.round((isAndroid ? 23 : 18) * scale)}
       />
       <View className="flex-row items-baseline">
         <Text
@@ -66,8 +66,9 @@ export function CompactBrandTitle(
           maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
           className={isAndroid ? "font-t3-bold" : "font-t3-bold text-foreground"}
           style={{
-            fontSize: 19 * scale,
-            letterSpacing: -0.45 * scale,
+            fontSize: (isAndroid ? 25 : 19) * scale,
+            lineHeight: isAndroid ? Math.round(31 * scale) : undefined,
+            letterSpacing: (isAndroid ? -0.55 : -0.45) * scale,
             ...(isAndroid ? { color: "#FFFFFF" } : null),
           }}
         >
@@ -76,11 +77,12 @@ export function CompactBrandTitle(
         <Text
           allowFontScaling={props.allowFontScaling}
           maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-          className={isAndroid ? "font-t3-medium" : "font-t3-medium text-foreground-muted"}
+          className={isAndroid ? "font-t3-bold" : "font-t3-medium text-foreground-muted"}
           style={{
-            fontSize: 19 * scale,
-            letterSpacing: -0.45 * scale,
-            ...(isAndroid ? { color: "rgba(255, 255, 255, 0.78)" } : null),
+            fontSize: (isAndroid ? 25 : 19) * scale,
+            lineHeight: isAndroid ? Math.round(31 * scale) : undefined,
+            letterSpacing: (isAndroid ? -0.55 : -0.45) * scale,
+            ...(isAndroid ? { color: "rgba(255, 255, 255, 0.82)" } : null),
           }}
         >
           {WORDMARK_SUFFIX}

@@ -1,12 +1,13 @@
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
-import type { AppSymbolName } from "./AppSymbol";
+import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText } from "./AppText";
-import { IconButton } from "./IconButton";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { GlassSurface } from "./GlassSurface";
 import { splitAndroidHeaderActions } from "./headerMenu.android";
@@ -26,6 +27,10 @@ export interface AndroidHeaderAction {
   readonly overflowOnly?: boolean;
 }
 
+/**
+ * CodexBar-android circular Liquid Glass header action button (CodexBarControls.kt CodexBarIconButton):
+ * 48dp accessible touch target with a circular frosted/refracting glass pill and subtle press lift.
+ */
 export function AndroidHeaderIconButton(props: {
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
@@ -34,7 +39,91 @@ export function AndroidHeaderIconButton(props: {
   readonly selected?: boolean;
   readonly iconScale?: number;
 }) {
-  return <IconButton {...props} tintColor="#FFFFFF" />;
+  const { themeAppearance } = useAppearancePreferences();
+  const { iconSize } = useAndroidControlSizing();
+  const [pressed, setPressed] = useState(false);
+  const isDark = themeAppearance === "dark";
+  const disabled = Boolean(props.disabled);
+  const buttonDiameter = 44;
+  const resolvedIcon =
+    props.icon === "ellipsis" ? ({ ios: "ellipsis", android: "more_vert" } as const) : props.icon;
+
+  return (
+    <Pressable
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={{ disabled, selected: props.selected }}
+      disabled={disabled}
+      onPressIn={() => {
+        if (!disabled) {
+          setPressed(true);
+          triggerGlassSegmentTick();
+        }
+      }}
+      onPressOut={() => setPressed(false)}
+      onPress={props.onPress}
+      style={{
+        width: 48,
+        height: 48,
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: disabled ? 0.42 : 1,
+        transform: [{ scale: pressed ? 1.08 : 1 }],
+      }}
+    >
+      <GlassSurface
+        tuningGroup="controls"
+        backdropChannel="content"
+        forceNested={false}
+        cornerRadius={buttonDiameter / 2}
+        tintColor={
+          props.selected
+            ? "rgba(47, 107, 255, 0.88)"
+            : isDark
+              ? "rgba(40, 44, 56, 0.56)"
+              : "rgba(20, 24, 34, 0.72)"
+        }
+        fallbackColor={
+          props.selected
+            ? "rgba(47, 107, 255, 0.92)"
+            : isDark
+              ? "rgba(38, 42, 54, 0.72)"
+              : "rgba(34, 38, 48, 0.80)"
+        }
+        rimColor={
+          props.selected
+            ? "rgba(138, 176, 255, 0.65)"
+            : isDark
+              ? "rgba(255, 255, 255, 0.16)"
+              : "rgba(255, 255, 255, 0.24)"
+        }
+        blurRadius={3}
+        refraction={0.12}
+        style={{
+          width: buttonDiameter,
+          height: buttonDiameter,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <View pointerEvents="none" className="items-center justify-center">
+          <SymbolView
+            name={resolvedIcon}
+            size={Math.round(iconSize * 0.9 * (props.iconScale ?? 1))}
+            tintColor={
+              props.selected
+                ? "#FFFFFF"
+                : isDark
+                  ? "rgba(255, 255, 255, 0.92)"
+                  : "rgba(255, 255, 255, 0.94)"
+            }
+            type="monochrome"
+          />
+        </View>
+      </GlassSurface>
+    </Pressable>
+  );
 }
 
 /**
@@ -62,7 +151,7 @@ export function AndroidScreenHeader(props: {
     headerWidth >= 600,
   );
   const hasLeading = Boolean(props.onBack || props.leading);
-  const topInset = compactTop ? 12 : Math.max(insets.top, 12) + 8;
+  const topInset = compactTop ? 12 : Math.max(insets.top, 12) + 12;
 
   return (
     <GlassSurface
@@ -76,6 +165,7 @@ export function AndroidScreenHeader(props: {
       bottomRightRadius={24}
       tintColor={null}
       fallbackColor="rgba(0, 0, 0, 0)"
+      rimColor="rgba(255, 255, 255, 0.13)"
       blurRadius={0}
       refraction={0.45}
       dispersion={0.4}
@@ -86,12 +176,12 @@ export function AndroidScreenHeader(props: {
       onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
       style={{
         paddingTop: topInset,
-        paddingBottom: compactTop ? 10 : 14,
-        paddingLeft: hasLeading ? 8 : 20,
-        paddingRight: 10,
-        minHeight: topInset + (compactTop ? 56 : 68),
+        paddingBottom: compactTop ? 10 : 16,
+        paddingLeft: hasLeading ? 12 : 20,
+        paddingRight: 12,
+        minHeight: topInset + (compactTop ? 56 : 72),
         justifyContent: "center",
-        zIndex: 8,
+        zIndex: 10,
       }}
     >
       {inFormSheet ? (
@@ -102,12 +192,11 @@ export function AndroidScreenHeader(props: {
       ) : null}
       <View className="min-h-12 flex-row items-center gap-2">
         {hasLeading ? (
-          <View collapsable={false} className="flex-row items-center">
+          <View collapsable={false} className="flex-row items-center gap-1">
             {props.onBack ? (
-              <IconButton
+              <AndroidHeaderIconButton
                 accessibilityLabel={gt("Navigate up")}
                 icon="arrow.left"
-                tintColor="#FFFFFF"
                 onPress={props.onBack}
               />
             ) : null}
@@ -124,9 +213,9 @@ export function AndroidScreenHeader(props: {
                 className="font-t3-bold"
                 style={{
                   color: "#FFFFFF",
-                  fontSize: Math.round((hasLeading ? 22 : 25) * scale),
-                  lineHeight: Math.round((hasLeading ? 28 : 31) * scale),
-                  letterSpacing: -0.45,
+                  fontSize: Math.round((hasLeading ? 26 : 28) * scale),
+                  lineHeight: Math.round((hasLeading ? 32 : 34) * scale),
+                  letterSpacing: -0.5,
                 }}
               >
                 {props.title}
@@ -136,8 +225,8 @@ export function AndroidScreenHeader(props: {
                   numberOfLines={1}
                   style={{
                     color: "rgba(255, 255, 255, 0.74)",
-                    fontSize: Math.round(13 * scale),
-                    lineHeight: Math.round(18 * scale),
+                    fontSize: Math.round(14 * scale),
+                    lineHeight: Math.round(19 * scale),
                   }}
                 >
                   {props.subtitle}
@@ -147,7 +236,7 @@ export function AndroidScreenHeader(props: {
           )}
         </View>
         {visibleActions.length > 0 || overflowActions.length > 0 || props.trailing ? (
-          <View collapsable={false} className="flex-row items-center">
+          <View collapsable={false} className="flex-row items-center gap-1.5">
             {visibleActions.map((action) =>
               action.loading ? (
                 <View
@@ -186,10 +275,9 @@ export function AndroidScreenHeader(props: {
                 }
               >
                 {(open) => (
-                  <IconButton
+                  <AndroidHeaderIconButton
                     accessibilityLabel={gt("More actions")}
                     icon="ellipsis"
-                    tintColor="#FFFFFF"
                     onPress={open}
                   />
                 )}

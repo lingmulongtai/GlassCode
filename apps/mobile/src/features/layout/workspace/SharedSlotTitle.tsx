@@ -46,8 +46,8 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
             Platform.OS === "android"
               ? {
                   color: "#FFFFFF",
-                  fontSize: Math.round(25 * scale),
-                  lineHeight: Math.round(31 * scale),
+                  fontSize: Math.round(28 * scale),
+                  lineHeight: Math.round(34 * scale),
                   letterSpacing: -0.5,
                 }
               : { fontSize: 20 * scale, letterSpacing: -0.4 * scale }

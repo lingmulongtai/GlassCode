@@ -1,7 +1,8 @@
 import { createContext, use, type ComponentProps } from "react";
-import { Platform } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 import { cn } from "../../lib/cn";
 import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";
+import { useGlassHeaderTopInset } from "./GlassHeaderOverlayContext";
 
 export const ScreenScrollViewBottomInset = createContext(0);
 /**
@@ -13,6 +14,17 @@ export const ScreenScrollViewSurface = createContext<string | undefined>(undefin
 export function ScreenScrollView(props: ComponentProps<typeof ScrollView>) {
   const bottomInset = use(ScreenScrollViewBottomInset);
   const surface = use(ScreenScrollViewSurface);
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const flatContentStyle = StyleSheet.flatten(props.contentContainerStyle);
+  const baseTop =
+    typeof flatContentStyle?.paddingTop === "number"
+      ? flatContentStyle.paddingTop
+      : typeof flatContentStyle?.paddingVertical === "number"
+        ? flatContentStyle.paddingVertical
+        : typeof flatContentStyle?.padding === "number"
+          ? flatContentStyle.padding
+          : 16;
+
   return (
     <ScrollView
       {...props}
@@ -28,6 +40,7 @@ export function ScreenScrollView(props: ComponentProps<typeof ScrollView>) {
           width: "100%",
           maxWidth: 720,
           alignSelf: "center",
+          ...(glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset + baseTop } : null),
         },
       ]}
     />
