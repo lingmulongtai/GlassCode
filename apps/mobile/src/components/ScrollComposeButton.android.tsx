@@ -14,7 +14,7 @@ export function ScrollComposeButton(props: {
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const gt = useGT();
-  const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
+  const { themeAppearance } = useAppearancePreferences();
   const { fabSize: scaledFabSize } = useAndroidControlSizing();
   const fabSize = props.size ?? scaledFabSize;
   const label = gt("New thread");
@@ -39,8 +39,8 @@ export function ScrollComposeButton(props: {
         label={label}
         expanded={props.expanded}
         dark={themeAppearance === "dark"}
-        accentColor={nativeArgbColor(colors["--color-primary"])}
-        contentColor={nativeArgbColor(colors["--color-primary-foreground"])}
+        accentColor={nativeArgbColor("#2F6BFF")}
+        contentColor={nativeArgbColor("#FFFFFF")}
         onPress={props.onPress}
         style={{ width: "100%", height: "100%" }}
       />

@@ -40,11 +40,22 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     layoutWidth === null
       ? undefined
       : layoutWidth - (Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.edge);
-  const size = floatingTabsEnabled
-    ? floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height
-    : fabSize;
+  const barHeight = floatingTabsEnabled
+    ? Math.max(60, floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height)
+    : 0;
+  const showFab =
+    !props.disabled &&
+    (!props.sidebar || floatingTabsEnabled) &&
+    state.hasConnections &&
+    layoutWidth !== null;
+  const fabClearanceAboveTabs = 12;
+  const bottomClearance =
+    insets.bottom +
+    FLOATING_TABS.bottom +
+    FLOATING_TABS.edge +
+    barHeight +
+    (showFab ? fabSize + fabClearanceAboveTabs : 0);
   const workspace = useWorkspaceTabControls();
-  const bottomClearance = insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size;
   const context = floatingTabsEnabled && workspace ? { ...workspace, bottomClearance } : workspace;
   const scrollState = useRef({ anchor: 0, expanded: true });
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -58,17 +69,12 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     scrollState.current = next;
   };
 
-  const showFab =
-    !props.disabled &&
-    (!props.sidebar || floatingTabsEnabled) &&
-    state.hasConnections &&
-    layoutWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
   // Floating navigation already reports its row, FAB included, through bottomClearance.
-  const fabTop = showFab && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
+  const fabTop = showFab && !floatingTabsEnabled ? fabPosition.bottom + fabSize : undefined;
 
   // Remount only the FAB when its font or pane changes to clear the cached expanded width.
-  // Floating navigation shares this row; Material split views put New thread in the rail.
+  // Keep the floating tab bar full-width across tabs and float New thread standalone above Settings.
   return (
     <View className="flex-1" onLayout={(event) => setLayoutWidth(event.nativeEvent.layout.width)}>
       <WorkspaceTabsContext value={context}>
@@ -79,7 +85,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
       {showFab ? (
         <ScrollComposeButton
           key={`${appearance.baseFontSize}:${fontScale}:${layoutWidth}`}
-          size={size}
+          size={fabSize}
           expanded={floatingTabsEnabled ? false : expanded}
           onPress={props.onStartNewTask}
           className="absolute"
@@ -87,7 +93,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
             floatingTabsEnabled
               ? {
                   right: FLOATING_TABS.edge,
-                  bottom: insets.bottom + FLOATING_TABS.bottom,
+                  bottom: insets.bottom + FLOATING_TABS.bottom + barHeight + fabClearanceAboveTabs,
                 }
               : fabPosition
           }

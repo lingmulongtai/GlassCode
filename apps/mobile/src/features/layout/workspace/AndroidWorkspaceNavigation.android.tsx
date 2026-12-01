@@ -74,13 +74,11 @@ export function AndroidWorkspaceNavigation(props: {
   const barWidth =
     (props.paneWidth ?? window.width) -
     (Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.edge);
-  const reserveComposeSlot = selectedTab === "threads" && connectionState.hasConnections;
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
-  const fullCenteredPillWidth = Math.max(
+  const pillWidth = Math.max(
     metrics.pill,
     (props.paneWidth ?? window.width) - 2 * Math.max(insets.left, insets.right, FLOATING_TABS.edge),
   );
-  const pillWidth = reserveComposeSlot ? metrics.pill : fullCenteredPillWidth;
 
   if (!rail && keyboardVisible) return null;
 
