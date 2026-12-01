@@ -174,7 +174,14 @@ function HomeTopContentSpacer(props: { readonly extraTop?: number }) {
 function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
-  if (Platform.OS !== "ios") return <ScrollView {...props} />;
+  if (Platform.OS !== "ios") {
+    return (
+      <ScrollView
+        {...props}
+        overScrollMode={props.overScrollMode ?? (Platform.OS === "android" ? "never" : undefined)}
+      />
+    );
+  }
 
   // Register the scroll view explicitly; layout and header siblings hide it from UIKit.
   return (

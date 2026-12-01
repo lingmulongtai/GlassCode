@@ -11,7 +11,10 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
+import android.view.View
 import android.view.ViewTreeObserver
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import kotlin.math.min
@@ -195,9 +198,29 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     super.onAttachedToWindow()
     lastDrawnWindowX = Int.MIN_VALUE
     lastDrawnWindowY = Int.MIN_VALUE
+    disableAncestorStretchOverscroll()
     removeStyleListener = T3GlassRuntimeState.addListener { postInvalidate() }
     resubscribeBackdrop()
     updatePreDrawTracking()
+  }
+
+  private fun disableAncestorStretchOverscroll() {
+    if (nested || backdropChannel == GlassBackdropChannel.NONE) return
+    var current = parent
+    while (current is View) {
+      val name = current.javaClass.name
+      if (
+        current is ScrollView ||
+        current is HorizontalScrollView ||
+        name.contains("ScrollView") ||
+        name.contains("RecyclerView")
+      ) {
+        if (current.overScrollMode != View.OVER_SCROLL_NEVER) {
+          current.overScrollMode = View.OVER_SCROLL_NEVER
+        }
+      }
+      current = current.parent
+    }
   }
 
   override fun onDetachedFromWindow() {
@@ -359,6 +382,15 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       val recording = node.beginRecording(width, height)
       val drawn = try {
         var anyDrawn = false
+        // Pre-fill offscreen voids above y=0 or below screenHeight with opaque fallback so blur
+        // and edge refraction never pull alpha-0 black seams into cards clipped at viewport edges.
+        recording.drawColor(
+          Color.rgb(
+            Color.red(fallbackColor),
+            Color.green(fallbackColor),
+            Color.blue(fallbackColor),
+          ),
+        )
         // Always composite full-screen WALLPAPER first so headers and floating bars outside
         // CONTENT's vertical bounds still refract live wallpaper instead of blank black.
         if (hasWallpaper) {

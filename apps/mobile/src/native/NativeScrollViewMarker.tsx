@@ -41,7 +41,14 @@ export function NativeScrollViewMarker(props: ComponentProps<typeof ScrollViewMa
 }
 
 export function NativeScrollView(props: ComponentProps<typeof ScrollView>) {
-  const scrollView = <ScrollView {...props} />;
+  // Android 12+ stretch EdgeEffect warps the scroll canvas without shifting getLocationInWindow(),
+  // which visibly detaches Liquid Glass refraction from the wallpaper at top and bottom extremes.
+  const scrollView = (
+    <ScrollView
+      {...props}
+      overScrollMode={props.overScrollMode ?? (Platform.OS === "android" ? "never" : undefined)}
+    />
+  );
   return Platform.OS === "ios" ? (
     <NativeScrollViewMarker style={{ flex: 1 }}>{scrollView}</NativeScrollViewMarker>
   ) : (

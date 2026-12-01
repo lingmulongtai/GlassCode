@@ -309,6 +309,7 @@ export function PullRequestsScreen(
           />
         }
         alwaysBounceVertical
+        overScrollMode={Platform.OS === "android" ? "never" : undefined}
         // Android flashes a list's scrollbar whenever it becomes visible, which was every return
         // to this tab. The thread list shows none either.
         showsVerticalScrollIndicator={Platform.OS !== "android"}

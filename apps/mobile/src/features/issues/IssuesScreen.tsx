@@ -341,6 +341,7 @@ export function IssuesScreen(
           />
         }
         alwaysBounceVertical
+        overScrollMode={Platform.OS === "android" ? "never" : undefined}
         showsVerticalScrollIndicator={Platform.OS !== "android"}
         recycleItems
         renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
