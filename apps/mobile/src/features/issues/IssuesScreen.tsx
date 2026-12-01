@@ -336,11 +336,7 @@ export function IssuesScreen(
             onRefresh={list.refresh}
             // The list already accounts for the navigation header in its content inset.
             progressViewOffset={
-              Platform.OS === "ios"
-                ? 60
-                : glassHeaderTopInset > 0
-                  ? glassHeaderTopInset
-                  : undefined
+              Platform.OS === "ios" ? 60 : glassHeaderTopInset > 0 ? glassHeaderTopInset : undefined
             }
           />
         }

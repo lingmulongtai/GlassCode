@@ -132,12 +132,7 @@ export function GlassSurface({
 
     return (
       <GlassPanelDepthContext value={nextDepth}>
-        <View
-          ref={ref}
-          {...props}
-          className={className}
-          style={[containerRadiusStyle, style]}
-        >
+        <View ref={ref} {...props} className={className} style={[containerRadiusStyle, style]}>
           <T3GlassSurfaceView
             pointerEvents="none"
             collapsable={false}

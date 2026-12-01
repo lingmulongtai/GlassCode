@@ -90,7 +90,9 @@ export function CompactBrandTitle(
       </View>
       {showStage ? (
         <View
-          className={isAndroid ? "rounded-full px-1.5 py-0.5" : "rounded-full bg-subtle px-1.5 py-0.5"}
+          className={
+            isAndroid ? "rounded-full px-1.5 py-0.5" : "rounded-full bg-subtle px-1.5 py-0.5"
+          }
           style={
             isAndroid
               ? {
@@ -106,7 +108,9 @@ export function CompactBrandTitle(
           <Text
             allowFontScaling={props.allowFontScaling}
             maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-            className={isAndroid ? "font-t3-bold uppercase" : "font-t3-bold text-foreground-muted uppercase"}
+            className={
+              isAndroid ? "font-t3-bold uppercase" : "font-t3-bold text-foreground-muted uppercase"
+            }
             style={{
               fontSize: 9 * scale,
               letterSpacing: 0.9 * scale,

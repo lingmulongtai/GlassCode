@@ -30,9 +30,7 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
     : themeAppearance === "dark"
       ? "rgba(28, 36, 52, 0.78)"
       : "rgba(245, 248, 253, 0.86)";
-  const contentColor = primary
-    ? "#FFFFFF"
-    : colors["--color-secondary-foreground"];
+  const contentColor = primary ? "#FFFFFF" : colors["--color-secondary-foreground"];
 
   return (
     <Pressable
