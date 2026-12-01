@@ -96,6 +96,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
   var safeAreaBottom by mutableFloatStateOf(0f)
   var headerHeight by mutableFloatStateOf(56f)
   var pagerPosition by mutableFloatStateOf(-1f)
+  var useLivePager by mutableStateOf(false)
   var actionColor by mutableIntStateOf(0)
   var actionContentColor by mutableIntStateOf(0)
 
@@ -131,7 +132,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     var downX by remember { mutableFloatStateOf(0f) }
 
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
-    val externalPager = pagerPosition.takeIf { it >= 0f }?.coerceIn(0f, tabs.lastIndex.toFloat())
+    val rawPagerPosition = if (useLivePager) T3GlassRuntimeState.livePagerPosition else pagerPosition
+    val externalPager = rawPagerPosition.takeIf { it >= 0f }?.coerceIn(0f, tabs.lastIndex.toFloat())
     val landing = releasedTab?.toFloat()
     val isBarControlled = dragPosition != null || releasedTab != null
     val barTarget = dragPosition ?: landing ?: selectedIndex.toFloat()
@@ -227,8 +229,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       )
       val visual = if (rtl) tabs.lastIndex - logical else logical
       val liftHeight = 16.dp * lift
+      val lensActive = lift > 0.01f
 
-      Box(Modifier.fillMaxSize().composeGlassBackdropSource(lensBackdrop)) {
+      Box(Modifier.fillMaxSize().composeGlassBackdropSource(lensBackdrop, active = lensActive)) {
         ComposeGlassSurface(
           nativeChannel = GlassBackdropChannel.CONTENT,
           shape = CircleShape,
@@ -290,7 +293,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
 
       ComposeGlassSurface(
         tuningGroup = GlassSurfaceGroup.NAVIGATION,
-        localBackdrop = lensBackdrop,
+        localBackdrop = if (lensActive) lensBackdrop else null,
         shape = CircleShape,
         tint = if (dark) Color.White.copy(alpha = 0.145f * (1f - lift * 0.62f))
         else Color.Black.copy(alpha = 0.10f * (1f - lift * 0.70f)),

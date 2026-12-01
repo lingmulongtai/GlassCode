@@ -57,14 +57,17 @@ fun rememberComposeGlassBackdrop(): ComposeGlassBackdrop {
   return remember(layer) { ComposeGlassBackdrop(layer) }
 }
 
-fun Modifier.composeGlassBackdropSource(backdrop: ComposeGlassBackdrop): Modifier = this
+fun Modifier.composeGlassBackdropSource(
+  backdrop: ComposeGlassBackdrop,
+  active: Boolean = true,
+): Modifier = this
   .onGloballyPositioned {
     backdrop.originInRoot = it.positionInRoot()
     backdrop.coordinateRoot = it.findRootCoordinates()
   }
   .graphicsLayer()
   .drawWithContent {
-    if (size.width >= 1f && size.height >= 1f) {
+    if (active && size.width >= 1f && size.height >= 1f) {
       val recorded = runCatching {
         backdrop.layer.record { this@drawWithContent.drawContent() }
         drawLayer(backdrop.layer)
@@ -130,6 +133,8 @@ fun ComposeGlassSurface(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens() else null
   }
   val position = remember { ComposePositionHolder() }
+  val hostLoc = remember { IntArray(2) }
+  val outlinePath = remember { Path() }
   val hostView = LocalView.current
   val nativeSlot = T3GlassBackdropRegistry.slotFor(nativeChannel)
   val insideBackdropScope = remember(hostView) {
@@ -176,10 +181,11 @@ fun ComposeGlassSurface(
         // Read the posted backdrop tick so floating Compose bars resample as content scrolls.
         backdropTick
         val outline = shape.createOutline(size, layoutDirection, this)
-        val path = Path().apply { addOutline(outline) }
+        outlinePath.reset()
+        outlinePath.addOutline(outline)
         val drewBackdrop = drawComposeBackdrop(
           outline = outline,
-          path = path,
+          path = outlinePath,
           localBackdrop = localBackdrop,
           nativeSlot = if (nativeSlot?.channel == GlassBackdropChannel.CONTENT && insideBackdropScope) {
             T3GlassBackdropRegistry.wallpaper
@@ -187,6 +193,7 @@ fun ComposeGlassSurface(
             nativeSlot
           },
           hostView = hostView,
+          hostLoc = hostLoc,
           position = position,
           blurLayer = blurLayer,
           lens = lens,
@@ -194,10 +201,10 @@ fun ComposeGlassSurface(
           effectiveTint = effectiveTint,
         )
         if (!drewBackdrop) {
-          drawPath(path, effectiveFallback)
+          drawPath(outlinePath, effectiveFallback)
         }
         drawPath(
-          path = path,
+          path = outlinePath,
           brush = Brush.linearGradient(
             0f to effectiveRim,
             0.36f to effectiveRim.copy(alpha = effectiveRim.alpha * 0.22f),
@@ -220,6 +227,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   localBackdrop: ComposeGlassBackdrop?,
   nativeSlot: T3GlassBackdropRegistry.Slot?,
   hostView: View,
+  hostLoc: IntArray,
   position: ComposePositionHolder,
   blurLayer: GraphicsLayer,
   lens: GlassLens?,
@@ -281,7 +289,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       blurLayer.record { translate(-offset.x, -offset.y) { drawLayer(localBackdrop.layer) } }
       recorded = true
     } else if (canSampleNative) {
-      val hostLoc = IntArray(2)
       hostView.getLocationInWindow(hostLoc)
       val consumerX = hostLoc[0] + position.value.x.toInt()
       val consumerY = hostLoc[1] + position.value.y.toInt()

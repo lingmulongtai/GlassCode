@@ -11,7 +11,6 @@ import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
-import { useAndroidTabPagerPosition } from "./AndroidTabPagerContext";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import {
   androidWorkspaceTabNavigationState,
@@ -59,7 +58,6 @@ export function AndroidWorkspaceNavigation(props: {
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
   const window = useWindowDimensions();
-  const pagerPosition = useAndroidTabPagerPosition();
 
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
@@ -101,7 +99,8 @@ export function AndroidWorkspaceNavigation(props: {
         safeAreaTop={toolbar.paddingTop}
         safeAreaBottom={insets.bottom}
         headerHeight={toolbar.height}
-        pagerPosition={rail || root?.settingsOpen ? -1 : pagerPosition}
+        pagerPosition={-1}
+        useLivePager={!rail && !layout.usesSplitView && !root?.settingsOpen}
         actionColor={nativeArgbColor(colors["--color-primary"])}
         actionContentColor={nativeArgbColor(colors["--color-primary-foreground"])}
         onTabSelected={(event) => {

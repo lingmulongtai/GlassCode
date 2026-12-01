@@ -34,6 +34,7 @@ interface T3LiquidGlassNativeModule {
   setGlassStyle(styleJson: string): Promise<void>;
   setAnimationSpeed(speed: number): Promise<void>;
   setHapticsEnabled(enabled: boolean): Promise<void>;
+  setPagerPosition(position: number): void;
   triggerSegmentTick(): Promise<boolean>;
   openApkInstaller(fileUri: string): Promise<"launched" | "needs-permission">;
 }
@@ -118,6 +119,29 @@ export function syncNativeGlassSettings(
   void mod.setHapticsEnabled(hapticsEnabled).catch(() => undefined);
 }
 
+let lastSentPagerPosition = Number.NaN;
+
+export function setNativeGlassPagerPosition(position: number): void {
+  const isInteger = position >= 0 && Math.abs(position - Math.round(position)) < 0.0001;
+  const normalized = isInteger ? Math.round(position) : position;
+  if (
+    normalized === lastSentPagerPosition ||
+    (!isInteger &&
+      Number.isFinite(lastSentPagerPosition) &&
+      Math.abs(lastSentPagerPosition - normalized) < 0.0005)
+  ) {
+    return;
+  }
+  lastSentPagerPosition = normalized;
+  const mod = getNativeModule();
+  if (!mod) return;
+  try {
+    mod.setPagerPosition(normalized);
+  } catch {
+    // Best-effort sync during horizontal swipe animations.
+  }
+}
+
 export function triggerGlassSegmentTick(): void {
   const mod = getNativeModule();
   if (!mod) return;
@@ -135,26 +159,25 @@ export async function openAndroidApkInstaller(
 export const T3GlassWallpaperView =
   safeRequireNativeView<NativeGlassWallpaperProps>("T3GlassWallpaperView");
 
-export const T3GlassBackdropScopeView =
-  safeRequireNativeView<NativeGlassBackdropScopeProps>("T3GlassBackdropScopeView");
+export const T3GlassBackdropScopeView = safeRequireNativeView<NativeGlassBackdropScopeProps>(
+  "T3GlassBackdropScopeView",
+);
 
 export const T3GlassSurfaceView =
   safeRequireNativeView<NativeGlassSurfaceProps>("T3GlassSurfaceView");
 
-export const T3GlassSwitchView =
-  safeRequireNativeView<NativeGlassSwitchProps>("T3GlassSwitchView");
+export const T3GlassSwitchView = safeRequireNativeView<NativeGlassSwitchProps>("T3GlassSwitchView");
 
-export const T3GlassSliderView =
-  safeRequireNativeView<NativeGlassSliderProps>("T3GlassSliderView");
+export const T3GlassSliderView = safeRequireNativeView<NativeGlassSliderProps>("T3GlassSliderView");
 
-export const T3GlassSegmentedControlView =
-  safeRequireNativeView<NativeGlassSegmentedControlProps>("T3GlassSegmentedControlView");
+export const T3GlassSegmentedControlView = safeRequireNativeView<NativeGlassSegmentedControlProps>(
+  "T3GlassSegmentedControlView",
+);
 
-export const T3GlassButtonView =
-  safeRequireNativeView<NativeGlassButtonProps>("T3GlassButtonView");
+export const T3GlassButtonView = safeRequireNativeView<NativeGlassButtonProps>("T3GlassButtonView");
 
-export const T3GlassFabView =
-  safeRequireNativeView<NativeGlassFabProps>("T3GlassFabView");
+export const T3GlassFabView = safeRequireNativeView<NativeGlassFabProps>("T3GlassFabView");
 
-export const T3GlassNavigationBarView =
-  safeRequireNativeView<NativeGlassNavigationBarProps>("T3GlassNavigationBarView");
+export const T3GlassNavigationBarView = safeRequireNativeView<NativeGlassNavigationBarProps>(
+  "T3GlassNavigationBarView",
+);

@@ -41,6 +41,8 @@ export function syncNativeGlassSettings(
   _hapticsEnabled: boolean,
 ): void {}
 
+export function setNativeGlassPagerPosition(_position: number): void {}
+
 export function triggerGlassSegmentTick(): void {}
 
 export async function openAndroidApkInstaller(
@@ -50,17 +52,27 @@ export async function openAndroidApkInstaller(
 }
 
 function PassthroughView(props: ViewProps) {
-  return <View style={props.style} className={props.className}>{props.children}</View>;
+  return (
+    <View style={props.style} className={props.className}>
+      {props.children}
+    </View>
+  );
 }
 
-export const T3GlassWallpaperView = PassthroughView as unknown as ComponentType<NativeGlassWallpaperProps>;
-export const T3GlassBackdropScopeView = PassthroughView as unknown as ComponentType<NativeGlassBackdropScopeProps>;
-export const T3GlassSurfaceView = PassthroughView as unknown as ComponentType<NativeGlassSurfaceProps>;
-export const T3GlassSwitchView = PassthroughView as unknown as ComponentType<NativeGlassSwitchProps>;
-export const T3GlassSliderView = PassthroughView as unknown as ComponentType<NativeGlassSliderProps>;
+export const T3GlassWallpaperView =
+  PassthroughView as unknown as ComponentType<NativeGlassWallpaperProps>;
+export const T3GlassBackdropScopeView =
+  PassthroughView as unknown as ComponentType<NativeGlassBackdropScopeProps>;
+export const T3GlassSurfaceView =
+  PassthroughView as unknown as ComponentType<NativeGlassSurfaceProps>;
+export const T3GlassSwitchView =
+  PassthroughView as unknown as ComponentType<NativeGlassSwitchProps>;
+export const T3GlassSliderView =
+  PassthroughView as unknown as ComponentType<NativeGlassSliderProps>;
 export const T3GlassSegmentedControlView =
   PassthroughView as unknown as ComponentType<NativeGlassSegmentedControlProps>;
-export const T3GlassButtonView = PassthroughView as unknown as ComponentType<NativeGlassButtonProps>;
+export const T3GlassButtonView =
+  PassthroughView as unknown as ComponentType<NativeGlassButtonProps>;
 export const T3GlassFabView = PassthroughView as unknown as ComponentType<NativeGlassFabProps>;
 export const T3GlassNavigationBarView =
   PassthroughView as unknown as ComponentType<NativeGlassNavigationBarProps>;

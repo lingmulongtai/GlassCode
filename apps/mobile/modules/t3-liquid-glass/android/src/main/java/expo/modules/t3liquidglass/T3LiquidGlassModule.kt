@@ -2,6 +2,8 @@ package expo.modules.t3liquidglass
 
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import expo.modules.kotlin.modules.Module
@@ -11,6 +13,15 @@ import java.io.File
 import java.net.URI
 
 class T3LiquidGlassModule : Module() {
+  private val mainHandler = Handler(Looper.getMainLooper())
+
+  @Volatile
+  private var pendingPagerPosition: Float = -1f
+
+  private val applyPagerPositionRunnable = Runnable {
+    T3GlassRuntimeState.updateLivePagerPosition(pendingPagerPosition)
+  }
+
   override fun definition() = ModuleDefinition {
     Name("T3LiquidGlass")
 
@@ -34,6 +45,16 @@ class T3LiquidGlassModule : Module() {
     AsyncFunction("setHapticsEnabled") { enabled: Boolean ->
       T3GlassRuntimeState.updateHapticsEnabled(enabled)
     }.runOnQueue(Queues.MAIN)
+
+    Function("setPagerPosition") { position: Float ->
+      pendingPagerPosition = position
+      if (Looper.myLooper() == Looper.getMainLooper()) {
+        T3GlassRuntimeState.updateLivePagerPosition(position)
+      } else {
+        mainHandler.removeCallbacks(applyPagerPositionRunnable)
+        mainHandler.post(applyPagerPositionRunnable)
+      }
+    }
 
     AsyncFunction("triggerSegmentTick") {
       GlobalGlassHaptics.gate.performOnView(appContext.currentActivity?.window?.decorView)
@@ -175,6 +196,7 @@ class T3LiquidGlassModule : Module() {
       Prop("safeAreaBottom") { view: T3GlassNavigationBarView, value: Float -> view.safeAreaBottom = value }
       Prop("headerHeight") { view: T3GlassNavigationBarView, value: Float -> view.headerHeight = value }
       Prop("pagerPosition") { view: T3GlassNavigationBarView, value: Float -> view.pagerPosition = value }
+      Prop("useLivePager") { view: T3GlassNavigationBarView, value: Boolean -> view.useLivePager = value }
       Prop("actionColor") { view: T3GlassNavigationBarView, value: Int -> view.actionColor = value }
       Prop("actionContentColor") { view: T3GlassNavigationBarView, value: Int -> view.actionContentColor = value }
       Events("onTabSelected", "onNewThread", "onOverlayChange")

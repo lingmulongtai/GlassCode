@@ -13,9 +13,9 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { scaleAnimationDuration } from "../../../lib/liquidGlass";
+import { setNativeGlassPagerPosition } from "../../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { useOptionalLiquidGlass } from "../../liquid-glass/LiquidGlassProvider";
-import { useAndroidTabPagerSetter } from "./AndroidTabPagerContext";
 
 function createPanGesture() {
   return Gesture.Pan();
@@ -37,14 +37,13 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
 }) {
   const glass = useOptionalLiquidGlass();
   const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
-  const setPagerPosition = useAndroidTabPagerSetter();
   const baseTrackTabs =
     props.swipeTabs && props.swipeTabs.length > 0 ? props.swipeTabs : props.tabs;
   const selectedInTrack = baseTrackTabs.indexOf(props.selected);
   const trackTabs =
     selectedInTrack >= 0 ? baseTrackTabs : ([...baseTrackTabs, props.selected] as readonly Tab[]);
   const selectedIndex = selectedInTrack >= 0 ? selectedInTrack : trackTabs.length - 1;
-  const hasBarSync = selectedInTrack >= 0;
+  const hasBarSync = Boolean(props.swipeEnabled && selectedInTrack >= 0);
   const [visited, setVisited] = useState<readonly Tab[]>(() => [props.selected]);
   if (!visited.includes(props.selected)) {
     setVisited([...visited, props.selected]);
@@ -68,12 +67,13 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     hasBarSyncSv.set(hasBarSync);
   }, [hasBarSync, hasBarSyncSv, selectedIndex, selectedIndexSv, tabCountSv, trackTabs.length]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets external pager position when the workspace pager unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets native pager position when a swipeable workspace pager unmounts
   useEffect(() => {
+    if (!props.swipeEnabled) return;
     return () => {
-      setPagerPosition?.(-1);
+      setNativeGlassPagerPosition(-1);
     };
-  }, [setPagerPosition]);
+  }, [props.swipeEnabled]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates continuous horizontal track when a tab is tapped
   useEffect(() => {
@@ -95,7 +95,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   }, [animationSpeed, pendingSwipeTargetSv, progressSv, selectedIndex]);
 
   const publishPosition = (value: number) => {
-    setPagerPosition?.(value);
+    setNativeGlassPagerPosition(value);
   };
 
   // Stream progress continuously through drag, post-release snap, and tap slide so the glass pill

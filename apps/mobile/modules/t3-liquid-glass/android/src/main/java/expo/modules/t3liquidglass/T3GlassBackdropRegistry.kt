@@ -31,6 +31,8 @@ object T3GlassRuntimeState {
   var style by mutableStateOf(GlassStyle())
   var animationSpeed by mutableFloatStateOf(AppAnimationSpeed.DEFAULT)
   var hapticsEnabled by mutableStateOf(true)
+  var livePagerPosition by mutableFloatStateOf(-1f)
+    private set
   var revision by mutableLongStateOf(0L)
     private set
 
@@ -59,6 +61,12 @@ object T3GlassRuntimeState {
   fun updateHapticsEnabled(next: Boolean) {
     if (hapticsEnabled == next) return
     hapticsEnabled = next
+  }
+
+  fun updateLivePagerPosition(next: Float) {
+    val normalized = if (next.isFinite()) next else -1f
+    if (livePagerPosition == normalized) return
+    livePagerPosition = normalized
   }
 
   private fun bumpRevision() {
@@ -119,6 +127,13 @@ object T3GlassBackdropRegistry {
       val ref = WeakReference(listener)
       listeners.add(ref)
       return { listeners.remove(ref) }
+    }
+
+    fun hasListeners(): Boolean {
+      for (ref in listeners) {
+        if (ref.get() != null) return true
+      }
+      return false
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)

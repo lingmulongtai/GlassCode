@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.RenderNode
 import android.os.Build
+import android.os.SystemClock
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 
@@ -30,9 +31,11 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private val windowLocation = IntArray(2)
   private var localRecording = false
   private var notifyPosted = false
+  private var lastNotifyUptimeMs = 0L
 
   private val notifyContentRunnable = Runnable {
     notifyPosted = false
+    lastNotifyUptimeMs = SystemClock.uptimeMillis()
     if (isAttachedToWindow) {
       T3GlassBackdropRegistry.content.notifyPublished()
     }
@@ -45,11 +48,16 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private fun scheduleNotifyContentPublished() {
     if (notifyPosted) return
     notifyPosted = true
-    post(notifyContentRunnable)
+    val remaining = CONTENT_NOTIFY_INTERVAL_MS - (SystemClock.uptimeMillis() - lastNotifyUptimeMs)
+    if (remaining <= 0L) {
+      post(notifyContentRunnable)
+    } else {
+      postDelayed(notifyContentRunnable, remaining)
+    }
   }
 
   private fun scheduleNotifyContentCleared() {
-    if (notifyPosted) return
+    removeCallbacks(notifyContentRunnable)
     notifyPosted = true
     post(notifyContentRunnable)
   }
@@ -68,6 +76,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (!active ||
       localRecording ||
       slot.isRecording ||
+      !slot.hasListeners() ||
       Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
       node == null ||
       !canvas.isHardwareAccelerated ||
@@ -112,5 +121,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (!recorded) {
       super.dispatchDraw(canvas)
     }
+  }
+
+  private companion object {
+    const val CONTENT_NOTIFY_INTERVAL_MS = 32L
   }
 }

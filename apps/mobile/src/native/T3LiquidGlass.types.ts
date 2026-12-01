@@ -56,7 +56,9 @@ export interface NativeGlassSliderProps extends ViewProps {
   readonly enabled?: boolean;
   readonly dark: boolean;
   readonly onValueChange?: (event: NativeSyntheticEvent<{ readonly value: number }>) => void;
-  readonly onValueChangeFinished?: (event: NativeSyntheticEvent<{ readonly value: number }>) => void;
+  readonly onValueChangeFinished?: (
+    event: NativeSyntheticEvent<{ readonly value: number }>,
+  ) => void;
 }
 
 export interface NativeGlassSegmentedControlProps extends ViewProps {
@@ -102,6 +104,7 @@ export interface NativeGlassNavigationBarProps extends ViewProps {
   readonly safeAreaBottom: number;
   readonly headerHeight: number;
   readonly pagerPosition: number;
+  readonly useLivePager?: boolean;
   readonly actionColor: number;
   readonly actionContentColor: number;
   readonly onTabSelected?: (event: NativeSyntheticEvent<{ readonly tab: string }>) => void;
