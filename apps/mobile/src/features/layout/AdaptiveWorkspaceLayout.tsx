@@ -4,7 +4,10 @@ import {
   WorkspacePresentationHostContext,
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
-import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+} from "../settings/appearance/AppearancePreferencesProvider";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AdaptiveWorkspaceContext,
@@ -279,6 +282,7 @@ function AdaptiveWorkspaceLayoutContent(
 ) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
+  const { themeAppearance } = useAppearancePreferences();
   const projectGroupingMode = props.projectGroupingMode;
   const nativeWorkspace = use(NativeWorkspaceModeContext);
   const usesPresentationHost = use(WorkspacePresentationHostContext);
@@ -914,8 +918,10 @@ function AdaptiveWorkspaceLayoutContent(
   );
   const sidebarAnimatedStyle = useAnimatedStyle(() => ({
     // Fading a UIKit glass ancestor can leave remounted header effects missing.
-    opacity:
-      stripSidebar || Platform.OS === "ios" || floatingTabsEnabled
+    // Hide the retained sidebar under transparent Android workspace pages (Settings, Usage, Workflows).
+    opacity: workspacePage
+      ? 0
+      : stripSidebar || Platform.OS === "ios" || floatingTabsEnabled
         ? 1
         : Math.min(1, renderedSidebarWidth.value / 80),
     width: stripSidebar ? sidebarSlotWidth : renderedSidebarWidth.value,
@@ -1070,10 +1076,25 @@ function AdaptiveWorkspaceLayoutContent(
           style={[
             workspacePage ? { position: "absolute", top: 0, bottom: 0, left: 0 } : null,
             sidebarFloats
-              ? { position: "absolute", top: 0, bottom: 0, zIndex: 2, elevation: 8 }
+              ? {
+                  position: "absolute",
+                  top: 0,
+                  bottom: 0,
+                  zIndex: 2,
+                  elevation: 8,
+                  ...(Platform.OS === "android"
+                    ? {
+                        backgroundColor:
+                          themeAppearance === "dark"
+                            ? "rgba(11, 16, 30, 0.90)"
+                            : "rgba(241, 245, 252, 0.92)",
+                      }
+                    : null),
+                }
               : null,
             floatingSidebarAnimatedStyle,
             sidebarAnimatedStyle,
+            workspacePage ? { opacity: 0 } : null,
           ]}
         >
           <Animated.View className="flex-1" style={listPaneAnimatedStyle}>

@@ -95,7 +95,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   }, [animationSpeed, pendingSwipeTargetSv, progressSv, selectedIndex]);
 
   const publishPosition = (value: number) => {
-    setNativeGlassPagerPosition(value);
+    if (props.swipeEnabled) {
+      setNativeGlassPagerPosition(value);
+    }
   };
 
   // Stream progress continuously through drag, post-release snap, and tap slide so the glass pill
@@ -182,6 +184,28 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       transform: [{ translateX: sign * progressSv.value * widthSv.value }],
     };
   });
+
+  // In split-view tablet panes (swipe disabled), stack visited panes cleanly instead of a
+  // viewportWidth * N horizontal track that mis-sizes across rotations and sidebar toggles.
+  if (!props.swipeEnabled) {
+    return (
+      <View className="flex-1 overflow-hidden">
+        {props.tabs.map((tab) => {
+          if (!visited.includes(tab)) return null;
+          const active = tab === props.selected;
+          return (
+            <View
+              key={tab}
+              style={[StyleSheet.absoluteFill, { opacity: active ? 1 : 0, zIndex: active ? 1 : 0 }]}
+              pointerEvents={active ? "auto" : "none"}
+            >
+              <WorkspaceTabPane tab={tab} active={active} renderTab={props.renderTab} />
+            </View>
+          );
+        })}
+      </View>
+    );
+  }
 
   // Mount neighboring swipe tabs after initial paint (or immediately on gesture begin) so cold start only renders the active tab.
   const visibleTrackIndices = new Set<number>(

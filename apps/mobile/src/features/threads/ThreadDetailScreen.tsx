@@ -46,6 +46,7 @@ import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSki
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import { T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import {
   deriveBottomControlInsets,
   deriveContentSideInsets,
@@ -446,6 +447,7 @@ function ThreadDetailBody(
   const gt = useGT();
   const messages = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
+  const { layout: workspaceLayout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs();
   const sidebarSearchActive =
@@ -1545,6 +1547,7 @@ function ThreadDetailBody(
         )
       ) : showContent ? (
         <T3GlassBackdropScopeView
+          active={!workspaceLayout.usesSplitView}
           style={{ flex: 1 }}
           onTouchStart={handleFeedTouchStart}
           onTouchMove={handleFeedTouchMove}
@@ -1553,7 +1556,9 @@ function ThreadDetailBody(
         >
           <View
             pointerEvents="none"
-            className={Platform.OS === "android" ? "absolute inset-0" : "absolute inset-0 bg-screen"}
+            className={
+              Platform.OS === "android" ? "absolute inset-0" : "absolute inset-0 bg-screen"
+            }
             style={
               Platform.OS === "android"
                 ? {

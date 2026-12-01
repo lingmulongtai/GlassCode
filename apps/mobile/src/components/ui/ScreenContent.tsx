@@ -80,7 +80,7 @@ export function ScreenContent({
 
   return (
     <T3GlassBackdropScopeView
-      active={!fitToContents && isScreenFocused && isTabActive}
+      active={!fitToContents && !layout.usesSplitView && isScreenFocused && isTabActive}
       style={fitToContents ? { flexShrink: 1 } : { flex: 1 }}
     >
       <View

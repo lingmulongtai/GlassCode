@@ -71,14 +71,14 @@ export function AndroidWorkspaceNavigation(props: {
     hidden,
     rail ? 5 : 4,
   );
-  const barWidth =
-    (props.paneWidth ?? window.width) -
-    (Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.edge);
-  const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
-  const pillWidth = Math.max(
-    metrics.pill,
-    (props.paneWidth ?? window.width) - 2 * Math.max(insets.left, insets.right, FLOATING_TABS.edge),
-  );
+  const constrainedPane = props.paneWidth !== undefined;
+  const leftEdge = Math.max(insets.left, FLOATING_TABS.edge);
+  const rightEdge = constrainedPane
+    ? FLOATING_TABS.edge
+    : Math.max(insets.right, FLOATING_TABS.edge);
+  const paneSpan = props.paneWidth ?? window.width;
+  const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, paneSpan, props.fillWidth);
+  const pillWidth = Math.max(0, paneSpan - leftEdge - rightEdge);
 
   if (!rail && keyboardVisible) return null;
 
@@ -160,14 +160,16 @@ export function FloatingWorkspaceTabs(props: {
   readonly onSelect?: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const horizontalEdge = Math.max(insets.left, insets.right, FLOATING_TABS.edge);
+  const leftEdge = Math.max(insets.left, FLOATING_TABS.edge);
+  const rightEdge =
+    props.paneWidth !== undefined ? FLOATING_TABS.edge : Math.max(insets.right, FLOATING_TABS.edge);
   return (
     <View
       pointerEvents="box-none"
       style={{
         position: "absolute",
-        left: horizontalEdge - FLOATING_TABS.shadow,
-        right: horizontalEdge - FLOATING_TABS.shadow,
+        left: leftEdge - FLOATING_TABS.shadow,
+        right: rightEdge - FLOATING_TABS.shadow,
         bottom: insets.bottom + FLOATING_TABS.bottom - FLOATING_TABS.shadow,
         alignItems: "flex-start",
         zIndex: 8,

@@ -36,12 +36,9 @@ export function ScreenScrollView(props: ComponentProps<typeof ScrollView>) {
       }
       contentContainerStyle={[
         props.contentContainerStyle,
-        Platform.OS === "android" && {
-          width: "100%",
-          maxWidth: 720,
-          alignSelf: "center",
-          ...(glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset + baseTop } : null),
-        },
+        Platform.OS === "android" && glassHeaderTopInset > 0
+          ? { paddingTop: glassHeaderTopInset + baseTop }
+          : undefined,
       ]}
     />
   );
