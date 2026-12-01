@@ -2,7 +2,16 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { Directory, File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
-import { createContext, use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  use,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { AppState, Platform } from "react-native";
 
 import {
@@ -167,7 +176,7 @@ async function downloadDailyWallpaper(
     }
     const target = wallpaperFileFor(photo.id);
     if (!target.exists) {
-      await File.downloadFileAsync(`${photo.imageUrl}?auto=format&fit=crop&w=1600&q=84`, target, {
+      await File.downloadFileAsync(`${photo.imageUrl}?auto=format&fit=crop&w=1280&q=80`, target, {
         idempotent: true,
       });
     }
@@ -206,8 +215,8 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   const effectivePhoto = activePhoto ?? stored?.wallpaperPhoto ?? null;
   const effectiveDay = activeDay ?? stored?.wallpaperDate ?? null;
   const storedFileUri = stored?.wallpaperFileUri ?? null;
-  const effectiveFileUri =
-    cachedFileUri ?? (storedFileUri && cachedFileExists(storedFileUri) ? storedFileUri : null);
+  // Avoid synchronous filesystem stat during render; native wallpaper decoder verifies existence off-thread.
+  const effectiveFileUri = cachedFileUri ?? storedFileUri;
 
   const refreshInFlightRef = useRef(false);
   const activePhotoRef = useRef<WallpaperPhoto | null>(effectivePhoto);
@@ -235,14 +244,23 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     }
     const today = localDateKey();
     const existingUri = cachedFileUriRef.current;
-    if (!changePhoto && activeDayRef.current === today && existingUri && cachedFileExists(existingUri)) {
+    if (
+      !changePhoto &&
+      activeDayRef.current === today &&
+      existingUri &&
+      cachedFileExists(existingUri)
+    ) {
       setWallpaperStatus("ready");
       return;
     }
 
     refreshInFlightRef.current = true;
     setWallpaperStatus("updating");
-    const result = await downloadDailyWallpaper(today, activePhotoRef.current?.id ?? null, changePhoto);
+    const result = await downloadDailyWallpaper(
+      today,
+      activePhotoRef.current?.id ?? null,
+      changePhoto,
+    );
     refreshInFlightRef.current = false;
 
     if (!result.ok) {
@@ -270,14 +288,19 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     void refreshWallpaper(false);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches today's Unsplash wallpaper on initial load and day rollover when returning to foreground
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers initial Unsplash sync past cold start and re-checks on foreground rollover
   useEffect(() => {
     if (Platform.OS !== "android" || !isReady || !wallpaperEnabled) return;
-    triggerWallpaperSync();
+    const initialTimer = setTimeout(() => {
+      triggerWallpaperSync();
+    }, 1500);
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") triggerWallpaperSync();
     });
-    return () => sub.remove();
+    return () => {
+      clearTimeout(initialTimer);
+      sub.remove();
+    };
   }, [isReady, wallpaperEnabled]);
 
   const previewGlassSettings = (next: GlassDeveloperSettings | null) => {

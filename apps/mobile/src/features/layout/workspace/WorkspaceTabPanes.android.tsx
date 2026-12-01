@@ -49,6 +49,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   if (!visited.includes(props.selected)) {
     setVisited([...visited, props.selected]);
   }
+  const [preloadAdjacent, setPreloadAdjacent] = useState(false);
 
   const [viewportWidth, setViewportWidth] = useState(0);
   const widthSv = useSharedValue(0);
@@ -118,6 +119,20 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const canSwipe = Boolean(
     props.swipeEnabled && props.onSelectTab && hasBarSync && baseTrackTabs.length > 1,
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers mounting adjacent swipe tabs until after initial cold-start paint
+  useEffect(() => {
+    if (!canSwipe || preloadAdjacent) return;
+    const timer = setTimeout(() => {
+      setPreloadAdjacent(true);
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [canSwipe, preloadAdjacent]);
+
+  const enableAdjacentPreload = () => {
+    if (!preloadAdjacent) {
+      setPreloadAdjacent(true);
+    }
+  };
   const snapDuration = scaleAnimationDuration(240, animationSpeed);
   const panGesture = createPanGesture()
     .enabled(canSwipe)
@@ -125,6 +140,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     .failOffsetY([-12, 12])
     .onBegin(() => {
       dragStartProgress.set(progressSv.get());
+      runOnJS(enableAdjacentPreload)();
     })
     .onStart(() => {
       cancelAnimation(progressSv);
@@ -167,12 +183,16 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     };
   });
 
-  // Mount neighboring tabs lazily once visited or adjacent to active selection.
-  const visibleTrackIndices = new Set<number>([
-    selectedIndex,
-    Math.max(0, selectedIndex - 1),
-    Math.min(trackTabs.length - 1, selectedIndex + 1),
-  ]);
+  // Mount neighboring swipe tabs after initial paint (or immediately on gesture begin) so cold start only renders the active tab.
+  const visibleTrackIndices = new Set<number>(
+    canSwipe && preloadAdjacent
+      ? [
+          selectedIndex,
+          Math.max(0, selectedIndex - 1),
+          Math.min(trackTabs.length - 1, selectedIndex + 1),
+        ]
+      : [selectedIndex],
+  );
 
   return (
     <GestureDetector gesture={panGesture}>

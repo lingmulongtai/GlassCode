@@ -195,7 +195,7 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
 
   private companion object {
     const val MAX_IMAGE_EDGE = 8192
-    const val TARGET_MAX_EDGE = 2400
+    const val TARGET_MAX_EDGE = 1440
     val DARK_BG_COLORS = intArrayOf(0xFF111B36.toInt(), 0xFF29234A.toInt(), 0xFF162C47.toInt())
     val LIGHT_BG_COLORS = intArrayOf(
       0xFFDCEBFF.toInt(),
