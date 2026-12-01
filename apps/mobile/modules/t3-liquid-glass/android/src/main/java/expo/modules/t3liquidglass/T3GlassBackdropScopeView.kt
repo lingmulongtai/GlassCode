@@ -26,6 +26,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private val windowLocation = IntArray(2)
   private var localRecording = false
 
+  init {
+    orientation = VERTICAL
+  }
+
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
     T3GlassBackdropRegistry.content.clear(contentNode)

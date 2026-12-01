@@ -242,8 +242,10 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       effectiveTint = effectiveTint,
     )
     if (!drewLiveBackdrop) {
-      fillPaint.color = effectiveFallback
-      canvas.drawPath(clipPath, fillPaint)
+      if (Color.alpha(effectiveFallback) > 0) {
+        fillPaint.color = effectiveFallback
+        canvas.drawPath(clipPath, fillPaint)
+      }
       if (headerScrim) drawHeaderScrim(canvas, h)
     }
 
@@ -266,16 +268,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       return false
     }
     val preferred = T3GlassBackdropRegistry.slotFor(backdropChannel) ?: return false
-    val slot = if (preferred.isRecording || preferred.renderNode == null) {
-      if (preferred.channel == GlassBackdropChannel.CONTENT) {
-        T3GlassBackdropRegistry.wallpaper
-      } else {
-        return false
-      }
-    } else {
-      preferred
-    }
-    if (slot.isRecording || slot.renderNode == null) return false
+    val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
+    val contentSlot = if (preferred.channel == GlassBackdropChannel.CONTENT) preferred else null
+    val hasWallpaper = !wallpaperSlot.isRecording && wallpaperSlot.renderNode != null
+    val hasContent = contentSlot != null && !contentSlot.isRecording && contentSlot.renderNode != null
+    if (!hasWallpaper && !hasContent) return false
     val node = lensNode ?: return false
 
     return runCatching {
@@ -283,7 +280,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       node.setPosition(0, 0, width, height)
       val recording = node.beginRecording(width, height)
       val drawn = try {
-        slot.drawInto(recording, windowLocation[0], windowLocation[1])
+        var anyDrawn = false
+        // Always composite full-screen WALLPAPER first so headers and floating bars outside
+        // CONTENT's vertical bounds still refract live wallpaper instead of blank black.
+        if (hasWallpaper) {
+          anyDrawn = wallpaperSlot.drawInto(recording, windowLocation[0], windowLocation[1]) || anyDrawn
+        }
+        if (hasContent && contentSlot != null) {
+          anyDrawn = contentSlot.drawInto(recording, windowLocation[0], windowLocation[1]) || anyDrawn
+        }
+        anyDrawn
       } finally {
         node.endRecording()
       }
@@ -390,12 +396,13 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private companion object {
+    // Matches CodexBar-android ThemedTopBar.kt GlassPageHeader vertical scrim over live refracted wallpaper.
     val HEADER_SCRIM_COLORS = intArrayOf(
-      Color.argb(255, 0, 0, 0),
-      Color.argb(250, 0, 0, 0),
-      Color.argb(194, 0, 0, 0),
-      Color.argb(41, 0, 0, 0),
+      Color.argb(245, 0, 0, 0),
+      Color.argb(228, 0, 0, 0),
+      Color.argb(150, 0, 0, 0),
+      Color.argb(36, 0, 0, 0),
     )
-    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.32f, 0.70f, 1f)
+    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.30f, 0.68f, 1f)
   }
 }

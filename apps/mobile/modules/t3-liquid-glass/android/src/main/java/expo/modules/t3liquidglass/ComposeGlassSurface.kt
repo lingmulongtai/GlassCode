@@ -190,17 +190,15 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   effectiveTint: Color,
 ): Boolean {
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-  val effectiveSlot = if (nativeSlot != null && !nativeSlot.isRecording && nativeSlot.renderNode != null) {
-    nativeSlot
-  } else if (nativeSlot?.channel == GlassBackdropChannel.CONTENT) {
-    T3GlassBackdropRegistry.wallpaper.takeIf { !it.isRecording && it.renderNode != null }
-  } else {
-    null
-  }
+  val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
+  val hasWallpaper = nativeSlot != null && !wallpaperSlot.isRecording && wallpaperSlot.renderNode != null
+  val hasContent = nativeSlot?.channel == GlassBackdropChannel.CONTENT &&
+    !nativeSlot.isRecording &&
+    nativeSlot.renderNode != null
   val canSampleLocal = localBackdrop != null &&
     position.coordinateRoot != null &&
     position.coordinateRoot === localBackdrop.coordinateRoot
-  val canSampleNative = !canSampleLocal && effectiveSlot != null
+  val canSampleNative = !canSampleLocal && (hasWallpaper || hasContent)
 
   if (!canSampleLocal && !canSampleNative) return false
 
@@ -245,7 +243,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       val offset = position.value - localBackdrop.originInRoot
       blurLayer.record { translate(-offset.x, -offset.y) { drawLayer(localBackdrop.layer) } }
       recorded = true
-    } else if (canSampleNative && effectiveSlot != null) {
+    } else if (canSampleNative) {
       val hostLoc = IntArray(2)
       hostView.getLocationInWindow(hostLoc)
       val consumerX = hostLoc[0] + position.value.x.toInt()
@@ -253,7 +251,14 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       blurLayer.record {
         drawIntoCanvas { canvas ->
           if (canvas.nativeCanvas.isHardwareAccelerated) {
-            recorded = effectiveSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY)
+            var anyDrawn = false
+            if (hasWallpaper) {
+              anyDrawn = wallpaperSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
+            }
+            if (hasContent && nativeSlot != null) {
+              anyDrawn = nativeSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
+            }
+            recorded = anyDrawn
           }
         }
       }
