@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -45,7 +44,6 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     }
 
   private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-  private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   private val cropMatrix = Matrix()
   private val windowLocation = IntArray(2)
@@ -170,23 +168,6 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
       cropMatrix.setScale(scale, scale)
       cropMatrix.postTranslate(dx, dy)
       canvas.drawBitmap(bitmap, cropMatrix, bitmapPaint)
-
-      // Exact CodexBar-android LiquidGlassWallpaper vertical scrim.
-      val shade = if (dark) Color.rgb(7, 16, 31) else Color.rgb(244, 245, 250)
-      val alphas = if (dark) DARK_SCRIM_ALPHAS else LIGHT_SCRIM_ALPHAS
-      val scrimColors = IntArray(alphas.size) { index ->
-        Color.argb((alphas[index] * 255f).toInt(), Color.red(shade), Color.green(shade), Color.blue(shade))
-      }
-      scrimPaint.shader = LinearGradient(
-        0f,
-        0f,
-        0f,
-        h,
-        scrimColors,
-        floatArrayOf(0f, 0.5f, 1f),
-        Shader.TileMode.CLAMP,
-      )
-      canvas.drawRect(0f, 0f, w, h, scrimPaint)
     }
   }
 
@@ -222,8 +203,6 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
       0xFFF7E9EF.toInt(),
       0xFFD8E9FC.toInt(),
     )
-    val DARK_SCRIM_ALPHAS = floatArrayOf(0.76f, 0.34f, 0.52f)
-    val LIGHT_SCRIM_ALPHAS = floatArrayOf(0.76f, 0.26f, 0.38f)
     val decodeExecutor = Executors.newSingleThreadExecutor()
   }
 }

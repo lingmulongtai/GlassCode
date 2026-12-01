@@ -17,22 +17,49 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     set(value) {
       if (field == value) return
       field = value
-      if (!value) T3GlassBackdropRegistry.content.clear(contentNode)
-      invalidate()
+      if (!value) {
+        T3GlassBackdropRegistry.content.clear(contentNode)
+        scheduleNotifyContentCleared()
+      } else {
+        invalidate()
+      }
     }
 
   private val contentNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassContent") else null
   private val windowLocation = IntArray(2)
   private var localRecording = false
+  private var notifyPosted = false
+
+  private val notifyContentRunnable = Runnable {
+    notifyPosted = false
+    if (isAttachedToWindow) {
+      T3GlassBackdropRegistry.content.notifyPublished()
+    }
+  }
 
   init {
     orientation = VERTICAL
   }
 
+  private fun scheduleNotifyContentPublished() {
+    if (notifyPosted) return
+    notifyPosted = true
+    post(notifyContentRunnable)
+  }
+
+  private fun scheduleNotifyContentCleared() {
+    if (notifyPosted) return
+    notifyPosted = true
+    post(notifyContentRunnable)
+  }
+
   override fun onDetachedFromWindow() {
+    removeCallbacks(notifyContentRunnable)
+    notifyPosted = false
     super.onDetachedFromWindow()
     T3GlassBackdropRegistry.content.clear(contentNode)
+    T3GlassBackdropRegistry.content.notifyPublished()
   }
 
   override fun dispatchDraw(canvas: Canvas) {
@@ -58,7 +85,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       node.setPosition(0, 0, width, height)
       val recording = node.beginRecording(width, height)
       try {
-        T3GlassBackdropRegistry.wallpaper.drawInto(recording, windowLocation[0], windowLocation[1])
+        // Record only this page's foreground content; glass consumers composite WALLPAPER first
+        // and CONTENT second, avoiding duplicated wallpaper seams during horizontal transitions.
         super.dispatchDraw(recording)
       } finally {
         node.endRecording()
@@ -73,6 +101,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           w = width,
           h = height,
         )
+        scheduleNotifyContentPublished()
       }
     } catch (_: Throwable) {
       recorded = false

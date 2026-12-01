@@ -11,6 +11,7 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
+import android.view.ViewTreeObserver
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import kotlin.math.min
@@ -40,6 +41,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     set(value) {
       if (field == value) return
       field = value
+      updatePreDrawTracking()
       invalidate()
     }
 
@@ -162,13 +164,28 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val boundsRect = RectF()
   private val radii = FloatArray(8)
   private val windowLocation = IntArray(2)
+  private val preDrawLocation = IntArray(2)
+  private var lastDrawnWindowX: Int = Int.MIN_VALUE
+  private var lastDrawnWindowY: Int = Int.MIN_VALUE
+  private var preDrawRegistered: Boolean = false
   private val lensNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassSurfaceLens") else null
   private val lens: GlassLens? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens() else null
 
   private var removeStyleListener: (() -> Unit)? = null
-  private var removeBackdropListener: (() -> Unit)? = null
+  private var removeWallpaperListener: (() -> Unit)? = null
+  private var removeContentListener: (() -> Unit)? = null
+
+  private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+    if (!nested && backdropChannel != GlassBackdropChannel.NONE && width > 0 && height > 0 && isShown) {
+      getLocationInWindow(preDrawLocation)
+      if (preDrawLocation[0] != lastDrawnWindowX || preDrawLocation[1] != lastDrawnWindowY) {
+        invalidate()
+      }
+    }
+    true
+  }
 
   init {
     setWillNotDraw(false)
@@ -176,29 +193,78 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    lastDrawnWindowX = Int.MIN_VALUE
+    lastDrawnWindowY = Int.MIN_VALUE
     removeStyleListener = T3GlassRuntimeState.addListener { postInvalidate() }
     resubscribeBackdrop()
+    updatePreDrawTracking()
   }
 
   override fun onDetachedFromWindow() {
+    unregisterPreDrawListener()
+    lastDrawnWindowX = Int.MIN_VALUE
+    lastDrawnWindowY = Int.MIN_VALUE
     super.onDetachedFromWindow()
     removeStyleListener?.invoke()
     removeStyleListener = null
-    removeBackdropListener?.invoke()
-    removeBackdropListener = null
+    removeWallpaperListener?.invoke()
+    removeWallpaperListener = null
+    removeContentListener?.invoke()
+    removeContentListener = null
+  }
+
+  private fun updatePreDrawTracking() {
+    val shouldTrack = isAttachedToWindow && !nested && backdropChannel != GlassBackdropChannel.NONE
+    if (shouldTrack && !preDrawRegistered) {
+      val observer = viewTreeObserver
+      if (observer.isAlive) {
+        observer.addOnPreDrawListener(preDrawListener)
+        preDrawRegistered = true
+      }
+    } else if (!shouldTrack && preDrawRegistered) {
+      unregisterPreDrawListener()
+    }
+  }
+
+  private fun unregisterPreDrawListener() {
+    if (!preDrawRegistered) return
+    val observer = viewTreeObserver
+    if (observer.isAlive) {
+      observer.removeOnPreDrawListener(preDrawListener)
+    }
+    preDrawRegistered = false
+  }
+
+  private fun isInsideBackdropScope(): Boolean {
+    var current = parent
+    while (current != null) {
+      if (current is T3GlassBackdropScopeView) return true
+      current = current.parent
+    }
+    return false
   }
 
   private fun resubscribeBackdrop() {
-    removeBackdropListener?.invoke()
-    removeBackdropListener = null
+    removeWallpaperListener?.invoke()
+    removeWallpaperListener = null
+    removeContentListener?.invoke()
+    removeContentListener = null
+    updatePreDrawTracking()
     if (!isAttachedToWindow) return
     if (backdropChannel == GlassBackdropChannel.NONE) return
-    // Subscribe to wallpaper updates only so panels never form a dispatchDraw invalidation loop.
-    removeBackdropListener = T3GlassBackdropRegistry.wallpaper.addListener { postInvalidate() }
+    removeWallpaperListener = T3GlassBackdropRegistry.wallpaper.addListener { postInvalidate() }
+    // Sibling overlays (pinned header, floating chrome) sit outside T3GlassBackdropScopeView and
+    // safely subscribe to live CONTENT updates for scroll-driven refraction without forming a loop.
+    if (backdropChannel == GlassBackdropChannel.CONTENT && !isInsideBackdropScope()) {
+      removeContentListener = T3GlassBackdropRegistry.content.addListener { postInvalidate() }
+    }
   }
 
   override fun onDraw(canvas: Canvas) {
     if (width <= 0 || height <= 0) return
+    getLocationInWindow(windowLocation)
+    lastDrawnWindowX = windowLocation[0]
+    lastDrawnWindowY = windowLocation[1]
     val density = resources.displayMetrics.density
     val w = width.toFloat()
     val h = height.toFloat()
@@ -269,14 +335,26 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     }
     val preferred = T3GlassBackdropRegistry.slotFor(backdropChannel) ?: return false
     val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
-    val contentSlot = if (preferred.channel == GlassBackdropChannel.CONTENT) preferred else null
+    val contentSlot =
+      if (preferred.channel == GlassBackdropChannel.CONTENT && !isInsideBackdropScope()) preferred else null
     val hasWallpaper = !wallpaperSlot.isRecording && wallpaperSlot.renderNode != null
     val hasContent = contentSlot != null && !contentSlot.isRecording && contentSlot.renderNode != null
     if (!hasWallpaper && !hasContent) return false
     val node = lensNode ?: return false
 
+    // Skip recording when completely outside the wallpaper viewport (e.g. offscreen pager tab).
+    if (hasWallpaper) {
+      val wx = windowLocation[0]
+      val wy = windowLocation[1]
+      val overlapsWallpaper =
+        wx + width > wallpaperSlot.windowX &&
+          wx < wallpaperSlot.windowX + wallpaperSlot.width &&
+          wy + height > wallpaperSlot.windowY &&
+          wy < wallpaperSlot.windowY + wallpaperSlot.height
+      if (!overlapsWallpaper && !hasContent) return false
+    }
+
     return runCatching {
-      getLocationInWindow(windowLocation)
       node.setPosition(0, 0, width, height)
       val recording = node.beginRecording(width, height)
       val drawn = try {
@@ -398,11 +476,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private companion object {
     // Matches CodexBar-android ThemedTopBar.kt GlassPageHeader vertical scrim over live refracted wallpaper.
     val HEADER_SCRIM_COLORS = intArrayOf(
-      Color.argb(245, 0, 0, 0),
-      Color.argb(228, 0, 0, 0),
-      Color.argb(150, 0, 0, 0),
-      Color.argb(36, 0, 0, 0),
+      Color.argb(255, 0, 0, 0),
+      Color.argb(250, 0, 0, 0),
+      Color.argb(194, 0, 0, 0),
+      Color.argb(41, 0, 0, 0),
     )
-    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.30f, 0.68f, 1f)
+    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.32f, 0.70f, 1f)
   }
 }

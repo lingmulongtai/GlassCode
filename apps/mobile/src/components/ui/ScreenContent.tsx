@@ -1,9 +1,30 @@
-import type { ReactNode } from "react";
+import { NavigationContext } from "@react-navigation/native";
+import { use, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+
+const NOOP_SUBSCRIBE = () => () => {};
+
+function useOptionalScreenFocused(): boolean {
+  const navigation = use(NavigationContext);
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      if (!navigation) return NOOP_SUBSCRIBE();
+      const unsubFocus = navigation.addListener("focus", onStoreChange);
+      const unsubBlur = navigation.addListener("blur", onStoreChange);
+      return () => {
+        unsubFocus();
+        unsubBlur();
+      };
+    },
+    () => navigation?.isFocused() ?? true,
+    () => true,
+  );
+}
 
 const SURFACE_CLASS_NAMES = {
   sheet: "bg-sheet-solid",
@@ -32,6 +53,8 @@ export function ScreenContent({
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
   const { themeAppearance } = useAppearancePreferences();
+  const isScreenFocused = useOptionalScreenFocused();
+  const isTabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
 
   if (Platform.OS !== "android") {
     return onLayout ? (
@@ -57,7 +80,7 @@ export function ScreenContent({
 
   return (
     <T3GlassBackdropScopeView
-      active={!fitToContents}
+      active={!fitToContents && isScreenFocused && isTabActive}
       style={fitToContents ? { flexShrink: 1 } : { flex: 1 }}
     >
       <View

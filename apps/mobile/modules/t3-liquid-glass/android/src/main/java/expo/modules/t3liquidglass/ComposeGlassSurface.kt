@@ -5,6 +5,7 @@ import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -131,6 +132,36 @@ fun ComposeGlassSurface(
   val position = remember { ComposePositionHolder() }
   val hostView = LocalView.current
   val nativeSlot = T3GlassBackdropRegistry.slotFor(nativeChannel)
+  val insideBackdropScope = remember(hostView) {
+    var current = hostView.parent
+    var found = false
+    while (current != null) {
+      if (current is T3GlassBackdropScopeView) {
+        found = true
+        break
+      }
+      current = current.parent
+    }
+    found
+  }
+  var backdropTick by remember { mutableIntStateOf(0) }
+  DisposableEffect(nativeChannel, insideBackdropScope) {
+    if (nativeChannel == GlassBackdropChannel.NONE) {
+      onDispose {}
+    } else {
+      val removeWallpaper = T3GlassBackdropRegistry.wallpaper.addListener { backdropTick++ }
+      val removeContent =
+        if (nativeChannel == GlassBackdropChannel.CONTENT && !insideBackdropScope) {
+          T3GlassBackdropRegistry.content.addListener { backdropTick++ }
+        } else {
+          null
+        }
+      onDispose {
+        removeWallpaper()
+        removeContent?.invoke()
+      }
+    }
+  }
 
   Box(
     modifier = modifier
@@ -142,13 +173,19 @@ fun ComposeGlassSurface(
       .graphicsLayer()
       .drawBehind {
         if (size.width < 1f || size.height < 1f) return@drawBehind
+        // Read the posted backdrop tick so floating Compose bars resample as content scrolls.
+        backdropTick
         val outline = shape.createOutline(size, layoutDirection, this)
         val path = Path().apply { addOutline(outline) }
         val drewBackdrop = drawComposeBackdrop(
           outline = outline,
           path = path,
           localBackdrop = localBackdrop,
-          nativeSlot = nativeSlot,
+          nativeSlot = if (nativeSlot?.channel == GlassBackdropChannel.CONTENT && insideBackdropScope) {
+            T3GlassBackdropRegistry.wallpaper
+          } else {
+            nativeSlot
+          },
           hostView = hostView,
           position = position,
           blurLayer = blurLayer,
