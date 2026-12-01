@@ -23,6 +23,39 @@ class GlassLogicTest {
   }
 
   @Test
+  fun logicalTabPositionFollowsExternalPagerAndUpdatesHighlightAtMidpoint() {
+    val duringSwipe = resolveGlassTabLogicalPosition(
+      dragPosition = null,
+      releasedTab = null,
+      externalPager = 0.72f,
+      animatedPosition = 0f,
+      tabCount = 4,
+    )
+    assertEquals(0.72f, duringSwipe, 0.001f)
+    assertEquals(1, resolveGlassTabHighlightIndex(duringSwipe, 4))
+
+    val beforeMidpoint = resolveGlassTabLogicalPosition(
+      dragPosition = null,
+      releasedTab = null,
+      externalPager = 0.42f,
+      animatedPosition = 0f,
+      tabCount = 4,
+    )
+    assertEquals(0, resolveGlassTabHighlightIndex(beforeMidpoint, 4))
+
+    // Bar-controlled release holds the bar animation until the pager catches up.
+    val barRelease = resolveGlassTabLogicalPosition(
+      dragPosition = null,
+      releasedTab = 3,
+      externalPager = 0.2f,
+      animatedPosition = 2.8f,
+      tabCount = 4,
+    )
+    assertEquals(2.8f, barRelease, 0.001f)
+    assertEquals(3, resolveGlassTabHighlightIndex(barRelease, 4))
+  }
+
+  @Test
   fun switchAndSliderGeometryClampAndSnap() {
     assertEquals(1f, glassSwitchPosition(0f, 40f, 20f, rtl = false), 0.001f)
     assertEquals(0.5f, glassSwitchPosition(1f, 10f, 20f, rtl = true), 0.001f)

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { I18nManager, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  cancelAnimation,
   Easing,
   ReduceMotion,
   runOnJS,
@@ -37,8 +38,13 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const glass = useOptionalLiquidGlass();
   const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
   const setPagerPosition = useAndroidTabPagerSetter();
-  const trackTabs = props.swipeTabs && props.swipeTabs.length > 0 ? props.swipeTabs : props.tabs;
-  const selectedIndex = Math.max(0, trackTabs.indexOf(props.selected));
+  const baseTrackTabs =
+    props.swipeTabs && props.swipeTabs.length > 0 ? props.swipeTabs : props.tabs;
+  const selectedInTrack = baseTrackTabs.indexOf(props.selected);
+  const trackTabs =
+    selectedInTrack >= 0 ? baseTrackTabs : ([...baseTrackTabs, props.selected] as readonly Tab[]);
+  const selectedIndex = selectedInTrack >= 0 ? selectedInTrack : trackTabs.length - 1;
+  const hasBarSync = selectedInTrack >= 0;
   const [visited, setVisited] = useState<readonly Tab[]>(() => [props.selected]);
   if (!visited.includes(props.selected)) {
     setVisited([...visited, props.selected]);
@@ -48,17 +54,33 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const widthSv = useSharedValue(0);
   const progressSv = useSharedValue(selectedIndex);
   const dragStartProgress = useSharedValue(selectedIndex);
-  const isDraggingSv = useSharedValue(false);
+  const selectedIndexSv = useSharedValue(selectedIndex);
+  const pendingSwipeTargetSv = useSharedValue(-1);
+  const hasBarSyncSv = useSharedValue(hasBarSync);
   const tabCountSv = useSharedValue(trackTabs.length);
   const isRtl = I18nManager.isRTL;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps shared tab count synced for gesture worklet clamping
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps shared tab metrics synced for gesture worklet clamping
   useEffect(() => {
     tabCountSv.set(trackTabs.length);
-  }, [tabCountSv, trackTabs.length]);
+    selectedIndexSv.set(selectedIndex);
+    hasBarSyncSv.set(hasBarSync);
+  }, [hasBarSync, hasBarSyncSv, selectedIndex, selectedIndexSv, tabCountSv, trackTabs.length]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets external pager position when the workspace pager unmounts
+  useEffect(() => {
+    return () => {
+      setPagerPosition?.(-1);
+    };
+  }, [setPagerPosition]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates continuous horizontal track when a tab is tapped
   useEffect(() => {
+    if (pendingSwipeTargetSv.get() === selectedIndex) {
+      pendingSwipeTargetSv.set(-1);
+      return;
+    }
+    pendingSwipeTargetSv.set(-1);
     const distance = Math.abs(progressSv.get() - selectedIndex);
     const baseMs = Math.min(460, Math.max(220, Math.round(distance * 210)));
     const duration = scaleAnimationDuration(baseMs, animationSpeed);
@@ -69,14 +91,16 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
         reduceMotion: ReduceMotion.System,
       }),
     );
-  }, [animationSpeed, progressSv, selectedIndex]);
+  }, [animationSpeed, pendingSwipeTargetSv, progressSv, selectedIndex]);
 
   const publishPosition = (value: number) => {
     setPagerPosition?.(value);
   };
 
+  // Stream progress continuously through drag, post-release snap, and tap slide so the glass pill
+  // never snaps back to the previous tab when the finger lifts before React commits selectedTab.
   useAnimatedReaction(
-    () => (isDraggingSv.value ? progressSv.value : -1),
+    () => (hasBarSyncSv.value ? progressSv.value : -1),
     (current, previous) => {
       if (current !== previous) {
         runOnJS(publishPosition)(current);
@@ -91,7 +115,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     }
   };
 
-  const canSwipe = Boolean(props.swipeEnabled && props.onSelectTab && trackTabs.length > 1);
+  const canSwipe = Boolean(
+    props.swipeEnabled && props.onSelectTab && hasBarSync && baseTrackTabs.length > 1,
+  );
   const snapDuration = scaleAnimationDuration(240, animationSpeed);
   const panGesture = createPanGesture()
     .enabled(canSwipe)
@@ -101,7 +127,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       dragStartProgress.set(progressSv.get());
     })
     .onStart(() => {
-      isDraggingSv.set(true);
+      cancelAnimation(progressSv);
+      dragStartProgress.set(progressSv.get());
+      pendingSwipeTargetSv.set(-1);
     })
     .onUpdate((event) => {
       const width = widthSv.get();
@@ -114,11 +142,13 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     .onEnd((event) => {
       const maxIndex = Math.max(0, tabCountSv.get() - 1);
       const direction = isRtl ? 1 : -1;
-      const velocityBoost = Math.abs(event.velocityX) > 480 ? Math.sign(event.velocityX) * direction * 0.35 : 0;
+      const velocityBoost =
+        Math.abs(event.velocityX) > 480 ? Math.sign(event.velocityX) * direction * 0.35 : 0;
       const targetIndex = Math.min(
         maxIndex,
         Math.max(0, Math.round(progressSv.get() + velocityBoost)),
       );
+      pendingSwipeTargetSv.set(targetIndex !== selectedIndexSv.get() ? targetIndex : -1);
       progressSv.set(
         withTiming(targetIndex, {
           duration: snapDuration,
@@ -126,11 +156,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
           reduceMotion: ReduceMotion.System,
         }),
       );
-      isDraggingSv.set(false);
       runOnJS(commitTabIndex)(targetIndex);
-    })
-    .onFinalize(() => {
-      isDraggingSv.set(false);
     });
 
   const trackStyle = useAnimatedStyle(() => {

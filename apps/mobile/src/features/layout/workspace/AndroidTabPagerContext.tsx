@@ -12,8 +12,10 @@ function createTabPagerStore(): TabPagerStore {
   return {
     get: () => value,
     set: (next: number) => {
-      if (Math.abs(value - next) < 0.002) return;
-      value = next;
+      const isInteger = next >= 0 && Math.abs(next - Math.round(next)) < 0.0001;
+      const normalized = isInteger ? Math.round(next) : next;
+      if (normalized === value || (!isInteger && Math.abs(value - normalized) < 0.0005)) return;
+      value = normalized;
       for (const listener of listeners) listener();
     },
     subscribe: (listener: () => void) => {

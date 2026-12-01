@@ -3,6 +3,7 @@ package expo.modules.t3liquidglass
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -132,15 +133,28 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val externalPager = pagerPosition.takeIf { it >= 0f }?.coerceIn(0f, tabs.lastIndex.toFloat())
     val landing = releasedTab?.toFloat()
-    val target = dragPosition ?: landing ?: selectedIndex.toFloat()
-    val settledPosition by animateFloatAsState(
-      targetValue = target,
-      animationSpec = spring(
-        dampingRatio = if (dragPosition != null) 0.94f else 0.92f,
-        stiffness = AppAnimationSpeed.stiffness(if (dragPosition != null) 2500f else 1024f, speed),
-      ),
-      label = "glass_tab_pos",
-    )
+    val isBarControlled = dragPosition != null || releasedTab != null
+    val barTarget = dragPosition ?: landing ?: selectedIndex.toFloat()
+    val animPosition = remember { Animatable(selectedIndex.toFloat()) }
+
+    LaunchedEffect(isBarControlled, barTarget, externalPager, speed) {
+      if (!isBarControlled && externalPager != null) {
+        // Keep internal Animatable synced to live pager progress so a handoff never snaps back.
+        animPosition.snapTo(externalPager)
+      } else {
+        animPosition.animateTo(
+          targetValue = barTarget,
+          animationSpec = spring(
+            dampingRatio = if (dragPosition != null) 0.94f else 0.92f,
+            stiffness = AppAnimationSpeed.stiffness(
+              if (dragPosition != null) 2500f else 1024f,
+              speed,
+            ),
+          ),
+        )
+      }
+    }
+    val settledPosition = animPosition.value
     val canFollowPager = landing != null &&
       abs(settledPosition - landing) < 0.01f &&
       (externalPager == null || abs(externalPager - landing) < 0.02f)
@@ -204,11 +218,13 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     ) {
       if (maxWidth <= 8.dp || maxHeight <= 8.dp) return@BoxWithConstraints
       val cell = ((maxWidth - 8.dp) / tabs.size).coerceAtLeast(1.dp)
-      val logical = if (dragPosition != null || releasedTab != null) {
-        settledPosition
-      } else {
-        externalPager ?: settledPosition
-      }
+      val logical = resolveGlassTabLogicalPosition(
+        dragPosition = dragPosition,
+        releasedTab = releasedTab,
+        externalPager = externalPager,
+        animatedPosition = settledPosition,
+        tabCount = tabs.size,
+      )
       val visual = if (rtl) tabs.lastIndex - logical else logical
       val liftHeight = 16.dp * lift
 
@@ -226,8 +242,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           elevation = if (dark) 2.dp else 4.dp,
         ) {}
         Row(Modifier.fillMaxSize().padding(4.dp)) {
+          val highlightedIndex = resolveGlassTabHighlightIndex(logical, tabs.size)
           tabs.forEachIndexed { index, tab ->
-            val highlighted = index == (dragPosition?.roundToInt() ?: landing?.roundToInt() ?: selectedIndex)
+            val highlighted = index == highlightedIndex
             val tint = if (highlighted) selectedColor else unselectedColor
             val interaction = remember { MutableInteractionSource() }
             val focused by interaction.collectIsFocusedAsState()

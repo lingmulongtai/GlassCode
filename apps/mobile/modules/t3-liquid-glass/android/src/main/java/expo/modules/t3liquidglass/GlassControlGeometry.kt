@@ -1,6 +1,7 @@
 package expo.modules.t3liquidglass
 
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 /** Logical tab position, with the lens centred under the finger and clamped to end tabs. */
 fun glassTabPosition(x: Float, width: Float, count: Int, rtl: Boolean): Float {
@@ -20,6 +21,33 @@ fun glassTabDragPosition(
 ): Float {
   if (count <= 1 || slotWidth <= 0f) return 0f
   return (anchor + delta / slotWidth * if (rtl) -1f else 1f).coerceIn(0f, (count - 1).toFloat())
+}
+
+/**
+ * Resolve the floating pill's logical tab coordinate without snapping back to stale settled state:
+ * bar drag/release owns the lens until the pager catches up, otherwise external pager drives it 1:1.
+ */
+fun resolveGlassTabLogicalPosition(
+  dragPosition: Float?,
+  releasedTab: Int?,
+  externalPager: Float?,
+  animatedPosition: Float,
+  tabCount: Int,
+): Float {
+  if (tabCount <= 1) return 0f
+  val maxIndex = (tabCount - 1).toFloat()
+  val raw = if (dragPosition != null || releasedTab != null) {
+    animatedPosition
+  } else {
+    externalPager ?: animatedPosition
+  }
+  return raw.coerceIn(0f, maxIndex)
+}
+
+/** Highlight whichever tab sits under the active glass lens midpoint during swipe or bar drag. */
+fun resolveGlassTabHighlightIndex(logicalPosition: Float, tabCount: Int): Int {
+  if (tabCount <= 1) return 0
+  return logicalPosition.roundToInt().coerceIn(0, tabCount - 1)
 }
 
 /** Relative movement avoids jumping when a switch is grabbed away from its thumb center. */
