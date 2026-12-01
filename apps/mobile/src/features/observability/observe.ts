@@ -19,7 +19,13 @@ if (!__DEV__) {
   const hermes: PromiseRejectionTracker | undefined = Reflect.get(globalThis, "HermesInternal");
   hermes?.enablePromiseRejectionTracker?.({
     allRejections: true,
-    onUnhandled: (_id, rejection) => Observe.reportError(rejection),
+    onUnhandled: (_id, rejection) => {
+      try {
+        Observe.reportError(rejection);
+      } catch {
+        // Ignore observability failures if the native module is unconfigured.
+      }
+    },
   });
 }
 
@@ -30,14 +36,18 @@ let latestConfiguration = 0;
 export async function setCrashReportsEnabled(enabled: boolean) {
   const configuration = ++latestConfiguration;
   const dispatchingEnabled = crashReportingAvailable && enabled;
-  if (dispatchingEnabled) {
-    await Observe.dispatchEvents();
-    if (configuration !== latestConfiguration) return;
+  try {
+    if (dispatchingEnabled) {
+      await Observe.dispatchEvents();
+      if (configuration !== latestConfiguration) return;
+    }
+    Observe.configure({
+      dispatchingEnabled,
+      ...(typeof appVariant === "string" ? { environment: appVariant } : {}),
+    });
+  } catch (error) {
+    console.warn("[observe] could not configure expo-observe", error);
   }
-  Observe.configure({
-    dispatchingEnabled,
-    ...(typeof appVariant === "string" ? { environment: appVariant } : {}),
-  });
 }
 
 if (!crashReportingAvailable) {

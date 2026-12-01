@@ -41,6 +41,9 @@ it.each([
       repository: "lingmulongtai/GlassCode",
       unofficialFork: true,
     });
+    expect(typeof config.extra?.eas?.projectId).toBe("string");
+    expect(config.extra?.eas?.projectId.length).toBeGreaterThan(0);
+    expect(config.extra?.eas?.observe?.endpointUrl).toBe("https://observe.invalid");
   },
 );
 
