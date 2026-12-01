@@ -1,5 +1,5 @@
 import type { NavigationState } from "@react-navigation/native";
-import { createContext, use, type ReactNode } from "react";
+import { createContext, use, useState, type ReactNode } from "react";
 import { Platform } from "react-native";
 import { androidWorkspaceSettingsOpen } from "./android-workspace-tabs";
 import { WorkspaceTabsProvider } from "./WorkspaceTabsContext";
@@ -11,8 +11,11 @@ interface AndroidWorkspaceRoot {
    * Target the root stack's key (and read `rootNavigationRef`'s state) so a tab press resets the root.
    */
   readonly key: string;
-  /** Settings is derived from navigation rather than kept in the tab reducer. */
+  /** Settings is derived from navigation when opened as a dedicated stack route (split view or deep link). */
   readonly settingsOpen: boolean;
+  /** Compact Android keeps Settings inside WorkspaceTabPanes so users can swipe or animate into it. */
+  readonly compactSettingsTab: boolean;
+  readonly setCompactSettingsTab: (open: boolean) => void;
   readonly settingsRoute: NavigationState["routes"][number] | undefined;
   readonly settingsPage: string | null;
 }
@@ -30,11 +33,22 @@ export function AndroidWorkspaceTabsProvider(props: {
 }) {
   const key = props.state.key;
   const settingsOpen = Platform.OS === "android" && androidWorkspaceSettingsOpen(props.state);
+  const [compactSettingsTab, setCompactSettingsTab] = useState(false);
+  if (settingsOpen && compactSettingsTab) {
+    setCompactSettingsTab(false);
+  }
   const settingsIndex = props.state.routes.findIndex((route) => route.name === "Settings");
   const settingsRoute = settingsIndex < 0 ? undefined : props.state.routes[settingsIndex];
   const settingsPage =
     settingsIndex < 0 ? null : (props.state.routes[settingsIndex + 1]?.name ?? null);
-  const root = { key, settingsOpen, settingsRoute, settingsPage };
+  const root: AndroidWorkspaceRoot = {
+    key,
+    settingsOpen,
+    compactSettingsTab: Platform.OS === "android" && !settingsOpen && compactSettingsTab,
+    setCompactSettingsTab,
+    settingsRoute,
+    settingsPage,
+  };
   return Platform.OS === "android" ? (
     // A cold-start link lands on a page with no list selection; start on that page's list.
     <WorkspaceTabsProvider

@@ -6,6 +6,7 @@ import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { RowPressable } from "../../../components/ui/RowPressable";
 import { cn } from "../../../lib/cn";
+import { useAdaptiveWorkspaceLayout } from "../../layout/adaptive-workspace-context";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
 import { openSettings } from "../settings-navigation";
@@ -22,8 +23,11 @@ export function SettingsRow(props: {
 }) {
   const navigation = useNavigation();
   const sidebar = use(SettingsSidebarContext);
+  const { layout } = useAdaptiveWorkspaceLayout();
   // The Settings list opens pages in place of the detail column; a page's own rows push below.
+  // Compact Android hosts Settings inside Home, so rows push directly over Home for slide transitions.
   const inList = ["Home", "Settings"].includes(useRoute().name);
+  const replacesDetail = inList && (Platform.OS !== "android" || layout.usesSplitView);
   const valueBelow =
     props.valuePosition === "below" ||
     (props.valuePosition === undefined && Platform.OS === "android");
@@ -36,7 +40,7 @@ export function SettingsRow(props: {
   };
   const onPress = () => {
     if (props.target) {
-      if (inList) openSettings(navigation, props.target);
+      if (replacesDetail) openSettings(navigation, props.target);
       else navigation.dispatch(CommonActions.navigate({ name: props.target }));
     } else if (props.fullScreenTarget) {
       navigation.navigate(props.fullScreenTarget);

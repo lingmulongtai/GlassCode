@@ -63,11 +63,13 @@ export function AndroidWorkspaceNavigation(props: {
 
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
+  const compact = !layout.usesSplitView;
   const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
+  const settingsSelected = Boolean(root?.settingsOpen || (compact && root?.compactSettingsTab));
   const selectedTab = selectedNavigationTab(
     order,
     workspace.state.selectedTab,
-    root?.settingsOpen ?? false,
+    settingsSelected,
     hidden,
     rail ? 5 : 4,
   );
@@ -105,16 +107,27 @@ export function AndroidWorkspaceNavigation(props: {
         onTabSelected={(event) => {
           Keyboard.dismiss();
           const tab = event.nativeEvent.tab as AndroidWorkspaceNavigationTab;
-          if (tab !== "settings") workspace.dispatch({ type: "select", tab });
+          if (tab === "settings") {
+            if (compact) root?.setCompactSettingsTab(true);
+          } else {
+            root?.setCompactSettingsTab(false);
+            workspace.dispatch({ type: "select", tab });
+          }
           const rootState = rootNavigationRef.getRootState();
           const alreadyHome =
-            tab !== "settings" &&
-            rootState?.routes.length === 1 &&
-            rootState.routes[0]?.name === "Home";
-          if (root && rootState && !alreadyHome) {
+            rootState?.routes.length === 1 && rootState.routes[0]?.name === "Home";
+          if (compact && alreadyHome) {
+            props.onSelect?.();
+            return;
+          }
+          if (root && rootState) {
             navigation.dispatch({
               ...CommonActions.reset(
-                androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView),
+                androidWorkspaceTabNavigationState(
+                  rootState,
+                  compact && tab === "settings" ? "threads" : tab,
+                  layout.usesSplitView,
+                ),
               ),
               target: root.key,
             });

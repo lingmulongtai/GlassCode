@@ -28,7 +28,10 @@ import {
   recordHomeTransitionEnd,
   recordHomeTransitionStart,
 } from "./features/home/home-route-visibility";
-import { AndroidWorkspaceTabsProvider } from "./features/layout/workspace/AndroidWorkspaceTabsProvider";
+import {
+  AndroidWorkspaceTabsProvider,
+  useAndroidWorkspaceRoot,
+} from "./features/layout/workspace/AndroidWorkspaceTabsProvider";
 import {
   PullRequestRouteScreen,
   PullRequestFileRouteScreen,
@@ -480,6 +483,20 @@ export function rootPathnameFromState(state: NavigationState): string {
   return path.startsWith("/") ? path : `/${path}`;
 }
 
+function SettingsFilterScope(props: {
+  readonly settingsOpen: boolean;
+  readonly children: ReactNode;
+}) {
+  const androidRoot = useAndroidWorkspaceRoot();
+  return (
+    <SettingsEnvironmentFilterProvider
+      open={props.settingsOpen || Boolean(androidRoot?.compactSettingsTab)}
+    >
+      {props.children}
+    </SettingsEnvironmentFilterProvider>
+  );
+}
+
 function RootStackLayout(props: {
   readonly children: React.ReactNode;
   readonly state: NavigationState;
@@ -512,9 +529,9 @@ function RootStackLayout(props: {
     >
       <HardwareKeyboardCommandProvider pathname={pathname}>
         <ShowcaseReadyMarker />
-        <SettingsEnvironmentFilterProvider open={settingsOpen}>
-          <WorkspaceConnectionStatusProvider>
-            <AndroidWorkspaceTabsProvider state={props.state}>
+        <WorkspaceConnectionStatusProvider>
+          <AndroidWorkspaceTabsProvider state={props.state}>
+            <SettingsFilterScope settingsOpen={settingsOpen}>
               <AdaptiveWorkspaceLayout
                 pathname={workspaceLocation.pathname}
                 workspaceRouteKey={workspaceLocation.routeKey}
@@ -523,9 +540,9 @@ function RootStackLayout(props: {
                 {props.children}
                 <HardwareKeyboardCommandOverlay />
               </AdaptiveWorkspaceLayout>
-            </AndroidWorkspaceTabsProvider>
-          </WorkspaceConnectionStatusProvider>
-        </SettingsEnvironmentFilterProvider>
+            </SettingsFilterScope>
+          </AndroidWorkspaceTabsProvider>
+        </WorkspaceConnectionStatusProvider>
       </HardwareKeyboardCommandProvider>
     </NewTaskFlowProvider>
   );

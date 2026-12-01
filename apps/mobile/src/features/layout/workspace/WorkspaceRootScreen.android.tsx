@@ -5,7 +5,7 @@ import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
 import { useMemo, type ReactNode } from "react";
-import { View } from "react-native";
+import { Keyboard, View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { AppBar } from "../../../components/ui/AppBar";
@@ -14,11 +14,14 @@ import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { HomeRouteScreen } from "../../home/HomeRouteScreen";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
+import { SettingsListScreen } from "../../settings/SettingsRouteScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
 import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
 import { WorkspaceSettledContentWidthContext } from "../workspace-content-width";
 import { AndroidWorkspaceNavigation, FloatingWorkspaceTabs } from "./AndroidWorkspaceNavigation";
+import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
+import type { AndroidWorkspaceNavigationTab } from "./android-workspace-tabs";
 import { FLOATING_TABS } from "./floating-workspace-tabs";
 import {
   WorkspaceTabsContext,
@@ -37,6 +40,7 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useHardwareBack } from "../../../lib/backHandler";
 
 const TABS: readonly WorkspaceTab[] = NAVIGATION_TAB_ORDER;
+const COMPACT_TABS: readonly AndroidWorkspaceNavigationTab[] = [...TABS, "settings"];
 
 export function WorkspaceRootScreen() {
   return usePaneRole() === "sidebar" ? <AndroidWorkspaceSidebar /> : <WorkspaceRoot />;
@@ -46,21 +50,28 @@ function WorkspaceRoot() {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
+  const root = useAndroidWorkspaceRoot();
   const controls = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.selectedTab)!;
+  const compact = !layout.usesSplitView;
+  const activeTab: AndroidWorkspaceNavigationTab =
+    compact && root?.compactSettingsTab ? "settings" : tab;
   const searchResting = useWorkspaceTabsSelector(
-    (state) => state.tabs[state.selectedTab].searchMode === "resting",
+    (state) => state.tabs[activeTab].searchMode === "resting",
   );
   const enabled = useEnabledNavigationTabs();
   const tabOrder = useNavigationTabOrder();
   const hiddenTabs = useHiddenNavigationTabs();
   const visibleWorkspaceTabs = visibleNavigationTabs(tabOrder, hiddenTabs, 4);
+  const swipeTabs: readonly AndroidWorkspaceNavigationTab[] = compact
+    ? [...visibleWorkspaceTabs, "settings"]
+    : visibleWorkspaceTabs;
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
   // Each pane gets values for its own tab, so switching tabs leaves every pane's context alone
   // and hidden panes do not re-render.
   const panes = useMemo(() => {
-    const paneFor = (paneTab: WorkspaceTab) => {
+    const paneFor = (paneTab: AndroidWorkspaceNavigationTab) => {
       const bottomClearance = layout.usesSplitView
         ? controls.bottomClearance
         : floatingTabsEnabled
@@ -73,34 +84,49 @@ function WorkspaceRoot() {
         insets: layout.usesSplitView
           ? insets
           : floatingTabsEnabled
-            ? !workspaceUsesColumns(paneTab)
+            ? paneTab === "settings" || !workspaceUsesColumns(paneTab)
               ? { ...insets, bottom: bottomClearance }
               : insets
             : { ...insets, bottom: 0 },
       };
     };
-    return Object.fromEntries(TABS.map((paneTab) => [paneTab, paneFor(paneTab)])) as Record<
-      WorkspaceTab,
+    return Object.fromEntries(COMPACT_TABS.map((paneTab) => [paneTab, paneFor(paneTab)])) as Record<
+      AndroidWorkspaceNavigationTab,
       ReturnType<typeof paneFor>
     >;
   }, [controls, layout.usesSplitView, floatingTabsEnabled, insets, fabClearance, fabSize]);
   const selectTab = useSelectWorkspaceTab();
+  const handleSelectPaneTab = (next: AndroidWorkspaceNavigationTab) => {
+    if (next === "settings") {
+      if (compact) {
+        Keyboard.dismiss();
+        root?.setCompactSettingsTab(true);
+      } else {
+        selectTab("settings");
+      }
+      return;
+    }
+    root?.setCompactSettingsTab(false);
+    selectTab(next);
+  };
   // Tabs are panes of Home, not routes, so Back has nothing to pop and would leave the app.
   // An open search keeps Back for itself.
   useHardwareBack(
-    tab !== "threads" && enabled.includes("threads") && searchResting === true,
+    activeTab !== "threads" && enabled.includes("threads") && searchResting === true,
     () => {
-      selectTab("threads");
+      handleSelectPaneTab("threads");
       return true;
     },
   );
 
-  const renderPane = (tab: WorkspaceTab) =>
-    tab === "threads" ? (
+  const renderPane = (paneTab: AndroidWorkspaceNavigationTab) =>
+    paneTab === "settings" ? (
+      <SettingsListScreen sidebar={false} selected={null} workspaceRoot />
+    ) : paneTab === "threads" ? (
       <HomeRouteScreen />
-    ) : tab === "usage" || tab === "workflows" ? (
+    ) : paneTab === "usage" || paneTab === "workflows" ? (
       <WorkspacePageFrame width={workspacePageWidth ?? null}>
-        <WorkspaceExtraTab tab={tab} />
+        <WorkspaceExtraTab tab={paneTab} />
       </WorkspacePageFrame>
     ) : layout.usesSplitView ? (
       <>
@@ -108,14 +134,14 @@ function WorkspaceRoot() {
         <AppBar
           embedded
           title={
-            tab === "issues"
+            paneTab === "issues"
               ? gt("Issues", { $context: "screen title, list of issues" })
               : gt("Pull requests")
           }
         />
-        <WorkspaceEmptyDetail tab={tab} />
+        <WorkspaceEmptyDetail tab={paneTab} />
       </>
-    ) : tab === "issues" ? (
+    ) : paneTab === "issues" ? (
       <IssuesScreen
         renderFrame={(filters, list) => (
           <>
@@ -137,13 +163,13 @@ function WorkspaceRoot() {
 
   return (
     <AndroidTabPagerProvider>
-      <WorkspaceTabsContext value={panes[tab].context}>
+      <WorkspaceTabsContext value={panes[activeTab].context}>
         <View className="flex-1 bg-transparent">
           {!layout.usesSplitView ? (
             <NativeStackScreenOptions options={{ headerShown: false }} />
           ) : null}
-          {enabled.length === 0 ? (
-            <SafeAreaInsetsContext value={panes[tab].insets}>
+          {enabled.length === 0 && activeTab !== "settings" ? (
+            <SafeAreaInsetsContext value={panes[activeTab].insets}>
               {layout.usesSplitView ? (
                 <View className="flex-1 bg-transparent" />
               ) : (
@@ -153,15 +179,15 @@ function WorkspaceRoot() {
           ) : (
             <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
               <WorkspaceTabPanes
-                tabs={TABS}
-                swipeTabs={visibleWorkspaceTabs}
-                swipeEnabled={!layout.usesSplitView && searchResting === true}
-                selected={tab}
-                onSelectTab={selectTab}
-                renderTab={(tab) => (
-                  <WorkspaceTabsContext value={panes[tab].context}>
-                    <SafeAreaInsetsContext value={panes[tab].insets}>
-                      {renderPane(tab)}
+                tabs={compact ? COMPACT_TABS : TABS}
+                swipeTabs={swipeTabs}
+                swipeEnabled={compact && searchResting === true}
+                selected={activeTab}
+                onSelectTab={handleSelectPaneTab}
+                renderTab={(paneTab) => (
+                  <WorkspaceTabsContext value={panes[paneTab].context}>
+                    <SafeAreaInsetsContext value={panes[paneTab].insets}>
+                      {renderPane(paneTab)}
                     </SafeAreaInsetsContext>
                   </WorkspaceTabsContext>
                 )}

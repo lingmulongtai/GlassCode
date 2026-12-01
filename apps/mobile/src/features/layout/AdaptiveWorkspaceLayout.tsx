@@ -133,6 +133,7 @@ import {
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
+import { isSettingsRoute } from "../settings/settings-navigation";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
@@ -290,7 +291,8 @@ function AdaptiveWorkspaceLayoutContent(
     workspaceUsesColumns(state.selectedTab),
   );
   // Settings and Usage occupy the workspace rather than a list/detail pair.
-  const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
+  const androidRoot = useAndroidWorkspaceRoot();
+  const androidSettingsOpen = androidRoot?.settingsOpen ?? false;
   const safeAreaInsets = useSafeAreaInsets();
   const workspacePage =
     Platform.OS === "android" && (androidSettingsOpen || selectedTabUsesColumns === false);
@@ -563,6 +565,25 @@ function AdaptiveWorkspaceLayoutContent(
     const state = rootStackState(navigation);
     if (!state) return;
     const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
+    if (Platform.OS === "android" && !layout.usesSplitView) {
+      androidRoot?.setCompactSettingsTab(tab === "settings");
+      if (workspace.length === 1 && workspace[0]?.name === "Home" && overlays.length === 0) {
+        return;
+      }
+      const next = workspaceTabNavigationState(
+        { ...state, routes: workspace },
+        tab === "settings" ? "threads" : tab,
+        currentWorkspaceSelections(),
+        {
+          columns: false,
+          check: workspaceSelectionCheck,
+          overlays,
+          seedPullRequest: withKnownPullRequestSummary,
+        },
+      );
+      dispatchRootStackReset(navigation, state, next);
+      return;
+    }
     const next = workspaceTabNavigationState(
       { ...state, routes: workspace },
       tab,
@@ -589,6 +610,7 @@ function AdaptiveWorkspaceLayoutContent(
       setFileInspectorPreferredVisible(false);
       setInspectorSheetRoute(null);
       if (layout.variant === "medium") setPrimarySidebarVisible(false);
+      androidRoot?.setCompactSettingsTab(false);
       workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
       startOpeningDetail(detail);
       navigation.dispatch(selectWorkspaceDetail(detail, sheet));
@@ -598,8 +620,17 @@ function AdaptiveWorkspaceLayoutContent(
     handleSelectDetail({ name: "Thread", params });
 
   const projects = useProjects();
+  const compactAndroidSettingsSubpage =
+    Platform.OS === "android" &&
+    !layout.usesSplitView &&
+    !androidSettingsOpen &&
+    Boolean(androidRoot?.compactSettingsTab) &&
+    props.workspaceRouteName !== undefined &&
+    isSettingsRoute(props.workspaceRouteName);
   const compactAndroidSettings =
-    Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
+    Platform.OS === "android" &&
+    !layout.usesSplitView &&
+    (androidSettingsOpen || compactAndroidSettingsSubpage);
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = () => {
     const state = rootStackState(navigation);
