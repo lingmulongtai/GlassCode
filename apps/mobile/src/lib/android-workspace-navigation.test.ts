@@ -278,7 +278,10 @@ describe("Android Settings tab", () => {
     expect(
       androidWorkspaceDestinationAnimation(
         { key: "thread", name: "Thread" },
-        [{ key: "home", name: "Home" }, { key: "thread", name: "Thread" }],
+        [
+          { key: "home", name: "Home" },
+          { key: "thread", name: "Thread" },
+        ],
         false,
       ),
     ).toBe("slide_from_right");

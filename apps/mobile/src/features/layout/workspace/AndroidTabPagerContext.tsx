@@ -31,7 +31,11 @@ const AndroidTabPagerContext = createContext<TabPagerStore | null>(null);
 
 export function AndroidTabPagerProvider(props: { readonly children: ReactNode }) {
   const store = useMemo(() => createTabPagerStore(), []);
-  return <AndroidTabPagerContext.Provider value={store}>{props.children}</AndroidTabPagerContext.Provider>;
+  return (
+    <AndroidTabPagerContext.Provider value={store}>
+      {props.children}
+    </AndroidTabPagerContext.Provider>
+  );
 }
 
 export function useAndroidTabPagerSetter(): ((position: number) => void) | null {
