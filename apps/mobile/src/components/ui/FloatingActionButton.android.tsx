@@ -62,9 +62,11 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
       <GlassSurface
         tuningGroup="navigation"
         backdropChannel="content"
+        forceNested={false}
         cornerRadius={radius}
         tintColor={containerTint}
         fallbackColor={containerTint}
+        rimColor={primary ? "rgba(255, 255, 255, 0.34)" : undefined}
         blurRadius={8}
         refraction={0.28}
         style={{

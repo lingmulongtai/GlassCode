@@ -31,7 +31,7 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
           borderRadius: compact ? 10 : 14,
         }}
       />
-      <View className="gap-1">
+      <View className="min-w-0 flex-1 gap-1">
         <View className="flex-row items-center gap-2">
           <Text className="text-lg font-t3-bold tracking-[-0.4px] text-foreground">GlassCode</Text>
           <View className="rounded-full bg-subtle px-2 py-1">

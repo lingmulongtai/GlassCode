@@ -26,11 +26,14 @@ import {
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { EmptyState } from "../../components/ui/EmptyState";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -105,6 +108,7 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
@@ -270,6 +274,11 @@ function UsageScreen(props: {
               <RefreshControl
                 refreshing={showingLimits ? limits.refreshing : refreshingUsage}
                 onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
+                progressViewOffset={
+                  Platform.OS === "android" && glassHeaderTopInset > 0
+                    ? glassHeaderTopInset
+                    : undefined
+                }
               />
             ) : undefined
           }
@@ -339,27 +348,68 @@ function UsageScreen(props: {
                     </Text>
                   ) : null}
                   {isPending ? (
-                    <Text className="py-16 text-center text-base text-foreground-muted">
-                      <T>Scanning provider transcripts…</T>
-                    </Text>
+                    Platform.OS === "android" ? (
+                      <EmptyState
+                        variant="plain"
+                        title={gt("Usage", { $context: "screen title" })}
+                        detail={gt("Scanning provider transcripts…")}
+                      />
+                    ) : (
+                      <Text className="py-16 text-center text-base text-foreground-muted">
+                        <T>Scanning provider transcripts…</T>
+                      </Text>
+                    )
                   ) : selectedEnvironments.length === 0 ? (
-                    <Text className="py-16 text-center text-base text-foreground-muted">
-                      {environments.length === 0
-                        ? gt("Connect an environment to see usage.")
-                        : gt("Select an environment to see usage.")}
-                    </Text>
+                    Platform.OS === "android" ? (
+                      <EmptyState
+                        variant="plain"
+                        title={gt("Usage", { $context: "screen title" })}
+                        detail={
+                          environments.length === 0
+                            ? gt("Connect an environment to see usage.")
+                            : gt("Select an environment to see usage.")
+                        }
+                      />
+                    ) : (
+                      <Text className="py-16 text-center text-base text-foreground-muted">
+                        {environments.length === 0
+                          ? gt("Connect an environment to see usage.")
+                          : gt("Select an environment to see usage.")}
+                      </Text>
+                    )
                   ) : !canReadDiagnostics ? (
-                    <View className="gap-2 py-16">
-                      {selectedEnvironments.map((environment) => (
-                        <Text
-                          key={environment.environmentId}
-                          className="text-center text-base text-foreground-muted"
-                        >
-                          {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
-                          {environment.error}
-                        </Text>
-                      ))}
-                    </View>
+                    Platform.OS === "android" ? (
+                      <GlassSurface
+                        tuningGroup="containers"
+                        backdropChannel="wallpaper"
+                        cornerRadius={24}
+                        blurRadius={16}
+                        refraction={0.18}
+                        className="gap-2 p-6"
+                      >
+                        {selectedEnvironments.map((environment) => (
+                          <Text
+                            key={environment.environmentId}
+                            className="text-center text-base text-foreground-secondary"
+                          >
+                            {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
+                            {environment.error}
+                          </Text>
+                        ))}
+                      </GlassSurface>
+                    ) : (
+                      <View className="gap-2 py-16">
+                        {selectedEnvironments.map((environment) => (
+                          <Text
+                            key={environment.environmentId}
+                            className="text-center text-base text-foreground-muted"
+                          >
+                            {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
+                            {environment.error}
+                          </Text>
+                        ))}
+                      </View>
+                    )
                   ) : (
                     <>
                       {sourceMessages.map((message) => (
@@ -371,9 +421,22 @@ function UsageScreen(props: {
                         {wide ? (
                           <View className="flex-row gap-6">
                             <View className="w-72 gap-6">
-                              <View className="rounded-[24px] border-continuous bg-grouped-card p-4">
-                                <UsageSummary merged={merged} metric={metric} />
-                              </View>
+                              {Platform.OS === "android" ? (
+                                <GlassSurface
+                                  tuningGroup="containers"
+                                  backdropChannel="wallpaper"
+                                  cornerRadius={24}
+                                  blurRadius={16}
+                                  refraction={0.18}
+                                  className="p-4"
+                                >
+                                  <UsageSummary merged={merged} metric={metric} />
+                                </GlassSurface>
+                              ) : (
+                                <View className="rounded-[24px] border-continuous bg-grouped-card p-4">
+                                  <UsageSummary merged={merged} metric={metric} />
+                                </View>
+                              )}
                               {providers}
                             </View>
                             <View className="min-w-0 flex-1">
@@ -490,10 +553,8 @@ function ChartCard(props: {
     </View>
   );
 
-  return (
-    <View
-      className={`gap-4 rounded-[24px] border-continuous bg-grouped-card p-4${props.fill ? " flex-1" : ""}`}
-    >
+  const cardContent = (
+    <>
       {props.title ? (
         <Text className="text-sm font-t3-medium text-foreground">{props.title}</Text>
       ) : (
@@ -540,6 +601,29 @@ function ChartCard(props: {
           ))}
         </View>
       </View>
+    </>
+  );
+
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={24}
+        blurRadius={16}
+        refraction={0.18}
+        className={cn("gap-4 p-4", props.fill && "flex-1")}
+      >
+        {cardContent}
+      </GlassSurface>
+    );
+  }
+
+  return (
+    <View
+      className={`gap-4 rounded-[24px] border-continuous bg-grouped-card p-4${props.fill ? " flex-1" : ""}`}
+    >
+      {cardContent}
     </View>
   );
 }

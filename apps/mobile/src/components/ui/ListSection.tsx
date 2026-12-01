@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { AppText as Text } from "./AppText";
 import { GlassSurface } from "./GlassSurface";
@@ -12,6 +13,17 @@ export function ListSection(props: {
   readonly children: ReactNode;
   readonly footer?: string;
 }) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const androidWallpaperTextShadow =
+    Platform.OS === "android"
+      ? {
+          textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
+          textShadowOffset: { width: 0, height: 1 },
+          textShadowRadius: 4,
+        }
+      : undefined;
+
   return (
     <View className="gap-2">
       {props.title ? (
@@ -24,7 +36,15 @@ export function ListSection(props: {
             }
           >
             {props.titleIcon}
-            <Text textRole="footnote" className="shrink font-t3-medium text-foreground-muted">
+            <Text
+              textRole="footnote"
+              className={
+                Platform.OS === "android"
+                  ? "shrink font-t3-bold text-foreground"
+                  : "shrink font-t3-medium text-foreground-muted"
+              }
+              style={androidWallpaperTextShadow}
+            >
               {props.title}
             </Text>
           </View>
@@ -53,9 +73,26 @@ export function ListSection(props: {
         </View>
       )}
       {props.footer ? (
-        <Text textRole="footnote" className="px-4 text-foreground-muted">
-          {props.footer}
-        </Text>
+        Platform.OS === "android" ? (
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={18}
+            blurRadius={10}
+            refraction={0.1}
+            tintColor={isDark ? "rgba(16, 20, 32, 0.54)" : "rgba(255, 255, 255, 0.68)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.55)"}
+            className="px-4 py-2.5"
+          >
+            <Text textRole="caption" className="leading-relaxed text-foreground-secondary">
+              {props.footer}
+            </Text>
+          </GlassSurface>
+        ) : (
+          <Text textRole="footnote" className="px-4 text-foreground-muted">
+            {props.footer}
+          </Text>
+        )
       ) : null}
     </View>
   );

@@ -2,10 +2,12 @@ import { GlassView } from "expo-glass-effect";
 import { Platform, Pressable, View } from "react-native";
 import { withUniwind } from "uniwind";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
+import { GlassSurface } from "./GlassSurface";
 
 const ChipGlass = withUniwind(GlassView, {
   style: { fromClassName: "className" },
@@ -24,12 +26,21 @@ export function Chip(props: {
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
 }) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = (props.colorScheme ?? themeAppearance) === "dark";
   const small = props.size === "small";
   const layout = cn(
-    "flex-row items-center gap-1.5 rounded-2xl px-3",
-    small ? "py-1" : "min-h-8 py-1.5",
+    "flex-row items-center gap-1.5",
+    Platform.OS === "android" ? "rounded-full px-3.5" : "rounded-2xl px-3",
+    small ? "py-1" : Platform.OS === "android" ? "min-h-9 py-1.5" : "min-h-8 py-1.5",
   );
-  const iconColor = props.selected ? "accent-primary-foreground" : "accent-icon-muted";
+  const iconColor = props.selected
+    ? Platform.OS === "android"
+      ? "accent-primary-text"
+      : "accent-primary-foreground"
+    : Platform.OS === "android"
+      ? "accent-icon"
+      : "accent-icon-muted";
   const content = (
     <>
       {props.icon ? (
@@ -43,7 +54,9 @@ export function Chip(props: {
           !small && "max-w-[180px]",
           !small && "font-t3-medium",
           props.selected
-            ? "text-primary-foreground"
+            ? Platform.OS === "android"
+              ? "text-primary-text"
+              : "text-primary-foreground"
             : Platform.OS === "android"
               ? "text-foreground"
               : "text-foreground-muted",
@@ -66,17 +79,49 @@ export function Chip(props: {
       >
         {content}
       </ChipGlass>
+    ) : Platform.OS === "android" ? (
+      <GlassSurface
+        tuningGroup="controls"
+        backdropChannel="wallpaper"
+        cornerRadius={20}
+        tintColor={
+          props.selected
+            ? isDark
+              ? "rgba(28, 42, 74, 0.80)"
+              : "rgba(232, 240, 255, 0.88)"
+            : isDark
+              ? "rgba(24, 28, 42, 0.72)"
+              : "rgba(255, 255, 255, 0.76)"
+        }
+        fallbackColor={
+          props.selected
+            ? isDark
+              ? "rgba(28, 42, 74, 0.90)"
+              : "rgba(232, 240, 255, 0.95)"
+            : isDark
+              ? "rgba(24, 28, 42, 0.88)"
+              : "rgba(255, 255, 255, 0.90)"
+        }
+        rimColor={
+          props.selected
+            ? isDark
+              ? "rgba(110, 155, 255, 0.65)"
+              : "rgba(47, 107, 255, 0.55)"
+            : isDark
+              ? "rgba(255, 255, 255, 0.16)"
+              : "rgba(17, 17, 20, 0.12)"
+        }
+        blurRadius={4}
+        refraction={0.14}
+        className={layout}
+      >
+        {content}
+      </GlassSurface>
     ) : (
       <View
         className={cn(
           layout,
-          props.selected
-            ? "bg-primary"
-            : Platform.OS === "android"
-              ? "border border-border bg-card/75"
-              : small
-                ? "bg-grouped-card"
-                : "bg-subtle",
+          props.selected ? "bg-primary" : small ? "bg-grouped-card" : "bg-subtle",
         )}
       >
         {content}

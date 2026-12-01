@@ -8,6 +8,7 @@ import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@t3tools/shared
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
+import { GlassSurface } from "../../../../components/ui/GlassSurface";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
@@ -279,6 +280,61 @@ function ModeCard(props: {
   readonly themeIds: MobileThemeIds;
 }) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const body = (
+    <>
+      <ModePreview mode={props.mode} themeIds={props.themeIds} />
+      <Text
+        className={
+          props.selected
+            ? "text-center text-base font-t3-bold text-foreground"
+            : "text-center text-base text-foreground-muted"
+        }
+      >
+        {props.label}
+      </Text>
+    </>
+  );
+
+  if (Platform.OS === "android") {
+    return (
+      <Pressable
+        accessibilityLabel={gt("{mode} appearance", { mode: props.label })}
+        accessibilityRole="radio"
+        accessibilityState={{ checked: props.selected, disabled: props.disabled }}
+        className="min-w-0 flex-1 active:scale-[0.97]"
+        disabled={props.disabled}
+        onPress={props.onPress}
+      >
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={24}
+          blurRadius={16}
+          refraction={0.18}
+          tintColor={
+            props.selected
+              ? isDark
+                ? "rgba(30, 44, 78, 0.78)"
+                : "rgba(232, 240, 255, 0.82)"
+              : undefined
+          }
+          rimColor={
+            props.selected
+              ? isDark
+                ? "rgba(110, 155, 255, 0.80)"
+                : "rgba(47, 107, 255, 0.72)"
+              : undefined
+          }
+          className={cn("gap-2 p-2.5", props.selected && "border-2 border-primary")}
+        >
+          {body}
+        </GlassSurface>
+      </Pressable>
+    );
+  }
+
   return (
     <Pressable
       accessibilityLabel={gt("{mode} appearance", { mode: props.label })}
@@ -293,22 +349,34 @@ function ModeCard(props: {
       disabled={props.disabled}
       onPress={props.onPress}
     >
-      <ModePreview mode={props.mode} themeIds={props.themeIds} />
-      <Text
-        className={
-          props.selected
-            ? "text-center text-base font-t3-bold text-foreground"
-            : "text-center text-base text-foreground-muted"
-        }
-      >
-        {props.label}
-      </Text>
+      {body}
     </Pressable>
   );
 }
 
 function SectionLabel({ children }: { readonly children: string }) {
-  return <Text className="px-2 text-sm font-t3-medium text-foreground-muted">{children}</Text>;
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  return (
+    <Text
+      className={
+        Platform.OS === "android"
+          ? "px-4 text-sm font-t3-bold text-foreground"
+          : "px-2 text-sm font-t3-medium text-foreground-muted"
+      }
+      style={
+        Platform.OS === "android"
+          ? {
+              textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
+              textShadowOffset: { width: 0, height: 1 },
+              textShadowRadius: 4,
+            }
+          : undefined
+      }
+    >
+      {children}
+    </Text>
+  );
 }
 
 export function ThemeAppearanceSection() {

@@ -1,8 +1,10 @@
 import { Platform, Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { buildUnsplashAttributionUrl } from "../../lib/liquidGlassWallpaper";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useOptionalLiquidGlass } from "./LiquidGlassProvider";
 
 const UNSPLASH_BRAND = "Unsplash";
@@ -12,10 +14,12 @@ const UNSPLASH_BRAND = "Unsplash";
  * scrollable page, never fixed above the floating navigation bar.
  */
 export function WallpaperAttributionFooter() {
+  const { themeAppearance } = useAppearancePreferences();
   const glass = useOptionalLiquidGlass();
   if (Platform.OS !== "android" || !glass) return null;
   const { wallpaper } = glass;
   if (!wallpaper.enabled || !wallpaper.photo || !wallpaper.fileUri) return null;
+  const isDark = themeAppearance === "dark";
 
   const { photo } = wallpaper;
   const openUrl = (url: string) => {
@@ -27,7 +31,15 @@ export function WallpaperAttributionFooter() {
 
   return (
     <View className="w-full items-center py-3">
-      <View className="flex-row items-center gap-1.5 rounded-full border border-border bg-grouped-card/90 px-3 py-1">
+      <GlassSurface
+        tuningGroup="controls"
+        backdropChannel="wallpaper"
+        cornerRadius={16}
+        blurRadius={8}
+        refraction={0.14}
+        tintColor={isDark ? "rgba(18, 22, 34, 0.64)" : "rgba(255, 255, 255, 0.74)"}
+        className="flex-row items-center gap-1.5 px-3 py-1"
+      >
         <Pressable
           accessibilityRole="link"
           accessibilityLabel={photo.photographer}
@@ -49,7 +61,7 @@ export function WallpaperAttributionFooter() {
             {UNSPLASH_BRAND}
           </Text>
         </Pressable>
-      </View>
+      </GlassSurface>
     </View>
   );
 }

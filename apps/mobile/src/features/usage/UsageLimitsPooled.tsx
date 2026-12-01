@@ -20,9 +20,11 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { Fragment, type ReactNode, use, useId, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Defs, Path, Pattern, Rect, Svg } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -449,6 +451,24 @@ function PoolWindowCard({
     </View>
   );
   if (wide) {
+    if (Platform.OS === "android") {
+      return (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={24}
+          blurRadius={16}
+          refraction={0.18}
+          className="flex-row items-center gap-6 p-4"
+        >
+          <View className="w-44 gap-1">{summary}</View>
+          <View className="min-w-0 flex-1 gap-1">
+            {bar}
+            {inlineLabels ? null : legend}
+          </View>
+        </GlassSurface>
+      );
+    }
     return (
       <View className="flex-row items-center gap-6 rounded-[24px] border-continuous bg-grouped-card p-4">
         <View className="w-44 gap-1">{summary}</View>
@@ -457,6 +477,22 @@ function PoolWindowCard({
           {inlineLabels ? null : legend}
         </View>
       </View>
+    );
+  }
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={24}
+        blurRadius={16}
+        refraction={0.18}
+        className="gap-3 p-4"
+      >
+        {summary}
+        {bar}
+        {legend}
+      </GlassSurface>
     );
   }
   return (
@@ -501,34 +537,77 @@ export function UsageLimitsSection({
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
-        <Text className="py-12 text-center text-base text-foreground-muted">
-          {selected.size === 0
-            ? gt("Select an environment to see limits.")
-            : gt("No provider on the selected environments reports subscription limits.")}
-        </Text>
+        Platform.OS === "android" ? (
+          <EmptyState
+            variant="plain"
+            title={gt("Limits", { $context: "usage view tab, subscription limits" })}
+            detail={
+              selected.size === 0
+                ? gt("Select an environment to see limits.")
+                : gt("No provider on the selected environments reports subscription limits.")
+            }
+          />
+        ) : (
+          <Text className="py-12 text-center text-base text-foreground-muted">
+            {selected.size === 0
+              ? gt("Select an environment to see limits.")
+              : gt("No provider on the selected environments reports subscription limits.")}
+          </Text>
+        )
       ) : null}
-      {quotaSources.map((source) => (
-        <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
-          <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
-          {source.quotaAccounts?.map((account) => (
-            <View key={account.id} className="gap-1">
-              <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
-              {account.windows.map((window) => {
-                const reset = resetLabels(window, now, m);
-                return (
-                  <View key={window.id} className="flex-row justify-between gap-3">
-                    <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
-                    <Text className="text-sm text-foreground-muted">
-                      {gt("{remaining}% left", { remaining: remainingPercent(window) })}
-                      {reset ? ` · ${reset.compact}` : ""}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          ))}
-        </View>
-      ))}
+      {quotaSources.map((source) =>
+        Platform.OS === "android" ? (
+          <GlassSurface
+            key={source.key}
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={24}
+            blurRadius={16}
+            refraction={0.18}
+            className="gap-3 p-4"
+          >
+            <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
+            {source.quotaAccounts?.map((account) => (
+              <View key={account.id} className="gap-1">
+                <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
+                {account.windows.map((window) => {
+                  const reset = resetLabels(window, now, m);
+                  return (
+                    <View key={window.id} className="flex-row justify-between gap-3">
+                      <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {gt("{remaining}% left", { remaining: remainingPercent(window) })}
+                        {reset ? ` · ${reset.compact}` : ""}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            ))}
+          </GlassSurface>
+        ) : (
+          <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
+            <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
+            {source.quotaAccounts?.map((account) => (
+              <View key={account.id} className="gap-1">
+                <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
+                {account.windows.map((window) => {
+                  const reset = resetLabels(window, now, m);
+                  return (
+                    <View key={window.id} className="flex-row justify-between gap-3">
+                      <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {gt("{remaining}% left", { remaining: remainingPercent(window) })}
+                        {reset ? ` · ${reset.compact}` : ""}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
+        ),
+      )}
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
         return (
