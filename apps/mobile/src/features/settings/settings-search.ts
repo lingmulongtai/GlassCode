@@ -127,6 +127,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg("last project", { $context: "settings search keyword" }),
     msg("tablet navigation", { $context: "settings search keyword" }),
     msg("sidebar position", { $context: "settings search keyword" }),
+    "github",
+    msg("default tab", { $context: "settings search keyword" }),
+    msg("pull requests", { $context: "settings search keyword" }),
+    msg("issues", { $context: "settings search keyword" }),
   ],
   SettingsThreads: [
     msg("new threads", { $context: "settings search keyword" }),

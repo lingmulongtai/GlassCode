@@ -163,11 +163,15 @@ export interface StoredGitHubDashboardLayout {
   readonly widgets: ReadonlyArray<StoredGitHubDashboardWidget>;
 }
 
+export type DefaultSharedSlotTab = "github" | "pullRequests" | "issues";
+
 export interface Preferences {
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
-  /** Whether pull requests or issues last held the tab bar slot they share. */
-  readonly sharedSlotTab?: "pullRequests" | "issues";
+  /** Whether GitHub, Pull requests, or Issues is shown by default in the shared GitHub slot. */
+  readonly defaultSharedSlotTab?: DefaultSharedSlotTab;
+  /** Legacy preference kept for backwards compatibility with older saved preferences. */
+  readonly sharedSlotTab?: DefaultSharedSlotTab;
   readonly pullRequestHideTestFiles?: boolean;
   readonly pullRequestHideViewedFiles?: boolean;
   /** Which hidden-by-default PR activity is shown: bot comments and resolved or dismissed ones. */
@@ -285,7 +289,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
-    sharedSlotTab?: "pullRequests" | "issues";
+    defaultSharedSlotTab?: DefaultSharedSlotTab;
+    sharedSlotTab?: DefaultSharedSlotTab;
     pullRequestHideTestFiles?: boolean;
     pullRequestHideViewedFiles?: boolean;
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
@@ -358,7 +363,19 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     );
   }
 
-  if (parsed.sharedSlotTab === "pullRequests" || parsed.sharedSlotTab === "issues") {
+  if (
+    parsed.defaultSharedSlotTab === "github" ||
+    parsed.defaultSharedSlotTab === "pullRequests" ||
+    parsed.defaultSharedSlotTab === "issues"
+  ) {
+    preferences.defaultSharedSlotTab = parsed.defaultSharedSlotTab;
+  }
+
+  if (
+    parsed.sharedSlotTab === "github" ||
+    parsed.sharedSlotTab === "pullRequests" ||
+    parsed.sharedSlotTab === "issues"
+  ) {
     preferences.sharedSlotTab = parsed.sharedSlotTab;
   }
 

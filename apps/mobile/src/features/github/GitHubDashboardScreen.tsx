@@ -1,7 +1,7 @@
 import type { GitHubDashboardRepository } from "@t3tools/contracts";
 import { isGitHubRepositoryUrl } from "@t3tools/shared/githubProfileParsers";
 import { useGT } from "gt-react-native";
-import { useMemo, useState, type ReactNode } from "react";
+import { use, useMemo, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -25,6 +25,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -84,6 +85,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const ink = isDark ? "#FFFFFF" : "#000000";
 
   const hostedOverlay = useHasHostedGlassHeaderOverlay();
+  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const parentGlassHeaderInset = useGlassHeaderTopInset();
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   const [containerWidth, setContainerWidth] = useState(0);
@@ -910,6 +912,10 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
         </GlassHeaderTopInsetContext>
       </GlassHeaderOverlayHostedContext>
     );
+  }
+
+  if (headerOnly && Platform.OS === "ios") {
+    return appBar;
   }
 
   return (

@@ -2,11 +2,9 @@ import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react"
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, use, useMemo, useState, type Dispatch, type ReactNode } from "react";
 
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
-import { useAtomCommand } from "../../../state/use-atom-command";
+import { mobilePreferencesAtom } from "../../../state/preferences";
 import {
-  isSharedSlotTab,
-  sharedSlotAbsentee,
+  sharedSlotAbsentees,
   navigationCustomizationAvailable,
   resolveHiddenNavigationTabs,
   resolveSelectedNavigationTab,
@@ -66,17 +64,35 @@ function resolveWorkspaceTabsSelection(
   preferences: MobilePreferencesResult,
 ): WorkspaceTabsState {
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+  const savedDefaultSnapshot = saved?.defaultSharedSlotTab ?? ("unset" as const);
+  const defaultChanged =
+    state.sessionDefaultSnapshot !== undefined &&
+    state.sessionDefaultSnapshot !== savedDefaultSnapshot;
+  const effectiveState = defaultChanged
+    ? workspaceTabsReducer(state, {
+        type: "resetSharedSlot",
+        fallback: saved?.defaultSharedSlotTab ?? "github",
+      })
+    : state;
   const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
   const hidden = [
     ...(navigationCustomizationAvailable()
       ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
       : []),
-    sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab),
+    ...sharedSlotAbsentees(
+      effectiveState.selectedTab,
+      effectiveState.sessionSharedSlotTab,
+      saved?.defaultSharedSlotTab,
+    ),
   ];
-  const selected = resolveSelectedNavigationTab(order, hidden, state.selectedTab);
-  return selected && selected !== state.selectedTab
-    ? workspaceTabsReducer(state, { type: "select", tab: selected })
-    : state;
+  const selected = resolveSelectedNavigationTab(order, hidden, effectiveState.selectedTab);
+  return selected && selected !== effectiveState.selectedTab
+    ? workspaceTabsReducer(effectiveState, {
+        type: "select",
+        tab: selected,
+        defaultSnapshot: savedDefaultSnapshot,
+      })
+    : effectiveState;
 }
 
 // One model per provider. Handlers on frozen screens keep stale closures, so
@@ -85,6 +101,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
   const stored = Atom.make(initialWorkspaceTabsState(selectedTab));
   const scrollOffsets: Record<WorkspaceSearchTab, number> = {
     threads: 0,
+    github: 0,
     pullRequests: 0,
     issues: 0,
     workflows: 0,
@@ -112,11 +129,13 @@ export function WorkspaceTabsProvider(props: {
   const [model] = useState(() => createWorkspaceTabsModel(props.initialTab));
   // Keeps the tab state alive without re-rendering this provider on each change.
   useAtomMount(model.resolved);
-  const savePreferences = useAtomCommand(saveMobilePreferences);
   const dispatch = (action: WorkspaceTabsAction) => {
-    registry.set(model.stored, workspaceTabsReducer(registry.get(model.resolved), action));
-    if (action.type === "select" && isSharedSlotTab(action.tab))
-      void savePreferences({ sharedSlotTab: action.tab });
+    const prefs = registry.get(mobilePreferencesAtom);
+    const defaultSnapshot = AsyncResult.isSuccess(prefs)
+      ? (prefs.value.defaultSharedSlotTab ?? ("unset" as const))
+      : ("unset" as const);
+    const resolvedAction = action.type === "select" ? { ...action, defaultSnapshot } : action;
+    registry.set(model.stored, workspaceTabsReducer(registry.get(model.resolved), resolvedAction));
   };
   const context = {
     stateAtom: model.resolved,

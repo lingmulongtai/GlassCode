@@ -10,6 +10,7 @@ import { isSharedSlotTab, type SharedSlotTab } from "./navigation-tab-order";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
 const TITLES = {
+  github: msg("GitHub"),
   pullRequests: msg("Pull requests"),
   issues: msg("Issues", { $context: "screen title, list of issues" }),
 } as const;

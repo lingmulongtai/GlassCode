@@ -1,13 +1,36 @@
-import { type NavigationTab } from "./navigation-tab-order";
+import { useNavigation } from "@react-navigation/native";
+
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
+import { GitHubDashboardScreen } from "../../github/GitHubDashboardScreen";
+import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
 import { WorkflowsScreen } from "../../workflows/WorkflowsScreen";
+import { SharedSlotTitle } from "./SharedSlotTitle";
+import { type NavigationTab } from "./navigation-tab-order";
 
-export function WorkspaceExtraTab(props: { tab: Extract<NavigationTab, "usage" | "workflows"> }) {
+export function WorkspaceExtraTab(props: {
+  tab: Extract<NavigationTab, "github" | "usage" | "workflows">;
+}) {
+  const navigation = useNavigation();
   return (
     <>
       <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
-      {props.tab === "workflows" ? <WorkflowsScreen /> : <UsageRouteScreen workspace />}
+      {props.tab === "github" ? (
+        <GitHubDashboardScreen
+          workspace
+          titleContent={
+            <WorkspaceConnectionTitle
+              grow
+              onPress={() => navigation.navigate("SettingsEnvironments")}
+              brand={<SharedSlotTitle tab="github" />}
+            />
+          }
+        />
+      ) : props.tab === "workflows" ? (
+        <WorkflowsScreen />
+      ) : (
+        <UsageRouteScreen workspace />
+      )}
     </>
   );
 }

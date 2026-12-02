@@ -13,7 +13,7 @@ import type { PullRequestFilterMenu } from "../../pull-requests/PullRequestListF
 
 /** Pull request and issue search share the thread list's Android header. */
 export function ListSearchToolbar(props: {
-  readonly tab: SharedSlotTab;
+  readonly tab: Extract<SharedSlotTab, "pullRequests" | "issues">;
   readonly filters?: PullRequestFilterMenu | null;
   readonly onRequestVisibility?: () => void;
 }) {

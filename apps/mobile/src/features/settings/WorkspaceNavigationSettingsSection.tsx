@@ -1,10 +1,40 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
 
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
-import type { TabletNavigationSide } from "../../persistence/mobile-preferences";
+import type {
+  DefaultSharedSlotTab,
+  TabletNavigationSide,
+} from "../../persistence/mobile-preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { SettingsSection } from "./components/SettingsSection";
+
+const DEFAULT_GITHUB_TAB_OPTIONS: ReadonlyArray<{
+  readonly id: DefaultSharedSlotTab;
+  readonly label: string;
+  readonly description: string;
+}> = [
+  {
+    id: "github",
+    label: msg("GitHub"),
+    description: msg("Show your GitHub dashboard and widgets by default."),
+  },
+  {
+    id: "pullRequests",
+    label: msg("Pull requests"),
+    description: msg("Open pull requests first in the shared GitHub slot."),
+  },
+  {
+    id: "issues",
+    label: msg("Issues", { $context: "screen title, list of issues" }),
+    description: msg("Open issues first in the shared GitHub slot."),
+  },
+];
 
 const TABLET_SIDE_OPTIONS: ReadonlyArray<{
   readonly id: TabletNavigationSide;
@@ -27,22 +57,49 @@ export function WorkspaceNavigationSettingsSection() {
   const gt = useGT();
   const m = useMessages();
   const { isReady, tabletNavigationSide, setTabletNavigationSide } = useAppearancePreferences();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const workspaceControls = useWorkspaceTabControls();
 
-  if (Platform.OS !== "android") return null;
+  const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
+  const selectedDefaultTab: DefaultSharedSlotTab = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.defaultSharedSlotTab ?? "github")
+    : "github";
 
   return (
-    <SettingsSection title={gt("Tablet navigation & sidebar")}>
-      {TABLET_SIDE_OPTIONS.map((option, index) => (
-        <ListChoiceRow
-          key={option.id}
-          label={m(option.label)}
-          description={m(option.description)}
-          selected={tabletNavigationSide === option.id}
-          separated={index > 0}
-          disabled={!isReady}
-          onPress={() => setTabletNavigationSide(option.id)}
-        />
-      ))}
-    </SettingsSection>
+    <>
+      <SettingsSection title={gt("Default GitHub tab")}>
+        {DEFAULT_GITHUB_TAB_OPTIONS.map((option, index) => (
+          <ListChoiceRow
+            key={option.id}
+            label={m(option.label)}
+            description={m(option.description)}
+            selected={selectedDefaultTab === option.id}
+            separated={index > 0}
+            disabled={!preferencesReady}
+            onPress={() => {
+              void savePreferences({ defaultSharedSlotTab: option.id });
+              workspaceControls?.dispatch({ type: "resetSharedSlot", fallback: option.id });
+            }}
+          />
+        ))}
+      </SettingsSection>
+
+      {Platform.OS === "android" ? (
+        <SettingsSection title={gt("Tablet navigation & sidebar")}>
+          {TABLET_SIDE_OPTIONS.map((option, index) => (
+            <ListChoiceRow
+              key={option.id}
+              label={m(option.label)}
+              description={m(option.description)}
+              selected={tabletNavigationSide === option.id}
+              separated={index > 0}
+              disabled={!isReady}
+              onPress={() => setTabletNavigationSide(option.id)}
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+    </>
   );
 }

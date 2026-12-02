@@ -1,9 +1,11 @@
 import { Atom } from "effect/reactivity";
 import {
   NAVIGATION_TAB_ORDER,
+  isSharedSlotTab,
   navigationCustomizationAvailable,
   resolveNavigationTabOrder,
   type NavigationTab,
+  type SharedSlotTab,
 } from "./navigation-tab-order";
 
 export function resolveWorkspaceTabOrder(saved: readonly unknown[] | undefined) {
@@ -19,7 +21,7 @@ export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
-  return settingsOpen || (tab !== "usage" && tab !== "workflows");
+  return settingsOpen || (tab !== "usage" && tab !== "workflows" && tab !== "github");
 }
 
 export interface WorkspaceTabState {
@@ -31,6 +33,8 @@ export interface WorkspaceTabState {
 
 export interface WorkspaceTabsState {
   readonly selectedTab: WorkspaceTab;
+  readonly sessionSharedSlotTab: SharedSlotTab | null;
+  readonly sessionDefaultSnapshot?: SharedSlotTab | "unset";
   readonly selectionRevision: number;
   readonly tabs: Readonly<Record<WorkspaceSearchTab, WorkspaceTabState>>;
 }
@@ -58,9 +62,11 @@ export function initialWorkspaceTabsState(
 ): WorkspaceTabsState {
   return {
     selectedTab,
+    sessionSharedSlotTab: isSharedSlotTab(selectedTab) ? selectedTab : null,
     selectionRevision: 0,
     tabs: {
       threads: emptyTab(),
+      github: emptyTab(),
       pullRequests: emptyTab(),
       issues: emptyTab(),
       workflows: emptyTab(),
@@ -71,7 +77,12 @@ export function initialWorkspaceTabsState(
 }
 
 export type WorkspaceTabsAction =
-  | { readonly type: "select"; readonly tab: WorkspaceTab }
+  | {
+      readonly type: "select";
+      readonly tab: WorkspaceTab;
+      readonly defaultSnapshot?: SharedSlotTab | "unset";
+    }
+  | { readonly type: "resetSharedSlot"; readonly fallback?: SharedSlotTab }
   | { readonly type: "search"; readonly tab?: WorkspaceSearchTab }
   | { readonly type: "query"; readonly query: string; readonly tab?: WorkspaceSearchTab }
   | { readonly type: "expand"; readonly tab?: WorkspaceSearchTab }
@@ -82,16 +93,36 @@ export function workspaceTabsReducer(
   state: WorkspaceTabsState,
   action: WorkspaceTabsAction,
 ): WorkspaceTabsState {
+  if (action.type === "resetSharedSlot") {
+    const switchingShared =
+      action.fallback !== undefined &&
+      isSharedSlotTab(state.selectedTab) &&
+      action.fallback !== state.selectedTab;
+    return {
+      ...state,
+      sessionSharedSlotTab: null,
+      sessionDefaultSnapshot: undefined,
+      ...(switchingShared
+        ? { selectedTab: action.fallback, selectionRevision: state.selectionRevision + 1 }
+        : {}),
+    };
+  }
   if (action.type === "select")
     return action.tab === state.selectedTab
       ? state
       : {
           ...state,
           selectedTab: action.tab,
+          sessionSharedSlotTab: isSharedSlotTab(action.tab)
+            ? action.tab
+            : state.sessionSharedSlotTab,
+          sessionDefaultSnapshot: isSharedSlotTab(action.tab)
+            ? (action.defaultSnapshot ?? "unset")
+            : state.sessionDefaultSnapshot,
           selectionRevision: state.selectionRevision + 1,
         };
   const tab = action.tab ?? state.selectedTab;
-  if (tab === "usage" || tab === "workflows") return state;
+  if (tab === "usage" || tab === "workflows" || tab === "github") return state;
   const current = state.tabs[tab];
   let next: WorkspaceTabState;
   switch (action.type) {

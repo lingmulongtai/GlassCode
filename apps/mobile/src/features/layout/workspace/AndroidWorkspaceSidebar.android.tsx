@@ -55,7 +55,7 @@ export function AndroidWorkspaceSidebar() {
             <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>
               <WorkspaceThreadSidebar />
             </AndroidHomeFabLayout>
-          ) : tab === "usage" || tab === "workflows" ? (
+          ) : tab === "usage" || tab === "workflows" || tab === "github" ? (
             <View className="flex-1 bg-transparent" />
           ) : tab === "issues" ? (
             <WorkspaceTabsContext value={context}>
