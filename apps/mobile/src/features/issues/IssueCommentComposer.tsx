@@ -24,6 +24,7 @@ import {
 } from "../../components/ComposerToolbar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import {
   ComposerDictationCancelAction,
@@ -205,17 +206,34 @@ export function IssueCommentComposer(props: {
     />
   );
 
+  const { themeAppearance } = useAppearancePreferences();
+
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange(event.nativeEvent.layout.height)}
-      className={Platform.OS === "android" ? "bg-screen px-[12px]" : "px-[12px]"}
+      className="px-[12px]"
       style={{ paddingTop: 6, paddingBottom: props.bottomInset + COMPOSER_BOTTOM_GUTTER }}
     >
       <View
         className={
           Platform.OS === "android"
-            ? "hidden"
+            ? undefined
             : "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
+        }
+        style={
+          Platform.OS === "android"
+            ? {
+                position: "absolute",
+                top: -28,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                experimental_backgroundImage:
+                  themeAppearance === "dark"
+                    ? "linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(4, 8, 18, 0.46) 46%, rgba(4, 8, 18, 0.88) 100%)"
+                    : "linear-gradient(to bottom, rgba(255, 255, 255, 0) 0%, rgba(238, 242, 250, 0.52) 46%, rgba(238, 242, 250, 0.90) 100%)",
+              }
+            : undefined
         }
         pointerEvents="none"
       />
