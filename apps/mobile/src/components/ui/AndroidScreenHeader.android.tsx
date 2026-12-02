@@ -179,7 +179,9 @@ export function AndroidScreenHeader(props: {
         paddingBottom: compactTop ? 10 : 16,
         paddingLeft: hasLeading ? 12 : 20,
         paddingRight: 12,
+        height: topInset + (compactTop ? 56 : 72),
         minHeight: topInset + (compactTop ? 56 : 72),
+        maxHeight: topInset + (compactTop ? 56 : 72),
         justifyContent: "center",
         zIndex: 10,
       }}
@@ -213,8 +215,12 @@ export function AndroidScreenHeader(props: {
                 className="font-t3-bold"
                 style={{
                   color: "#FFFFFF",
-                  fontSize: Math.round((hasLeading ? 26 : 28) * scale),
-                  lineHeight: Math.round((hasLeading ? 32 : 34) * scale),
+                  fontSize: Math.round(
+                    (props.subtitle ? (hasLeading ? 22 : 24) : hasLeading ? 26 : 28) * scale,
+                  ),
+                  lineHeight: Math.round(
+                    (props.subtitle ? (hasLeading ? 27 : 29) : hasLeading ? 32 : 34) * scale,
+                  ),
                   letterSpacing: -0.5,
                 }}
               >
@@ -225,8 +231,8 @@ export function AndroidScreenHeader(props: {
                   numberOfLines={1}
                   style={{
                     color: "rgba(255, 255, 255, 0.74)",
-                    fontSize: Math.round(14 * scale),
-                    lineHeight: Math.round(19 * scale),
+                    fontSize: Math.round(13 * scale),
+                    lineHeight: Math.round(17 * scale),
                   }}
                 >
                   {props.subtitle}

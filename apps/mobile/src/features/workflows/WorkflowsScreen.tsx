@@ -23,6 +23,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -237,19 +238,22 @@ export function WorkflowsScreen() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   if (isReady && environments.length === 0) {
     return (
-      <View
-        className="flex-1 items-center justify-center px-8"
-        style={{
-          paddingTop: glassHeaderTopInset + 16,
-          paddingBottom: insets.bottom + 96,
-        }}
-      >
-        <EmptyState
-          variant="plain"
-          title={gt("No environment connected")}
-          detail={gt("Connect an environment to see its workflow runs.")}
-        />
-      </View>
+      <>
+        <AppBar title={gt("Workflows")} />
+        <View
+          className="flex-1 items-center justify-center px-8"
+          style={{
+            paddingTop: glassHeaderTopInset + 16,
+            paddingBottom: insets.bottom + 96,
+          }}
+        >
+          <EmptyState
+            variant="plain"
+            title={gt("No environment connected")}
+            detail={gt("Connect an environment to see its workflow runs.")}
+          />
+        </View>
+      </>
     );
   }
   const sections = environments.map((environment) => {
@@ -290,78 +294,81 @@ export function WorkflowsScreen() {
     void savePreferences({ workflowQuestionKind: next });
   };
   return (
-    <ScreenScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
-    >
-      {sections.flatMap(({ environment, snapshot, error }) =>
-        snapshot === null && error !== null
-          ? [
-              <Text
-                key={`error:${environment.environmentId}`}
-                className="px-5 py-3 text-sm text-danger-foreground"
-              >
-                {environments.length > 1 ? `${environment.label}: ${error}` : error}
-              </Text>,
-            ]
-          : [],
-      )}
-      {withRuns.length === 0 ? (
-        settled ? (
-          <EmptyState
-            variant="plain"
-            title={gt("No workflow runs yet")}
-            detail={gt(
-              "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
-            )}
-          />
-        ) : null
-      ) : (
-        <>
-          <View className="px-5 pb-2 pt-3">
-            <SegmentedControl
-              options={TABS.map((option) => ({ ...option, label: m(option.label) }))}
-              selected={shown}
-              onSelect={setTab}
-              role="tab"
+    <>
+      <AppBar title={gt("Workflows")} />
+      <ScreenScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
+      >
+        {sections.flatMap(({ environment, snapshot, error }) =>
+          snapshot === null && error !== null
+            ? [
+                <Text
+                  key={`error:${environment.environmentId}`}
+                  className="px-5 py-3 text-sm text-danger-foreground"
+                >
+                  {environments.length > 1 ? `${environment.label}: ${error}` : error}
+                </Text>,
+              ]
+            : [],
+        )}
+        {withRuns.length === 0 ? (
+          settled ? (
+            <EmptyState
+              variant="plain"
+              title={gt("No workflow runs yet")}
+              detail={gt(
+                "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
+              )}
             />
-          </View>
-          {kinds.length === 0 ? null : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerClassName="gap-2 px-5 pb-2"
-            >
-              <Chip
-                label={gt("All kinds", { $context: "filter, every kind of workflow question" })}
-                selected={kind === null}
-                onPress={() => pickKind(undefined)}
+          ) : null
+        ) : (
+          <>
+            <View className="px-5 pb-2 pt-3">
+              <SegmentedControl
+                options={TABS.map((option) => ({ ...option, label: m(option.label) }))}
+                selected={shown}
+                onSelect={setTab}
+                role="tab"
               />
-              {kinds.map((candidate) => (
+            </View>
+            {kinds.length === 0 ? null : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerClassName="gap-2 px-5 pb-2"
+              >
                 <Chip
-                  key={candidate.kind}
-                  label={`${
-                    candidate.label ??
-                    gt("Other", { $context: "workflow questions that have no kind" })
-                  } ${candidate.count}`}
-                  selected={kind === candidate.kind}
-                  onPress={() => pickKind(candidate.kind)}
+                  label={gt("All kinds", { $context: "filter, every kind of workflow question" })}
+                  selected={kind === null}
+                  onPress={() => pickKind(undefined)}
                 />
-              ))}
-            </ScrollView>
-          )}
-          {withRuns.map(({ environment, snapshot }) => (
-            <EnvironmentRuns
-              key={environment.environmentId}
-              environmentId={environment.environmentId}
-              label={environments.length > 1 ? environment.label : null}
-              snapshot={snapshot}
-              tab={shown}
-              kind={kind}
-            />
-          ))}
-        </>
-      )}
-    </ScreenScrollView>
+                {kinds.map((candidate) => (
+                  <Chip
+                    key={candidate.kind}
+                    label={`${
+                      candidate.label ??
+                      gt("Other", { $context: "workflow questions that have no kind" })
+                    } ${candidate.count}`}
+                    selected={kind === candidate.kind}
+                    onPress={() => pickKind(candidate.kind)}
+                  />
+                ))}
+              </ScrollView>
+            )}
+            {withRuns.map(({ environment, snapshot }) => (
+              <EnvironmentRuns
+                key={environment.environmentId}
+                environmentId={environment.environmentId}
+                label={environments.length > 1 ? environment.label : null}
+                snapshot={snapshot}
+                tab={shown}
+                kind={kind}
+              />
+            ))}
+          </>
+        )}
+      </ScreenScrollView>
+    </>
   );
 }

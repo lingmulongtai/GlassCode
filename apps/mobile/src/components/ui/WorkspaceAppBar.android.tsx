@@ -64,6 +64,7 @@ export interface WorkspaceAppBarProps {
 function createWorkspaceAppBarStore() {
   let owner: object | null = null;
   let content: WorkspaceAppBarProps | null = null;
+  let retainedContent: WorkspaceAppBarProps | null = null;
   const listeners = new Set<() => void>();
   const emit = () => {
     for (const listener of listeners) listener();
@@ -75,10 +76,11 @@ function createWorkspaceAppBarStore() {
         listeners.delete(listener);
       };
     },
-    get: () => content,
+    get: () => content ?? retainedContent,
     set: (nextOwner: object, next: WorkspaceAppBarProps) => {
       owner = nextOwner;
       content = next;
+      retainedContent = next;
       emit();
     },
     clear: (previousOwner: object) => {
@@ -318,7 +320,9 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
         paddingBottom: 16,
         paddingLeft: searching || hasLeading ? 12 : 20,
         paddingRight: 12,
+        height: Math.max(insets.top, 12) + 84,
         minHeight: Math.max(insets.top, 12) + 84,
+        maxHeight: Math.max(insets.top, 12) + 84,
         justifyContent: "center",
         zIndex: 10,
       }}
@@ -368,8 +372,12 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                   className="font-t3-bold"
                   style={{
                     color: "#FFFFFF",
-                    fontSize: Math.round((hasLeading ? 26 : 28) * scale),
-                    lineHeight: Math.round((hasLeading ? 32 : 34) * scale),
+                    fontSize: Math.round(
+                      (props.subtitle ? (hasLeading ? 22 : 24) : hasLeading ? 26 : 28) * scale,
+                    ),
+                    lineHeight: Math.round(
+                      (props.subtitle ? (hasLeading ? 27 : 29) : hasLeading ? 32 : 34) * scale,
+                    ),
                     letterSpacing: -0.5,
                   }}
                 >
@@ -380,8 +388,8 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                     numberOfLines={1}
                     style={{
                       color: "rgba(255, 255, 255, 0.74)",
-                      fontSize: Math.round(14 * scale),
-                      lineHeight: Math.round(19 * scale),
+                      fontSize: Math.round(13 * scale),
+                      lineHeight: Math.round(17 * scale),
                     }}
                   >
                     {props.subtitle}
