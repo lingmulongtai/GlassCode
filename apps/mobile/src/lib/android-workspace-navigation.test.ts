@@ -1,4 +1,6 @@
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import {
   androidWorkspaceTabNavigationState,
@@ -356,5 +358,43 @@ describe("Android Settings tab", () => {
       stackRoutes: splitStandaloneAccount,
       settingsRoutes: [],
     });
+  });
+
+  it("never captures component props or children in SettingsWorkspaceLayout worklet closures", () => {
+    const require = NodeModule.createRequire(import.meta.url);
+    const babel = require("@babel/core") as {
+      transformSync: (
+        code: string,
+        options: Record<string, unknown>,
+      ) => { readonly code?: string | null } | null;
+    };
+    const babelConfig = (
+      require("../../babel.config.js") as (api: { cache: () => void }) => object
+    )({
+      cache: () => {},
+    });
+    const filename = NodeURL.fileURLToPath(
+      new URL("../features/settings/SettingsWorkspaceLayout.android.tsx", import.meta.url),
+    );
+    const source = NodeFS.readFileSync(filename, "utf8");
+    const compiled = babel.transformSync(source, {
+      ...babelConfig,
+      filename,
+      caller: {
+        name: "metro",
+        bundler: "metro",
+        platform: "android",
+        isDev: false,
+        supportsStaticESM: true,
+        supportsReactCompiler: true,
+      },
+    });
+    const code = compiled?.code ?? "";
+    const closures = [...code.matchAll(/\.__closure=\[([^\]]*)\]/g)].map((match) => match[1]!);
+    expect(closures.length).toBeGreaterThanOrEqual(5);
+    for (const closure of closures) {
+      expect(closure).not.toMatch(/\bprops\b/);
+      expect(closure).not.toMatch(/\bchildren\b/);
+    }
   });
 });

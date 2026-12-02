@@ -49,7 +49,14 @@ function sameEntryKeys(
   return a.length === b.length && a.every((entry, index) => entry.key === b[index]?.key);
 }
 
-function SettingsStackSlideSlot(props: {
+function SettingsStackSlideSlot({
+  depth,
+  active,
+  widthSv,
+  depthSv,
+  isRtl,
+  children,
+}: {
   readonly depth: number;
   readonly active: boolean;
   readonly widthSv: SharedValue<number>;
@@ -58,16 +65,16 @@ function SettingsStackSlideSlot(props: {
   readonly children: ReactNode;
 }) {
   const animatedStyle = useAnimatedStyle(() => {
-    const width = props.widthSv.value;
+    const width = widthSv.value;
     if (width <= 0) {
       return {
-        opacity: props.active ? 1 : 0,
+        opacity: active ? 1 : 0,
         transform: [{ translateX: 0 }],
       };
     }
-    const delta = props.depth - props.depthSv.value;
+    const delta = depth - depthSv.value;
     const clamped = Math.max(-1, Math.min(1, delta));
-    const direction = props.isRtl ? -1 : 1;
+    const direction = isRtl ? -1 : 1;
     return {
       opacity: Math.abs(delta) >= 1 ? 0 : 1,
       transform: [{ translateX: direction * clamped * width }],
@@ -77,12 +84,12 @@ function SettingsStackSlideSlot(props: {
   return (
     <Animated.View
       collapsable={false}
-      pointerEvents={props.active ? "auto" : "none"}
-      accessibilityElementsHidden={!props.active}
-      importantForAccessibility={props.active ? "auto" : "no-hide-descendants"}
-      style={[StyleSheet.absoluteFill, { zIndex: props.depth + 1 }, animatedStyle]}
+      pointerEvents={active ? "auto" : "none"}
+      accessibilityElementsHidden={!active}
+      importantForAccessibility={active ? "auto" : "no-hide-descendants"}
+      style={[StyleSheet.absoluteFill, { zIndex: depth + 1 }, animatedStyle]}
     >
-      {props.children}
+      {children}
     </Animated.View>
   );
 }
@@ -179,11 +186,13 @@ function AndroidSettingsStackStage(props: {
     .activeOffsetX(isRtl ? [-9999, -20] : [20, 9999])
     .failOffsetY([-12, 12])
     .onStart(() => {
+      "worklet";
       cancelAnimation(depthSv);
       dragStartDepthSv.set(depthSv.get());
       pendingDepthSv.set(-1);
     })
     .onUpdate((event) => {
+      "worklet";
       const width = widthSv.get();
       const target = targetDepthSv.get();
       if (width <= 0 || target <= 0) return;
@@ -193,6 +202,7 @@ function AndroidSettingsStackStage(props: {
       depthSv.set(Math.min(target, Math.max(minDepth, next)));
     })
     .onEnd((event) => {
+      "worklet";
       const width = widthSv.get();
       const target = targetDepthSv.get();
       if (target <= 0) return;
