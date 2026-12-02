@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT } from "gt-react-native";
 import { ListRow } from "../../components/ui/ListRow";
+import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAuth } from "@clerk/expo";
@@ -14,7 +15,7 @@ import {
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -101,6 +102,7 @@ function PairingForm({
   const [scannerLocked, setScannerLocked] = useState(false);
   // A good scan parks the camera so it can't re-read the code over later edits.
   const [scanComplete, setScanComplete] = useState(false);
+  const submittingRef = useRef(false);
 
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
@@ -130,6 +132,8 @@ function PairingForm({
   const handleScanPress = async () => {
     const permission = await requestCameraPermission();
     if (permission.granted) {
+      setScannerLocked(false);
+      setSubmitError(null);
       setScanComplete(false);
       return;
     }
@@ -144,42 +148,16 @@ function PairingForm({
     );
   };
 
-  const handleQrScan = ({ data }: { readonly data: string }) => {
-    if (scannerLocked) {
-      return;
-    }
-
-    setScannerLocked(true);
-
-    try {
-      const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
-      onChangeConnectionPairingUrl(pairingUrl);
-      setScanComplete(true);
-      setScannerLocked(false);
-    } catch (error) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      Dialog.alert(
-        gt("Invalid QR code"),
-        error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
-          : gt("Scanned QR code was not recognized."),
-      );
-      setTimeout(() => {
-        setScannerLocked(false);
-      }, 600);
-    }
-  };
-
-  const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+  const submitPairing = async (nextHost: string, nextCode: string) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    const pairingUrl = buildPairingUrl(nextHost, nextCode);
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
     onChangeConnectionPairingUrl(pairingUrl);
     const outcome = await onConnectPress(pairingUrl, routeFor);
+    submittingRef.current = false;
     setIsSubmitting(false);
     setSubmitError(outcome.error);
     void Haptics.notificationAsync(
@@ -195,6 +173,44 @@ function PairingForm({
         // Added from the Settings list, the new environment shows on Environments.
         leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
       }
+      return;
+    }
+    setScannerLocked(false);
+  };
+
+  const handleSubmit = () => submitPairing(hostInput, codeInput);
+
+  const handleQrScan = ({ data }: { readonly data: string }) => {
+    if (scannerLocked || submittingRef.current) {
+      return;
+    }
+
+    setScannerLocked(true);
+
+    try {
+      const pairingUrl = extractPairingUrlFromQrPayload(data);
+      const { host, code } = parsePairingUrl(pairingUrl);
+      setHostInput(host);
+      setCodeInput(code);
+      onChangeConnectionPairingUrl(pairingUrl);
+      setScanComplete(true);
+      if (host.trim().length > 0) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        void submitPairing(host, code);
+      } else {
+        setScannerLocked(false);
+      }
+    } catch (error) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Dialog.alert(
+        gt("Invalid QR code"),
+        error instanceof Error
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : gt("Scanned QR code was not recognized."),
+      );
+      setTimeout(() => {
+        setScannerLocked(false);
+      }, 600);
     }
   };
 
@@ -289,6 +305,22 @@ function PairingForm({
                       "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
                     ))}
             </Text>
+            <View className="pt-1">
+              <Button
+                fullWidth
+                tone="primary"
+                loading={connecting}
+                disabled={connectDisabled}
+                label={
+                  connecting
+                    ? gt("Connecting", { $context: "connection status" })
+                    : gt("Add environment")
+                }
+                onPress={() => {
+                  void handleSubmit();
+                }}
+              />
+            </View>
           </View>
 
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}

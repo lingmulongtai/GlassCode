@@ -38,7 +38,6 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
-import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
@@ -156,7 +155,7 @@ export function HomeRouteScreen() {
     return (
       <WorkspaceListEmptyDetail
         hasConnections={catalogState.hasConnections}
-        onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+        onAddConnection={() => navigation.navigate("SettingsEnvironmentNew")}
         onStartNewTask={startNewTask}
       />
     );
@@ -167,7 +166,7 @@ export function HomeRouteScreen() {
       <>
         <WorkspaceListHeader
           accessibilityLabel={gt("T3 Code, Threads")}
-          onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+          onOpenEnvironments={() => navigation.navigate("SettingsEnvironments")}
           search={{
             value: searchQuery,
             onChangeText: setSearchQuery,
@@ -193,7 +192,7 @@ export function HomeRouteScreen() {
         <HomeScreen
           catalogState={catalogState}
           environments={environments}
-          onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+          onAddConnection={() => navigation.navigate("SettingsEnvironmentNew")}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

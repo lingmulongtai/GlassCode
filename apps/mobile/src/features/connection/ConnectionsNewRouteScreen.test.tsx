@@ -8,6 +8,8 @@ const { Children, harness } = vi.hoisted(() => ({
   harness: {
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
+    cameraGranted: false,
+    onBarcodeScanned: null as null | ((result: { readonly data: string }) => void),
     connectPress: vi.fn(),
   },
 }));
@@ -35,12 +37,28 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
-  CameraView: () => null,
-  useCameraPermissions: () => [null, vi.fn()],
+  CameraView: (props: {
+    readonly onBarcodeScanned?: (result: { readonly data: string }) => void;
+  }) => {
+    harness.onBarcodeScanned = props.onBarcodeScanned ?? null;
+    return null;
+  },
+  useCameraPermissions: () => [{ granted: harness.cameraGranted, canAskAgain: true }, vi.fn()],
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: vi.fn(async () => {}),
   NotificationFeedbackType: { Success: "success", Error: "error" },
+}));
+vi.mock("../../components/ui/Button", () => ({
+  Button: (props: {
+    readonly label: string;
+    readonly disabled?: boolean;
+    readonly onPress: () => void;
+  }) => (
+    <button type="button" disabled={props.disabled} onClick={props.onPress}>
+      {props.label}
+    </button>
+  ),
 }));
 vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
@@ -153,6 +171,41 @@ it("splits a pasted pairing link and preserves the code during address edits", (
       expect(code.value).toBe("replacement-code");
     }
   } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("fills fields and automatically submits when scanning a pairing QR code", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.pendingConnectionError = null;
+  harness.cameraGranted = true;
+  harness.onBarcodeScanned = null;
+  harness.connectPress.mockReset();
+  harness.connectPress.mockResolvedValueOnce({ ok: true, error: null });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    const code = container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!;
+
+    await act(async () => {
+      harness.onBarcodeScanned?.({ data: "http://192.168.1.50:3773/pair#token=SCAN123" });
+      await Promise.resolve();
+    });
+
+    expect(address.value).toBe("http://192.168.1.50:3773");
+    expect(code.value).toBe("SCAN123");
+    expect(harness.connectPress).toHaveBeenCalledTimes(1);
+    expect(harness.connectPress).toHaveBeenCalledWith(
+      "http://192.168.1.50:3773/#token=SCAN123",
+      undefined,
+    );
+  } finally {
+    harness.cameraGranted = false;
+    harness.onBarcodeScanned = null;
     act(() => root.unmount());
   }
 });

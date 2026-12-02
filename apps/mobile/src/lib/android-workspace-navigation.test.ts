@@ -42,6 +42,7 @@ const options = {
     "PullRequestReviewers",
     "Settings",
     "SettingsEnvironments",
+    "SettingsEnvironmentNew",
     "SettingsAppearance",
     "SettingsOpenSourceLicenses",
     "SettingsUsage",
@@ -409,5 +410,19 @@ describe("Android Settings tab", () => {
     expect(showsCompactAndroidFloatingTabs(false, "Settings")).toBe(true);
     expect(showsCompactAndroidFloatingTabs(false, "Thread")).toBe(false);
     expect(showsCompactAndroidFloatingTabs(true, undefined)).toBe(false);
+  });
+
+  it("returns directly to Home when navigating back from Add Environment opened from Home", () => {
+    const state = apply(
+      router.getInitialState(options),
+      StackActions.push("SettingsEnvironmentNew"),
+    );
+    expect(names(state)).toEqual(["Home", "SettingsEnvironmentNew"]);
+    expect(projectAndroidSettingsStackRoutes(state.routes, false)).toEqual({
+      stackRoutes: [state.routes[0]],
+      settingsRoutes: [state.routes[1]],
+    });
+    const backed = apply(state, CommonActions.goBack());
+    expect(names(backed)).toEqual(["Home"]);
   });
 });
