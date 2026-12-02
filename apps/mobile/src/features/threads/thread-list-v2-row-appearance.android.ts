@@ -14,8 +14,8 @@ export const THREAD_LIST_V2_SIDEBAR_ROW_STYLE = {
 export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
   borderRadius: 20,
   overflow: "hidden",
-  marginHorizontal: 8,
-  marginVertical: 2,
+  marginHorizontal: 10,
+  marginVertical: 3,
 } satisfies ViewStyle;
 
 export const selectedThreadRowColors = {
@@ -34,13 +34,41 @@ export function getThreadListV2RowAppearance(
   sidebarPane: boolean,
   selected: boolean,
 ) {
-  const selectedBackgroundColor = theme["--color-thread-selected"];
-  const backgroundColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
+  const screenColor = theme["--color-screen"];
+  const isDark = screenColor.startsWith("#0") || screenColor.startsWith("#1");
+  const cardBackgroundColor = sidebarPane
+    ? isDark
+      ? "rgba(15, 23, 42, 0.64)"
+      : "rgba(255, 255, 255, 0.74)"
+    : isDark
+      ? "rgba(13, 22, 42, 0.72)"
+      : "rgba(255, 255, 255, 0.80)";
+  const selectedBackgroundColor = isDark ? "rgba(37, 99, 235, 0.34)" : "rgba(37, 99, 235, 0.16)";
+  const borderColor = selected
+    ? isDark
+      ? "rgba(96, 165, 250, 0.50)"
+      : "rgba(37, 99, 235, 0.35)"
+    : isDark
+      ? "rgba(255, 255, 255, 0.15)"
+      : "rgba(15, 23, 42, 0.10)";
   const style: ViewStyle = {
-    backgroundColor: selected ? selectedBackgroundColor : backgroundColor,
+    backgroundColor: selected ? selectedBackgroundColor : cardBackgroundColor,
+    borderColor,
     borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
+    borderWidth: 1,
   };
   const swipeContainerStyle = THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE;
+  const providerIconSurfaceColor = selected
+    ? isDark
+      ? "#1e3a6e"
+      : "#dce7fd"
+    : sidebarPane
+      ? isDark
+        ? "#111b32"
+        : "#edf2fa"
+      : isDark
+        ? "#101b33"
+        : "#f2f5fb";
 
   return {
     className: undefined,
@@ -62,7 +90,7 @@ export function getThreadListV2RowAppearance(
     style,
     cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE } : style,
     swipeContainerStyle,
-    swipeBackgroundColor: backgroundColor,
-    providerIconSurfaceColor: selected ? selectedBackgroundColor : backgroundColor,
+    swipeBackgroundColor: "transparent",
+    providerIconSurfaceColor,
   };
 }

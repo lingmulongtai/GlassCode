@@ -387,7 +387,9 @@ function ThreadListV2Section(props: {
             ? "text-drawer-foreground-muted"
             : snoozed
               ? "text-foreground-secondary"
-              : "text-foreground-tertiary",
+              : Platform.OS === "android"
+                ? "font-t3-semibold text-foreground-muted"
+                : "text-foreground-tertiary",
         )}
       >
         {props.label}
@@ -544,7 +546,12 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       }
       disabled={props.state === "loading"}
       onPress={props.onPress}
-      className="mx-4 mt-2 items-center rounded-lg border border-dashed border-border py-2.5"
+      className={cn(
+        "mx-4 mt-2 items-center py-2.5",
+        Platform.OS === "android"
+          ? "rounded-2xl border border-composer-border bg-grouped-card"
+          : "rounded-lg border border-dashed border-border",
+      )}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <Text
@@ -1553,14 +1560,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     tone: {
       text: selected
         ? selectedThreadRowColors.mutedForegroundClassName
-        : rowAppearance.tertiaryForegroundClassName,
+        : Platform.OS === "android"
+          ? rowAppearance.mutedForegroundClassName
+          : rowAppearance.tertiaryForegroundClassName,
       icon: selected
         ? selectedThreadRowColors.mutedIconTintClassName
-        : rowAppearance.tertiaryIconTintClassName,
+        : Platform.OS === "android"
+          ? rowAppearance.mutedIconTintClassName
+          : rowAppearance.tertiaryIconTintClassName,
       mutedIcon: rowAppearance.mutedIconTintClassName,
       time: selected
         ? selectedThreadRowColors.foregroundClassName
-        : rowAppearance.tertiaryForegroundClassName,
+        : Platform.OS === "android"
+          ? rowAppearance.mutedForegroundClassName
+          : rowAppearance.tertiaryForegroundClassName,
       providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
     },
   };
@@ -1706,7 +1719,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           )}
         >
           {props.project ? (
-            <View className="opacity-40">
+            <View className={Platform.OS === "android" ? "opacity-90" : "opacity-40"}>
               <ProjectFavicon
                 environmentId={thread.environmentId}
                 faviconPath={props.project.faviconPath}
@@ -1723,7 +1736,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 "text-base",
                 selected
                   ? selectedThreadRowColors.foregroundClassName
-                  : rowAppearance.mutedForegroundClassName,
+                  : Platform.OS === "android"
+                    ? cn("font-t3-medium", rowAppearance.foregroundClassName)
+                    : rowAppearance.mutedForegroundClassName,
                 isRegeneratingTitle && "opacity-55",
               )}
               numberOfLines={1}
@@ -1736,7 +1751,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   "text-xs",
                   selected
                     ? selectedThreadRowColors.mutedForegroundClassName
-                    : rowAppearance.tertiaryForegroundClassName,
+                    : Platform.OS === "android"
+                      ? rowAppearance.mutedForegroundClassName
+                      : rowAppearance.tertiaryForegroundClassName,
                 )}
                 ellipsizeMode="middle"
                 numberOfLines={1}
@@ -1759,7 +1776,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               "font-mono text-sm tabular-nums",
               selected
                 ? selectedThreadRowColors.mutedForegroundClassName
-                : snoozedRow
+                : snoozedRow || Platform.OS === "android"
                   ? rowAppearance.mutedForegroundClassName
                   : rowAppearance.tertiaryForegroundClassName,
             )}
