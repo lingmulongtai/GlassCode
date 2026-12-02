@@ -15,6 +15,8 @@ import {
 
 export { isSettingsRoute, type SettingsPageName, type SettingsRouteName };
 
+type RootParams = ReactNavigation.RootParamList;
+
 /**
  * Settings is open while its `Settings` route is under the topmost workspace page and that
  * page is a Settings page. A Settings page pushed without it, such as a usage account opened
