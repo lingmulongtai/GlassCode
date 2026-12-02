@@ -19,12 +19,19 @@ import {
   type GlassDeveloperSettings,
 } from "../../lib/liquidGlass";
 import {
+  buildUnsplashWallpaperApiUrl,
   curatedWallpaper,
+  curatedWallpapersForTheme,
+  DEFAULT_WALLPAPER_THEME,
+  DEFAULT_WALLPAPER_UPDATE_INTERVAL,
   isValidUnsplashAccessKey,
+  isWallpaperRefreshDue,
   isWallpaperUrl,
   localDateKey,
   selectEditorialWallpaper,
   type WallpaperPhoto,
+  type WallpaperTheme,
+  type WallpaperUpdateInterval,
 } from "../../lib/liquidGlassWallpaper";
 import {
   getLiquidGlassCapabilities,
@@ -46,6 +53,10 @@ export interface LiquidGlassWallpaperState {
   readonly fileUri: string | null;
   readonly day: string | null;
   readonly hasAccessKey: boolean;
+  readonly theme: WallpaperTheme;
+  readonly updateInterval: WallpaperUpdateInterval;
+  readonly updatedAt: number | null;
+  readonly curatedPool: readonly WallpaperPhoto[];
 }
 
 interface LiquidGlassContextValue {
@@ -59,6 +70,9 @@ interface LiquidGlassContextValue {
   readonly saveGlassSettings: (next: GlassDeveloperSettings) => void;
   readonly setHapticsEnabled: (enabled: boolean) => void;
   readonly setWallpaperEnabled: (enabled: boolean) => Promise<void>;
+  readonly setWallpaperTheme: (theme: WallpaperTheme) => Promise<void>;
+  readonly setWallpaperUpdateInterval: (interval: WallpaperUpdateInterval) => Promise<void>;
+  readonly selectCuratedWallpaper: (photoId: string) => Promise<void>;
   readonly refreshWallpaper: (changePhoto?: boolean) => Promise<void>;
   readonly saveUnsplashAccessKey: (key: string) => Promise<boolean>;
 }
@@ -96,8 +110,9 @@ async function fetchEditorialPhoto(
   today: string,
   currentId: string | null,
   changePhoto: boolean,
+  theme: WallpaperTheme,
 ): Promise<WallpaperPhoto> {
-  const response = await fetch("https://api.unsplash.com/photos?per_page=30&page=1", {
+  const response = await fetch(buildUnsplashWallpaperApiUrl(theme), {
     headers: {
       Authorization: `Client-ID ${accessKey}`,
       "Accept-Version": "v1",
@@ -139,11 +154,11 @@ type DailyWallpaperFetchResult =
       readonly ok: true;
       readonly photo: WallpaperPhoto;
       readonly fileUri: string;
-      readonly usedAccessKey: boolean;
+      readonly hasAccessKey: boolean;
     }
   | {
       readonly ok: false;
-      readonly usedAccessKey: boolean;
+      readonly usedApi: boolean;
     };
 
 function cachedFileExists(uri: string): boolean {
@@ -157,22 +172,36 @@ function cachedFileExists(uri: string): boolean {
 async function downloadDailyWallpaper(
   today: string,
   currentPhotoId: string | null,
-  changePhoto: boolean,
+  options: {
+    readonly theme: WallpaperTheme;
+    readonly changePhoto: boolean;
+    readonly targetPhotoId?: string | null;
+  },
 ): Promise<DailyWallpaperFetchResult> {
-  let usedAccessKey = false;
+  let usedApi = false;
   try {
     const key = (await SecureStore.getItemAsync(UNSPLASH_KEY_STORE).catch(() => null))?.trim();
     const accessKey = key && isValidUnsplashAccessKey(key) ? key : null;
-    usedAccessKey = accessKey !== null;
-    const photo = accessKey
-      ? await fetchEditorialPhoto(accessKey, today, currentPhotoId, changePhoto)
-      : curatedWallpaper(today, {
-          currentId: currentPhotoId,
-          changePhoto,
-          avoidRepeat: changePhoto,
-        });
+    const targetPhotoId = options.targetPhotoId ?? null;
+    usedApi = accessKey !== null && targetPhotoId === null;
+    const photo =
+      usedApi && accessKey
+        ? await fetchEditorialPhoto(
+            accessKey,
+            today,
+            currentPhotoId,
+            options.changePhoto,
+            options.theme,
+          )
+        : curatedWallpaper(today, {
+            theme: options.theme,
+            currentId: currentPhotoId,
+            targetId: targetPhotoId,
+            changePhoto: options.changePhoto,
+            avoidRepeat: options.changePhoto,
+          });
     if (!isWallpaperUrl(photo.imageUrl, "images.unsplash.com")) {
-      return { ok: false, usedAccessKey };
+      return { ok: false, usedApi };
     }
     const target = wallpaperFileFor(photo.id);
     if (!target.exists) {
@@ -180,13 +209,18 @@ async function downloadDailyWallpaper(
         idempotent: true,
       });
     }
-    if (accessKey) {
+    if (usedApi && accessKey) {
       await trackEditorialDownload(photo, accessKey);
     }
     pruneOldWallpaperFiles(target.name);
-    return { ok: true, photo, fileUri: target.uri, usedAccessKey };
+    return {
+      ok: true,
+      photo,
+      fileUri: target.uri,
+      hasAccessKey: accessKey !== null,
+    };
   } catch {
-    return { ok: false, usedAccessKey };
+    return { ok: false, usedApi };
   }
 }
 
@@ -210,19 +244,31 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   const [cachedFileUri, setCachedFileUri] = useState<string | null>(null);
   const [activePhoto, setActivePhoto] = useState<WallpaperPhoto | null>(null);
   const [activeDay, setActiveDay] = useState<string | null>(null);
+  const [activeTheme, setActiveTheme] = useState<WallpaperTheme | null>(null);
+  const [activeInterval, setActiveInterval] = useState<WallpaperUpdateInterval | null>(null);
+  const [activeUpdatedAt, setActiveUpdatedAt] = useState<number | null>(null);
   const capabilities = useMemo(() => getLiquidGlassCapabilities(), []);
 
   const effectivePhoto = activePhoto ?? stored?.wallpaperPhoto ?? null;
   const effectiveDay = activeDay ?? stored?.wallpaperDate ?? null;
+  const effectiveTheme = activeTheme ?? stored?.wallpaperTheme ?? DEFAULT_WALLPAPER_THEME;
+  const effectiveInterval =
+    activeInterval ?? stored?.wallpaperUpdateInterval ?? DEFAULT_WALLPAPER_UPDATE_INTERVAL;
+  const effectiveUpdatedAt = activeUpdatedAt ?? stored?.wallpaperUpdatedAt ?? null;
+  const curatedPool = useMemo(() => curatedWallpapersForTheme(effectiveTheme), [effectiveTheme]);
   const storedFileUri = stored?.wallpaperFileUri ?? null;
   // Avoid synchronous filesystem stat during render; native wallpaper decoder verifies existence off-thread.
   const effectiveFileUri = cachedFileUri ?? storedFileUri;
 
   const refreshInFlightRef = useRef(false);
+  const sessionRefreshedRef = useRef(false);
   const activePhotoRef = useRef<WallpaperPhoto | null>(effectivePhoto);
   const activeDayRef = useRef<string | null>(effectiveDay);
   const cachedFileUriRef = useRef<string | null>(effectiveFileUri);
   const wallpaperEnabledRef = useRef(wallpaperEnabled);
+  const themeRef = useRef<WallpaperTheme>(effectiveTheme);
+  const intervalRef = useRef<WallpaperUpdateInterval>(effectiveInterval);
+  const updatedAtRef = useRef<number | null>(effectiveUpdatedAt);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps async wallpaper fetch refs aligned with latest hydrated state
   useEffect(() => {
@@ -230,7 +276,18 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     activePhotoRef.current = effectivePhoto;
     activeDayRef.current = effectiveDay;
     cachedFileUriRef.current = effectiveFileUri;
-  }, [effectiveDay, effectiveFileUri, effectivePhoto, wallpaperEnabled]);
+    themeRef.current = effectiveTheme;
+    intervalRef.current = effectiveInterval;
+    updatedAtRef.current = effectiveUpdatedAt;
+  }, [
+    effectiveDay,
+    effectiveFileUri,
+    effectiveInterval,
+    effectivePhoto,
+    effectiveTheme,
+    effectiveUpdatedAt,
+    wallpaperEnabled,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes live Liquid Glass tuning, animation speed, and haptic preference to Android native views
   useEffect(() => {
@@ -238,57 +295,88 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     syncNativeGlassSettings(glassSettings, hapticsEnabled);
   }, [glassSettings, hapticsEnabled]);
 
-  const refreshWallpaper = async (changePhoto = false): Promise<void> => {
+  const syncWallpaper = async (options: {
+    readonly force?: boolean;
+    readonly changePhoto?: boolean;
+    readonly targetPhotoId?: string | null;
+    readonly themeOverride?: WallpaperTheme;
+    readonly intervalOverride?: WallpaperUpdateInterval;
+  }): Promise<void> => {
     if (Platform.OS !== "android" || !wallpaperEnabledRef.current || refreshInFlightRef.current) {
       return;
     }
     const today = localDateKey();
+    const theme = options.themeOverride ?? themeRef.current;
+    const interval = options.intervalOverride ?? intervalRef.current;
     const existingUri = cachedFileUriRef.current;
+    const hasCachedFile = Boolean(existingUri && cachedFileExists(existingUri));
+    const changePhoto = options.changePhoto ?? false;
+    const targetPhotoId = options.targetPhotoId ?? null;
+
     if (
-      !changePhoto &&
-      activeDayRef.current === today &&
-      existingUri &&
-      cachedFileExists(existingUri)
+      !options.force &&
+      !targetPhotoId &&
+      !isWallpaperRefreshDue({
+        interval,
+        updatedAt: updatedAtRef.current,
+        storedDate: activeDayRef.current,
+        todayKey: today,
+        hasCachedFile,
+        sessionRefreshed: sessionRefreshedRef.current,
+      })
     ) {
+      sessionRefreshedRef.current = true;
       setWallpaperStatus("ready");
       return;
     }
 
     refreshInFlightRef.current = true;
     setWallpaperStatus("updating");
-    const result = await downloadDailyWallpaper(
-      today,
-      activePhotoRef.current?.id ?? null,
+    const result = await downloadDailyWallpaper(today, activePhotoRef.current?.id ?? null, {
+      theme,
       changePhoto,
-    );
+      targetPhotoId,
+    });
     refreshInFlightRef.current = false;
 
     if (!result.ok) {
-      setWallpaperStatus(result.usedAccessKey ? "api-unavailable" : "offline");
+      setWallpaperStatus(result.usedApi ? "api-unavailable" : "offline");
       return;
     }
     if (!wallpaperEnabledRef.current) return;
 
+    const updatedAt = Date.now();
+    sessionRefreshedRef.current = true;
     activePhotoRef.current = result.photo;
     activeDayRef.current = today;
+    updatedAtRef.current = updatedAt;
     cachedFileUriRef.current = result.fileUri;
     setActivePhoto(result.photo);
     setActiveDay(today);
+    setActiveUpdatedAt(updatedAt);
     setCachedFileUri(result.fileUri);
     setWallpaperStatus("ready");
     void savePreferences({
       wallpaperDate: today,
+      wallpaperUpdatedAt: updatedAt,
       wallpaperPhoto: result.photo,
       wallpaperFileUri: result.fileUri,
-      wallpaperHasAccessKey: result.usedAccessKey,
+      wallpaperHasAccessKey: result.hasAccessKey,
+    });
+  };
+
+  const refreshWallpaper = async (changePhoto = false): Promise<void> => {
+    await syncWallpaper({
+      force: changePhoto,
+      changePhoto,
     });
   };
 
   const triggerWallpaperSync = useEffectEvent(() => {
-    void refreshWallpaper(false);
+    void syncWallpaper({});
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers initial Unsplash sync past cold start and re-checks on foreground rollover
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers initial Unsplash sync past cold start and re-checks on foreground/interval rollover
   useEffect(() => {
     if (Platform.OS !== "android" || !isReady || !wallpaperEnabled) return;
     const initialTimer = setTimeout(() => {
@@ -297,11 +385,22 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") triggerWallpaperSync();
     });
+    const pollMs =
+      effectiveInterval === "1h" ? 300_000 : effectiveInterval === "6h" ? 1_800_000 : 0;
+    const periodicTimer =
+      pollMs > 0
+        ? setInterval(() => {
+            if (AppState.currentState === "active") {
+              triggerWallpaperSync();
+            }
+          }, pollMs)
+        : null;
     return () => {
       clearTimeout(initialTimer);
+      if (periodicTimer !== null) clearInterval(periodicTimer);
       sub.remove();
     };
-  }, [isReady, wallpaperEnabled]);
+  }, [effectiveInterval, isReady, wallpaperEnabled]);
 
   const previewGlassSettings = (next: GlassDeveloperSettings | null) => {
     setPreviewOverride(next ? normalizeGlassDeveloperSettings(next) : null);
@@ -321,8 +420,37 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     wallpaperEnabledRef.current = enabled;
     void savePreferences({ wallpaperEnabled: enabled });
     if (enabled) {
-      await refreshWallpaper(false);
+      await syncWallpaper({});
     }
+  };
+
+  const setWallpaperTheme = async (theme: WallpaperTheme): Promise<void> => {
+    themeRef.current = theme;
+    setActiveTheme(theme);
+    void savePreferences({ wallpaperTheme: theme });
+    if (wallpaperEnabledRef.current) {
+      await syncWallpaper({
+        force: true,
+        changePhoto: true,
+        themeOverride: theme,
+      });
+    }
+  };
+
+  const setWallpaperUpdateInterval = async (interval: WallpaperUpdateInterval): Promise<void> => {
+    intervalRef.current = interval;
+    setActiveInterval(interval);
+    void savePreferences({ wallpaperUpdateInterval: interval });
+    if (wallpaperEnabledRef.current) {
+      await syncWallpaper({ intervalOverride: interval });
+    }
+  };
+
+  const selectCuratedWallpaper = async (photoId: string): Promise<void> => {
+    await syncWallpaper({
+      force: true,
+      targetPhotoId: photoId,
+    });
   };
 
   const saveUnsplashAccessKey = async (rawKey: string): Promise<boolean> => {
@@ -355,11 +483,18 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
       fileUri: effectiveFileUri,
       day: effectiveDay,
       hasAccessKey,
+      theme: effectiveTheme,
+      updateInterval: effectiveInterval,
+      updatedAt: effectiveUpdatedAt,
+      curatedPool,
     },
     previewGlassSettings,
     saveGlassSettings,
     setHapticsEnabled,
     setWallpaperEnabled,
+    setWallpaperTheme,
+    setWallpaperUpdateInterval,
+    selectCuratedWallpaper,
     refreshWallpaper,
     saveUnsplashAccessKey,
   };

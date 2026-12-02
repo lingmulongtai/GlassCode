@@ -10,15 +10,24 @@ import {
 } from "./liquidGlass";
 import {
   buildUnsplashAttributionUrl,
+  buildUnsplashWallpaperApiUrl,
   CURATED_WALLPAPERS,
+  CURATED_WALLPAPERS_BY_THEME,
   chooseWallpaper,
   curatedWallpaper,
+  curatedWallpapersForTheme,
   isValidUnsplashAccessKey,
+  isWallpaperRefreshDue,
   isWallpaperUrl,
   selectEditorialWallpaper,
+  WALLPAPER_THEMES,
 } from "./liquidGlassWallpaper";
 import { applyLiquidGlassAndroidThemeVariables } from "./liquidGlassTheme";
-import { DEFAULT_MOBILE_THEME_ID, getMobileThemeVariables, themeColorContrastRatio } from "./mobileTheme";
+import {
+  DEFAULT_MOBILE_THEME_ID,
+  getMobileThemeVariables,
+  themeColorContrastRatio,
+} from "./mobileTheme";
 
 describe("liquidGlass tuning", () => {
   it("normalizes animation speed and scales durations cleanly", () => {
@@ -92,7 +101,162 @@ describe("liquidGlassWallpaper policy", () => {
     ];
     const selected = selectEditorialWallpaper(items, "2026-12-01");
     expect(selected?.id).toBe("portrait1");
+    expect(selectEditorialWallpaper({ results: items }, "2026-12-01")?.id).toBe("portrait1");
     expect(chooseWallpaper([], "2026-12-01")).toBeNull();
+  });
+
+  it("exposes theme pools, targeted selection, and API URLs across all themes", () => {
+    for (const theme of WALLPAPER_THEMES) {
+      const pool = curatedWallpapersForTheme(theme);
+      expect(pool.length).toBeGreaterThanOrEqual(4);
+      expect(CURATED_WALLPAPERS_BY_THEME[theme]).toEqual(pool);
+      for (const item of pool) {
+        expect(isWallpaperUrl(item.imageUrl, "images.unsplash.com")).toBe(true);
+        expect(isWallpaperUrl(item.photoUrl, "unsplash.com")).toBe(true);
+        expect(isWallpaperUrl(item.profileUrl, "unsplash.com")).toBe(true);
+      }
+      const targeted = pool[pool.length - 1]!;
+      expect(curatedWallpaper("2026-12-01", { theme, targetId: targeted.id }).id).toBe(targeted.id);
+    }
+
+    expect(buildUnsplashWallpaperApiUrl("editorial")).toBe(
+      "https://api.unsplash.com/photos?per_page=30&page=1",
+    );
+    expect(buildUnsplashWallpaperApiUrl("cosmos")).toContain(
+      "https://api.unsplash.com/search/photos?query=space%20cosmos",
+    );
+  });
+
+  it("evaluates refresh intervals and missing caches accurately", () => {
+    const now = Date.UTC(2026, 11, 2, 12, 0, 0);
+    expect(
+      isWallpaperRefreshDue({
+        interval: "manual",
+        updatedAt: now,
+        storedDate: "2026-12-02",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: false,
+      }),
+    ).toBe(true);
+
+    expect(
+      isWallpaperRefreshDue({
+        interval: "manual",
+        updatedAt: now - 10_000_000,
+        storedDate: "2026-11-01",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      isWallpaperRefreshDue({
+        interval: "launch",
+        updatedAt: now,
+        storedDate: "2026-12-02",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+        sessionRefreshed: false,
+      }),
+    ).toBe(true);
+    expect(
+      isWallpaperRefreshDue({
+        interval: "launch",
+        updatedAt: now,
+        storedDate: "2026-12-02",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+        sessionRefreshed: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      isWallpaperRefreshDue({
+        interval: "1h",
+        updatedAt: now - 3_599_000,
+        storedDate: "2026-12-02",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+      }),
+    ).toBe(false);
+    expect(
+      isWallpaperRefreshDue({
+        interval: "1h",
+        updatedAt: now - 3_600_000,
+        storedDate: "2026-12-02",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      isWallpaperRefreshDue({
+        interval: "6h",
+        updatedAt: now - 21_599_000,
+        storedDate: "2026-12-02",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+      }),
+    ).toBe(false);
+    expect(
+      isWallpaperRefreshDue({
+        interval: "6h",
+        updatedAt: now - 21_600_000,
+        storedDate: "2026-12-02",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      isWallpaperRefreshDue({
+        interval: "daily",
+        updatedAt: null,
+        storedDate: "2026-12-02",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+      }),
+    ).toBe(false);
+    expect(
+      isWallpaperRefreshDue({
+        interval: "daily",
+        updatedAt: now,
+        storedDate: "2026-12-01",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      isWallpaperRefreshDue({
+        interval: "weekly",
+        updatedAt: now - 6 * 86_400_000,
+        storedDate: "2026-11-26",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+      }),
+    ).toBe(false);
+    expect(
+      isWallpaperRefreshDue({
+        interval: "weekly",
+        updatedAt: now - 7 * 86_400_000,
+        storedDate: "2026-11-25",
+        nowMs: now,
+        todayKey: "2026-12-02",
+        hasCachedFile: true,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -106,8 +270,12 @@ describe("liquidGlassTheme contrast", () => {
       getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "light"),
       "light",
     );
-    expect(themeColorContrastRatio(dark["--color-foreground"], dark["--color-screen"])).toBeGreaterThan(10);
-    expect(themeColorContrastRatio(light["--color-foreground"], light["--color-screen"])).toBeGreaterThan(10);
+    expect(
+      themeColorContrastRatio(dark["--color-foreground"], dark["--color-screen"]),
+    ).toBeGreaterThan(10);
+    expect(
+      themeColorContrastRatio(light["--color-foreground"], light["--color-screen"]),
+    ).toBeGreaterThan(10);
     expect(dark["--color-primary"]).toBe("#6E9BFF");
     expect(light["--color-primary"]).toBe("#2F6BFF");
   });

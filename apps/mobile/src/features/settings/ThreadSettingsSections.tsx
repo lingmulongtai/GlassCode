@@ -12,7 +12,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import type { ComponentProps } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
@@ -23,9 +23,11 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
+import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { UnsplashWallpaperLabsSection } from "./UnsplashWallpaperLabsSection";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import {
@@ -66,6 +68,8 @@ export function SettingsLabsRouteScreen() {
           )}
         />
         <AgentFeedbackSection />
+        {Platform.OS === "android" ? <UnsplashWallpaperLabsSection /> : null}
+        {Platform.OS === "android" ? <WallpaperAttributionFooter /> : null}
       </ScrollView>
     </SettingsScreen>
   );

@@ -1,20 +1,26 @@
 import { Image } from "expo-image";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, TextInput, View } from "react-native";
 
 import { AppText as Text } from "../../../../components/ui/AppText";
 import { Button } from "../../../../components/ui/Button";
-import { buildUnsplashAttributionUrl, isValidUnsplashAccessKey } from "../../../../lib/liquidGlassWallpaper";
+import {
+  buildUnsplashAttributionUrl,
+  isValidUnsplashAccessKey,
+} from "../../../../lib/liquidGlassWallpaper";
 import { tryOpenExternalUrl } from "../../../../lib/openExternalUrl";
 import { useLiquidGlass } from "../../../liquid-glass/LiquidGlassProvider";
+import { SettingsRow } from "../../components/SettingsRow";
 import { SettingsSection } from "../../components/SettingsSection";
 import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
+import { WALLPAPER_INTERVAL_META, WALLPAPER_THEME_META } from "../../UnsplashWallpaperLabsSection";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 /** Exact CodexBar-android daily Unsplash wallpaper settings section. */
 export function WallpaperAppearanceSection() {
   const gt = useGT();
+  const m = useMessages();
   const { themeVariables: colors } = useAppearancePreferences();
   const { isReady, wallpaper, setWallpaperEnabled, refreshWallpaper, saveUnsplashAccessKey } =
     useLiquidGlass();
@@ -179,6 +185,15 @@ export function WallpaperAppearanceSection() {
           </View>
         ) : null}
       </View>
+      <SettingsRow
+        icon="flask"
+        label={gt("Wallpaper themes & schedule")}
+        value={gt("{theme} · {interval}", {
+          theme: m(WALLPAPER_THEME_META[wallpaper.theme].label),
+          interval: m(WALLPAPER_INTERVAL_META[wallpaper.updateInterval].label),
+        })}
+        target="SettingsLabs"
+      />
     </SettingsSection>
   );
 }

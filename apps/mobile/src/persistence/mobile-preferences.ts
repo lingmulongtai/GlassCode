@@ -25,11 +25,15 @@ import {
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
+import { normalizeGlassDeveloperSettings, type GlassDeveloperSettings } from "../lib/liquidGlass";
 import {
-  normalizeGlassDeveloperSettings,
-  type GlassDeveloperSettings,
-} from "../lib/liquidGlass";
-import { isWallpaperUrl, type WallpaperPhoto } from "../lib/liquidGlassWallpaper";
+  isWallpaperTheme,
+  isWallpaperUpdateInterval,
+  isWallpaperUrl,
+  type WallpaperPhoto,
+  type WallpaperTheme,
+  type WallpaperUpdateInterval,
+} from "../lib/liquidGlassWallpaper";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
@@ -213,6 +217,9 @@ export interface Preferences {
   readonly wallpaperPhoto?: WallpaperPhoto;
   readonly wallpaperFileUri?: string;
   readonly wallpaperHasAccessKey?: boolean;
+  readonly wallpaperTheme?: WallpaperTheme;
+  readonly wallpaperUpdateInterval?: WallpaperUpdateInterval;
+  readonly wallpaperUpdatedAt?: number;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -315,6 +322,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     wallpaperPhoto?: WallpaperPhoto;
     wallpaperFileUri?: string;
     wallpaperHasAccessKey?: boolean;
+    wallpaperTheme?: WallpaperTheme;
+    wallpaperUpdateInterval?: WallpaperUpdateInterval;
+    wallpaperUpdatedAt?: number;
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -532,7 +542,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.wallpaperEnabled === "boolean") {
     preferences.wallpaperEnabled = parsed.wallpaperEnabled;
   }
-  if (typeof parsed.wallpaperDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.wallpaperDate)) {
+  if (
+    typeof parsed.wallpaperDate === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(parsed.wallpaperDate)
+  ) {
     preferences.wallpaperDate = parsed.wallpaperDate;
   }
   if (isStoredWallpaperPhoto(parsed.wallpaperPhoto)) {
@@ -543,6 +556,19 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.wallpaperHasAccessKey === "boolean") {
     preferences.wallpaperHasAccessKey = parsed.wallpaperHasAccessKey;
+  }
+  if (isWallpaperTheme(parsed.wallpaperTheme)) {
+    preferences.wallpaperTheme = parsed.wallpaperTheme;
+  }
+  if (isWallpaperUpdateInterval(parsed.wallpaperUpdateInterval)) {
+    preferences.wallpaperUpdateInterval = parsed.wallpaperUpdateInterval;
+  }
+  if (
+    typeof parsed.wallpaperUpdatedAt === "number" &&
+    Number.isFinite(parsed.wallpaperUpdatedAt) &&
+    parsed.wallpaperUpdatedAt > 0
+  ) {
+    preferences.wallpaperUpdatedAt = parsed.wallpaperUpdatedAt;
   }
   return preferences;
 }
