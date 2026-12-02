@@ -1,0 +1,333 @@
+import { act, memo, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+vi.mock("@react-navigation/native", async () => {
+  const { createContext } = await import("react");
+  return {
+    NavigationContext: createContext(undefined),
+    NavigationRouteContext: createContext(undefined),
+  };
+});
+
+vi.mock("react-native", () => ({
+  Platform: { OS: "android" },
+  View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  Keyboard: { dismiss: () => {} },
+  BackHandler: { addEventListener: () => ({ remove: () => {} }) },
+}));
+
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 24, bottom: 0, left: 0, right: 0 }),
+}));
+
+vi.mock("gt-react-native", () => ({
+  useGT: () => (text: string) => text,
+}));
+
+vi.mock("../../features/layout/adaptive-workspace-context", () => ({
+  useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
+}));
+
+vi.mock("../../lib/backHandler", () => ({
+  useHardwareBack: () => {},
+}));
+
+vi.mock("./AndroidAnchoredMenu.android", () => ({
+  AndroidAnchoredMenu: (props: {
+    readonly children?: ReactNode | ((open: () => void) => ReactNode);
+  }) => (typeof props.children === "function" ? props.children(() => {}) : props.children),
+}));
+
+vi.mock("./AndroidScreenHeader.android", () => ({
+  AndroidHeaderIconButton: (props: {
+    readonly accessibilityLabel: string;
+    readonly icon: string;
+    readonly onPress: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel}
+      data-icon={props.icon}
+      onClick={props.onPress}
+    />
+  ),
+}));
+
+vi.mock("./AppActivityIndicator", () => ({
+  AppActivityIndicator: () => null,
+}));
+
+vi.mock("./AppText", () => ({
+  AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
+}));
+
+vi.mock("./GlassSurface", () => ({
+  GlassSurface: (props: { readonly children?: ReactNode }) => (
+    <div data-testid="workspace-app-bar-host">{props.children}</div>
+  ),
+}));
+
+vi.mock("./Pane", () => ({
+  usePaneRole: () => "content",
+}));
+
+vi.mock("./useAndroidControlSizing", () => ({
+  useAndroidControlSizing: () => ({ scale: 1, fabSize: 56, buttonSize: 48 }),
+}));
+
+import { NavigationRouteContext } from "@react-navigation/native";
+import { WorkspaceVisibleRouteContext } from "../../features/layout/workspace-presentation-context";
+import {
+  AndroidSettingsStackContext,
+  SettingsStackEntryActivityContext,
+  type AndroidSettingsStackEntry,
+} from "../../features/settings/android-settings-stack-context";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import {
+  useHasOuterWorkspaceAppBarScope,
+  WorkspaceAppBar,
+  WorkspaceAppBarScope,
+} from "./WorkspaceAppBar.android";
+
+const HOME_ROUTE = { key: "home-key", name: "Home" };
+
+const MemoizedStaticScene = memo(function StaticScene(props: { readonly children: ReactNode }) {
+  return <>{props.children}</>;
+});
+
+function NestedWorkspaceHost(props: {
+  readonly activeTab: "threads" | "pullRequests" | "settings";
+}) {
+  const hasOuterScope = useHasOuterWorkspaceAppBarScope();
+  const tabs = [
+    { id: "threads" as const, title: "GlassCode" },
+    { id: "pullRequests" as const, title: "Pull requests" },
+    { id: "settings" as const, title: "Settings" },
+  ];
+  return (
+    <WorkspaceAppBarScope enabled={!hasOuterScope}>
+      {tabs.map((tab) => (
+        <NativeWorkspaceTabActivityContext
+          key={tab.id}
+          value={{
+            active: props.activeTab === tab.id,
+            isActive: () => props.activeTab === tab.id,
+          }}
+        >
+          <WorkspaceAppBar title={tab.title} />
+        </NativeWorkspaceTabActivityContext>
+      ))}
+    </WorkspaceAppBarScope>
+  );
+}
+
+function TestWorkspaceHarness(props: {
+  readonly activeTab: "threads" | "pullRequests" | "settings";
+  readonly visibleRouteKey: string;
+  readonly settingsRoutes: ReadonlyArray<{
+    readonly key: string;
+    readonly name: string;
+    readonly title: string;
+  }>;
+  readonly onBack?: () => void;
+}) {
+  const entries: readonly AndroidSettingsStackEntry[] = props.settingsRoutes.map((route) => ({
+    key: route.key,
+    name: route.name,
+    guardBack: false,
+    render: () => (
+      <NavigationRouteContext value={{ key: route.key, name: route.name }}>
+        <MemoizedStaticScene>
+          <WorkspaceAppBar title={route.title} onBack={props.onBack} />
+        </MemoizedStaticScene>
+      </NavigationRouteContext>
+    ),
+  }));
+
+  return (
+    <WorkspaceVisibleRouteContext value={props.visibleRouteKey}>
+      <AndroidSettingsStackContext
+        value={{
+          hosted: true,
+          entries,
+          visibleRouteName: props.settingsRoutes.at(-1)?.name ?? "Home",
+        }}
+      >
+        <WorkspaceAppBarScope enabled>
+          <NavigationRouteContext value={HOME_ROUTE}>
+            <NestedWorkspaceHost activeTab={props.activeTab} />
+          </NavigationRouteContext>
+          {entries.map((entry, index) => (
+            <SettingsStackEntryActivityContext
+              key={entry.key}
+              value={{ active: index === entries.length - 1, depth: index }}
+            >
+              {entry.render()}
+            </SettingsStackEntryActivityContext>
+          ))}
+        </WorkspaceAppBarScope>
+      </AndroidSettingsStackContext>
+    </WorkspaceVisibleRouteContext>
+  );
+}
+
+const roots: Root[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) act(() => root.unmount());
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+it("updates the stationary header across Settings, About, General, deep subpages, Back, and workspace tabs", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const onBack = vi.fn();
+  const hostTitle = () =>
+    container.querySelector('[data-testid="workspace-app-bar-host"] span')?.textContent;
+  const hasBackButton = () =>
+    container.querySelector(
+      '[data-testid="workspace-app-bar-host"] button[aria-label="Navigate up"]',
+    ) !== null;
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="threads"
+        visibleRouteKey={HOME_ROUTE.key}
+        settingsRoutes={[]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("GlassCode");
+  expect(hasBackButton()).toBe(false);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="settings"
+        visibleRouteKey={HOME_ROUTE.key}
+        settingsRoutes={[]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("Settings");
+  expect(hasBackButton()).toBe(false);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="settings"
+        visibleRouteKey="about-1"
+        settingsRoutes={[{ key: "about-1", name: "SettingsAbout", title: "About" }]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("About");
+  expect(hasBackButton()).toBe(true);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="settings"
+        visibleRouteKey="licenses-1"
+        settingsRoutes={[
+          { key: "about-1", name: "SettingsAbout", title: "About" },
+          { key: "licenses-1", name: "SettingsOpenSourceLicenses", title: "Open source licenses" },
+        ]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("Open source licenses");
+  expect(hasBackButton()).toBe(true);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="settings"
+        visibleRouteKey="about-1"
+        settingsRoutes={[{ key: "about-1", name: "SettingsAbout", title: "About" }]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("About");
+  expect(hasBackButton()).toBe(true);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="settings"
+        visibleRouteKey={HOME_ROUTE.key}
+        settingsRoutes={[]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("Settings");
+  expect(hasBackButton()).toBe(false);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="settings"
+        visibleRouteKey="general-1"
+        settingsRoutes={[{ key: "general-1", name: "SettingsOrganization", title: "General" }]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("General");
+  expect(hasBackButton()).toBe(true);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="settings"
+        visibleRouteKey="language-1"
+        settingsRoutes={[
+          { key: "general-1", name: "SettingsOrganization", title: "General" },
+          { key: "language-1", name: "SettingsLanguage", title: "Language" },
+        ]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("Language");
+  expect(hasBackButton()).toBe(true);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="threads"
+        visibleRouteKey={HOME_ROUTE.key}
+        settingsRoutes={[]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("GlassCode");
+  expect(hasBackButton()).toBe(false);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="pullRequests"
+        visibleRouteKey={HOME_ROUTE.key}
+        settingsRoutes={[]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("Pull requests");
+  expect(hasBackButton()).toBe(false);
+});

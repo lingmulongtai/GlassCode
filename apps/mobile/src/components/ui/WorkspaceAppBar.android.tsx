@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { NavigationContext } from "@react-navigation/native";
+import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   createContext,
@@ -13,6 +13,7 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { WorkspaceVisibleRouteContext } from "../../features/layout/workspace-presentation-context";
 import {
   SettingsStackEntryActivityContext,
   useAndroidSettingsStack,
@@ -61,11 +62,24 @@ export interface WorkspaceAppBarProps {
   };
 }
 
+interface WorkspaceAppBarEntry {
+  readonly priority: number;
+  readonly props: WorkspaceAppBarProps;
+}
+
 function createWorkspaceAppBarStore() {
-  let owner: object | null = null;
-  let content: WorkspaceAppBarProps | null = null;
-  let retainedContent: WorkspaceAppBarProps | null = null;
+  const entries = new Map<object, WorkspaceAppBarEntry>();
+  let lastProps: WorkspaceAppBarProps | null = null;
   const listeners = new Set<() => void>();
+  const resolveCurrent = (): WorkspaceAppBarProps | null => {
+    let best: WorkspaceAppBarEntry | null = null;
+    for (const entry of entries.values()) {
+      if (best === null || entry.priority >= best.priority) {
+        best = entry;
+      }
+    }
+    return best?.props ?? null;
+  };
   const emit = () => {
     for (const listener of listeners) listener();
   };
@@ -76,17 +90,18 @@ function createWorkspaceAppBarStore() {
         listeners.delete(listener);
       };
     },
-    get: () => content ?? retainedContent,
-    set: (nextOwner: object, next: WorkspaceAppBarProps) => {
-      owner = nextOwner;
-      content = next;
-      retainedContent = next;
+    get: () => resolveCurrent() ?? lastProps,
+    set: (owner: object, props: WorkspaceAppBarProps, priority = 0) => {
+      entries.delete(owner);
+      entries.set(owner, { priority, props });
+      const next = resolveCurrent();
+      if (next !== null) lastProps = next;
       emit();
     },
-    clear: (previousOwner: object) => {
-      if (owner !== previousOwner) return;
-      owner = null;
-      content = null;
+    clear: (owner: object) => {
+      if (!entries.delete(owner)) return;
+      const next = resolveCurrent();
+      if (next !== null) lastProps = next;
       emit();
     },
   };
@@ -95,6 +110,11 @@ function createWorkspaceAppBarStore() {
 const WorkspaceAppBarStoreContext = createContext<ReturnType<
   typeof createWorkspaceAppBarStore
 > | null>(null);
+const WorkspaceAppBarScopeMountedContext = createContext(false);
+
+export function useHasOuterWorkspaceAppBarScope() {
+  return use(WorkspaceAppBarScopeMountedContext);
+}
 
 /**
  * Hosts one CodexBar-android PinnedGlassHeader above a set of workspace tab panes, so scrolling
@@ -105,6 +125,9 @@ export function WorkspaceAppBarScope(props: {
   /** Off, panes draw their own bars; the children keep their place so toggling keeps their state. */
   readonly enabled?: boolean;
 }) {
+  const outerStore = use(WorkspaceAppBarStoreContext);
+  const outerHosted = use(GlassHeaderOverlayHostedContext);
+  const outerInset = use(GlassHeaderTopInsetContext);
   const [store] = useState(createWorkspaceAppBarStore);
   const enabled = props.enabled ?? true;
   const hasContent = useSyncExternalStore(
@@ -119,27 +142,29 @@ export function WorkspaceAppBarScope(props: {
   const headerInset = overlayVisible ? (measuredHeight > 0 ? measuredHeight : estimatedHeight) : 0;
 
   return (
-    <WorkspaceAppBarStoreContext value={enabled ? store : null}>
-      <GlassHeaderOverlayHostedContext value={overlayVisible}>
-        <GlassHeaderTopInsetContext value={headerInset}>
-          <View className="flex-1">
-            {props.children}
-            {overlayVisible ? (
-              <View
-                pointerEvents="box-none"
-                style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
-                onLayout={(event) => {
-                  const next = Math.round(event.nativeEvent.layout.height);
-                  if (next > 0 && next !== measuredHeight) setMeasuredHeight(next);
-                }}
-              >
-                <WorkspaceAppBarHost />
-              </View>
-            ) : null}
-          </View>
-        </GlassHeaderTopInsetContext>
-      </GlassHeaderOverlayHostedContext>
-    </WorkspaceAppBarStoreContext>
+    <WorkspaceAppBarScopeMountedContext value>
+      <WorkspaceAppBarStoreContext value={enabled ? store : outerStore}>
+        <GlassHeaderOverlayHostedContext value={enabled ? overlayVisible : outerHosted}>
+          <GlassHeaderTopInsetContext value={enabled ? headerInset : outerInset}>
+            <View className="flex-1">
+              {props.children}
+              {overlayVisible ? (
+                <View
+                  pointerEvents="box-none"
+                  style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
+                  onLayout={(event) => {
+                    const next = Math.round(event.nativeEvent.layout.height);
+                    if (next > 0 && next !== measuredHeight) setMeasuredHeight(next);
+                  }}
+                >
+                  <WorkspaceAppBarHost />
+                </View>
+              ) : null}
+            </View>
+          </GlassHeaderTopInsetContext>
+        </GlassHeaderOverlayHostedContext>
+      </WorkspaceAppBarStoreContext>
+    </WorkspaceAppBarScopeMountedContext>
   );
 }
 
@@ -161,10 +186,12 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   const stackEntryActivity = use(SettingsStackEntryActivityContext);
   const inSidebar = usePaneRole() === "sidebar";
   const navigation = use(NavigationContext);
+  const route = use(NavigationRouteContext);
+  const visibleWorkspaceRouteKey = use(WorkspaceVisibleRouteContext);
   const [owner] = useState(() => ({}));
   // A retained tab stays mounted while hidden and still re-renders, so only the shown tab writes.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
-  const routeFocused = useSyncExternalStore(
+  const navigationFocused = useSyncExternalStore(
     (onStoreChange) => {
       if (!navigation) return NOOP_SUBSCRIBE;
       const unsubFocus = navigation.addListener("focus", onStoreChange);
@@ -187,7 +214,15 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
         : layout.usesSplitView
           ? splitDetailEmpty
           : settingsStack.entries.length === 0;
-  const active = Boolean(store) && tabActive && routeFocused && stackActive;
+  const routeActive = inSidebar
+    ? true
+    : stackEntryActivity !== null
+      ? stackEntryActivity.active
+      : visibleWorkspaceRouteKey !== null && route !== undefined
+        ? route.key === visibleWorkspaceRouteKey
+        : navigationFocused;
+  const priority = stackEntryActivity !== null ? stackEntryActivity.depth + 1 : 0;
+  const active = Boolean(store) && tabActive && routeActive && stackActive;
 
   useHardwareBack(Boolean(active && props.guardBack && props.onBack), () => {
     props.onBack?.();
@@ -196,7 +231,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects this tab's header into the out-of-tree workspace bar after every commit
   useLayoutEffect(() => {
-    if (active) store?.set(owner, props);
+    if (active) store?.set(owner, props, priority);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the workspace bar when this tab hides or unmounts
   useLayoutEffect(

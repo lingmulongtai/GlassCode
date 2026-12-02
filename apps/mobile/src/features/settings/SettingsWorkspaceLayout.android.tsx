@@ -256,7 +256,7 @@ function AndroidSettingsStackStage(props: {
         {displayEntries.map((entry, index) => {
           const active = index === props.entries.length - 1;
           const slotContent = (
-            <SettingsStackEntryActivityContext value={{ active }}>
+            <SettingsStackEntryActivityContext value={{ active, depth: index }}>
               {entry.render()}
             </SettingsStackEntryActivityContext>
           );

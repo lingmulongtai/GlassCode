@@ -28,9 +28,10 @@ export function useAndroidSettingsStack(): AndroidSettingsStackState {
 }
 
 /** Tracks synchronously whether a hosted settings entry is the live topmost screen (false while covered or popping out). */
-export const SettingsStackEntryActivityContext = createContext<{ readonly active: boolean } | null>(
-  null,
-);
+export const SettingsStackEntryActivityContext = createContext<{
+  readonly active: boolean;
+  readonly depth: number;
+} | null>(null);
 
 export function projectAndroidSettingsStackRoutes<
   Route extends { readonly key: string; readonly name: string },
