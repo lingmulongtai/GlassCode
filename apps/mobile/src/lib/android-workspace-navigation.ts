@@ -67,17 +67,24 @@ export function returnToAndroidWorkspaceList(
   resetRootStack(navigation, () => ({ ...state, index, routes: state.routes.slice(0, index + 1) }));
 }
 
+const COMPACT_FADE_PUSH_ROUTES = new Set([
+  "Thread",
+  "NewTaskProject",
+  "NewTaskEnvironment",
+  "NewTaskBranch",
+  "NewTaskRepositories",
+  "PullRequest",
+  "Issue",
+  "WorkflowRun",
+]);
+
 // Compact transparent Liquid Glass screens cannot use Android 13+'s default transition
 // (`rns_default_enter_out` holds the outgoing screen at alpha 1.0 for 450ms), which ghosts
 // both screens' glass cards over each other. Sliding edge-to-edge keeps zero overlap.
 const COMPACT_SLIDE_PUSH_ROUTES = new Set([
-  "Thread",
-  "PullRequest",
   "PullRequestFile",
   "PullRequestGuideStop",
   "PullRequestDiscussion",
-  "Issue",
-  "WorkflowRun",
   "ThreadFiles",
   "ThreadFile",
 ]);
@@ -91,6 +98,9 @@ export function androidWorkspaceDestinationAnimation(
   usesSplitView: boolean,
 ) {
   if (!usesSplitView) {
+    if (COMPACT_FADE_PUSH_ROUTES.has(route.name)) {
+      return "fade" as const;
+    }
     if (
       (isSettingsRoute(route.name) && route.name !== "Settings") ||
       COMPACT_SLIDE_PUSH_ROUTES.has(route.name)

@@ -289,6 +289,46 @@ describe("Android Settings tab", () => {
         ],
         false,
       ),
+    ).toBe("fade");
+    expect(
+      androidWorkspaceDestinationAnimation(
+        { key: "new-project", name: "NewTaskProject" },
+        [
+          { key: "home", name: "Home" },
+          { key: "new-project", name: "NewTaskProject" },
+        ],
+        false,
+      ),
+    ).toBe("fade");
+    expect(
+      androidWorkspaceDestinationAnimation(
+        { key: "pr", name: "PullRequest" },
+        [
+          { key: "home", name: "Home" },
+          { key: "pr", name: "PullRequest" },
+        ],
+        false,
+      ),
+    ).toBe("fade");
+    expect(
+      androidWorkspaceDestinationAnimation(
+        { key: "issue", name: "Issue" },
+        [
+          { key: "home", name: "Home" },
+          { key: "issue", name: "Issue" },
+        ],
+        false,
+      ),
+    ).toBe("fade");
+    expect(
+      androidWorkspaceDestinationAnimation(
+        { key: "files", name: "ThreadFiles" },
+        [
+          { key: "home", name: "Home" },
+          { key: "files", name: "ThreadFiles" },
+        ],
+        false,
+      ),
     ).toBe("slide_from_right");
 
     const splitRoutes = [

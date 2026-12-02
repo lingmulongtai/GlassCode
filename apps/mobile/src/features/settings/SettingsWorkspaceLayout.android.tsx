@@ -49,6 +49,15 @@ function sameEntryKeys(
   return a.length === b.length && a.every((entry, index) => entry.key === b[index]?.key);
 }
 
+function usesStationaryCompactWorkspaceHeader(routeName: string): boolean {
+  return (
+    routeName === "Home" ||
+    (isSettingsRoute(routeName) && routeName !== "SettingsLegal") ||
+    routeName === "Thread" ||
+    routeName === "NewTaskProject"
+  );
+}
+
 function SettingsStackSlideSlot({
   depth,
   active,
@@ -309,7 +318,9 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
       : { ...insets, bottom: 0 };
 
     return (
-      <WorkspaceAppBarScope enabled={onHomeOrSettings}>
+      <WorkspaceAppBarScope
+        enabled={usesStationaryCompactWorkspaceHeader(settingsStack.visibleRouteName)}
+      >
         <AndroidSettingsStackStage
           base={props.children}
           entries={settingsStack.entries}

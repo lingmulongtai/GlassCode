@@ -221,7 +221,12 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
       : visibleWorkspaceRouteKey !== null && route !== undefined
         ? route.key === visibleWorkspaceRouteKey
         : navigationFocused;
-  const priority = stackEntryActivity !== null ? stackEntryActivity.depth + 1 : 0;
+  const priority =
+    stackEntryActivity !== null
+      ? stackEntryActivity.depth + 1
+      : route !== undefined && route.name !== "Home"
+        ? 1
+        : 0;
   const active = Boolean(store) && tabActive && routeActive && stackActive;
 
   useHardwareBack(Boolean(active && props.guardBack && props.onBack), () => {

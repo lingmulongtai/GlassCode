@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
   useGlassHeaderTopInset,
   useHasHostedGlassHeaderOverlay,
 } from "../../components/ui/GlassHeaderOverlayContext";
@@ -143,5 +145,31 @@ describe("ThreadScreenHost", () => {
     expect(container.textContent).toBe("Android thread");
     expect(screen.hostedOverlay).toBe(isAndroid);
     expect(screen.headerTopInset).toBe(isAndroid ? 108 : 0);
+  });
+
+  it("reuses an outer stationary glass header scope when already hosted", () => {
+    const isAndroid = process.env.T3_MOBILE_TEST_PLATFORM === "android";
+    platform.OS = isAndroid ? "android" : "ios";
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+    act(() =>
+      root.render(
+        <GlassHeaderOverlayHostedContext value>
+          <GlassHeaderTopInsetContext value={96}>
+            <ThreadScreenHost>
+              <Controller title="Hosted thread" feed={[]} onSendMessage={() => "ok"} />
+            </ThreadScreenHost>
+          </GlassHeaderTopInsetContext>
+        </GlassHeaderOverlayHostedContext>,
+      ),
+    );
+
+    expect(container.textContent).toBe("Hosted thread");
+    expect(screen.hostedOverlay).toBe(isAndroid);
+    expect(screen.headerTopInset).toBe(isAndroid ? 96 : 0);
   });
 });

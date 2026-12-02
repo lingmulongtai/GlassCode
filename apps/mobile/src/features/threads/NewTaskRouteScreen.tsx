@@ -367,7 +367,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   }, [incomingShare, isFocused, reservedDestinationProject, selectDetail]);
 
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <View collapsable={false} className="flex-1 bg-sheet android:bg-transparent">
       <NewTaskHeader
         title={screenTitle}
         subtitle={incomingShareSubtitle}

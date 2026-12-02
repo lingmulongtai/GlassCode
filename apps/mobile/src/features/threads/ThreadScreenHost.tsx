@@ -121,6 +121,7 @@ function ThreadScreenOutlet() {
   const store = useContext(ThreadScreenContext)!;
   const content = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const insets = use(SafeAreaInsetsContext);
+  const outerHeaderHosted = use(GlassHeaderOverlayHostedContext);
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   if (content === null) return null;
   const screenProps = "props" in content ? content.props : null;
@@ -130,7 +131,7 @@ function ThreadScreenOutlet() {
       {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}
     </ScreenContent>
   );
-  if (Platform.OS === "android" && content.header) {
+  if (Platform.OS === "android" && content.header && !outerHeaderHosted) {
     const headerTopInset =
       measuredHeaderHeight > 0 ? measuredHeaderHeight : Math.max(insets?.top ?? 0, 12) + 84;
     return (

@@ -130,6 +130,11 @@ function TestWorkspaceHarness(props: {
     readonly name: string;
     readonly title: string;
   }>;
+  readonly pushedRoute?: {
+    readonly key: string;
+    readonly name: string;
+    readonly title: string;
+  };
   readonly onBack?: () => void;
 }) {
   const entries: readonly AndroidSettingsStackEntry[] = props.settingsRoutes.map((route) => ({
@@ -151,13 +156,20 @@ function TestWorkspaceHarness(props: {
         value={{
           hosted: true,
           entries,
-          visibleRouteName: props.settingsRoutes.at(-1)?.name ?? "Home",
+          visibleRouteName: props.pushedRoute?.name ?? props.settingsRoutes.at(-1)?.name ?? "Home",
         }}
       >
         <WorkspaceAppBarScope enabled>
           <NavigationRouteContext value={HOME_ROUTE}>
             <NestedWorkspaceHost activeTab={props.activeTab} />
           </NavigationRouteContext>
+          {props.pushedRoute ? (
+            <NavigationRouteContext
+              value={{ key: props.pushedRoute.key, name: props.pushedRoute.name }}
+            >
+              <WorkspaceAppBar title={props.pushedRoute.title} onBack={props.onBack} />
+            </NavigationRouteContext>
+          ) : null}
           {entries.map((entry, index) => (
             <SettingsStackEntryActivityContext
               key={entry.key}
@@ -329,5 +341,32 @@ it("updates the stationary header across Settings, About, General, deep subpages
     ),
   );
   expect(hostTitle()).toBe("Pull requests");
+  expect(hasBackButton()).toBe(false);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="threads"
+        visibleRouteKey="thread-1"
+        settingsRoutes={[]}
+        pushedRoute={{ key: "thread-1", name: "Thread", title: "New thread" }}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("New thread");
+  expect(hasBackButton()).toBe(true);
+
+  act(() =>
+    root.render(
+      <TestWorkspaceHarness
+        activeTab="threads"
+        visibleRouteKey={HOME_ROUTE.key}
+        settingsRoutes={[]}
+        onBack={onBack}
+      />,
+    ),
+  );
+  expect(hostTitle()).toBe("GlassCode");
   expect(hasBackButton()).toBe(false);
 });
