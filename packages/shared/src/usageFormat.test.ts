@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts";
 
 import {
+  ALL_TIME_USAGE_SINCE_DAY,
   formatDateTimeShort,
   formatHourShort,
   formatPercent,
@@ -218,6 +219,14 @@ describe("hourly usage formatting", () => {
     expect(window.resolution).toBe("hour");
     expect(window.sinceTime).toBe("2026-08-10T12:37:00.000Z");
     expect(window.untilTime).toBe("2026-08-11T12:37:00.000Z");
+  });
+
+  it("builds an all-time request when days <= 0", () => {
+    const window = makeWindow(0, new Date("2026-08-11T12:37:42.123Z"));
+
+    expect(window.resolution).toBe("day");
+    expect(window.sinceDay).toBe(ALL_TIME_USAGE_SINCE_DAY);
+    expect(window.untilDay >= "2026-08-11").toBe(true);
   });
 
   it("degrades an unknown resolved zone to UTC instead of crashing", () => {

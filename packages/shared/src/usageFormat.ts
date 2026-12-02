@@ -293,6 +293,8 @@ export function formatRelativeHourShort(
   return formatDateTimeShort(hourStart, timeZone, hour12, locale);
 }
 
+export const ALL_TIME_USAGE_SINCE_DAY = "2020-01-01";
+
 export function makeWindow(
   days: number,
   now = new Date(),
@@ -329,6 +331,14 @@ export function makeWindow(
       resolution,
       sinceTime: sinceTime.toISOString(),
       untilTime: untilTime.toISOString(),
+    };
+  }
+  if (days <= 0) {
+    return {
+      sinceDay: UsageDay.make(ALL_TIME_USAGE_SINCE_DAY),
+      untilDay: UsageDay.make(untilDay),
+      timeZone,
+      resolution,
     };
   }
   // Use calendar arithmetic in UTC; fixed millisecond subtraction crosses DST days incorrectly.

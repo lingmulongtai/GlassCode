@@ -81,6 +81,11 @@ const WINDOW_OPTIONS = [
     label: msg("90d", { $context: "short label for the past 90 days" }),
     accessibilityLabel: msg("Past 90 days"),
   },
+  {
+    value: 0,
+    label: msg("All", { $context: "short label for all recorded usage history" }),
+    accessibilityLabel: msg("All recorded history"),
+  },
 ] as const;
 
 const CHART_HEIGHT = 180;
@@ -132,6 +137,7 @@ function UsageScreen(props: {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
+  const isAllTime = windowDays === 0;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
@@ -159,7 +165,22 @@ function UsageScreen(props: {
     })),
   );
 
-  const days = enumerateDays(window.sinceDay, window.untilDay);
+  let earliestActiveDay: string | null = null;
+  for (const entry of merged.daily) {
+    if (
+      (entry.totalTokens > 0 || entry.costUsd > 0) &&
+      (earliestActiveDay === null || entry.day < earliestActiveDay)
+    ) {
+      earliestActiveDay = entry.day;
+    }
+  }
+  const displaySinceDay = isAllTime
+    ? earliestActiveDay !== null && earliestActiveDay <= window.untilDay
+      ? earliestActiveDay
+      : makeWindow(30).sinceDay
+    : window.sinceDay;
+
+  const days = enumerateDays(displaySinceDay, window.untilDay);
   const chartDays =
     isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
@@ -215,7 +236,7 @@ function UsageScreen(props: {
     days: chartDays,
     daily: chartTotals,
     metric,
-    sinceDay: window.sinceDay,
+    sinceDay: displaySinceDay,
     untilDay: window.untilDay,
     isPast24Hours,
     timeZone: window.timeZone,
