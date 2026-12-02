@@ -124,6 +124,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   }
 
   private companion object {
-    const val CONTENT_NOTIFY_INTERVAL_MS = 32L
+    const val CONTENT_NOTIFY_INTERVAL_MS = 16L
   }
 }

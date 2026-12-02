@@ -182,6 +182,17 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedContentVersion: Long = -1L
   private var cachedStyleRevision: Long = -1L
   private var cachedPropRevision: Long = -1L
+  private var cachedEffectValid: Boolean = false
+  private var cachedRenderEffect: RenderEffect? = null
+  private var cachedEffectW: Float = -1f
+  private var cachedEffectH: Float = -1f
+  private var cachedEffectTl: Float = -1f
+  private var cachedEffectTr: Float = -1f
+  private var cachedEffectBr: Float = -1f
+  private var cachedEffectBl: Float = -1f
+  private var cachedEffectDensity: Float = -1f
+  private var cachedEffectStyleRevision: Long = -1L
+  private var cachedEffectPropRevision: Long = -1L
   private var cachedClipW: Float = -1f
   private var cachedClipH: Float = -1f
   private var cachedClipTl: Float = -1f
@@ -204,6 +215,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private fun markVisualDirty() {
     localPropRevision += 1L
     cachedLensValid = false
+    cachedEffectValid = false
+    cachedRenderEffect = null
     invalidate()
   }
 
@@ -213,27 +226,31 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       val newX = preDrawLocation[0]
       val newY = preDrawLocation[1]
       if (newX != lastDrawnWindowX || newY != lastDrawnWindowY) {
-        val wp = T3GlassBackdropRegistry.wallpaper
-        if (wp.width > 0 && wp.height > 0) {
-          val newVisible =
-            newX + width > wp.windowX &&
-              newX < wp.windowX + wp.width &&
-              newY + height > wp.windowY &&
-              newY < wp.windowY + wp.height
-          val oldVisible =
-            lastDrawnWindowX != Int.MIN_VALUE &&
-              lastDrawnWindowX + width > wp.windowX &&
-              lastDrawnWindowX < wp.windowX + wp.width &&
-              lastDrawnWindowY + height > wp.windowY &&
-              lastDrawnWindowY < wp.windowY + wp.height
-          if (newVisible || oldVisible) {
-            invalidate()
-          } else {
-            lastDrawnWindowX = newX
-            lastDrawnWindowY = newY
-          }
-        } else {
+        if (backdropChannel == GlassBackdropChannel.CONTENT && !insideBackdropScopeCached) {
           invalidate()
+        } else {
+          val wp = T3GlassBackdropRegistry.wallpaper
+          if (wp.width > 0 && wp.height > 0) {
+            val newVisible =
+              newX + width > wp.windowX &&
+                newX < wp.windowX + wp.width &&
+                newY + height > wp.windowY &&
+                newY < wp.windowY + wp.height
+            val oldVisible =
+              lastDrawnWindowX != Int.MIN_VALUE &&
+                lastDrawnWindowX + width > wp.windowX &&
+                lastDrawnWindowX < wp.windowX + wp.width &&
+                lastDrawnWindowY + height > wp.windowY &&
+                lastDrawnWindowY < wp.windowY + wp.height
+            if (newVisible || oldVisible) {
+              invalidate()
+            } else {
+              lastDrawnWindowX = newX
+              lastDrawnWindowY = newY
+            }
+          } else {
+            invalidate()
+          }
         }
       }
     }
@@ -280,6 +297,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     lastDrawnWindowX = Int.MIN_VALUE
     lastDrawnWindowY = Int.MIN_VALUE
     cachedLensValid = false
+    cachedEffectValid = false
+    cachedRenderEffect = null
     insideBackdropScopeCached = false
     super.onDetachedFromWindow()
     removeStyleListener?.invoke()
@@ -478,35 +497,60 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           return@runCatching false
         }
 
-        val frostPx = (material.frost * density).coerceAtLeast(0f)
-        val uniformCorners = tl == tr && tl == br && tl == bl
-        val activeLens = lens
-        val renderEffect = if (
-          activeLens != null &&
-          Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-          material.bend > 0f &&
-          (uniformCorners || allowAsymmetricCorners)
-        ) {
-          activeLens.androidEffect(
-            width = w,
-            height = h,
-            topLeft = tl,
-            topRight = tr,
-            bottomRight = br,
-            bottomLeft = bl,
-            blur = frostPx,
-            bend = material.bend * material.reach,
-            dispersion = material.dispersion,
-            rimShine = material.shine,
-            saturation = material.saturation,
-            density = density,
-          )
-        } else if (frostPx > 0f) {
-          RenderEffect.createBlurEffect(frostPx, frostPx, Shader.TileMode.CLAMP)
-        } else {
-          null
+        val effectMatches =
+          cachedEffectValid &&
+            cachedEffectW == w &&
+            cachedEffectH == h &&
+            cachedEffectTl == tl &&
+            cachedEffectTr == tr &&
+            cachedEffectBr == br &&
+            cachedEffectBl == bl &&
+            cachedEffectDensity == density &&
+            cachedEffectStyleRevision == styleRevision &&
+            cachedEffectPropRevision == localPropRevision
+
+        if (!effectMatches) {
+          val frostPx = (material.frost * density).coerceAtLeast(0f)
+          val uniformCorners = tl == tr && tl == br && tl == bl
+          val activeLens = lens
+          val renderEffect = if (
+            activeLens != null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            material.bend > 0f &&
+            (uniformCorners || allowAsymmetricCorners)
+          ) {
+            activeLens.androidEffect(
+              width = w,
+              height = h,
+              topLeft = tl,
+              topRight = tr,
+              bottomRight = br,
+              bottomLeft = bl,
+              blur = frostPx,
+              bend = material.bend * material.reach,
+              dispersion = material.dispersion,
+              rimShine = material.shine,
+              saturation = material.saturation,
+              density = density,
+            )
+          } else if (frostPx > 0f) {
+            RenderEffect.createBlurEffect(frostPx, frostPx, Shader.TileMode.CLAMP)
+          } else {
+            null
+          }
+          cachedRenderEffect = renderEffect
+          cachedEffectW = w
+          cachedEffectH = h
+          cachedEffectTl = tl
+          cachedEffectTr = tr
+          cachedEffectBr = br
+          cachedEffectBl = bl
+          cachedEffectDensity = density
+          cachedEffectStyleRevision = styleRevision
+          cachedEffectPropRevision = localPropRevision
+          cachedEffectValid = true
+          node.setRenderEffect(renderEffect)
         }
-        node.setRenderEffect(renderEffect)
 
         cachedLensWindowX = windowLocation[0]
         cachedLensWindowY = windowLocation[1]
