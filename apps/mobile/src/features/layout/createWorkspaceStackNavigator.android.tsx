@@ -21,6 +21,12 @@ import { use, type ComponentProps } from "react";
 
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
+import {
+  AndroidSettingsStackContext,
+  projectAndroidSettingsStackRoutes,
+  type AndroidSettingsStackEntry,
+} from "../settings/android-settings-stack-context";
+import { useAdaptiveWorkspaceLayout } from "./adaptive-workspace-context";
 
 import {
   isPresentedRoute,
@@ -38,6 +44,7 @@ type Route = ViewProps["state"]["routes"][number];
 
 function WorkspaceStackView(props: ViewProps) {
   const renderColumns = use(WorkspaceColumnsRendererContext);
+  const { layout } = useAdaptiveWorkspaceLayout();
   if (!renderColumns) return <NativeStackView {...props} />;
 
   const isOverlay = (route: Route) => {
@@ -49,6 +56,20 @@ function WorkspaceStackView(props: ViewProps) {
   const visibleRoute = workspaceRoutes.at(-1);
   if (!visibleRoute) return <NativeStackView {...props} />;
 
+  const { stackRoutes, settingsRoutes } = projectAndroidSettingsStackRoutes(
+    workspaceRoutes,
+    layout.usesSplitView,
+  );
+  const settingsEntries: readonly AndroidSettingsStackEntry[] = settingsRoutes.map((route) => {
+    const descriptor = props.descriptors[route.key] ?? props.describe(route, false);
+    return {
+      key: route.key,
+      name: route.name,
+      guardBack: descriptor.options.gestureEnabled === false,
+      render: () => descriptor.render(),
+    };
+  });
+
   const visibleDescriptor = props.descriptors[visibleRoute.key]!;
   // Home is the sidebar beside the pages, and under them the page shown when none is selected.
   const home = workspaceRoutes.find((route) => route.name === "Home");
@@ -58,18 +79,26 @@ function WorkspaceStackView(props: ViewProps) {
     options: { headerShown: false, freezeOnBlur: false },
     render: () => (
       <WorkspaceVisibleRouteContext value={visibleRoute.key}>
-        {renderColumns(
-          <NativeStackView
-            {...props}
-            state={{
-              ...props.state,
-              routes: workspaceRoutes,
-              index: workspaceRoutes.length - 1,
-              preloadedRoutes: props.state.preloadedRoutes.filter((route) => !isOverlay(route)),
-            }}
-          />,
-          home ? props.descriptors[home.key]?.render() : null,
-        )}
+        <AndroidSettingsStackContext
+          value={{
+            hosted: true,
+            entries: settingsEntries,
+            visibleRouteName: visibleRoute.name,
+          }}
+        >
+          {renderColumns(
+            <NativeStackView
+              {...props}
+              state={{
+                ...props.state,
+                routes: [...stackRoutes],
+                index: stackRoutes.length - 1,
+                preloadedRoutes: props.state.preloadedRoutes.filter((route) => !isOverlay(route)),
+              }}
+            />,
+            home ? props.descriptors[home.key]?.render() : null,
+          )}
+        </AndroidSettingsStackContext>
       </WorkspaceVisibleRouteContext>
     ),
   };

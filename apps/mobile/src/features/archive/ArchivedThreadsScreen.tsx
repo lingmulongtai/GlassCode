@@ -17,13 +17,16 @@ import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { Platform, useWindowDimensions, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import { useHasWorkspaceAppBar } from "../../components/ui/WorkspaceAppBar.android";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
@@ -304,6 +307,9 @@ export function ArchivedThreadsScreen(props: {
 }) {
   const { onDeleteThread, onUnarchiveThread } = props;
   const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const hasWorkspaceAppBar = useHasWorkspaceAppBar();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const archiveScrollGesture = useNativeGesture();
   const environmentLabelsById = useMemo(
@@ -407,7 +413,14 @@ export function ArchivedThreadsScreen(props: {
 
   return (
     // Without this native container, formSheet resizing mistakes the background for a header and collapses the list.
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <View
+      collapsable={false}
+      className={
+        Platform.OS === "android" && hasWorkspaceAppBar
+          ? "flex-1 bg-transparent"
+          : "flex-1 bg-sheet"
+      }
+    >
       <ArchivedThreadsHeader
         environments={props.environments}
         searchQuery={props.searchQuery}
@@ -425,9 +438,10 @@ export function ArchivedThreadsScreen(props: {
             renderScrollComponent={NativeScrollView}
             className="flex-1"
             contentContainerStyle={{
-              paddingBottom: 32,
+              paddingBottom: Math.max(insets.bottom, 18) + 18,
               paddingHorizontal: 16,
-              paddingTop: 4,
+              paddingTop:
+                Platform.OS === "android" && glassHeaderTopInset > 0 ? glassHeaderTopInset + 4 : 4,
             }}
             contentInsetAdjustmentBehavior="automatic"
             data={listItems}

@@ -1,25 +1,317 @@
-import { T, useGT } from "gt-react-native";
 import { NavigationRouteContext } from "@react-navigation/native";
-import { Activity, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { T, useGT } from "gt-react-native";
+import { Activity, useEffect, useState, type ReactNode } from "react";
+import { I18nManager, StyleSheet, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
+import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText } from "../../components/ui/AppText";
 import { PaneContext } from "../../components/ui/Pane";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { WorkspaceAppBarScope } from "../../components/ui/WorkspaceAppBar.android";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
+import { rootNavigationRef } from "../../lib/rootNavigation";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "../layout/workspace/AndroidWorkspaceTabsProvider";
+import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
+import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
+import { useOptionalLiquidGlass } from "../liquid-glass/LiquidGlassProvider";
+import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
+import {
+  SettingsStackEntryActivityContext,
+  useAndroidSettingsStack,
+  type AndroidSettingsStackEntry,
+} from "./android-settings-stack-context";
 import { SettingsListScreen } from "./SettingsRouteScreen";
+import { isSettingsRoute } from "./settings-navigation";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 const SETTINGS_LIST_ROUTE = { key: "settings-sidebar", name: "Settings" };
+
+function createPanGesture() {
+  return Gesture.Pan();
+}
+
+function sameEntryKeys(
+  a: readonly AndroidSettingsStackEntry[],
+  b: readonly AndroidSettingsStackEntry[],
+): boolean {
+  return a.length === b.length && a.every((entry, index) => entry.key === b[index]?.key);
+}
+
+function SettingsStackSlideSlot(props: {
+  readonly depth: number;
+  readonly active: boolean;
+  readonly widthSv: SharedValue<number>;
+  readonly depthSv: SharedValue<number>;
+  readonly isRtl: boolean;
+  readonly children: ReactNode;
+}) {
+  const animatedStyle = useAnimatedStyle(() => {
+    const width = props.widthSv.value;
+    if (width <= 0) {
+      return {
+        opacity: props.active ? 1 : 0,
+        transform: [{ translateX: 0 }],
+      };
+    }
+    const delta = props.depth - props.depthSv.value;
+    const clamped = Math.max(-1, Math.min(1, delta));
+    const direction = props.isRtl ? -1 : 1;
+    return {
+      opacity: Math.abs(delta) >= 1 ? 0 : 1,
+      transform: [{ translateX: direction * clamped * width }],
+    };
+  });
+
+  return (
+    <Animated.View
+      collapsable={false}
+      pointerEvents={props.active ? "auto" : "none"}
+      accessibilityElementsHidden={!props.active}
+      importantForAccessibility={props.active ? "auto" : "no-hide-descendants"}
+      style={[StyleSheet.absoluteFill, { zIndex: props.depth + 1 }, animatedStyle]}
+    >
+      {props.children}
+    </Animated.View>
+  );
+}
+
+function AndroidSettingsStackStage(props: {
+  readonly base?: ReactNode;
+  readonly entries: readonly AndroidSettingsStackEntry[];
+  readonly swipeBackEnabled: boolean;
+  readonly entryInsets?: ReturnType<typeof useSafeAreaInsets>;
+}) {
+  const hasBase = props.base !== undefined;
+  const depthOffset = hasBase ? 1 : 0;
+  const targetDepth = hasBase ? props.entries.length : Math.max(0, props.entries.length - 1);
+  const glass = useOptionalLiquidGlass();
+  const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
+  const isRtl = I18nManager.isRTL;
+
+  const [snapshot, setSnapshot] = useState<{
+    readonly entries: readonly AndroidSettingsStackEntry[];
+    readonly exiting: readonly AndroidSettingsStackEntry[];
+  }>(() => ({ entries: props.entries, exiting: [] }));
+
+  if (!sameEntryKeys(snapshot.entries, props.entries)) {
+    const isPop =
+      props.entries.length < snapshot.entries.length &&
+      props.entries.every((entry, index) => snapshot.entries[index]?.key === entry.key);
+    setSnapshot({
+      entries: props.entries,
+      exiting: isPop ? snapshot.entries.slice(props.entries.length) : [],
+    });
+  }
+
+  const displayEntries =
+    snapshot.exiting.length > 0 ? [...props.entries, ...snapshot.exiting] : props.entries;
+
+  const widthSv = useSharedValue(0);
+  const depthSv = useSharedValue(targetDepth);
+  const dragStartDepthSv = useSharedValue(targetDepth);
+  const pendingDepthSv = useSharedValue(-1);
+  const targetDepthSv = useSharedValue(targetDepth);
+
+  const [finishPopTransition] = useState(() => (settledDepth: number) => {
+    setSnapshot((current) =>
+      current.exiting.length > 0 && current.entries.length <= settledDepth
+        ? { entries: current.entries, exiting: [] }
+        : current,
+    );
+  });
+
+  const commitBack = () => {
+    if (rootNavigationRef.canGoBack()) {
+      rootNavigationRef.goBack();
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps shared stack depth synced for swipe-back worklets
+  useEffect(() => {
+    targetDepthSv.set(targetDepth);
+  }, [targetDepth, targetDepthSv]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Reanimated horizontal push/pop transitions beneath stationary chrome
+  useEffect(() => {
+    if (pendingDepthSv.get() === targetDepth) {
+      pendingDepthSv.set(-1);
+      return;
+    }
+    pendingDepthSv.set(-1);
+    const duration = scaleAnimationDuration(260, animationSpeed);
+    depthSv.set(
+      withTiming(
+        targetDepth,
+        {
+          duration,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        },
+        (finished) => {
+          if (finished) {
+            runOnJS(finishPopTransition)(targetDepth);
+          }
+        },
+      ),
+    );
+  }, [animationSpeed, depthSv, finishPopTransition, pendingDepthSv, targetDepth]);
+
+  const topLiveEntry = props.entries.at(-1);
+  const canSwipeBack =
+    props.swipeBackEnabled && targetDepth > 0 && topLiveEntry?.guardBack !== true;
+  const snapDuration = scaleAnimationDuration(240, animationSpeed);
+
+  const panGesture = createPanGesture()
+    .enabled(canSwipeBack)
+    .hitSlop(isRtl ? { right: 0, width: 52 } : { left: 0, width: 52 })
+    .activeOffsetX(isRtl ? [-9999, -20] : [20, 9999])
+    .failOffsetY([-12, 12])
+    .onStart(() => {
+      cancelAnimation(depthSv);
+      dragStartDepthSv.set(depthSv.get());
+      pendingDepthSv.set(-1);
+    })
+    .onUpdate((event) => {
+      const width = widthSv.get();
+      const target = targetDepthSv.get();
+      if (width <= 0 || target <= 0) return;
+      const dragDelta = isRtl ? -event.translationX : event.translationX;
+      const minDepth = target - 1;
+      const next = dragStartDepthSv.get() - dragDelta / width;
+      depthSv.set(Math.min(target, Math.max(minDepth, next)));
+    })
+    .onEnd((event) => {
+      const width = widthSv.get();
+      const target = targetDepthSv.get();
+      if (target <= 0) return;
+      const dragDelta = isRtl ? -event.translationX : event.translationX;
+      const velocityDelta = isRtl ? -event.velocityX : event.velocityX;
+      const shouldPop = velocityDelta > 480 || (width > 0 && dragDelta > width * 0.28);
+      const nextDepth = shouldPop ? target - 1 : target;
+      pendingDepthSv.set(shouldPop ? nextDepth : -1);
+      depthSv.set(
+        withTiming(
+          nextDepth,
+          {
+            duration: snapDuration,
+            easing: Easing.out(Easing.cubic),
+            reduceMotion: ReduceMotion.System,
+          },
+          (finished) => {
+            if (finished && shouldPop) {
+              runOnJS(finishPopTransition)(nextDepth);
+            }
+          },
+        ),
+      );
+      if (shouldPop) {
+        runOnJS(commitBack)();
+      }
+    });
+
+  return (
+    <GestureDetector gesture={panGesture}>
+      <View
+        className="flex-1 overflow-hidden bg-transparent"
+        onLayout={(event) => {
+          const nextWidth = event.nativeEvent.layout.width;
+          if (nextWidth > 0 && nextWidth !== widthSv.get()) {
+            widthSv.set(nextWidth);
+          }
+        }}
+      >
+        {hasBase ? (
+          <SettingsStackSlideSlot
+            depth={0}
+            active={props.entries.length === 0}
+            widthSv={widthSv}
+            depthSv={depthSv}
+            isRtl={isRtl}
+          >
+            {props.base}
+          </SettingsStackSlideSlot>
+        ) : null}
+        {displayEntries.map((entry, index) => {
+          const active = index === props.entries.length - 1;
+          const slotContent = (
+            <SettingsStackEntryActivityContext value={{ active }}>
+              {entry.render()}
+            </SettingsStackEntryActivityContext>
+          );
+          return (
+            <SettingsStackSlideSlot
+              key={entry.key}
+              depth={index + depthOffset}
+              active={active}
+              widthSv={widthSv}
+              depthSv={depthSv}
+              isRtl={isRtl}
+            >
+              {props.entryInsets ? (
+                <SafeAreaInsetsContext value={props.entryInsets}>
+                  {slotContent}
+                </SafeAreaInsetsContext>
+              ) : (
+                slotContent
+              )}
+            </SettingsStackSlideSlot>
+          );
+        })}
+      </View>
+    </GestureDetector>
+  );
+}
 
 export function SettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
   const gt = useGT();
   const root = useAndroidWorkspaceRoot();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const settingsStack = useAndroidSettingsStack();
+  const floatingTabsEnabled = useAndroidFloatingTabs();
+  const enabledTabs = useEnabledNavigationTabs();
+  const { scale, fabSize } = useAndroidControlSizing();
+  const floatingTabs = floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize);
+  const insets = useSafeAreaInsets();
   const split = root?.settingsOpen === true && layout.usesSplitView;
   const [visited, setVisited] = useState(split);
   if (split && !visited) setVisited(true);
-  const emptyDetail = split && root.settingsPage === null;
+
+  if (!layout.usesSplitView) {
+    const onHomeOrSettings =
+      settingsStack.visibleRouteName === "Home" || isSettingsRoute(settingsStack.visibleRouteName);
+    const compactEntryInsets = floatingTabsEnabled
+      ? {
+          ...insets,
+          bottom: insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + floatingTabs.height,
+        }
+      : { ...insets, bottom: 0 };
+
+    return (
+      <WorkspaceAppBarScope enabled={onHomeOrSettings}>
+        <AndroidSettingsStackStage
+          base={props.children}
+          entries={settingsStack.entries}
+          swipeBackEnabled={onHomeOrSettings}
+          entryInsets={compactEntryInsets}
+        />
+      </WorkspaceAppBarScope>
+    );
+  }
+
+  const detailEntries = settingsStack.entries.filter((entry) => entry.name !== "Settings");
+  const emptyDetail = split && detailEntries.length === 0 && root.settingsPage === null;
   const route = root?.settingsRoute ?? SETTINGS_LIST_ROUTE;
 
   return (
@@ -39,24 +331,30 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
       <View className="flex-1 overflow-hidden">
         <View
           className="flex-1"
-          pointerEvents={emptyDetail ? "none" : "auto"}
-          accessibilityElementsHidden={emptyDetail}
-          importantForAccessibility={emptyDetail ? "no-hide-descendants" : "auto"}
-          style={emptyDetail ? { opacity: 0 } : undefined}
+          pointerEvents={split ? "none" : "auto"}
+          accessibilityElementsHidden={split}
+          importantForAccessibility={split ? "no-hide-descendants" : "auto"}
+          style={split ? { opacity: 0 } : undefined}
         >
           {props.children}
         </View>
-        {emptyDetail ? (
+        {split ? (
           <View className="absolute inset-0">
-            <NavigationRouteContext value={route}>
-              <SettingsScreen title={gt("Settings")} workspaceRoot>
-                <View className="flex-1 items-center justify-center p-6">
-                  <AppText className="text-foreground-muted">
-                    <T>Select a setting</T>
-                  </AppText>
-                </View>
-              </SettingsScreen>
-            </NavigationRouteContext>
+            <WorkspaceAppBarScope enabled>
+              {emptyDetail ? (
+                <NavigationRouteContext value={route}>
+                  <SettingsScreen title={gt("Settings")} workspaceRoot>
+                    <View className="flex-1 items-center justify-center p-6">
+                      <AppText className="text-foreground-muted">
+                        <T>Select a setting</T>
+                      </AppText>
+                    </View>
+                  </SettingsScreen>
+                </NavigationRouteContext>
+              ) : (
+                <AndroidSettingsStackStage entries={detailEntries} swipeBackEnabled={false} />
+              )}
+            </WorkspaceAppBarScope>
           </View>
         ) : null}
       </View>

@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { NavigationRouteContext } from "@react-navigation/native";
 import { type RefObject, use, useRef, useState } from "react";
 import { Keyboard, type TextInputInstance, View } from "react-native";
 import { useHardwareBack } from "../../lib/backHandler";
@@ -8,6 +9,7 @@ import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { isSettingsRoute } from "../../features/settings/settings-navigation";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
@@ -83,9 +85,16 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inFormSheet = use(RoutedFormSheetContext);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
   const { themeVariables } = useAppearancePreferences();
-  const inWorkspace = useHasWorkspaceAppBar();
+  const route = use(NavigationRouteContext);
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
+  const inWorkspace =
+    useHasWorkspaceAppBar() &&
+    !props.sheet &&
+    !inFormSheet &&
+    !closeInspector &&
+    props.onClose === undefined &&
+    (route === undefined || route.name === "Home" || isSettingsRoute(route.name));
   // A bottom sheet owns the pull at its top, so refresh needs a button there.
   const inBottomSheet = use(BottomSheetContext);
   const inline = search?.mode === "inline";
@@ -117,38 +126,6 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       />
     ) : null;
 
-  if (inWorkspace) {
-    const menu = props.menus?.[0];
-    const icon = typeof menu?.icon === "string" ? menu.icon : menu?.icon.android;
-    return (
-      <WorkspaceAppBar
-        title={props.title}
-        titleContent={props.titleContent}
-        search={
-          search
-            ? {
-                accessibilityLabel: searchLabel,
-                active: searching,
-                field: searchField,
-                onOpen: openSearch,
-                onClose: closeSearch,
-              }
-            : undefined
-        }
-        filter={
-          menu
-            ? {
-                accessibilityLabel: menu.title,
-                customized: icon?.endsWith(".fill") === true,
-                actions: menuActionsFromAppBarItems(menu.items),
-                onSelect: (id) => selectMenuItem(menu.items, id),
-              }
-            : undefined
-        }
-      />
-    );
-  }
-
   const menuView = props.menus?.map((menu) => (
     <AndroidAnchoredMenu
       key={menu.title}
@@ -172,6 +149,69 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       />
     </View>
   ) : null;
+
+  if (inWorkspace) {
+    const useSingleFilter = props.menus?.length === 1 && !props.trailing && !confirmButton;
+    const filterMenu = useSingleFilter ? props.menus?.[0] : undefined;
+    const filterIcon =
+      filterMenu === undefined
+        ? undefined
+        : typeof filterMenu.icon === "string"
+          ? filterMenu.icon
+          : filterMenu.icon.android;
+    const leadingButton =
+      props.leading ??
+      (sidebarToggle ? (
+        <AndroidHeaderIconButton
+          accessibilityLabel={sidebarToggle.accessibilityLabel}
+          icon={sidebarToggle.icon}
+          onPress={sidebarToggle.onPress}
+        />
+      ) : undefined);
+    const trailingItems =
+      !useSingleFilter && (menuView?.length || props.trailing || confirmButton) ? (
+        <>
+          {menuView}
+          {props.trailing}
+          {confirmButton}
+        </>
+      ) : undefined;
+    return (
+      <WorkspaceAppBar
+        title={props.title}
+        titleContent={props.titleContent}
+        subtitle={props.subtitle}
+        onBack={props.onBack}
+        guardBack={props.guardBack}
+        leading={leadingButton}
+        actions={actions}
+        trailing={trailingItems}
+        search={
+          search
+            ? {
+                accessibilityLabel: searchLabel,
+                placeholder: search.placeholder,
+                inline,
+                active: searching,
+                field: searchField,
+                onOpen: openSearch,
+                onClose: closeSearch,
+              }
+            : undefined
+        }
+        filter={
+          filterMenu
+            ? {
+                accessibilityLabel: filterMenu.title,
+                customized: filterIcon?.endsWith(".fill") === true,
+                actions: menuActionsFromAppBarItems(filterMenu.items),
+                onSelect: (id) => selectMenuItem(filterMenu.items, id),
+              }
+            : undefined
+        }
+      />
+    );
+  }
   const options =
     props.embedded || props.sheet ? null : (
       <NativeStackScreenOptions

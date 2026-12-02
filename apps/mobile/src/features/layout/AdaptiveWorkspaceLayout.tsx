@@ -624,17 +624,11 @@ function AdaptiveWorkspaceLayoutContent(
     handleSelectDetail({ name: "Thread", params });
 
   const projects = useProjects();
-  const compactAndroidSettingsSubpage =
+  const compactAndroidOnHomeOrSettings =
     Platform.OS === "android" &&
     !layout.usesSplitView &&
-    !androidSettingsOpen &&
-    Boolean(androidRoot?.compactSettingsTab) &&
-    props.workspaceRouteName !== undefined &&
-    isSettingsRoute(props.workspaceRouteName);
-  const compactAndroidSettings =
-    Platform.OS === "android" &&
-    !layout.usesSplitView &&
-    (androidSettingsOpen || compactAndroidSettingsSubpage);
+    (props.workspaceRouteName === "Home" ||
+      (props.workspaceRouteName !== undefined && isSettingsRoute(props.workspaceRouteName)));
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = () => {
     const state = rootStackState(navigation);
@@ -1156,11 +1150,10 @@ function AdaptiveWorkspaceLayoutContent(
             <WorkspaceSettledContentWidthContext
               value={Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null}
             >
-              {/* Compact Settings keeps the bottom navigation under all of its pages. */}
+              {/* Keep Home and Settings on raw safeAreaInsets here so subpage pushes never shift base tabs; split workspace pages pad below the floating pill. */}
               <SafeAreaInsetsContext
                 value={
-                  floatingTabsEnabled &&
-                  (compactAndroidSettings || (layout.usesSplitView && workspacePage))
+                  floatingTabsEnabled && layout.usesSplitView && workspacePage
                     ? {
                         ...safeAreaInsets,
                         bottom:
@@ -1169,9 +1162,7 @@ function AdaptiveWorkspaceLayoutContent(
                           FLOATING_TABS.edge +
                           floatingTabs.height,
                       }
-                    : compactAndroidSettings
-                      ? { ...safeAreaInsets, bottom: 0 }
-                      : safeAreaInsets
+                    : safeAreaInsets
                 }
               >
                 <View className="flex-1">
@@ -1181,13 +1172,13 @@ function AdaptiveWorkspaceLayoutContent(
                 </View>
               </SafeAreaInsetsContext>
               {floatingTabsEnabled &&
-              (compactAndroidSettings || (layout.usesSplitView && workspacePage)) ? (
+              (compactAndroidOnHomeOrSettings || (layout.usesSplitView && workspacePage)) ? (
                 <FloatingWorkspaceTabs
                   paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  fillWidth={compactAndroidSettings}
+                  fillWidth={compactAndroidOnHomeOrSettings}
                   onNewThread={handleStartNewTask}
                 />
-              ) : compactAndroidSettings ? (
+              ) : compactAndroidOnHomeOrSettings ? (
                 <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
               ) : null}
             </WorkspaceSettledContentWidthContext>

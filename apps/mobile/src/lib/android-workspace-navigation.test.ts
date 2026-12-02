@@ -4,6 +4,7 @@ import {
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
+import { projectAndroidSettingsStackRoutes } from "../features/settings/android-settings-stack-context";
 import {
   androidWorkspaceDestinationAnimation,
   linkedThreadStep,
@@ -294,5 +295,66 @@ describe("Android Settings tab", () => {
     ];
     expect(androidWorkspaceDestinationAnimation(splitRoutes[2]!, splitRoutes, true)).toBe("none");
     expect(androidWorkspaceDestinationAnimation(splitRoutes[3]!, splitRoutes, true)).toBe("fade");
+  });
+
+  it("projects Home + Settings subroutes into the stationary-chrome overlay stack", () => {
+    const homeOnly = [{ key: "home", name: "Home" }];
+    expect(projectAndroidSettingsStackRoutes(homeOnly, false)).toEqual({
+      stackRoutes: homeOnly,
+      settingsRoutes: [],
+    });
+
+    const compactSingle = [
+      { key: "home", name: "Home" },
+      { key: "appearance", name: "SettingsAppearance" },
+    ];
+    expect(projectAndroidSettingsStackRoutes(compactSingle, false)).toEqual({
+      stackRoutes: [{ key: "home", name: "Home" }],
+      settingsRoutes: [{ key: "appearance", name: "SettingsAppearance" }],
+    });
+
+    const compactNested = [
+      { key: "home", name: "Home" },
+      { key: "appearance", name: "SettingsAppearance" },
+      { key: "dev-glass", name: "SettingsDevGlass" },
+    ];
+    expect(projectAndroidSettingsStackRoutes(compactNested, false)).toEqual({
+      stackRoutes: [{ key: "home", name: "Home" }],
+      settingsRoutes: [
+        { key: "appearance", name: "SettingsAppearance" },
+        { key: "dev-glass", name: "SettingsDevGlass" },
+      ],
+    });
+
+    const withThread = [
+      { key: "home", name: "Home" },
+      { key: "thread", name: "Thread" },
+    ];
+    expect(projectAndroidSettingsStackRoutes(withThread, false)).toEqual({
+      stackRoutes: withThread,
+      settingsRoutes: [],
+    });
+
+    const splitSettings = [
+      { key: "home", name: "Home" },
+      { key: "settings", name: "Settings" },
+      { key: "appearance", name: "SettingsAppearance" },
+    ];
+    expect(projectAndroidSettingsStackRoutes(splitSettings, true)).toEqual({
+      stackRoutes: [{ key: "home", name: "Home" }],
+      settingsRoutes: [
+        { key: "settings", name: "Settings" },
+        { key: "appearance", name: "SettingsAppearance" },
+      ],
+    });
+
+    const splitStandaloneAccount = [
+      { key: "home", name: "Home" },
+      { key: "usage-account", name: "SettingsUsageAccount" },
+    ];
+    expect(projectAndroidSettingsStackRoutes(splitStandaloneAccount, true)).toEqual({
+      stackRoutes: splitStandaloneAccount,
+      settingsRoutes: [],
+    });
   });
 });

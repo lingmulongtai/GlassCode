@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { NavigationContext } from "@react-navigation/native";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   createContext,
@@ -11,22 +12,41 @@ import {
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import {
+  SettingsStackEntryActivityContext,
+  useAndroidSettingsStack,
+} from "../../features/settings/android-settings-stack-context";
+import { useHardwareBack } from "../../lib/backHandler";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
-import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
+import { AndroidHeaderIconButton, type AndroidHeaderAction } from "./AndroidScreenHeader.android";
+import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText } from "./AppText";
 import {
   GlassHeaderOverlayHostedContext,
   GlassHeaderTopInsetContext,
 } from "./GlassHeaderOverlayContext";
 import { GlassSurface } from "./GlassSurface";
+import { splitAndroidHeaderActions } from "./headerMenu.android";
+import { usePaneRole } from "./Pane";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
+
+const NOOP_SUBSCRIBE = () => () => {};
 
 export interface WorkspaceAppBarProps {
   readonly title: string;
   readonly titleContent?: ReactNode;
+  readonly subtitle?: string | null;
+  readonly onBack?: () => void;
+  readonly guardBack?: boolean;
+  readonly leading?: ReactNode;
+  readonly actions?: ReadonlyArray<AndroidHeaderAction>;
+  readonly trailing?: ReactNode;
   readonly search?: {
     readonly accessibilityLabel: string;
+    readonly placeholder?: string;
+    readonly inline?: boolean;
     readonly active: boolean;
     readonly field: ReactNode;
     readonly onOpen: () => void;
@@ -85,18 +105,24 @@ export function WorkspaceAppBarScope(props: {
 }) {
   const [store] = useState(createWorkspaceAppBarStore);
   const enabled = props.enabled ?? true;
+  const hasContent = useSyncExternalStore(
+    store.subscribe,
+    () => store.get() !== null,
+    () => false,
+  );
+  const overlayVisible = enabled && hasContent;
   const insets = useSafeAreaInsets();
   const [measuredHeight, setMeasuredHeight] = useState(0);
   const estimatedHeight = Math.max(insets.top, 12) + 84;
-  const headerInset = enabled ? (measuredHeight > 0 ? measuredHeight : estimatedHeight) : 0;
+  const headerInset = overlayVisible ? (measuredHeight > 0 ? measuredHeight : estimatedHeight) : 0;
 
   return (
     <WorkspaceAppBarStoreContext value={enabled ? store : null}>
-      <GlassHeaderOverlayHostedContext value={enabled}>
+      <GlassHeaderOverlayHostedContext value={overlayVisible}>
         <GlassHeaderTopInsetContext value={headerInset}>
           <View className="flex-1">
             {props.children}
-            {enabled ? (
+            {overlayVisible ? (
               <View
                 pointerEvents="box-none"
                 style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
@@ -125,20 +151,55 @@ export function useHasWorkspaceAppBar() {
   return use(WorkspaceAppBarStoreContext) !== null;
 }
 
-/** Shows a tab's header in the enclosing scope's bar, or inline outside one. */
+/** Shows a screen's header in the enclosing stationary bar, or inline outside one. */
 export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   const store = use(WorkspaceAppBarStoreContext);
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const settingsStack = useAndroidSettingsStack();
+  const stackEntryActivity = use(SettingsStackEntryActivityContext);
+  const inSidebar = usePaneRole() === "sidebar";
+  const navigation = use(NavigationContext);
   const [owner] = useState(() => ({}));
   // A retained tab stays mounted while hidden and still re-renders, so only the shown tab writes.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const routeFocused = useSyncExternalStore(
+    (onStoreChange) => {
+      if (!navigation) return NOOP_SUBSCRIBE;
+      const unsubFocus = navigation.addListener("focus", onStoreChange);
+      const unsubBlur = navigation.addListener("blur", onStoreChange);
+      return () => {
+        unsubFocus();
+        unsubBlur();
+      };
+    },
+    () => navigation?.isFocused() ?? true,
+    () => true,
+  );
+  const splitDetailEmpty =
+    settingsStack.entries.filter((entry) => entry.name !== "Settings").length === 0;
+  const stackActive =
+    stackEntryActivity !== null
+      ? stackEntryActivity.active
+      : inSidebar
+        ? true
+        : layout.usesSplitView
+          ? splitDetailEmpty
+          : settingsStack.entries.length === 0;
+  const active = Boolean(store) && tabActive && routeFocused && stackActive;
+
+  useHardwareBack(Boolean(active && props.guardBack && props.onBack), () => {
+    props.onBack?.();
+    return true;
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects this tab's header into the out-of-tree workspace bar after every commit
   useLayoutEffect(() => {
-    if (tabActive) store?.set(owner, props);
+    if (active) store?.set(owner, props);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the workspace bar when this tab hides or unmounts
   useLayoutEffect(
-    () => (store && tabActive ? () => store.clear(owner) : undefined),
-    [store, owner, tabActive],
+    () => (store && active ? () => store.clear(owner) : undefined),
+    [store, owner, active],
   );
   return store ? null : <WorkspaceAppBarView {...props} />;
 }
@@ -153,8 +214,15 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { scale } = useAndroidControlSizing();
+  const [headerWidth, setHeaderWidth] = useState(0);
   const { search, filter } = props;
+  const inlineSearch = search?.inline === true;
   const searching = search?.active === true;
+  const { visibleActions, overflowActions } = splitAndroidHeaderActions(
+    props.actions ?? [],
+    headerWidth >= 600,
+  );
+  const hasLeading = Boolean(props.onBack || props.leading);
 
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
@@ -174,6 +242,55 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       )}
     </AndroidAnchoredMenu>
   ) : null;
+
+  const actionButtons = (
+    <>
+      {visibleActions.map((action) =>
+        action.loading ? (
+          <View
+            key={action.accessibilityLabel}
+            accessibilityLabel={action.accessibilityLabel}
+            className="size-12 items-center justify-center"
+          >
+            <AppActivityIndicator colorClassName="accent-header-foreground" />
+          </View>
+        ) : (
+          <AndroidHeaderIconButton
+            key={action.accessibilityLabel}
+            accessibilityLabel={action.accessibilityLabel}
+            disabled={action.disabled}
+            selected={action.selected}
+            icon={action.icon}
+            iconScale={action.iconScale}
+            onPress={action.onPress}
+          />
+        ),
+      )}
+      {overflowActions.length > 0 ? (
+        <AndroidAnchoredMenu
+          actions={overflowActions.map((action, index) => ({
+            id: String(index),
+            title: action.accessibilityLabel,
+            subtitle: action.subtitle,
+            state: action.selected ? "on" : undefined,
+            attributes: {
+              disabled: Boolean(action.disabled),
+              destructive: action.destructive,
+            },
+          }))}
+          onPressAction={({ nativeEvent }) => overflowActions[Number(nativeEvent.event)]?.onPress()}
+        >
+          {(open) => (
+            <AndroidHeaderIconButton
+              accessibilityLabel={gt("More actions")}
+              icon="ellipsis"
+              onPress={open}
+            />
+          )}
+        </AndroidAnchoredMenu>
+      ) : null}
+    </>
+  );
 
   return (
     <GlassSurface
@@ -195,10 +312,11 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       shaderRimShine={0}
       saturation={1}
       forceNested={false}
+      onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
       style={{
         paddingTop: Math.max(insets.top, 12) + 12,
         paddingBottom: 16,
-        paddingLeft: searching ? 12 : 20,
+        paddingLeft: searching || hasLeading ? 12 : 20,
         paddingRight: 12,
         minHeight: Math.max(insets.top, 12) + 84,
         justifyContent: "center",
@@ -207,34 +325,77 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
     >
       {searching ? (
         <View className="min-h-12 flex-row items-center gap-1.5">
-          <AndroidHeaderIconButton
-            accessibilityLabel={gt("Close search")}
-            icon="arrow.left"
-            onPress={search.onClose}
-          />
+          {inlineSearch ? (
+            props.onBack ? (
+              <AndroidHeaderIconButton
+                accessibilityLabel={gt("Navigate up")}
+                icon="arrow.left"
+                onPress={props.onBack}
+              />
+            ) : null
+          ) : (
+            <AndroidHeaderIconButton
+              accessibilityLabel={gt("Close search")}
+              icon="arrow.left"
+              onPress={search.onClose}
+            />
+          )}
           {search.field}
           {filterMenu}
+          {props.trailing}
         </View>
       ) : (
         <View className="min-h-12 flex-row items-center gap-2">
+          {hasLeading ? (
+            <View collapsable={false} className="flex-row items-center gap-1">
+              {props.onBack ? (
+                <AndroidHeaderIconButton
+                  accessibilityLabel={gt("Navigate up")}
+                  icon="arrow.left"
+                  onPress={props.onBack}
+                />
+              ) : null}
+              {props.leading}
+            </View>
+          ) : null}
           <View className="min-w-0 flex-1 justify-center">
-            {props.titleContent ?? (
-              <AppText
-                numberOfLines={1}
-                className="font-t3-bold"
-                style={{
-                  color: "#FFFFFF",
-                  fontSize: Math.round(28 * scale),
-                  lineHeight: Math.round(34 * scale),
-                  letterSpacing: -0.5,
-                }}
-              >
-                {props.title}
-              </AppText>
+            {props.titleContent ? (
+              props.titleContent
+            ) : (
+              <>
+                <AppText
+                  numberOfLines={1}
+                  className="font-t3-bold"
+                  style={{
+                    color: "#FFFFFF",
+                    fontSize: Math.round((hasLeading ? 26 : 28) * scale),
+                    lineHeight: Math.round((hasLeading ? 32 : 34) * scale),
+                    letterSpacing: -0.5,
+                  }}
+                >
+                  {props.title}
+                </AppText>
+                {props.subtitle ? (
+                  <AppText
+                    numberOfLines={1}
+                    style={{
+                      color: "rgba(255, 255, 255, 0.74)",
+                      fontSize: Math.round(14 * scale),
+                      lineHeight: Math.round(19 * scale),
+                    }}
+                  >
+                    {props.subtitle}
+                  </AppText>
+                ) : null}
+              </>
             )}
           </View>
-          {search || filterMenu ? (
-            <View className="flex-row items-center gap-1.5">
+          {search ||
+          filterMenu ||
+          visibleActions.length > 0 ||
+          overflowActions.length > 0 ||
+          props.trailing ? (
+            <View collapsable={false} className="flex-row items-center gap-1.5">
               {search ? (
                 <AndroidHeaderIconButton
                   accessibilityLabel={search.accessibilityLabel}
@@ -242,7 +403,9 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                   onPress={search.onOpen}
                 />
               ) : null}
+              {actionButtons}
               {filterMenu}
+              {props.trailing}
             </View>
           ) : null}
         </View>

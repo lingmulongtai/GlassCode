@@ -9,6 +9,7 @@ import { rootNavigationRef } from "../../../lib/rootNavigation";
 import { nativeArgbColor, T3GlassNavigationBarView } from "../../../native/T3LiquidGlass";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
+import { useAndroidSettingsStack } from "../../settings/android-settings-stack-context";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
@@ -49,6 +50,7 @@ export function AndroidWorkspaceNavigation(props: {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const root = useAndroidWorkspaceRoot();
+  const settingsStack = useAndroidSettingsStack();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
@@ -64,6 +66,7 @@ export function AndroidWorkspaceNavigation(props: {
   const compact = !layout.usesSplitView;
   const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
   const settingsSelected = Boolean(root?.settingsOpen || (compact && root?.compactSettingsTab));
+  const hasSettingsSubpage = settingsStack.entries.length > 0;
   const selectedTab = selectedNavigationTab(
     order,
     workspace.state.selectedTab,
@@ -100,7 +103,7 @@ export function AndroidWorkspaceNavigation(props: {
         safeAreaBottom={insets.bottom}
         headerHeight={toolbar.height}
         pagerPosition={-1}
-        useLivePager={!rail && !layout.usesSplitView && !root?.settingsOpen}
+        useLivePager={!rail && !layout.usesSplitView && !root?.settingsOpen && !hasSettingsSubpage}
         actionColor={nativeArgbColor(colors["--color-primary"])}
         actionContentColor={nativeArgbColor(colors["--color-primary-foreground"])}
         onTabSelected={(event) => {

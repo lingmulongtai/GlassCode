@@ -10,6 +10,7 @@ import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
@@ -199,6 +200,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const { editor, setEditor } = useScheduledTaskEditor();
   const environmentId = editor?.environmentId ?? null;
   const projectId = editor?.draft.projectId ?? null;
@@ -269,7 +271,8 @@ export function ScheduledTaskThreadPickerRouteScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           paddingHorizontal: 16,
-          paddingTop: 16,
+          paddingTop:
+            (Platform.OS === "android" && glassHeaderTopInset > 0 ? glassHeaderTopInset : 0) + 16,
           paddingBottom: searchToolbarInset
             ? searchToolbarInset + 16
             : Math.max(insets.bottom, 16) + 16,

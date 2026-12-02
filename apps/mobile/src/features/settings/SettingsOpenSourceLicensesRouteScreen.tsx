@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 
@@ -53,6 +54,7 @@ export function SettingsOpenSourceLicensesRouteScreen() {
   const messages = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const [query, setQuery] = useState("");
   const search = {
     value: query,
@@ -94,6 +96,8 @@ export function SettingsOpenSourceLicensesRouteScreen() {
         renderScrollComponent={NativeScrollView}
         className="flex-1"
         contentContainerStyle={{
+          paddingTop:
+            Platform.OS === "android" && glassHeaderTopInset > 0 ? glassHeaderTopInset : 0,
           paddingBottom:
             searchInset + (Platform.OS === "ios" ? 18 : Math.max(insets.bottom, 18) + 18),
         }}
