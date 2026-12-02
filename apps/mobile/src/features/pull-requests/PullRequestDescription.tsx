@@ -14,6 +14,7 @@ import { pullRequestImageSource } from "./pullRequestMediaSource";
 import { markdownReferenceDefinitions, parseMarkdownDocument } from "../../lib/markdownDocument";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { cn } from "../../lib/cn";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal";
@@ -42,8 +43,9 @@ export function PullRequestDescription(props: {
   const mediaContext = useContext(PullRequestMediaContext);
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const androidCardSurface = isDark ? "#0d1629" : "#f5f8fd";
-  const fadeColor = Platform.OS === "android" ? androidCardSurface : colors["--color-screen"];
+  const isAndroid = Platform.OS === "android";
+  const androidCardSurface = isDark ? "#141826" : "#f6f8fc";
+  const fadeColor = isAndroid ? androidCardSurface : colors["--color-screen"];
   const content = useMemo(() => {
     const document = parseMarkdownDocument(props.markdown);
     const content = pullRequestDescriptionContent(
@@ -66,66 +68,61 @@ export function PullRequestDescription(props: {
     });
   const canCollapse = collapse !== undefined && bodyHeight > COLLAPSED_HEIGHT;
   const collapsed = canCollapse && !expanded;
-  return (
-    <View className="gap-5">
-      <View
-        className="gap-3"
-        style={
-          Platform.OS === "android"
-            ? {
-                borderRadius: 22,
-                borderWidth: 1,
-                borderColor: isDark ? "rgba(255, 255, 255, 0.15)" : "rgba(15, 23, 42, 0.10)",
-                backgroundColor: androidCardSurface,
-                padding: 16,
-              }
-            : undefined
-        }
-      >
-        <PullRequestSectionHeading>
-          <T>Description</T>
-        </PullRequestSectionHeading>
-        {props.markdown.trim() ? (
-          <View className="overflow-hidden">
+  const descriptionInner = (
+    <>
+      <PullRequestSectionHeading>
+        <T>Description</T>
+      </PullRequestSectionHeading>
+      {props.markdown.trim() ? (
+        <View className="overflow-hidden">
+          <View
+            style={{
+              height: expanded ? bodyHeight : Math.min(bodyHeight, COLLAPSED_HEIGHT),
+              overflow: "hidden",
+            }}
+          >
             <View
-              style={{
-                height: expanded ? bodyHeight : Math.min(bodyHeight, COLLAPSED_HEIGHT),
-                overflow: "hidden",
-              }}
+              style={{ position: "absolute", top: 0, left: 0, right: 0 }}
+              onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}
             >
-              <View
-                style={{ position: "absolute", top: 0, left: 0, right: 0 }}
-                onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}
-              >
-                <PullRequestMarkdown
-                  markdown={props.markdown}
-                  onTaskListChange={props.onTaskListChange}
-                />
-              </View>
+              <PullRequestMarkdown
+                markdown={props.markdown}
+                onTaskListChange={props.onTaskListChange}
+              />
             </View>
-            {collapsed ? (
-              <View
-                pointerEvents="none"
-                style={[StyleSheet.absoluteFill, { top: undefined, height: 80, zIndex: 1 }]}
-              >
-                <Svg width="100%" height={80}>
-                  <Defs>
-                    <LinearGradient
-                      id="description-fade"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="80"
-                      gradientUnits="userSpaceOnUse"
-                    >
-                      <Stop offset="0" stopColor={fadeColor} stopOpacity={0} />
-                      <Stop offset="0.5" stopColor={fadeColor} stopOpacity={0.94} />
-                      <Stop offset="0.72" stopColor={fadeColor} stopOpacity={1} />
-                      <Stop offset="1" stopColor={fadeColor} stopOpacity={1} />
-                    </LinearGradient>
-                  </Defs>
-                  <Rect width="100%" height="100%" fill="url(#description-fade)" />
-                </Svg>
+          </View>
+          {collapsed ? (
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { top: undefined, height: 80, zIndex: 1 }]}
+            >
+              <Svg width="100%" height={80}>
+                <Defs>
+                  <LinearGradient
+                    id="description-fade"
+                    x1="0"
+                    y1="0"
+                    x2="0"
+                    y2="80"
+                    gradientUnits="userSpaceOnUse"
+                  >
+                    <Stop offset="0" stopColor={fadeColor} stopOpacity={0} />
+                    <Stop
+                      offset={isAndroid ? "0.55" : "0.5"}
+                      stopColor={fadeColor}
+                      stopOpacity={isAndroid ? 0.72 : 0.94}
+                    />
+                    <Stop
+                      offset={isAndroid ? "0.82" : "0.72"}
+                      stopColor={fadeColor}
+                      stopOpacity={isAndroid ? 0.9 : 1}
+                    />
+                    <Stop offset="1" stopColor={fadeColor} stopOpacity={isAndroid ? 0.94 : 1} />
+                  </LinearGradient>
+                </Defs>
+                <Rect width="100%" height="100%" fill="url(#description-fade)" />
+              </Svg>
+              {!isAndroid ? (
                 <View
                   style={{
                     position: "absolute",
@@ -136,54 +133,70 @@ export function PullRequestDescription(props: {
                     backgroundColor: fadeColor,
                   }}
                 />
-              </View>
-            ) : null}
-            {collapse !== undefined && canCollapse ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded }}
-                accessibilityLabel={
-                  expanded ? gt("Collapse description") : gt("Expand description")
-                }
-                onPress={() => {
-                  if (expanded) collapse.onCollapse();
-                  collapse.onExpandedChange(!expanded);
-                }}
-                style={
-                  collapsed
-                    ? { position: "absolute", bottom: 2, left: 0, right: 0, height: 44, zIndex: 2 }
-                    : undefined
-                }
-                className="min-h-11 flex-row items-center justify-center py-2 active:opacity-70"
+              ) : null}
+            </View>
+          ) : null}
+          {collapse !== undefined && canCollapse ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              accessibilityLabel={expanded ? gt("Collapse description") : gt("Expand description")}
+              onPress={() => {
+                if (expanded) collapse.onCollapse();
+                collapse.onExpandedChange(!expanded);
+              }}
+              style={
+                collapsed
+                  ? { position: "absolute", bottom: 2, left: 0, right: 0, height: 44, zIndex: 2 }
+                  : undefined
+              }
+              className="min-h-11 flex-row items-center justify-center py-2 active:opacity-70"
+            >
+              <View
+                className={cn(
+                  "flex-row items-center gap-1 rounded-full px-3.5 py-1.5",
+                  isAndroid &&
+                    (isDark
+                      ? "border border-white/15 bg-white/10"
+                      : "border border-black/10 bg-black/5"),
+                )}
               >
-                <View
-                  className={cn(
-                    "flex-row items-center gap-1 rounded-full px-3.5 py-1.5",
-                    Platform.OS === "android" &&
-                      (isDark
-                        ? "border border-white/15 bg-white/10"
-                        : "border border-black/10 bg-black/5"),
-                  )}
-                >
-                  <Text className="text-xs font-t3-medium text-foreground">
-                    {expanded ? gt("Show less") : gt("Show more")}
-                  </Text>
-                  <SymbolView
-                    name={expanded ? "chevron.up" : "chevron.down"}
-                    size={10}
-                    tintColorClassName="accent-foreground"
-                  />
-                </View>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : (
-          <Text className="text-sm text-foreground-muted">
-            <T>No description provided.</T>
-          </Text>
-        )}
-        {props.footer}
-      </View>
+                <Text className="text-xs font-t3-medium text-foreground">
+                  {expanded ? gt("Show less") : gt("Show more")}
+                </Text>
+                <SymbolView
+                  name={expanded ? "chevron.up" : "chevron.down"}
+                  size={10}
+                  tintColorClassName="accent-foreground"
+                />
+              </View>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : (
+        <Text className="text-sm text-foreground-muted">
+          <T>No description provided.</T>
+        </Text>
+      )}
+      {props.footer}
+    </>
+  );
+  return (
+    <View className="gap-5">
+      {isAndroid ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={22}
+          blurRadius={16}
+          refraction={0.18}
+          className="gap-3 p-4"
+        >
+          {descriptionInner}
+        </GlassSurface>
+      ) : (
+        <View className="gap-3">{descriptionInner}</View>
+      )}
       {content.attachments.length ? (
         <View className="gap-3">
           <PullRequestSectionHeading>

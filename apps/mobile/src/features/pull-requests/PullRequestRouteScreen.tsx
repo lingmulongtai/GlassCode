@@ -93,6 +93,7 @@ import {
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { cn } from "../../lib/cn";
 import { RelativeTime } from "../../components/RelativeTime";
@@ -236,18 +237,8 @@ function PullRequestIdentity(props: {
       : "rounded-lg border border-black/10 bg-black/5 px-2 py-0.5"
     : undefined;
   const status = pullRequestStatus({ state: pr.state, isDraft: pr.isDraft === true }, messages);
-  return (
-    <View
-      className={androidCard ? "gap-3.5 rounded-[22px] border p-4" : "gap-3"}
-      style={
-        androidCard
-          ? {
-              backgroundColor: isDark ? "rgba(13, 22, 42, 0.78)" : "rgba(255, 255, 255, 0.84)",
-              borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.10)",
-            }
-          : undefined
-      }
-    >
+  const identityContent = (
+    <>
       <View className="flex-row flex-wrap items-center gap-2">
         {"capabilities" in pr ? (
           <PullRequestStatusMenu pr={pr} params={props.params} />
@@ -338,8 +329,23 @@ function PullRequestIdentity(props: {
           </Text>
         </Pressable>
       </View>
-    </View>
+    </>
   );
+  if (androidCard) {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={22}
+        blurRadius={16}
+        refraction={0.18}
+        className="gap-3.5 p-4"
+      >
+        {identityContent}
+      </GlassSurface>
+    );
+  }
+  return <View className="gap-3">{identityContent}</View>;
 }
 
 function PullRequestLabels(props: {
@@ -878,7 +884,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   );
   const prScreenContent = (
     <ScreenContent
-      surface="canvas"
+      surface={Platform.OS === "android" ? "sheet" : "canvas"}
       onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
     >
       {(["overview", "guide", "activity"] as const)

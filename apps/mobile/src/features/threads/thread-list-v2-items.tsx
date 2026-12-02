@@ -51,6 +51,7 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -360,6 +361,39 @@ const LEGACY_MENU_ACTIONS: MenuAction[] = [
   },
 ];
 
+function wrapAndroidThreadCard(
+  content: ReactNode,
+  options: { readonly isDark: boolean; readonly selected: boolean },
+): ReactNode {
+  if (Platform.OS !== "android") return content;
+  return (
+    <GlassSurface
+      tuningGroup="containers"
+      backdropChannel="wallpaper"
+      cornerRadius={20}
+      blurRadius={16}
+      refraction={0.18}
+      tintColor={
+        options.selected
+          ? options.isDark
+            ? "rgba(30, 74, 175, 0.54)"
+            : "rgba(37, 99, 235, 0.20)"
+          : undefined
+      }
+      rimColor={
+        options.selected
+          ? options.isDark
+            ? "rgba(147, 197, 253, 0.55)"
+            : "rgba(37, 99, 235, 0.42)"
+          : undefined
+      }
+      className="overflow-hidden"
+    >
+      {content}
+    </GlassSurface>
+  );
+}
+
 function ThreadListV2Section(props: {
   readonly label: string;
   readonly pane?: "screen" | "sidebar";
@@ -374,6 +408,7 @@ function ThreadListV2Section(props: {
 }) {
   const snoozed = props.tone === "snoozed";
   const sidebarPane = props.pane === "sidebar";
+  const isAndroid = Platform.OS === "android";
   const className = cn(
     "mb-1.5 mt-4 flex-row items-center gap-2.5",
     props.pane === "sidebar" ? "px-3" : "px-5",
@@ -387,10 +422,19 @@ function ThreadListV2Section(props: {
             ? "text-drawer-foreground-muted"
             : snoozed
               ? "text-foreground-secondary"
-              : Platform.OS === "android"
-                ? "font-t3-semibold text-foreground-muted"
+              : isAndroid
+                ? "font-t3-bold text-foreground"
                 : "text-foreground-tertiary",
         )}
+        style={
+          isAndroid && !sidebarPane
+            ? {
+                textShadowColor: "rgba(0, 0, 0, 0.55)",
+                textShadowOffset: { width: 0, height: 1 },
+                textShadowRadius: 4,
+              }
+            : undefined
+        }
       >
         {props.label}
       </Text>
@@ -409,7 +453,9 @@ function ThreadListV2Section(props: {
               ? "accent-drawer-foreground-muted"
               : snoozed
                 ? "accent-icon-muted"
-                : "accent-foreground-muted"
+                : isAndroid
+                  ? "accent-icon"
+                  : "accent-foreground-muted"
           }
           type="monochrome"
           style={{ transform: [{ rotate: props.disclosure.expanded ? "180deg" : "0deg" }] }}
@@ -536,7 +582,7 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
             "{count, plural, one {Show more ({count} settled hidden)} other {Show more ({count} settled hidden)}}",
             { count: props.hiddenCount },
           );
-  return (
+  const button = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
@@ -547,10 +593,10 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       disabled={props.state === "loading"}
       onPress={props.onPress}
       className={cn(
-        "mx-4 mt-2 items-center py-2.5",
+        "items-center py-2.5",
         Platform.OS === "android"
-          ? "rounded-2xl border border-composer-border bg-grouped-card"
-          : "rounded-lg border border-dashed border-border",
+          ? "px-4"
+          : "mx-4 mt-2 rounded-lg border border-dashed border-border",
       )}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
@@ -558,12 +604,27 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
         className={
           props.pane === "sidebar"
             ? "text-xs font-t3-medium text-drawer-foreground-muted"
-            : "text-xs font-t3-medium text-foreground-muted"
+            : Platform.OS === "android"
+              ? "text-xs font-t3-medium text-foreground-secondary"
+              : "text-xs font-t3-medium text-foreground-muted"
         }
       >
         {label}
       </Text>
     </Pressable>
+  );
+  if (Platform.OS !== "android") return button;
+  return (
+    <GlassSurface
+      tuningGroup="containers"
+      backdropChannel="wallpaper"
+      cornerRadius={20}
+      blurRadius={16}
+      refraction={0.18}
+      className="mx-4 mt-2 overflow-hidden"
+    >
+      {button}
+    </GlassSurface>
   );
 });
 
@@ -838,35 +899,38 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
             onPressAction={handleMenuAction}
             shouldOpenOnLongPress
           >
-            <RowPressable
-              accessibilityHint={
-                isDraft
-                  ? gt("Opens the draft in the new task composer. Swipe left to discard.")
-                  : gt(
-                      "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
-                    )
-              }
-              accessibilityLabel={pendingTask.title}
-              accessibilityRole="button"
-              accessibilityState={{ selected: props.selected ?? false }}
-              key={pendingTask.key}
-              className={rowAppearance.className}
-              interactionClassName={rowAppearance.interactionClassName}
-              interactionOpacity={rowAppearance.interactionOpacity}
-              onPress={() => onSelectPendingTask(pendingTask)}
-              style={rowAppearance.cardStyle}
-            >
-              {sidebarPane ? (
-                rowContent
-              ) : (
-                <View>
-                  <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
-                  {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-                    <View className="ml-5 h-px bg-border-subtle" />
-                  ) : null}
-                </View>
-              )}
-            </RowPressable>
+            {wrapAndroidThreadCard(
+              <RowPressable
+                accessibilityHint={
+                  isDraft
+                    ? gt("Opens the draft in the new task composer. Swipe left to discard.")
+                    : gt(
+                        "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
+                      )
+                }
+                accessibilityLabel={pendingTask.title}
+                accessibilityRole="button"
+                accessibilityState={{ selected: props.selected ?? false }}
+                key={pendingTask.key}
+                className={rowAppearance.className}
+                interactionClassName={rowAppearance.interactionClassName}
+                interactionOpacity={rowAppearance.interactionOpacity}
+                onPress={() => onSelectPendingTask(pendingTask)}
+                style={rowAppearance.cardStyle}
+              >
+                {sidebarPane ? (
+                  rowContent
+                ) : (
+                  <View>
+                    <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
+                    {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+                      <View className="ml-5 h-px bg-border-subtle" />
+                    ) : null}
+                  </View>
+                )}
+              </RowPressable>,
+              { isDark: rowAppearance.isDark, selected },
+            )}
           </Menu>
         )}
       </ThreadSwipeable>
@@ -1660,133 +1724,136 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
 
   const rowContent = (close: () => void) =>
-    variant === "card" ? (
-      <RowPressable
-        key={`${thread.environmentId}:${thread.id}`}
-        interactionClassName={rowAppearance.interactionClassName}
-        interactionOpacity={rowAppearance.interactionOpacity}
-        className={rowAppearance.className}
-        accessibilityHint={swipeAccessibilityHint}
-        accessibilityLabel={rowAccessibilityLabel}
-        accessibilityRole="button"
-        accessibilityState={{ selected }}
-        accessibilityActions={rowAccessibilityActions}
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
-          if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-          if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-            showThreadHostPressureNote(hostPressure);
-          }
-        }}
-        onPress={() => {
-          close();
-          selectThread();
-        }}
-        style={rowAppearance.cardStyle}
-      >
-        {sidebarPane ? (
-          fadedCardContent
-        ) : (
-          <View>
-            <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
-            {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-              <View className="ml-5 h-px bg-border-subtle" />
-            ) : null}
-          </View>
-        )}
-      </RowPressable>
-    ) : (
-      <RowPressable
-        key={`${thread.environmentId}:${thread.id}`}
-        interactionClassName={rowAppearance.interactionClassName}
-        interactionOpacity={rowAppearance.interactionOpacity}
-        accessibilityHint={swipeAccessibilityHint}
-        accessibilityLabel={rowAccessibilityLabel}
-        accessibilityRole="button"
-        accessibilityState={{ selected }}
-        className={rowAppearance.className}
-        onPress={() => {
-          close();
-          selectThread();
-        }}
-        style={rowAppearance.style}
-      >
-        <View
-          className={cn(
-            THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
-            "min-h-[44px] flex-row items-center gap-2 py-2",
-            sidebarPane && "px-3",
-          )}
+    wrapAndroidThreadCard(
+      variant === "card" ? (
+        <RowPressable
+          key={`${thread.environmentId}:${thread.id}`}
+          interactionClassName={rowAppearance.interactionClassName}
+          interactionOpacity={rowAppearance.interactionOpacity}
+          className={rowAppearance.className}
+          accessibilityHint={swipeAccessibilityHint}
+          accessibilityLabel={rowAccessibilityLabel}
+          accessibilityRole="button"
+          accessibilityState={{ selected }}
+          accessibilityActions={rowAccessibilityActions}
+          onAccessibilityAction={(event) => {
+            if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
+            if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+            if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
+              showThreadHostPressureNote(hostPressure);
+            }
+          }}
+          onPress={() => {
+            close();
+            selectThread();
+          }}
+          style={rowAppearance.cardStyle}
         >
-          {props.project ? (
-            <View className={Platform.OS === "android" ? "opacity-90" : "opacity-40"}>
-              <ProjectFavicon
-                environmentId={thread.environmentId}
-                faviconPath={props.project.faviconPath}
-                projectIcon={props.project.projectIcon}
-                size={metrics.projectIconSize}
-                projectTitle={props.project.title}
-                workspaceRoot={props.project.workspaceRoot}
-              />
+          {sidebarPane ? (
+            fadedCardContent
+          ) : (
+            <View>
+              <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
+              {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+                <View className="ml-5 h-px bg-border-subtle" />
+              ) : null}
             </View>
-          ) : null}
-          <View className="min-w-0 flex-1">
-            <Text
-              className={cn(
-                "text-base",
-                selected
-                  ? selectedThreadRowColors.foregroundClassName
-                  : Platform.OS === "android"
-                    ? cn("font-t3-medium", rowAppearance.foregroundClassName)
-                    : rowAppearance.mutedForegroundClassName,
-                isRegeneratingTitle && "opacity-55",
-              )}
-              numberOfLines={1}
-            >
-              {thread.title}
-            </Text>
-            {providerNameLabel ? (
-              <Text
-                className={cn(
-                  "text-xs",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : Platform.OS === "android"
-                      ? rowAppearance.mutedForegroundClassName
-                      : rowAppearance.tertiaryForegroundClassName,
-                )}
-                ellipsizeMode="middle"
-                numberOfLines={1}
-              >
-                {providerNameLabel}
-              </Text>
-            ) : null}
-            {props.searchMatch ? (
-              <ThreadSearchMatchExcerpt
-                sidebar={sidebarPane}
-                match={props.searchMatch}
-                query={props.searchQuery ?? ""}
-                selected={selected}
-              />
-            ) : null}
-          </View>
-          {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          <Text
+          )}
+        </RowPressable>
+      ) : (
+        <RowPressable
+          key={`${thread.environmentId}:${thread.id}`}
+          interactionClassName={rowAppearance.interactionClassName}
+          interactionOpacity={rowAppearance.interactionOpacity}
+          accessibilityHint={swipeAccessibilityHint}
+          accessibilityLabel={rowAccessibilityLabel}
+          accessibilityRole="button"
+          accessibilityState={{ selected }}
+          className={rowAppearance.className}
+          onPress={() => {
+            close();
+            selectThread();
+          }}
+          style={rowAppearance.style}
+        >
+          <View
             className={cn(
-              "font-mono text-sm tabular-nums",
-              selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : snoozedRow || Platform.OS === "android"
-                  ? rowAppearance.mutedForegroundClassName
-                  : rowAppearance.tertiaryForegroundClassName,
+              THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
+              "min-h-[44px] flex-row items-center gap-2 py-2",
+              sidebarPane && "px-3",
             )}
           >
-            {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
-              ? snoozeWakeLabelText
-              : timeLabel}
-          </Text>
-        </View>
-      </RowPressable>
+            {props.project ? (
+              <View className={Platform.OS === "android" ? "opacity-90" : "opacity-40"}>
+                <ProjectFavicon
+                  environmentId={thread.environmentId}
+                  faviconPath={props.project.faviconPath}
+                  projectIcon={props.project.projectIcon}
+                  size={metrics.projectIconSize}
+                  projectTitle={props.project.title}
+                  workspaceRoot={props.project.workspaceRoot}
+                />
+              </View>
+            ) : null}
+            <View className="min-w-0 flex-1">
+              <Text
+                className={cn(
+                  "text-base",
+                  selected
+                    ? selectedThreadRowColors.foregroundClassName
+                    : Platform.OS === "android"
+                      ? cn("font-t3-medium", rowAppearance.foregroundClassName)
+                      : rowAppearance.mutedForegroundClassName,
+                  isRegeneratingTitle && "opacity-55",
+                )}
+                numberOfLines={1}
+              >
+                {thread.title}
+              </Text>
+              {providerNameLabel ? (
+                <Text
+                  className={cn(
+                    "text-xs",
+                    selected
+                      ? selectedThreadRowColors.mutedForegroundClassName
+                      : Platform.OS === "android"
+                        ? rowAppearance.mutedForegroundClassName
+                        : rowAppearance.tertiaryForegroundClassName,
+                  )}
+                  ellipsizeMode="middle"
+                  numberOfLines={1}
+                >
+                  {providerNameLabel}
+                </Text>
+              ) : null}
+              {props.searchMatch ? (
+                <ThreadSearchMatchExcerpt
+                  sidebar={sidebarPane}
+                  match={props.searchMatch}
+                  query={props.searchQuery ?? ""}
+                  selected={selected}
+                />
+              ) : null}
+            </View>
+            {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+            <Text
+              className={cn(
+                "font-mono text-sm tabular-nums",
+                selected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : snoozedRow || Platform.OS === "android"
+                    ? rowAppearance.mutedForegroundClassName
+                    : rowAppearance.tertiaryForegroundClassName,
+              )}
+            >
+              {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
+                ? snoozeWakeLabelText
+                : timeLabel}
+            </Text>
+          </View>
+        </RowPressable>
+      ),
+      { isDark: rowAppearance.isDark, selected },
     );
 
   if (!canSwipe)

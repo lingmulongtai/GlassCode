@@ -5,13 +5,14 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { memo, useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { IconButton } from "../../components/ui/IconButton";
 import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
@@ -132,8 +133,9 @@ const FileRow = memo(function FileRow(props: {
 }) {
   const { file } = props;
   const gt = useGT();
+  const isAndroid = Platform.OS === "android";
   const values = { path: file.path, additions: file.additions, deletions: file.deletions };
-  return (
+  const row = (
     <RowPressable
       accessibilityRole="button"
       accessibilityLabel={
@@ -148,7 +150,11 @@ const FileRow = memo(function FileRow(props: {
             )
       }
       onPress={() => props.onPress(file.path)}
-      className="min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3 active:opacity-70"
+      className={
+        isAndroid
+          ? "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
+          : "min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3 active:opacity-70"
+      }
     >
       <PierreEntryIcon kind="file" path={file.path} size={20} />
       <View className="min-w-0 flex-1 gap-0.5">
@@ -179,14 +185,34 @@ const FileRow = memo(function FileRow(props: {
       <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
     </RowPressable>
   );
+  if (isAndroid) {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={18}
+        blurRadius={16}
+        refraction={0.18}
+        className="my-1 overflow-hidden"
+      >
+        {row}
+      </GlassSurface>
+    );
+  }
+  return row;
 });
 
 function FileRowSkeleton(props: { readonly index: number }) {
-  return (
+  const isAndroid = Platform.OS === "android";
+  const inner = (
     <View
       accessible={false}
       importantForAccessibility="no-hide-descendants"
-      className="min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3"
+      className={
+        isAndroid
+          ? "min-h-14 flex-row items-center gap-3 px-4 py-3"
+          : "min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3"
+      }
     >
       <View className="size-5 rounded-md bg-subtle-strong" />
       <View className="flex-1 gap-2">
@@ -199,6 +225,21 @@ function FileRowSkeleton(props: { readonly index: number }) {
       <View className="h-3 w-7 rounded bg-subtle-strong" />
     </View>
   );
+  if (isAndroid) {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={18}
+        blurRadius={16}
+        refraction={0.18}
+        className="my-1 overflow-hidden"
+      >
+        {inner}
+      </GlassSurface>
+    );
+  }
+  return inner;
 }
 
 function FileFilterMenu({ filter }: { readonly filter: ChangedFiles["filter"] }) {
@@ -466,7 +507,10 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
       return next;
     });
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <View
+      collapsable={false}
+      className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-sheet"}
+    >
       <SheetHeader
         title={gt("Changed files")}
         subtitle={`#${params.number} · ${params.commit?.slice(0, 7) ?? params.repository}`}

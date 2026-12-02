@@ -5,6 +5,7 @@ import { memo } from "react";
 import { Platform, Pressable, View, type ViewStyle } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuProps } from "../../components/ui/Menu.types";
 import { cn } from "../../lib/cn";
@@ -41,27 +42,42 @@ export const ANDROID_LIST_CARD_CONTAINER_STYLE = {
   marginVertical: 4,
 } satisfies ViewStyle;
 
-export function getAndroidListCardStyle(isDark: boolean, selected: boolean): ViewStyle {
-  return {
-    borderRadius: 20,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    backgroundColor: selected
-      ? isDark
-        ? "rgba(37, 99, 235, 0.34)"
-        : "rgba(37, 99, 235, 0.16)"
-      : isDark
-        ? "rgba(12, 20, 38, 0.76)"
-        : "rgba(255, 255, 255, 0.82)",
-    borderColor: selected
-      ? isDark
-        ? "rgba(96, 165, 250, 0.50)"
-        : "rgba(37, 99, 235, 0.35)"
-      : isDark
-        ? "rgba(255, 255, 255, 0.15)"
-        : "rgba(15, 23, 42, 0.10)",
-  };
+export const ANDROID_LIST_CARD_PRESSABLE_STYLE = {
+  paddingHorizontal: 14,
+  paddingVertical: 12,
+} satisfies ViewStyle;
+
+export function AndroidBlurredListCard(props: {
+  readonly isDark: boolean;
+  readonly selected: boolean;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <GlassSurface
+      tuningGroup="containers"
+      backdropChannel="wallpaper"
+      cornerRadius={20}
+      blurRadius={16}
+      refraction={0.18}
+      tintColor={
+        props.selected
+          ? props.isDark
+            ? "rgba(30, 74, 175, 0.54)"
+            : "rgba(37, 99, 235, 0.20)"
+          : undefined
+      }
+      rimColor={
+        props.selected
+          ? props.isDark
+            ? "rgba(147, 197, 253, 0.55)"
+            : "rgba(37, 99, 235, 0.42)"
+          : undefined
+      }
+      style={ANDROID_LIST_CARD_CONTAINER_STYLE}
+    >
+      {props.children}
+    </GlassSurface>
+  );
 }
 
 /** A label as list rows show it: small, tinted by its color, truncating. */
@@ -151,174 +167,174 @@ export const PullRequestListRow = memo(
         }[item.checksState]
       : undefined;
     const checks = item.checksState ? pullRequestChecksStatus(item.checksState) : null;
-    return (
-      <View
-        style={
-          props.sidebar
-            ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
-            : androidGlassCard
-              ? ANDROID_LIST_CARD_CONTAINER_STYLE
-              : undefined
-        }
+    const content = (
+      <Menu
+        shouldOpenOnLongPress
+        title={`#${item.number} · ${item.repository}`}
+        actions={props.getActions(item)}
+        onPressAction={({ nativeEvent }) => props.onAction(item, nativeEvent.event)}
       >
-        <Menu
-          shouldOpenOnLongPress
-          title={`#${item.number} · ${item.repository}`}
-          actions={props.getActions(item)}
-          onPressAction={({ nativeEvent }) => props.onAction(item, nativeEvent.event)}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: props.selected, busy: props.busy }}
+          accessibilityLabel={[
+            gt(
+              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} {number}",
+              {
+                term: changeRequestTermKind(sourceControlClients.get(item.provider).changeRequest),
+                number: item.number,
+              },
+            ),
+            item.title,
+            status.label,
+            item.visibility === "private" ? gt("Private") : null,
+            conflict ? conflict.label.toLowerCase() : null,
+            gt("by {author}", { author: item.author?.login ?? gt("unknown author") }),
+            review ? review.accessibleLabel : null,
+            checksSpoken,
+            item.stack
+              ? gt("stack {position} of {size}", {
+                  position: item.stack.position,
+                  size: item.stack.size,
+                })
+              : null,
+            item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
+            pullRequestListDiffStatsLabel(item, m),
+          ]
+            .filter((part) => part !== null)
+            .join(", ")}
+          accessibilityHint={gt("Double tap to open. Touch and hold for quick actions.")}
+          onPress={() => props.onSelect(item)}
+          disabled={props.busy}
+          style={
+            props.sidebar
+              ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
+              : androidGlassCard
+                ? ANDROID_LIST_CARD_PRESSABLE_STYLE
+                : undefined
+          }
+          className={cn(
+            "flex-row gap-3 overflow-hidden",
+            !props.sidebar && !androidGlassCard && "px-4 active:bg-row-hover",
+            androidGlassCard && !props.selected && "active:opacity-80",
+            props.sidebar && "bg-drawer",
+            props.sidebar && !props.selected && "active:bg-thread-hover",
+            props.selected && !androidGlassCard && "bg-thread-selected",
+            props.busy && "opacity-50",
+          )}
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: props.selected, busy: props.busy }}
-            accessibilityLabel={[
-              gt(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} {number}",
-                {
-                  term: changeRequestTermKind(
-                    sourceControlClients.get(item.provider).changeRequest,
-                  ),
-                  number: item.number,
-                },
-              ),
-              item.title,
-              status.label,
-              item.visibility === "private" ? gt("Private") : null,
-              conflict ? conflict.label.toLowerCase() : null,
-              gt("by {author}", { author: item.author?.login ?? gt("unknown author") }),
-              review ? review.accessibleLabel : null,
-              checksSpoken,
-              item.stack
-                ? gt("stack {position} of {size}", {
-                    position: item.stack.position,
-                    size: item.stack.size,
-                  })
-                : null,
-              item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
-              pullRequestListDiffStatsLabel(item, m),
-            ]
-              .filter((part) => part !== null)
-              .join(", ")}
-            accessibilityHint={gt("Double tap to open. Touch and hold for quick actions.")}
-            onPress={() => props.onSelect(item)}
-            disabled={props.busy}
-            style={
-              props.sidebar
-                ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
-                : androidGlassCard
-                  ? getAndroidListCardStyle(isDark, props.selected)
-                  : undefined
-            }
+          <View
+            className={cn("self-start", props.sidebar || androidGlassCard ? "pt-0.5" : "pt-2.5")}
+          >
+            <SymbolView name={status.icon} size={20} tintColorClassName={status.tint} />
+            {conflict ? (
+              <PullRequestConflictBadge
+                surfaceClassName={
+                  props.selected
+                    ? "text-thread-selected"
+                    : props.sidebar
+                      ? "text-drawer"
+                      : androidGlassCard
+                        ? "text-grouped-card"
+                        : "text-screen"
+                }
+              />
+            ) : null}
+          </View>
+          <View
             className={cn(
-              "flex-row gap-3 overflow-hidden",
-              !props.sidebar && !androidGlassCard && "px-4 active:bg-row-hover",
-              androidGlassCard && !props.selected && "active:opacity-80",
-              props.sidebar && "bg-drawer",
-              props.sidebar && !props.selected && "active:bg-thread-hover",
-              props.selected && !androidGlassCard && "bg-thread-selected",
-              props.busy && "opacity-50",
+              "min-w-0 flex-1 gap-1.5",
+              !props.sidebar && !androidGlassCard && "border-b border-border-subtle py-2.5",
             )}
           >
-            <View
-              className={cn("self-start", props.sidebar || androidGlassCard ? "pt-0.5" : "pt-2.5")}
+            <View className="flex-row items-center gap-1.5">
+              <PullRequestAvatar actor={item.author} size={16} />
+              <Text className={cn("min-w-0 flex-1 text-xs", mutedForeground)} numberOfLines={1}>
+                {item.repository} <Text className={tertiaryForeground}>#{item.number}</Text>
+              </Text>
+              {item.visibility === "private" ? (
+                <View>
+                  <SymbolView
+                    name={PullRequestGlyph.private}
+                    size={11}
+                    tintColorClassName={
+                      props.sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+                    }
+                  />
+                </View>
+              ) : null}
+              {item.stack ? (
+                <View className="flex-row items-center gap-1">
+                  <SymbolView
+                    name={PullRequestGlyph.stack}
+                    size={12}
+                    tintColorClassName={
+                      props.selected
+                        ? selectedThreadRowColors.mutedIconTintClassName
+                        : props.sidebar
+                          ? "accent-drawer-foreground-muted"
+                          : "accent-foreground-muted"
+                    }
+                  />
+                  <Text className={cn("text-2xs tabular-nums", mutedForeground)}>
+                    {item.stack.position}/{item.stack.size}
+                  </Text>
+                </View>
+              ) : null}
+              <Text className={cn("text-2xs tabular-nums", tertiaryForeground)}>
+                <RelativeTime timestamp={item.updatedAt} />
+              </Text>
+            </View>
+            <Text
+              className={cn("text-base leading-5 font-t3-medium", foreground)}
+              numberOfLines={2}
+              ellipsizeMode="tail"
             >
-              <SymbolView name={status.icon} size={20} tintColorClassName={status.tint} />
-              {conflict ? (
-                <PullRequestConflictBadge
-                  surfaceClassName={
-                    props.selected
-                      ? "text-thread-selected"
-                      : props.sidebar
-                        ? "text-drawer"
-                        : androidGlassCard
-                          ? "text-grouped-card"
-                          : "text-screen"
-                  }
+              {item.title}
+            </Text>
+            <View className="flex-row items-center gap-1.5">
+              <View className="min-w-0 flex-1 flex-row items-center gap-1">
+                {item.labels.slice(0, 2).map((label) => (
+                  <ListRowLabel key={label.name} label={label} textClassName={mutedForeground} />
+                ))}
+                {item.labels.length > 2 ? (
+                  <Text className={cn("shrink-0 text-2xs", tertiaryForeground)}>
+                    +{item.labels.length - 2}
+                  </Text>
+                ) : null}
+              </View>
+              {checks ? (
+                <View className="shrink-0" accessibilityLabel={checksLabel}>
+                  <SymbolView name={checks.icon} size={13} tintColorClassName={checks.tint} />
+                </View>
+              ) : null}
+              {review ? (
+                <View className="shrink-0" accessibilityLabel={review.accessibleLabel}>
+                  <SymbolView name={review.icon} size={13} tintColorClassName={review.tint} />
+                </View>
+              ) : null}
+              {item.additions || item.deletions ? (
+                <PullRequestDiffStats
+                  additions={item.additions}
+                  deletions={item.deletions}
+                  compact
                 />
               ) : null}
             </View>
-            <View
-              className={cn(
-                "min-w-0 flex-1 gap-1.5",
-                !props.sidebar && !androidGlassCard && "border-b border-border-subtle py-2.5",
-              )}
-            >
-              <View className="flex-row items-center gap-1.5">
-                <PullRequestAvatar actor={item.author} size={16} />
-                <Text className={cn("min-w-0 flex-1 text-xs", mutedForeground)} numberOfLines={1}>
-                  {item.repository} <Text className={tertiaryForeground}>#{item.number}</Text>
-                </Text>
-                {item.visibility === "private" ? (
-                  <View>
-                    <SymbolView
-                      name={PullRequestGlyph.private}
-                      size={11}
-                      tintColorClassName={
-                        props.sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
-                      }
-                    />
-                  </View>
-                ) : null}
-                {item.stack ? (
-                  <View className="flex-row items-center gap-1">
-                    <SymbolView
-                      name={PullRequestGlyph.stack}
-                      size={12}
-                      tintColorClassName={
-                        props.selected
-                          ? selectedThreadRowColors.mutedIconTintClassName
-                          : props.sidebar
-                            ? "accent-drawer-foreground-muted"
-                            : "accent-foreground-muted"
-                      }
-                    />
-                    <Text className={cn("text-2xs tabular-nums", mutedForeground)}>
-                      {item.stack.position}/{item.stack.size}
-                    </Text>
-                  </View>
-                ) : null}
-                <Text className={cn("text-2xs tabular-nums", tertiaryForeground)}>
-                  <RelativeTime timestamp={item.updatedAt} />
-                </Text>
-              </View>
-              <Text
-                className={cn("text-base leading-5 font-t3-medium", foreground)}
-                numberOfLines={2}
-                ellipsizeMode="tail"
-              >
-                {item.title}
-              </Text>
-              <View className="flex-row items-center gap-1.5">
-                <View className="min-w-0 flex-1 flex-row items-center gap-1">
-                  {item.labels.slice(0, 2).map((label) => (
-                    <ListRowLabel key={label.name} label={label} textClassName={mutedForeground} />
-                  ))}
-                  {item.labels.length > 2 ? (
-                    <Text className={cn("shrink-0 text-2xs", tertiaryForeground)}>
-                      +{item.labels.length - 2}
-                    </Text>
-                  ) : null}
-                </View>
-                {checks ? (
-                  <View className="shrink-0" accessibilityLabel={checksLabel}>
-                    <SymbolView name={checks.icon} size={13} tintColorClassName={checks.tint} />
-                  </View>
-                ) : null}
-                {review ? (
-                  <View className="shrink-0" accessibilityLabel={review.accessibleLabel}>
-                    <SymbolView name={review.icon} size={13} tintColorClassName={review.tint} />
-                  </View>
-                ) : null}
-                {item.additions || item.deletions ? (
-                  <PullRequestDiffStats
-                    additions={item.additions}
-                    deletions={item.deletions}
-                    compact
-                  />
-                ) : null}
-              </View>
-            </View>
-          </Pressable>
-        </Menu>
+          </View>
+        </Pressable>
+      </Menu>
+    );
+    if (androidGlassCard) {
+      return (
+        <AndroidBlurredListCard isDark={isDark} selected={props.selected}>
+          {content}
+        </AndroidBlurredListCard>
+      );
+    }
+    return (
+      <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
+        {content}
       </View>
     );
   },

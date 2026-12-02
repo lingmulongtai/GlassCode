@@ -36,26 +36,10 @@ export function getThreadListV2RowAppearance(
 ) {
   const screenColor = theme["--color-screen"];
   const isDark = screenColor.startsWith("#0") || screenColor.startsWith("#1");
-  const cardBackgroundColor = sidebarPane
-    ? isDark
-      ? "rgba(15, 23, 42, 0.64)"
-      : "rgba(255, 255, 255, 0.74)"
-    : isDark
-      ? "rgba(13, 22, 42, 0.72)"
-      : "rgba(255, 255, 255, 0.80)";
-  const selectedBackgroundColor = isDark ? "rgba(37, 99, 235, 0.34)" : "rgba(37, 99, 235, 0.16)";
-  const borderColor = selected
-    ? isDark
-      ? "rgba(96, 165, 250, 0.50)"
-      : "rgba(37, 99, 235, 0.35)"
-    : isDark
-      ? "rgba(255, 255, 255, 0.15)"
-      : "rgba(15, 23, 42, 0.10)";
   const style: ViewStyle = {
-    backgroundColor: selected ? selectedBackgroundColor : cardBackgroundColor,
-    borderColor,
+    backgroundColor: "transparent",
     borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
-    borderWidth: 1,
+    borderWidth: 0,
   };
   const swipeContainerStyle = THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE;
   const providerIconSurfaceColor = selected
@@ -71,6 +55,7 @@ export function getThreadListV2RowAppearance(
         : "#f2f5fb";
 
   return {
+    isDark,
     className: undefined,
     interactionClassName: sidebarPane ? "bg-thread-hover" : "bg-row-hover",
     interactionOpacity: selected ? 0 : 1,

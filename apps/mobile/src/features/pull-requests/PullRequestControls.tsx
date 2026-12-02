@@ -27,20 +27,26 @@ import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
 
 export function PullRequestCardGroup(props: { readonly children: ReactNode }) {
-  const { themeAppearance } = useAppearancePreferences();
-  const isDark = themeAppearance === "dark";
+  if (Platform.OS === "android") {
+    return (
+      <Animated.View layout={PR_ROW_LAYOUT}>
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={22}
+          blurRadius={16}
+          refraction={0.18}
+          className="overflow-hidden"
+        >
+          {props.children}
+        </GlassSurface>
+      </Animated.View>
+    );
+  }
   return (
     <Animated.View
       layout={PR_ROW_LAYOUT}
       className="overflow-hidden rounded-[22px] border border-composer-border border-continuous bg-grouped-card"
-      style={
-        Platform.OS === "android"
-          ? {
-              backgroundColor: isDark ? "rgba(13, 22, 42, 0.78)" : "rgba(255, 255, 255, 0.84)",
-              borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.10)",
-            }
-          : undefined
-      }
     >
       {props.children}
     </Animated.View>

@@ -8,8 +8,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import {
-  ANDROID_LIST_CARD_CONTAINER_STYLE,
-  getAndroidListCardStyle,
+  ANDROID_LIST_CARD_PRESSABLE_STYLE,
+  AndroidBlurredListCard,
   ListRowLabel,
 } from "../pull-requests/PullRequestListRow";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
@@ -43,98 +43,100 @@ export const IssueListRow = memo(function IssueListRow(props: {
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
   const status = issueStatus(item.state);
-  return (
-    <View
+  const pressable = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: props.selected }}
+      accessibilityLabel={[
+        gt("Issue {key}", { key: item.displayKey }),
+        item.title,
+        status.label,
+        gt("by {author}", { author: item.author?.login ?? gt("unknown author") }),
+        item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
+        item.commentCount
+          ? gt("{count, plural, one {{count} comment} other {{count} comments}}", {
+              count: item.commentCount,
+            })
+          : null,
+      ]
+        .filter(Boolean)
+        .join(", ")}
+      onPress={() => props.onSelect(item)}
       style={
         props.sidebar
-          ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
+          ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
           : androidGlassCard
-            ? ANDROID_LIST_CARD_CONTAINER_STYLE
+            ? ANDROID_LIST_CARD_PRESSABLE_STYLE
             : undefined
       }
+      className={cn(
+        "flex-row gap-3 overflow-hidden",
+        !props.sidebar && !androidGlassCard && "px-4 active:bg-row-hover",
+        androidGlassCard && !props.selected && "active:opacity-80",
+        props.sidebar && "bg-drawer",
+        props.sidebar && !props.selected && "active:bg-thread-hover",
+        props.selected && !androidGlassCard && "bg-thread-selected",
+      )}
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ selected: props.selected }}
-        accessibilityLabel={[
-          gt("Issue {key}", { key: item.displayKey }),
-          item.title,
-          status.label,
-          gt("by {author}", { author: item.author?.login ?? gt("unknown author") }),
-          item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
-          item.commentCount
-            ? gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-                count: item.commentCount,
-              })
-            : null,
-        ]
-          .filter(Boolean)
-          .join(", ")}
-        onPress={() => props.onSelect(item)}
-        style={
-          props.sidebar
-            ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
-            : androidGlassCard
-              ? getAndroidListCardStyle(isDark, props.selected)
-              : undefined
-        }
+      <View className={cn("self-start", props.sidebar || androidGlassCard ? "pt-0.5" : "pt-2.5")}>
+        <SymbolView name={status.icon} size={20} tintColorClassName={status.tint} />
+      </View>
+      <View
         className={cn(
-          "flex-row gap-3 overflow-hidden",
-          !props.sidebar && !androidGlassCard && "px-4 active:bg-row-hover",
-          androidGlassCard && !props.selected && "active:opacity-80",
-          props.sidebar && "bg-drawer",
-          props.sidebar && !props.selected && "active:bg-thread-hover",
-          props.selected && !androidGlassCard && "bg-thread-selected",
+          "min-w-0 flex-1 gap-1.5",
+          !props.sidebar && !androidGlassCard && "border-b border-border-subtle py-2.5",
         )}
       >
-        <View className={cn("self-start", props.sidebar || androidGlassCard ? "pt-0.5" : "pt-2.5")}>
-          <SymbolView name={status.icon} size={20} tintColorClassName={status.tint} />
-        </View>
-        <View
-          className={cn(
-            "min-w-0 flex-1 gap-1.5",
-            !props.sidebar && !androidGlassCard && "border-b border-border-subtle py-2.5",
-          )}
-        >
-          <View className="flex-row items-center gap-1.5">
-            <PullRequestAvatar actor={item.author} size={16} />
-            <Text className={cn("min-w-0 flex-1 text-xs", muted)} numberOfLines={1}>
-              {/* A Linear key already names its team; a git host's number needs the repository. */}
-              {item.displayKey.startsWith(`${item.scope}-`)
-                ? item.displayKey
-                : `${item.scope} ${item.displayKey}`}
-            </Text>
-            <Text className={cn("text-2xs tabular-nums", muted)}>
-              <RelativeTime timestamp={item.updatedAt} />
-            </Text>
-          </View>
-          <Text
-            className={cn("text-base leading-5 font-t3-medium", foreground)}
-            numberOfLines={2}
-            ellipsizeMode="tail"
-          >
-            {item.title}
+        <View className="flex-row items-center gap-1.5">
+          <PullRequestAvatar actor={item.author} size={16} />
+          <Text className={cn("min-w-0 flex-1 text-xs", muted)} numberOfLines={1}>
+            {/* A Linear key already names its team; a git host's number needs the repository. */}
+            {item.displayKey.startsWith(`${item.scope}-`)
+              ? item.displayKey
+              : `${item.scope} ${item.displayKey}`}
           </Text>
-          {item.labels.length > 0 || item.commentCount > 0 ? (
-            <View className="flex-row items-center gap-1.5">
-              <View className="min-w-0 flex-1 flex-row items-center gap-1">
-                {item.labels.slice(0, 2).map((label) => (
-                  <ListRowLabel key={label.name} label={label} textClassName={muted} />
-                ))}
-                {item.labels.length > 2 ? (
-                  <Text className={cn("shrink-0 text-2xs", muted)}>+{item.labels.length - 2}</Text>
-                ) : null}
-              </View>
-              {item.commentCount > 0 ? (
-                <View className="shrink-0 flex-row items-center gap-1">
-                  <SymbolView name="bubble.left" size={12} tintColorClassName="accent-icon-muted" />
-                  <Text className={cn("text-2xs tabular-nums", muted)}>{item.commentCount}</Text>
-                </View>
+          <Text className={cn("text-2xs tabular-nums", muted)}>
+            <RelativeTime timestamp={item.updatedAt} />
+          </Text>
+        </View>
+        <Text
+          className={cn("text-base leading-5 font-t3-medium", foreground)}
+          numberOfLines={2}
+          ellipsizeMode="tail"
+        >
+          {item.title}
+        </Text>
+        {item.labels.length > 0 || item.commentCount > 0 ? (
+          <View className="flex-row items-center gap-1.5">
+            <View className="min-w-0 flex-1 flex-row items-center gap-1">
+              {item.labels.slice(0, 2).map((label) => (
+                <ListRowLabel key={label.name} label={label} textClassName={muted} />
+              ))}
+              {item.labels.length > 2 ? (
+                <Text className={cn("shrink-0 text-2xs", muted)}>+{item.labels.length - 2}</Text>
               ) : null}
             </View>
-          ) : null}
-        </View>
-      </Pressable>
+            {item.commentCount > 0 ? (
+              <View className="shrink-0 flex-row items-center gap-1">
+                <SymbolView name="bubble.left" size={12} tintColorClassName="accent-icon-muted" />
+                <Text className={cn("text-2xs tabular-nums", muted)}>{item.commentCount}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+  if (androidGlassCard) {
+    return (
+      <AndroidBlurredListCard isDark={isDark} selected={props.selected}>
+        {pressable}
+      </AndroidBlurredListCard>
+    );
+  }
+  return (
+    <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
+      {pressable}
     </View>
   );
 });
