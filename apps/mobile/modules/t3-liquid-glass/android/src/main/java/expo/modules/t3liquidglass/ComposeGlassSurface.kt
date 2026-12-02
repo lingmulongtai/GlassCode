@@ -88,6 +88,44 @@ private class ComposePositionHolder {
   var coordinateRoot by mutableStateOf<LayoutCoordinates?>(null)
 }
 
+private class ComposeSurfaceDrawCache {
+  private var blurRadius = -1f
+  private var blurEffect: BlurEffect? = null
+  private var rimWidth = -1f
+  private var rimHeight = -1f
+  private var rimColor = Color.Unspecified
+  private var rimBrush: Brush? = null
+
+  fun fallbackBlur(radius: Float): BlurEffect {
+    val existing = blurEffect
+    if (existing != null && blurRadius == radius) return existing
+    return BlurEffect(radius, radius, TileMode.Clamp).also {
+      blurRadius = radius
+      blurEffect = it
+    }
+  }
+
+  fun rimBrush(width: Float, height: Float, color: Color): Brush {
+    val existing = rimBrush
+    if (existing != null && rimWidth == width && rimHeight == height && rimColor == color) {
+      return existing
+    }
+    return Brush.linearGradient(
+      0f to color,
+      0.36f to color.copy(alpha = color.alpha * 0.22f),
+      0.64f to color.copy(alpha = color.alpha * 0.12f),
+      1f to color.copy(alpha = color.alpha * 0.65f),
+      start = Offset.Zero,
+      end = Offset(width, height),
+    ).also {
+      rimWidth = width
+      rimHeight = height
+      rimColor = color
+      rimBrush = it
+    }
+  }
+}
+
 /**
  * Shared Compose GlassSurface supporting both intra-Compose lens sampling (for dragged tabs,
  * switch thumbs, and segmented pills) and live cross-tree RenderNode sampling from React Native.
@@ -133,6 +171,7 @@ fun ComposeGlassSurface(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens() else null
   }
   val position = remember { ComposePositionHolder() }
+  val drawCache = remember { ComposeSurfaceDrawCache() }
   val hostLoc = remember { IntArray(2) }
   val outlinePath = remember { Path() }
   val hostView = LocalView.current
@@ -197,6 +236,7 @@ fun ComposeGlassSurface(
           position = position,
           blurLayer = blurLayer,
           lens = lens,
+          drawCache = drawCache,
           material = material,
           effectiveTint = effectiveTint,
         )
@@ -205,14 +245,7 @@ fun ComposeGlassSurface(
         }
         drawPath(
           path = outlinePath,
-          brush = Brush.linearGradient(
-            0f to effectiveRim,
-            0.36f to effectiveRim.copy(alpha = effectiveRim.alpha * 0.22f),
-            0.64f to effectiveRim.copy(alpha = effectiveRim.alpha * 0.12f),
-            1f to effectiveRim.copy(alpha = effectiveRim.alpha * 0.65f),
-            start = Offset.Zero,
-            end = Offset(size.width, size.height),
-          ),
+          brush = drawCache.rimBrush(size.width, size.height, effectiveRim),
           style = Stroke(width = 0.8.dp.toPx()),
         )
       },
@@ -231,6 +264,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   position: ComposePositionHolder,
   blurLayer: GraphicsLayer,
   lens: GlassLens?,
+  drawCache: ComposeSurfaceDrawCache,
   material: GlassMaterial,
   effectiveTint: Color,
 ): Boolean {
@@ -277,7 +311,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         density = density,
       )
     } else if (radius > 0f) {
-      BlurEffect(radius, radius, TileMode.Clamp)
+      drawCache.fallbackBlur(radius)
     } else {
       null
     }

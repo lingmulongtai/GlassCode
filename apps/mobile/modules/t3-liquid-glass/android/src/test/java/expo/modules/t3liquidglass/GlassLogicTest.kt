@@ -43,6 +43,17 @@ class GlassLogicTest {
     )
     assertEquals(0, resolveGlassTabHighlightIndex(beforeMidpoint, 4))
 
+    // Active finger drag owns the logical position 1:1 regardless of animatedPosition lag.
+    val activeDrag = resolveGlassTabLogicalPosition(
+      dragPosition = 2.34f,
+      releasedTab = null,
+      externalPager = 0.5f,
+      animatedPosition = 0f,
+      tabCount = 4,
+    )
+    assertEquals(2.34f, activeDrag, 0.001f)
+    assertEquals(2, resolveGlassTabHighlightIndex(activeDrag, 4))
+
     // Bar-controlled release holds the bar animation until the pager catches up.
     val barRelease = resolveGlassTabLogicalPosition(
       dragPosition = null,
@@ -53,6 +64,15 @@ class GlassLogicTest {
     )
     assertEquals(2.8f, barRelease, 0.001f)
     assertEquals(3, resolveGlassTabHighlightIndex(barRelease, 4))
+  }
+
+  @Test
+  fun activeTabGrabAndClampedDragPreserveOffsetAndBounds() {
+    assertTrue(shouldGrabActiveGlassTab(1.45f, 1.0f))
+    assertFalse(shouldGrabActiveGlassTab(2.1f, 1.0f))
+    assertEquals(1.85f, glassTabClampedDragPosition(2.0f, -0.15f, 4), 0.001f)
+    assertEquals(0f, glassTabClampedDragPosition(0.1f, -0.35f, 4), 0.001f)
+    assertEquals(3f, glassTabClampedDragPosition(2.9f, 0.45f, 4), 0.001f)
   }
 
   @Test

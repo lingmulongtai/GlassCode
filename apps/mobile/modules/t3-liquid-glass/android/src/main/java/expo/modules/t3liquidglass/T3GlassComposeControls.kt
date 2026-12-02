@@ -478,14 +478,19 @@ private fun GlassSegmentedComposable(
   var anchor by remember { mutableFloatStateOf(0f) }
   var downX by remember { mutableFloatStateOf(0f) }
   val target = dragPosition ?: pressedIndex?.toFloat() ?: selected.coerceIn(labels.indices).toFloat()
-  val position by animateFloatAsState(
+  val animatedPosition by animateFloatAsState(
     targetValue = target,
-    animationSpec = spring(
-      dampingRatio = if (dragPosition != null) 0.94f else 0.92f,
-      stiffness = AppAnimationSpeed.stiffness(if (dragPosition != null) 2500f else 1024f, speed),
-    ),
+    animationSpec = if (dragPosition != null) {
+      snap()
+    } else {
+      spring(
+        dampingRatio = 0.92f,
+        stiffness = AppAnimationSpeed.stiffness(1024f, speed),
+      )
+    },
     label = "seg_pos",
   )
+  val position = dragPosition ?: animatedPosition
   val lift by animateFloatAsState(
     targetValue = if (dragPosition != null || pressedIndex != null) 1f else 0f,
     animationSpec = spring(dampingRatio = 0.92f, stiffness = AppAnimationSpeed.stiffness(676f, speed)),

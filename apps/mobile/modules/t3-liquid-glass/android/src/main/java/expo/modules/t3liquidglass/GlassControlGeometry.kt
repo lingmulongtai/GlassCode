@@ -23,9 +23,19 @@ fun glassTabDragPosition(
   return (anchor + delta / slotWidth * if (rtl) -1f else 1f).coerceIn(0f, (count - 1).toFloat())
 }
 
+/** Map a continuous finger coordinate + preserved grab offset onto valid tab coordinates 1:1. */
+fun glassTabClampedDragPosition(fingerPosition: Float, grabOffset: Float, count: Int): Float {
+  if (count <= 1) return 0f
+  return (fingerPosition + grabOffset).coerceIn(0f, (count - 1).toFloat())
+}
+
+/** Whether a touchdown landed on or near the current lens so its offset should be preserved. */
+fun shouldGrabActiveGlassTab(fingerPosition: Float, activePosition: Float): Boolean =
+  kotlin.math.abs(fingerPosition - activePosition) <= 0.6f
+
 /**
  * Resolve the floating pill's logical tab coordinate without snapping back to stale settled state:
- * bar drag/release owns the lens until the pager catches up, otherwise external pager drives it 1:1.
+ * active finger drag tracks 1:1, release spring owns settle, and external pager drives idle sync.
  */
 fun resolveGlassTabLogicalPosition(
   dragPosition: Float?,
@@ -36,10 +46,10 @@ fun resolveGlassTabLogicalPosition(
 ): Float {
   if (tabCount <= 1) return 0f
   val maxIndex = (tabCount - 1).toFloat()
-  val raw = if (dragPosition != null || releasedTab != null) {
-    animatedPosition
-  } else {
-    externalPager ?: animatedPosition
+  val raw = when {
+    dragPosition != null -> dragPosition
+    releasedTab != null -> animatedPosition
+    else -> externalPager ?: animatedPosition
   }
   return raw.coerceIn(0f, maxIndex)
 }

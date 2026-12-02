@@ -1,19 +1,15 @@
 package expo.modules.t3liquidglass
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,11 +55,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,36 +122,44 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val speed = T3GlassRuntimeState.animationSpeed
     val latestTabs by rememberUpdatedState(tabs)
+    val haptic by rememberUpdatedState(LocalHapticFeedback.current)
     val lensBackdrop = rememberComposeGlassBackdrop()
     var dragPosition by remember { mutableStateOf<Float?>(null) }
+    var releaseStartPosition by remember { mutableStateOf<Float?>(null) }
     var releasedTab by remember { mutableStateOf<Int?>(null) }
-    var selectedTabPressed by remember { mutableStateOf(false) }
-    val lifted = selectedTabPressed || dragPosition != null
+    var activeTabPressed by remember { mutableStateOf(false) }
+    val lifted = activeTabPressed || dragPosition != null
     GlassLiftHaptics(lifted)
-    var anchor by remember { mutableFloatStateOf(0f) }
-    var downX by remember { mutableFloatStateOf(0f) }
 
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val rawPagerPosition = if (useLivePager) T3GlassRuntimeState.livePagerPosition else pagerPosition
     val externalPager = rawPagerPosition.takeIf { it >= 0f }?.coerceIn(0f, tabs.lastIndex.toFloat())
     val landing = releasedTab?.toFloat()
-    val isBarControlled = dragPosition != null || releasedTab != null
-    val barTarget = dragPosition ?: landing ?: selectedIndex.toFloat()
     val animPosition = remember { Animatable(selectedIndex.toFloat()) }
 
-    LaunchedEffect(isBarControlled, barTarget, externalPager, speed) {
-      if (!isBarControlled && externalPager != null) {
+    val isDragging = dragPosition != null
+    val settleTarget = landing ?: selectedIndex.toFloat()
+    LaunchedEffect(isDragging, settleTarget, externalPager, speed) {
+      if (isDragging) {
+        snapshotFlow { dragPosition }
+          .collect { pos ->
+            if (pos != null) {
+              animPosition.snapTo(pos)
+            }
+          }
+      } else if (releasedTab == null && externalPager != null) {
         // Keep internal Animatable synced to live pager progress so a handoff never snaps back.
         animPosition.snapTo(externalPager)
       } else {
+        releaseStartPosition?.let { start ->
+          releaseStartPosition = null
+          animPosition.snapTo(start)
+        }
         animPosition.animateTo(
-          targetValue = barTarget,
+          targetValue = settleTarget,
           animationSpec = spring(
-            dampingRatio = if (dragPosition != null) 0.94f else 0.92f,
-            stiffness = AppAnimationSpeed.stiffness(
-              if (dragPosition != null) 2500f else 1024f,
-              speed,
-            ),
+            dampingRatio = 0.9f,
+            stiffness = AppAnimationSpeed.stiffness(1200f, speed),
           ),
         )
       }
@@ -162,9 +171,17 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     LaunchedEffect(releasedTab, canFollowPager) {
       if (canFollowPager) releasedTab = null
     }
+    val logical = resolveGlassTabLogicalPosition(
+      dragPosition = dragPosition,
+      releasedTab = releasedTab,
+      externalPager = externalPager,
+      animatedPosition = settledPosition,
+      tabCount = tabs.size,
+    )
+    val latestLogical by rememberUpdatedState(logical)
     val lift by animateFloatAsState(
       targetValue = if (lifted) 1f else 0f,
-      animationSpec = spring(dampingRatio = 0.92f, stiffness = AppAnimationSpeed.stiffness(676f, speed)),
+      animationSpec = spring(dampingRatio = 0.88f, stiffness = AppAnimationSpeed.stiffness(1800f, speed)),
       label = "glass_tab_lift",
     )
 
@@ -196,48 +213,94 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
         .pointerInput(tabs.size, rtl) {
           awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (latestTabs.isEmpty()) return@awaitEachGesture
             val inset = 4.dp.toPx()
-            downX = down.position.x
-            val idx = glassTabPosition(downX - inset, size.width - 2 * inset, latestTabs.size, rtl).roundToInt()
-            anchor = idx.toFloat()
-            selectedTabPressed = latestTabs.getOrNull(idx) == selectedTab
+            fun fingerTabPos(x: Float): Float {
+              val trackWidth = (size.width - 2f * inset).coerceAtLeast(1f)
+              return glassTabPosition(x - inset, trackWidth, latestTabs.size, rtl)
+            }
+            var currentFingerPos = fingerTabPos(down.position.x)
+            val tappedIdx = currentFingerPos.roundToInt().coerceIn(0, latestTabs.lastIndex)
+            val startedOnActive = shouldGrabActiveGlassTab(currentFingerPos, latestLogical)
+            var grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
+            var isScrubbing = false
+            var lastHapticIndex = resolveGlassTabHighlightIndex(latestLogical, latestTabs.size)
+            fun applyScrubPosition(fingerPos: Float, offset: Float) {
+              val nextPos = glassTabClampedDragPosition(fingerPos, offset, latestTabs.size)
+              dragPosition = nextPos
+              val nextHighlight = resolveGlassTabHighlightIndex(nextPos, latestTabs.size)
+              if (nextHighlight != lastHapticIndex) {
+                lastHapticIndex = nextHighlight
+                GlobalGlassHaptics.gate.performOnCompose(haptic)
+              }
+            }
+            val holdDeadlineMs = SystemClock.uptimeMillis() + HOLD_TO_SCRUB_MS
+            if (startedOnActive) {
+              activeTabPressed = true
+            }
             try {
-              waitForUpOrCancellation()
+              while (true) {
+                val event = if (!isScrubbing) {
+                  val remaining = holdDeadlineMs - SystemClock.uptimeMillis()
+                  if (remaining <= 0L) null else withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                } else {
+                  awaitPointerEvent()
+                }
+                if (event == null) {
+                  isScrubbing = true
+                  releasedTab = null
+                  if (!startedOnActive) grabOffset = 0f
+                  applyScrubPosition(currentFingerPos, grabOffset)
+                  continue
+                }
+                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                if (change == null || !change.pressed) {
+                  val wasReleased = change != null && !change.isConsumed
+                  if (wasReleased) {
+                    if (isScrubbing) {
+                      val finalPos = dragPosition ?: fingerTabPos(change.position.x)
+                      val finalIdx = finalPos.roundToInt().coerceIn(0, latestTabs.lastIndex)
+                      releaseStartPosition = finalPos
+                      releasedTab = finalIdx
+                      dragPosition = null
+                      activeTabPressed = false
+                      latestTabs.getOrNull(finalIdx)?.let { tabId ->
+                        onTabSelected(mapOf("tab" to tabId))
+                      }
+                    } else {
+                      activeTabPressed = false
+                      releasedTab = tappedIdx
+                      latestTabs.getOrNull(tappedIdx)?.let { tabId ->
+                        onTabSelected(mapOf("tab" to tabId))
+                      }
+                    }
+                  }
+                  break
+                }
+                currentFingerPos = fingerTabPos(change.position.x)
+                val dx = abs(change.position.x - down.position.x)
+                val dy = abs(change.position.y - down.position.y)
+                if (!isScrubbing && dy > viewConfiguration.touchSlop * 1.5f && dy > dx * 1.5f) {
+                  break
+                }
+                val startScrubThreshold = if (startedOnActive) 2.dp.toPx() else viewConfiguration.touchSlop * 0.45f
+                if (!isScrubbing && dx > startScrubThreshold && (startedOnActive || dx > dy)) {
+                  isScrubbing = true
+                  releasedTab = null
+                  if (!startedOnActive) grabOffset = 0f
+                }
+                if (isScrubbing) {
+                  change.consume()
+                  applyScrubPosition(currentFingerPos, grabOffset)
+                }
+              }
             } finally {
-              selectedTabPressed = false
+              activeTabPressed = false
+              dragPosition = null
             }
           }
-        }
-        .pointerInput(tabs.size, rtl) {
-          detectHorizontalDragGestures(
-            onDragStart = {
-              dragPosition = anchor
-              releasedTab = null
-            },
-            onHorizontalDrag = { change, _ ->
-              change.consume()
-              val slot = (size.width - 8.dp.toPx()) / latestTabs.size
-              dragPosition = glassTabDragPosition(anchor, change.position.x - downX, slot, latestTabs.size, rtl)
-            },
-            onDragEnd = {
-              val idx = dragPosition?.roundToInt()
-              releasedTab = idx
-              dragPosition = null
-              latestTabs.getOrNull(idx ?: -1)?.let { tabId ->
-                onTabSelected(mapOf("tab" to tabId))
-              }
-            },
-            onDragCancel = { dragPosition = null },
-          )
         },
     ) {
-      val logical = resolveGlassTabLogicalPosition(
-        dragPosition = dragPosition,
-        releasedTab = releasedTab,
-        externalPager = externalPager,
-        animatedPosition = settledPosition,
-        tabCount = tabs.size,
-      )
       val visual = if (rtl) tabs.lastIndex - logical else logical
       val liftHeight = 16.dp * lift
       val lensActive = lift > 0.01f
@@ -260,21 +323,19 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           tabs.forEachIndexed { index, tab ->
             val highlighted = index == highlightedIndex
             val tint = if (highlighted) selectedColor else unselectedColor
-            val interaction = remember { MutableInteractionSource() }
-            val focused by interaction.collectIsFocusedAsState()
             Box(
               Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .then(if (focused) Modifier.border(2.dp, selectedColor, CircleShape) else Modifier)
-                .selectable(
-                  selected = tab == selectedTab,
-                  onClick = { onTabSelected(mapOf("tab" to tab)) },
-                  role = Role.Tab,
-                  interactionSource = interaction,
-                  indication = null,
-                )
-                .semantics { contentDescription = expandedTabTitle(tab) },
+                .semantics(mergeDescendants = true) {
+                  role = Role.Tab
+                  selected = tab == selectedTab
+                  contentDescription = expandedTabTitle(tab)
+                  onClick {
+                    onTabSelected(mapOf("tab" to tab))
+                    true
+                  }
+                },
               contentAlignment = Alignment.Center,
             ) {
               Column(
@@ -526,6 +587,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val ICON_SIZE = 24.dp
     val RAIL_SHADOW = 6.dp
     const val DISABLED_ALPHA = 0.4f
+    const val HOLD_TO_SCRUB_MS = 90L
 
     fun labelAlpha(fraction: Float) = ((fraction - 0.5f) / 0.5f).coerceIn(0f, 1f)
   }
