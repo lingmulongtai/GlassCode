@@ -239,7 +239,7 @@ export function WorkflowsScreen() {
   if (isReady && environments.length === 0) {
     return (
       <>
-        <AppBar title={gt("Workflows")} />
+        <AppBar title={gt("Workflows", { $context: "navigation tab, durable workflow runs" })} />
         <View
           className="flex-1 items-center justify-center px-8"
           style={{
@@ -295,7 +295,7 @@ export function WorkflowsScreen() {
   };
   return (
     <>
-      <AppBar title={gt("Workflows")} />
+      <AppBar title={gt("Workflows", { $context: "navigation tab, durable workflow runs" })} />
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
