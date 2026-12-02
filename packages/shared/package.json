@@ -83,6 +83,10 @@
       "types": "./src/sourceControl.ts",
       "import": "./src/sourceControl.ts"
     },
+    "./githubProfileParsers": {
+      "types": "./src/githubProfileParsers.ts",
+      "import": "./src/githubProfileParsers.ts"
+    },
     "./logging": {
       "types": "./src/logging.ts",
       "import": "./src/logging.ts"

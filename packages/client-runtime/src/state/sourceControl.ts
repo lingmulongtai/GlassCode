@@ -25,6 +25,14 @@ export function createSourceControlEnvironmentAtoms<R, E>(
       label: "environment-data:source-control:app-access",
       tag: WS_METHODS.sourceControlAppAccess,
     }),
+    githubDashboard: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:source-control:github-dashboard",
+      tag: WS_METHODS.sourceControlGitHubDashboard,
+    }),
+    fetchGitHubDashboard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:source-control:fetch-github-dashboard",
+      tag: WS_METHODS.sourceControlGitHubDashboard,
+    }),
     // One check, as after cloning, where no view keeps the query mounted.
     checkAppAccess: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:source-control:check-app-access",

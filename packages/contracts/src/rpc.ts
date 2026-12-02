@@ -97,6 +97,7 @@ import {
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
+import { GitHubDashboardInput, GitHubDashboardResult } from "./githubDashboard.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
@@ -746,6 +747,7 @@ export const WS_METHODS = {
   sourceControlSignInWait: "sourceControl.signInWait",
   sourceControlSignInCancel: "sourceControl.signInCancel",
   sourceControlAppAccess: "sourceControl.appAccess",
+  sourceControlGitHubDashboard: "sourceControl.githubDashboard",
   sourceControlStarred: "sourceControl.starred",
   sourceControlStar: "sourceControl.star",
   projectCloneStart: "projectClone.start",
@@ -1670,6 +1672,12 @@ const WsSourceControlSignInCancelRpc = Rpc.make(WS_METHODS.sourceControlSignInCa
 const WsSourceControlAppAccessRpc = Rpc.make(WS_METHODS.sourceControlAppAccess, {
   payload: SourceControlAppAccessInput,
   success: SourceControlAppAccess,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsSourceControlGitHubDashboardRpc = Rpc.make(WS_METHODS.sourceControlGitHubDashboard, {
+  payload: GitHubDashboardInput,
+  success: GitHubDashboardResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2737,6 +2745,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSourceControlSignInWaitRpc,
   WsSourceControlSignInCancelRpc,
   WsSourceControlAppAccessRpc,
+  WsSourceControlGitHubDashboardRpc,
   WsSourceControlStarredRpc,
   WsSourceControlStarRpc,
   WsProjectCloneStartRpc,

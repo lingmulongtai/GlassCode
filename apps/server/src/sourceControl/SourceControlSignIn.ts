@@ -1,4 +1,7 @@
 import {
+  type GitHubDashboardInput,
+  type GitHubDashboardResult,
+  SourceControlProviderKind,
   type SourceControlAppAccess,
   type SourceControlAppAccessInput,
   SourceControlSignInError,
@@ -29,6 +32,7 @@ export class SourceControlSignIn extends Context.Service<
     readonly access: (input: SourceControlAppAccessInput) => Effect.Effect<SourceControlAppAccess>;
     readonly starred: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
     readonly star: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
+    readonly githubDashboard: (input: GitHubDashboardInput) => Effect.Effect<GitHubDashboardResult>;
   }
 >()("t3/sourceControl/SourceControlSignIn") {}
 
@@ -75,6 +79,27 @@ const make = Effect.gen(function* () {
       const star = drivers.find(({ driver }) => driver.kind === input.provider)?.instance
         .starRepository;
       return star === undefined ? false : yield* star(input.host, input.repository);
+    }),
+    githubDashboard: Effect.fn("SourceControlSignIn.githubDashboard")(function* (input) {
+      const githubKind = SourceControlProviderKind.make("github");
+      const dashboard = drivers.find(({ driver }) => driver.kind === githubKind)?.instance
+        .githubDashboard;
+      return dashboard === undefined
+        ? {
+            status: "unavailable" as const,
+            host: input.host ?? "github.com",
+            detail: "GitHub driver is unavailable on this server.",
+            profile: null,
+            pinnedRepositoryIds: [],
+            repositories: [],
+            repositoriesComplete: false,
+            starred: null,
+            starredComplete: false,
+            contributions: null,
+            repositoryActivity: null,
+            profileExtras: null,
+          }
+        : yield* dashboard(input);
     }),
   });
 });
