@@ -373,12 +373,16 @@ describe("Android Settings tab", () => {
     )({
       cache: () => {},
     });
+    const mobileRoot = NodeURL.fileURLToPath(new URL("../..", import.meta.url));
     const filename = NodeURL.fileURLToPath(
       new URL("../features/settings/SettingsWorkspaceLayout.android.tsx", import.meta.url),
     );
     const source = NodeFS.readFileSync(filename, "utf8");
     const compiled = babel.transformSync(source, {
       ...babelConfig,
+      babelrc: false,
+      configFile: false,
+      cwd: mobileRoot,
       filename,
       caller: {
         name: "metro",
