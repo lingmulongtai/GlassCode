@@ -14,12 +14,19 @@ const useIsFocusedMock = vi.fn<() => boolean>(() => {
 vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => useIsFocusedMock(),
 }));
+const useHasWorkspaceAppBarMock = vi.fn(() => false);
+const workspaceAppBarSpy = vi.fn<(props: unknown) => void>();
+
 vi.mock("./AndroidScreenHeader.android", () => ({
+  AndroidHeaderIconButton: () => null,
   AndroidScreenHeader: (props: { readonly title: string }) => <h1>{props.title}</h1>,
 }));
 vi.mock("./WorkspaceAppBar.android", () => ({
-  useHasWorkspaceAppBar: () => false,
-  WorkspaceAppBar: () => null,
+  useHasWorkspaceAppBar: () => useHasWorkspaceAppBarMock(),
+  WorkspaceAppBar: (props: unknown) => {
+    workspaceAppBarSpy(props);
+    return null;
+  },
 }));
 vi.mock("./AndroidAnchoredMenu.android", () => ({
   AndroidAnchoredMenu: (props: {
@@ -51,6 +58,29 @@ const roots: Root[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   document.body.innerHTML = "";
+  useHasWorkspaceAppBarMock.mockReturnValue(false);
+  workspaceAppBarSpy.mockClear();
+});
+
+it("delegates regular Settings subpage bars to WorkspaceAppBar while keeping onClose bars local", () => {
+  useHasWorkspaceAppBarMock.mockReturnValue(true);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const onBack = vi.fn();
+  act(() => root.render(<AppBar title="Labs" onBack={onBack} />));
+  expect(container.querySelector("h1")).toBeNull();
+  expect(workspaceAppBarSpy).toHaveBeenCalledWith(
+    expect.objectContaining({ title: "Labs", onBack }),
+  );
+
+  workspaceAppBarSpy.mockClear();
+  act(() => root.render(<AppBar title="Voice" onClose={() => {}} />));
+  expect(container.querySelector("h1")?.textContent).toBe("Voice");
+  expect(workspaceAppBarSpy).not.toHaveBeenCalled();
 });
 
 it("renders a sheet bar without search outside a navigation container", () => {

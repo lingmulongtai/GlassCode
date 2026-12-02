@@ -1,6 +1,6 @@
 import { createContext, use, type ReactNode } from "react";
 
-import { isSettingsRoute } from "./settings-navigation";
+import { isSettingsRoute } from "./settings-route-names";
 
 export interface AndroidSettingsStackEntry {
   readonly key: string;

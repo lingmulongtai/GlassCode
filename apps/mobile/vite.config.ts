@@ -143,6 +143,15 @@ export default defineConfig({
         extends: true,
         plugins: [
           {
+            name: "mobile-jsdom-node-builtins",
+            enforce: "pre",
+            resolveId(source) {
+              if (source.startsWith("node:")) {
+                return { id: source, external: true };
+              }
+            },
+          },
+          {
             name: `mobile-release-react-compiler-${testPlatform}`,
             enforce: "pre",
             async transform(code, id) {

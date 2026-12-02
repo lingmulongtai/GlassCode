@@ -1,5 +1,4 @@
 import { useGT } from "gt-react-native";
-import { NavigationRouteContext } from "@react-navigation/native";
 import { type RefObject, use, useRef, useState } from "react";
 import { Keyboard, type TextInputInstance, View } from "react-native";
 import { useHardwareBack } from "../../lib/backHandler";
@@ -9,7 +8,6 @@ import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
-import { isSettingsRoute } from "../../features/settings/settings-navigation";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
@@ -85,7 +83,6 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inFormSheet = use(RoutedFormSheetContext);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
   const { themeVariables } = useAppearancePreferences();
-  const route = use(NavigationRouteContext);
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
   const inWorkspace =
@@ -93,8 +90,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     !props.sheet &&
     !inFormSheet &&
     !closeInspector &&
-    props.onClose === undefined &&
-    (route === undefined || route.name === "Home" || isSettingsRoute(route.name));
+    props.onClose === undefined;
   // A bottom sheet owns the pull at its top, so refresh needs a button there.
   const inBottomSheet = use(BottomSheetContext);
   const inline = search?.mode === "inline";
