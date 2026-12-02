@@ -43,6 +43,8 @@ import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
 
 const PREFERENCES_KEY = "t3code.preferences";
+
+export type TabletNavigationSide = "left" | "right";
 const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -164,6 +166,7 @@ export interface Preferences {
   readonly darkThemeId?: MobileThemeId;
   readonly themeMode?: MobileThemeMode;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
+  readonly tabletNavigationSide?: TabletNavigationSide;
   readonly baseFontSize?: number;
   readonly fontId?: MobileFontId;
   readonly monoFontId?: MobileMonoFontId;
@@ -279,6 +282,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     darkThemeId?: MobileThemeId;
     themeMode?: MobileThemeMode;
     androidNavigationStyle?: AndroidNavigationStyle;
+    tabletNavigationSide?: TabletNavigationSide;
     baseFontSize?: number;
     fontId?: MobileFontId;
     monoFontId?: MobileMonoFontId;
@@ -389,6 +393,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (parsed.androidNavigationStyle === "one-ui" || parsed.androidNavigationStyle === "material") {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;
+  }
+  if (parsed.tabletNavigationSide === "left" || parsed.tabletNavigationSide === "right") {
+    preferences.tabletNavigationSide = parsed.tabletNavigationSide;
   }
   if (typeof parsed.baseFontSize === "number") preferences.baseFontSize = parsed.baseFontSize;
   if (parsed.fontId === "inter" || parsed.fontId === "system" || parsed.fontId === "dm-sans") {

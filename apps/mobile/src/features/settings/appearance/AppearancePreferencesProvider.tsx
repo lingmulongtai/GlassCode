@@ -29,7 +29,7 @@ import {
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import type { Preferences } from "../../../persistence/mobile-preferences";
+import type { Preferences, TabletNavigationSide } from "../../../persistence/mobile-preferences";
 import {
   isSystemColorsAvailable,
   readSystemColorPalettes,
@@ -61,6 +61,8 @@ interface AppearancePreferencesContextValue {
   readonly themeMode: MobileThemeMode;
   readonly androidNavigationStyle: AndroidNavigationStyle;
   readonly setAndroidNavigationStyle: (value: AndroidNavigationStyle) => void;
+  readonly tabletNavigationSide: TabletNavigationSide;
+  readonly setTabletNavigationSide: (value: TabletNavigationSide) => void;
   readonly themeAppearance: MobileThemeAppearance;
   readonly systemColorsAvailable: boolean;
   readonly systemColorsActive: boolean;
@@ -221,6 +223,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     manufacturer,
     process.env.EXPO_PUBLIC_T3_FLOATING_TABS === "1",
   );
+  const tabletNavigationSide: TabletNavigationSide =
+    storedPreferences?.tabletNavigationSide === "right" ? "right" : "left";
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
   const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
   const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
@@ -295,6 +299,9 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setAndroidNavigationStyle = (value: AndroidNavigationStyle) =>
     updatePreferences({ androidNavigationStyle: value });
 
+  const setTabletNavigationSide = (value: TabletNavigationSide) =>
+    updatePreferences({ tabletNavigationSide: value });
+
   const setBaseFontSize = (value: number) => {
     applyThemeRuntime({ ...currentRuntimeState(), baseFontSize: value });
     updatePreferences({ baseFontSize: value });
@@ -336,6 +343,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       androidNavigationStyle,
       setAndroidNavigationStyle,
+      tabletNavigationSide,
+      setTabletNavigationSide,
       themeAppearance,
       systemColorsAvailable: isSystemColorsAvailable,
       systemColorsActive,
@@ -366,6 +375,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       androidNavigationStyle,
       setAndroidNavigationStyle,
+      tabletNavigationSide,
+      setTabletNavigationSide,
       themeAppearance,
       systemColorsActive,
       themeVariables,
@@ -408,4 +419,8 @@ export function useAppearancePreferences(): AppearancePreferencesContextValue {
 export function useAndroidFloatingTabs() {
   const { androidNavigationStyle } = useAppearancePreferences();
   return Platform.OS === "android" && androidNavigationStyle === "one-ui";
+}
+
+export function useTabletNavigationSide(): TabletNavigationSide {
+  return use(AppearancePreferencesContext)?.tabletNavigationSide ?? "left";
 }

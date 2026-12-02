@@ -25,7 +25,10 @@ import { useAndroidWorkspaceRoot } from "../layout/workspace/AndroidWorkspaceTab
 import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useOptionalLiquidGlass } from "../liquid-glass/LiquidGlassProvider";
-import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useTabletNavigationSide,
+} from "./appearance/AppearancePreferencesProvider";
 import { WorkspaceEmptyDetail } from "../layout/WorkspaceEmptyDetail";
 import {
   SettingsStackEntryActivityContext,
@@ -296,6 +299,8 @@ function AndroidSettingsStackStage(props: {
 export function SettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
   const root = useAndroidWorkspaceRoot();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const tabletSide = useTabletNavigationSide();
+  const rightSidebar = tabletSide === "right";
   const settingsStack = useAndroidSettingsStack();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const enabledTabs = useEnabledNavigationTabs();
@@ -335,10 +340,16 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
   const route = root?.settingsRoute ?? SETTINGS_LIST_ROUTE;
 
   return (
-    <View className="flex-1 flex-row">
+    <View className={rightSidebar ? "flex-1 flex-row-reverse" : "flex-1 flex-row"}>
       {visited ? (
         <Activity mode={split ? "visible" : "hidden"}>
-          <View style={{ width: layout.listPaneWidth ?? 0, marginRight: layout.listPaneGap ?? 0 }}>
+          <View
+            style={
+              rightSidebar
+                ? { width: layout.listPaneWidth ?? 0, marginLeft: layout.listPaneGap ?? 0 }
+                : { width: layout.listPaneWidth ?? 0, marginRight: layout.listPaneGap ?? 0 }
+            }
+          >
             <PaneContext value="sidebar">
               <NavigationRouteContext value={route}>
                 <SettingsListScreen sidebar selected={root?.settingsPage ?? null} />

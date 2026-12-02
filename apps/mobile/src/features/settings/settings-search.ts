@@ -50,6 +50,10 @@ const SETTINGS_SEARCH_TERMS = {
     "unsplash",
     msg("wallpaper", { $context: "settings search keyword" }),
     msg("haptics", { $context: "settings search keyword" }),
+    msg("tablet navigation", { $context: "settings search keyword" }),
+    msg("sidebar side", { $context: "settings search keyword" }),
+    msg("right", { $context: "settings search keyword" }),
+    msg("left", { $context: "settings search keyword" }),
   ],
   SettingsDevGlass: [
     "liquid glass",
@@ -121,6 +125,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("working section", { $context: "settings search keyword" }),
     msg("new threads", { $context: "settings search keyword" }),
     msg("last project", { $context: "settings search keyword" }),
+    msg("tablet navigation", { $context: "settings search keyword" }),
+    msg("sidebar position", { $context: "settings search keyword" }),
   ],
   SettingsThreads: [
     msg("new threads", { $context: "settings search keyword" }),

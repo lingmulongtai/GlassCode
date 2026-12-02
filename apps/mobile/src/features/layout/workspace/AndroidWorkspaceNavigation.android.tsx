@@ -10,7 +10,10 @@ import { nativeArgbColor, T3GlassNavigationBarView } from "../../../native/T3Liq
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { useAndroidSettingsStack } from "../../settings/android-settings-stack-context";
-import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
+import {
+  useAppearancePreferences,
+  useTabletNavigationSide,
+} from "../../settings/appearance/AppearancePreferencesProvider";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import {
@@ -57,6 +60,8 @@ export function AndroidWorkspaceNavigation(props: {
   const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const tabletSide = useTabletNavigationSide();
+  const rightSide = layout.usesSplitView && tabletSide === "right";
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
   const window = useWindowDimensions();
@@ -75,10 +80,10 @@ export function AndroidWorkspaceNavigation(props: {
     rail ? 5 : 4,
   );
   const constrainedPane = props.paneWidth !== undefined;
-  const leftEdge = Math.max(insets.left, FLOATING_TABS.edge);
-  const rightEdge = constrainedPane
-    ? FLOATING_TABS.edge
-    : Math.max(insets.right, FLOATING_TABS.edge);
+  const leftEdge =
+    constrainedPane && rightSide ? FLOATING_TABS.edge : Math.max(insets.left, FLOATING_TABS.edge);
+  const rightEdge =
+    constrainedPane && !rightSide ? FLOATING_TABS.edge : Math.max(insets.right, FLOATING_TABS.edge);
   const windowWidth = window.width > 0 ? window.width : Dimensions.get("window").width;
   const paneSpan = props.paneWidth ?? windowWidth;
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, paneSpan, props.fillWidth);
@@ -164,9 +169,14 @@ export function FloatingWorkspaceTabs(props: {
   readonly onSelect?: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const leftEdge = Math.max(insets.left, FLOATING_TABS.edge);
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const tabletSide = useTabletNavigationSide();
+  const rightSide = layout.usesSplitView && tabletSide === "right";
+  const constrainedPane = props.paneWidth !== undefined;
+  const leftEdge =
+    constrainedPane && rightSide ? FLOATING_TABS.edge : Math.max(insets.left, FLOATING_TABS.edge);
   const rightEdge =
-    props.paneWidth !== undefined ? FLOATING_TABS.edge : Math.max(insets.right, FLOATING_TABS.edge);
+    constrainedPane && !rightSide ? FLOATING_TABS.edge : Math.max(insets.right, FLOATING_TABS.edge);
   return (
     <View
       collapsable={false}
@@ -176,7 +186,7 @@ export function FloatingWorkspaceTabs(props: {
         left: leftEdge - FLOATING_TABS.shadow,
         right: rightEdge - FLOATING_TABS.shadow,
         bottom: insets.bottom + FLOATING_TABS.bottom - FLOATING_TABS.shadow,
-        alignItems: "flex-start",
+        alignItems: rightSide ? "flex-end" : "flex-start",
         zIndex: 8,
       }}
     >

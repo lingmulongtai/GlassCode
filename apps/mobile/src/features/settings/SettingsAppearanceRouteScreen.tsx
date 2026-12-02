@@ -11,6 +11,7 @@ import { TextAppearanceSection } from "./appearance/sections/TextAppearanceSecti
 import { ThemeAppearanceSection } from "./appearance/sections/ThemeAppearanceSection";
 import { ToolCallsAppearanceSection } from "./appearance/sections/ToolCallsAppearanceSection";
 import { WallpaperAppearanceSection } from "./appearance/sections/WallpaperAppearanceSection";
+import { WorkspaceNavigationSettingsSection } from "./WorkspaceNavigationSettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 export function SettingsAppearanceRouteScreen() {
@@ -31,6 +32,7 @@ export function SettingsAppearanceRouteScreen() {
         <ThemeAppearanceSection />
         {Platform.OS === "android" ? <LiquidGlassAppearanceSection /> : null}
         {Platform.OS === "android" ? <WallpaperAppearanceSection /> : null}
+        {Platform.OS === "android" ? <WorkspaceNavigationSettingsSection /> : null}
         <TextAppearanceSection />
         <TerminalAppearanceSection />
         <CodeAppearanceSection />

@@ -4,12 +4,13 @@ import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
-import { useMemo, type ReactNode } from "react";
+import { use, useMemo, type ReactNode } from "react";
 import { Keyboard, View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { AppBar } from "../../../components/ui/AppBar";
 import { WorkspaceEmptyDetail } from "../WorkspaceEmptyDetail";
+import { SplitHeaderAdjacentSidebarContext } from "../../../components/ui/splitHeaderCorners";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { HomeRouteScreen } from "../../home/HomeRouteScreen";
@@ -17,7 +18,7 @@ import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { SettingsListScreen } from "../../settings/SettingsRouteScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
-import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
+import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
 import { WorkspaceSettledContentWidthContext } from "../workspace-content-width";
 import { AndroidWorkspaceNavigation, FloatingWorkspaceTabs } from "./AndroidWorkspaceNavigation";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
@@ -54,7 +55,7 @@ function WorkspaceRoot() {
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const hasOuterAppBarScope = useHasOuterWorkspaceAppBarScope();
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
-  const { panes: workspacePanes } = useWorkspacePaneState();
+  const adjacentSidebar = use(SplitHeaderAdjacentSidebarContext);
   const root = useAndroidWorkspaceRoot();
   const controls = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.selectedTab)!;
@@ -139,7 +140,7 @@ function WorkspaceRoot() {
         <AppBar
           embedded
           title={
-            workspacePanes.primarySidebarVisible
+            adjacentSidebar
               ? ""
               : paneTab === "issues"
                 ? gt("Issues", { $context: "screen title, list of issues" })
