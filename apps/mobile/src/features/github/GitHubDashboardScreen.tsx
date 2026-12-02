@@ -1,0 +1,921 @@
+import type { GitHubDashboardRepository } from "@t3tools/contracts";
+import { isGitHubRepositoryUrl } from "@t3tools/shared/githubProfileParsers";
+import { useGT } from "gt-react-native";
+import { useMemo, useState, type ReactNode } from "react";
+import { Platform, Pressable, ScrollView, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarAction } from "../../components/ui/AppBar.types";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
+import { EmptyState } from "../../components/ui/EmptyState";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+  useGlassHeaderTopInset,
+  useHasHostedGlassHeaderOverlay,
+} from "../../components/ui/GlassHeaderOverlayContext";
+import { GlassSurface } from "../../components/ui/GlassSurface";
+import { RefreshControl } from "../../components/ui/RefreshControl";
+import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useHardwareBack } from "../../lib/backHandler";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { useDeviceType } from "../../native/native-layout-metrics";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
+import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  GitHubActivityCard,
+  GitHubCalendarCard,
+  GitHubCommitsCard,
+} from "./GitHubContributionWidgets";
+import { GitHubPinnedGroupCard } from "./GitHubPinnedGroupCard";
+import { GitHubProfileCard } from "./GitHubProfileCard";
+import {
+  GitHubAchievementsCard,
+  GitHubPortraitCard,
+  GitHubStackCard,
+  GitHubStatsCard,
+} from "./GitHubProfileExtraWidgets";
+import {
+  githubWidgetKey,
+  repositoryActivityCounts,
+  sortGitHubRepositories,
+  type GitHubRepositorySort,
+  type GitHubWidget,
+  type GitHubWidgetKind,
+} from "./githubDashboardModel";
+import { useGitHubDashboard } from "./useGitHubDashboard";
+
+type GitHubSubpage = "profile" | "repositories" | "starred" | "widgets" | "pins";
+
+const EDITABLE_WIDGET_KINDS: ReadonlyArray<Exclude<GitHubWidgetKind, "REPOSITORY">> = [
+  "PROFILE",
+  "COMMITS",
+  "CALENDAR",
+  "PINNED_REPOSITORIES",
+  "ACTIVITY",
+  "STATS",
+  "ACHIEVEMENTS",
+  "STACK",
+  "PORTRAIT",
+];
+
+export interface GitHubDashboardScreenProps {
+  readonly workspace?: boolean;
+  readonly titleContent?: ReactNode;
+  readonly onOpenSettings?: () => void;
+}
+
+export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const deviceType = useDeviceType();
+  const compactTabs = useCompactWorkspaceTabs();
+  const { layout: workspaceLayout } = useAdaptiveWorkspaceLayout();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const ink = isDark ? "#FFFFFF" : "#000000";
+
+  const hostedOverlay = useHasHostedGlassHeaderOverlay();
+  const parentGlassHeaderInset = useGlassHeaderTopInset();
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
+  const [containerWidth, setContainerWidth] = useState(0);
+
+  const [subpage, setSubpage] = useState<GitHubSubpage>("profile");
+  const [editingWidgets, setEditingWidgets] = useState(false);
+  const [repoSearch, setRepoSearch] = useState("");
+  const [repoSort, setRepoSort] = useState<GitHubRepositorySort>("updated");
+
+  const dashboard = useGitHubDashboard();
+  const { data, layout } = dashboard;
+
+  useHardwareBack(subpage !== "profile" || editingWidgets, () => {
+    if (subpage !== "profile") {
+      setSubpage("profile");
+      return true;
+    }
+    if (editingWidgets) {
+      setEditingWidgets(false);
+      return true;
+    }
+    return false;
+  });
+
+  const authenticated = data?.status === "authenticated" && data.profile !== null;
+  const calendar =
+    data?.contributions?.rollingCalendar ?? data?.contributions?.yearCalendar ?? null;
+  const wide = workspaceLayout.usesSplitView || containerWidth >= 700;
+  const twoColumns = containerWidth >= 340;
+  const compactCommits = containerWidth > 0 && containerWidth < 330;
+
+  const widgetLabels: Readonly<Record<Exclude<GitHubWidgetKind, "REPOSITORY">, string>> = {
+    PROFILE: gt("Profile"),
+    COMMITS: gt("Commits"),
+    CALENDAR: gt("Contribution calendar"),
+    PINNED_REPOSITORIES: gt("Pinned repositories"),
+    ACTIVITY: gt("Activity breakdown"),
+    STATS: gt("Year in review"),
+    ACHIEVEMENTS: gt("Achievements"),
+    STACK: gt("Tech stack"),
+    PORTRAIT: gt("Developer portrait"),
+  };
+
+  const widgetDescriptions: Readonly<Record<Exclude<GitHubWidgetKind, "REPOSITORY">, string>> = {
+    PROFILE: gt("Avatar, bio, followers, repositories, and starred links"),
+    COMMITS: gt("Today, this week, this month, and year-to-date commits"),
+    CALENDAR: gt("365-day contribution heatmap with tap-to-inspect days"),
+    PINNED_REPOSITORIES: gt("Two-column grid of pinned repositories"),
+    ACTIVITY: gt("Commits, pull requests, issues, and review split"),
+    STATS: gt("Streaks, active days, best day, and monthly trend"),
+    ACHIEVEMENTS: gt("Public achievement badges and coding milestones"),
+    STACK: gt("Profile README skills and top repository languages"),
+    PORTRAIT: gt("Compact monospace summary card"),
+  };
+
+  const headerTitle =
+    subpage === "repositories"
+      ? gt("Repositories")
+      : subpage === "starred"
+        ? gt("Starred")
+        : subpage === "widgets"
+          ? gt("Widgets")
+          : subpage === "pins"
+            ? gt("Pinned repositories")
+            : gt("GitHub");
+
+  const headerActions = useMemo<ReadonlyArray<AppBarAction>>(() => {
+    if (subpage === "widgets") {
+      return [
+        {
+          accessibilityLabel: gt("Reset"),
+          icon: "arrow.uturn.backward",
+          onPress: () => dashboard.resetLayout(),
+        },
+        {
+          accessibilityLabel: gt("Done"),
+          icon: "checkmark",
+          selected: true,
+          onPress: () => setSubpage("profile"),
+        },
+      ];
+    }
+    if (subpage === "pins") {
+      return [
+        {
+          accessibilityLabel: gt("Done"),
+          icon: "checkmark",
+          selected: true,
+          onPress: () => setSubpage("profile"),
+        },
+      ];
+    }
+    if (subpage !== "profile") return [];
+
+    const actions: AppBarAction[] = [];
+    if (authenticated) {
+      if (editingWidgets) {
+        actions.push({
+          accessibilityLabel: gt("Add widgets"),
+          icon: "plus",
+          onPress: () => setSubpage("widgets"),
+        });
+        actions.push({
+          accessibilityLabel: gt("Done"),
+          icon: "checkmark",
+          selected: true,
+          onPress: () => setEditingWidgets(false),
+        });
+      } else {
+        actions.push({
+          accessibilityLabel: gt("Edit"),
+          icon: "pencil",
+          onPress: () => setEditingWidgets(true),
+        });
+      }
+    }
+    if (props.onOpenSettings) {
+      actions.push({
+        accessibilityLabel: gt("Settings"),
+        icon: "gearshape",
+        onPress: props.onOpenSettings,
+      });
+    }
+    return actions;
+  }, [authenticated, dashboard, editingWidgets, gt, props.onOpenSettings, subpage]);
+
+  const moveWidget = (index: number, delta: -1 | 1) => {
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= layout.widgets.length) return;
+    const copy = [...layout.widgets];
+    const [moved] = copy.splice(index, 1);
+    if (!moved) return;
+    copy.splice(nextIndex, 0, moved);
+    dashboard.updateWidgets(copy);
+  };
+
+  const removeWidgetAt = (index: number) => {
+    if (layout.widgets.length <= 1) return;
+    dashboard.updateWidgets(layout.widgets.filter((_, i) => i !== index));
+  };
+
+  const toggleWidgetKind = (kind: Exclude<GitHubWidgetKind, "REPOSITORY">) => {
+    const exists = layout.widgets.some((widget) => widget.kind === kind);
+    if (exists) {
+      if (layout.widgets.length <= 1) return;
+      dashboard.updateWidgets(layout.widgets.filter((widget) => widget.kind !== kind));
+      return;
+    }
+    const nextWidget: GitHubWidget = {
+      kind,
+      size: "MEDIUM",
+      repositoryIds: kind === "PINNED_REPOSITORIES" ? [...(data?.pinnedRepositoryIds ?? [])] : [],
+    };
+    dashboard.updateWidgets([...layout.widgets, nextWidget]);
+  };
+
+  const updateCalendarScale = (nextScale: number) => {
+    dashboard.updateWidgets(
+      layout.widgets.map((widget) =>
+        widget.kind === "CALENDAR" ? { ...widget, calendarScale: nextScale } : widget,
+      ),
+    );
+  };
+
+  const pinnedIds = useMemo(() => {
+    const widget = layout.widgets.find((item) => item.kind === "PINNED_REPOSITORIES");
+    return widget?.repositoryIds ?? data?.pinnedRepositoryIds ?? [];
+  }, [data?.pinnedRepositoryIds, layout.widgets]);
+
+  const togglePinnedRepo = (repoId: number) => {
+    const exists = pinnedIds.includes(repoId);
+    const nextIds = exists
+      ? pinnedIds.filter((id) => id !== repoId)
+      : pinnedIds.length >= 40
+        ? pinnedIds
+        : [...pinnedIds, repoId];
+
+    const hasPinnedWidget = layout.widgets.some((item) => item.kind === "PINNED_REPOSITORIES");
+    if (hasPinnedWidget) {
+      dashboard.updateWidgets(
+        layout.widgets.map((item) =>
+          item.kind === "PINNED_REPOSITORIES" ? { ...item, repositoryIds: nextIds } : item,
+        ),
+      );
+    } else {
+      dashboard.updateWidgets([
+        ...layout.widgets,
+        { kind: "PINNED_REPOSITORIES", size: "MEDIUM", repositoryIds: nextIds },
+      ]);
+    }
+  };
+
+  const listSourceRepos = useMemo(() => {
+    if (!data) return [] as ReadonlyArray<GitHubDashboardRepository>;
+    const rawList = subpage === "starred" ? (data.starred ?? []) : data.repositories;
+    const effectiveSort: GitHubRepositorySort =
+      subpage === "starred" && (repoSort === "commits" || repoSort === "contributions")
+        ? "updated"
+        : repoSort;
+    const sorted = sortGitHubRepositories(
+      rawList,
+      effectiveSort,
+      subpage === "repositories" ? data.repositoryActivity : null,
+    );
+    const query = repoSearch.trim().toLowerCase();
+    if (!query) return sorted;
+    return sorted.filter(
+      (repo) =>
+        repo.fullName.toLowerCase().includes(query) ||
+        (repo.description ?? "").toLowerCase().includes(query) ||
+        (repo.language ?? "").toLowerCase().includes(query),
+    );
+  }, [data, repoSearch, repoSort, subpage]);
+
+  const openRepository = (repo: GitHubDashboardRepository) => {
+    if (!data || !isGitHubRepositoryUrl(repo.htmlUrl, repo.fullName, data.host)) return;
+    void tryOpenExternalUrl(repo.htmlUrl, "external-link");
+  };
+
+  const appBar = (
+    <AppBar
+      title={headerTitle}
+      titleContent={subpage === "profile" ? props.titleContent : undefined}
+      actions={headerActions}
+      refresh={
+        subpage === "profile"
+          ? {
+              accessibilityLabel: gt("Refresh"),
+              disabled: dashboard.loading || dashboard.refreshing,
+              onPress: () => void dashboard.refresh(),
+            }
+          : undefined
+      }
+      onBack={subpage !== "profile" ? () => setSubpage("profile") : undefined}
+      guardBack={subpage !== "profile"}
+      hideBottomBorder
+    />
+  );
+
+  const effectiveGlassInset =
+    Platform.OS === "android"
+      ? hostedOverlay
+        ? parentGlassHeaderInset
+        : measuredHeaderHeight > 0
+          ? measuredHeaderHeight
+          : Math.max(insets.top, 12) + 84
+      : 0;
+
+  const bottomPadding =
+    Math.max(insets.bottom, 18) + (deviceType === "pad" || compactTabs ? 92 : 24);
+
+  const sortOptions: ReadonlyArray<{ readonly id: GitHubRepositorySort; readonly label: string }> =
+    [
+      { id: "updated", label: gt("Updated") },
+      { id: "pushed", label: gt("Pushed") },
+      { id: "stars", label: gt("Stars") },
+      { id: "name", label: gt("Name") },
+      ...(subpage === "repositories" && data?.repositoryActivity
+        ? ([
+            { id: "commits", label: gt("Commits") },
+            { id: "contributions", label: gt("Contributions") },
+          ] as const)
+        : []),
+    ];
+
+  const renderWidget = (widget: GitHubWidget) => {
+    if (!authenticated || !data?.profile) return null;
+    const sharedPrivateCount = data.repositories.filter((repo) => repo.isPrivate).length;
+    switch (widget.kind) {
+      case "PROFILE":
+        return (
+          <GitHubProfileCard
+            profile={data.profile}
+            host={data.host}
+            repoCount={data.repositories.length}
+            repositoriesComplete={data.repositoriesComplete}
+            sharedPrivateCount={sharedPrivateCount}
+            starredCount={data.starred ? data.starred.length : null}
+            starredComplete={data.starredComplete}
+            compact={compactCommits}
+            onOpenRepositories={() => {
+              setRepoSearch("");
+              setSubpage("repositories");
+            }}
+            onOpenStarred={() => {
+              setRepoSearch("");
+              setSubpage("starred");
+            }}
+          />
+        );
+      case "COMMITS":
+        return <GitHubCommitsCard contributions={data.contributions} compact={compactCommits} />;
+      case "CALENDAR":
+        return (
+          <GitHubCalendarCard
+            widget={widget}
+            calendar={calendar}
+            editable={editingWidgets}
+            onChangeScale={updateCalendarScale}
+          />
+        );
+      case "PINNED_REPOSITORIES":
+        return (
+          <GitHubPinnedGroupCard
+            repositories={data.repositories}
+            pinnedRepositoryIds={widget.repositoryIds}
+            activity={data.repositoryActivity}
+            host={data.host}
+            ownerLogin={data.profile.login}
+            twoColumns={twoColumns}
+            onEditPins={() => {
+              setRepoSearch("");
+              setSubpage("pins");
+            }}
+          />
+        );
+      case "ACTIVITY":
+        return <GitHubActivityCard contributions={data.contributions} />;
+      case "STATS":
+        return <GitHubStatsCard calendar={calendar} contributions={data.contributions} />;
+      case "ACHIEVEMENTS":
+        return (
+          <GitHubAchievementsCard
+            profile={data.profile}
+            repositories={data.repositories}
+            calendar={calendar}
+            extras={data.profileExtras}
+          />
+        );
+      case "STACK":
+        return <GitHubStackCard repositories={data.repositories} extras={data.profileExtras} />;
+      case "PORTRAIT":
+        return (
+          <GitHubPortraitCard
+            profile={data.profile}
+            repositories={data.repositories}
+            contributions={data.contributions}
+            calendar={calendar}
+          />
+        );
+      default:
+        return null;
+    }
+  };
+
+  const renderContent = () => {
+    if (dashboard.connectedCount === 0) {
+      return (
+        <EmptyState
+          variant="plain"
+          title={gt("Connect an environment")}
+          detail={gt(
+            "Add an environment in Settings with GitHub connected to view your profile, commit activity, and repositories.",
+          )}
+        />
+      );
+    }
+
+    if (dashboard.loading && !data) {
+      return (
+        <GlassSurface cornerRadius={24} className="items-center gap-3 p-8">
+          <AppActivityIndicator />
+          <Text textRole="body" className="font-t3-medium text-foreground">
+            {gt("Loading GitHub dashboard...")}
+          </Text>
+        </GlassSurface>
+      );
+    }
+
+    if (!authenticated || !data?.profile) {
+      return (
+        <GlassSurface cornerRadius={24} className="gap-4 p-5">
+          <View className="gap-1.5">
+            <Text textRole="headline" className="font-t3-semibold text-foreground">
+              {data?.status === "unavailable"
+                ? gt("GitHub dashboard unavailable")
+                : gt("Connect GitHub")}
+            </Text>
+            <Text textRole="body" className="text-foreground">
+              {dashboard.error ??
+                data?.detail ??
+                gt(
+                  "Sign in to GitHub on your connected T3 Code server in Settings -> Connections, or authorize via the GitHub app below.",
+                )}
+            </Text>
+          </View>
+
+          {dashboard.signingInCode ? (
+            <GlassSurface cornerRadius={16} className="gap-1.5 p-3.5">
+              <Text textRole="caption" className="font-t3-medium text-foreground">
+                {gt("One-time GitHub code (copied to clipboard):")}
+              </Text>
+              <Text textRole="headline" className="font-t3-semibold text-foreground">
+                {dashboard.signingInCode}
+              </Text>
+            </GlassSurface>
+          ) : null}
+
+          <View className="flex-row flex-wrap items-center gap-2.5">
+            {dashboard.canServerSignIn ? (
+              <Button
+                tone="contrast"
+                size="compact"
+                icon="chevron.left.forwardslash.chevron.right"
+                label={
+                  dashboard.signingIn ? gt("Waiting for GitHub...") : gt("Sign in with GitHub")
+                }
+                loading={dashboard.signingIn}
+                onPress={() =>
+                  void dashboard.startServerSignIn({
+                    codeMessage: (appName) =>
+                      gt(
+                        "Enter this code on GitHub, then approve {app}. It has been copied to your clipboard.",
+                        { app: appName },
+                      ),
+                    cancel: gt("Cancel"),
+                    openGitHub: gt("Open GitHub"),
+                    failedStartTitle: gt("Could not start sign-in"),
+                    failedFinishTitle: gt("Sign-in did not finish"),
+                  })
+                }
+              />
+            ) : null}
+            {dashboard.discoveredLogin ? (
+              <Button
+                tone="secondary"
+                size="compact"
+                icon="person.crop.circle"
+                label={gt("Public profile (@{login})", { login: dashboard.discoveredLogin })}
+                onPress={() => void dashboard.loadPublicFallback()}
+              />
+            ) : null}
+            {dashboard.signingIn ? (
+              <Button
+                tone="secondary"
+                size="compact"
+                label={gt("Cancel")}
+                onPress={dashboard.cancelServerSignIn}
+              />
+            ) : null}
+            <Button
+              tone={dashboard.canServerSignIn ? "secondary" : "contrast"}
+              size="compact"
+              icon="arrow.clockwise"
+              label={gt("Retry")}
+              onPress={() => void dashboard.refresh()}
+            />
+            {props.onOpenSettings ? (
+              <Button
+                tone="secondary"
+                size="compact"
+                icon="gearshape"
+                label={gt("Settings")}
+                onPress={props.onOpenSettings}
+              />
+            ) : null}
+          </View>
+        </GlassSurface>
+      );
+    }
+
+    if (subpage === "repositories" || subpage === "starred") {
+      return (
+        <View className="gap-3.5">
+          <GlassSurface cornerRadius={20} className="flex-row items-center gap-2.5 px-3.5 py-2">
+            <SymbolView name="magnifyingglass" size={16} tintColor={ink} />
+            <TextInput
+              value={repoSearch}
+              onChangeText={setRepoSearch}
+              placeholder={gt("Search repositories")}
+              placeholderTextColor={isDark ? "rgba(255,255,255,0.65)" : "rgba(0,0,0,0.6)"}
+              style={{ color: ink, flex: 1, fontSize: 15, paddingVertical: 6 }}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {repoSearch.length > 0 ? (
+              <Pressable onPress={() => setRepoSearch("")} hitSlop={8}>
+                <SymbolView name="xmark" size={15} tintColor={ink} />
+              </Pressable>
+            ) : null}
+          </GlassSurface>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View className="flex-row items-center gap-2">
+              {sortOptions.map((option) => (
+                <Chip
+                  key={option.id}
+                  label={option.label}
+                  selected={repoSort === option.id}
+                  onPress={() => setRepoSort(option.id)}
+                />
+              ))}
+            </View>
+          </ScrollView>
+
+          {listSourceRepos.length === 0 ? (
+            <EmptyState
+              variant="plain"
+              title={subpage === "starred" ? gt("No starred repositories") : gt("No repositories")}
+              detail={
+                repoSearch.trim() ? gt("Try a different search query.") : gt("Nothing matches yet.")
+              }
+            />
+          ) : (
+            <View className="gap-2.5">
+              {listSourceRepos.map((repo) => {
+                const counts =
+                  subpage === "repositories"
+                    ? repositoryActivityCounts(repo, data.repositoryActivity)
+                    : null;
+                return (
+                  <Pressable
+                    key={repo.id}
+                    onPress={() => openRepository(repo)}
+                    className="active:opacity-75"
+                  >
+                    <GlassSurface cornerRadius={20} className="gap-1.5 p-4">
+                      <View className="flex-row items-center justify-between gap-2">
+                        <Text
+                          textRole="body"
+                          numberOfLines={1}
+                          className="min-w-0 flex-1 font-t3-semibold text-foreground"
+                        >
+                          {repo.fullName}
+                        </Text>
+                        <Text textRole="caption" className="font-t3-medium text-foreground">
+                          {repo.isPrivate ? gt("Private") : gt("Public")}
+                        </Text>
+                      </View>
+                      {repo.description?.trim() ? (
+                        <Text textRole="footnote" numberOfLines={2} className="text-foreground">
+                          {repo.description.trim()}
+                        </Text>
+                      ) : null}
+                      <View className="flex-row flex-wrap items-center gap-3 pt-0.5">
+                        {repo.language ? (
+                          <Text textRole="caption" className="font-t3-medium text-foreground">
+                            {repo.language}
+                          </Text>
+                        ) : null}
+                        {repo.stars > 0 ? (
+                          <View className="flex-row items-center gap-1">
+                            <SymbolView name="star.fill" size={12} tintColor={ink} />
+                            <Text textRole="caption" className="font-t3-medium text-foreground">
+                              {repo.stars.toLocaleString()}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {counts?.commits !== null &&
+                        counts?.commits !== undefined &&
+                        counts.commits > 0 ? (
+                          <Text textRole="caption" className="font-t3-medium text-foreground">
+                            {gt("{count} commits", { count: counts.commits.toLocaleString() })}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </GlassSurface>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+        </View>
+      );
+    }
+
+    if (subpage === "widgets") {
+      return (
+        <View className="gap-3">
+          {EDITABLE_WIDGET_KINDS.map((kind) => {
+            const active = layout.widgets.some((widget) => widget.kind === kind);
+            return (
+              <Pressable
+                key={kind}
+                onPress={() => toggleWidgetKind(kind)}
+                className="active:opacity-75"
+              >
+                <GlassSurface cornerRadius={20} className="flex-row items-center gap-3 p-4">
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <Text textRole="body" className="font-t3-semibold text-foreground">
+                      {widgetLabels[kind]}
+                    </Text>
+                    <Text textRole="footnote" className="text-foreground">
+                      {widgetDescriptions[kind]}
+                    </Text>
+                  </View>
+                  <GlassSurface cornerRadius={16} className="px-3 py-1.5">
+                    <Text textRole="footnote" className="font-t3-semibold text-foreground">
+                      {active ? gt("Added") : gt("Add")}
+                    </Text>
+                  </GlassSurface>
+                </GlassSurface>
+              </Pressable>
+            );
+          })}
+          <View className="pt-2">
+            <Button
+              tone="secondary"
+              fullWidth
+              label={gt("Reset default widgets")}
+              onPress={() => dashboard.resetLayout()}
+            />
+          </View>
+        </View>
+      );
+    }
+
+    if (subpage === "pins") {
+      const query = repoSearch.trim().toLowerCase();
+      const filtered = query
+        ? data.repositories.filter(
+            (repo) =>
+              repo.fullName.toLowerCase().includes(query) ||
+              (repo.description ?? "").toLowerCase().includes(query),
+          )
+        : data.repositories;
+
+      return (
+        <View className="gap-3">
+          <View className="flex-row items-center justify-between gap-2 px-1">
+            <Text textRole="footnote" className="font-t3-medium text-foreground">
+              {gt("Select repositories to pin on your dashboard.")}
+            </Text>
+            <Text textRole="footnote" className="font-t3-semibold text-foreground">
+              {pinnedIds.length} / 40
+            </Text>
+          </View>
+
+          <GlassSurface cornerRadius={20} className="flex-row items-center gap-2.5 px-3.5 py-2">
+            <SymbolView name="magnifyingglass" size={16} tintColor={ink} />
+            <TextInput
+              value={repoSearch}
+              onChangeText={setRepoSearch}
+              placeholder={gt("Filter repositories")}
+              placeholderTextColor={isDark ? "rgba(255,255,255,0.65)" : "rgba(0,0,0,0.6)"}
+              style={{ color: ink, flex: 1, fontSize: 15, paddingVertical: 6 }}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          </GlassSurface>
+
+          <View className="gap-2">
+            {filtered.map((repo) => {
+              const pinned = pinnedIds.includes(repo.id);
+              return (
+                <Pressable
+                  key={repo.id}
+                  onPress={() => togglePinnedRepo(repo.id)}
+                  className="active:opacity-75"
+                >
+                  <GlassSurface cornerRadius={18} className="flex-row items-center gap-3 p-3.5">
+                    <SymbolView
+                      name={pinned ? "checkmark.circle.fill" : "circle"}
+                      size={20}
+                      tintColor={pinned ? (isDark ? "#60A5FA" : "#2563EB") : ink}
+                    />
+                    <View className="min-w-0 flex-1 gap-0.5">
+                      <Text
+                        textRole="body"
+                        numberOfLines={1}
+                        className="font-t3-semibold text-foreground"
+                      >
+                        {repo.fullName}
+                      </Text>
+                      {repo.description?.trim() ? (
+                        <Text textRole="caption" numberOfLines={1} className="text-foreground">
+                          {repo.description.trim()}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </GlassSurface>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <View className="gap-4">
+        {dashboard.source === "public-fallback" ? (
+          <GlassSurface cornerRadius={18} className="px-4 py-2.5">
+            <Text textRole="footnote" className="text-foreground">
+              {gt("Showing public GitHub profile data.")}
+            </Text>
+          </GlassSurface>
+        ) : null}
+
+        {editingWidgets ? (
+          <GlassSurface
+            cornerRadius={20}
+            className="flex-row flex-wrap items-center justify-between gap-2 p-3.5"
+          >
+            <Text textRole="footnote" className="font-t3-semibold text-foreground">
+              {gt("Editing widgets")}
+            </Text>
+            <View className="flex-row items-center gap-2">
+              <Pressable onPress={() => setSubpage("widgets")} className="active:opacity-70">
+                <GlassSurface cornerRadius={14} className="px-3 py-1.5">
+                  <Text textRole="footnote" className="font-t3-semibold text-foreground">
+                    {gt("Add / Remove")}
+                  </Text>
+                </GlassSurface>
+              </Pressable>
+              <Pressable onPress={() => dashboard.resetLayout()} className="active:opacity-70">
+                <GlassSurface cornerRadius={14} className="px-3 py-1.5">
+                  <Text textRole="footnote" className="font-t3-semibold text-foreground">
+                    {gt("Reset")}
+                  </Text>
+                </GlassSurface>
+              </Pressable>
+            </View>
+          </GlassSurface>
+        ) : null}
+
+        {layout.widgets.map((widget, index) => {
+          const content = renderWidget(widget);
+          if (!content) return null;
+          const label = widget.kind !== "REPOSITORY" ? widgetLabels[widget.kind] : gt("Repository");
+          return (
+            <View key={githubWidgetKey(widget)} className="gap-2">
+              {editingWidgets ? (
+                <View className="flex-row items-center justify-between px-1">
+                  <Text textRole="caption" className="font-t3-semibold text-foreground">
+                    {label}
+                  </Text>
+                  <View className="flex-row items-center gap-1.5">
+                    <Pressable
+                      disabled={index === 0}
+                      onPress={() => moveWidget(index, -1)}
+                      className={index === 0 ? "opacity-35" : "active:opacity-70"}
+                    >
+                      <GlassSurface
+                        cornerRadius={14}
+                        className="h-7 w-7 items-center justify-center"
+                      >
+                        <SymbolView name="arrow.up" size={14} tintColor={ink} />
+                      </GlassSurface>
+                    </Pressable>
+                    <Pressable
+                      disabled={index === layout.widgets.length - 1}
+                      onPress={() => moveWidget(index, 1)}
+                      className={
+                        index === layout.widgets.length - 1 ? "opacity-35" : "active:opacity-70"
+                      }
+                    >
+                      <GlassSurface
+                        cornerRadius={14}
+                        className="h-7 w-7 items-center justify-center"
+                      >
+                        <SymbolView name="arrow.down" size={14} tintColor={ink} />
+                      </GlassSurface>
+                    </Pressable>
+                    {layout.widgets.length > 1 ? (
+                      <Pressable
+                        onPress={() => removeWidgetAt(index)}
+                        className="active:opacity-70"
+                      >
+                        <GlassSurface
+                          cornerRadius={14}
+                          className="h-7 w-7 items-center justify-center"
+                        >
+                          <SymbolView name="trash" size={14} tintColor={ink} />
+                        </GlassSurface>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+              {content}
+            </View>
+          );
+        })}
+      </View>
+    );
+  };
+
+  const scrollBody = (
+    <ScreenContent surface={Platform.OS === "android" ? "sheet" : "screen"}>
+      <NativeScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        onLayout={(event) => setContainerWidth(Math.round(event.nativeEvent.layout.width))}
+        contentContainerStyle={{
+          paddingTop: effectiveGlassInset > 0 ? effectiveGlassInset + 10 : 14,
+          paddingHorizontal: wide ? 24 : 16,
+          paddingBottom: bottomPadding,
+        }}
+        refreshControl={
+          <RefreshControl
+            refreshing={dashboard.refreshing}
+            onRefresh={() => void dashboard.refresh()}
+            progressViewOffset={effectiveGlassInset > 0 ? effectiveGlassInset : undefined}
+          />
+        }
+      >
+        <View className="w-full gap-4 self-center" style={{ maxWidth: wide ? 880 : 760 }}>
+          {renderContent()}
+          <WallpaperAttributionFooter />
+        </View>
+      </NativeScrollView>
+    </ScreenContent>
+  );
+
+  if (Platform.OS === "android" && !hostedOverlay) {
+    return (
+      <GlassHeaderOverlayHostedContext value={true}>
+        <GlassHeaderTopInsetContext value={effectiveGlassInset}>
+          <View collapsable={false} className="flex-1 bg-transparent">
+            {scrollBody}
+            <View
+              pointerEvents="box-none"
+              style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
+              onLayout={(event) => {
+                const next = Math.round(event.nativeEvent.layout.height);
+                if (next > 0 && next !== measuredHeaderHeight) setMeasuredHeaderHeight(next);
+              }}
+            >
+              {appBar}
+            </View>
+          </View>
+        </GlassHeaderTopInsetContext>
+      </GlassHeaderOverlayHostedContext>
+    );
+  }
+
+  return (
+    <View collapsable={false} className="flex-1">
+      {appBar}
+      {scrollBody}
+    </View>
+  );
+}

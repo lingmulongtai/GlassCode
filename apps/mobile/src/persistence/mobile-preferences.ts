@@ -150,6 +150,19 @@ const ThreadProject = Schema.Struct({
 });
 const isThreadProject = Schema.is(ThreadProject);
 
+export interface StoredGitHubDashboardWidget {
+  readonly kind: string;
+  readonly repositoryId?: number | null;
+  readonly size?: string;
+  readonly calendarScale?: number | null;
+  readonly repositoryIds?: ReadonlyArray<number>;
+}
+
+export interface StoredGitHubDashboardLayout {
+  readonly ownerId: string;
+  readonly widgets: ReadonlyArray<StoredGitHubDashboardWidget>;
+}
+
 export interface Preferences {
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
@@ -167,6 +180,7 @@ export interface Preferences {
   readonly themeMode?: MobileThemeMode;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly tabletNavigationSide?: TabletNavigationSide;
+  readonly githubDashboardLayouts?: Readonly<Record<string, StoredGitHubDashboardLayout>>;
   readonly baseFontSize?: number;
   readonly fontId?: MobileFontId;
   readonly monoFontId?: MobileMonoFontId;
@@ -283,6 +297,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     themeMode?: MobileThemeMode;
     androidNavigationStyle?: AndroidNavigationStyle;
     tabletNavigationSide?: TabletNavigationSide;
+    githubDashboardLayouts?: Readonly<Record<string, StoredGitHubDashboardLayout>>;
     baseFontSize?: number;
     fontId?: MobileFontId;
     monoFontId?: MobileMonoFontId;
@@ -396,6 +411,45 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (parsed.tabletNavigationSide === "left" || parsed.tabletNavigationSide === "right") {
     preferences.tabletNavigationSide = parsed.tabletNavigationSide;
+  }
+  if (typeof parsed.githubDashboardLayouts === "object" && parsed.githubDashboardLayouts !== null) {
+    const layouts: Record<string, StoredGitHubDashboardLayout> = {};
+    for (const [ownerKey, entry] of Object.entries(parsed.githubDashboardLayouts)) {
+      if (
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof entry.ownerId === "string" &&
+        Array.isArray(entry.widgets)
+      ) {
+        layouts[ownerKey] = {
+          ownerId: entry.ownerId,
+          widgets: entry.widgets
+            .filter(
+              (widget): widget is StoredGitHubDashboardWidget =>
+                typeof widget === "object" && widget !== null && typeof widget.kind === "string",
+            )
+            .slice(0, 40)
+            .map((widget) => ({
+              kind: widget.kind,
+              ...(typeof widget.repositoryId === "number" || widget.repositoryId === null
+                ? { repositoryId: widget.repositoryId }
+                : {}),
+              ...(typeof widget.size === "string" ? { size: widget.size } : {}),
+              ...(typeof widget.calendarScale === "number" || widget.calendarScale === null
+                ? { calendarScale: widget.calendarScale }
+                : {}),
+              ...(Array.isArray(widget.repositoryIds)
+                ? {
+                    repositoryIds: widget.repositoryIds.filter(
+                      (id): id is number => typeof id === "number" && Number.isFinite(id),
+                    ),
+                  }
+                : {}),
+            })),
+        };
+      }
+    }
+    preferences.githubDashboardLayouts = layouts;
   }
   if (typeof parsed.baseFontSize === "number") preferences.baseFontSize = parsed.baseFontSize;
   if (parsed.fontId === "inter" || parsed.fontId === "system" || parsed.fontId === "dm-sans") {
