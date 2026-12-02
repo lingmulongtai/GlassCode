@@ -18,6 +18,7 @@ import {
   SettingsStackEntryActivityContext,
   useAndroidSettingsStack,
 } from "../../features/settings/android-settings-stack-context";
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useHardwareBack } from "../../lib/backHandler";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
@@ -255,7 +256,10 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
 function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
+  const isDark = themeAppearance === "dark";
+  const ink = isDark ? "#FFFFFF" : "#000000";
   const [headerWidth, setHeaderWidth] = useState(0);
   const { search, filter } = props;
   const inlineSearch = search?.inline === true;
@@ -338,15 +342,15 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
     <GlassSurface
       tuningGroup="header"
       backdropChannel="content"
-      headerScrim
+      headerScrim={isDark}
       allowAsymmetricCorners
       topLeftRadius={0}
       topRightRadius={0}
       bottomLeftRadius={24}
       bottomRightRadius={24}
-      tintColor={null}
+      tintColor={isDark ? null : "rgba(255, 255, 255, 0.62)"}
       fallbackColor="rgba(0, 0, 0, 0)"
-      rimColor="rgba(255, 255, 255, 0.13)"
+      rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.10)"}
       blurRadius={0}
       refraction={0.45}
       dispersion={0.4}
@@ -411,7 +415,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                   numberOfLines={1}
                   className="font-t3-bold"
                   style={{
-                    color: "#FFFFFF",
+                    color: ink,
                     fontSize: Math.round(
                       (props.subtitle ? (hasLeading ? 22 : 24) : hasLeading ? 26 : 28) * scale,
                     ),
@@ -427,7 +431,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                   <AppText
                     numberOfLines={1}
                     style={{
-                      color: "rgba(255, 255, 255, 0.74)",
+                      color: ink,
                       fontSize: Math.round(13 * scale),
                       lineHeight: Math.round(17 * scale),
                     }}

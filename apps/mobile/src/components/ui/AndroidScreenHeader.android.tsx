@@ -82,21 +82,21 @@ export function AndroidHeaderIconButton(props: {
             ? "rgba(47, 107, 255, 0.88)"
             : isDark
               ? "rgba(40, 44, 56, 0.56)"
-              : "rgba(20, 24, 34, 0.72)"
+              : "rgba(255, 255, 255, 0.72)"
         }
         fallbackColor={
           props.selected
             ? "rgba(47, 107, 255, 0.92)"
             : isDark
               ? "rgba(38, 42, 54, 0.72)"
-              : "rgba(34, 38, 48, 0.80)"
+              : "rgba(255, 255, 255, 0.88)"
         }
         rimColor={
           props.selected
             ? "rgba(138, 176, 255, 0.65)"
             : isDark
               ? "rgba(255, 255, 255, 0.16)"
-              : "rgba(255, 255, 255, 0.24)"
+              : "rgba(0, 0, 0, 0.12)"
         }
         blurRadius={3}
         refraction={0.12}
@@ -111,13 +111,7 @@ export function AndroidHeaderIconButton(props: {
           <SymbolView
             name={resolvedIcon}
             size={Math.round(iconSize * 0.9 * (props.iconScale ?? 1))}
-            tintColor={
-              props.selected
-                ? "#FFFFFF"
-                : isDark
-                  ? "rgba(255, 255, 255, 0.92)"
-                  : "rgba(255, 255, 255, 0.94)"
-            }
+            tintColor={props.selected ? "#FFFFFF" : isDark ? "#FFFFFF" : "#000000"}
             type="monochrome"
           />
         </View>
@@ -142,7 +136,10 @@ export function AndroidScreenHeader(props: {
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
+  const isDark = themeAppearance === "dark";
+  const ink = isDark ? "#FFFFFF" : "#000000";
   const inFormSheet = use(RoutedFormSheetContext);
   const compactTop = Boolean(props.embedded || inFormSheet);
   const [headerWidth, setHeaderWidth] = useState(0);
@@ -157,15 +154,15 @@ export function AndroidScreenHeader(props: {
     <GlassSurface
       tuningGroup="header"
       backdropChannel="content"
-      headerScrim
+      headerScrim={isDark}
       allowAsymmetricCorners
       topLeftRadius={0}
       topRightRadius={0}
       bottomLeftRadius={24}
       bottomRightRadius={24}
-      tintColor={null}
+      tintColor={isDark ? null : "rgba(255, 255, 255, 0.62)"}
       fallbackColor="rgba(0, 0, 0, 0)"
-      rimColor="rgba(255, 255, 255, 0.13)"
+      rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.10)"}
       blurRadius={0}
       refraction={0.45}
       dispersion={0.4}
@@ -189,7 +186,11 @@ export function AndroidScreenHeader(props: {
       {inFormSheet ? (
         <View
           pointerEvents="none"
-          className="absolute top-1.5 h-1 w-8 self-center rounded-full bg-white/40"
+          className={
+            isDark
+              ? "absolute top-1.5 h-1 w-8 self-center rounded-full bg-white/40"
+              : "absolute top-1.5 h-1 w-8 self-center rounded-full bg-black/30"
+          }
         />
       ) : null}
       <View className="min-h-12 flex-row items-center gap-2">
@@ -214,7 +215,7 @@ export function AndroidScreenHeader(props: {
                 numberOfLines={1}
                 className="font-t3-bold"
                 style={{
-                  color: "#FFFFFF",
+                  color: ink,
                   fontSize: Math.round(
                     (props.subtitle ? (hasLeading ? 22 : 24) : hasLeading ? 26 : 28) * scale,
                   ),
@@ -230,7 +231,7 @@ export function AndroidScreenHeader(props: {
                 <AppText
                   numberOfLines={1}
                   style={{
-                    color: "rgba(255, 255, 255, 0.74)",
+                    color: ink,
                     fontSize: Math.round(13 * scale),
                     lineHeight: Math.round(17 * scale),
                   }}

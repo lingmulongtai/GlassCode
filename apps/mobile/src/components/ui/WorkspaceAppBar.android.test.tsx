@@ -76,6 +76,10 @@ vi.mock("./useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ scale: 1, fabSize: 56, buttonSize: 48 }),
 }));
 
+vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "dark" }),
+}));
+
 import { NavigationRouteContext } from "@react-navigation/native";
 import { WorkspaceVisibleRouteContext } from "../../features/layout/workspace-presentation-context";
 import {

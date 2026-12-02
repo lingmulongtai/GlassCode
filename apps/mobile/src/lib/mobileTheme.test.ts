@@ -322,4 +322,40 @@ describe("mobile themes", () => {
       ).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  it.each(MOBILE_THEME_IDS)(
+    "enforces pure white and pure black neutral text and icon tokens on Android for %s",
+    (themeId) => {
+      const neutralRoles = [
+        "--color-foreground",
+        "--color-foreground-secondary",
+        "--color-foreground-muted",
+        "--color-foreground-tertiary",
+        "--color-secondary-foreground",
+        "--color-placeholder",
+        "--color-icon",
+        "--color-icon-muted",
+        "--color-icon-subtle",
+        "--color-header-foreground",
+        "--color-drawer-foreground",
+        "--color-drawer-foreground-muted",
+        "--color-thread-selected-foreground",
+        "--color-thread-selected-foreground-muted",
+        "--color-inline-skill-foreground",
+        "--color-md-body",
+        "--color-md-strong",
+        "--color-md-code-text",
+        "--color-dot-separator",
+        "--color-chevron",
+        "--color-wordmark",
+      ] as const;
+      for (const appearance of ["light", "dark"] as const) {
+        const expected = appearance === "dark" ? "#FFFFFF" : "#000000";
+        const variables = getMobileThemeRuntimeVariables(themeId, appearance, "android");
+        for (const role of neutralRoles) {
+          expect(variables[role], `${themeId} ${appearance}: ${role}`).toBe(expected);
+        }
+      }
+    },
+  );
 });

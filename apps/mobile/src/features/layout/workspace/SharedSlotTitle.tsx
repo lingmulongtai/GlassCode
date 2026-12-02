@@ -5,6 +5,7 @@ import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Menu } from "../../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
+import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { isSharedSlotTab, type SharedSlotTab } from "./navigation-tab-order";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
@@ -18,7 +19,9 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
   const gt = useGT();
   const messages = useMessages();
   const selectTab = useSelectWorkspaceTab();
+  const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
+  const ink = themeAppearance === "dark" ? "#FFFFFF" : "#000000";
   return (
     <Menu
       actions={Object.entries(TITLES).map(([id, title]) => ({
@@ -45,7 +48,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
           style={
             Platform.OS === "android"
               ? {
-                  color: "#FFFFFF",
+                  color: ink,
                   fontSize: Math.round(28 * scale),
                   lineHeight: Math.round(34 * scale),
                   letterSpacing: -0.5,
@@ -58,7 +61,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
         <SymbolView
           name="chevron.down"
           size={Math.round((Platform.OS === "android" ? 14 : 12) * scale)}
-          tintColor={Platform.OS === "android" ? "rgba(255, 255, 255, 0.78)" : undefined}
+          tintColor={Platform.OS === "android" ? ink : undefined}
           tintColorClassName={Platform.OS === "android" ? undefined : "accent-icon-muted"}
           type="monochrome"
           weight="semibold"

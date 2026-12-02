@@ -206,7 +206,7 @@ function BrowserBar(
                   props.onSubmit(value);
                 }}
                 placeholder={gt("Enter a URL")}
-                placeholderTextColor={themeColorWithAlpha(inkColor, 0.45)}
+                placeholderTextColor={inkColor}
                 selectionColor={themeVariables["--color-primary"]}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -229,7 +229,7 @@ function BrowserBar(
                 <SymbolView
                   name="arrow.clockwise"
                   size={16}
-                  tintColor={themeColorWithAlpha(inkColor, props.editable ? 0.85 : 0.35)}
+                  tintColor={props.editable ? inkColor : themeColorWithAlpha(inkColor, 0.35)}
                 />
               </Pressable>
             </Glass>

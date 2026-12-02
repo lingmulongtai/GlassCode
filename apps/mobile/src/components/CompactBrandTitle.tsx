@@ -8,6 +8,7 @@ import { AppText as Text } from "./ui/AppText";
 import { GlassCodeMark } from "./T3Wordmark";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
@@ -30,7 +31,10 @@ export function CompactBrandTitle(
   const gt = useGT();
   const stageLabel = resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant);
   const titleOffset = brandTitleOffset();
+  const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
+  const isDark = themeAppearance === "dark";
+  const ink = isDark ? "#FFFFFF" : "#000000";
   const [availableWidth, setAvailableWidth] = useState<number | null>(null);
   // Measured only while the badge shows, so hiding it does not make it look like it fits.
   const [fullWidth, setFullWidth] = useState<number | null>(null);
@@ -56,7 +60,7 @@ export function CompactBrandTitle(
       ]}
     >
       <GlassCodeMark
-        color={isAndroid ? "#FFFFFF" : undefined}
+        color={isAndroid ? ink : undefined}
         colorClassName={isAndroid ? undefined : "accent-icon"}
         height={Math.round((isAndroid ? 23 : 18) * scale)}
       />
@@ -69,7 +73,7 @@ export function CompactBrandTitle(
             fontSize: (isAndroid ? 25 : 19) * scale,
             lineHeight: isAndroid ? Math.round(31 * scale) : undefined,
             letterSpacing: (isAndroid ? -0.55 : -0.45) * scale,
-            ...(isAndroid ? { color: "#FFFFFF" } : null),
+            ...(isAndroid ? { color: ink } : null),
           }}
         >
           {WORDMARK_PREFIX}
@@ -82,7 +86,7 @@ export function CompactBrandTitle(
             fontSize: (isAndroid ? 25 : 19) * scale,
             lineHeight: isAndroid ? Math.round(31 * scale) : undefined,
             letterSpacing: (isAndroid ? -0.55 : -0.45) * scale,
-            ...(isAndroid ? { color: "rgba(255, 255, 255, 0.82)" } : null),
+            ...(isAndroid ? { color: ink } : null),
           }}
         >
           {WORDMARK_SUFFIX}
@@ -96,9 +100,9 @@ export function CompactBrandTitle(
           style={
             isAndroid
               ? {
-                  backgroundColor: "rgba(255, 255, 255, 0.14)",
+                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.08)",
                   borderWidth: 0.75,
-                  borderColor: "rgba(255, 255, 255, 0.24)",
+                  borderColor: isDark ? "rgba(255, 255, 255, 0.24)" : "rgba(0, 0, 0, 0.18)",
                   paddingHorizontal: 6 * scale,
                   paddingVertical: 1.75 * scale,
                 }
@@ -114,7 +118,7 @@ export function CompactBrandTitle(
             style={{
               fontSize: 9 * scale,
               letterSpacing: 0.9 * scale,
-              ...(isAndroid ? { color: "rgba(255, 255, 255, 0.88)" } : null),
+              ...(isAndroid ? { color: ink } : null),
             }}
           >
             {stageLabel}

@@ -113,7 +113,7 @@ function LoadedMediaVideo(props: {
       />
       {loadState === "error" || (loadState === "complete" && status === "error") ? (
         <View className="absolute inset-0 items-center justify-center gap-2 bg-black px-4">
-          <AppText className="text-center text-sm text-white/80">
+          <AppText className="text-center text-sm text-white">
             <T>Video unavailable</T>
           </AppText>
           <Pressable
@@ -238,7 +238,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
               />
             ) : null}
             {props.unavailable ? (
-              <AppText className="text-center text-sm text-white/80">{unavailableText}</AppText>
+              <AppText className="text-center text-sm text-white">{unavailableText}</AppText>
             ) : props.uri === null ? (
               <AppActivityIndicator color="#ffffff" accessibilityLabel={gt("Loading video")} />
             ) : (

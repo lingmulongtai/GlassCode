@@ -403,19 +403,17 @@ function PairingScanCard(props: {
               <SymbolView
                 name="qrcode.viewfinder"
                 size={44}
-                tintColorClassName={light ? "accent-black/60" : "accent-white/70"}
+                tintColorClassName={light ? "accent-black" : "accent-white"}
                 type="monochrome"
                 weight="light"
               />
-              <Text
-                className={cn("font-t3-medium text-sm", light ? "text-black/70" : "text-white/80")}
-              >
+              <Text className={cn("font-t3-medium text-sm", light ? "text-black" : "text-white")}>
                 <T>Tap to scan</T>
               </Text>
             </>
           )}
         </View>
-        <Text className={cn("text-center text-sm", light ? "text-black/70" : "text-white/80")}>
+        <Text className={cn("text-center text-sm", light ? "text-black" : "text-white")}>
           {gt("Scan the code from {command} or desktop Connections settings", {
             command: "t3 pair",
           })}

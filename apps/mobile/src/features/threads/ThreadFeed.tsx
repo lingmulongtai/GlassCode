@@ -1171,7 +1171,7 @@ function UserMessageVideo(props: {
     return (
       <View className="aspect-video items-center justify-center bg-black">
         {preview.error ? (
-          <Text className="p-3 text-center text-xs text-white/70">{preview.error.message}</Text>
+          <Text className="p-3 text-center text-xs text-white">{preview.error.message}</Text>
         ) : (
           <AppActivityIndicator />
         )}
@@ -2468,7 +2468,7 @@ function renderFeedEntry(
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
         >
           {presentation.attribution === "t3code" ? (
-            <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
+            <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted">
               {m(msg("Sent by T3 Code"))}
             </Text>
           ) : null}

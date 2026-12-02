@@ -270,7 +270,7 @@ private fun GlassSliderComposable(
   var rawValue by remember(range, steps) { mutableFloatStateOf(value) }
   LaunchedEffect(value, interacting) { if (!interacting) rawValue = value }
   val visualValue = (if (interacting) rawValue else value).coerceIn(range.start, range.endInclusive)
-  val onSurface = if (dark) Color(0xFFF2F2F7) else Color(0xFF111114)
+  val onSurface = if (dark) Color.White else Color.Black
   val fill = if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
   val trackBackdrop = rememberComposeGlassBackdrop()
   val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
@@ -537,7 +537,7 @@ private fun GlassSegmentedComposable(
     val cell = (maxWidth / labels.size).coerceAtLeast(4.dp)
     val pillWidth = (cell - 4.dp).coerceAtLeast(1.dp)
     val visual = if (rtl) labels.lastIndex - position else position
-    val foreground = if (dark) Color.White else Color(0xFF111114)
+    val foreground = if (dark) Color.White else Color.Black
     val trackFallback = if (nested) {
       if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
     } else {
@@ -679,10 +679,10 @@ private fun GlassButtonComposable(
   }
   val foreground = when {
     customContent != 0 -> Color(customContent)
-    tone == "primary" -> if (dark) Color(0xFF00215E) else Color.White
+    tone == "primary" -> if (dark) Color.Black else Color.White
     tone == "danger" -> Color.White
     tone == "text" -> Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF)
-    else -> if (dark) Color(0xFFF2F2F7) else Color(0xFF111114)
+    else -> if (dark) Color.White else Color.Black
   }
   val widthModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier
 

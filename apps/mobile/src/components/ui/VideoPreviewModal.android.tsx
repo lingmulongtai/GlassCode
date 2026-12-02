@@ -138,7 +138,7 @@ function OpenVideoPreviewModal(props: {
         {playback.uri === null && !playback.unavailable ? (
           <View className="flex-1 items-center justify-center gap-3 px-6">
             <AppActivityIndicator color="#ffffff" />
-            <AppText className="text-sm text-white/80">
+            <AppText className="text-sm text-white">
               <T>Loading video...</T>
             </AppText>
           </View>
@@ -156,7 +156,7 @@ function OpenVideoPreviewModal(props: {
           />
         )}
         {playback.error ? (
-          <AppText accessibilityRole="alert" className="px-4 pb-3 text-sm text-white/80">
+          <AppText accessibilityRole="alert" className="px-4 pb-3 text-sm text-white">
             {playback.error}
           </AppText>
         ) : null}
