@@ -155,6 +155,22 @@ class T3WorkspaceNavigationView(
   var actionColor by mutableStateOf(0)
   var actionContentColor by mutableStateOf(0)
 
+  private var composeHostView: ComposeView? = null
+
+  private fun layoutComposeChild(w: Int = width, h: Int = height) {
+    val child = composeHostView ?: return
+    if (!isAttachedToWindow || w <= 0 || h <= 0) {
+      return
+    }
+    if (child.width != w || child.height != h || child.isLayoutRequested) {
+      child.measure(
+        MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
+      )
+      child.layout(0, 0, w, h)
+    }
+  }
+
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     // Fabric measures the replacement bar before attaching it on a fold.
     // Compose needs an attached window to obtain its lifecycle recomposer.
@@ -169,18 +185,29 @@ class T3WorkspaceNavigationView(
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-    if (isAttachedToWindow) super.onLayout(changed, left, top, right, bottom)
+    if (isAttachedToWindow) {
+      super.onLayout(changed, left, top, right, bottom)
+      layoutComposeChild(right - left, bottom - top)
+    }
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    layoutComposeChild(w, h)
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     requestLayout()
+    layoutComposeChild()
+    post { layoutComposeChild() }
   }
 
   init {
-    addView(
+    val hostView =
       ComposeView(context).apply {
         clipChildren = false
+        clipToPadding = false
         setViewCompositionStrategy(
           ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
         )
@@ -216,7 +243,10 @@ class T3WorkspaceNavigationView(
             }
           }
         }
-      },
+      }
+    composeHostView = hostView
+    addView(
+      hostView,
       LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     )
   }

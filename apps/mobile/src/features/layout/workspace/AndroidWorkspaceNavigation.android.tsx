@@ -1,6 +1,6 @@
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { Keyboard, useWindowDimensions, View } from "react-native";
+import { Dimensions, Keyboard, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
@@ -79,7 +79,8 @@ export function AndroidWorkspaceNavigation(props: {
   const rightEdge = constrainedPane
     ? FLOATING_TABS.edge
     : Math.max(insets.right, FLOATING_TABS.edge);
-  const paneSpan = props.paneWidth ?? window.width;
+  const windowWidth = window.width > 0 ? window.width : Dimensions.get("window").width;
+  const paneSpan = props.paneWidth ?? windowWidth;
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, paneSpan, props.fillWidth);
   const pillWidth = Math.max(0, paneSpan - leftEdge - rightEdge);
 

@@ -21,6 +21,21 @@ abstract class BaseGlassComposeView(
   appContext: AppContext,
 ) : ExpoView(context, appContext) {
   override val shouldUseAndroidLayout: Boolean = true
+  private var composeHostView: ComposeView? = null
+
+  private fun layoutComposeChild(w: Int = width, h: Int = height) {
+    val child = composeHostView ?: return
+    if (!isAttachedToWindow || w <= 0 || h <= 0) {
+      return
+    }
+    if (child.width != w || child.height != h || child.isLayoutRequested) {
+      child.measure(
+        MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+      )
+      child.layout(0, 0, w, h)
+    }
+  }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     if (!isAttachedToWindow) {
@@ -36,19 +51,27 @@ abstract class BaseGlassComposeView(
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     if (isAttachedToWindow) {
       super.onLayout(changed, left, top, right, bottom)
+      layoutComposeChild(right - left, bottom - top)
     }
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    layoutComposeChild(w, h)
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     requestLayout()
+    layoutComposeChild()
+    post { layoutComposeChild() }
   }
 
   protected fun addGlassComposeContent(
     isDarkProvider: () -> Boolean,
     content: @Composable () -> Unit,
   ) {
-    addView(
+    val hostView =
       ComposeView(context).apply {
         clipChildren = false
         clipToPadding = false
@@ -60,7 +83,10 @@ abstract class BaseGlassComposeView(
             content()
           }
         }
-      },
+      }
+    composeHostView = hostView
+    addView(
+      hostView,
       LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
     )
   }

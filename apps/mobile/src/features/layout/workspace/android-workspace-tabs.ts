@@ -36,3 +36,16 @@ export function androidWorkspaceSettingsOpen(state: NavigationState): boolean {
       .filter((route) => WORKSPACE_ROUTES.has(route.name) || isSettingsRoute(route.name)),
   );
 }
+
+/** Frame 0 before navigation state settles (undefined) still hosts the compact Android tab bar. */
+export function showsCompactAndroidFloatingTabs(
+  usesSplitView: boolean,
+  workspaceRouteName: string | undefined,
+): boolean {
+  return (
+    !usesSplitView &&
+    (workspaceRouteName === undefined ||
+      workspaceRouteName === "Home" ||
+      isSettingsRoute(workspaceRouteName))
+  );
+}

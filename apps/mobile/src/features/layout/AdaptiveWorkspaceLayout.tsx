@@ -82,6 +82,7 @@ import {
 } from "../keyboard/hardwareKeyboardCommands";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useEnabledNavigationTabs } from "./workspace/navigation-tabs";
+import { showsCompactAndroidFloatingTabs } from "./workspace/android-workspace-tabs";
 import { FLOATING_TABS, floatingTabsMetrics } from "./workspace/floating-workspace-tabs";
 import {
   AndroidWorkspaceNavigation,
@@ -136,7 +137,6 @@ import {
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
-import { isSettingsRoute } from "../settings/settings-navigation";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
@@ -626,9 +626,7 @@ function AdaptiveWorkspaceLayoutContent(
   const projects = useProjects();
   const compactAndroidOnHomeOrSettings =
     Platform.OS === "android" &&
-    !layout.usesSplitView &&
-    (props.workspaceRouteName === "Home" ||
-      (props.workspaceRouteName !== undefined && isSettingsRoute(props.workspaceRouteName)));
+    showsCompactAndroidFloatingTabs(layout.usesSplitView, props.workspaceRouteName);
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = () => {
     const state = rootStackState(navigation);

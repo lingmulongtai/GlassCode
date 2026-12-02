@@ -4,6 +4,7 @@ import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import {
   androidWorkspaceTabNavigationState,
+  showsCompactAndroidFloatingTabs,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
 import { projectAndroidSettingsStackRoutes } from "../features/settings/android-settings-stack-context";
@@ -400,5 +401,13 @@ describe("Android Settings tab", () => {
       expect(closure).not.toMatch(/\bprops\b/);
       expect(closure).not.toMatch(/\bchildren\b/);
     }
+  });
+
+  it("shows the compact Android floating tabs before initial route state settles", () => {
+    expect(showsCompactAndroidFloatingTabs(false, undefined)).toBe(true);
+    expect(showsCompactAndroidFloatingTabs(false, "Home")).toBe(true);
+    expect(showsCompactAndroidFloatingTabs(false, "Settings")).toBe(true);
+    expect(showsCompactAndroidFloatingTabs(false, "Thread")).toBe(false);
+    expect(showsCompactAndroidFloatingTabs(true, undefined)).toBe(false);
   });
 });
