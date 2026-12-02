@@ -33,6 +33,7 @@ import { GlassSurface } from "./GlassSurface";
 import { splitAndroidHeaderActions } from "./headerMenu.android";
 import { usePaneRole } from "./Pane";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
+import { useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
 
 const NOOP_SUBSCRIBE = () => () => {};
 
@@ -258,6 +259,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
+  const { bottomLeftRadius, bottomRightRadius } = useAndroidSplitHeaderRadii();
   const isDark = themeAppearance === "dark";
   const ink = isDark ? "#FFFFFF" : "#000000";
   const [headerWidth, setHeaderWidth] = useState(0);
@@ -346,8 +348,8 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       allowAsymmetricCorners
       topLeftRadius={0}
       topRightRadius={0}
-      bottomLeftRadius={24}
-      bottomRightRadius={24}
+      bottomLeftRadius={bottomLeftRadius}
+      bottomRightRadius={bottomRightRadius}
       tintColor={isDark ? null : "rgba(255, 255, 255, 0.62)"}
       fallbackColor="rgba(0, 0, 0, 0)"
       rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.10)"}

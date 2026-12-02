@@ -306,10 +306,18 @@ function UsageScreen(props: {
         >
           <View className="w-full gap-6 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
             {wide ? (
-              <View className="flex-row items-center gap-3">
-                {showingLimits ? (
-                  <View className="flex-1" />
-                ) : (
+              showingLimits ? (
+                <View className="w-full max-w-[420px] self-center">
+                  <SegmentedControl
+                    options={viewOptions}
+                    selected={view}
+                    onSelect={setView}
+                    size="compact"
+                    role="tab"
+                  />
+                </View>
+              ) : (
+                <View className="flex-row items-center gap-3">
                   <SegmentedControl
                     options={windowOptions}
                     selected={windowDays}
@@ -317,16 +325,16 @@ function UsageScreen(props: {
                     size="compact"
                     className="flex-1"
                   />
-                )}
-                <SegmentedControl
-                  options={viewOptions}
-                  selected={view}
-                  onSelect={setView}
-                  size="compact"
-                  role="tab"
-                  className="flex-1"
-                />
-              </View>
+                  <SegmentedControl
+                    options={viewOptions}
+                    selected={view}
+                    onSelect={setView}
+                    size="compact"
+                    role="tab"
+                    className="flex-1"
+                  />
+                </View>
+              )
             ) : (
               <SegmentedControl
                 options={viewOptions}

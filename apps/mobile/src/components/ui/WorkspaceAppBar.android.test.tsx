@@ -27,6 +27,9 @@ vi.mock("gt-react-native", () => ({
 
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
+  useWorkspacePaneState: () => ({
+    panes: { primarySidebarVisible: false },
+  }),
 }));
 
 vi.mock("../../lib/backHandler", () => ({

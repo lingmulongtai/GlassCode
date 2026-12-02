@@ -17,7 +17,7 @@ import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { SettingsListScreen } from "../../settings/SettingsRouteScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
-import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
+import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { WorkspaceSettledContentWidthContext } from "../workspace-content-width";
 import { AndroidWorkspaceNavigation, FloatingWorkspaceTabs } from "./AndroidWorkspaceNavigation";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
@@ -54,6 +54,7 @@ function WorkspaceRoot() {
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const hasOuterAppBarScope = useHasOuterWorkspaceAppBarScope();
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
+  const { panes: workspacePanes } = useWorkspacePaneState();
   const root = useAndroidWorkspaceRoot();
   const controls = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.selectedTab)!;
@@ -138,9 +139,11 @@ function WorkspaceRoot() {
         <AppBar
           embedded
           title={
-            paneTab === "issues"
-              ? gt("Issues", { $context: "screen title, list of issues" })
-              : gt("Pull requests")
+            workspacePanes.primarySidebarVisible
+              ? ""
+              : paneTab === "issues"
+                ? gt("Issues", { $context: "screen title, list of issues" })
+                : gt("Pull requests")
           }
         />
         <WorkspaceEmptyDetail tab={paneTab} />

@@ -6,6 +6,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { NewThreadButton } from "../../components/NewThreadButton";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { workspaceUsesColumns, type WorkspaceTab } from "./workspace/workspace-tabs-state";
 
@@ -46,6 +47,43 @@ export function WorkspaceEmptyDetail(props: {
               }
             />
           </View>
+        ) : Platform.OS === "android" ? (
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={28}
+            blurRadius={18}
+            refraction={0.18}
+            className="max-w-[380px] items-center gap-3 px-7 py-7"
+          >
+            <SymbolView
+              name="sidebar.left"
+              size={34}
+              tintColorClassName="accent-icon-subtle"
+              type="hierarchical"
+            />
+            <Text className="text-center text-xl font-t3-bold">
+              {settings
+                ? gt("Select a setting")
+                : pullRequests
+                  ? gt("Select a pull request")
+                  : issues
+                    ? gt("Select an issue")
+                    : gt("Select a thread")}
+            </Text>
+            <Text className="text-center text-base text-foreground-muted">
+              {settings
+                ? gt("Choose a page from the sidebar.")
+                : pullRequests
+                  ? gt("Choose a pull request from the sidebar to review it.")
+                  : issues
+                    ? gt("Choose an issue from the sidebar to read it.")
+                    : gt("Choose a thread from the sidebar or start a new thread.")}
+            </Text>
+            {props.onStartNewTask && !pullRequests && !issues && !settings ? (
+              <NewThreadButton extended className="mt-2" onPress={props.onStartNewTask} />
+            ) : null}
+          </GlassSurface>
         ) : (
           <View className="max-w-[360px] items-center gap-3">
             <SymbolView
@@ -70,24 +108,18 @@ export function WorkspaceEmptyDetail(props: {
                   ? gt("Choose a pull request from the sidebar to review it.")
                   : issues
                     ? gt("Choose an issue from the sidebar to read it.")
-                    : Platform.OS === "android"
-                      ? gt("Choose a thread from the sidebar or start a new thread.")
-                      : gt("Choose a thread from the sidebar or start a new task.")}
+                    : gt("Choose a thread from the sidebar or start a new task.")}
             </Text>
             {props.onStartNewTask && !pullRequests && !issues && !settings ? (
-              Platform.OS === "android" ? (
-                <NewThreadButton extended className="mt-2" onPress={props.onStartNewTask} />
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  className="mt-2 flex-row items-center gap-2 rounded-full bg-primary px-5 py-3 active:opacity-70"
-                  onPress={props.onStartNewTask}
-                >
-                  <Text className="text-base font-t3-bold text-primary-foreground">
-                    <T>New thread</T>
-                  </Text>
-                </Pressable>
-              )
+              <Pressable
+                accessibilityRole="button"
+                className="mt-2 flex-row items-center gap-2 rounded-full bg-primary px-5 py-3 active:opacity-70"
+                onPress={props.onStartNewTask}
+              >
+                <Text className="text-base font-t3-bold text-primary-foreground">
+                  <T>New thread</T>
+                </Text>
+              </Pressable>
             ) : null}
           </View>
         )}

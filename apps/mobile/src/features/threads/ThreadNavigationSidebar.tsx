@@ -3,10 +3,7 @@ import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import {
-  useAppearancePreferences,
-  useAndroidFloatingTabs,
-} from "../settings/appearance/AppearancePreferencesProvider";
+import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -61,6 +58,8 @@ import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thr
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useFabScroll } from "../home/FabScrollContext";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import { useThreadRowLayout } from "./thread-row-layout";
@@ -131,8 +130,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const rowLayout = useThreadRowLayout();
   const messages = useMessages();
   const floatingTabsEnabled = useAndroidFloatingTabs();
-  const { themeVariables: materialTheme } = useAppearancePreferences();
-  const drawerColor = materialTheme["--color-drawer"];
+  const glassHeaderTopInset = useGlassHeaderTopInset();
 
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
@@ -672,22 +670,32 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     );
   }
 
-  // Android: the bar floats below the list.
+  // Android: the bar floats over transparent glass backdrop.
   return (
-    <View testID="thread-navigation-sidebar" className="flex-1 bg-header">
+    <View testID="thread-navigation-sidebar" className="flex-1 bg-transparent">
       <View
         className="flex-1"
         style={{
           marginHorizontal: 4,
           paddingBottom: insets.bottom,
-          backgroundColor: drawerColor,
-          borderTopLeftRadius: 28,
-          borderTopRightRadius: 28,
-          overflow: "hidden",
         }}
       >
         {listItems.length === 0 ? (
-          <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          <View
+            className="flex-1 items-center justify-center px-3"
+            style={{ paddingTop: glassHeaderTopInset }}
+          >
+            <GlassSurface
+              tuningGroup="containers"
+              backdropChannel="wallpaper"
+              cornerRadius={26}
+              blurRadius={16}
+              refraction={0.18}
+              className="items-center px-5 py-6"
+            >
+              {listEmpty}
+            </GlassSurface>
+          </View>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -706,7 +714,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                   paddingBottom: floatingTabsEnabled
                     ? FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
                     : Math.max(insets.bottom, 16) + fabClearance - insets.bottom,
-                  paddingTop: 6,
+                  paddingTop: glassHeaderTopInset + 6,
                 }}
                 keyboardDismissMode="on-drag"
                 keyboardShouldPersistTaps="handled"

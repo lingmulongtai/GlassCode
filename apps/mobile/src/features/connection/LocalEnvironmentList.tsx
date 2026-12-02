@@ -1,10 +1,11 @@
 import { T } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { ComponentProps } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ConnectionEnvironmentRow } from "./ConnectionEnvironmentRow";
 
 type EnvironmentRowProps = ComponentProps<typeof ConnectionEnvironmentRow>;
@@ -23,11 +24,8 @@ export function LocalEnvironmentList({
   readonly onToggle: (environmentId: EnvironmentId) => void;
 }) {
   if (environments.length === 0) {
-    return (
-      <View
-        collapsable={false}
-        className="items-center gap-3 rounded-[24px] bg-grouped-card px-6 py-8"
-      >
+    const emptyBody = (
+      <>
         <View className="h-12 w-12 items-center justify-center rounded-[16px] bg-subtle">
           <SymbolView
             name="point.3.connected.trianglepath.dotted"
@@ -43,22 +41,63 @@ export function LocalEnvironmentList({
             Tap <Text className="font-t3-bold text-foreground">+</Text> to add one.
           </T>
         </Text>
+      </>
+    );
+
+    if (Platform.OS === "android") {
+      return (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={26}
+          blurRadius={16}
+          refraction={0.18}
+          className="items-center gap-3 px-6 py-8"
+        >
+          {emptyBody}
+        </GlassSurface>
+      );
+    }
+
+    return (
+      <View
+        collapsable={false}
+        className="items-center gap-3 rounded-[24px] bg-grouped-card px-6 py-8"
+      >
+        {emptyBody}
       </View>
+    );
+  }
+
+  const rows = environments.map((environment) => (
+    <View key={environment.environmentId} collapsable={false}>
+      <ConnectionEnvironmentRow
+        environment={environment}
+        expanded={expandedId === environment.environmentId}
+        onToggle={() => onToggle(environment.environmentId)}
+        {...rowActions}
+      />
+    </View>
+  ));
+
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={26}
+        blurRadius={16}
+        refraction={0.18}
+        className="overflow-hidden"
+      >
+        {rows}
+      </GlassSurface>
     );
   }
 
   return (
     <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
-      {environments.map((environment) => (
-        <View key={environment.environmentId} collapsable={false}>
-          <ConnectionEnvironmentRow
-            environment={environment}
-            expanded={expandedId === environment.environmentId}
-            onToggle={() => onToggle(environment.environmentId)}
-            {...rowActions}
-          />
-        </View>
-      ))}
+      {rows}
     </View>
   );
 }

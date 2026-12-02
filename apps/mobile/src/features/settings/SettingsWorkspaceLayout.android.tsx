@@ -1,5 +1,4 @@
 import { NavigationRouteContext } from "@react-navigation/native";
-import { T, useGT } from "gt-react-native";
 import { Activity, useEffect, useState, type ReactNode } from "react";
 import { I18nManager, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -15,8 +14,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppText } from "../../components/ui/AppText";
 import { PaneContext } from "../../components/ui/Pane";
+import { SplitHeaderAdjacentSidebarContext } from "../../components/ui/splitHeaderCorners";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { WorkspaceAppBarScope } from "../../components/ui/WorkspaceAppBar.android";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
@@ -27,6 +26,7 @@ import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useOptionalLiquidGlass } from "../liquid-glass/LiquidGlassProvider";
 import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
+import { WorkspaceEmptyDetail } from "../layout/WorkspaceEmptyDetail";
 import {
   SettingsStackEntryActivityContext,
   useAndroidSettingsStack,
@@ -294,7 +294,6 @@ function AndroidSettingsStackStage(props: {
 }
 
 export function SettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
-  const gt = useGT();
   const root = useAndroidWorkspaceRoot();
   const { layout } = useAdaptiveWorkspaceLayout();
   const settingsStack = useAndroidSettingsStack();
@@ -360,23 +359,21 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
           {props.children}
         </View>
         {split ? (
-          <View className="absolute inset-0">
-            <WorkspaceAppBarScope enabled>
-              {emptyDetail ? (
-                <NavigationRouteContext value={route}>
-                  <SettingsScreen title={gt("Settings")} workspaceRoot>
-                    <View className="flex-1 items-center justify-center p-6">
-                      <AppText className="text-foreground-muted">
-                        <T>Select a setting</T>
-                      </AppText>
-                    </View>
-                  </SettingsScreen>
-                </NavigationRouteContext>
-              ) : (
-                <AndroidSettingsStackStage entries={detailEntries} swipeBackEnabled={false} />
-              )}
-            </WorkspaceAppBarScope>
-          </View>
+          <SplitHeaderAdjacentSidebarContext value>
+            <View className="absolute inset-0">
+              <WorkspaceAppBarScope enabled>
+                {emptyDetail ? (
+                  <NavigationRouteContext value={route}>
+                    <SettingsScreen title="" workspaceRoot>
+                      <WorkspaceEmptyDetail tab="settings" />
+                    </SettingsScreen>
+                  </NavigationRouteContext>
+                ) : (
+                  <AndroidSettingsStackStage entries={detailEntries} swipeBackEnabled={false} />
+                )}
+              </WorkspaceAppBarScope>
+            </View>
+          </SplitHeaderAdjacentSidebarContext>
         ) : null}
       </View>
     </View>

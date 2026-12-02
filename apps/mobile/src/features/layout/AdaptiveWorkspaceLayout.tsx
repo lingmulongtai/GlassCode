@@ -5,6 +5,10 @@ import {
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
 import {
+  SplitHeaderAdjacentSidebarContext,
+  SplitHeaderSidebarSideContext,
+} from "../../components/ui/splitHeaderCorners";
+import {
   useAndroidFloatingTabs,
   useAppearancePreferences,
 } from "../settings/appearance/AppearancePreferencesProvider";
@@ -702,7 +706,7 @@ function AdaptiveWorkspaceLayoutContent(
     ? (panes.auxiliaryPaneWidth ?? 0)
     : 0;
   // Android's split content is a rounded card: keep it off the screen edge like the list card.
-  const contentEndGap = Platform.OS === "android" && layout.usesSplitView ? 4 : 0;
+  const contentEndGap = 0;
   // Android's split is one strip: a sidebar slot of fixed width, then the detail pane. The
   // sidebar never resizes; both slide by one offset, so together they always fill the width.
   const stripSidebar =
@@ -1045,189 +1049,206 @@ function AdaptiveWorkspaceLayoutContent(
     );
   }
   const renderColumns = (children: ReactNode, sidebar?: ReactNode) => (
-    <View
-      testID="adaptive-workspace-layout"
-      className={Platform.OS === "android" ? "flex-1 flex-row bg-transparent" : "flex-1 flex-row"}
-    >
-      <AndroidHingeObserver onChange={handleHingeChange} />
-      {shouldRenderNavigationRail ? (
-        <Animated.View className="shrink self-stretch" style={railAnimatedStyle} />
-      ) : null}
-      {shouldRenderPrimarySidebar && layout.listPaneWidth !== null ? (
+    <SplitHeaderSidebarSideContext value="left">
+      <View
+        testID="adaptive-workspace-layout"
+        className={Platform.OS === "android" ? "flex-1 flex-row bg-transparent" : "flex-1 flex-row"}
+      >
+        <AndroidHingeObserver onChange={handleHingeChange} />
+        {shouldRenderNavigationRail ? (
+          <Animated.View className="shrink self-stretch" style={railAnimatedStyle} />
+        ) : null}
+        {shouldRenderPrimarySidebar && layout.listPaneWidth !== null ? (
+          <Animated.View
+            className="self-stretch overflow-hidden android:shrink"
+            accessibilityElementsHidden={workspacePage || !panes.primarySidebarVisible}
+            collapsable={false}
+            importantForAccessibility={
+              !workspacePage && panes.primarySidebarVisible ? "auto" : "no-hide-descendants"
+            }
+            pointerEvents={!workspacePage && panes.primarySidebarVisible ? "auto" : "none"}
+            // Under a workspace page the sidebar leaves the row but keeps its size, so its
+            // lists never lay out at zero size and are ready, unchanged, on the way back. The
+            // content pane, laid out after it, covers it, in the same mount as the page.
+            style={[
+              workspacePage ? { position: "absolute", top: 0, bottom: 0, left: 0 } : null,
+              sidebarFloats
+                ? {
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    zIndex: 2,
+                    elevation: 8,
+                    ...(Platform.OS === "android"
+                      ? {
+                          backgroundColor:
+                            themeAppearance === "dark"
+                              ? "rgba(11, 16, 30, 0.90)"
+                              : "rgba(241, 245, 252, 0.92)",
+                        }
+                      : null),
+                  }
+                : null,
+              floatingSidebarAnimatedStyle,
+              sidebarAnimatedStyle,
+              workspacePage ? { opacity: 0 } : null,
+            ]}
+          >
+            <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
+              <PaneContext value="sidebar">
+                <RenderErrorBoundary
+                  renderFallback={(fallback) => (
+                    <RenderFailureView
+                      {...fallback}
+                      title={gt("The sidebar couldn't be displayed")}
+                      exit={{ label: gt("Open settings"), onPress: handleOpenSettings }}
+                    />
+                  )}
+                >
+                  {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
+                  {sidebar ?? <WorkspaceThreadSidebar />}
+                </RenderErrorBoundary>
+              </PaneContext>
+              {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
+              {floatingTabsEnabled && !workspacePage ? (
+                <FloatingWorkspaceTabs
+                  paneWidth={layout.listPaneWidth}
+                  onNewThread={handleStartNewTask}
+                  onSelect={revealPrimarySidebar}
+                />
+              ) : null}
+            </Animated.View>
+          </Animated.View>
+        ) : null}
         <Animated.View
-          className="self-stretch overflow-hidden android:shrink"
-          accessibilityElementsHidden={workspacePage || !panes.primarySidebarVisible}
-          collapsable={false}
-          importantForAccessibility={
-            !workspacePage && panes.primarySidebarVisible ? "auto" : "no-hide-descendants"
+          className={
+            Platform.OS === "android"
+              ? "max-w-full shrink-0 overflow-hidden bg-transparent"
+              : "flex-1 overflow-hidden bg-screen"
           }
-          pointerEvents={!workspacePage && panes.primarySidebarVisible ? "auto" : "none"}
-          // Under a workspace page the sidebar leaves the row but keeps its size, so its
-          // lists never lay out at zero size and are ready, unchanged, on the way back. The
-          // content pane, laid out after it, covers it, in the same mount as the page.
-          style={[
-            workspacePage ? { position: "absolute", top: 0, bottom: 0, left: 0 } : null,
-            sidebarFloats
-              ? {
-                  position: "absolute",
-                  top: 0,
-                  bottom: 0,
-                  zIndex: 2,
-                  elevation: 8,
-                  ...(Platform.OS === "android"
-                    ? {
-                        backgroundColor:
-                          themeAppearance === "dark"
-                            ? "rgba(11, 16, 30, 0.90)"
-                            : "rgba(241, 245, 252, 0.92)",
-                      }
-                    : null),
-                }
-              : null,
-            floatingSidebarAnimatedStyle,
-            sidebarAnimatedStyle,
-            workspacePage ? { opacity: 0 } : null,
-          ]}
+          style={Platform.OS === "android" ? androidContentSlotStyle : undefined}
+          collapsable={false}
+          importantForAccessibility={floatingSidebarOpen ? "no-hide-descendants" : "auto"}
+          accessibilityElementsHidden={floatingSidebarOpen}
         >
-          <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
-            <PaneContext value="sidebar">
-              <RenderErrorBoundary
-                renderFallback={(fallback) => (
-                  <RenderFailureView
-                    {...fallback}
-                    title={gt("The sidebar couldn't be displayed")}
-                    exit={{ label: gt("Open settings"), onPress: handleOpenSettings }}
-                  />
-                )}
+          <Animated.View
+            collapsable={false}
+            style={[
+              contentTargetWidth !== null
+                ? {
+                    flex: 1,
+                    width: contentTargetWidth,
+                    // The strip's column is wider than the pane; the pane sits at its start.
+                    alignSelf: contentAnchor.end && !stripSidebar ? "flex-end" : "flex-start",
+                    marginRight: contentAnchor.end && !stripSidebar ? contentEndGap : 0,
+                  }
+                : { flex: 1 },
+              Platform.OS === "android" ? androidNavigatorLimit : undefined,
+            ]}
+          >
+            {/* Android holds the content still, so its floating controls keep its width. */}
+            <WorkspaceContentWidthContext
+              value={
+                layout.usesSplitView && Platform.OS !== "android" ? renderedContentWidth : null
+              }
+            >
+              <WorkspaceSettledContentWidthContext
+                value={
+                  Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null
+                }
               >
-                {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
-                {sidebar ?? <WorkspaceThreadSidebar />}
-              </RenderErrorBoundary>
-            </PaneContext>
-            {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
-            {floatingTabsEnabled && !workspacePage ? (
-              <FloatingWorkspaceTabs
-                paneWidth={layout.listPaneWidth}
-                onNewThread={handleStartNewTask}
-                onSelect={revealPrimarySidebar}
-              />
-            ) : null}
+                {/* Keep Home and Settings on raw safeAreaInsets here so subpage pushes never shift base tabs; split workspace pages pad below the floating pill. */}
+                <SafeAreaInsetsContext
+                  value={
+                    floatingTabsEnabled && layout.usesSplitView && workspacePage
+                      ? {
+                          ...safeAreaInsets,
+                          bottom:
+                            safeAreaInsets.bottom +
+                            FLOATING_TABS.bottom +
+                            FLOATING_TABS.edge +
+                            floatingTabs.height,
+                        }
+                      : safeAreaInsets
+                  }
+                >
+                  <View className="flex-1">
+                    <PaneContext value="content">
+                      <SplitHeaderAdjacentSidebarContext
+                        value={
+                          Platform.OS === "android" &&
+                          layout.usesSplitView &&
+                          !workspacePage &&
+                          panes.primarySidebarVisible
+                        }
+                      >
+                        <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
+                      </SplitHeaderAdjacentSidebarContext>
+                    </PaneContext>
+                  </View>
+                </SafeAreaInsetsContext>
+                {floatingTabsEnabled &&
+                (compactAndroidOnHomeOrSettings || (layout.usesSplitView && workspacePage)) ? (
+                  <FloatingWorkspaceTabs
+                    paneWidth={
+                      layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined
+                    }
+                    fillWidth={compactAndroidOnHomeOrSettings}
+                    onNewThread={handleStartNewTask}
+                  />
+                ) : compactAndroidOnHomeOrSettings ? (
+                  <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
+                ) : null}
+              </WorkspaceSettledContentWidthContext>
+            </WorkspaceContentWidthContext>
           </Animated.View>
         </Animated.View>
-      ) : null}
-      <Animated.View
-        className={
-          Platform.OS === "android"
-            ? "max-w-full shrink-0 overflow-hidden bg-transparent"
-            : "flex-1 overflow-hidden bg-screen"
-        }
-        style={Platform.OS === "android" ? androidContentSlotStyle : undefined}
-        collapsable={false}
-        importantForAccessibility={floatingSidebarOpen ? "no-hide-descendants" : "auto"}
-        accessibilityElementsHidden={floatingSidebarOpen}
-      >
-        <Animated.View
-          collapsable={false}
-          style={[
-            contentTargetWidth !== null
-              ? {
-                  flex: 1,
-                  width: contentTargetWidth,
-                  // The strip's column is wider than the pane; the pane sits at its start.
-                  alignSelf: contentAnchor.end && !stripSidebar ? "flex-end" : "flex-start",
-                  marginRight: contentAnchor.end && !stripSidebar ? contentEndGap : 0,
-                }
-              : { flex: 1 },
-            Platform.OS === "android" ? androidNavigatorLimit : undefined,
-          ]}
-        >
-          {/* Android holds the content still, so its floating controls keep its width. */}
-          <WorkspaceContentWidthContext
-            value={layout.usesSplitView && Platform.OS !== "android" ? renderedContentWidth : null}
+        {sidebarFloats ? (
+          <Animated.View
+            className="absolute inset-0 bg-black"
+            pointerEvents={floatingSidebarOpen ? "auto" : "none"}
+            style={[{ zIndex: 1 }, scrimAnimatedStyle]}
           >
-            <WorkspaceSettledContentWidthContext
-              value={Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null}
-            >
-              {/* Keep Home and Settings on raw safeAreaInsets here so subpage pushes never shift base tabs; split workspace pages pad below the floating pill. */}
-              <SafeAreaInsetsContext
-                value={
-                  floatingTabsEnabled && layout.usesSplitView && workspacePage
-                    ? {
-                        ...safeAreaInsets,
-                        bottom:
-                          safeAreaInsets.bottom +
-                          FLOATING_TABS.bottom +
-                          FLOATING_TABS.edge +
-                          floatingTabs.height,
-                      }
-                    : safeAreaInsets
-                }
-              >
-                <View className="flex-1">
-                  <PaneContext value="content">
-                    <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
-                  </PaneContext>
-                </View>
-              </SafeAreaInsetsContext>
-              {floatingTabsEnabled &&
-              (compactAndroidOnHomeOrSettings || (layout.usesSplitView && workspacePage)) ? (
-                <FloatingWorkspaceTabs
-                  paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  fillWidth={compactAndroidOnHomeOrSettings}
-                  onNewThread={handleStartNewTask}
-                />
-              ) : compactAndroidOnHomeOrSettings ? (
-                <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
-              ) : null}
-            </WorkspaceSettledContentWidthContext>
-          </WorkspaceContentWidthContext>
-        </Animated.View>
-      </Animated.View>
-      {sidebarFloats ? (
-        <Animated.View
-          className="absolute inset-0 bg-black"
-          pointerEvents={floatingSidebarOpen ? "auto" : "none"}
-          style={[{ zIndex: 1 }, scrimAnimatedStyle]}
-        >
-          <Pressable
-            accessibilityLabel={gt("Hide sidebar")}
-            className="flex-1"
-            onPress={() => setPrimarySidebarVisible(false)}
+            <Pressable
+              accessibilityLabel={gt("Hide sidebar")}
+              className="flex-1"
+              onPress={() => setPrimarySidebarVisible(false)}
+            />
+          </Animated.View>
+        ) : null}
+        <PaneContext value="inspector">
+          <WorkspaceInspectorPane
+            renderedInspectorWidth={renderedInspectorWidth}
+            active={workspaceInspector?.active ?? false}
+            panes={panes}
+            content={workspaceInspector?.content}
+            setAuxiliaryPaneWidth={setInspectorWidth}
+            onClose={() => setFileInspectorPreferredVisible(false)}
+            onClosed={handleWorkspaceInspectorClosed}
           />
-        </Animated.View>
-      ) : null}
-      <PaneContext value="inspector">
-        <WorkspaceInspectorPane
-          renderedInspectorWidth={renderedInspectorWidth}
-          active={workspaceInspector?.active ?? false}
-          panes={panes}
-          content={workspaceInspector?.content}
-          setAuxiliaryPaneWidth={setInspectorWidth}
-          onClose={() => setFileInspectorPreferredVisible(false)}
-          onClosed={handleWorkspaceInspectorClosed}
-        />
-      </PaneContext>
-      {inspectorSheet}
-      {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
-        // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
-        <View
-          className="absolute inset-y-0 left-0 overflow-hidden"
-          style={[
-            railOverlay
-              ? { right: 0 }
-              : { right: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth },
-            sidebarFloats ? { zIndex: 3, elevation: 8 } : null,
-          ]}
-        >
-          <AndroidWorkspaceNavigation
-            onNewThread={handleStartNewTask}
-            rail
-            onSelect={revealPrimarySidebar}
-            onOverlayChange={setRailOverlay}
-          />
-        </View>
-      ) : null}
-    </View>
+        </PaneContext>
+        {inspectorSheet}
+        {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
+          // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
+          <View
+            className="absolute inset-y-0 left-0 overflow-hidden"
+            style={[
+              railOverlay
+                ? { right: 0 }
+                : { right: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth },
+              sidebarFloats ? { zIndex: 3, elevation: 8 } : null,
+            ]}
+          >
+            <AndroidWorkspaceNavigation
+              onNewThread={handleStartNewTask}
+              rail
+              onSelect={revealPrimarySidebar}
+              onOverlayChange={setRailOverlay}
+            />
+          </View>
+        ) : null}
+      </View>
+    </SplitHeaderSidebarSideContext>
   );
 
   return (

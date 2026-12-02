@@ -5,6 +5,7 @@ import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMar
 import { useGlassHeaderTopInset } from "./GlassHeaderOverlayContext";
 
 export const ScreenScrollViewBottomInset = createContext(0);
+export const ScreenScrollViewMaxWidth = createContext<number | null>(null);
 /**
  * The screen's surface class. UIKit's scroll-edge material under the header takes the scroll
  * view's own color; a clear scroll view gets the system's near-white bar over the screen's surface.
@@ -13,6 +14,7 @@ export const ScreenScrollViewSurface = createContext<string | undefined>(undefin
 
 export function ScreenScrollView(props: ComponentProps<typeof ScrollView>) {
   const bottomInset = use(ScreenScrollViewBottomInset);
+  const maxWidth = use(ScreenScrollViewMaxWidth);
   const surface = use(ScreenScrollViewSurface);
   const glassHeaderTopInset = useGlassHeaderTopInset();
   const flatContentStyle = StyleSheet.flatten(props.contentContainerStyle);
@@ -35,6 +37,7 @@ export function ScreenScrollView(props: ComponentProps<typeof ScrollView>) {
           : props.contentInset
       }
       contentContainerStyle={[
+        maxWidth !== null ? { width: "100%", maxWidth, alignSelf: "center" as const } : undefined,
         props.contentContainerStyle,
         Platform.OS === "android" && glassHeaderTopInset > 0
           ? { paddingTop: glassHeaderTopInset + baseTop }

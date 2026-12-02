@@ -314,10 +314,10 @@ export function IssuesScreen(
   const content = (
     <View
       className={
-        sidebar
-          ? "flex-1 bg-drawer"
-          : Platform.OS === "android"
-            ? "flex-1 bg-transparent"
+        Platform.OS === "android"
+          ? "flex-1 bg-transparent"
+          : sidebar
+            ? "flex-1 bg-drawer"
             : "flex-1 bg-screen"
       }
     >

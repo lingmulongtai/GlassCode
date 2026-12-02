@@ -10,13 +10,16 @@ import {
   GlassHeaderTopInsetContext,
   useHasHostedGlassHeaderOverlay,
 } from "../../../components/ui/GlassHeaderOverlayContext";
+import { usePaneRole } from "../../../components/ui/Pane";
 import { ScreenContent as SettingsScreenContent } from "../../../components/ui/ScreenContent";
+import { useAdaptiveWorkspaceLayout } from "../../layout/adaptive-workspace-context";
 import { useWorkspaceTabControls } from "../../layout/workspace/WorkspaceTabsContext";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { useCompactWorkspaceTabs } from "../../layout/workspace/useSystemWorkspaceTabBar";
 import { useSettingsPageBack } from "../useSettingsPageBack";
 import {
   ScreenScrollViewBottomInset,
+  ScreenScrollViewMaxWidth,
   ScreenScrollViewSurface,
 } from "../../../components/ui/ScreenScrollView";
 
@@ -32,6 +35,8 @@ export function SettingsScreen(
   },
 ) {
   const route = useRoute();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const inSidebar = usePaneRole() === "sidebar";
   const workspace = useWorkspaceTabControls();
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
@@ -64,11 +69,18 @@ export function SettingsScreen(
     />
   );
 
+  const detailMaxWidth =
+    Platform.OS === "android" && layout.usesSplitView && !inSidebar && !props.workspaceRoot
+      ? 760
+      : null;
+
   const body = (
     <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
-      <ScreenScrollViewSurface value={surfaceClassName}>
-        <SettingsScreenContent>{props.children}</SettingsScreenContent>
-      </ScreenScrollViewSurface>
+      <ScreenScrollViewMaxWidth value={detailMaxWidth}>
+        <ScreenScrollViewSurface value={surfaceClassName}>
+          <SettingsScreenContent>{props.children}</SettingsScreenContent>
+        </ScreenScrollViewSurface>
+      </ScreenScrollViewMaxWidth>
     </ScreenScrollViewBottomInset>
   );
 

@@ -5,9 +5,13 @@ import {
 import {
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
+  useEnabledNavigationTabs,
   useNavigationTabOrder,
   useHiddenNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
+import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
@@ -187,6 +191,15 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         ? "bg-drawer"
         : "bg-screen";
   const insets = useSafeAreaInsets();
+  const inSidebar = Boolean(use(SettingsSidebarContext));
+  const floatingTabsEnabled = useAndroidFloatingTabs();
+  const enabledTabs = useEnabledNavigationTabs();
+  const { scale, fabSize } = useAndroidControlSizing();
+  const floatingTabs = floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize);
+  const floatingSidebarBottom =
+    Platform.OS === "android" && inSidebar && floatingTabsEnabled
+      ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + floatingTabs.height + 16
+      : 0;
   // UIKit insets the scroll view by its column's safe area, which this context can report as 0.
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
   const workspace = useWorkspaceTabControls();
@@ -217,7 +230,11 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
             Platform.OS === "ios"
               ? Math.max(Math.max(bottomSafeArea, 18) + 18, workspace?.bottomClearance ?? 0) -
                 bottomSafeArea
-              : Math.max(Math.max(insets.bottom, 18) + 18, workspace?.bottomClearance ?? 0),
+              : Math.max(
+                  Math.max(insets.bottom, 18) + 18,
+                  workspace?.bottomClearance ?? 0,
+                  floatingSidebarBottom,
+                ),
         }}
       >
         {sections.length ? (

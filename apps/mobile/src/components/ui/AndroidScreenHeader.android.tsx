@@ -12,6 +12,7 @@ import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { GlassSurface } from "./GlassSurface";
 import { splitAndroidHeaderActions } from "./headerMenu.android";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
+import { useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 export interface AndroidHeaderAction {
@@ -141,6 +142,9 @@ export function AndroidScreenHeader(props: {
   const isDark = themeAppearance === "dark";
   const ink = isDark ? "#FFFFFF" : "#000000";
   const inFormSheet = use(RoutedFormSheetContext);
+  const { bottomLeftRadius, bottomRightRadius } = useAndroidSplitHeaderRadii({
+    isolatedSurface: inFormSheet,
+  });
   const compactTop = Boolean(props.embedded || inFormSheet);
   const [headerWidth, setHeaderWidth] = useState(0);
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(
@@ -158,8 +162,8 @@ export function AndroidScreenHeader(props: {
       allowAsymmetricCorners
       topLeftRadius={0}
       topRightRadius={0}
-      bottomLeftRadius={24}
-      bottomRightRadius={24}
+      bottomLeftRadius={bottomLeftRadius}
+      bottomRightRadius={bottomRightRadius}
       tintColor={isDark ? null : "rgba(255, 255, 255, 0.62)"}
       fallbackColor="rgba(0, 0, 0, 0)"
       rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.10)"}
