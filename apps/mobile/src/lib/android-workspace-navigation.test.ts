@@ -441,9 +441,11 @@ describe("Android Settings tab", () => {
         },
       },
     }));
-    let readSnapshot: (() => boolean) | null = null;
-    let unsubscribe: (() => void) | null = null;
-    let notifications = 0;
+    const harness: {
+      readSnapshot: (() => boolean) | null;
+      unsubscribe: (() => void) | null;
+      notifications: number;
+    } = { readSnapshot: null, unsubscribe: null, notifications: 0 };
     vi.doMock("react", async () => {
       const actual = await vi.importActual<typeof import("react")>("react");
       return {
@@ -452,10 +454,10 @@ describe("Android Settings tab", () => {
           subscribe: (onChange: () => void) => () => void,
           snap: () => boolean,
         ) => {
-          unsubscribe = subscribe(() => {
-            notifications += 1;
+          harness.unsubscribe = subscribe(() => {
+            harness.notifications += 1;
           });
-          readSnapshot = snap;
+          harness.readSnapshot = snap;
           return snap();
         },
       };
@@ -467,17 +469,17 @@ describe("Android Settings tab", () => {
 
       visible = true;
       for (const listener of listeners.get("keyboardDidShow") ?? []) listener();
-      expect(readSnapshot?.()).toBe(true);
-      expect(notifications).toBe(1);
+      expect(harness.readSnapshot?.()).toBe(true);
+      expect(harness.notifications).toBe(1);
 
       // A redundant didShow after willShow should not notify again, while didHide clears it.
       for (const listener of listeners.get("keyboardWillShow") ?? []) listener();
       for (const listener of listeners.get("keyboardDidShow") ?? []) listener();
       visible = false;
       for (const listener of listeners.get("keyboardDidHide") ?? []) listener();
-      expect(readSnapshot?.()).toBe(false);
+      expect(harness.readSnapshot?.()).toBe(false);
     } finally {
-      unsubscribe?.();
+      harness.unsubscribe?.();
       vi.doUnmock("react");
       vi.doUnmock("react-native-keyboard-controller");
     }
