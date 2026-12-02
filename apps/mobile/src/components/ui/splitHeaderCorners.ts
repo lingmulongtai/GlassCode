@@ -30,7 +30,7 @@ export function resolveAndroidSplitHeaderRadii(input: {
 
 export function useAndroidSplitHeaderRadii(options?: { readonly isolatedSurface?: boolean }) {
   const layoutContext = useAdaptiveWorkspaceLayout();
-  const inSidebar = (typeof usePaneRole === "function" ? usePaneRole() : "content") === "sidebar";
+  const inSidebar = usePaneRole() === "sidebar";
   const adjacentSidebarVisible = use(SplitHeaderAdjacentSidebarContext);
   const sidebarSide = use(SplitHeaderSidebarSideContext);
 
