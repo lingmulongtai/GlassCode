@@ -56,6 +56,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const dragStartProgress = useSharedValue(selectedIndex);
   const selectedIndexSv = useSharedValue(selectedIndex);
   const pendingSwipeTargetSv = useSharedValue(-1);
+  const isSwipingSv = useSharedValue(false);
   const hasBarSyncSv = useSharedValue(hasBarSync);
   const tabCountSv = useSharedValue(trackTabs.length);
   const isRtl = I18nManager.isRTL;
@@ -100,10 +101,10 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     }
   };
 
-  // Stream progress continuously through drag, post-release snap, and tap slide so the glass pill
-  // never snaps back to the previous tab when the finger lifts before React commits selectedTab.
+  // Stream progress only while an active horizontal finger swipe owns the pager so programmatic
+  // tab-tap animations never pull the floating glass pill rightward during Settings transitions.
   useAnimatedReaction(
-    () => (hasBarSyncSv.value ? progressSv.value : -1),
+    () => (hasBarSyncSv.value && isSwipingSv.value ? progressSv.value : -1),
     (current, previous) => {
       if (current !== previous) {
         runOnJS(publishPosition)(current);
@@ -148,6 +149,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       cancelAnimation(progressSv);
       dragStartProgress.set(progressSv.get());
       pendingSwipeTargetSv.set(-1);
+      isSwipingSv.set(true);
     })
     .onUpdate((event) => {
       const width = widthSv.get();
@@ -168,13 +170,28 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       );
       pendingSwipeTargetSv.set(targetIndex !== selectedIndexSv.get() ? targetIndex : -1);
       progressSv.set(
-        withTiming(targetIndex, {
-          duration: snapDuration,
-          easing: Easing.out(Easing.cubic),
-          reduceMotion: ReduceMotion.System,
-        }),
+        withTiming(
+          targetIndex,
+          {
+            duration: snapDuration,
+            easing: Easing.out(Easing.cubic),
+            reduceMotion: ReduceMotion.System,
+          },
+          (finished) => {
+            if (finished) {
+              isSwipingSv.set(false);
+              runOnJS(publishPosition)(-1);
+            }
+          },
+        ),
       );
       runOnJS(commitTabIndex)(targetIndex);
+    })
+    .onFinalize((_, success) => {
+      if (!success && isSwipingSv.get()) {
+        isSwipingSv.set(false);
+        runOnJS(publishPosition)(-1);
+      }
     });
 
   const trackStyle = useAnimatedStyle(() => {

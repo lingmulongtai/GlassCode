@@ -139,7 +139,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
 
     val isDragging = dragPosition != null
     val settleTarget = landing ?: selectedIndex.toFloat()
-    LaunchedEffect(isDragging, settleTarget, externalPager, speed) {
+    val followingExternalPager = !isDragging && releasedTab == null && externalPager != null
+    LaunchedEffect(isDragging, followingExternalPager, settleTarget, speed) {
       if (isDragging) {
         snapshotFlow { dragPosition }
           .collect { pos ->
@@ -147,9 +148,15 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
               animPosition.snapTo(pos)
             }
           }
-      } else if (releasedTab == null && externalPager != null) {
-        // Keep internal Animatable synced to live pager progress so a handoff never snaps back.
-        animPosition.snapTo(externalPager)
+      } else if (followingExternalPager) {
+        snapshotFlow {
+          val raw = if (useLivePager) T3GlassRuntimeState.livePagerPosition else pagerPosition
+          raw.takeIf { it >= 0f }?.coerceIn(0f, latestTabs.lastIndex.coerceAtLeast(0).toFloat())
+        }.collect { pagerPos ->
+          if (pagerPos != null) {
+            animPosition.snapTo(pagerPos)
+          }
+        }
       } else {
         releaseStartPosition?.let { start ->
           releaseStartPosition = null
@@ -165,9 +172,12 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       }
     }
     val settledPosition = animPosition.value
-    val canFollowPager = landing != null &&
-      abs(settledPosition - landing) < 0.01f &&
-      (externalPager == null || abs(externalPager - landing) < 0.02f)
+    val canFollowPager = canReleaseGlassTabLanding(
+      releasedTab = releasedTab,
+      selectedIndex = selectedIndex,
+      settledPosition = settledPosition,
+      externalPager = externalPager,
+    )
     LaunchedEffect(releasedTab, canFollowPager) {
       if (canFollowPager) releasedTab = null
     }
@@ -224,6 +234,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
             val startedOnActive = shouldGrabActiveGlassTab(currentFingerPos, latestLogical)
             var grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
             var isScrubbing = false
+            var hasMovedHorizontally = false
             var lastHapticIndex = resolveGlassTabHighlightIndex(latestLogical, latestTabs.size)
             fun applyScrubPosition(fingerPos: Float, offset: Float) {
               val nextPos = glassTabClampedDragPosition(fingerPos, offset, latestTabs.size)
@@ -234,7 +245,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
                 GlobalGlassHaptics.gate.performOnCompose(haptic)
               }
             }
-            val holdDeadlineMs = SystemClock.uptimeMillis() + HOLD_TO_SCRUB_MS
+            val holdDeadlineMs =
+              SystemClock.uptimeMillis() + if (startedOnActive) HOLD_TO_SCRUB_MS else INACTIVE_HOLD_TO_SCRUB_MS
             if (startedOnActive) {
               activeTabPressed = true
             }
@@ -250,7 +262,10 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
                   isScrubbing = true
                   releasedTab = null
                   if (!startedOnActive) grabOffset = 0f
-                  applyScrubPosition(currentFingerPos, grabOffset)
+                  applyScrubPosition(
+                    if (!startedOnActive && !hasMovedHorizontally) tappedIdx.toFloat() else currentFingerPos,
+                    grabOffset,
+                  )
                   continue
                 }
                 val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
@@ -280,6 +295,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
                 currentFingerPos = fingerTabPos(change.position.x)
                 val dx = abs(change.position.x - down.position.x)
                 val dy = abs(change.position.y - down.position.y)
+                if (dx > 2.dp.toPx()) {
+                  hasMovedHorizontally = true
+                }
                 if (!isScrubbing && dy > viewConfiguration.touchSlop * 1.5f && dy > dx * 1.5f) {
                   break
                 }
@@ -588,6 +606,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val RAIL_SHADOW = 6.dp
     const val DISABLED_ALPHA = 0.4f
     const val HOLD_TO_SCRUB_MS = 90L
+    const val INACTIVE_HOLD_TO_SCRUB_MS = 170L
 
     fun labelAlpha(fraction: Float) = ((fraction - 0.5f) / 0.5f).coerceIn(0f, 1f)
   }

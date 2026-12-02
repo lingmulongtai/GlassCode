@@ -67,6 +67,69 @@ class GlassLogicTest {
   }
 
   @Test
+  fun tabLandingReleaseWaitsForSelectedIndexCommitAndSpringSettle() {
+    // Still holds releasedTab=0 (Chats) while React selectedIndex lags on 3 (Settings), even if settled=0f and externalPager=null.
+    assertFalse(
+      canReleaseGlassTabLanding(
+        releasedTab = 0,
+        selectedIndex = 3,
+        settledPosition = 0f,
+        externalPager = null,
+      ),
+    )
+    assertFalse(
+      canReleaseGlassTabLanding(
+        releasedTab = 1,
+        selectedIndex = 3,
+        settledPosition = 1f,
+        externalPager = null,
+      ),
+    )
+    // Holds while Animatable is still converging or stale pager disagrees.
+    assertFalse(
+      canReleaseGlassTabLanding(
+        releasedTab = 0,
+        selectedIndex = 0,
+        settledPosition = 0.12f,
+        externalPager = null,
+      ),
+    )
+    assertFalse(
+      canReleaseGlassTabLanding(
+        releasedTab = 1,
+        selectedIndex = 1,
+        settledPosition = 1f,
+        externalPager = 1.25f,
+      ),
+    )
+    // Releases once React commits selectedIndex and settled/external positions agree.
+    assertTrue(
+      canReleaseGlassTabLanding(
+        releasedTab = 0,
+        selectedIndex = 0,
+        settledPosition = 0.004f,
+        externalPager = null,
+      ),
+    )
+    assertTrue(
+      canReleaseGlassTabLanding(
+        releasedTab = 1,
+        selectedIndex = 1,
+        settledPosition = 1.005f,
+        externalPager = 1.01f,
+      ),
+    )
+    assertFalse(
+      canReleaseGlassTabLanding(
+        releasedTab = null,
+        selectedIndex = 0,
+        settledPosition = 0f,
+        externalPager = null,
+      ),
+    )
+  }
+
+  @Test
   fun activeTabGrabAndClampedDragPreserveOffsetAndBounds() {
     assertTrue(shouldGrabActiveGlassTab(1.45f, 1.0f))
     assertFalse(shouldGrabActiveGlassTab(2.1f, 1.0f))

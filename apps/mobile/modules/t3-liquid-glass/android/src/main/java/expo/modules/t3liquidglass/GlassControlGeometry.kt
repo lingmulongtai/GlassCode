@@ -60,6 +60,19 @@ fun resolveGlassTabHighlightIndex(logicalPosition: Float, tabCount: Int): Int {
   return logicalPosition.roundToInt().coerceIn(0, tabCount - 1)
 }
 
+/** Clear a tapped/released tab override only once React commits selectedIndex and both springs align. */
+fun canReleaseGlassTabLanding(
+  releasedTab: Int?,
+  selectedIndex: Int,
+  settledPosition: Float,
+  externalPager: Float?,
+): Boolean {
+  val landing = releasedTab?.toFloat() ?: return false
+  if (selectedIndex != releasedTab) return false
+  if (kotlin.math.abs(settledPosition - landing) >= 0.01f) return false
+  return externalPager == null || kotlin.math.abs(externalPager - landing) < 0.02f
+}
+
 /** Relative movement avoids jumping when a switch is grabbed away from its thumb center. */
 fun glassSwitchPosition(from: Float, delta: Float, travel: Float, rtl: Boolean): Float {
   if (travel <= 0f) return from.coerceIn(0f, 1f)
