@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View, type ViewStyle } from "react-native";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -34,6 +34,7 @@ type RowSelectionProps = {
   readonly leadingSelection?: ReactNode;
   readonly trailingSelection?: ReactNode;
   readonly minimumHeight?: number;
+  readonly rowStyle?: ViewStyle;
 };
 
 export function ModelRowContent(
@@ -45,18 +46,27 @@ export function ModelRowContent(
     },
 ) {
   const gt = useGT();
+  const isAndroid = Platform.OS === "android";
   const badge = props.option.providerBadge;
   const providerNameLabel = props.showProvider && badge?.showBadge ? badge.displayName : null;
   const subtitle = [providerNameLabel, props.option.subtitle].filter(Boolean).join(" · ");
   const surfaceClassName = props.surfaceClassName ?? "border-grouped-card";
   return (
     <View
-      style={props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight }}
+      style={
+        props.minimumHeight === undefined && props.rowStyle === undefined
+          ? undefined
+          : [
+              props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight },
+              props.rowStyle,
+            ]
+      }
       className={cn(
-        "mx-4 min-h-[44px] flex-row items-center gap-2 bg-grouped-card px-4 android:min-h-[48px]",
+        "min-h-[44px] flex-row items-center gap-2 px-4 android:min-h-[48px]",
+        isAndroid ? "bg-transparent" : "mx-4 bg-grouped-card",
         props.selectedClassName,
-        props.isFirst && "rounded-t-2xl",
-        props.isLast ? "rounded-b-2xl" : "border-b border-border-subtle",
+        !isAndroid && props.isFirst && "rounded-t-2xl",
+        props.isLast ? !isAndroid && "rounded-b-2xl" : "border-b border-border-subtle",
       )}
     >
       <Pressable
@@ -199,6 +209,7 @@ export function ModelRowContent(
 }
 
 export function ChoiceRowContent(props: ChoiceRowProps & RowSelectionProps) {
+  const isAndroid = Platform.OS === "android";
   return (
     <Pressable
       accessibilityLabel={props.description ? `${props.label}. ${props.description}` : props.label}
@@ -206,9 +217,17 @@ export function ChoiceRowContent(props: ChoiceRowProps & RowSelectionProps) {
       accessibilityState={{ checked: props.selected, disabled: props.disabled === true }}
       disabled={props.disabled}
       onPress={props.onPress}
-      style={props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight }}
+      style={
+        props.minimumHeight === undefined && props.rowStyle === undefined
+          ? undefined
+          : [
+              props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight },
+              props.rowStyle,
+            ]
+      }
       className={cn(
-        "min-h-14 flex-row items-center gap-3 bg-grouped-card px-4 py-3 active:bg-subtle",
+        "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
+        isAndroid ? "bg-transparent" : "bg-grouped-card",
         !props.isLast && "border-b border-border-subtle",
       )}
     >

@@ -46,7 +46,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, {
@@ -60,6 +60,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+  useGlassHeaderTopInset,
+} from "../../components/ui/GlassHeaderOverlayContext";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
@@ -102,6 +108,7 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   createProviderCatalogRefreshRunner,
   providerCatalogRefreshError,
@@ -164,6 +171,19 @@ function ProviderHeader(props: {
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const isAndroid = Platform.OS === "android";
+  const androidWallpaperTextShadow = isAndroid
+    ? {
+        textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 4,
+      }
+    : undefined;
+  const headingClassName = isAndroid
+    ? "text-sm font-t3-bold text-foreground"
+    : "text-sm font-t3-medium text-foreground-muted";
   const content = (
     <>
       {props.nested ? null : props.icon !== undefined ? (
@@ -173,24 +193,42 @@ function ProviderHeader(props: {
       )}
       {props.detail ? (
         <View className="min-w-0 flex-1 py-1">
-          <Text className="text-sm font-t3-medium text-foreground-muted">{props.label}</Text>
-          <Text className="text-xs text-foreground-muted">{props.detail}</Text>
+          <Text className={headingClassName} style={androidWallpaperTextShadow}>
+            {props.label}
+          </Text>
+          <Text
+            className={
+              isAndroid ? "text-xs text-foreground-secondary" : "text-xs text-foreground-muted"
+            }
+            style={androidWallpaperTextShadow}
+          >
+            {props.detail}
+          </Text>
         </View>
       ) : (
-        <Text className="text-sm font-t3-medium text-foreground-muted">{props.label}</Text>
+        <Text className={headingClassName} style={androidWallpaperTextShadow}>
+          {props.label}
+        </Text>
       )}
       {props.collapsible ? (
         <>
           <View className="flex-1" />
           {props.collapsed ? (
-            <Text className="text-2xs font-t3-medium text-foreground-muted">
+            <Text
+              className={
+                isAndroid
+                  ? "text-2xs font-t3-bold text-foreground-secondary"
+                  : "text-2xs font-t3-medium text-foreground-muted"
+              }
+              style={androidWallpaperTextShadow}
+            >
               {props.modelCount}
             </Text>
           ) : null}
           <SymbolView
             name={props.collapsed ? "chevron.down" : "chevron.up"}
             size={12}
-            tintColorClassName="accent-icon-subtle"
+            tintColorClassName={isAndroid ? "accent-icon" : "accent-icon-subtle"}
             type="monochrome"
           />
         </>
@@ -235,12 +273,14 @@ function DisclosureRow(props: {
   readonly onPress: () => void;
   readonly isLast?: boolean;
 }) {
+  const isAndroid = Platform.OS === "android";
   return (
     <Pressable
       accessibilityRole="button"
       onPress={props.onPress}
       className={cn(
-        "flex-row items-center gap-2 bg-grouped-card px-4 py-2 active:bg-subtle",
+        "flex-row items-center gap-2 px-4 py-2 active:bg-subtle",
+        isAndroid ? "bg-transparent" : "bg-grouped-card",
         !props.isLast && "border-b border-border-subtle",
       )}
       style={{ minHeight: ROW_MIN_HEIGHT.item }}
@@ -268,10 +308,12 @@ function SwitchRow(props: {
   readonly onValueChange: (value: boolean) => void;
   readonly isLast?: boolean;
 }) {
+  const isAndroid = Platform.OS === "android";
   return (
     <View
       className={cn(
-        "min-h-11 flex-row items-center justify-between bg-grouped-card px-4 py-1",
+        "min-h-11 flex-row items-center justify-between px-4 py-1",
+        isAndroid ? "bg-transparent" : "bg-grouped-card",
         !props.isLast && "border-b border-border-subtle",
       )}
     >
@@ -766,6 +808,12 @@ type ThreadSettingsCatalogItem =
       readonly isLast: boolean;
     }
   | {
+      readonly kind: "modelGroup";
+      readonly key: string;
+      readonly models: ReadonlyArray<ModelOption>;
+      readonly showProvider?: boolean;
+    }
+  | {
       readonly kind: "notice";
       readonly key: string;
       readonly text: string;
@@ -873,9 +921,21 @@ function ThreadSettingsSubProviderListHeader(props: {
 const modelItems = (
   models: ReadonlyArray<ModelOption>,
   options?: { readonly keyPrefix?: string; readonly showProvider?: boolean },
-) => {
+): ReadonlyArray<ThreadSettingsCatalogItem> => {
   const keyPrefix = options?.keyPrefix ?? "model";
   const showProvider = options?.showProvider === true;
+  if (Platform.OS === "android") {
+    const firstModel = models[0];
+    if (!firstModel) return [];
+    return [
+      {
+        kind: "modelGroup",
+        key: `${keyPrefix}:group:${firstModel.key}`,
+        models,
+        ...(showProvider ? { showProvider: true } : {}),
+      },
+    ];
+  }
   return models.map((option, index) => ({
     kind: "model" as const,
     key: `${keyPrefix}:${option.key}`,
@@ -932,7 +992,10 @@ function subProviderCatalogItems(
         // The heading names the backend, so rows drop it.
         ...(collapsed
           ? []
-          : modelItems(backendModels.map((option) => ({ ...option, subtitle: "" })))),
+          : modelItems(
+              backendModels.map((option) => ({ ...option, subtitle: "" })),
+              { keyPrefix: `sub-model:${expansionKey}` },
+            )),
       ];
     }),
   ];
@@ -1052,6 +1115,16 @@ function ThreadSettingsOptionsItem(props: {
   const gt = useGT();
   const m = useMessages();
   const session = useThreadSettingsSession();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const isAndroid = Platform.OS === "android";
+  const androidWallpaperTextShadow = isAndroid
+    ? {
+        textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 4,
+      }
+    : undefined;
   const configs = useAtomValue(environmentServerConfigsAtom);
   const selectedProvider = session.environmentId
     ? (configs
@@ -1059,44 +1132,13 @@ function ThreadSettingsOptionsItem(props: {
         ?.providers.find((provider) => provider.instanceId === session.providerInstanceId) ?? null)
     : null;
 
-  return (
-    <View style={{ paddingBottom: insets.bottom + props.bottomInset + 12 }}>
-      <ChatGptSharingStatus provider={selectedProvider} />
-      <Text className="px-5 pb-2 pt-2 text-sm font-t3-medium text-foreground-muted">
-        <T>Options</T>
-      </Text>
-      <Animated.View
-        className="mx-4 overflow-hidden rounded-2xl bg-grouped-card"
-        layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-      >
-        {session.displayedDescriptors.map((descriptor) => {
-          if (descriptor.type === "select") {
-            return (
-              <Animated.View
-                key={descriptor.id}
-                entering={
-                  props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
-                }
-                exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-                layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-              >
-                <DisclosureRow
-                  label={descriptor.label}
-                  value={
-                    session.promptTraits.ultrathinkPromptControlled &&
-                    descriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                      ? "Ultrathink"
-                      : getProviderOptionCurrentLabel(
-                          descriptor,
-                          session.displayedModelSelection,
-                          session.reportedModelSelection,
-                        )
-                  }
-                  onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
-                />
-              </Animated.View>
-            );
-          }
+  const optionsRows = (
+    <Animated.View
+      className={isAndroid ? "overflow-hidden" : "mx-4 overflow-hidden rounded-2xl bg-grouped-card"}
+      layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+    >
+      {session.displayedDescriptors.map((descriptor) => {
+        if (descriptor.type === "select") {
           return (
             <Animated.View
               key={descriptor.id}
@@ -1104,40 +1146,115 @@ function ThreadSettingsOptionsItem(props: {
               exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
               layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
             >
-              <SwitchRow
+              <DisclosureRow
                 label={descriptor.label}
-                value={descriptor.currentValue ?? false}
-                onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
+                value={
+                  session.promptTraits.ultrathinkPromptControlled &&
+                  descriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                    ? "Ultrathink"
+                    : getProviderOptionCurrentLabel(
+                        descriptor,
+                        session.displayedModelSelection,
+                        session.reportedModelSelection,
+                      )
+                }
+                onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
               />
             </Animated.View>
           );
-        })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <DisclosureRow
-            isLast
-            label={gt("Runtime", { $context: "agent permission mode setting" })}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
-          />
-        </Animated.View>
+        }
+        return (
+          <Animated.View
+            key={descriptor.id}
+            entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
+            exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
+            layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+          >
+            <SwitchRow
+              label={descriptor.label}
+              value={descriptor.currentValue ?? false}
+              onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
+            />
+          </Animated.View>
+        );
+      })}
+      <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+        <DisclosureRow
+          isLast
+          label={gt("Runtime", { $context: "agent permission mode setting" })}
+          value={(() => {
+            const label = session.runtimeModeChoices.find(
+              (choice) => choice.mode === session.runtimeMode,
+            )?.label;
+            return label === undefined ? undefined : m(label);
+          })()}
+          onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
+        />
       </Animated.View>
+    </Animated.View>
+  );
 
-      <Text className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted">
+  const catalogRow = (
+    <SwitchRow
+      label={gt("Manage hidden models")}
+      value={session.manageHidden}
+      onValueChange={session.setManageHidden}
+      isLast
+    />
+  );
+
+  return (
+    <View style={{ paddingBottom: insets.bottom + props.bottomInset + 12 }}>
+      <ChatGptSharingStatus provider={selectedProvider} />
+      <Text
+        className={
+          isAndroid
+            ? "px-5 pb-2 pt-2 text-sm font-t3-bold text-foreground"
+            : "px-5 pb-2 pt-2 text-sm font-t3-medium text-foreground-muted"
+        }
+        style={androidWallpaperTextShadow}
+      >
+        <T>Options</T>
+      </Text>
+      {isAndroid ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={24}
+          blurRadius={16}
+          refraction={0.18}
+          className="mx-4 overflow-hidden"
+        >
+          {optionsRows}
+        </GlassSurface>
+      ) : (
+        optionsRows
+      )}
+
+      <Text
+        className={
+          isAndroid
+            ? "px-5 pb-2 pt-7 text-sm font-t3-bold text-foreground"
+            : "px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted"
+        }
+        style={androidWallpaperTextShadow}
+      >
         {gt("Catalog", { $context: "section heading for the model catalog" })}
       </Text>
-      <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
-        <SwitchRow
-          label={gt("Manage hidden models")}
-          value={session.manageHidden}
-          onValueChange={session.setManageHidden}
-          isLast
-        />
-      </View>
+      {isAndroid ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={24}
+          blurRadius={16}
+          refraction={0.18}
+          className="mx-4 overflow-hidden"
+        >
+          {catalogRow}
+        </GlassSurface>
+      ) : (
+        <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">{catalogRow}</View>
+      )}
     </View>
   );
 }
@@ -1149,6 +1266,17 @@ function ThreadSettingsMainContent(props: {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const isAndroid = Platform.OS === "android";
+  const androidWallpaperTextShadow = isAndroid
+    ? {
+        textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 4,
+      }
+    : undefined;
   const session = useThreadSettingsSession();
   const refreshProvidersCommand = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -1228,22 +1356,67 @@ function ThreadSettingsMainContent(props: {
         />
       );
     }
+    if (item.kind === "modelGroup") {
+      return (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={24}
+          blurRadius={16}
+          refraction={0.18}
+          className="mx-4 my-1 overflow-hidden"
+        >
+          {item.models.map((option, index) => (
+            <ThreadSettingsModelListRow
+              key={option.key}
+              isFirst={index === 0}
+              isLast={index === item.models.length - 1}
+              option={option}
+              showProvider={item.showProvider}
+            />
+          ))}
+        </GlassSurface>
+      );
+    }
     if (item.kind === "notice") {
-      return <Text className="mx-8 mt-2 text-xs text-foreground-muted">{item.text}</Text>;
+      return (
+        <Text
+          className={
+            isAndroid
+              ? "mx-5 mt-2 text-xs text-foreground"
+              : "mx-8 mt-2 text-xs text-foreground-muted"
+          }
+          style={androidWallpaperTextShadow}
+        >
+          {item.text}
+        </Text>
+      );
     }
     if (item.kind === "empty") {
-      return (
-        <View className="items-center px-8 py-14">
-          <Text className="text-center text-sm text-foreground-muted">
-            {session.favoritesOnly &&
-            session.providerFilter === null &&
-            session.searchQuery.trim().length === 0
-              ? gt("No favorite models")
-              : hasActiveCatalogFilter
-                ? gt("No matching models")
-                : gt("No available models")}
-          </Text>
-        </View>
+      const emptyMessage = (
+        <Text className="text-center text-sm text-foreground-muted">
+          {session.favoritesOnly &&
+          session.providerFilter === null &&
+          session.searchQuery.trim().length === 0
+            ? gt("No favorite models")
+            : hasActiveCatalogFilter
+              ? gt("No matching models")
+              : gt("No available models")}
+        </Text>
+      );
+      return isAndroid ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={24}
+          blurRadius={16}
+          refraction={0.18}
+          className="mx-4 my-3 items-center px-8 py-12"
+        >
+          {emptyMessage}
+        </GlassSurface>
+      ) : (
+        <View className="items-center px-8 py-14">{emptyMessage}</View>
       );
     }
     return (
@@ -1260,15 +1433,19 @@ function ThreadSettingsMainContent(props: {
     <AnimatedLegendList
       alwaysBounceVertical
       automaticallyAdjustsScrollIndicatorInsets
-      className="flex-1 bg-sheet"
+      className={isAndroid ? "flex-1 bg-transparent" : "flex-1 bg-sheet"}
       style={READABLE_WIDTH_STYLE}
-      contentContainerStyle={{ paddingTop: 4 }}
+      contentContainerStyle={{ paddingTop: isAndroid ? glassHeaderTopInset + 8 : 4 }}
       contentInsetAdjustmentBehavior="automatic"
       data={listItems}
       estimatedItemSize={ROW_MIN_HEIGHT.item}
       extraData={animationsReady}
       getItemType={(item) =>
-        item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
+        item.kind === "model" && item.showProvider
+          ? "favoriteModel"
+          : item.kind === "modelGroup" && item.showProvider
+            ? "favoriteModelGroup"
+            : item.kind
       }
       itemLayoutAnimation={THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
       keyExtractor={(item) => item.key}
@@ -1278,7 +1455,11 @@ function ThreadSettingsMainContent(props: {
       recycleItems
       refreshControl={
         session.environmentId ? (
-          <RefreshControl refreshing={isRefreshingProviders} onRefresh={refreshProviders} />
+          <RefreshControl
+            refreshing={isRefreshingProviders}
+            onRefresh={refreshProviders}
+            progressViewOffset={isAndroid ? glassHeaderTopInset : undefined}
+          />
         ) : undefined
       }
       onLoad={() => setListLoaded(true)}
@@ -1293,6 +1474,8 @@ function ThreadSettingsChoiceContent(props: {
   readonly onSelected: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const isAndroid = Platform.OS === "android";
   const gt = useGT();
   const m = useMessages();
   const session = useThreadSettingsSession();
@@ -1360,34 +1543,47 @@ function ThreadSettingsChoiceContent(props: {
         : null;
 
   if (!submenuContent) {
-    return <View className="flex-1 bg-sheet" />;
+    return <View className={isAndroid ? "flex-1 bg-transparent" : "flex-1 bg-sheet"} />;
   }
+
+  const choiceRows = submenuContent.rows.map((row, index) => (
+    <ChoiceRow
+      key={row.id}
+      description={row.description}
+      isLast={index === submenuContent.rows.length - 1}
+      label={row.label}
+      selected={row.selected}
+      disabled={row.disabled}
+      onPress={row.onPress}
+    />
+  ));
 
   return (
     <ScrollView
-      className="flex-1 bg-sheet"
+      className={isAndroid ? "flex-1 bg-transparent" : "flex-1 bg-sheet"}
       style={READABLE_WIDTH_STYLE}
       contentContainerStyle={{
         paddingBottom: insets.bottom + 12,
         paddingHorizontal: 16,
-        paddingTop: 16,
+        paddingTop: isAndroid ? glassHeaderTopInset + 12 : 16,
       }}
       contentInsetAdjustmentBehavior="automatic"
       showsVerticalScrollIndicator={false}
     >
-      <View className="overflow-hidden rounded-2xl bg-grouped-card">
-        {submenuContent.rows.map((row, index) => (
-          <ChoiceRow
-            key={row.id}
-            description={row.description}
-            isLast={index === submenuContent.rows.length - 1}
-            label={row.label}
-            selected={row.selected}
-            disabled={row.disabled}
-            onPress={row.onPress}
-          />
-        ))}
-      </View>
+      {isAndroid ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={24}
+          blurRadius={16}
+          refraction={0.18}
+          className="overflow-hidden"
+        >
+          {choiceRows}
+        </GlassSurface>
+      ) : (
+        <View className="overflow-hidden rounded-2xl bg-grouped-card">{choiceRows}</View>
+      )}
     </ScrollView>
   );
 }
@@ -1413,6 +1609,43 @@ function useThreadSettingsPickerPresentation() {
     );
   }
   return value;
+}
+
+function ThreadSettingsGlassFrame(props: {
+  readonly header: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
+  if (Platform.OS !== "android") {
+    return (
+      <>
+        {props.header}
+        {props.children}
+      </>
+    );
+  }
+  const headerInset =
+    measuredHeaderHeight > 0 ? measuredHeaderHeight : Math.max(insets.top, 12) + 84;
+  return (
+    <GlassHeaderOverlayHostedContext value>
+      <GlassHeaderTopInsetContext value={headerInset}>
+        <View collapsable={false} className="flex-1 bg-transparent">
+          {props.children}
+          <View
+            pointerEvents="box-none"
+            style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
+            onLayout={(event) => {
+              const next = Math.round(event.nativeEvent.layout.height);
+              if (next > 0 && next !== measuredHeaderHeight) setMeasuredHeaderHeight(next);
+            }}
+          >
+            {props.header}
+          </View>
+        </View>
+      </GlassHeaderTopInsetContext>
+    </GlassHeaderOverlayHostedContext>
+  );
 }
 
 function ThreadSettingsModelsScreen() {
@@ -1445,63 +1678,66 @@ function ThreadSettingsModelsScreen() {
   ];
 
   return (
-    <>
-      <AppBar
-        title={gt("Thread settings")}
-        onClose={presentation.onClose}
-        closeAccessibilityLabel={gt("Cancel thread settings")}
-        search={search}
-        menus={[
-          {
-            title: gt("Model filters"),
-            icon: hasCustomCatalogFilter
-              ? "line.3.horizontal.decrease.circle.fill"
-              : "line.3.horizontal.decrease",
-            items: [
-              {
-                id: "favorites-only",
-                title: gt("Favorites only"),
-                selected: session.favoritesOnly,
-                onPress: () => session.setFavoritesOnly(!session.favoritesOnly),
-              },
-              {
-                id: "provider",
-                title: gt("Provider"),
-                items: providerFilters.map((filter) => ({
-                  id: filter.id,
-                  title: filter.title,
-                  selected: session.providerFilter === filter.value,
-                  onPress: () => session.setProviderFilter(filter.value),
-                })),
-              },
-              ...(session.hasLegacyModels
-                ? [
-                    {
-                      id: "show-legacy",
-                      title: gt("Show legacy models"),
-                      selected: session.showLegacy,
-                      onPress: () => session.setShowLegacy(!session.showLegacy),
-                    },
-                  ]
-                : []),
-            ],
-          },
-        ]}
-        optionsVersion={[
-          session.favoritesOnly,
-          session.providerFilter,
-          session.providerGroups.map((group) => group.providerKey),
-          session.showLegacy,
-          session.hasLegacyModels,
-        ]}
-        confirm={{
-          label: session.pendingModel
-            ? gt("Save", { $context: "verb, button" })
-            : gt("Done", { $context: "button that closes the sheet" }),
-          onPress: commitAndClose,
-        }}
-        hideBottomBorder
-      />
+    <ThreadSettingsGlassFrame
+      header={
+        <AppBar
+          title={gt("Thread settings")}
+          onClose={presentation.onClose}
+          closeAccessibilityLabel={gt("Cancel thread settings")}
+          search={search}
+          menus={[
+            {
+              title: gt("Model filters"),
+              icon: hasCustomCatalogFilter
+                ? "line.3.horizontal.decrease.circle.fill"
+                : "line.3.horizontal.decrease",
+              items: [
+                {
+                  id: "favorites-only",
+                  title: gt("Favorites only"),
+                  selected: session.favoritesOnly,
+                  onPress: () => session.setFavoritesOnly(!session.favoritesOnly),
+                },
+                {
+                  id: "provider",
+                  title: gt("Provider"),
+                  items: providerFilters.map((filter) => ({
+                    id: filter.id,
+                    title: filter.title,
+                    selected: session.providerFilter === filter.value,
+                    onPress: () => session.setProviderFilter(filter.value),
+                  })),
+                },
+                ...(session.hasLegacyModels
+                  ? [
+                      {
+                        id: "show-legacy",
+                        title: gt("Show legacy models"),
+                        selected: session.showLegacy,
+                        onPress: () => session.setShowLegacy(!session.showLegacy),
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ]}
+          optionsVersion={[
+            session.favoritesOnly,
+            session.providerFilter,
+            session.providerGroups.map((group) => group.providerKey),
+            session.showLegacy,
+            session.hasLegacyModels,
+          ]}
+          confirm={{
+            label: session.pendingModel
+              ? gt("Save", { $context: "verb, button" })
+              : gt("Done", { $context: "button that closes the sheet" }),
+            onPress: commitAndClose,
+          }}
+          hideBottomBorder
+        />
+      }
+    >
       <ScreenContent>
         <ThreadSettingsMainContent
           bottomInset={searchToolbarInset}
@@ -1516,7 +1752,7 @@ function ThreadSettingsModelsScreen() {
           }}
         />
       </ScreenContent>
-    </>
+    </ThreadSettingsGlassFrame>
   );
 }
 
@@ -1525,15 +1761,18 @@ function ThreadSettingsChoiceScreen() {
   const route = useRoute<RouteProp<ThreadSettingsPickerStackParams, "ThreadSettingsChoice">>();
 
   return (
-    <>
-      <AppBar title={route.params.title} onBack={() => navigation.goBack()} hideBottomBorder />
+    <ThreadSettingsGlassFrame
+      header={
+        <AppBar title={route.params.title} onBack={() => navigation.goBack()} hideBottomBorder />
+      }
+    >
       <ScreenContent>
         <ThreadSettingsChoiceContent
           submenu={route.params}
           onSelected={() => navigation.goBack()}
         />
       </ScreenContent>
-    </>
+    </ThreadSettingsGlassFrame>
   );
 }
 
@@ -1595,7 +1834,9 @@ export function ExistingThreadSettingsRouteScreen({
   const prompt = useComposerDraft(draftKey).text;
 
   if (!selectedThread) {
-    return <View className="flex-1 bg-sheet" />;
+    return (
+      <View className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-sheet"} />
+    );
   }
 
   const serverConfig = serverConfigForCwd(

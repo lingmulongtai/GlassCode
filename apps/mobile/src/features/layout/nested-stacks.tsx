@@ -15,7 +15,7 @@ import { pageRoute } from "./route-options";
  */
 export function useSheetStackOptions(): AppScreenOptions {
   const theme = useUniwindTheme();
-  const background = theme["--color-sheet-solid"];
+  const background = Platform.OS === "android" ? "transparent" : theme["--color-sheet-solid"];
   return {
     ...pageRoute({ itemStyle: "standard" }),
     animation: Platform.OS === "android" ? "default" : "slide_from_right",
