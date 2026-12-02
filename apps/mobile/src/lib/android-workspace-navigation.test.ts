@@ -1,7 +1,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   androidWorkspaceTabNavigationState,
   showsCompactAndroidFloatingTabs,
@@ -424,5 +424,62 @@ describe("Android Settings tab", () => {
     });
     const backed = apply(state, CommonActions.goBack());
     expect(names(backed)).toEqual(["Home"]);
+  });
+
+  it("tracks non-animated keyboardDidShow and keyboardDidHide events in useSoftKeyboardShowing", async () => {
+    vi.resetModules();
+    const listeners = new Map<string, Set<() => void>>();
+    let visible = false;
+    vi.doMock("react-native-keyboard-controller", () => ({
+      KeyboardController: { isVisible: () => visible },
+      KeyboardEvents: {
+        addListener: (eventName: string, listener: () => void) => {
+          const set = listeners.get(eventName) ?? new Set();
+          set.add(listener);
+          listeners.set(eventName, set);
+          return { remove: () => set.delete(listener) };
+        },
+      },
+    }));
+    let readSnapshot: (() => boolean) | null = null;
+    let unsubscribe: (() => void) | null = null;
+    let notifications = 0;
+    vi.doMock("react", async () => {
+      const actual = await vi.importActual<typeof import("react")>("react");
+      return {
+        ...actual,
+        useSyncExternalStore: (
+          subscribe: (onChange: () => void) => () => void,
+          snap: () => boolean,
+        ) => {
+          unsubscribe = subscribe(() => {
+            notifications += 1;
+          });
+          readSnapshot = snap;
+          return snap();
+        },
+      };
+    });
+    try {
+      const { useSoftKeyboardShowing } =
+        await import("../features/keyboard/useSoftKeyboardShowing");
+      expect(useSoftKeyboardShowing()).toBe(false);
+
+      visible = true;
+      for (const listener of listeners.get("keyboardDidShow") ?? []) listener();
+      expect(readSnapshot?.()).toBe(true);
+      expect(notifications).toBe(1);
+
+      // A redundant didShow after willShow should not notify again, while didHide clears it.
+      for (const listener of listeners.get("keyboardWillShow") ?? []) listener();
+      for (const listener of listeners.get("keyboardDidShow") ?? []) listener();
+      visible = false;
+      for (const listener of listeners.get("keyboardDidHide") ?? []) listener();
+      expect(readSnapshot?.()).toBe(false);
+    } finally {
+      unsubscribe?.();
+      vi.doUnmock("react");
+      vi.doUnmock("react-native-keyboard-controller");
+    }
   });
 });

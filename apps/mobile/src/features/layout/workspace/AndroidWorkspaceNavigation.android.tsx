@@ -89,7 +89,7 @@ export function AndroidWorkspaceNavigation(props: {
   const floatingHeight = Math.max(60, metrics.height);
 
   return (
-    <View style={rail ? { flex: 1 } : undefined}>
+    <View collapsable={false} style={rail ? { flex: 1 } : undefined}>
       <T3GlassNavigationBarView
         rail={rail}
         tabs={tabs}
@@ -169,6 +169,7 @@ export function FloatingWorkspaceTabs(props: {
     props.paneWidth !== undefined ? FLOATING_TABS.edge : Math.max(insets.right, FLOATING_TABS.edge);
   return (
     <View
+      collapsable={false}
       pointerEvents="box-none"
       style={{
         position: "absolute",

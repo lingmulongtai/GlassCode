@@ -16,7 +16,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -84,7 +83,7 @@ import kotlin.math.roundToInt
 class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
   BaseGlassComposeView(context, appContext) {
   var rail by mutableStateOf(false)
-  var tabs by mutableStateOf<List<String>>(emptyList())
+  var tabs by mutableStateOf(listOf("threads", "pullRequests", "usage", "settings"))
   var tabTitles by mutableStateOf<Map<String, String>>(emptyMap())
   var expandedTabTitles by mutableStateOf<Map<String, String>>(emptyMap())
   var newThreadTitle by mutableStateOf("New thread")
@@ -175,10 +174,24 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val selectedColor = if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color(0xFFE5E7EB) else Color(0xFF1C1C1E)
 
-    BoxWithConstraints(
+    val density = LocalDensity.current
+    var pillWidthPx by remember { mutableIntStateOf(0) }
+    var pillHeightPx by remember { mutableIntStateOf(0) }
+    val outerPadPx = with(density) { 8.dp.roundToPx() }
+    val resolvedWidthPx = if (pillWidthPx > 0) pillWidthPx else (this@T3GlassNavigationBarView.width - outerPadPx * 2).coerceAtLeast(1)
+    val resolvedHeightPx = if (pillHeightPx > 0) pillHeightPx else (this@T3GlassNavigationBarView.height - outerPadPx * 2).coerceAtLeast(1)
+    val pillWidthDp = with(density) { resolvedWidthPx.toDp() }
+    val pillHeightDp = with(density) { resolvedHeightPx.toDp() }
+    val cell = ((pillWidthDp - 8.dp) / tabs.size).coerceAtLeast(1.dp)
+
+    Box(
       Modifier
         .fillMaxSize()
         .padding(8.dp)
+        .onSizeChanged { measured ->
+          pillWidthPx = measured.width
+          pillHeightPx = measured.height
+        }
         .selectableGroup()
         .pointerInput(tabs.size, rtl) {
           awaitEachGesture {
@@ -218,8 +231,6 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           )
         },
     ) {
-      if (maxWidth <= 8.dp || maxHeight <= 8.dp) return@BoxWithConstraints
-      val cell = ((maxWidth - 8.dp) / tabs.size).coerceAtLeast(1.dp)
       val logical = resolveGlassTabLogicalPosition(
         dragPosition = dragPosition,
         releasedTab = releasedTab,
@@ -312,7 +323,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           }
           .width((cell + 24.dp * lift).coerceAtLeast(1.dp))
           .wrapContentHeight(Alignment.Top, unbounded = true)
-          .height((maxHeight - 8.dp + liftHeight).coerceAtLeast(1.dp)),
+          .height((pillHeightDp - 8.dp + liftHeight).coerceAtLeast(1.dp)),
       ) {}
     }
   }

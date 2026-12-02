@@ -162,6 +162,7 @@ class T3LiquidGlassModule : Module() {
       Prop("enabled") { view: T3GlassSwitchView, value: Boolean -> view.controlEnabled = value }
       Prop("dark") { view: T3GlassSwitchView, value: Boolean -> view.dark = value }
       Events("onValueChange")
+      OnViewDestroys { view: T3GlassSwitchView -> view.disposeHostedComposition() }
     }
 
     View(T3GlassSliderView::class) {
@@ -173,6 +174,7 @@ class T3LiquidGlassModule : Module() {
       Prop("enabled") { view: T3GlassSliderView, value: Boolean -> view.controlEnabled = value }
       Prop("dark") { view: T3GlassSliderView, value: Boolean -> view.dark = value }
       Events("onValueChange", "onValueChangeFinished")
+      OnViewDestroys { view: T3GlassSliderView -> view.disposeHostedComposition() }
     }
 
     View(T3GlassSegmentedControlView::class) {
@@ -182,6 +184,7 @@ class T3LiquidGlassModule : Module() {
       Prop("dark") { view: T3GlassSegmentedControlView, value: Boolean -> view.dark = value }
       Prop("nested") { view: T3GlassSegmentedControlView, value: Boolean -> view.nested = value }
       Events("onSelect")
+      OnViewDestroys { view: T3GlassSegmentedControlView -> view.disposeHostedComposition() }
     }
 
     View(T3GlassButtonView::class) {
@@ -195,6 +198,7 @@ class T3LiquidGlassModule : Module() {
       Prop("containerColor") { view: T3GlassButtonView, value: Int -> view.containerColor = value }
       Prop("contentColor") { view: T3GlassButtonView, value: Int -> view.contentColor = value }
       Events("onPress")
+      OnViewDestroys { view: T3GlassButtonView -> view.disposeHostedComposition() }
     }
 
     View(T3GlassFabView::class) {
@@ -205,6 +209,7 @@ class T3LiquidGlassModule : Module() {
       Prop("accentColor") { view: T3GlassFabView, value: Int -> view.accentColor = value }
       Prop("contentColor") { view: T3GlassFabView, value: Int -> view.contentColor = value }
       Events("onPress")
+      OnViewDestroys { view: T3GlassFabView -> view.disposeHostedComposition() }
     }
 
     View(T3GlassNavigationBarView::class) {
@@ -228,6 +233,7 @@ class T3LiquidGlassModule : Module() {
       Prop("actionColor") { view: T3GlassNavigationBarView, value: Int -> view.actionColor = value }
       Prop("actionContentColor") { view: T3GlassNavigationBarView, value: Int -> view.actionContentColor = value }
       Events("onTabSelected", "onNewThread", "onOverlayChange")
+      OnViewDestroys { view: T3GlassNavigationBarView -> view.disposeHostedComposition() }
     }
   }
 }

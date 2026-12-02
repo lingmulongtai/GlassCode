@@ -1,6 +1,9 @@
 package expo.modules.t3liquidglass
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.view.Choreographer
+import android.view.View
 import android.view.ViewGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -8,13 +11,17 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 
 /**
  * Fabric-safe ExpoView host for Jetpack Compose Liquid Glass views.
- * Mirrors T3WorkspaceNavigationView's unattached-measure guard so RN 0.88 Fabric
- * never crashes ComposeView when measuring before attaching to the Window.
+ * Aligns with ExpoComposeView's Activity lifecycle pinning, non-poisoned detached measurement,
+ * and post-attach layout sync so Compose children always appear on cold start.
  */
 abstract class BaseGlassComposeView(
   context: Context,
@@ -22,23 +29,125 @@ abstract class BaseGlassComposeView(
 ) : ExpoView(context, appContext) {
   override val shouldUseAndroidLayout: Boolean = true
   private var composeHostView: ComposeView? = null
+  private var boundLifecycleOwner: LifecycleOwner? = null
+  private var needsLayoutOnAttach = false
+  private var postSyncScheduled = false
+  private var pendingForceSync = false
+  private var frameSyncScheduled = false
 
-  private fun layoutComposeChild(w: Int = width, h: Int = height) {
-    val child = composeHostView ?: return
-    if (!isAttachedToWindow || w <= 0 || h <= 0) {
+  private val frameSyncCallback = Choreographer.FrameCallback {
+    frameSyncScheduled = false
+    syncComposeChildLayout(force = false)
+  }
+
+  private val postSyncRunnable = Runnable {
+    postSyncScheduled = false
+    if (!isAttachedToWindow) return@Runnable
+    val force = pendingForceSync
+    pendingForceSync = false
+    if (force) {
+      forceLayout()
+    }
+    requestLayout()
+    syncComposeChildLayout(force = force)
+    scheduleFrameSync()
+  }
+
+  private fun findActivityOwners(): LifecycleOwner? {
+    val current = appContext.currentActivity
+    if (current is LifecycleOwner && current is SavedStateRegistryOwner) {
+      return current
+    }
+    var ctx: Context? = context
+    while (ctx is ContextWrapper) {
+      if (ctx is LifecycleOwner && ctx is SavedStateRegistryOwner) {
+        return ctx
+      }
+      ctx = ctx.baseContext
+    }
+    return null
+  }
+
+  private fun bindCompositionLifecycle(hostView: ComposeView) {
+    val owner = findActivityOwners()
+    if (owner != null) {
+      if (boundLifecycleOwner !== owner) {
+        boundLifecycleOwner = owner
+        hostView.setViewTreeLifecycleOwner(owner)
+        hostView.setViewTreeSavedStateRegistryOwner(owner as SavedStateRegistryOwner)
+        hostView.setViewCompositionStrategy(
+          ViewCompositionStrategy.DisposeOnLifecycleDestroyed(owner.lifecycle),
+        )
+      }
+    } else if (boundLifecycleOwner == null) {
+      hostView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+    }
+  }
+
+  fun disposeHostedComposition() {
+    boundLifecycleOwner = null
+    composeHostView?.let { host ->
+      host.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+      if (!host.isAttachedToWindow) {
+        host.disposeComposition()
+      }
+    }
+  }
+
+  private fun scheduleFrameSync() {
+    if (!isAttachedToWindow || frameSyncScheduled) return
+    frameSyncScheduled = true
+    Choreographer.getInstance().postFrameCallback(frameSyncCallback)
+  }
+
+  private fun scheduleComposeLayoutSync(force: Boolean = false) {
+    if (!isAttachedToWindow) {
+      needsLayoutOnAttach = true
       return
     }
-    if (child.width != w || child.height != h || child.isLayoutRequested) {
-      child.measure(
-        MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
-        MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
-      )
-      child.layout(0, 0, w, h)
+    if (force) {
+      pendingForceSync = true
     }
+    if (!postSyncScheduled) {
+      postSyncScheduled = true
+      post(postSyncRunnable)
+    }
+    scheduleFrameSync()
+  }
+
+  private fun syncComposeChildLayout(
+    w: Int = width,
+    h: Int = height,
+    force: Boolean = false,
+  ) {
+    val host = composeHostView ?: return
+    if (!isAttachedToWindow || !host.isAttachedToWindow || w <= 0 || h <= 0) {
+      return
+    }
+    val inner = host.getChildAt(0)
+    val innerNeedsSync =
+      inner != null && (inner.width != w || inner.height != h || inner.isLayoutRequested)
+    val needsSync =
+      force || host.width != w || host.height != h || host.isLayoutRequested || innerNeedsSync
+    if (!needsSync) {
+      return
+    }
+    if (force || innerNeedsSync) {
+      host.forceLayout()
+      inner?.forceLayout()
+    }
+    host.measure(
+      MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+    )
+    host.layout(0, 0, w, h)
+    host.invalidate()
+    inner?.invalidate()
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     if (!isAttachedToWindow) {
+      needsLayoutOnAttach = true
       setMeasuredDimension(
         MeasureSpec.getSize(widthMeasureSpec),
         MeasureSpec.getSize(heightMeasureSpec),
@@ -49,22 +158,38 @@ abstract class BaseGlassComposeView(
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-    if (isAttachedToWindow) {
-      super.onLayout(changed, left, top, right, bottom)
-      layoutComposeChild(right - left, bottom - top)
+    if (!isAttachedToWindow) {
+      needsLayoutOnAttach = true
+      return
     }
+    super.onLayout(changed, left, top, right, bottom)
+    syncComposeChildLayout(right - left, bottom - top, force = changed)
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
-    layoutComposeChild(w, h)
+    if (isAttachedToWindow && w > 0 && h > 0) {
+      syncComposeChildLayout(w, h, force = true)
+      scheduleComposeLayoutSync(force = false)
+    }
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    requestLayout()
-    layoutComposeChild()
-    post { layoutComposeChild() }
+    composeHostView?.let(::bindCompositionLifecycle)
+    needsLayoutOnAttach = false
+    scheduleComposeLayoutSync(force = true)
+  }
+
+  override fun onDetachedFromWindow() {
+    removeCallbacks(postSyncRunnable)
+    postSyncScheduled = false
+    pendingForceSync = false
+    if (frameSyncScheduled) {
+      Choreographer.getInstance().removeFrameCallback(frameSyncCallback)
+      frameSyncScheduled = false
+    }
+    super.onDetachedFromWindow()
   }
 
   protected fun addGlassComposeContent(
@@ -75,8 +200,15 @@ abstract class BaseGlassComposeView(
       ComposeView(context).apply {
         clipChildren = false
         clipToPadding = false
-        setViewCompositionStrategy(
-          ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool,
+        bindCompositionLifecycle(this)
+        setOnHierarchyChangeListener(
+          object : OnHierarchyChangeListener {
+            override fun onChildViewAdded(parent: View?, child: View?) {
+              scheduleComposeLayoutSync(force = true)
+            }
+
+            override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+          },
         )
         setContent {
           MaterialTheme(colorScheme = if (isDarkProvider()) darkColorScheme() else lightColorScheme()) {
