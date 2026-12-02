@@ -1,17 +1,28 @@
-import { act, type ReactNode } from "react";
+import { act, createContext, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import {
+  useGlassHeaderTopInset,
+  useHasHostedGlassHeaderOverlay,
+} from "../../components/ui/GlassHeaderOverlayContext";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenHost } from "./ThreadScreenHost";
 
 const screen = vi.hoisted(() => ({
   renders: 0,
   props: null as null | Record<string, unknown>,
+  hostedOverlay: false,
+  headerTopInset: 0,
 }));
+const platform = vi.hoisted(() => ({ OS: "ios" as "ios" | "android" }));
 
 vi.mock("react-native", () => ({
+  Platform: platform,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaInsetsContext: createContext({ top: 24, right: 0, bottom: 0, left: 0 }),
 }));
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => children,
@@ -20,9 +31,19 @@ vi.mock("./ThreadDetailScreen", () => ({
   ThreadDetailScreen: (props: Record<string, unknown>) => {
     screen.renders += 1;
     screen.props = props;
+    screen.hostedOverlay = useHasHostedGlassHeaderOverlay();
+    screen.headerTopInset = useGlassHeaderTopInset();
     return null;
   },
 }));
+
+afterEach(() => {
+  platform.OS = "ios";
+  screen.renders = 0;
+  screen.props = null;
+  screen.hostedOverlay = false;
+  screen.headerTopInset = 0;
+});
 
 function Controller(props: {
   readonly title: string;
@@ -100,5 +121,27 @@ describe("ThreadScreenHost", () => {
     expect(sendOnA()).toBe("from a");
     const sendOnB = screen.props!.onSendMessage as () => string;
     expect(sendOnB()).toBe("from b");
+  });
+
+  it("hosts the glass header overlay and top inset matching the active mobile platform", () => {
+    const isAndroid = process.env.T3_MOBILE_TEST_PLATFORM === "android";
+    platform.OS = isAndroid ? "android" : "ios";
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+    act(() =>
+      root.render(
+        <ThreadScreenHost>
+          <Controller title="Android thread" feed={[]} onSendMessage={() => "ok"} />
+        </ThreadScreenHost>,
+      ),
+    );
+
+    expect(container.textContent).toBe("Android thread");
+    expect(screen.hostedOverlay).toBe(isAndroid);
+    expect(screen.headerTopInset).toBe(isAndroid ? 108 : 0);
   });
 });

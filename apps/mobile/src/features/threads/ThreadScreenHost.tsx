@@ -1,13 +1,19 @@
 import {
   createContext,
+  use,
   useContext,
   useLayoutEffect,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+} from "../../components/ui/GlassHeaderOverlayContext";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
 
@@ -114,15 +120,43 @@ const ThreadScreenContext = createContext<ReturnType<typeof createThreadScreenSt
 function ThreadScreenOutlet() {
   const store = useContext(ThreadScreenContext)!;
   const content = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const insets = use(SafeAreaInsetsContext);
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   if (content === null) return null;
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
+  const body = (
+    <ScreenContent surface="canvas">
+      {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}
+    </ScreenContent>
+  );
+  if (Platform.OS === "android" && content.header) {
+    const headerTopInset =
+      measuredHeaderHeight > 0 ? measuredHeaderHeight : Math.max(insets?.top ?? 0, 12) + 84;
+    return (
+      <GlassHeaderOverlayHostedContext value>
+        <GlassHeaderTopInsetContext value={headerTopInset}>
+          <View className="relative flex-1">
+            {body}
+            <View
+              className="absolute inset-x-0 top-0"
+              style={{ zIndex: 10 }}
+              onLayout={(event) => {
+                const nextHeight = Math.round(event.nativeEvent.layout.height);
+                if (nextHeight > 0) setMeasuredHeaderHeight(nextHeight);
+              }}
+            >
+              {content.header}
+            </View>
+          </View>
+        </GlassHeaderTopInsetContext>
+      </GlassHeaderOverlayHostedContext>
+    );
+  }
   return (
     <>
       {content.header}
-      <ScreenContent surface="canvas">
-        {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}
-      </ScreenContent>
+      {body}
     </>
   );
 }
@@ -134,7 +168,7 @@ export function ThreadScreenHost({ children }: { readonly children: ReactNode })
   return (
     <ThreadScreenContext.Provider value={store}>
       {children}
-      <View className="flex-1 bg-screen android:bg-header">
+      <View className="flex-1 bg-screen android:bg-transparent">
         <ThreadScreenOutlet />
       </View>
     </ThreadScreenContext.Provider>

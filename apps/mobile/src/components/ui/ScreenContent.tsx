@@ -70,8 +70,8 @@ export function ScreenContent({
   const androidSurfaceBackground =
     surface === "canvas"
       ? isDark
-        ? "rgba(8, 15, 30, 0.72)"
-        : "rgba(244, 246, 251, 0.80)"
+        ? "rgba(8, 13, 24, 0.80)"
+        : "rgba(244, 247, 252, 0.86)"
       : surface === "drawer"
         ? isDark
           ? "rgba(11, 18, 34, 0.56)"

@@ -45,8 +45,7 @@ import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
-import { T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
-import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import {
   deriveBottomControlInsets,
   deriveContentSideInsets,
@@ -447,7 +446,6 @@ function ThreadDetailBody(
   const gt = useGT();
   const messages = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
-  const { layout: workspaceLayout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs();
   const sidebarSearchActive =
@@ -529,7 +527,8 @@ function ThreadDetailBody(
     }
   };
   const windowHeight = useWindowDimensions().height;
-  const navigationHeaderHeight = useBarOverlap();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const navigationHeaderHeight = Math.max(useBarOverlap(), glassHeaderTopInset);
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
@@ -1546,29 +1545,16 @@ function ThreadDetailBody(
           draftViewportHeight,
         )
       ) : showContent ? (
-        <T3GlassBackdropScopeView
-          active={!workspaceLayout.usesSplitView}
-          style={{ flex: 1 }}
+        <View
+          className="flex-1"
           onTouchStart={handleFeedTouchStart}
           onTouchMove={handleFeedTouchMove}
           onTouchEnd={handleFeedTouchEnd}
           onTouchCancel={handleFeedTouchCancel}
         >
-          <View
-            pointerEvents="none"
-            className={
-              Platform.OS === "android" ? "absolute inset-0" : "absolute inset-0 bg-screen"
-            }
-            style={
-              Platform.OS === "android"
-                ? {
-                    backgroundColor: isDarkMode
-                      ? "rgba(9, 13, 21, 0.42)"
-                      : "rgba(241, 245, 251, 0.56)",
-                  }
-                : undefined
-            }
-          />
+          {Platform.OS !== "android" ? (
+            <View pointerEvents="none" className="absolute inset-0 bg-screen" />
+          ) : null}
           <RenderErrorBoundary
             key={selectedThreadKey}
             resetKeys={[props.threadCwd]}
@@ -1640,7 +1626,7 @@ function ThreadDetailBody(
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
-        </T3GlassBackdropScopeView>
+        </View>
       ) : (
         <View className="flex-1" />
       )}

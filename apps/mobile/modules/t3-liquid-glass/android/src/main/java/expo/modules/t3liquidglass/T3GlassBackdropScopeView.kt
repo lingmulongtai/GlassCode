@@ -45,6 +45,17 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     orientation = VERTICAL
   }
 
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    setMeasuredDimension(
+      MeasureSpec.getSize(widthMeasureSpec),
+      MeasureSpec.getSize(heightMeasureSpec),
+    )
+  }
+
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+    // Yoga/Fabric lays out React children directly; keep LinearLayout from stacking absolute views.
+  }
+
   private fun scheduleNotifyContentPublished() {
     if (notifyPosted) return
     notifyPosted = true
