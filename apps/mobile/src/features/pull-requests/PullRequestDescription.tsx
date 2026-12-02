@@ -14,6 +14,7 @@ import { pullRequestImageSource } from "./pullRequestMediaSource";
 import { markdownReferenceDefinitions, parseMarkdownDocument } from "../../lib/markdownDocument";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { cn } from "../../lib/cn";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal";
 import { isBotBadgeImage } from "./botBadgeImages";
@@ -39,8 +40,10 @@ export function PullRequestDescription(props: {
   const messages = useMessages();
   const [bodyHeight, setBodyHeight] = useState(0);
   const mediaContext = useContext(PullRequestMediaContext);
-  const { themeVariables: colors } = useAppearancePreferences();
-  const fadeColor = colors[Platform.OS === "android" ? "--color-sheet-solid" : "--color-screen"];
+  const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const androidCardSurface = isDark ? "#0d1629" : "#f5f8fd";
+  const fadeColor = Platform.OS === "android" ? androidCardSurface : colors["--color-screen"];
   const content = useMemo(() => {
     const document = parseMarkdownDocument(props.markdown);
     const content = pullRequestDescriptionContent(
@@ -65,7 +68,20 @@ export function PullRequestDescription(props: {
   const collapsed = canCollapse && !expanded;
   return (
     <View className="gap-5">
-      <View className="gap-3">
+      <View
+        className="gap-3"
+        style={
+          Platform.OS === "android"
+            ? {
+                borderRadius: 22,
+                borderWidth: 1,
+                borderColor: isDark ? "rgba(255, 255, 255, 0.15)" : "rgba(15, 23, 42, 0.10)",
+                backgroundColor: androidCardSurface,
+                padding: 16,
+              }
+            : undefined
+        }
+      >
         <PullRequestSectionHeading>
           <T>Description</T>
         </PullRequestSectionHeading>
@@ -138,16 +154,26 @@ export function PullRequestDescription(props: {
                     ? { position: "absolute", bottom: 2, left: 0, right: 0, height: 44, zIndex: 2 }
                     : undefined
                 }
-                className="min-h-11 flex-row items-center justify-center gap-1 py-2 active:opacity-70"
+                className="min-h-11 flex-row items-center justify-center py-2 active:opacity-70"
               >
-                <Text className="text-xs font-t3-medium text-foreground">
-                  {expanded ? gt("Show less") : gt("Show more")}
-                </Text>
-                <SymbolView
-                  name={expanded ? "chevron.up" : "chevron.down"}
-                  size={10}
-                  tintColorClassName="accent-foreground"
-                />
+                <View
+                  className={cn(
+                    "flex-row items-center gap-1 rounded-full px-3.5 py-1.5",
+                    Platform.OS === "android" &&
+                      (isDark
+                        ? "border border-white/15 bg-white/10"
+                        : "border border-black/10 bg-black/5"),
+                  )}
+                >
+                  <Text className="text-xs font-t3-medium text-foreground">
+                    {expanded ? gt("Show less") : gt("Show more")}
+                  </Text>
+                  <SymbolView
+                    name={expanded ? "chevron.up" : "chevron.down"}
+                    size={10}
+                    tintColorClassName="accent-foreground"
+                  />
+                </View>
               </Pressable>
             ) : null}
           </View>

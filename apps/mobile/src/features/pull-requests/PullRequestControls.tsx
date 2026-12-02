@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { IconButton } from "../../components/ui/IconButton";
 import { Toolbar } from "../../components/ui/Toolbar";
 import { Menu } from "../../components/ui/Menu";
@@ -26,10 +27,20 @@ import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
 
 export function PullRequestCardGroup(props: { readonly children: ReactNode }) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   return (
     <Animated.View
       layout={PR_ROW_LAYOUT}
       className="overflow-hidden rounded-[22px] border border-composer-border border-continuous bg-grouped-card"
+      style={
+        Platform.OS === "android"
+          ? {
+              backgroundColor: isDark ? "rgba(13, 22, 42, 0.78)" : "rgba(255, 255, 255, 0.84)",
+              borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.10)",
+            }
+          : undefined
+      }
     >
       {props.children}
     </Animated.View>
@@ -129,7 +140,8 @@ export function PullRequestActionToolbar(props: {
   const navigation = useNavigation();
   const gt = useGT();
   const { draft } = usePullRequestReviewDraft(props.params);
-  const { themeVariables: colors } = useAppearancePreferences();
+  const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const insets = useSafeAreaInsets();
   const verticalControls = usePullRequestVerticalControls();
   const permissions = usePullRequestPermissions(props.params, props.pr);
@@ -185,7 +197,14 @@ export function PullRequestActionToolbar(props: {
         style={{ paddingBottom: insets.bottom + 16 }}
         onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
       >
-        <Toolbar>
+        <GlassSurface
+          cornerRadius={999}
+          backdropChannel="content"
+          tintColor={isDark ? "rgba(16, 26, 48, 0.78)" : "rgba(255, 255, 255, 0.86)"}
+          rimColor={isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.12)"}
+          fallbackColor={isDark ? "rgba(16, 26, 48, 0.90)" : "rgba(255, 255, 255, 0.92)"}
+          style={{ paddingHorizontal: 10, paddingVertical: 8 }}
+        >
           <View className="flex-row items-center gap-2">
             {showAgentControls ? (
               <Menu
@@ -223,7 +242,7 @@ export function PullRequestActionToolbar(props: {
               onPress={openFiles}
             />
           </View>
-        </Toolbar>
+        </GlassSurface>
       </View>
     );
   }

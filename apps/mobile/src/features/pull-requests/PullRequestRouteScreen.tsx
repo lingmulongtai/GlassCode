@@ -86,10 +86,15 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { EmptyState } from "../../components/ui/EmptyState";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+} from "../../components/ui/GlassHeaderOverlayContext";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { cn } from "../../lib/cn";
 import { RelativeTime } from "../../components/RelativeTime";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
@@ -217,13 +222,32 @@ function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityF
 function PullRequestIdentity(props: {
   readonly pr: PullRequestDetail | PullRequestListEntry | PullRequestSummary;
   readonly params: PullRequestParams;
+  readonly onOpenFiles?: () => void;
 }) {
   const { pr } = props;
   const gt = useGT();
   const messages = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const androidCard = Platform.OS === "android";
+  const pillClassName = androidCard
+    ? isDark
+      ? "rounded-lg border border-white/15 bg-white/10 px-2 py-0.5"
+      : "rounded-lg border border-black/10 bg-black/5 px-2 py-0.5"
+    : undefined;
   const status = pullRequestStatus({ state: pr.state, isDraft: pr.isDraft === true }, messages);
   return (
-    <View className="gap-3">
+    <View
+      className={androidCard ? "gap-3.5 rounded-[22px] border p-4" : "gap-3"}
+      style={
+        androidCard
+          ? {
+              backgroundColor: isDark ? "rgba(13, 22, 42, 0.78)" : "rgba(255, 255, 255, 0.84)",
+              borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.10)",
+            }
+          : undefined
+      }
+    >
       <View className="flex-row flex-wrap items-center gap-2">
         {"capabilities" in pr ? (
           <PullRequestStatusMenu pr={pr} params={props.params} />
@@ -245,11 +269,26 @@ function PullRequestIdentity(props: {
         ) : null}
         <PullRequestDiffStats additions={pr.additions ?? 0} deletions={pr.deletions ?? 0} compact />
         {"changedFiles" in pr && pr.changedFiles !== undefined ? (
-          <Text className="text-2xs text-foreground-muted">
-            {gt("{count, plural, one {{count} file} other {{count} files}}", {
-              count: pr.changedFiles,
-            })}
-          </Text>
+          props.onOpenFiles ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={props.onOpenFiles}
+              hitSlop={6}
+              className={cn("active:opacity-70", pillClassName)}
+            >
+              <Text className="text-2xs font-t3-medium text-foreground-muted">
+                {gt("{count, plural, one {{count} file} other {{count} files}}", {
+                  count: pr.changedFiles,
+                })}
+              </Text>
+            </Pressable>
+          ) : (
+            <Text className="text-2xs text-foreground-muted">
+              {gt("{count, plural, one {{count} file} other {{count} files}}", {
+                count: pr.changedFiles,
+              })}
+            </Text>
+          )
         ) : (
           <View className="h-3 w-12 rounded bg-subtle-strong" />
         )}
@@ -272,27 +311,31 @@ function PullRequestIdentity(props: {
           </T>
         </Text>
       </View>
-      <View className="flex-row items-start gap-1.5">
+      <View className={cn("flex-row gap-1.5", androidCard ? "items-center" : "items-start")}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Copy base branch {branch}", { branch: pr.baseBranch })}
           onPress={() => void Clipboard.setStringAsync(pr.baseBranch)}
-          className="min-w-0 shrink active:opacity-70"
+          className={cn("min-w-0 shrink active:opacity-70", pillClassName)}
           hitSlop={8}
         >
-          <Text className="font-mono text-2xs text-foreground-muted">{pr.baseBranch}</Text>
+          <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
+            {pr.baseBranch}
+          </Text>
         </Pressable>
-        <View className="pt-0.5">
+        <View className={androidCard ? undefined : "pt-0.5"}>
           <SymbolView name="arrow.left" size={11} tintColorClassName="accent-icon-muted" />
         </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Copy head branch {branch}", { branch: pr.headBranch })}
           onPress={() => void Clipboard.setStringAsync(pr.headBranch)}
-          className="min-w-0 shrink active:opacity-70"
+          className={cn("min-w-0 shrink active:opacity-70", pillClassName)}
           hitSlop={8}
         >
-          <Text className="font-mono text-2xs text-foreground-muted">{pr.headBranch}</Text>
+          <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
+            {pr.headBranch}
+          </Text>
         </Pressable>
       </View>
     </View>
@@ -424,6 +467,13 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const messages = useMessages();
   const insets = useSafeAreaInsets();
   const [toolbarHeight, setToolbarHeight] = usePullRequestToolbarHeight(insets.bottom);
+  const [prHeaderHeight, setPrHeaderHeight] = useState(0);
+  const prHeaderInset =
+    Platform.OS === "android"
+      ? prHeaderHeight > 0
+        ? prHeaderHeight
+        : Math.max(insets.top, 12) + 84
+      : 0;
   const contentTopInset = useContentTopInset();
   // Only iOS lists run under the bottom safe area; Android's floating toolbar pads its own.
   const contentBottomInset = Platform.OS === "ios" ? insets.bottom : 0;
@@ -528,7 +578,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     void scrollViews.current.activity?.scrollToIndex({
       index,
       viewPosition: 0,
-      viewOffset: contentTopInset + 12,
+      viewOffset: Math.max(contentTopInset, prHeaderInset) + 12,
       animated: false,
     });
   const revealActivity = useEffectEvent(() => {
@@ -779,7 +829,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
             <PullRequestOverviewLoading summary={summary} params={params} stack={stack} />
           ) : null}
           <View
-            className="mt-8 border-t border-border-subtle pt-3"
+            className="mt-6 border-t border-border-subtle pt-2.5"
             onLayout={(event) => {
               filesY.current = event.nativeEvent.layout.y;
               if (pendingFilesJump.current) {
@@ -814,189 +864,217 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       />
     </View>
   );
+  const prAppBar = (
+    <AppBar
+      title={`#${params.number}`}
+      subtitle={
+        connected
+          ? params.repository
+          : gt("{repository} · Offline", { repository: params.repository })
+      }
+      onBack={layout.usesSplitView ? undefined : returnToList}
+      menus={verticalControls ? undefined : [pullRequestMenu]}
+    />
+  );
+  const prScreenContent = (
+    <ScreenContent
+      surface="canvas"
+      onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+    >
+      {(["overview", "guide", "activity"] as const)
+        .filter((tab) => tab !== "guide" || guidesEnabled)
+        .map((tab) => (
+          <View
+            key={tab}
+            style={[StyleSheet.absoluteFill, { opacity: section === tab ? 1 : 0 }]}
+            pointerEvents={section === tab ? "auto" : "none"}
+            accessibilityElementsHidden={section !== tab}
+            importantForAccessibility={section === tab ? "auto" : "no-hide-descendants"}
+          >
+            <AnimatedLegendList
+              ref={listRefs[tab]}
+              // The scroll view owns its resting offset. LegendList keeps the first
+              // initialScrollOffset it gets, and the first render has the window's top
+              // inset (0 on the folded iPhone Duo), not the header's.
+              onScrollBeginDrag={
+                tab === "activity"
+                  ? () => {
+                      heldActivityRow.current = null;
+                    }
+                  : undefined
+              }
+              onScroll={(event) => {
+                const offset = event.nativeEvent.contentOffset.y;
+                scrollOffsets.current[tab] = offset;
+                if (shown(requestedSection.current) === tab)
+                  currentScrollOffset.current = { tab, offset };
+              }}
+              className="flex-1"
+              renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
+              contentInsetAdjustmentBehavior="never"
+              contentInset={
+                Platform.OS === "ios"
+                  ? { top: contentTopInset, bottom: contentBottomInset }
+                  : undefined
+              }
+              refreshControl={
+                <RefreshControl
+                  refreshing={section === tab && pullRefresh.refreshing}
+                  onRefresh={refresh}
+                  progressViewOffset={Platform.OS === "android" ? prHeaderInset : undefined}
+                />
+              }
+              alwaysBounceVertical
+              scrollsToTop={section === tab}
+              onItemSizeChanged={({ itemKey }) => {
+                const held = heldActivityRow.current;
+                if (tab === "activity" && held !== null) {
+                  // A filter or refresh that moved the row ends the hold.
+                  if (held !== activityTargetIndex + 1) heldActivityRow.current = null;
+                  else positionActivityRow(held);
+                  return;
+                }
+                if (
+                  tab !== "overview" ||
+                  section !== "overview" ||
+                  itemKey !== "overview:body" ||
+                  !pendingDescriptionJump.current
+                )
+                  return;
+                pendingDescriptionJump.current = false;
+                scrollViews.current.overview?.scrollToIndex({
+                  index: 0,
+                  viewPosition: 0,
+                  viewOffset: -descriptionY.current,
+                  animated: false,
+                });
+              }}
+              contentContainerStyle={{
+                paddingHorizontal: 16,
+                paddingTop: Platform.OS === "android" ? prHeaderInset + 12 : 8,
+                paddingBottom: 36 + (Platform.OS === "android" ? toolbarHeight : 0),
+                // Short tabs must still be tall enough to preserve the collapsed header.
+                minHeight: Math.max(
+                  0,
+                  viewportHeight + headerHeight - contentTopInset - contentBottomInset,
+                ),
+              }}
+              data={[
+                {
+                  key: `${tab}:body`,
+                  content:
+                    tab === "overview" ? overviewBody : tab === "guide" ? guideBody : activityBody,
+                },
+                // Each tab has its own list, so rows keep their own keys and, unchanged,
+                // their identity: a list re-renders only the rows that changed.
+                ...(tab === "overview"
+                  ? identity
+                    ? filesContent.rows
+                    : NO_TAB_ROWS
+                  : tab === "activity"
+                    ? tabContent.rows
+                    : NO_TAB_ROWS),
+              ]}
+              keyExtractor={(row) => row.key}
+              getItemType={(row) => (row.key === `${tab}:body` ? row.key : tab)}
+              // Animating overview fights clipped markdown and collapse scroll correction; file rows can still fade.
+              itemLayoutAnimation={tab === "overview" ? undefined : PR_ROW_LAYOUT}
+              onLoad={() => setListAnimationsReady(true)}
+              renderItem={({ item }) => (
+                <Animated.View
+                  key={item.key}
+                  entering={
+                    listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_ENTER : undefined
+                  }
+                  exiting={
+                    listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_EXIT : undefined
+                  }
+                >
+                  <PullRequestMediaVisibleContext value={section === tab}>
+                    {item.content}
+                  </PullRequestMediaVisibleContext>
+                </Animated.View>
+              )}
+              recycleItems={false}
+              estimatedItemSize={tab === "overview" ? 64 : 220}
+              maintainVisibleContentPosition={false}
+              ListHeaderComponent={
+                <>
+                  <PullRequestReadStatus
+                    pending={result.isPending && !identity}
+                    error={result.error}
+                    terminology={terminology}
+                  />
+                  {identity ? (
+                    <View
+                      className="gap-4 pb-5"
+                      onLayout={(event) => {
+                        bodyY.current = event.nativeEvent.layout.height;
+                        setHeaderHeight(event.nativeEvent.layout.height);
+                      }}
+                    >
+                      <PullRequestIdentity pr={identity} params={params} onOpenFiles={openFiles} />
+                      {/* UIKit draws the tapped control's glass lens outside the hidden
+                          tab's opacity, so only the visible tab mounts the control. */}
+                      {Platform.OS !== "ios" || section === tab ? (
+                        <SegmentedControl
+                          options={[
+                            { value: "overview", label: gt("Overview") },
+                            ...(guidesEnabled
+                              ? [
+                                  {
+                                    value: "guide" as const,
+                                    label: gt("Guide", { $context: "review guide tab" }),
+                                  },
+                                ]
+                              : []),
+                            { value: "activity", label: gt("Activity") },
+                          ]}
+                          selected={section}
+                          onSelect={selectSection}
+                          role="tab"
+                          size="compact"
+                        />
+                      ) : (
+                        <View style={{ height: 32 }} />
+                      )}
+                    </View>
+                  ) : null}
+                </>
+              }
+              ListFooterComponent={tab === "overview" ? filesContent.footer : null}
+            />
+          </View>
+        ))}
+    </ScreenContent>
+  );
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={pr}>
-      <View className="flex-1 android:bg-header ios:bg-screen">
-        <AppBar
-          title={`#${params.number}`}
-          subtitle={
-            connected
-              ? params.repository
-              : gt("{repository} · Offline", { repository: params.repository })
-          }
-          onBack={layout.usesSplitView ? undefined : returnToList}
-          menus={verticalControls ? undefined : [pullRequestMenu]}
-        />
-        <ScreenContent onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}>
-          {(["overview", "guide", "activity"] as const)
-            .filter((tab) => tab !== "guide" || guidesEnabled)
-            .map((tab) => (
-              <View
-                key={tab}
-                style={[StyleSheet.absoluteFill, { opacity: section === tab ? 1 : 0 }]}
-                pointerEvents={section === tab ? "auto" : "none"}
-                accessibilityElementsHidden={section !== tab}
-                importantForAccessibility={section === tab ? "auto" : "no-hide-descendants"}
-              >
-                <AnimatedLegendList
-                  ref={listRefs[tab]}
-                  // The scroll view owns its resting offset. LegendList keeps the first
-                  // initialScrollOffset it gets, and the first render has the window's top
-                  // inset (0 on the folded iPhone Duo), not the header's.
-                  onScrollBeginDrag={
-                    tab === "activity"
-                      ? () => {
-                          heldActivityRow.current = null;
-                        }
-                      : undefined
-                  }
-                  onScroll={(event) => {
-                    const offset = event.nativeEvent.contentOffset.y;
-                    scrollOffsets.current[tab] = offset;
-                    if (shown(requestedSection.current) === tab)
-                      currentScrollOffset.current = { tab, offset };
+      <View className="flex-1 android:bg-transparent ios:bg-screen">
+        {Platform.OS === "android" ? (
+          <GlassHeaderOverlayHostedContext value>
+            <GlassHeaderTopInsetContext value={prHeaderInset}>
+              <View className="relative flex-1">
+                {prScreenContent}
+                <View
+                  className="absolute inset-x-0 top-0"
+                  style={{ zIndex: 10 }}
+                  onLayout={(event) => {
+                    const nextHeight = Math.round(event.nativeEvent.layout.height);
+                    if (nextHeight > 0) setPrHeaderHeight(nextHeight);
                   }}
-                  className="flex-1"
-                  renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
-                  contentInsetAdjustmentBehavior="never"
-                  contentInset={
-                    Platform.OS === "ios"
-                      ? { top: contentTopInset, bottom: contentBottomInset }
-                      : undefined
-                  }
-                  refreshControl={
-                    <RefreshControl
-                      refreshing={section === tab && pullRefresh.refreshing}
-                      onRefresh={refresh}
-                    />
-                  }
-                  alwaysBounceVertical
-                  scrollsToTop={section === tab}
-                  onItemSizeChanged={({ itemKey }) => {
-                    const held = heldActivityRow.current;
-                    if (tab === "activity" && held !== null) {
-                      // A filter or refresh that moved the row ends the hold.
-                      if (held !== activityTargetIndex + 1) heldActivityRow.current = null;
-                      else positionActivityRow(held);
-                      return;
-                    }
-                    if (
-                      tab !== "overview" ||
-                      section !== "overview" ||
-                      itemKey !== "overview:body" ||
-                      !pendingDescriptionJump.current
-                    )
-                      return;
-                    pendingDescriptionJump.current = false;
-                    scrollViews.current.overview?.scrollToIndex({
-                      index: 0,
-                      viewPosition: 0,
-                      viewOffset: -descriptionY.current,
-                      animated: false,
-                    });
-                  }}
-                  contentContainerStyle={{
-                    paddingHorizontal: 16,
-                    paddingTop: 8,
-                    paddingBottom: 24 + (Platform.OS === "android" ? toolbarHeight : 0),
-                    // Short tabs must still be tall enough to preserve the collapsed header.
-                    minHeight: Math.max(
-                      0,
-                      viewportHeight + headerHeight - contentTopInset - contentBottomInset,
-                    ),
-                  }}
-                  data={[
-                    {
-                      key: `${tab}:body`,
-                      content:
-                        tab === "overview"
-                          ? overviewBody
-                          : tab === "guide"
-                            ? guideBody
-                            : activityBody,
-                    },
-                    // Each tab has its own list, so rows keep their own keys and, unchanged,
-                    // their identity: a list re-renders only the rows that changed.
-                    ...(tab === "overview"
-                      ? identity
-                        ? filesContent.rows
-                        : NO_TAB_ROWS
-                      : tab === "activity"
-                        ? tabContent.rows
-                        : NO_TAB_ROWS),
-                  ]}
-                  keyExtractor={(row) => row.key}
-                  getItemType={(row) => (row.key === `${tab}:body` ? row.key : tab)}
-                  // Animating overview fights clipped markdown and collapse scroll correction; file rows can still fade.
-                  itemLayoutAnimation={tab === "overview" ? undefined : PR_ROW_LAYOUT}
-                  onLoad={() => setListAnimationsReady(true)}
-                  renderItem={({ item }) => (
-                    <Animated.View
-                      key={item.key}
-                      entering={
-                        listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_ENTER : undefined
-                      }
-                      exiting={
-                        listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_EXIT : undefined
-                      }
-                    >
-                      <PullRequestMediaVisibleContext value={section === tab}>
-                        {item.content}
-                      </PullRequestMediaVisibleContext>
-                    </Animated.View>
-                  )}
-                  recycleItems={false}
-                  estimatedItemSize={tab === "overview" ? 64 : 220}
-                  maintainVisibleContentPosition={false}
-                  ListHeaderComponent={
-                    <>
-                      <PullRequestReadStatus
-                        pending={result.isPending && !identity}
-                        error={result.error}
-                        terminology={terminology}
-                      />
-                      {identity ? (
-                        <View
-                          className="gap-5 pb-5"
-                          onLayout={(event) => {
-                            bodyY.current = event.nativeEvent.layout.height;
-                            setHeaderHeight(event.nativeEvent.layout.height);
-                          }}
-                        >
-                          <PullRequestIdentity pr={identity} params={params} />
-                          {/* UIKit draws the tapped control's glass lens outside the hidden
-                              tab's opacity, so only the visible tab mounts the control. */}
-                          {Platform.OS !== "ios" || section === tab ? (
-                            <SegmentedControl
-                              options={[
-                                { value: "overview", label: gt("Overview") },
-                                ...(guidesEnabled
-                                  ? [
-                                      {
-                                        value: "guide" as const,
-                                        label: gt("Guide", { $context: "review guide tab" }),
-                                      },
-                                    ]
-                                  : []),
-                                { value: "activity", label: gt("Activity") },
-                              ]}
-                              selected={section}
-                              onSelect={selectSection}
-                              role="tab"
-                              size="compact"
-                            />
-                          ) : (
-                            <View style={{ height: 32 }} />
-                          )}
-                        </View>
-                      ) : null}
-                    </>
-                  }
-                  ListFooterComponent={tab === "overview" ? filesContent.footer : null}
-                />
+                >
+                  {prAppBar}
+                </View>
               </View>
-            ))}
-        </ScreenContent>
+            </GlassHeaderTopInsetContext>
+          </GlassHeaderOverlayHostedContext>
+        ) : (
+          <>
+            {prAppBar}
+            {prScreenContent}
+          </>
+        )}
         <PullRequestActionToolbar
           pr={pr}
           params={params}
@@ -1025,11 +1103,13 @@ export function PullRequestFileRouteScreen(props: PullRequestFileRouteProps) {
   if (ready) return <PullRequestFileRouteContent {...props} />;
   const title = props.route.params.commit ? gt("Commit changes") : gt("Changes");
   return (
-    <View className="flex-1 bg-screen">
+    <View className="flex-1 android:bg-transparent ios:bg-screen">
       <AppBar title={title} onBack={() => navigation.goBack()} />
-      <View className="flex-1 items-center justify-center">
-        <AppActivityIndicator accessibilityLabel={gt("Loading changes")} />
-      </View>
+      <ScreenContent surface="canvas">
+        <View className="flex-1 items-center justify-center">
+          <AppActivityIndicator accessibilityLabel={gt("Loading changes")} />
+        </View>
+      </ScreenContent>
     </View>
   );
 }
@@ -1386,7 +1466,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     ],
   };
   return (
-    <View className="flex-1 android:bg-header ios:bg-screen">
+    <View className="flex-1 android:bg-transparent ios:bg-screen">
       <AppBar
         title={title}
         subtitle={`${commit ? commit.slice(0, 7) : `#${route.params.number}`} · ${gt(
@@ -1438,7 +1518,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
           />
         </View>
       ) : null}
-      <ScreenContent>
+      <ScreenContent surface="canvas">
         <View className="flex-1" collapsable={false}>
           {loadingDiff || result.error ? (
             <View style={{ paddingTop: staleDiff ? 0 : contentTopInset }}>

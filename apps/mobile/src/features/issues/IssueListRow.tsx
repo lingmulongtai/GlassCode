@@ -1,14 +1,19 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { useGT } from "gt-react-native";
 import { memo } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
-import { ListRowLabel } from "../pull-requests/PullRequestListRow";
+import {
+  ANDROID_LIST_CARD_CONTAINER_STYLE,
+  getAndroidListCardStyle,
+  ListRowLabel,
+} from "../pull-requests/PullRequestListRow";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   selectedThreadRowColors,
   THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
@@ -23,7 +28,10 @@ export const IssueListRow = memo(function IssueListRow(props: {
   readonly sidebar: boolean;
 }) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const { item } = props;
+  const androidGlassCard = Platform.OS === "android" && !props.sidebar;
   const foreground = props.selected
     ? selectedThreadRowColors.foregroundClassName
     : props.sidebar
@@ -36,7 +44,15 @@ export const IssueListRow = memo(function IssueListRow(props: {
       : "text-foreground-muted";
   const status = issueStatus(item.state);
   return (
-    <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
+    <View
+      style={
+        props.sidebar
+          ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
+          : androidGlassCard
+            ? ANDROID_LIST_CARD_CONTAINER_STYLE
+            : undefined
+      }
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ selected: props.selected }}
@@ -55,22 +71,29 @@ export const IssueListRow = memo(function IssueListRow(props: {
           .filter(Boolean)
           .join(", ")}
         onPress={() => props.onSelect(item)}
-        style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE : undefined}
+        style={
+          props.sidebar
+            ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
+            : androidGlassCard
+              ? getAndroidListCardStyle(isDark, props.selected)
+              : undefined
+        }
         className={cn(
           "flex-row gap-3 overflow-hidden",
-          !props.sidebar && "px-4 active:bg-row-hover",
+          !props.sidebar && !androidGlassCard && "px-4 active:bg-row-hover",
+          androidGlassCard && !props.selected && "active:opacity-80",
           props.sidebar && "bg-drawer",
           props.sidebar && !props.selected && "active:bg-thread-hover",
-          props.selected && "bg-thread-selected",
+          props.selected && !androidGlassCard && "bg-thread-selected",
         )}
       >
-        <View className={cn("self-start", props.sidebar ? "pt-0.5" : "pt-2.5")}>
+        <View className={cn("self-start", props.sidebar || androidGlassCard ? "pt-0.5" : "pt-2.5")}>
           <SymbolView name={status.icon} size={20} tintColorClassName={status.tint} />
         </View>
         <View
           className={cn(
-            "min-w-0 flex-1 gap-1",
-            !props.sidebar && "border-b border-border-subtle py-2.5",
+            "min-w-0 flex-1 gap-1.5",
+            !props.sidebar && !androidGlassCard && "border-b border-border-subtle py-2.5",
           )}
         >
           <View className="flex-row items-center gap-1.5">

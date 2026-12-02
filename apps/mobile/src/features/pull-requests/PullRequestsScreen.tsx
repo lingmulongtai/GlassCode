@@ -292,7 +292,7 @@ export function PullRequestsScreen(
         extraData={`${selectedKey}:${busyKey}`}
         keyExtractor={pullRequestKey}
         itemsAreEqual={pullRequestListRowsAreEqual}
-        estimatedItemSize={88}
+        estimatedItemSize={Platform.OS === "android" ? 104 : 88}
         drawDistance={1_000}
         maintainVisibleContentPosition={result.continued ? maintainVisiblePosition : false}
         onEndReached={() => void result.loadMore()}
@@ -323,8 +323,10 @@ export function PullRequestsScreen(
           initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
         }
         contentContainerStyle={{
-          paddingTop: Platform.OS === "android" ? glassHeaderTopInset : undefined,
-          paddingBottom: Math.max(bottomSafeArea, workspace.bottomClearance),
+          paddingTop: Platform.OS === "android" ? glassHeaderTopInset + 4 : undefined,
+          paddingBottom:
+            Math.max(bottomSafeArea, workspace.bottomClearance) +
+            (Platform.OS === "android" ? 16 : 0),
         }}
         onScroll={(event) => {
           workspace.recordScrollOffset(

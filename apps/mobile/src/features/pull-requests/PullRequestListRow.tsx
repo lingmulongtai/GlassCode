@@ -2,13 +2,14 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages } from "gt-react-native";
 import { memo } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View, type ViewStyle } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuProps } from "../../components/ui/Menu.types";
 import { cn } from "../../lib/cn";
 import { RelativeTime } from "../../components/RelativeTime";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   selectedThreadRowColors,
   THREAD_LIST_V2_SIDEBAR_ROW_STYLE,
@@ -33,16 +34,61 @@ import {
 } from "./pullRequestStatus";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 
+export const ANDROID_LIST_CARD_CONTAINER_STYLE = {
+  borderRadius: 20,
+  overflow: "hidden",
+  marginHorizontal: 12,
+  marginVertical: 4,
+} satisfies ViewStyle;
+
+export function getAndroidListCardStyle(isDark: boolean, selected: boolean): ViewStyle {
+  return {
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: selected
+      ? isDark
+        ? "rgba(37, 99, 235, 0.34)"
+        : "rgba(37, 99, 235, 0.16)"
+      : isDark
+        ? "rgba(12, 20, 38, 0.76)"
+        : "rgba(255, 255, 255, 0.82)",
+    borderColor: selected
+      ? isDark
+        ? "rgba(96, 165, 250, 0.50)"
+        : "rgba(37, 99, 235, 0.35)"
+      : isDark
+        ? "rgba(255, 255, 255, 0.15)"
+        : "rgba(15, 23, 42, 0.10)",
+  };
+}
+
 /** A label as list rows show it: small, tinted by its color, truncating. */
 export function ListRowLabel(props: {
   readonly label: { readonly name: string; readonly color: string | null };
   readonly textClassName: string;
 }) {
   const color = pullRequestLabelColor(props.label.color);
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   return (
     <View
-      className="min-w-0 shrink flex-row items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5"
-      style={{ maxWidth: 160, ...(color ? { backgroundColor: `${color}20` } : {}) }}
+      className="min-w-0 shrink flex-row items-center gap-1 rounded-md border border-border-subtle bg-subtle px-1.5 py-0.5"
+      style={{
+        maxWidth: 160,
+        ...(color
+          ? {
+              backgroundColor: Platform.OS === "android" ? `${color}2E` : `${color}20`,
+              borderColor: Platform.OS === "android" ? `${color}48` : undefined,
+            }
+          : Platform.OS === "android"
+            ? {
+                backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
+                borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.08)",
+              }
+            : {}),
+      }}
     >
       {color ? (
         <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color }} />
@@ -65,6 +111,9 @@ export const PullRequestListRow = memo(
     readonly onAction: (item: EnvironmentPullRequestListEntry, action: string) => void;
   }) {
     const { item } = props;
+    const { themeAppearance } = useAppearancePreferences();
+    const isDark = themeAppearance === "dark";
+    const androidGlassCard = Platform.OS === "android" && !props.sidebar;
     const foreground = props.selected
       ? selectedThreadRowColors.foregroundClassName
       : props.sidebar
@@ -79,7 +128,9 @@ export const PullRequestListRow = memo(
       ? selectedThreadRowColors.mutedForegroundClassName
       : props.sidebar
         ? "text-drawer-foreground-muted"
-        : "text-foreground-tertiary";
+        : androidGlassCard
+          ? "text-foreground-muted"
+          : "text-foreground-tertiary";
     const gt = useGT();
     const m = useMessages();
     const status = pullRequestStatus(item, m);
@@ -101,7 +152,15 @@ export const PullRequestListRow = memo(
       : undefined;
     const checks = item.checksState ? pullRequestChecksStatus(item.checksState) : null;
     return (
-      <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
+      <View
+        style={
+          props.sidebar
+            ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
+            : androidGlassCard
+              ? ANDROID_LIST_CARD_CONTAINER_STYLE
+              : undefined
+        }
+      >
         <Menu
           shouldOpenOnLongPress
           title={`#${item.number} · ${item.repository}`}
@@ -142,17 +201,26 @@ export const PullRequestListRow = memo(
             accessibilityHint={gt("Double tap to open. Touch and hold for quick actions.")}
             onPress={() => props.onSelect(item)}
             disabled={props.busy}
-            style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE : undefined}
+            style={
+              props.sidebar
+                ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
+                : androidGlassCard
+                  ? getAndroidListCardStyle(isDark, props.selected)
+                  : undefined
+            }
             className={cn(
               "flex-row gap-3 overflow-hidden",
-              !props.sidebar && "px-4 active:bg-row-hover",
+              !props.sidebar && !androidGlassCard && "px-4 active:bg-row-hover",
+              androidGlassCard && !props.selected && "active:opacity-80",
               props.sidebar && "bg-drawer",
               props.sidebar && !props.selected && "active:bg-thread-hover",
-              props.selected && "bg-thread-selected",
+              props.selected && !androidGlassCard && "bg-thread-selected",
               props.busy && "opacity-50",
             )}
           >
-            <View className={cn("self-start", props.sidebar ? "pt-0.5" : "pt-2.5")}>
+            <View
+              className={cn("self-start", props.sidebar || androidGlassCard ? "pt-0.5" : "pt-2.5")}
+            >
               <SymbolView name={status.icon} size={20} tintColorClassName={status.tint} />
               {conflict ? (
                 <PullRequestConflictBadge
@@ -161,15 +229,17 @@ export const PullRequestListRow = memo(
                       ? "text-thread-selected"
                       : props.sidebar
                         ? "text-drawer"
-                        : "text-screen"
+                        : androidGlassCard
+                          ? "text-grouped-card"
+                          : "text-screen"
                   }
                 />
               ) : null}
             </View>
             <View
               className={cn(
-                "min-w-0 flex-1 gap-1",
-                !props.sidebar && "border-b border-border-subtle py-2.5",
+                "min-w-0 flex-1 gap-1.5",
+                !props.sidebar && !androidGlassCard && "border-b border-border-subtle py-2.5",
               )}
             >
               <View className="flex-row items-center gap-1.5">

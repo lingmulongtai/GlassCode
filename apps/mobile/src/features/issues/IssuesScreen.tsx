@@ -326,7 +326,7 @@ export function IssuesScreen(
         data={entries}
         extraData={selectedKey}
         keyExtractor={rowKey}
-        estimatedItemSize={84}
+        estimatedItemSize={Platform.OS === "android" ? 100 : 84}
         drawDistance={1_000}
         onEndReached={() => void loadMore()}
         onEndReachedThreshold={0.5}
@@ -351,8 +351,10 @@ export function IssuesScreen(
           initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
         }
         contentContainerStyle={{
-          paddingTop: Platform.OS === "android" ? glassHeaderTopInset : undefined,
-          paddingBottom: Math.max(bottomSafeArea, workspace.bottomClearance),
+          paddingTop: Platform.OS === "android" ? glassHeaderTopInset + 4 : undefined,
+          paddingBottom:
+            Math.max(bottomSafeArea, workspace.bottomClearance) +
+            (Platform.OS === "android" ? 16 : 0),
         }}
         onScroll={(event) => {
           workspace.recordScrollOffset(
