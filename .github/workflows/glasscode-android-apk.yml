@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.17"
+            VERSION="2.4.18"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -339,8 +339,8 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **ASCII Animals Animated Background (Labs)**: Added the open-source [ASCII Animals](https://github.com/Pawan-webdeveloper/Ascii-Animals-extension) scene as an optional background in **Settings → Labs** (Unsplash stays the default), drawn by the unmodified original renderer with all seven animals (butterflies, koi, jellyfish, dragonflies, frogs, cranes, crabs) and every upstream tweak: tap reach, startle strength, density, speed, per-animal direction and spread, sway, size, depth, cell size, ASCII trails, foreground blur, and random animal each launch. Taps anywhere in the app feed or startle the animals.
-          - **Battery-Aware Rendering**: The scene pauses in the background and adds frame-rate (15/30/60 fps) and render-resolution controls.
+          - **Live System Monitor in Usage**: A new **System** tab next to Cost, Tokens, and Limits shows the connected Windows PC in real time, like Task Manager: CPU (total, clock, per-core), memory, GPU (utilization, temperature, power, VRAM via \`nvidia-smi\`), disk activity and read/write speed, network download/upload, drive capacity, top processes, uptime, and battery, with three-minute history graphs. It runs over a temporary terminal on the connected PC, so no server update is needed, and stops when you leave the tab.
+          - **ASCII Animals Animated Background (Labs)**: Optional animated background from the open-source ASCII Animals extension, drawn by its unmodified renderer with every upstream tweak; Unsplash stays the default.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
