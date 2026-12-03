@@ -5,7 +5,7 @@
     An unofficial Android fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> featuring a Jetpack Compose Liquid Glass UI, an integrated GitHub dashboard, Android tablet split-view improvements, and automated signed APK releases.
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.16)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.17)</a>
     ·
     <a href="#original-t3-code-vs-glasscode-dark-liquid-glass">UI Comparison</a>
     ·
@@ -159,6 +159,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **ASCII Animals Animated Background (`v2.4.17`)**: Added the open-source ASCII Animals scene as an optional Labs background (Unsplash stays the default), drawn by the unmodified original renderer with all seven animals and every upstream tweak, plus tap interaction, background pause, and frame-rate / resolution controls.
 - **Restored v2.4.13 Liquid Glass Blur & Controls, Custom Accent Color, Auto-Pagination, GitHub Auto-Sync & Chat Agent Filter (`v2.4.16`)**: Restored circular Liquid Glass pills, edge refraction, continuous corner rim highlights, Octocat bottom tab icon, and full frosted backdrop blur across cards, overlays, search bars, and Android sheets; added customizable app accent color presets + `#RRGGBB` hex input in **Appearance**; added automatic scroll loading for thread **Load earlier activity** and settled chat rows; added connected-server GitHub CLI auth/repo auto-sync and styled **Tech stack** icons/bars; added Chat **Agent & model** filtering and pull-to-refresh; and fixed Usage scroll jank, the `NavigationContainer` alert crash, and local Android notification toggling.
 - **G4 Continuous Liquid Glass, Richer Thread Cards, Pull-to-Refresh, Voice Draft Preview & GitHub/Notification Fixes (`v2.4.14`)**: Applied `$L^5$` superellipse G4 curvature across native/Compose Liquid Glass surfaces, menus, dialogs, and static loading skeletons; deepened dark header scrim and Model Settings canvas contrast; enriched Chats rows with project, branch, PR, and model metadata; added chat pull-to-refresh and draft text/attachment visibility during voice input; and fixed GitHub public-profile auto-fallback, real commit/activity counts, widget-edit `Done` visibility, and false Android notification registration alerts.
 - **Fixed Android Fabric `topSelect` Event Crash (`v2.4.13`)**: Resolved `Invariant Violation: Event cannot be both direct and bubbling: topSelect` when opening **Settings** or **Usage** by renaming the native event registration in `T3LiquidGlassModule`, `T3GlassComposeControls`, and `SegmentedControl.android.tsx` to `onSegmentSelect` with regression coverage in `liquidGlass.test.ts`.
@@ -174,7 +175,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.16.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.17.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
