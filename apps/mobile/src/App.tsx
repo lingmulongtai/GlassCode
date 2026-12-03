@@ -393,12 +393,12 @@ function AppContent() {
                   theme={navigationTheme}
                   onStateChange={handleNavigationStateChange}
                 />
-                <Dialog.Host />
                 <ThreadArrangementHost />
                 <ProjectChipIconRasterizer />
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>
             <OverlayPortalHost />
+            <Dialog.Host />
           </SafeAreaProvider>
         </KeyboardProvider>
       </GestureHandlerRootView>

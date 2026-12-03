@@ -38,6 +38,17 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-keyboard-controller", () => ({
   useKeyboardState: () => false,
 }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "dark", themeVariables: {} }),
+}));
+vi.mock("./GlassSurface", () => ({
+  GlassSurface: (props: { readonly children?: ReactNode }) => (
+    <div data-glass-surface="true">{props.children}</div>
+  ),
+}));
 vi.mock("../../lib/backHandler", () => ({
   useHardwareBack: () => {},
 }));

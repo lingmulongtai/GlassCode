@@ -1,26 +1,17 @@
-import { NativeThemeHost } from "./NativeThemeHost.android";
-import {
-  AlertDialog,
-  Button,
-  OutlinedButton,
-  Icon,
-  FlowRow,
-  Column,
-  OutlinedTextField,
-  Text,
-  useNativeState,
-} from "@expo/ui/jetpack-compose";
-import { verticalScroll } from "@expo/ui/jetpack-compose/modifiers";
+import { msg, useGT } from "gt-react-native";
+import { useState, useSyncExternalStore } from "react";
+import { Pressable, ScrollView, StyleSheet, TextInput, View, type Alert, type AlertButton } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
-
-import { msg, useGT } from "gt-react-native";
-import { useSyncExternalStore } from "react";
 import { m } from "../../i18n/messages";
+import { useHardwareBack } from "../../lib/backHandler";
 import { themeColorWithContrast } from "../../lib/mobileTheme";
-import type { Alert, AlertButton } from "react-native";
+import { SymbolView } from "./AppSymbol";
+import { AppText } from "./AppText";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
+import { GlassSurface } from "./GlassSurface";
 
 export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
@@ -108,12 +99,12 @@ export function Host() {
     closeUnanswered(presented);
   };
 
-  const handleConfirm = (nativeInputValue?: string) => {
+  const handleConfirm = (inputValue?: string) => {
     if (!presented || !dismiss(presented.id)) return;
     if (presented.kind === "confirm") {
       presented.request.onConfirm();
     } else if (presented.kind === "text-input") {
-      presented.request.onConfirm(nativeInputValue ?? presented.request.initialValue);
+      presented.request.onConfirm(inputValue ?? presented.request.initialValue);
     }
   };
 
@@ -154,14 +145,23 @@ export function Host() {
 
 function DialogPresentation(props: DialogPresentationProps) {
   const gt = useGT();
-  const { themeVariables: colors } = useAppearancePreferences();
+  const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const titleTypography = useScaledTextRole("title");
   const bodyTypography = useScaledTextRole("footnote");
   const inputTypography = useScaledTextRole("body");
-  const inputState = useNativeState(props.inputInitialValue ?? "");
-  const inputSelection = useNativeState({ start: 0, end: props.inputInitialValue?.length ?? 0 });
-  const confirm = () => {
-    const value = props.inputInitialValue === undefined ? undefined : inputState.get();
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const keyboardHeight = useKeyboardState((state) => state.height);
+  const [inputValue, setInputValue] = useState(props.inputInitialValue ?? "");
+  const dismissable = props.dismissable ?? true;
+
+  useHardwareBack(true, () => {
+    if (dismissable) props.onCancel();
+    return true;
+  });
+
+  const confirmAction = () => {
+    const value = props.inputInitialValue === undefined ? undefined : inputValue;
     props.onConfirm(value);
   };
   const actions = props.alertActions ?? [
@@ -169,118 +169,188 @@ function DialogPresentation(props: DialogPresentationProps) {
     {
       text: props.request.confirmText,
       style: props.request.destructive ? ("destructive" as const) : ("default" as const),
-      onPress: confirm,
+      onPress: confirmAction,
     },
   ];
   const destructive = actions.some((action) => action.style === "destructive");
   // Error text colors can be pastel in dark themes. Filled actions need a white-label contrast pair.
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
+
   const renderAction = (action: AlertButton, index: number) => {
     const isDestructive = action.style === "destructive";
     const isPrimary = isDestructive || index === actions.length - 1;
-    const Component = isPrimary ? Button : OutlinedButton;
+    const label = action.text ?? "";
+    const handlePress = () =>
+      props.alertActions ? props.onAlertAction?.(action) : action.onPress?.();
+
+    const fillColor = isDestructive
+      ? destructiveFill
+      : isPrimary
+        ? colors["--color-prominent-action"]
+        : isDark
+          ? "rgba(3, 6, 14, 0.56)"
+          : "rgba(0, 0, 0, 0.06)";
+    const textColor = isDestructive
+      ? "#ffffff"
+      : isPrimary
+        ? colors["--color-prominent-action-foreground"]
+        : colors["--color-foreground"];
+    const rimColor =
+      isDestructive || isPrimary
+        ? "rgba(255, 255, 255, 0.24)"
+        : isDark
+          ? "rgba(255, 255, 255, 0.14)"
+          : "rgba(0, 0, 0, 0.10)";
+
     return (
-      <Component
+      <Pressable
         key={index}
-        onClick={() => (props.alertActions ? props.onAlertAction?.(action) : action.onPress?.())}
-        colors={{
-          containerColor: isDestructive
-            ? destructiveFill
-            : isPrimary
-              ? colors["--color-prominent-action"]
-              : "#00000000",
-          contentColor: isDestructive
-            ? "#ffffff"
-            : isPrimary
-              ? colors["--color-prominent-action-foreground"]
-              : colors["--color-foreground"],
-        }}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        onPress={handlePress}
+        className="active:opacity-80"
       >
-        <Text style={bodyTypography}>{action.text ?? ""}</Text>
-      </Component>
+        <GlassSurface
+          tuningGroup="controls"
+          backdropChannel="none"
+          forceNested
+          cornerRadius={20}
+          tintColor={fillColor}
+          fallbackColor={fillColor}
+          rimColor={rimColor}
+          blurRadius={0}
+          refraction={0}
+          style={{
+            minHeight: 42,
+            minWidth: 74,
+            paddingHorizontal: 18,
+            paddingVertical: 10,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <AppText style={[bodyTypography, { color: textColor, fontWeight: "600" }]}>
+            {label}
+          </AppText>
+        </GlassSurface>
+      </Pressable>
     );
   };
+
   return (
-    <NativeThemeHost ignoreSafeAreaKeyboardInsets style={{ height: 0, width: 0 }}>
-      <AlertDialog
-        onDismissRequest={props.onCancel}
-        properties={{
-          dismissOnBackPress: props.dismissable ?? true,
-          dismissOnClickOutside: props.dismissable ?? true,
+    <View
+      pointerEvents="box-none"
+      accessibilityViewIsModal
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          zIndex: 100,
+          justifyContent: "center",
+          alignItems: "center",
+          paddingHorizontal: 24,
+          paddingBottom: keyboardVisible ? keyboardHeight : 0,
+        },
+      ]}
+    >
+      <Pressable
+        accessible={false}
+        onPress={() => {
+          if (dismissable) props.onCancel();
         }}
-        tonalElevation={0}
-        colors={{
-          containerColor: colors["--color-card"],
-          titleContentColor: colors["--color-foreground"],
-          textContentColor: colors["--color-foreground-secondary"],
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor: isDark ? "rgba(2, 5, 12, 0.62)" : "rgba(6, 12, 24, 0.28)",
+          },
+        ]}
+      />
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="content"
+        forceNested={false}
+        cornerRadius={28}
+        tintColor={isDark ? "rgba(7, 11, 22, 0.82)" : "rgba(248, 250, 255, 0.88)"}
+        fallbackColor={isDark ? "rgba(9, 14, 26, 0.94)" : "rgba(255, 255, 255, 0.96)"}
+        rimColor={isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.10)"}
+        blurRadius={20}
+        refraction={0.22}
+        style={{
+          width: "100%",
+          maxWidth: 360,
+          padding: 24,
+          gap: 16,
         }}
       >
-        <AlertDialog.Title>
-          <Column verticalArrangement={{ spacedBy: 16 }}>
-            {destructive ? (
-              <Icon
-                source={require("../../../assets/icons/delete.xml")}
-                tint={colors["--color-danger-foreground"]}
-                size={24}
-              />
-            ) : null}
-            <Text style={titleTypography}>{props.request.title}</Text>
-          </Column>
-        </AlertDialog.Title>
+        <View className="gap-3">
+          {destructive ? (
+            <SymbolView
+              name="trash"
+              size={24}
+              tintColor={colors["--color-danger-foreground"]}
+              type="monochrome"
+            />
+          ) : null}
+          <AppText
+            accessibilityRole="header"
+            style={[titleTypography, { color: colors["--color-foreground"], fontWeight: "600" }]}
+          >
+            {props.request.title}
+          </AppText>
+        </View>
+
         {props.inputInitialValue !== undefined ? (
-          <AlertDialog.Text>
-            <Column verticalArrangement={{ spacedBy: 16 }}>
-              {props.request.message ? (
-                <Text style={bodyTypography}>{props.request.message}</Text>
-              ) : null}
-              <OutlinedTextField
-                autoFocus
-                singleLine
-                value={inputState}
-                selection={inputSelection}
-                textStyle={inputTypography}
-                keyboardOptions={{ imeAction: "done" }}
-                keyboardActions={{
-                  onDone: confirm,
-                }}
-                colors={{
-                  focusedTextColor: colors["--color-foreground"],
-                  unfocusedTextColor: colors["--color-foreground"],
-                  focusedIndicatorColor: colors["--color-focus"],
-                  unfocusedIndicatorColor: colors["--color-border"],
-                  cursorColor: colors["--color-focus"],
-                }}
-              >
-                <OutlinedTextField.Label>
-                  <Text style={bodyTypography}>{props.request.title}</Text>
-                </OutlinedTextField.Label>
-                {props.inputPlaceholder ? (
-                  <OutlinedTextField.Placeholder>
-                    <Text style={bodyTypography}>{props.inputPlaceholder}</Text>
-                  </OutlinedTextField.Placeholder>
-                ) : null}
-              </OutlinedTextField>
-            </Column>
-          </AlertDialog.Text>
+          <View className="gap-3">
+            {props.request.message ? (
+              <AppText style={[bodyTypography, { color: colors["--color-foreground-secondary"] }]}>
+                {props.request.message}
+              </AppText>
+            ) : null}
+            <TextInput
+              autoFocus
+              value={inputValue}
+              onChangeText={setInputValue}
+              placeholder={props.inputPlaceholder}
+              placeholderTextColor={isDark ? "rgba(255, 255, 255, 0.50)" : "rgba(0, 0, 0, 0.45)"}
+              returnKeyType="done"
+              onSubmitEditing={confirmAction}
+              selectTextOnFocus
+              accessibilityLabel={props.request.title}
+              style={[
+                inputTypography,
+                {
+                  color: colors["--color-foreground"],
+                  backgroundColor: isDark ? "rgba(3, 6, 14, 0.56)" : "rgba(0, 0, 0, 0.05)",
+                  borderWidth: 1,
+                  borderColor: colors["--color-focus"],
+                  borderRadius: 14,
+                  borderCurve: "continuous",
+                  paddingHorizontal: 14,
+                  paddingVertical: 11,
+                },
+              ]}
+            />
+          </View>
         ) : props.request.message ? (
-          <AlertDialog.Text>
-            <Text modifiers={[verticalScroll()]} style={bodyTypography}>
+          <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+            <AppText style={[bodyTypography, { color: colors["--color-foreground-secondary"] }]}>
               {props.request.message}
-            </Text>
-          </AlertDialog.Text>
+            </AppText>
+          </ScrollView>
         ) : null}
-        {actions.length > 1 ? (
-          <AlertDialog.DismissButton>
-            <FlowRow>{actions.slice(0, -1).map(renderAction)}</FlowRow>
-          </AlertDialog.DismissButton>
-        ) : null}
-        {actions.length > 0 ? (
-          <AlertDialog.ConfirmButton>
-            {renderAction(actions[actions.length - 1]!, actions.length - 1)}
-          </AlertDialog.ConfirmButton>
-        ) : null}
-      </AlertDialog>
-    </NativeThemeHost>
+
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            justifyContent: "flex-end",
+            gap: 10,
+            paddingTop: 4,
+          }}
+        >
+          {actions.map(renderAction)}
+        </View>
+      </GlassSurface>
+    </View>
   );
 }
 

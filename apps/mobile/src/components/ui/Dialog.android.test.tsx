@@ -2,43 +2,80 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-// Every click handler a button was rendered with, so a test can deliver a
-// native event that was dispatched against an older render.
+// Every click handler a button was rendered with, so a test can deliver an event
+// that was captured before a newer dialog replaced the old one.
 const renderedClicks = vi.hoisted(() => [] as Array<() => void>);
 
-vi.mock("@expo/ui/jetpack-compose", () => {
-  const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
-  const Button = (props: { readonly children?: ReactNode; readonly onClick?: () => void }) => {
-    if (props.onClick) renderedClicks.push(props.onClick);
-    return <button onClick={props.onClick}>{props.children}</button>;
-  };
-  return {
-    AlertDialog: Object.assign(Slot, {
-      Title: Slot,
-      Text: Slot,
-      DismissButton: Slot,
-      ConfirmButton: Slot,
-    }),
-    Button,
-    OutlinedButton: Button,
-    Column: Slot,
-    FlowRow: Slot,
-    Icon: () => null,
-    OutlinedTextField: Object.assign(Slot, { Label: Slot, Placeholder: Slot }),
-    Text: Slot,
-    useNativeState: (value: unknown) => ({ get: () => value }),
-  };
-});
-vi.mock("./NativeThemeHost.android", () => ({
-  NativeThemeHost: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+vi.mock("react-native", () => ({
+  View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  ScrollView: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  StyleSheet: { absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } },
+  TextInput: (props: {
+    readonly value?: string;
+    readonly onChangeText?: (value: string) => void;
+    readonly placeholder?: string;
+  }) => (
+    <input
+      value={props.value ?? ""}
+      placeholder={props.placeholder}
+      onChange={(event) => props.onChangeText?.(event.target.value)}
+    />
+  ),
+  Pressable: (props: {
+    readonly children?: ReactNode;
+    readonly onPress?: () => void;
+    readonly accessibilityLabel?: string;
+  }) => {
+    if (props.onPress && props.accessibilityLabel) renderedClicks.push(props.onPress);
+    return (
+      <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
+        {props.children}
+      </button>
+    );
+  },
+}));
+vi.mock("react-native-keyboard-controller", () => ({
+  useKeyboardState: (selector: (state: { isVisible: boolean; height: number }) => unknown) =>
+    selector({ isVisible: false, height: 0 }),
+}));
+vi.mock("gt-react-native", () => ({
+  msg: (text: string) => text,
+  useGT: () => (text: string) => text,
+}));
+vi.mock("../../i18n/messages", () => ({
+  m: (text: string) => text,
 }));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeVariables: {} }),
+  useAppearancePreferences: () => ({
+    themeAppearance: "dark",
+    themeVariables: {
+      "--color-foreground": "#ffffff",
+      "--color-foreground-secondary": "#d0d0d0",
+      "--color-danger-foreground": "#ff6961",
+      "--color-prominent-action": "#6e9bff",
+      "--color-prominent-action-foreground": "#000000",
+      "--color-focus": "#6e9bff",
+    },
+  }),
 }));
 vi.mock("../../features/settings/appearance/useScaledTextRole", () => ({
   useScaledTextRole: () => ({}),
 }));
+vi.mock("../../lib/backHandler", () => ({
+  useHardwareBack: () => {},
+}));
 vi.mock("../../lib/mobileTheme", () => ({ themeColorWithContrast: () => "#ffffff" }));
+vi.mock("./AppSymbol", () => ({
+  SymbolView: () => null,
+}));
+vi.mock("./AppText", () => ({
+  AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
+}));
+vi.mock("./GlassSurface", () => ({
+  GlassSurface: (props: { readonly children?: ReactNode }) => (
+    <div data-glass-surface="true">{props.children}</div>
+  ),
+}));
 
 import * as Dialog from "./Dialog.android";
 
@@ -157,4 +194,22 @@ it("ignores a late action from a dialog that a newer one replaced", () => {
 
   expect(olderAction).toHaveBeenCalledOnce();
   expect(container.textContent).toContain("Newer");
+});
+
+it("renders dialogs inside a Liquid Glass surface and submits prompt text", () => {
+  const { container } = mountHost();
+  const onConfirm = vi.fn();
+  act(() =>
+    Dialog.prompt({
+      title: "Rename thread",
+      initialValue: "Before",
+      confirmText: "Save",
+      onConfirm,
+    }),
+  );
+
+  expect(container.querySelector("[data-glass-surface='true']")).not.toBeNull();
+  const saveClick = renderedClicks.at(-1)!;
+  act(() => saveClick());
+  expect(onConfirm).toHaveBeenCalledWith("Before");
 });

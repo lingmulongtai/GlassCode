@@ -10,13 +10,16 @@ import type {
 } from "react-native";
 import { Pressable, ScrollView, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useHardwareBack } from "../../lib/backHandler";
 import {
   deriveMenuHorizontalPlacement,
   deriveMenuVerticalPlacement,
 } from "../../lib/menu-placement";
 import { WindowHingeContext } from "../../native/window-hinge-context";
+import { GlassSurface } from "./GlassSurface";
 import { OverlayPortal } from "./OverlayPortal";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { MenuPopup } from "./MenuPopup";
@@ -153,6 +156,9 @@ function extractTriggerAccessibility(
 }
 
 export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const insets = useSafeAreaInsets();
   const { scale, menuWidth: desiredMenuWidth, menuItemHeight } = useAndroidControlSizing();
   const [anchor, setAnchor] = useState<AnchorSnapshot | null>(null);
   const [path, setPath] = useState<readonly MenuAction[]>([]);
@@ -187,9 +193,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
     });
   };
 
-  // Only the in-window (keyboard) presentation needs this; the native popup
-  // handles back itself.
-  useHardwareBack(anchor?.keyboardWasVisible === true, () => {
+  useHardwareBack(anchor !== null, () => {
     if (path.length > 0) {
       setPath((current) => current.slice(0, -1));
     } else {
@@ -230,8 +234,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           anchorY: local.y,
           anchorHeight: local.height,
           overlayHeight: overlay.height,
-          // This in-window menu preserves keyboard focus; subtract the IME area so its items remain tappable.
-          keyboardInset: keyboardVisible ? keyboardHeight : 0,
+          keyboardInset: keyboardVisible ? keyboardHeight : Math.max(insets.bottom, 12),
           gap: ANCHOR_GAP,
           margin: SCREEN_MARGIN,
           minHeight: 2 * menuItemHeight + 14 * scale,
@@ -301,34 +304,26 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
             onLayout={measureOverlay}
           >
             <Pressable accessible={false} className="absolute inset-0" onPress={close} />
-            {local === null ? null : !anchor.keyboardWasVisible ? (
-              <MenuPopup
-                // Compose aligns to the trigger's start if it fits; hinge-safe triggers keep menus on their side.
-                anchor={windowHinge ? { ...local, x: left, width: menuWidth } : local}
-                menuWidth={menuWidth}
-                actions={levelActions}
-                title={props.title}
-                parent={parent}
-                onPress={onPressItem}
-                onBack={() => setPath((current) => current.slice(0, -1))}
-                onClose={close}
-              />
-            ) : (
-              <View
-                // No entering animation: it freezes this frame before the Compose host reports its size.
-                className="absolute overflow-hidden bg-card-alt shadow-md"
+            {local === null ? null : (
+              <GlassSurface
+                tuningGroup="containers"
+                backdropChannel="content"
+                forceNested={false}
+                cornerRadius={20}
+                tintColor={isDark ? "rgba(6, 10, 20, 0.78)" : "rgba(255, 255, 255, 0.86)"}
+                fallbackColor={isDark ? "rgba(8, 12, 22, 0.94)" : "rgba(255, 255, 255, 0.96)"}
+                rimColor={isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.10)"}
+                blurRadius={18}
+                refraction={0.22}
                 style={{
+                  position: "absolute",
                   left,
                   width: menuWidth,
-                  borderRadius: 4 * scale,
                   ...verticalPlacement,
                 }}
               >
-                {/* Compose DropdownMenu takes focus; in-window editor menus preserve the keyboard. */}
-
-                {/* The first item tap must act while the keyboard is open. */}
+                {/* Keep the soft keyboard open for composer attachment/command menus and allow direct first-tap item clicks. */}
                 <ScrollView
-                  contentContainerStyle={{ paddingVertical: 7 * scale }}
                   bounces={false}
                   keyboardShouldPersistTaps="always"
                   showsVerticalScrollIndicator={false}
@@ -345,7 +340,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
                     onClose={close}
                   />
                 </ScrollView>
-              </View>
+              </GlassSurface>
             )}
           </View>
         </OverlayPortal>
