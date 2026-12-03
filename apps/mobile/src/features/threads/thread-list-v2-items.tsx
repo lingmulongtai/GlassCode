@@ -25,6 +25,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
+import { formatModelSlugName } from "@t3tools/shared/model";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -1046,6 +1047,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         showBadge: providerInstance.showBadge,
       })
     : null;
+  const modelDisplayLabel = thread.modelSelection?.model
+    ? formatModelSlugName(thread.modelSelection.model)
+    : null;
+  const agentBadgeLabel =
+    [providerNameLabel, modelDisplayLabel].filter(Boolean).join(" · ") || null;
   const pr = useThreadPr(thread);
   const prBadgeLabel = pr ? resolveThreadPrBadgeAction(pr, m).accessibilityLabel : null;
   const handleOpenPullRequests = useCallback(() => {
@@ -1614,7 +1620,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? {
           instance: providerInstance,
           iconUrl: providerIconUrl,
-          nameLabel: providerNameLabel,
+          nameLabel: agentBadgeLabel,
           earlier: providerStack.slice(0, -1),
         }
       : null,
@@ -1779,77 +1785,267 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <View
             className={cn(
               THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
-              "min-h-[44px] flex-row items-center gap-2 py-2",
-              sidebarPane && "px-3",
+              sidebarPane
+                ? "min-h-[44px] flex-row items-center gap-2 px-3 py-2"
+                : "min-h-[68px] gap-1.5 py-2.5",
             )}
           >
-            {props.project ? (
-              <View className={Platform.OS === "android" ? "opacity-90" : "opacity-40"}>
-                <ProjectFavicon
-                  environmentId={thread.environmentId}
-                  faviconPath={props.project.faviconPath}
-                  projectIcon={props.project.projectIcon}
-                  size={metrics.projectIconSize}
-                  projectTitle={props.project.title}
-                  workspaceRoot={props.project.workspaceRoot}
-                />
-              </View>
-            ) : null}
-            <View className="min-w-0 flex-1">
-              <Text
-                className={cn(
-                  "text-base",
-                  selected
-                    ? selectedThreadRowColors.foregroundClassName
-                    : Platform.OS === "android"
-                      ? cn("font-t3-medium", rowAppearance.foregroundClassName)
-                      : rowAppearance.mutedForegroundClassName,
-                  isRegeneratingTitle && "opacity-55",
-                )}
-                numberOfLines={1}
-              >
-                {thread.title}
-              </Text>
-              {providerNameLabel ? (
+            {sidebarPane ? (
+              <>
+                {props.project ? (
+                  <View className={Platform.OS === "android" ? "opacity-90" : "opacity-40"}>
+                    <ProjectFavicon
+                      environmentId={thread.environmentId}
+                      faviconPath={props.project.faviconPath}
+                      projectIcon={props.project.projectIcon}
+                      size={metrics.projectIconSize}
+                      projectTitle={props.project.title}
+                      workspaceRoot={props.project.workspaceRoot}
+                    />
+                  </View>
+                ) : null}
+                <View className="min-w-0 flex-1">
+                  <Text
+                    className={cn(
+                      "text-base",
+                      selected
+                        ? selectedThreadRowColors.foregroundClassName
+                        : Platform.OS === "android"
+                          ? cn("font-t3-medium", rowAppearance.foregroundClassName)
+                          : rowAppearance.mutedForegroundClassName,
+                      isRegeneratingTitle && "opacity-55",
+                    )}
+                    numberOfLines={1}
+                  >
+                    {thread.title}
+                  </Text>
+                  {agentBadgeLabel ? (
+                    <Text
+                      className={cn(
+                        "text-xs",
+                        selected
+                          ? selectedThreadRowColors.mutedForegroundClassName
+                          : Platform.OS === "android"
+                            ? rowAppearance.mutedForegroundClassName
+                            : rowAppearance.tertiaryForegroundClassName,
+                      )}
+                      ellipsizeMode="middle"
+                      numberOfLines={1}
+                    >
+                      {agentBadgeLabel}
+                    </Text>
+                  ) : null}
+                  {props.searchMatch ? (
+                    <ThreadSearchMatchExcerpt
+                      sidebar
+                      match={props.searchMatch}
+                      query={props.searchQuery ?? ""}
+                      selected={selected}
+                    />
+                  ) : null}
+                </View>
+                {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
                 <Text
                   className={cn(
-                    "text-xs",
+                    "font-mono text-sm tabular-nums",
                     selected
                       ? selectedThreadRowColors.mutedForegroundClassName
-                      : Platform.OS === "android"
+                      : snoozedRow || Platform.OS === "android"
                         ? rowAppearance.mutedForegroundClassName
                         : rowAppearance.tertiaryForegroundClassName,
                   )}
-                  ellipsizeMode="middle"
-                  numberOfLines={1}
                 >
-                  {providerNameLabel}
+                  {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
+                    ? snoozeWakeLabelText
+                    : timeLabel}
                 </Text>
-              ) : null}
-              {props.searchMatch ? (
-                <ThreadSearchMatchExcerpt
-                  sidebar={sidebarPane}
-                  match={props.searchMatch}
-                  query={props.searchQuery ?? ""}
-                  selected={selected}
-                />
-              ) : null}
-            </View>
-            {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-            <Text
-              className={cn(
-                "font-mono text-sm tabular-nums",
-                selected
-                  ? selectedThreadRowColors.mutedForegroundClassName
-                  : snoozedRow || Platform.OS === "android"
-                    ? rowAppearance.mutedForegroundClassName
-                    : rowAppearance.tertiaryForegroundClassName,
-              )}
-            >
-              {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
-                ? snoozeWakeLabelText
-                : timeLabel}
-            </Text>
+              </>
+            ) : (
+              <>
+                <View className="flex-row items-start gap-2.5">
+                  {props.project ? (
+                    <View
+                      className={cn(
+                        "mt-0.5",
+                        Platform.OS === "android" ? "opacity-95" : "opacity-75",
+                      )}
+                    >
+                      <ProjectFavicon
+                        environmentId={thread.environmentId}
+                        faviconPath={props.project.faviconPath}
+                        projectIcon={props.project.projectIcon}
+                        size={metrics.projectIconSize}
+                        projectTitle={props.project.title}
+                        workspaceRoot={props.project.workspaceRoot}
+                      />
+                    </View>
+                  ) : null}
+                  <Text
+                    className={cn(
+                      "min-w-0 flex-1 text-[15px] leading-5",
+                      selected
+                        ? selectedThreadRowColors.foregroundClassName
+                        : Platform.OS === "android"
+                          ? cn("font-t3-medium", rowAppearance.foregroundClassName)
+                          : rowAppearance.mutedForegroundClassName,
+                      isRegeneratingTitle && "opacity-55",
+                    )}
+                    numberOfLines={2}
+                  >
+                    {thread.title}
+                  </Text>
+                  <View className="flex-row items-center gap-1.5 pt-0.5">
+                    {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+                    {pinnedRow ? (
+                      <SymbolView
+                        name="pin"
+                        size={11}
+                        tintColorClassName={rowAppearance.mutedIconTintClassName}
+                        type="monochrome"
+                      />
+                    ) : null}
+                    <Text
+                      className={cn(
+                        "font-mono text-xs tabular-nums",
+                        selected
+                          ? selectedThreadRowColors.mutedForegroundClassName
+                          : snoozedRow || Platform.OS === "android"
+                            ? rowAppearance.mutedForegroundClassName
+                            : rowAppearance.tertiaryForegroundClassName,
+                      )}
+                    >
+                      {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
+                        ? snoozeWakeLabelText
+                        : timeLabel}
+                    </Text>
+                  </View>
+                </View>
+                {props.project?.title ||
+                props.environmentLabel ||
+                thread.branch ||
+                pr ||
+                providerInstance ||
+                modelDisplayLabel ? (
+                  <View
+                    className="flex-row items-center gap-2"
+                    style={{
+                      paddingLeft: props.project ? metrics.projectIconSize + 10 : 0,
+                    }}
+                  >
+                    {props.project?.title ? (
+                      <Text
+                        className={cn(
+                          "shrink text-xs font-t3-medium",
+                          rowItemContent.tone.text,
+                        )}
+                        numberOfLines={1}
+                      >
+                        {props.project.title}
+                      </Text>
+                    ) : null}
+                    {props.environmentLabel ? (
+                      <View className="min-w-0 shrink flex-row items-center gap-1">
+                        {props.environmentMachine ? (
+                          <EnvironmentMachineSymbol
+                            kind={props.environmentMachine}
+                            size={metrics.machineIconSize}
+                            tintColorClassName={rowItemContent.tone.icon}
+                          />
+                        ) : null}
+                        <Text className={cn("shrink text-xs", rowItemContent.tone.text)} numberOfLines={1}>
+                          {props.environmentLabel}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {thread.branch ? (
+                      <View className="min-w-0 shrink flex-row items-center gap-1">
+                        <SymbolView
+                          name="arrow.triangle.branch"
+                          size={metrics.machineIconSize}
+                          tintColorClassName={rowItemContent.tone.icon}
+                        />
+                        <Text
+                          className={cn("shrink text-xs", rowItemContent.tone.text)}
+                          ellipsizeMode="middle"
+                          numberOfLines={1}
+                        >
+                          {thread.branch}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {pr ? (
+                      <View className="shrink-0 flex-row items-center gap-1">
+                        <SymbolView
+                          name={
+                            pr.kind === "stack"
+                              ? PullRequestGlyph.stack
+                              : pr.state === null
+                                ? PullRequestGlyph.pullRequest
+                                : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
+                          }
+                          size={11}
+                          tintColorClassName={
+                            pr.state === null || pr.isDraft
+                              ? rowItemContent.tone.mutedIcon
+                              : pr.state === "open"
+                                ? "accent-adaptive-emerald-600-400"
+                                : pr.state === "closed"
+                                  ? "accent-adaptive-rose-600-400"
+                                  : "accent-adaptive-violet-600-400"
+                          }
+                        />
+                        <Text className={cn("font-mono text-xs", pr.textClassName)}>
+                          {pr.label}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <View className="flex-1" />
+                    {providerInstance ? (
+                      <View className="shrink-0 flex-row items-center gap-1.5">
+                        <ProviderInstanceIcon
+                          iconUrl={providerIconUrl}
+                          provider={providerInstance.driverKind}
+                          size={13}
+                          displayName={providerInstance.displayName}
+                          accentColor={providerInstance.accentColor}
+                          showBadge={providerInstance.showBadge}
+                          surfaceColor={rowAppearance.providerIconSurfaceColor}
+                        />
+                        {agentBadgeLabel ? (
+                          <Text
+                            className={cn("text-xs", rowItemContent.tone.text)}
+                            ellipsizeMode="middle"
+                            numberOfLines={1}
+                            style={{ maxWidth: 150 }}
+                          >
+                            {agentBadgeLabel}
+                          </Text>
+                        ) : null}
+                      </View>
+                    ) : modelDisplayLabel ? (
+                      <Text
+                        className={cn("shrink-0 text-xs", rowItemContent.tone.text)}
+                        ellipsizeMode="middle"
+                        numberOfLines={1}
+                        style={{ maxWidth: 150 }}
+                      >
+                        {modelDisplayLabel}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+                {props.searchMatch ? (
+                  <View style={{ paddingLeft: props.project ? metrics.projectIconSize + 10 : 0 }}>
+                    <ThreadSearchMatchExcerpt
+                      sidebar={false}
+                      match={props.searchMatch}
+                      query={props.searchQuery ?? ""}
+                      selected={selected}
+                    />
+                  </View>
+                ) : null}
+              </>
+            )}
           </View>
         </RowPressable>
       ),

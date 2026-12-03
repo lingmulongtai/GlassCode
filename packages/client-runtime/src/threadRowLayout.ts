@@ -103,13 +103,12 @@ function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
   };
 }
 
-/** Mobile's thread list keeps its two-line look until someone edits the layout. */
+/** Mobile's thread cards show project, title, environment, branch, PR status, and agent/model info. */
 export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "title:wrap", "time"],
-  middle: [],
-  bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
-  hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],
-  keep: ["middle", "bottom"],
+  top: ["projectIcon", "projectName", "spacer", "time"],
+  middle: ["title:wrap"],
+  bottom: ["environment:wide", "branch:wide", "spacer", "subagents", "pullRequest", "agents"],
+  hidden: ["terminals", "issues"],
 };
 
 export function resolveSidebarRowLayout(

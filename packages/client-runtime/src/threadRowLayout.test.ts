@@ -149,7 +149,16 @@ describe.each([
 describe("mobile thread row defaults", () => {
   it("saves an unchanged mobile layout as empty, so later default changes reach it", () => {
     const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
-    expect(ids(layout.top)).toEqual(["projectIcon", "title", "time"]);
+    expect(ids(layout.top)).toEqual(["projectIcon", "projectName", "spacer", "time"]);
+    expect(ids(layout.middle)).toEqual(["title"]);
+    expect(ids(layout.bottom)).toEqual([
+      "environment",
+      "branch",
+      "spacer",
+      "subagents",
+      "pullRequest",
+      "agents",
+    ]);
     expect(storedSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)).toEqual({});
   });
 });
