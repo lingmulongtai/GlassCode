@@ -443,7 +443,7 @@ class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
   var selectedIndex by mutableIntStateOf(0)
   var dark by mutableStateOf(true)
   var nested by mutableStateOf(false)
-  private val onSelect by EventDispatcher()
+  private val onSegmentSelect by EventDispatcher()
 
   init {
     addGlassComposeContent(isDarkProvider = { dark }) {
@@ -452,7 +452,7 @@ class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
         selected = selectedIndex,
         dark = dark,
         nested = nested,
-        onSelect = { index -> onSelect(mapOf("index" to index)) },
+        onSelect = { index -> onSegmentSelect(mapOf("index" to index)) },
       )
     }
   }

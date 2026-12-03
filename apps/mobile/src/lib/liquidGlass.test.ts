@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -278,5 +280,30 @@ describe("liquidGlassTheme contrast", () => {
     ).toBeGreaterThan(10);
     expect(dark["--color-primary"]).toBe("#6E9BFF");
     expect(light["--color-primary"]).toBe("#2F6BFF");
+  });
+});
+
+describe("T3LiquidGlass native view events", () => {
+  it("avoids React Native reserved Android bubbling event names in Expo Events(...)", () => {
+    const modulePath = NodePath.resolve(
+      import.meta.dirname,
+      "../../modules/t3-liquid-glass/android/src/main/java/expo/modules/t3liquidglass/T3LiquidGlassModule.kt",
+    );
+    const source = NodeFS.readFileSync(modulePath, "utf8");
+    const reservedBubblingEvents = new Set([
+      "onChange",
+      "onSelect",
+      "onTouchStart",
+      "onTouchMove",
+      "onTouchEnd",
+      "onTouchCancel",
+    ]);
+    const declaredEvents = [...source.matchAll(/Events\(([^)]+)\)/gu)].flatMap((match) =>
+      [...(match[1]?.matchAll(/"([^"]+)"/gu) ?? [])].map((entry) => entry[1]!),
+    );
+    expect(declaredEvents.length).toBeGreaterThan(0);
+    for (const eventName of declaredEvents) {
+      expect(reservedBubblingEvents.has(eventName)).toBe(false);
+    }
   });
 });

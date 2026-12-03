@@ -183,7 +183,7 @@ class T3LiquidGlassModule : Module() {
       Prop("selectedIndex") { view: T3GlassSegmentedControlView, value: Int -> view.selectedIndex = value }
       Prop("dark") { view: T3GlassSegmentedControlView, value: Boolean -> view.dark = value }
       Prop("nested") { view: T3GlassSegmentedControlView, value: Boolean -> view.nested = value }
-      Events("onSelect")
+      Events("onSegmentSelect")
       OnViewDestroys { view: T3GlassSegmentedControlView -> view.disposeHostedComposition() }
     }
 

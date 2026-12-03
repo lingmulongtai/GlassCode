@@ -93,7 +93,7 @@ export interface NativeGlassSegmentedControlProps extends ViewProps {
   readonly selectedIndex: number;
   readonly dark: boolean;
   readonly nested?: boolean;
-  readonly onSelect?: (event: NativeSyntheticEvent<{ readonly index: number }>) => void;
+  readonly onSegmentSelect?: (event: NativeSyntheticEvent<{ readonly index: number }>) => void;
 }
 
 export interface NativeGlassButtonProps extends ViewProps {

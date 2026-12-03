@@ -26,7 +26,7 @@ export function SegmentedControl<Value extends number | string>(
         selectedIndex={selectedIndex}
         dark={themeAppearance === "dark"}
         nested={depth > 0 || props.variant === "card"}
-        onSelect={(event) => {
+        onSegmentSelect={(event) => {
           const picked = props.options[event.nativeEvent.index];
           if (picked && picked.value !== props.selected) {
             props.onSelect(picked.value);
