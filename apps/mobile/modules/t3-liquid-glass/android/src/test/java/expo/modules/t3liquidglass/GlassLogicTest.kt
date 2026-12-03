@@ -164,6 +164,30 @@ class GlassLogicTest {
   }
 
   @Test
+  fun g4CornerShouldersPreserveAsymmetryAndClampCapsules() {
+    val symmetric = G4CornerPath.resolveShoulders(200f, 100f, 20f, 20f, 20f, 20f)
+    assertEquals(25.6f, symmetric.tl, 0.001f)
+    assertEquals(25.6f, symmetric.tr, 0.001f)
+    assertEquals(25.6f, symmetric.br, 0.001f)
+    assertEquals(25.6f, symmetric.bl, 0.001f)
+
+    val capsule = G4CornerPath.resolveShoulders(44f, 44f, 22f, 22f, 22f, 22f)
+    assertEquals(22f, capsule.tl, 0.001f)
+    assertEquals(22f, capsule.tr, 0.001f)
+    assertEquals(22f, capsule.br, 0.001f)
+    assertEquals(22f, capsule.bl, 0.001f)
+
+    val header = G4CornerPath.resolveShoulders(400f, 96f, 0f, 0f, 28f, 28f)
+    assertEquals(0f, header.tl, 0.001f)
+    assertEquals(0f, header.tr, 0.001f)
+    assertEquals(35.84f, header.br, 0.001f)
+    assertEquals(35.84f, header.bl, 0.001f)
+
+    val empty = G4CornerPath.resolveShoulders(0f, 50f, 20f, 20f, 20f, 20f)
+    assertEquals(0f, empty.tl, 0.001f)
+  }
+
+  @Test
   fun hapticGateCoalescesWithin80MsAndRespectsEnabled() {
     var now = 1000L
     var enabled = true

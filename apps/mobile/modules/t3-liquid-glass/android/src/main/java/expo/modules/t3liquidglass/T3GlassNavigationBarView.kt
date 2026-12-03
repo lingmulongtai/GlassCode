@@ -25,8 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -326,7 +324,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       Box(Modifier.fillMaxSize().composeGlassBackdropSource(lensBackdrop, active = lensActive)) {
         ComposeGlassSurface(
           nativeChannel = GlassBackdropChannel.CONTENT,
-          shape = CircleShape,
+          shape = g4CapsuleShape(),
           tint = barTint,
           fallback = barFallback,
           rim = barRim,
@@ -384,7 +382,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       ComposeGlassSurface(
         tuningGroup = GlassSurfaceGroup.NAVIGATION,
         localBackdrop = if (lensActive) lensBackdrop else null,
-        shape = CircleShape,
+        shape = g4CapsuleShape(),
         tint = if (dark) Color.White.copy(alpha = 0.145f * (1f - lift * 0.62f))
         else Color.Black.copy(alpha = 0.10f * (1f - lift * 0.70f)),
         fallback = if (dark) Color.White.copy(alpha = 0.145f) else Color.Black.copy(alpha = 0.10f),
@@ -442,7 +440,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       },
     ) {
       val fraction = progress.coerceIn(0f, 1f)
-      val railShape = RoundedCornerShape(topEnd = 22.dp * fraction, bottomEnd = 22.dp * fraction)
+      val railShape = g4RoundedCornerShape(topEnd = 22.dp * fraction, bottomEnd = 22.dp * fraction)
       if (fraction > 0f) {
         Scrim(contentDescription = "Close navigation rail", onClick = { expanded = false }, alpha = { fraction })
       }
@@ -504,7 +502,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     Surface(
       onClick = onClick,
       enabled = newEnabled,
-      shape = CircleShape,
+      shape = g4CapsuleShape(),
       color = fill,
       contentColor = fg,
       shadowElevation = 3.dp,
@@ -549,7 +547,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
         .padding(start = RAIL_INSET, bottom = 4.dp)
         .height(ITEM_HEIGHT)
         .width(lerp(ITEM_HEIGHT, EXPANDED_RAIL_WIDTH - RAIL_INSET * 2, fraction))
-        .clip(CircleShape)
+        .clip(g4CapsuleShape())
         .background(if (selected) indicator else Color.Transparent)
         .selectable(selected = selected, role = Role.Tab, onClick = onClick)
         .semantics { contentDescription = title },

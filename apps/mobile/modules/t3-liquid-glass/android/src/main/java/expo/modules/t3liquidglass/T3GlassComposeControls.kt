@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -179,13 +178,13 @@ private fun GlassSwitchComposable(
         Modifier
           .matchParentSize()
           .then(if (activeLens) Modifier.composeGlassBackdropSource(trackBackdrop) else Modifier)
-          .background(track, CircleShape),
+          .background(track, g4CapsuleShape()),
       )
       val visual = if (rtl) 1f - position else position
       ComposeGlassSurface(
         localBackdrop = if (activeLens) trackBackdrop else null,
         nativeChannel = GlassBackdropChannel.NONE,
-        shape = CircleShape,
+        shape = g4CapsuleShape(),
         tint = Color.White.copy(alpha = 0.94f - lift * 0.48f),
         fallback = Color.White,
         rim = Color.White.copy(alpha = 0.95f),
@@ -207,7 +206,7 @@ private fun GlassSwitchComposable(
           Modifier
             .fillMaxWidth(0.90f)
             .height(18.dp)
-            .background(track.copy(alpha = lift * 0.25f), CircleShape),
+            .background(track.copy(alpha = lift * 0.25f), g4CapsuleShape()),
         )
       }
     }
@@ -393,7 +392,7 @@ private fun GlassSliderComposable(
       ComposeGlassSurface(
         localBackdrop = if (activeLens) trackBackdrop else null,
         nativeChannel = GlassBackdropChannel.NONE,
-        shape = CircleShape,
+        shape = g4CapsuleShape(),
         tint = Color.White.copy(alpha = 0.94f - lift * 0.70f),
         fallback = Color.White,
         rim = Color.White.copy(alpha = 0.95f),
@@ -551,7 +550,7 @@ private fun GlassSegmentedComposable(
     ) {
       ComposeGlassSurface(
         nativeChannel = if (nested) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
-        shape = CircleShape,
+        shape = g4CapsuleShape(),
         tint = if (dark) Color(0xFF282828).copy(alpha = 0.62f) else Color(0xFF767680).copy(alpha = 0.12f),
         fallback = trackFallback,
         rim = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f),
@@ -563,7 +562,7 @@ private fun GlassSegmentedComposable(
     }
     ComposeGlassSurface(
       localBackdrop = if (activeLens) lensBackdrop else null,
-      shape = CircleShape,
+      shape = g4CapsuleShape(),
       tint = if (dark) {
         Color(0xFFEBEBF5).copy(alpha = 0.30f * (1f - lift))
       } else {
@@ -592,7 +591,7 @@ private fun GlassSegmentedComposable(
           Modifier
             .weight(1f)
             .fillMaxHeight()
-            .then(if (focused) Modifier.border(2.dp, Color(0xFF6E9BFF), CircleShape) else Modifier)
+            .then(if (focused) Modifier.border(2.dp, Color(0xFF6E9BFF), g4CapsuleShape()) else Modifier)
             .selectable(
               selected = index == selected,
               onClick = { onSelect(index) },
@@ -702,7 +701,7 @@ private fun GlassButtonComposable(
     if (!isText) {
       ComposeGlassSurface(
         nativeChannel = GlassBackdropChannel.WALLPAPER,
-        shape = CircleShape,
+        shape = g4CapsuleShape(),
         tint = tint.copy(alpha = tint.alpha * (1f - lift * 0.25f) * if (enabled) 1f else 0.45f),
         fallback = tint.copy(alpha = if (enabled) 0.92f else 0.45f),
         rim = Color.White.copy(alpha = if (dark) 0.20f else 0.65f),
@@ -802,7 +801,7 @@ private fun GlassFabComposable(
   ) {
     ComposeGlassSurface(
       nativeChannel = GlassBackdropChannel.CONTENT,
-      shape = CircleShape,
+      shape = g4CapsuleShape(),
       tint = fill.copy(alpha = 0.86f - lift * 0.22f),
       fallback = fill,
       rim = Color.White.copy(alpha = if (dark) 0.34f else 0.72f),

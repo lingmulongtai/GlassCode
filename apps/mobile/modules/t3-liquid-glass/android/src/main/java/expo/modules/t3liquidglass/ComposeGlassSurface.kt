@@ -223,6 +223,7 @@ fun ComposeGlassSurface(
         outlinePath.reset()
         outlinePath.addOutline(outline)
         val drewBackdrop = drawComposeBackdrop(
+          shape = shape,
           outline = outline,
           path = outlinePath,
           localBackdrop = localBackdrop,
@@ -255,6 +256,7 @@ fun ComposeGlassSurface(
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop(
+  shape: Shape,
   outline: Outline,
   path: Path,
   localBackdrop: ComposeGlassBackdrop?,
@@ -283,26 +285,21 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
 
   return runCatching {
     val radius = material.frost.dp.toPx()
+    val g4Radii = (shape as? G4CornerRadiiProvider)?.cornerRadiiPx(size, layoutDirection, this)
     val rounded = (outline as? Outline.Rounded)?.roundRect
-    val uniformCorners = rounded == null || (
-      rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
-        rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius &&
-        rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
-      )
     blurLayer.renderEffect = if (
       lens != null &&
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       material.bend > 0f &&
-      outline !is Outline.Generic &&
-      uniformCorners
+      (outline !is Outline.Generic || g4Radii != null)
     ) {
       lens.composeEffect(
         width = size.width,
         height = size.height,
-        topLeft = rounded?.topLeftCornerRadius?.x ?: 0f,
-        topRight = rounded?.topRightCornerRadius?.x ?: 0f,
-        bottomRight = rounded?.bottomRightCornerRadius?.x ?: 0f,
-        bottomLeft = rounded?.bottomLeftCornerRadius?.x ?: 0f,
+        topLeft = g4Radii?.get(0) ?: rounded?.topLeftCornerRadius?.x ?: 0f,
+        topRight = g4Radii?.get(1) ?: rounded?.topRightCornerRadius?.x ?: 0f,
+        bottomRight = g4Radii?.get(2) ?: rounded?.bottomRightCornerRadius?.x ?: 0f,
+        bottomLeft = g4Radii?.get(3) ?: rounded?.bottomLeftCornerRadius?.x ?: 0f,
         blur = radius,
         bend = material.bend * material.reach,
         dispersion = material.dispersion,

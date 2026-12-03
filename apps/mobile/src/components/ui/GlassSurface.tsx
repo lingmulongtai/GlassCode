@@ -91,9 +91,21 @@ export function GlassSurface({
   if (Platform.OS === "android") {
     const nested = forceNested ?? depth > 0;
     const flatStyle = StyleSheet.flatten(style);
+    // Strip circular RN borderRadius + overflow:hidden so Android's circular ViewOutlineProvider
+    // does not crop the outer shoulder of T3GlassSurfaceView's G4 continuous curve.
+    const {
+      borderRadius: flatBorderRadius,
+      borderTopLeftRadius: _btl,
+      borderTopRightRadius: _btr,
+      borderBottomRightRadius: _bbr,
+      borderBottomLeftRadius: _bbl,
+      borderCurve: _bc,
+      overflow: _ov,
+      ...restFlatStyle
+    } = flatStyle ?? {};
     const resolvedRadius =
       cornerRadius ??
-      (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : MOBILE_SHAPE.glass);
+      (typeof flatBorderRadius === "number" ? flatBorderRadius : MOBILE_SHAPE.glass);
     const defaultTint = isDarkMode ? "rgba(20, 24, 38, 0.70)" : "rgba(255, 255, 255, 0.74)";
     const nestedFlat = isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
     const resolvedTint =
@@ -116,23 +128,19 @@ export function GlassSurface({
           : isDarkMode
             ? "rgba(255, 255, 255, 0.20)"
             : "rgba(255, 255, 255, 0.72)";
-    const containerRadiusStyle: ViewStyle = allowAsymmetricCorners
-      ? {
-          borderTopLeftRadius: topLeftRadius ?? resolvedRadius,
-          borderTopRightRadius: topRightRadius ?? resolvedRadius,
-          borderBottomRightRadius: bottomRightRadius ?? resolvedRadius,
-          borderBottomLeftRadius: bottomLeftRadius ?? resolvedRadius,
-          overflow: "hidden",
-        }
-      : {
-          borderRadius: resolvedRadius,
-          overflow: "hidden",
-        };
+    const containerRadiusStyle: ViewStyle = {
+      borderRadius: 0,
+      borderTopLeftRadius: 0,
+      borderTopRightRadius: 0,
+      borderBottomRightRadius: 0,
+      borderBottomLeftRadius: 0,
+      overflow: "visible",
+    };
     const nextDepth = headerScrim ? depth : depth + 1;
 
     return (
       <GlassPanelDepthContext value={nextDepth}>
-        <View ref={ref} {...props} className={className} style={[containerRadiusStyle, style]}>
+        <View ref={ref} {...props} className={className} style={[restFlatStyle, containerRadiusStyle]}>
           <T3GlassSurfaceView
             pointerEvents="none"
             collapsable={false}

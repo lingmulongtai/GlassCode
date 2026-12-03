@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -164,8 +163,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val clipPath = Path()
-  private val boundsRect = RectF()
-  private val radii = FloatArray(8)
   private val windowLocation = IntArray(2)
   private val preDrawLocation = IntArray(2)
   private var lastDrawnWindowX: Int = Int.MIN_VALUE
@@ -639,17 +636,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     cachedClipTr = tr
     cachedClipBr = br
     cachedClipBl = bl
-    boundsRect.set(0f, 0f, w, h)
-    radii[0] = tl
-    radii[1] = tl
-    radii[2] = tr
-    radii[3] = tr
-    radii[4] = br
-    radii[5] = br
-    radii[6] = bl
-    radii[7] = bl
-    clipPath.reset()
-    clipPath.addRoundRect(boundsRect, radii, Path.Direction.CW)
+    G4CornerPath.build(clipPath, w, h, tl, tr, br, bl)
   }
 
   private fun withAlpha(color: Int, alpha: Float): Int {

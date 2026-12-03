@@ -145,14 +145,29 @@ class GlassLens {
           float2 p = coord - halfSize;
           float corner = p.y < 0.0 ? (p.x < 0.0 ? corners.x : corners.y)
               : (p.x < 0.0 ? corners.w : corners.z);
-          float r = min(corner, min(halfSize.x, halfSize.y));
-          float2 q = abs(p) - halfSize + r;
-          float distance = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+          float s = min(corner * 1.28, min(halfSize.x, halfSize.y));
+          float2 q = abs(p) - halfSize + s;
+          float distance;
           float2 normal;
-          if (q.x > 0.0 && q.y > 0.0) {
-              normal = normalize(q) * sign(p);
+          if (q.x > 0.0 && q.y > 0.0 && s > 0.5) {
+              float2 u = q / s;
+              float p5 = pow(u.x, 5.0) + pow(u.y, 5.0);
+              distance = (pow(p5, 0.2) - 1.0) * s;
+              float2 grad = float2(pow(u.x, 4.0), pow(u.y, 4.0)) + float2(1e-6);
+              normal = normalize(grad) * sign(p);
           } else {
-              normal = q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y));
+              distance = max(q.x, q.y) - s;
+              float2 nx = float2(sign(p.x), 0.0);
+              float2 ny = float2(0.0, sign(p.y));
+              if (q.x > 0.0) {
+                  normal = nx;
+              } else if (q.y > 0.0) {
+                  normal = ny;
+              } else {
+                  float miter = max(1.0, 8.0 * density);
+                  float w = smoothstep(-miter, miter, q.x - q.y);
+                  normal = normalize(mix(ny, nx, w) + float2(1e-6));
+              }
           }
           float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5);
           float edge = 1.0 - smoothstep(0.0, band, max(0.0, -distance));
