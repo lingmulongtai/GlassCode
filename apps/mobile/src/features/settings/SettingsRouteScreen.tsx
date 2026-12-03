@@ -122,6 +122,15 @@ interface SettingsListSection {
   readonly rows: readonly SettingsListRow[];
 }
 
+function notificationsRow(label: string): SettingsListRow {
+  return {
+    id: "SettingsNotifications",
+    icon: "bell.badge",
+    label,
+    target: "SettingsNotifications",
+  };
+}
+
 function ConfiguredSettingsRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
@@ -146,12 +155,7 @@ function ConfiguredSettingsRouteScreen() {
           onPress: () => navigation.navigate("SettingsAuth"),
         },
         environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length),
-        {
-          id: "SettingsNotifications",
-          icon: "bell.badge",
-          label: gt("Notifications"),
-          target: "SettingsNotifications",
-        },
+        notificationsRow(gt("Notifications")),
       ]}
     />
   );
@@ -162,7 +166,10 @@ function LocalSettingsRouteScreen() {
   const { savedConnectionsById } = useSavedRemoteConnections();
   return (
     <SettingsList
-      connections={[environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length)]}
+      connections={[
+        environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length),
+        notificationsRow(gt("Notifications")),
+      ]}
     />
   );
 }

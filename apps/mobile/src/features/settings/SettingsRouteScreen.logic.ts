@@ -28,16 +28,12 @@ export function shouldAlertIncompleteNotificationRegistration(input: {
 }
 
 export function resolveDeviceNotificationsSwitchValue(input: {
-  readonly agentAwarenessPushAvailable: boolean;
-  readonly isSignedIn: boolean | undefined;
+  readonly deviceNotificationsEnabled?: boolean;
   readonly notificationStatus: "checking" | "enabled" | "disabled" | "unsupported";
-  readonly notificationsReady: boolean;
-  readonly deviceRegistered: boolean;
+  readonly agentAwarenessPushAvailable?: boolean;
+  readonly isSignedIn?: boolean | undefined;
+  readonly notificationsReady?: boolean;
+  readonly deviceRegistered?: boolean;
 }): boolean {
-  return (
-    input.agentAwarenessPushAvailable &&
-    Boolean(input.isSignedIn) &&
-    input.notificationStatus === "enabled" &&
-    (input.notificationsReady || input.deviceRegistered)
-  );
+  return input.notificationStatus === "enabled" && input.deviceNotificationsEnabled !== false;
 }

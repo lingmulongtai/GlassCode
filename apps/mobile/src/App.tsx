@@ -6,7 +6,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
 import { Component, useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, StatusBar, Text as RNText, View } from "react-native";
+import { Platform, Pressable, StatusBar, Text as RNText, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -237,6 +237,7 @@ const SPLASH_WAIT_MS = 1_500;
 const SPLASH_FAILSAFE_MS = 3_500;
 
 const LAUNCH_ERROR_TITLE = "GlassCode startup error";
+const LAUNCH_ERROR_RETRY = "Try again";
 
 class LaunchErrorBoundary extends Component<
   { readonly children: ReactNode },
@@ -272,6 +273,22 @@ class LaunchErrorBoundary extends Component<
         <RNText selectable style={{ color: "#CBD5E1", fontSize: 13 }}>
           {message}
         </RNText>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => this.setState({ error: null })}
+          style={{
+            alignSelf: "flex-start",
+            marginTop: 8,
+            borderRadius: 999,
+            backgroundColor: "#2563EB",
+            paddingHorizontal: 18,
+            paddingVertical: 10,
+          }}
+        >
+          <RNText style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "600" }}>
+            {LAUNCH_ERROR_RETRY}
+          </RNText>
+        </Pressable>
       </View>
     );
   }

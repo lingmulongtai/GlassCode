@@ -1,4 +1,8 @@
+import { AsyncResult } from "effect/reactivity";
 import * as Notifications from "expo-notifications";
+
+import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { setAndroidThreadOnScreen } from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
@@ -21,8 +25,13 @@ export function setAgentNotificationPathname(pathname: string): void {
 export function installAgentNotificationNavigation(navigate: (href: string) => void): () => void {
   const handledResponseIds = new Set<string>();
   Notifications.setNotificationHandler({
-    handleNotification: (notification) =>
-      Promise.resolve(foregroundNotificationBehavior(notification, deepLinkOnScreen)),
+    handleNotification: (notification) => {
+      const prefs = appAtomRegistry.get(mobilePreferencesAtom);
+      const enabled = AsyncResult.isSuccess(prefs)
+        ? prefs.value.deviceNotificationsEnabled !== false
+        : true;
+      return Promise.resolve(foregroundNotificationBehavior(notification, deepLinkOnScreen, enabled));
+    },
   });
 
   const handleResponse = (response: Notifications.NotificationResponse): void => {

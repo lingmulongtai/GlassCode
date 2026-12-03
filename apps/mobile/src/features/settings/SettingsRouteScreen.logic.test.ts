@@ -32,32 +32,27 @@ describe("SettingsNotifications logic", () => {
     ).toBe(true);
   });
 
-  it("keeps Device Notifications switch enabled when permission is granted and device registration is registered", () => {
+  it("tracks Device Notifications switch from OS permission and local preference without requiring cloud push", () => {
     expect(
       resolveDeviceNotificationsSwitchValue({
-        agentAwarenessPushAvailable: true,
-        isSignedIn: true,
+        agentAwarenessPushAvailable: false,
+        isSignedIn: false,
         notificationStatus: "enabled",
+        deviceNotificationsEnabled: true,
         notificationsReady: false,
-        deviceRegistered: true,
+        deviceRegistered: false,
       }),
     ).toBe(true);
     expect(
       resolveDeviceNotificationsSwitchValue({
-        agentAwarenessPushAvailable: true,
-        isSignedIn: true,
         notificationStatus: "enabled",
-        notificationsReady: false,
-        deviceRegistered: false,
+        deviceNotificationsEnabled: false,
       }),
     ).toBe(false);
     expect(
       resolveDeviceNotificationsSwitchValue({
-        agentAwarenessPushAvailable: true,
-        isSignedIn: true,
         notificationStatus: "disabled",
-        notificationsReady: true,
-        deviceRegistered: true,
+        deviceNotificationsEnabled: true,
       }),
     ).toBe(false);
   });

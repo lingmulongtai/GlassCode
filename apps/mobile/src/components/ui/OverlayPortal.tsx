@@ -1,5 +1,49 @@
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import * as ReactNavigation from "@react-navigation/native";
+import {
+  createContext,
+  type Context,
+  type ContextType,
+  type ReactNode,
+  use,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { View } from "react-native";
+
+const FALLBACK_NAVIGATION_CONTEXT =
+  createContext<ContextType<typeof ReactNavigation.NavigationContext>>(undefined);
+const FALLBACK_ROUTE_CONTEXT =
+  createContext<ContextType<typeof ReactNavigation.NavigationRouteContext>>(undefined);
+
+function resolveNavigationContext(): Context<
+  ContextType<typeof ReactNavigation.NavigationContext>
+> {
+  try {
+    return Object.hasOwn(ReactNavigation, "NavigationContext") &&
+      ReactNavigation.NavigationContext !== undefined
+      ? ReactNavigation.NavigationContext
+      : FALLBACK_NAVIGATION_CONTEXT;
+  } catch {
+    return FALLBACK_NAVIGATION_CONTEXT;
+  }
+}
+
+function resolveRouteContext(): Context<
+  ContextType<typeof ReactNavigation.NavigationRouteContext>
+> {
+  try {
+    return Object.hasOwn(ReactNavigation, "NavigationRouteContext") &&
+      ReactNavigation.NavigationRouteContext !== undefined
+      ? ReactNavigation.NavigationRouteContext
+      : FALLBACK_ROUTE_CONTEXT;
+  } catch {
+    return FALLBACK_ROUTE_CONTEXT;
+  }
+}
+
+const OPTIONAL_NAVIGATION_CONTEXT = resolveNavigationContext();
+const OPTIONAL_ROUTE_CONTEXT = resolveRouteContext();
 
 // RN Modals move native window focus and close the keyboard. Keep composer menus in-window.
 type Entries = ReadonlyMap<number, ReactNode>;
@@ -33,6 +77,18 @@ function getSnapshot() {
 
 export function OverlayPortal(props: { readonly children: ReactNode }) {
   const [key] = useState(allocateKey);
+  const navigation = use(OPTIONAL_NAVIGATION_CONTEXT);
+  const route = use(OPTIONAL_ROUTE_CONTEXT);
+
+  let content = props.children;
+  if (route !== undefined && OPTIONAL_ROUTE_CONTEXT !== FALLBACK_ROUTE_CONTEXT) {
+    content = <OPTIONAL_ROUTE_CONTEXT value={route}>{content}</OPTIONAL_ROUTE_CONTEXT>;
+  }
+  if (navigation !== undefined && OPTIONAL_NAVIGATION_CONTEXT !== FALLBACK_NAVIGATION_CONTEXT) {
+    content = (
+      <OPTIONAL_NAVIGATION_CONTEXT value={navigation}>{content}</OPTIONAL_NAVIGATION_CONTEXT>
+    );
+  }
 
   // RN has no createPortal, so projecting into the out-of-tree host has to
   // happen after commit. No dependency array: re-project after every render so
@@ -40,7 +96,7 @@ export function OverlayPortal(props: { readonly children: ReactNode }) {
   // drill-in, theme).
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects children into the out-of-tree overlay host store after every commit
   useEffect(() => {
-    entries.set(key, props.children);
+    entries.set(key, content);
     emit();
   });
 

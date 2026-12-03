@@ -19,7 +19,11 @@ const SUPPRESS: NotificationBehavior = {
 export function foregroundNotificationBehavior(
   notification: Notification,
   deepLinkOnScreen: string | null,
+  deviceNotificationsEnabled = true,
 ): NotificationBehavior {
+  if (!deviceNotificationsEnabled) {
+    return SUPPRESS;
+  }
   const target = extractAgentNotificationDeepLink({ notification });
   if (target !== null && target === deepLinkOnScreen) {
     return SUPPRESS;
