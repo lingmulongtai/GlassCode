@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.15"
+            VERSION="2.4.16"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -343,7 +343,7 @@ jobs:
           - **Customizable App Accent Color**: Added 8 Liquid Glass accent presets (\`Blue\`, \`Cyan\`, \`Teal\`, \`Emerald\`, \`Violet\`, \`Pink\`, \`Rose\`, \`Amber\`) plus custom \`#RRGGBB\` hex input in **Settings → Appearance**, tinting the native bottom tab bar, Compose FAB, buttons, chips, menus, and user message bubbles with WCAG-compliant contrast.
           - **Zero-Login GitHub Auto-Sync & Styled Tech Stack Widget**: Automatically syncs GitHub CLI auth and workspace repositories from connected T3 Code servers so private repositories and private contributions load without separate phone login, and upgraded the **Tech stack** widget with multi-segment language share bars, brand colors, and icons.
           - **Chat Agent/Model Filter, Pull-to-Refresh & Auto-Pagination on Scroll**: Added **Agent & model** filtering and pull-to-refresh on the Chats list, tightened settled row spacing, and enabled automatic scroll-based loading for **Load earlier activity** in threads and **Show more** in settled chats.
-          - **Stability & Android Notification Fixes**: Eliminated Usage chart scroll jank, fixed the \`NavigationContainer\` dialog crash on startup/alerts, and enabled local Android notification ON/OFF toggling without requiring T3 Connect sign-in.
+          - **Stability & Android Notification Fixes**: Fixed the Android release build of the Liquid Glass segmented control, eliminated Usage chart scroll jank, fixed the \`NavigationContainer\` dialog crash on startup/alerts, and enabled local Android notification ON/OFF toggling without requiring T3 Connect sign-in.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
