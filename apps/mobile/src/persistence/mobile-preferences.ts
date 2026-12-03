@@ -185,6 +185,7 @@ export interface Preferences {
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly tabletNavigationSide?: TabletNavigationSide;
   readonly githubDashboardLayouts?: Readonly<Record<string, StoredGitHubDashboardLayout>>;
+  readonly lastGitHubLogin?: string;
   readonly baseFontSize?: number;
   readonly fontId?: MobileFontId;
   readonly monoFontId?: MobileMonoFontId;
@@ -467,6 +468,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       }
     }
     preferences.githubDashboardLayouts = layouts;
+  }
+  if (typeof parsed.lastGitHubLogin === "string" && parsed.lastGitHubLogin.trim().length > 0) {
+    preferences.lastGitHubLogin = parsed.lastGitHubLogin.trim();
   }
   if (typeof parsed.baseFontSize === "number") preferences.baseFontSize = parsed.baseFontSize;
   if (parsed.fontId === "inter" || parsed.fontId === "system" || parsed.fontId === "dm-sans") {

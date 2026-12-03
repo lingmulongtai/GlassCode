@@ -7,7 +7,9 @@ import type {
 import {
   computeCalendarStats,
   defaultGitHubDashboardLayout,
+  derivePublicYearCommits,
   normalizeGitHubDashboardLayout,
+  parsePublicContributionCalendar,
   sortGitHubRepositories,
 } from "./githubDashboardModel";
 
@@ -124,5 +126,76 @@ describe("githubDashboardModel", () => {
       "ryuta/alpha",
       "ryuta/beta",
     ]);
+  });
+
+  it("parses exact tooltip counts and windows without fabricating level multiples", () => {
+    const htmlWithTooltips = `
+      <h2>1,240 contributions in the last year</h2>
+      <table>
+        <td data-date="2026-11-29" id="d1" data-level="1"></td>
+        <td id="d2" data-level="2" data-date="2026-11-30"></td>
+        <td data-level="3" data-date="2026-12-01" id="d3"></td>
+        <td data-date="2026-12-03" id="d4" data-level="1"></td>
+        <td data-date="2026-12-02" id="d5" data-level="0"></td>
+      </table>
+      <tool-tip for="d1">3 contributions on Nov 29.</tool-tip>
+      <tool-tip for="d2">5 contributions on Nov 30.</tool-tip>
+      <tool-tip for="d3">11 contributions on Dec 1.</tool-tip>
+      <tool-tip for="d4">1 contribution on Dec 3.</tool-tip>
+      <tool-tip for="d5">No contributions on Dec 2.</tool-tip>
+    `;
+    const nowMs = Date.UTC(2026, 11, 3, 15, 0, 0);
+    const parsed = parsePublicContributionCalendar(htmlWithTooltips, nowMs, "UTC");
+    expect(parsed).not.toBeNull();
+    expect(parsed?.hasExactCounts).toBe(true);
+    expect(parsed?.calendar.totalContributions).toBe(1240);
+    expect(parsed?.todayContributions).toBe(1);
+    // Week starts Monday 2026-11-30 (excludes Sunday 2026-11-29): 5 + 11 + 0 + 1 = 17.
+    expect(parsed?.weekContributions).toBe(17);
+    // Month starts 2026-12-01: 11 + 0 + 1 = 12.
+    expect(parsed?.monthContributions).toBe(12);
+
+    const htmlWithoutTooltips = `
+      <td data-date="2026-12-01" data-level="4"></td>
+      <td data-date="2026-12-02" data-level="0"></td>
+    `;
+    const parsedNoTips = parsePublicContributionCalendar(htmlWithoutTooltips, nowMs, "UTC");
+    expect(parsedNoTips).not.toBeNull();
+    expect(parsedNoTips?.hasExactCounts).toBe(false);
+    expect(parsedNoTips?.todayContributions).toBeNull();
+    expect(parsedNoTips?.weekContributions).toBeNull();
+    expect(parsedNoTips?.monthContributions).toBeNull();
+    // Never fabricates level * 2 = 8.
+    expect(parsedNoTips?.calendar.weeks[0]?.contributionDays[0]?.contributionCount).toBe(0);
+  });
+
+  it("derives yearly public commits from search or non-negative calendar remainder", () => {
+    expect(
+      derivePublicYearCommits({
+        searchedYearCommits: 420,
+        totalContributions: 1000,
+        yearPullRequests: 20,
+        yearIssues: 10,
+        yearReviews: 5,
+      }),
+    ).toBe(420);
+    expect(
+      derivePublicYearCommits({
+        searchedYearCommits: null,
+        totalContributions: 500,
+        yearPullRequests: 30,
+        yearIssues: 15,
+        yearReviews: 5,
+      }),
+    ).toBe(450);
+    expect(
+      derivePublicYearCommits({
+        searchedYearCommits: null,
+        totalContributions: 500,
+        yearPullRequests: 30,
+        yearIssues: null,
+        yearReviews: 5,
+      }),
+    ).toBeNull();
   });
 });

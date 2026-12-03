@@ -444,7 +444,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
       );
     }
 
-    if (dashboard.loading && !data) {
+    if (dashboard.loading && (!authenticated || !data?.profile)) {
       return (
         <GlassSurface cornerRadius={24} className="items-center gap-3 p-8">
           <AppActivityIndicator />
@@ -783,7 +783,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             <Text textRole="footnote" className="font-t3-semibold text-foreground">
               {gt("Editing widgets")}
             </Text>
-            <View className="flex-row items-center gap-2">
+            <View className="flex-row flex-wrap items-center gap-2">
               <Pressable onPress={() => setSubpage("widgets")} className="active:opacity-70">
                 <GlassSurface cornerRadius={14} className="px-3 py-1.5">
                   <Text textRole="footnote" className="font-t3-semibold text-foreground">
@@ -798,6 +798,13 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                   </Text>
                 </GlassSurface>
               </Pressable>
+              <Button
+                tone="contrast"
+                size="compact"
+                icon="checkmark"
+                label={gt("Done")}
+                onPress={() => setEditingWidgets(false)}
+              />
             </View>
           </GlassSurface>
         ) : null}

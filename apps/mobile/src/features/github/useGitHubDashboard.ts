@@ -1,8 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type {
   EnvironmentId,
-  GitHubContributionDay,
-  GitHubContributionLevel,
   GitHubDashboardProfile,
   GitHubDashboardRepository,
   GitHubDashboardResult,
@@ -22,7 +20,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Clipboard from "expo-clipboard";
 import { msg } from "gt-react-native";
-import { useContext, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
@@ -33,17 +31,70 @@ import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceState } from "../../state/workspace";
 import {
+  computePublicContributionWindows,
   defaultGitHubDashboardLayout,
+  derivePublicYearCommits,
   normalizeGitHubDashboardLayout,
+  parsePublicContributionCalendar,
   type GitHubDashboardLayout,
   type GitHubWidget,
 } from "./githubDashboardModel";
 
 const FALLBACK_DETAIL_MSG = msg("Loaded public GitHub profile fallback.");
+const UNSUPPORTED_DASHBOARD_ERROR_MSG = msg(
+  "This server does not support the GitHub dashboard API yet.",
+);
+const PUBLIC_FALLBACK_TTL_MS = 5 * 60 * 1000;
 
-const IDLE_DISCOVERY_ATOM = Atom.make<
-  AsyncResult.AsyncResult<SourceControlDiscoveryResult, unknown>
->(AsyncResult.initial());
+interface PublicFallbackCacheEntry {
+  readonly fetchedAt: number;
+  readonly result: GitHubDashboardResult;
+}
+
+const publicFallbackCache = new Map<string, PublicFallbackCacheEntry>();
+
+function publicFallbackCacheKey(login: string, timeZone?: string): string {
+  return `${login.toLowerCase()}|${timeZone ?? ""}`;
+}
+
+function getFreshPublicFallbackCache(
+  login: string,
+  timeZone?: string,
+  nowMs = Date.now(),
+): GitHubDashboardResult | null {
+  const entry = publicFallbackCache.get(publicFallbackCacheKey(login, timeZone));
+  if (!entry) return null;
+  if (nowMs - entry.fetchedAt > PUBLIC_FALLBACK_TTL_MS) {
+    publicFallbackCache.delete(publicFallbackCacheKey(login, timeZone));
+    return null;
+  }
+  return entry.result;
+}
+
+function formatDashboardError(message: string | null): string | null {
+  if (!message) return null;
+  if (/unknown request tag|sourceControl\.githubDashboard/i.test(message)) {
+    return m(UNSUPPORTED_DASHBOARD_ERROR_MSG);
+  }
+  return message;
+}
+
+interface DiscoveryAtomEntry {
+  readonly environmentId: EnvironmentId;
+  readonly result: AsyncResult.AsyncResult<SourceControlDiscoveryResult, unknown>;
+}
+
+const discoverySourcesFamily = Atom.family((envSignature: string) => {
+  const environmentIds = envSignature
+    ? (envSignature.split(",") as ReadonlyArray<EnvironmentId>)
+    : [];
+  return Atom.make((get) =>
+    environmentIds.map((environmentId): DiscoveryAtomEntry => ({
+      environmentId,
+      result: get(sourceControlEnvironment.discovery({ environmentId, input: {} })),
+    })),
+  );
+});
 
 interface DashboardAtomEntry {
   readonly environmentId: EnvironmentId;
@@ -129,52 +180,6 @@ function mapRepoFromRest(raw: unknown): GitHubDashboardRepository | null {
   };
 }
 
-function mapContributionLevel(rawLevel: string): GitHubContributionLevel {
-  switch (rawLevel) {
-    case "1":
-      return "FIRST_QUARTILE";
-    case "2":
-      return "SECOND_QUARTILE";
-    case "3":
-      return "THIRD_QUARTILE";
-    case "4":
-      return "FOURTH_QUARTILE";
-    default:
-      return "NONE";
-  }
-}
-
-function parsePublicContributionCalendar(html: string) {
-  const byDate = new Map<string, GitHubContributionDay>();
-  for (const match of html.matchAll(/<td\b[^>]*>/g)) {
-    const tag = match[0];
-    const dateMatch = /data-date="(\d{4}-\d{2}-\d{2})"/.exec(tag);
-    const levelMatch = /data-level="([0-4])"/.exec(tag);
-    if (!dateMatch?.[1] || !levelMatch?.[1]) continue;
-    const date = dateMatch[1];
-    const levelNum = Number(levelMatch[1]);
-    byDate.set(date, {
-      date,
-      contributionCount: levelNum === 0 ? 0 : levelNum * 2,
-      contributionLevel: mapContributionLevel(levelMatch[1]),
-    });
-  }
-  if (byDate.size === 0) return null;
-  const days = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
-  const weeks: Array<{ contributionDays: Array<GitHubContributionDay> }> = [];
-  for (let i = 0; i < days.length; i += 7) {
-    weeks.push({ contributionDays: days.slice(i, i + 7) });
-  }
-  const headingMatch = /([\d,]+)\s+contributions?\s+in\s+the\s+last\s+year/i.exec(html);
-  const parsedTotal = headingMatch?.[1]
-    ? Number(headingMatch[1].replace(/,/g, ""))
-    : days.reduce((acc, day) => acc + day.contributionCount, 0);
-  return {
-    totalContributions: Number.isFinite(parsedTotal) ? parsedTotal : 0,
-    weeks,
-  };
-}
-
 async function safeFetchJson(url: string): Promise<unknown> {
   try {
     const response = await fetch(url, {
@@ -187,6 +192,13 @@ async function safeFetchJson(url: string): Promise<unknown> {
   }
 }
 
+async function safeFetchSearchTotalCount(url: string): Promise<number | null> {
+  const raw = await safeFetchJson(url);
+  if (typeof raw !== "object" || raw === null) return null;
+  const total = (raw as { readonly total_count?: unknown }).total_count;
+  return typeof total === "number" && Number.isFinite(total) ? Math.max(0, Math.floor(total)) : null;
+}
+
 async function safeFetchText(url: string): Promise<string | null> {
   try {
     const response = await fetch(url);
@@ -197,8 +209,16 @@ async function safeFetchText(url: string): Promise<string | null> {
   }
 }
 
-async function fetchPublicGitHubFallback(login: string): Promise<GitHubDashboardResult | null> {
+async function fetchPublicGitHubFallback(
+  login: string,
+  timeZone?: string,
+  force = false,
+): Promise<GitHubDashboardResult | null> {
   if (!isValidGitHubLogin(login)) return null;
+  if (!force) {
+    const cached = getFreshPublicFallbackCache(login, timeZone);
+    if (cached) return cached;
+  }
   const userRaw = await safeFetchJson(`https://api.github.com/users/${encodeURIComponent(login)}`);
   if (typeof userRaw !== "object" || userRaw === null) return null;
   const u = userRaw as Record<string, unknown>;
@@ -217,7 +237,20 @@ async function fetchPublicGitHubFallback(login: string): Promise<GitHubDashboard
     isDeveloperProgramMember: false,
   };
 
-  const [reposRaw, starredRaw, contributionsHtml, profileHtml, readmeMarkdown] = await Promise.all([
+  const nowMs = Date.now();
+  const { rollingStartDate } = computePublicContributionWindows(nowMs, timeZone);
+
+  const [
+    reposRaw,
+    starredRaw,
+    contributionsHtml,
+    profileHtml,
+    readmeMarkdown,
+    searchedYearCommits,
+    yearPullRequests,
+    yearIssues,
+    yearReviews,
+  ] = await Promise.all([
     safeFetchJson(
       `https://api.github.com/users/${encodeURIComponent(resolvedLogin)}/repos?per_page=100&sort=updated`,
     ),
@@ -228,6 +261,18 @@ async function fetchPublicGitHubFallback(login: string): Promise<GitHubDashboard
     safeFetchText(`https://github.com/${encodeURIComponent(resolvedLogin)}`),
     safeFetchText(
       `https://raw.githubusercontent.com/${encodeURIComponent(resolvedLogin)}/${encodeURIComponent(resolvedLogin)}/main/README.md`,
+    ),
+    safeFetchSearchTotalCount(
+      `https://api.github.com/search/commits?q=${encodeURIComponent(`author:${resolvedLogin} author-date:>=${rollingStartDate}`)}&per_page=1`,
+    ),
+    safeFetchSearchTotalCount(
+      `https://api.github.com/search/issues?q=${encodeURIComponent(`author:${resolvedLogin} type:pr created:>=${rollingStartDate}`)}&per_page=1`,
+    ),
+    safeFetchSearchTotalCount(
+      `https://api.github.com/search/issues?q=${encodeURIComponent(`author:${resolvedLogin} type:issue created:>=${rollingStartDate}`)}&per_page=1`,
+    ),
+    safeFetchSearchTotalCount(
+      `https://api.github.com/search/issues?q=${encodeURIComponent(`reviewed-by:${resolvedLogin} -author:${resolvedLogin} type:pr updated:>=${rollingStartDate}`)}&per_page=1`,
     ),
   ]);
 
@@ -241,15 +286,29 @@ async function fetchPublicGitHubFallback(login: string): Promise<GitHubDashboard
         .map(mapRepoFromRest)
         .filter((repo): repo is GitHubDashboardRepository => repo !== null)
     : null;
-  const rollingCalendar = contributionsHtml
-    ? parsePublicContributionCalendar(contributionsHtml)
+  const parsedCalendar = contributionsHtml
+    ? parsePublicContributionCalendar(contributionsHtml, nowMs, timeZone)
     : null;
+  const rollingCalendar = parsedCalendar?.calendar ?? null;
+  const yearCommits = derivePublicYearCommits({
+    searchedYearCommits,
+    totalContributions: rollingCalendar?.totalContributions ?? null,
+    yearPullRequests,
+    yearIssues,
+    yearReviews,
+  });
+  const hasContributionsData =
+    rollingCalendar !== null ||
+    yearCommits !== null ||
+    yearPullRequests !== null ||
+    yearIssues !== null ||
+    yearReviews !== null;
   const badges = profileHtml ? parseGitHubBadges(profileHtml) : [];
   const parsedStack = readmeMarkdown
     ? parseGitHubStack(readmeMarkdown)
     : { stack: [] as ReadonlyArray<string>, learning: [] as ReadonlyArray<string> };
 
-  return {
+  const result: GitHubDashboardResult = {
     status: "authenticated",
     host: "github.com",
     detail: m(FALLBACK_DETAIL_MSG),
@@ -259,18 +318,18 @@ async function fetchPublicGitHubFallback(login: string): Promise<GitHubDashboard
     repositoriesComplete: repositories.length < 100,
     starred,
     starredComplete: starred !== null && starred.length < 100,
-    contributions: rollingCalendar
+    contributions: hasContributionsData
       ? {
-          todayCommits: null,
-          weekCommits: null,
-          monthCommits: null,
-          yearCommits: null,
-          yearIssues: null,
-          yearPullRequests: null,
-          yearReviews: null,
+          todayCommits: parsedCalendar?.hasExactCounts ? parsedCalendar.todayContributions : null,
+          weekCommits: parsedCalendar?.hasExactCounts ? parsedCalendar.weekContributions : null,
+          monthCommits: parsedCalendar?.hasExactCounts ? parsedCalendar.monthContributions : null,
+          yearCommits,
+          yearIssues,
+          yearPullRequests,
+          yearReviews,
           restrictedContributionsCount: null,
-          rollingCalendar,
-          yearCalendar: rollingCalendar,
+          rollingCalendar: rollingCalendar ?? { totalContributions: 0, weeks: [] },
+          yearCalendar: rollingCalendar ?? { totalContributions: 0, weeks: [] },
           partial: true,
           includesPrivateContributions: false,
         }
@@ -284,6 +343,15 @@ async function fetchPublicGitHubFallback(login: string): Promise<GitHubDashboard
       mergedPullRequests: null,
     },
   };
+  const fetchedAt = Date.now();
+  publicFallbackCache.set(publicFallbackCacheKey(login, timeZone), { fetchedAt, result });
+  if (resolvedLogin.toLowerCase() !== login.toLowerCase()) {
+    publicFallbackCache.set(publicFallbackCacheKey(resolvedLogin, timeZone), {
+      fetchedAt,
+      result,
+    });
+  }
+  return result;
 }
 
 function resolveGitHubAccountFromRegistry(
@@ -335,7 +403,7 @@ async function refreshDashboardFromEnvironments(args: {
   }
 
   if (args.fallbackLogin) {
-    const fallback = await fetchPublicGitHubFallback(args.fallbackLogin);
+    const fallback = await fetchPublicGitHubFallback(args.fallbackLogin, args.timeZone, true);
     if (fallback) {
       return { result: fallback, source: "public-fallback", error: null };
     }
@@ -344,7 +412,7 @@ async function refreshDashboardFromEnvironments(args: {
   return {
     result: lastResult,
     source: lastResult ? "server" : null,
-    error: lastResult?.detail ?? lastError,
+    error: formatDashboardError(lastResult?.detail ?? lastError),
   };
 }
 
@@ -375,23 +443,38 @@ export function useGitHubDashboard() {
   const primaryEnvironmentId = connectedIds[0] ?? null;
 
   const sourceEntries = useAtomValue(dashboardSourcesFamily(queryKey));
+  const discoveryEntries = useAtomValue(discoverySourcesFamily(envSignature));
 
-  const discoveryResult = useAtomValue(
-    primaryEnvironmentId
-      ? sourceControlEnvironment.discovery({ environmentId: primaryEnvironmentId, input: {} })
-      : IDLE_DISCOVERY_ATOM,
-  );
-  const githubDiscovery = useMemo(() => {
-    if (!AsyncResult.isSuccess(discoveryResult)) return null;
-    return (
-      discoveryResult.value.sourceControlProviders.find((item) => item.kind === "github") ?? null
-    );
-  }, [discoveryResult]);
+  const { githubDiscovery, discoveredLogin, canServerSignIn, discoveryWaiting } = useMemo(() => {
+    let firstGitHub: SourceControlDiscoveryResult["sourceControlProviders"][number] | null = null;
+    let firstSignInCapable: SourceControlDiscoveryResult["sourceControlProviders"][number] | null =
+      null;
+    let accountHolder: SourceControlDiscoveryResult["sourceControlProviders"][number] | null = null;
+    let accountLogin: string | null = null;
+    let waiting = false;
 
-  const discoveredLogin =
-    githubDiscovery && Option.isSome(githubDiscovery.auth.account)
-      ? githubDiscovery.auth.account.value
-      : null;
+    for (const entry of discoveryEntries) {
+      if (AsyncResult.isInitial(entry.result) || AsyncResult.isWaiting(entry.result)) {
+        waiting = true;
+      }
+      if (!AsyncResult.isSuccess(entry.result)) continue;
+      const github = entry.result.value.sourceControlProviders.find((item) => item.kind === "github");
+      if (!github) continue;
+      if (!firstGitHub) firstGitHub = github;
+      if (github.appSignIn && !firstSignInCapable) firstSignInCapable = github;
+      if (!accountLogin && Option.isSome(github.auth.account)) {
+        accountHolder = github;
+        accountLogin = github.auth.account.value;
+      }
+    }
+
+    return {
+      githubDiscovery: accountHolder ?? firstSignInCapable ?? firstGitHub,
+      discoveredLogin: accountLogin,
+      canServerSignIn: firstSignInCapable?.appSignIn === true,
+      discoveryWaiting: connectedIds.length > 0 && waiting,
+    };
+  }, [connectedIds.length, discoveryEntries]);
 
   const fetchDashboard = useAtomCommand(sourceControlEnvironment.fetchGitHubDashboard, {
     reportFailure: false,
@@ -411,6 +494,8 @@ export function useGitHubDashboard() {
 
   const [overrideState, setOverrideState] = useState<DashboardOverrideState | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [autoFallbackAttemptedKey, setAutoFallbackAttemptedKey] = useState<string | null>(null);
+  const [autoFallbackInFlight, setAutoFallbackInFlight] = useState(false);
   const [pendingSignIn, setPendingSignIn] = useState<SourceControlSignInPrompt | "starting" | null>(
     null,
   );
@@ -443,22 +528,119 @@ export function useGitHubDashboard() {
     return {
       result: resolved,
       source: resolved ? ("server" as const) : null,
-      error: authed ? null : (fallbackResult?.detail ?? failureMessage),
+      error: authed ? null : formatDashboardError(fallbackResult?.detail ?? failureMessage),
       loading: isInitialLoading,
     };
   }, [connectedIds.length, sourceEntries]);
 
   const activeOverride = overrideState?.signature === envSignature ? overrideState : null;
-  const data = activeOverride?.result ?? queryDerived.result;
-  const source = activeOverride ? activeOverride.source : queryDerived.source;
-  const error = activeOverride ? activeOverride.error : queryDerived.error;
-  const loading = queryDerived.loading && !activeOverride?.result;
+  const savedLastGitHubLogin = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.lastGitHubLogin ?? null)
+    : null;
+  const queryAuthedLogin =
+    queryDerived.result?.status === "authenticated" && queryDerived.result.profile?.login
+      ? queryDerived.result.profile.login
+      : null;
+  const knownLogin =
+    discoveredLogin ??
+    queryAuthedLogin ??
+    (savedLastGitHubLogin && isValidGitHubLogin(savedLastGitHubLogin)
+      ? savedLastGitHubLogin
+      : null);
+
+  const cachedFallback =
+    knownLogin && isValidGitHubLogin(knownLogin)
+      ? getFreshPublicFallbackCache(knownLogin, timeZone)
+      : null;
+  const serverAuthenticated =
+    queryDerived.result?.status === "authenticated" && Boolean(queryDerived.result.profile);
+  const needsAutoFallback =
+    connectedIds.length > 0 && !activeOverride && !queryDerived.loading && !serverAuthenticated;
+  const autoFallbackKey = `${envSignature}|${knownLogin ?? ""}`;
+  const autoFallbackPending =
+    needsAutoFallback &&
+    ((discoveryWaiting && knownLogin === null) ||
+      (knownLogin !== null &&
+        !cachedFallback &&
+        (autoFallbackInFlight || autoFallbackAttemptedKey !== autoFallbackKey)));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- automatically fetches public GitHub profile fallback when connected servers lack githubDashboard support or GitHub auth
+  useEffect(() => {
+    if (
+      !needsAutoFallback ||
+      knownLogin === null ||
+      cachedFallback !== null ||
+      autoFallbackAttemptedKey === autoFallbackKey
+    ) {
+      return;
+    }
+    let cancelled = false;
+    setAutoFallbackAttemptedKey(autoFallbackKey);
+    setAutoFallbackInFlight(true);
+    void fetchPublicGitHubFallback(knownLogin, timeZone)
+      .then((fallback) => {
+        if (cancelled || !fallback) return;
+        setOverrideState({
+          signature: envSignature,
+          result: fallback,
+          source: "public-fallback",
+          error: null,
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setAutoFallbackInFlight(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    autoFallbackAttemptedKey,
+    autoFallbackKey,
+    cachedFallback,
+    envSignature,
+    knownLogin,
+    needsAutoFallback,
+    timeZone,
+  ]);
+
+  const data = activeOverride
+    ? activeOverride.result
+    : serverAuthenticated
+      ? queryDerived.result
+      : cachedFallback ?? (autoFallbackPending ? null : queryDerived.result);
+  const source = activeOverride
+    ? activeOverride.source
+    : serverAuthenticated
+      ? "server"
+      : cachedFallback
+        ? "public-fallback"
+        : queryDerived.source;
+  const error = activeOverride
+    ? activeOverride.error
+    : cachedFallback || autoFallbackPending
+      ? null
+      : queryDerived.error;
+  const loading = (queryDerived.loading || autoFallbackPending) && !activeOverride?.result && !cachedFallback;
+
+  const persistLoginCandidate = discoveredLogin ?? data?.profile?.login ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the discovered GitHub login to mobile preferences so cold opens can fall back immediately
+  useEffect(() => {
+    if (
+      !AsyncResult.isSuccess(preferencesResult) ||
+      !persistLoginCandidate ||
+      !isValidGitHubLogin(persistLoginCandidate) ||
+      preferencesResult.value.lastGitHubLogin === persistLoginCandidate
+    ) {
+      return;
+    }
+    void savePreferences({ lastGitHubLogin: persistLoginCandidate });
+  }, [persistLoginCandidate, preferencesResult, savePreferences]);
 
   const refresh = async () => {
     if (connectedIds.length === 0) return;
     setRefreshing(true);
     const fallbackLogin =
-      discoveredLogin ?? resolveGitHubAccountFromRegistry(registry, connectedIds);
+      knownLogin ?? resolveGitHubAccountFromRegistry(registry, connectedIds);
     const outcome = await refreshDashboardFromEnvironments({
       environmentIds: connectedIds,
       timeZone,
@@ -475,10 +657,10 @@ export function useGitHubDashboard() {
   };
 
   const loadPublicFallback = async () => {
-    const login = discoveredLogin ?? resolveGitHubAccountFromRegistry(registry, connectedIds);
+    const login = knownLogin ?? resolveGitHubAccountFromRegistry(registry, connectedIds);
     if (!login) return;
     setRefreshing(true);
-    const fallback = await fetchPublicGitHubFallback(login);
+    const fallback = await fetchPublicGitHubFallback(login, timeZone, true);
     if (fallback) {
       setOverrideState({
         signature: envSignature,
@@ -593,8 +775,8 @@ export function useGitHubDashboard() {
     data,
     error,
     source,
-    discoveredLogin,
-    canServerSignIn: githubDiscovery?.appSignIn === true,
+    discoveredLogin: knownLogin,
+    canServerSignIn,
     signingIn: pendingSignIn !== null,
     signingInCode: pendingSignIn && pendingSignIn !== "starting" ? pendingSignIn.userCode : null,
     layout,

@@ -392,29 +392,34 @@ export function GitHubActivityCard({
 
   const rows = useMemo(() => {
     if (!contributions) return [];
-    const items = [
+    const items: Array<{
+      readonly key: string;
+      readonly label: string;
+      readonly count: number | null;
+      readonly color: string;
+    }> = [
       {
         key: "commits",
         label: gt("Commits"),
-        count: contributions.yearCommits ?? 0,
+        count: contributions.yearCommits,
         color: isDark ? "#60A5FA" : "#2563EB",
       },
       {
         key: "prs",
         label: gt("Pull requests"),
-        count: contributions.yearPullRequests ?? 0,
+        count: contributions.yearPullRequests,
         color: isDark ? "#34D399" : "#059669",
       },
       {
         key: "issues",
         label: gt("Issues"),
-        count: contributions.yearIssues ?? 0,
+        count: contributions.yearIssues,
         color: isDark ? "#FBBF24" : "#D97706",
       },
       {
         key: "reviews",
         label: gt("Code reviews"),
-        count: contributions.yearReviews ?? 0,
+        count: contributions.yearReviews,
         color: isDark ? "#C084FC" : "#7C3AED",
       },
       ...(contributions.restrictedContributionsCount
@@ -431,7 +436,7 @@ export function GitHubActivityCard({
     return items;
   }, [contributions, gt, isDark]);
 
-  const total = rows.reduce((sum, item) => sum + item.count, 0);
+  const total = rows.reduce((sum, item) => sum + (item.count ?? 0), 0);
 
   return (
     <GlassSurface
@@ -457,7 +462,7 @@ export function GitHubActivityCard({
           }}
         >
           {rows.map((item) =>
-            item.count > 0 ? (
+            item.count !== null && item.count > 0 ? (
               <View
                 key={item.key}
                 style={{
@@ -472,7 +477,7 @@ export function GitHubActivityCard({
 
       <View className="gap-2">
         {rows.map((item) => {
-          const share = total > 0 ? Math.round((item.count / total) * 100) : 0;
+          const share = total > 0 && item.count !== null ? Math.round((item.count / total) * 100) : 0;
           return (
             <View key={item.key} className="flex-row items-center justify-between gap-3">
               <View className="min-w-0 flex-1 flex-row items-center gap-2">
@@ -493,10 +498,16 @@ export function GitHubActivityCard({
                 className="font-t3-semibold text-foreground"
                 style={{ fontVariant: ["tabular-nums"] }}
               >
-                {item.count.toLocaleString()}{" "}
-                <Text textRole="footnote" className="font-t3-normal text-foreground">
-                  ({share}%)
-                </Text>
+                {item.count !== null ? (
+                  <>
+                    {item.count.toLocaleString()}{" "}
+                    <Text textRole="footnote" className="font-t3-normal text-foreground">
+                      ({share}%)
+                    </Text>
+                  </>
+                ) : (
+                  "-"
+                )}
               </Text>
             </View>
           );

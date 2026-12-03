@@ -1,6 +1,7 @@
 import type {
   GitHubContributionCalendar,
   GitHubContributionDay,
+  GitHubContributionLevel,
   GitHubDashboardRepository,
   GitHubRepositoryActivity,
 } from "@t3tools/contracts";
@@ -395,4 +396,182 @@ export function sortGitHubRepositories(
         return vb - va || byName(a, b);
       });
   }
+}
+
+export function mapContributionLevel(rawLevel: string): GitHubContributionLevel {
+  switch (rawLevel) {
+    case "1":
+      return "FIRST_QUARTILE";
+    case "2":
+      return "SECOND_QUARTILE";
+    case "3":
+      return "THIRD_QUARTILE";
+    case "4":
+      return "FOURTH_QUARTILE";
+    default:
+      return "NONE";
+  }
+}
+
+function validTimeZoneOrUtc(timeZone: string | undefined): string {
+  if (!timeZone) return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
+  } catch {
+    return "UTC";
+  }
+}
+
+function zonedIsoDateParts(ms: number, rawTimeZone?: string) {
+  const timeZone = validTimeZoneOrUtc(rawTimeZone);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(ms);
+  const partNum = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  const year = partNum("year");
+  const month = partNum("month");
+  const day = partNum("day");
+  return {
+    iso: `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+    year,
+    month,
+    day,
+  };
+}
+
+export function computePublicContributionWindows(nowMs: number, rawTimeZone?: string) {
+  const today = zonedIsoDateParts(nowMs, rawTimeZone);
+  const todayUtcMs = Date.UTC(today.year, today.month - 1, today.day);
+  const epochDays = Math.floor(todayUtcMs / MS_PER_DAY);
+  // 1970-01-01 was Thursday (ISO offset 3); Monday = 0 .. Sunday = 6.
+  const isoMondayOffset = (((epochDays + 3) % 7) + 7) % 7;
+  return {
+    todayDate: today.iso,
+    weekStartDate: new Date(todayUtcMs - isoMondayOffset * MS_PER_DAY).toISOString().slice(0, 10),
+    monthStartDate: `${String(today.year).padStart(4, "0")}-${String(today.month).padStart(2, "0")}-01`,
+    rollingStartDate: new Date(todayUtcMs - 364 * MS_PER_DAY).toISOString().slice(0, 10),
+  };
+}
+
+export interface ParsedPublicContributionCalendar {
+  readonly calendar: GitHubContributionCalendar;
+  readonly hasExactCounts: boolean;
+  readonly todayContributions: number | null;
+  readonly weekContributions: number | null;
+  readonly monthContributions: number | null;
+}
+
+export function parsePublicContributionCalendar(
+  html: string,
+  nowMs = Date.now(),
+  timeZone?: string,
+): ParsedPublicContributionCalendar | null {
+  const tooltipCounts = new Map<string, number>();
+  for (const tipMatch of html.matchAll(/<tool-tip\b([^>]*)>([\s\S]*?)<\/tool-tip>/gi)) {
+    const attrs = tipMatch[1] ?? "";
+    const forMatch = /\bfor="([^"]+)"/i.exec(attrs);
+    if (!forMatch?.[1]) continue;
+    const text = (tipMatch[2] ?? "").replace(/<[^>]+>/g, " ").trim();
+    const numMatch = /^(\d[\d,]*)\s+contributions?\b/i.exec(text);
+    if (numMatch?.[1]) {
+      const parsed = Number(numMatch[1].replace(/,/g, ""));
+      if (Number.isFinite(parsed)) {
+        tooltipCounts.set(forMatch[1], Math.max(0, Math.floor(parsed)));
+      }
+      continue;
+    }
+    if (/^no\s+contributions?\b/i.test(text)) {
+      tooltipCounts.set(forMatch[1], 0);
+    }
+  }
+
+  const byDate = new Map<string, GitHubContributionDay>();
+  let exactCountedDays = 0;
+  let hasUnresolvedNonZero = false;
+  for (const match of html.matchAll(/<td\b[^>]*>/gi)) {
+    const tag = match[0];
+    const dateMatch = /\bdata-date="(\d{4}-\d{2}-\d{2})"/i.exec(tag);
+    const levelMatch = /\bdata-level="([0-4])"/i.exec(tag);
+    if (!dateMatch?.[1] || !levelMatch?.[1]) continue;
+    const date = dateMatch[1];
+    const idMatch = /\bid="([^"]+)"/i.exec(tag);
+    const tooltipCount = idMatch?.[1] !== undefined ? tooltipCounts.get(idMatch[1]) : undefined;
+    let contributionCount = 0;
+    if (tooltipCount !== undefined) {
+      contributionCount = tooltipCount;
+      exactCountedDays += 1;
+    } else if (levelMatch[1] !== "0") {
+      hasUnresolvedNonZero = true;
+    }
+    byDate.set(date, {
+      date,
+      contributionCount,
+      contributionLevel: mapContributionLevel(levelMatch[1]),
+    });
+  }
+  if (byDate.size === 0) return null;
+  const days = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const weeks: Array<{ contributionDays: Array<GitHubContributionDay> }> = [];
+  for (let i = 0; i < days.length; i += 7) {
+    weeks.push({ contributionDays: days.slice(i, i + 7) });
+  }
+  const headingMatch = /([\d,]+)\s+contributions?\s+in\s+the\s+last\s+year/i.exec(html);
+  const parsedTotal = headingMatch?.[1]
+    ? Number(headingMatch[1].replace(/,/g, ""))
+    : days.reduce((acc, day) => acc + day.contributionCount, 0);
+  const hasExactCounts = !hasUnresolvedNonZero && (exactCountedDays > 0 || days.length > 0);
+  const { todayDate, weekStartDate, monthStartDate } = computePublicContributionWindows(
+    nowMs,
+    timeZone,
+  );
+  let todayContributions = 0;
+  let weekContributions = 0;
+  let monthContributions = 0;
+  if (hasExactCounts) {
+    for (const day of days) {
+      if (day.date === todayDate) todayContributions += day.contributionCount;
+      if (day.date >= weekStartDate && day.date <= todayDate) {
+        weekContributions += day.contributionCount;
+      }
+      if (day.date >= monthStartDate && day.date <= todayDate) {
+        monthContributions += day.contributionCount;
+      }
+    }
+  }
+  return {
+    calendar: {
+      totalContributions: Number.isFinite(parsedTotal) ? parsedTotal : 0,
+      weeks,
+    },
+    hasExactCounts,
+    todayContributions: hasExactCounts ? todayContributions : null,
+    weekContributions: hasExactCounts ? weekContributions : null,
+    monthContributions: hasExactCounts ? monthContributions : null,
+  };
+}
+
+export function derivePublicYearCommits(args: {
+  readonly searchedYearCommits: number | null;
+  readonly totalContributions: number | null;
+  readonly yearPullRequests: number | null;
+  readonly yearIssues: number | null;
+  readonly yearReviews: number | null;
+}): number | null {
+  if (args.searchedYearCommits !== null) return args.searchedYearCommits;
+  if (
+    args.totalContributions !== null &&
+    args.yearPullRequests !== null &&
+    args.yearIssues !== null &&
+    args.yearReviews !== null
+  ) {
+    return Math.max(
+      0,
+      args.totalContributions - args.yearPullRequests - args.yearIssues - args.yearReviews,
+    );
+  }
+  return null;
 }
