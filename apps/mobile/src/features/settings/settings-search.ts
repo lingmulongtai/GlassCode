@@ -197,6 +197,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("wallpaper", { $context: "settings search keyword" }),
     msg("wallpaper theme", { $context: "settings search keyword" }),
     msg("refresh interval", { $context: "settings search keyword" }),
+    "ascii animals",
+    msg("animated background", { $context: "settings search keyword" }),
   ],
   SettingsEnvironmentMaintenance: [
     msg("updates", { $context: "settings search keyword" }),

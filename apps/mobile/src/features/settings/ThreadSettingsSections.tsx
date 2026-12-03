@@ -27,6 +27,7 @@ import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttribution
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { AsciiAnimalsLabsSection } from "./AsciiAnimalsLabsSection";
 import { UnsplashWallpaperLabsSection } from "./UnsplashWallpaperLabsSection";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -69,6 +70,7 @@ export function SettingsLabsRouteScreen() {
         />
         <AgentFeedbackSection />
         {Platform.OS === "android" ? <UnsplashWallpaperLabsSection /> : null}
+        {Platform.OS === "android" ? <AsciiAnimalsLabsSection /> : null}
         {Platform.OS === "android" ? <WallpaperAttributionFooter /> : null}
       </ScrollView>
     </SettingsScreen>
