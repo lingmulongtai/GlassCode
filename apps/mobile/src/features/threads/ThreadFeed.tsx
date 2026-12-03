@@ -3992,8 +3992,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       historyControls?.hasMoreHistory &&
       !historyControls.loading &&
       historyControls.error === null &&
-      state.totalSize > 0 &&
-      state.totalSize < minPrefetchHeight &&
+      state.contentLength > 0 &&
+      state.contentLength < minPrefetchHeight &&
       autoPrefetchRef.current.count < 2 &&
       firstFeedEntryId !== null &&
       autoPrefetchRef.current.firstEntryId !== firstFeedEntryId
