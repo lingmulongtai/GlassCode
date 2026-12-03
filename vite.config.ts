@@ -209,6 +209,7 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       // Vendored and generated C.
       "apps/mobile/modules/t3-highlights/Vendor/**",
+      "apps/mobile/vendor/**",
       "apps/mobile/modules/t3-highlights/cpp/generated/**",
       "apps/mobile/modules/t3-highlights/nitrogen/generated/**",
       "*.icon/**",
@@ -237,6 +238,7 @@ export default defineConfig({
       "**/*.graphql.ts",
       "packages/source-control-github/schema/**",
       "apps/server/schema/**",
+      "apps/mobile/vendor/**",
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",

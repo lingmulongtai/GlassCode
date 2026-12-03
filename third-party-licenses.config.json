@@ -28,6 +28,20 @@
       ]
     },
     {
+      "name": "ASCII Animals New Tab",
+      "bundles": ["mobile"],
+      "license": "MIT",
+      "sourceUrl": "https://github.com/Pawan-webdeveloper/Ascii-Animals-extension",
+      "noticeFile": "apps/mobile/vendor/ascii-animals/LICENSE"
+    },
+    {
+      "name": "Geist and Geist Mono",
+      "bundles": ["mobile"],
+      "license": "OFL-1.1",
+      "sourceUrl": "https://vercel.com/font",
+      "noticeFile": "apps/mobile/vendor/ascii-animals/fonts/OFL.txt"
+    },
+    {
       "name": "opencode Office viewers",
       "bundles": ["web"],
       "license": "MIT",

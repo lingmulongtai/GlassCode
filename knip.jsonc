@@ -122,9 +122,13 @@
         "fingerprint.config.js",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",
+        "scripts/generate-ascii-animals.mts",
+        "src/features/liquid-glass/asciiAnimalsHost.browser.js!",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
       ],
+      // The upstream ASCII Animals page is inlined into a WebView by scripts/generate-ascii-animals.mts.
+      "ignore": ["vendor/**"],
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
         "@expo-google-fonts/dm-sans",
