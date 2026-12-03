@@ -7,6 +7,7 @@ import { msg } from "gt-react-native";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
+import { resolveHomeAgentFilterLabel } from "./homeAgentFilter";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
@@ -31,14 +32,23 @@ export interface HomeListFilterMenuProject {
   readonly label: string;
 }
 
+export interface HomeListFilterMenuAgent {
+  readonly key: string;
+  readonly label: string;
+  readonly subtitle?: string;
+}
+
 export function buildHomeListFilterMenuItems(
   props: {
     readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
     readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
+    readonly agents?: ReadonlyArray<HomeListFilterMenuAgent>;
     readonly selectedEnvironmentId: EnvironmentId | null;
     readonly selectedProjectKey: string | null;
+    readonly selectedAgentKey?: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly onAgentChange?: (agentKey: string | null) => void;
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
@@ -81,6 +91,43 @@ export function buildHomeListFilterMenuItems(
           title: project.label,
           selected: props.selectedProjectKey === project.key,
           onPress: () => props.onProjectChange(project.key),
+        })),
+      ],
+    });
+  }
+
+  const selectedAgentKey = props.selectedAgentKey ?? null;
+  const rawAgents = props.agents ?? [];
+  const agents =
+    selectedAgentKey !== null && !rawAgents.some((agent) => agent.key === selectedAgentKey)
+      ? [
+          {
+            key: selectedAgentKey,
+            label: resolveHomeAgentFilterLabel(selectedAgentKey, []) ?? selectedAgentKey,
+          },
+          ...rawAgents,
+        ]
+      : rawAgents;
+
+  if (props.onAgentChange && (agents.length > 0 || selectedAgentKey !== null)) {
+    const onAgentChange = props.onAgentChange;
+    items.push({
+      id: "agent",
+      title: resolve(msg("Agent & model", { $context: "filter menu heading" })),
+      items: [
+        {
+          id: "agent:all",
+          title: resolve(msg("All agents & models")),
+          subtitle: resolve(msg("Show threads from every agent and model")),
+          selected: selectedAgentKey === null,
+          onPress: () => onAgentChange(null),
+        },
+        ...agents.map((agent) => ({
+          id: `agent:${agent.key}`,
+          title: agent.label,
+          ...(agent.subtitle ? { subtitle: agent.subtitle } : {}),
+          selected: selectedAgentKey === agent.key,
+          onPress: () => onAgentChange(agent.key),
         })),
       ],
     });

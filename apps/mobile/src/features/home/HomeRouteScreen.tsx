@@ -1,5 +1,6 @@
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
+import { useAtomValue } from "@effect/atom-react";
 import { use } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useNavigation } from "@react-navigation/native";
@@ -12,6 +13,7 @@ import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-gro
 
 import { emitManualConnectionWakeup } from "../../connection/platform";
 import { useProjects } from "../../state/entities";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
@@ -47,6 +49,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { buildHomeAgentFilterOptions } from "./homeAgentFilter";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -124,8 +127,11 @@ export function HomeRouteScreen() {
     options: listOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
+    setSelectedAgentKey,
   } = useHomeListOptions(availableEnvironmentIds);
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
+  const selectedAgentKey = listOptions.selectedAgentKey;
+  const { providersByEnvironmentId } = useAtomValue(threadListEnvironmentsAtom);
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -153,8 +159,23 @@ export function HomeRouteScreen() {
       })),
     [projectScopes, threads],
   );
-  const selectedProjectKey =
-    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
+  const selectedProjectScope = useMemo(
+    () => resolveHomeProjectFilterScope(projectScopes, projects, listOptions),
+    [listOptions, projectScopes, projects],
+  );
+  const selectedProjectKey = selectedProjectScope?.key ?? null;
+  const selectedProjectRefs = selectedProjectScope?.projectRefs ?? null;
+  const agentFilterOptions = useMemo(
+    () =>
+      buildHomeAgentFilterOptions({
+        threads,
+        pendingTasks,
+        environmentId: selectedEnvironmentId,
+        projectRefs: selectedProjectRefs,
+        providersByEnvironmentId,
+      }),
+    [pendingTasks, providersByEnvironmentId, selectedEnvironmentId, selectedProjectRefs, threads],
+  );
 
   const handleRefreshThreads = async () => {
     emitManualConnectionWakeup();
@@ -189,15 +210,21 @@ export function HomeRouteScreen() {
             accessibilityLabel: gt("Search threads"),
           }}
           filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+            customized:
+              selectedEnvironmentId !== null ||
+              selectedProjectKey !== null ||
+              selectedAgentKey !== null,
             items: buildHomeListFilterMenuItems(
               {
                 environments,
                 projects: projectFilterOptions,
+                agents: agentFilterOptions,
                 selectedEnvironmentId,
                 selectedProjectKey,
+                selectedAgentKey,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
+                onAgentChange: setSelectedAgentKey,
               },
               m,
             ),
@@ -205,6 +232,7 @@ export function HomeRouteScreen() {
         />
 
         <HomeScreen
+          agentFilterOptions={agentFilterOptions}
           catalogState={catalogState}
           environments={environments}
           onAddConnection={() => navigation.navigate("SettingsEnvironmentNew")}
@@ -220,6 +248,7 @@ export function HomeRouteScreen() {
           onMoveThread={moveThread}
           onRenameThread={renameThread}
           onRegenerateThreadTitle={regenerateThreadTitle}
+          onAgentChange={setSelectedAgentKey}
           onEnvironmentChange={setSelectedEnvironmentId}
           onProjectChange={setSelectedProjectKey}
           onOpenSettings={() => selectTab("settings")}
@@ -246,6 +275,7 @@ export function HomeRouteScreen() {
           projectSortOrder={listOptions.projectSortOrder}
           savedConnectionsById={savedConnectionsById}
           searchQuery={searchQuery}
+          selectedAgentKey={selectedAgentKey}
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectKey={selectedProjectKey}
           threads={threads}

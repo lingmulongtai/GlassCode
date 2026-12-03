@@ -4,17 +4,22 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type {
+  HomeListFilterMenuAgent,
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
 } from "./home-list-filter-menu";
+import { resolveHomeAgentFilterLabel } from "./homeAgentFilter";
 
 export function ThreadListFilters(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
+  readonly agents?: ReadonlyArray<HomeListFilterMenuAgent>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly selectedAgentKey?: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onAgentChange?: (agentKey: string | null) => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
 }) {
@@ -25,6 +30,22 @@ export function ThreadListFilters(props: {
   const selectedProject = props.projects.find(
     (project) => project.key === props.selectedProjectKey,
   );
+  const selectedAgentKey = props.selectedAgentKey ?? null;
+  const rawAgents = props.agents ?? [];
+  const agents =
+    selectedAgentKey !== null && !rawAgents.some((agent) => agent.key === selectedAgentKey)
+      ? [
+          {
+            key: selectedAgentKey,
+            label: resolveHomeAgentFilterLabel(selectedAgentKey, []) ?? selectedAgentKey,
+          },
+          ...rawAgents,
+        ]
+      : rawAgents;
+  const selectedAgentLabel =
+    selectedAgentKey !== null ? resolveHomeAgentFilterLabel(selectedAgentKey, []) : null;
+  const selectedAgent =
+    agents.find((agent) => agent.key === selectedAgentKey)?.label ?? selectedAgentLabel;
   return (
     <ScrollView
       horizontal
@@ -87,7 +108,35 @@ export function ThreadListFilters(props: {
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      {props.onAgentChange && (agents.length > 0 || selectedAgentKey !== null) ? (
+        <ListFilterMenu
+          label={selectedAgent ?? gt("All models")}
+          accessibilityLabel={gt("Filter threads by agent or model")}
+          active={selectedAgentKey !== null}
+          actions={[
+            {
+              id: "all",
+              title: gt("All agents & models"),
+              state: selectedAgentKey === null ? "on" : "off",
+            },
+            ...agents.map((agent) => ({
+              id: JSON.stringify(agent.key),
+              title: agent.subtitle ? `${agent.label} (${agent.subtitle})` : agent.label,
+              state: agent.key === selectedAgentKey ? ("on" as const) : ("off" as const),
+            })),
+          ]}
+          onSelect={(id) => {
+            if (id === "all") props.onAgentChange?.(null);
+            else {
+              const agent = agents.find((candidate) => JSON.stringify(candidate.key) === id);
+              if (agent) props.onAgentChange?.(agent.key);
+            }
+          }}
+        />
+      ) : null}
+      {props.selectedEnvironmentId !== null ||
+      props.selectedProjectKey !== null ||
+      selectedAgentKey !== null ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Reset thread filters")}
@@ -95,6 +144,7 @@ export function ThreadListFilters(props: {
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
+            props.onAgentChange?.(null);
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />

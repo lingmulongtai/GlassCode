@@ -94,7 +94,16 @@ import {
   type ThreadListV2ListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
-import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
+import type {
+  HomeListFilterMenuAgent,
+  HomeListFilterMenuEnvironment,
+} from "./home-list-filter-menu";
+import {
+  matchesPendingTaskHomeAgentFilter,
+  matchesThreadHomeAgentFilter,
+  resolveHomeAgentFilterLabel,
+  type HomeAgentFilterOption,
+} from "./homeAgentFilter";
 import {
   buildHomeProjectScopes,
   findHomeProjectScope,
@@ -126,11 +135,14 @@ interface HomeScreenProps {
   readonly searchQuery: string;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly selectedAgentKey?: string | null;
+  readonly agentFilterOptions?: ReadonlyArray<HomeListFilterMenuAgent>;
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
   readonly onSearchQueryChange: (query: string) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onAgentChange?: (agentKey: string | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
   readonly onRefresh?: () => Promise<void>;
@@ -415,10 +427,24 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleRenameThread = props.onRenameThread;
   const handleDeleteThread = props.onDeleteThread;
   const handleUnsettleThread = props.onUnsettleThread;
+  const selectedAgentKey = props.selectedAgentKey ?? null;
+  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const {
+    providersByEnvironmentId,
+    machineByEnvironmentId,
+    settlementEnvironmentIds,
+    snoozeEnvironmentIds,
+    snoozePresetsByEnvironmentId,
+    pinningEnvironmentIds,
+    autoSettleOptOutEnvironmentIds,
+    pinReorderEnvironmentIds,
+    activeReorderEnvironmentIds,
+    titleRegenerationEnvironmentIds,
+  } = listEnvironments;
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${selectedAgentKey ?? "all"}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -437,31 +463,44 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(props.threads);
-  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
-  const {
-    providersByEnvironmentId,
-    machineByEnvironmentId,
-    settlementEnvironmentIds,
-    snoozeEnvironmentIds,
-    snoozePresetsByEnvironmentId,
-    pinningEnvironmentIds,
-    autoSettleOptOutEnvironmentIds,
-    pinReorderEnvironmentIds,
-    activeReorderEnvironmentIds,
-    titleRegenerationEnvironmentIds,
-  } = listEnvironments;
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const agentFilteredThreads = useMemo(
+    () =>
+      selectedAgentKey === null
+        ? props.threads
+        : props.threads.filter((thread) =>
+            matchesThreadHomeAgentFilter(
+              thread,
+              selectedAgentKey,
+              providersByEnvironmentId.get(thread.environmentId),
+            ),
+          ),
+    [props.threads, providersByEnvironmentId, selectedAgentKey],
+  );
+  const agentFilteredPendingTasks = useMemo(
+    () =>
+      selectedAgentKey === null
+        ? props.pendingTasks
+        : props.pendingTasks.filter((task) =>
+            matchesPendingTaskHomeAgentFilter(
+              task,
+              selectedAgentKey,
+              providersByEnvironmentId.get(task.environmentId),
+            ),
+          ),
+    [props.pendingTasks, providersByEnvironmentId, selectedAgentKey],
+  );
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
   } = useThreadListV2({
-    threads: props.threads,
-    pendingTasks: props.pendingTasks,
+    threads: agentFilteredThreads,
+    pendingTasks: agentFilteredPendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
     searchQuery: props.searchQuery,
@@ -665,7 +704,12 @@ export function HomeScreen(props: HomeScreenProps) {
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
-    threadListV2Layout.settledCount > 0;
+    threadListV2Layout.settledCount > 0 ||
+    (selectedAgentKey !== null && props.threads.length > 0);
+  const selectedAgentLabel = resolveHomeAgentFilterLabel(
+    selectedAgentKey,
+    (props.agentFilterOptions ?? []) as ReadonlyArray<HomeAgentFilterOption>,
+  );
   // A hidden list gets no layout, so it never reports its rows as laid out.
   const hasRowsToLayOut = props.visible && hasAnyThreads && threadListV2Items.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
@@ -756,10 +800,13 @@ export function HomeScreen(props: HomeScreenProps) {
             key: scope.key,
             label: scope.title,
           }))}
+          agents={props.agentFilterOptions}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
+          selectedAgentKey={selectedAgentKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          onAgentChange={props.onAgentChange}
         />
       ) : null}
     </>
@@ -783,6 +830,12 @@ export function HomeScreen(props: HomeScreenProps) {
       <EmptyState
         title={gt("No results")}
         detail={gt('No threads matching "{query}".', { query: props.searchQuery })}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : selectedAgentLabel !== null ? (
+      <EmptyState
+        title={gt("No threads for {name}", { name: selectedAgentLabel })}
+        detail={gt("Choose another agent or model filter, or create a new task.")}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : v2ScopedProjectGroup !== null ? (
