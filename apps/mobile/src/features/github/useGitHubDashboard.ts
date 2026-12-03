@@ -1,13 +1,12 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type {
-  EnvironmentId,
   GitHubDashboardProfile,
   GitHubDashboardRepository,
   GitHubDashboardResult,
   SourceControlDiscoveryResult,
   SourceControlSignInPrompt,
 } from "@t3tools/contracts";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
 import {
   isValidGitHubLogin,
   parseGitHubBadges,
@@ -86,7 +85,7 @@ interface DiscoveryAtomEntry {
 
 const discoverySourcesFamily = Atom.family((envSignature: string) => {
   const environmentIds = envSignature
-    ? (envSignature.split(",") as ReadonlyArray<EnvironmentId>)
+    ? envSignature.split(",").map((id) => EnvironmentId.make(id))
     : [];
   return Atom.make((get) =>
     environmentIds.map((environmentId): DiscoveryAtomEntry => ({
@@ -196,7 +195,9 @@ async function safeFetchSearchTotalCount(url: string): Promise<number | null> {
   const raw = await safeFetchJson(url);
   if (typeof raw !== "object" || raw === null) return null;
   const total = (raw as { readonly total_count?: unknown }).total_count;
-  return typeof total === "number" && Number.isFinite(total) ? Math.max(0, Math.floor(total)) : null;
+  return typeof total === "number" && Number.isFinite(total)
+    ? Math.max(0, Math.floor(total))
+    : null;
 }
 
 async function safeFetchText(url: string): Promise<string | null> {
@@ -458,7 +459,9 @@ export function useGitHubDashboard() {
         waiting = true;
       }
       if (!AsyncResult.isSuccess(entry.result)) continue;
-      const github = entry.result.value.sourceControlProviders.find((item) => item.kind === "github");
+      const github = entry.result.value.sourceControlProviders.find(
+        (item) => item.kind === "github",
+      );
       if (!github) continue;
       if (!firstGitHub) firstGitHub = github;
       if (github.appSignIn && !firstSignInCapable) firstSignInCapable = github;
@@ -494,8 +497,7 @@ export function useGitHubDashboard() {
 
   const [overrideState, setOverrideState] = useState<DashboardOverrideState | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [autoFallbackAttemptedKey, setAutoFallbackAttemptedKey] = useState<string | null>(null);
-  const [autoFallbackInFlight, setAutoFallbackInFlight] = useState(false);
+  const [settledAutoFallbackKey, setSettledAutoFallbackKey] = useState<string | null>(null);
   const [pendingSignIn, setPendingSignIn] = useState<SourceControlSignInPrompt | "starting" | null>(
     null,
   );
@@ -560,9 +562,7 @@ export function useGitHubDashboard() {
   const autoFallbackPending =
     needsAutoFallback &&
     ((discoveryWaiting && knownLogin === null) ||
-      (knownLogin !== null &&
-        !cachedFallback &&
-        (autoFallbackInFlight || autoFallbackAttemptedKey !== autoFallbackKey)));
+      (knownLogin !== null && !cachedFallback && settledAutoFallbackKey !== autoFallbackKey));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- automatically fetches public GitHub profile fallback when connected servers lack githubDashboard support or GitHub auth
   useEffect(() => {
@@ -570,36 +570,38 @@ export function useGitHubDashboard() {
       !needsAutoFallback ||
       knownLogin === null ||
       cachedFallback !== null ||
-      autoFallbackAttemptedKey === autoFallbackKey
+      settledAutoFallbackKey === autoFallbackKey
     ) {
       return;
     }
     let cancelled = false;
-    setAutoFallbackAttemptedKey(autoFallbackKey);
-    setAutoFallbackInFlight(true);
-    void fetchPublicGitHubFallback(knownLogin, timeZone)
-      .then((fallback) => {
-        if (cancelled || !fallback) return;
-        setOverrideState({
-          signature: envSignature,
-          result: fallback,
-          source: "public-fallback",
-          error: null,
-        });
-      })
-      .finally(() => {
-        if (!cancelled) setAutoFallbackInFlight(false);
-      });
+    void fetchPublicGitHubFallback(knownLogin, timeZone).then(
+      (fallback) => {
+        if (cancelled) return;
+        if (fallback) {
+          setOverrideState({
+            signature: envSignature,
+            result: fallback,
+            source: "public-fallback",
+            error: null,
+          });
+        }
+        setSettledAutoFallbackKey(autoFallbackKey);
+      },
+      () => {
+        if (!cancelled) setSettledAutoFallbackKey(autoFallbackKey);
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [
-    autoFallbackAttemptedKey,
     autoFallbackKey,
     cachedFallback,
     envSignature,
     knownLogin,
     needsAutoFallback,
+    settledAutoFallbackKey,
     timeZone,
   ]);
 
@@ -607,7 +609,7 @@ export function useGitHubDashboard() {
     ? activeOverride.result
     : serverAuthenticated
       ? queryDerived.result
-      : cachedFallback ?? (autoFallbackPending ? null : queryDerived.result);
+      : (cachedFallback ?? (autoFallbackPending ? null : queryDerived.result));
   const source = activeOverride
     ? activeOverride.source
     : serverAuthenticated
@@ -620,7 +622,8 @@ export function useGitHubDashboard() {
     : cachedFallback || autoFallbackPending
       ? null
       : queryDerived.error;
-  const loading = (queryDerived.loading || autoFallbackPending) && !activeOverride?.result && !cachedFallback;
+  const loading =
+    (queryDerived.loading || autoFallbackPending) && !activeOverride?.result && !cachedFallback;
 
   const persistLoginCandidate = discoveredLogin ?? data?.profile?.login ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the discovered GitHub login to mobile preferences so cold opens can fall back immediately
@@ -639,8 +642,7 @@ export function useGitHubDashboard() {
   const refresh = async () => {
     if (connectedIds.length === 0) return;
     setRefreshing(true);
-    const fallbackLogin =
-      knownLogin ?? resolveGitHubAccountFromRegistry(registry, connectedIds);
+    const fallbackLogin = knownLogin ?? resolveGitHubAccountFromRegistry(registry, connectedIds);
     const outcome = await refreshDashboardFromEnvironments({
       environmentIds: connectedIds,
       timeZone,

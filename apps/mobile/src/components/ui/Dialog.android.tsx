@@ -1,6 +1,14 @@
 import { msg, useGT } from "gt-react-native";
 import { useState, useSyncExternalStore } from "react";
-import { Pressable, ScrollView, StyleSheet, TextInput, View, type Alert, type AlertButton } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+  type Alert,
+  type AlertButton,
+} from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";

@@ -1020,6 +1020,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
     ),
   );
+  const refresh = Effect.fn("EnvironmentThreadState.refresh")(function* () {
+    yield* Ref.set(forceSnapshot, true);
+    yield* Queue.offer(resubscribes, undefined);
+    yield* reconcilePendingWork().pipe(
+      Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => undefined),
+    );
+  });
 
   if (Option.isSome(historyController)) {
     const scope = yield* Scope.Scope;
@@ -1035,16 +1044,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.forkIn(scope),
           Effect.flatMap(Fiber.join),
         ),
-      refresh: () =>
-        Effect.gen(function* () {
-          yield* Ref.set(forceSnapshot, true);
-          yield* Queue.offer(resubscribes, undefined);
-          yield* reconcilePendingWork().pipe(
-            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-            Effect.timeout("5 seconds"),
-            Effect.orElseSucceed(() => undefined),
-          );
-        }).pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
+      refresh: () => refresh().pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
     });
     yield* Effect.addFinalizer(() => historyController.value.unregister(registration));
   }

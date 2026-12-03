@@ -193,10 +193,12 @@ export function ComposerSurface(props: {
     ...(isAndroid ? null : { borderRadius: animatedBorderRadius.value }),
     ...(borderCurve ? { borderCurve } : {}),
   }));
-  const layoutTransition =
-    shouldAnimate && !isAndroid ? COMPOSER_LAYOUT_TRANSITION : undefined;
-  const { overflow: _composerOverflow, borderRadius: _composerBorderRadius, ...androidInnerStyle } =
-    props.style;
+  const layoutTransition = shouldAnimate && !isAndroid ? COMPOSER_LAYOUT_TRANSITION : undefined;
+  const {
+    overflow: _composerOverflow,
+    borderRadius: _composerBorderRadius,
+    ...androidInnerStyle
+  } = props.style;
 
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (

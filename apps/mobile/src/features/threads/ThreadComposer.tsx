@@ -840,7 +840,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
-          {isExpanded || (isVoiceInputPresented && hasEditingAttachments) ? editingAttachments : null}
+          {isExpanded || (isVoiceInputPresented && hasEditingAttachments)
+            ? editingAttachments
+            : null}
           {isVoiceInputPresented && draftMessage.trim().length > 0 ? (
             <ScrollView
               style={{ maxHeight: 120 }}

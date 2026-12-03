@@ -593,16 +593,18 @@ function ThreadRouteContent(
     if (!selectedThread) {
       return;
     }
-    if (routeConnectionState === "disconnected" || routeConnectionState === "error") {
+    if (
+      routeConnectionState !== "connected" &&
+      routeConnectionState !== "connecting" &&
+      routeConnectionState !== "reconnecting"
+    ) {
       handleReconnectEnvironment();
     }
-    await Promise.allSettled([
-      refreshThread({
-        environmentId: selectedThread.environmentId,
-        input: { threadId: selectedThread.id },
-      }),
-      gitStatus.refetch(),
-    ]);
+    gitStatus.refresh();
+    await refreshThread({
+      environmentId: selectedThread.environmentId,
+      input: { threadId: selectedThread.id },
+    });
   };
 
   const gitActionProgressTarget = {

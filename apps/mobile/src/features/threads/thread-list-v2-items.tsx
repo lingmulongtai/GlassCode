@@ -1934,10 +1934,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   >
                     {props.project?.title ? (
                       <Text
-                        className={cn(
-                          "shrink text-xs font-t3-medium",
-                          rowItemContent.tone.text,
-                        )}
+                        className={cn("shrink text-xs font-t3-medium", rowItemContent.tone.text)}
                         numberOfLines={1}
                       >
                         {props.project.title}
@@ -1952,7 +1949,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                             tintColorClassName={rowItemContent.tone.icon}
                           />
                         ) : null}
-                        <Text className={cn("shrink text-xs", rowItemContent.tone.text)} numberOfLines={1}>
+                        <Text
+                          className={cn("shrink text-xs", rowItemContent.tone.text)}
+                          numberOfLines={1}
+                        >
                           {props.environmentLabel}
                         </Text>
                       </View>

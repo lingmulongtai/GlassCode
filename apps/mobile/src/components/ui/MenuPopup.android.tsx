@@ -168,7 +168,9 @@ function GlassMenuRows(
   const rowMinHeight = Math.max(44, Math.round(menuItemHeight * 0.92));
 
   return (
-    <View style={{ width: props.menuWidth, paddingVertical: 6 * scale, paddingHorizontal: 6 * scale }}>
+    <View
+      style={{ width: props.menuWidth, paddingVertical: 6 * scale, paddingHorizontal: 6 * scale }}
+    >
       {props.parent ? (
         <Pressable
           accessibilityRole="button"
@@ -192,7 +194,9 @@ function GlassMenuRows(
           </AppText>
         </Pressable>
       ) : props.title ? (
-        <View style={{ paddingHorizontal: 12 * scale, paddingTop: 6 * scale, paddingBottom: 4 * scale }}>
+        <View
+          style={{ paddingHorizontal: 12 * scale, paddingTop: 6 * scale, paddingBottom: 4 * scale }}
+        >
           <AppText style={[caption, { color: muted, opacity: 0.72, fontWeight: "600" }]}>
             {props.title}
           </AppText>
@@ -229,7 +233,12 @@ function GlassMenuRows(
             })}
           >
             {action.image && isAppSymbolName(action.image) ? (
-              <SymbolView name={action.image} size={iconSize} tintColor={iconTint} type="monochrome" />
+              <SymbolView
+                name={action.image}
+                size={iconSize}
+                tintColor={iconTint}
+                type="monochrome"
+              />
             ) : null}
             <View className="min-w-0 flex-1 gap-0.5">
               <AppText style={[body, { color: itemColor, fontWeight: selected ? "600" : "500" }]}>

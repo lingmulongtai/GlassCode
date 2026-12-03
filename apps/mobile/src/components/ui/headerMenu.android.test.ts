@@ -14,7 +14,12 @@ describe("splitAndroidHeaderActions", () => {
   });
 
   it("caps inline actions to 2 on compact screens and 3 on wide screens", () => {
-    const actions = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+    const actions: ReadonlyArray<{ readonly id: string; readonly overflowOnly?: boolean }> = [
+      { id: "a" },
+      { id: "b" },
+      { id: "c" },
+      { id: "d" },
+    ];
     expect(
       splitAndroidHeaderActions(actions, false).visibleActions.map((action) => action.id),
     ).toEqual(["a", "b"]);

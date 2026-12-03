@@ -46,10 +46,7 @@ export class ThreadHistoryController extends Context.Service<
       environmentId: EnvironmentId,
       threadId: ThreadId,
     ) => Effect.Effect<void>;
-    readonly refresh: (
-      environmentId: EnvironmentId,
-      threadId: ThreadId,
-    ) => Effect.Effect<void>;
+    readonly refresh: (environmentId: EnvironmentId, threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/threadHistoryController") {}
 

@@ -62,10 +62,7 @@ function GlassSkeletonHeader({
         </Text>
       </View>
       {detail ? (
-        <Text
-          textRole="footnote"
-          className="max-w-[320px] text-center text-foreground-secondary"
-        >
+        <Text textRole="footnote" className="max-w-[320px] text-center text-foreground-secondary">
           {detail}
         </Text>
       ) : null}
@@ -93,8 +90,9 @@ export function GlassThreadListSkeleton({
       <GlassSkeletonHeader title={title} detail={detail} />
       <View className="gap-2.5">
         {Array.from({ length: count }, (_, index) => {
-          const [titleWidth, metaWidth] =
-            THREAD_SKELETON_WIDTHS[index % THREAD_SKELETON_WIDTHS.length] ?? ["74%", "48%"];
+          const [titleWidth, metaWidth] = THREAD_SKELETON_WIDTHS[
+            index % THREAD_SKELETON_WIDTHS.length
+          ] ?? ["74%", "48%"];
           return (
             <GlassSurface
               key={index}
@@ -294,8 +292,9 @@ export function GlassListSkeleton({
         className="gap-4 p-4"
       >
         {Array.from({ length: count }, (_, index) => {
-          const [primaryWidth, secondaryWidth] =
-            LIST_SKELETON_WIDTHS[index % LIST_SKELETON_WIDTHS.length] ?? ["68%", "44%"];
+          const [primaryWidth, secondaryWidth] = LIST_SKELETON_WIDTHS[
+            index % LIST_SKELETON_WIDTHS.length
+          ] ?? ["68%", "44%"];
           return (
             <View key={index} className="flex-row items-center gap-3">
               <SkeletonBar width={28} height={28} radius={10} strong />

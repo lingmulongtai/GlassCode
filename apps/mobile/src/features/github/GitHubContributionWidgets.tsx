@@ -477,7 +477,8 @@ export function GitHubActivityCard({
 
       <View className="gap-2">
         {rows.map((item) => {
-          const share = total > 0 && item.count !== null ? Math.round((item.count / total) * 100) : 0;
+          const share =
+            total > 0 && item.count !== null ? Math.round((item.count / total) * 100) : 0;
           return (
             <View key={item.key} className="flex-row items-center justify-between gap-3">
               <View className="min-w-0 flex-1 flex-row items-center gap-2">

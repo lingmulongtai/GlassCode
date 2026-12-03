@@ -304,6 +304,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     androidNavigationStyle?: AndroidNavigationStyle;
     tabletNavigationSide?: TabletNavigationSide;
     githubDashboardLayouts?: Readonly<Record<string, StoredGitHubDashboardLayout>>;
+    lastGitHubLogin?: string;
     baseFontSize?: number;
     fontId?: MobileFontId;
     monoFontId?: MobileMonoFontId;
