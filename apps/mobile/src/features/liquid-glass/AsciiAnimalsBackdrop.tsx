@@ -1,6 +1,6 @@
 import asciiAnimalsHtml from "@t3tools/mobile-ascii-animals";
 import { useEffect, useRef, useState } from "react";
-import { AppState, Platform, StyleSheet } from "react-native";
+import { AppState, Platform, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 
 import {
@@ -9,6 +9,23 @@ import {
   type AsciiAnimalsSettings,
 } from "../../lib/asciiAnimalsBackground";
 import { useAsciiAnimalsSettings } from "./useAsciiAnimalsSettings";
+
+const ASCII_BG_COLOR = "#0a0c11";
+
+const styles = StyleSheet.create({
+  backdrop: {
+    zIndex: 0,
+    backgroundColor: ASCII_BG_COLOR,
+  },
+  webView: {
+    flex: 1,
+    backgroundColor: ASCII_BG_COLOR,
+  },
+});
+
+function renderAsciiLoading() {
+  return <View style={styles.webView} />;
+}
 
 let forwardTap: ((x: number, y: number) => void) | null = null;
 
@@ -31,7 +48,7 @@ export function AsciiAnimalsBackdrop() {
   return <AsciiAnimalsWebView settings={settings} />;
 }
 
-function AsciiAnimalsWebView(props: { readonly settings: AsciiAnimalsSettings }) {
+export function AsciiAnimalsWebView(props: { readonly settings: AsciiAnimalsSettings }) {
   const webView = useRef<WebView<object>>(null);
   const [generation, setGeneration] = useState(0);
   const [appActive, setAppActive] = useState(AppState.currentState === "active");
@@ -64,23 +81,31 @@ function AsciiAnimalsWebView(props: { readonly settings: AsciiAnimalsSettings })
   }, [tapInteraction]);
 
   return (
-    <WebView<object>
-      key={generation}
-      ref={webView}
-      source={{ html: asciiAnimalsHtml }}
-      injectedJavaScriptBeforeContentLoaded={initScript}
+    <View
       pointerEvents="none"
-      importantForAccessibility="no-hide-descendants"
-      accessibilityElementsHidden
-      scrollEnabled={false}
-      overScrollMode="never"
-      setSupportMultipleWindows={false}
-      androidLayerType="hardware"
-      onLoadEnd={() =>
-        webView.current?.injectJavaScript(`window.__asciiAnimalsApply?.(${current});true;`)
-      }
-      onRenderProcessGone={() => setGeneration((value) => value + 1)}
-      style={[StyleSheet.absoluteFill, { zIndex: 0, backgroundColor: "#0a0c11" }]}
-    />
+      collapsable={false}
+      style={[StyleSheet.absoluteFill, styles.backdrop]}
+    >
+      <WebView<object>
+        key={generation}
+        ref={webView}
+        source={{ html: asciiAnimalsHtml }}
+        injectedJavaScriptBeforeContentLoaded={initScript}
+        pointerEvents="none"
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden
+        scrollEnabled={false}
+        overScrollMode="never"
+        setSupportMultipleWindows={false}
+        androidLayerType="hardware"
+        renderLoading={renderAsciiLoading}
+        onLoadEnd={() =>
+          webView.current?.injectJavaScript(`window.__asciiAnimalsApply?.(${current});true;`)
+        }
+        onRenderProcessGone={() => setGeneration((value) => value + 1)}
+        containerStyle={StyleSheet.absoluteFill}
+        style={styles.webView}
+      />
+    </View>
   );
 }

@@ -62,6 +62,7 @@ interface AppearancePreferencesContextValue {
   readonly themeMode: MobileThemeMode;
   readonly accentColor: string | null;
   readonly setAccentColor: (value: string | null) => void;
+  readonly asciiAnimalsEnabled?: boolean;
   readonly androidNavigationStyle: AndroidNavigationStyle;
   readonly setAndroidNavigationStyle: (value: AndroidNavigationStyle) => void;
   readonly tabletNavigationSide: TabletNavigationSide;
@@ -349,6 +350,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const mathRenderingEnabled = storedPreferences?.mathRenderingEnabled === true;
   const setMathRenderingEnabled = (value: boolean) =>
     updatePreferences({ mathRenderingEnabled: value });
+  const asciiAnimalsEnabled = storedPreferences?.asciiAnimals?.enabled === true;
 
   const value = useMemo(
     (): AppearancePreferencesContextValue => ({
@@ -358,6 +360,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       accentColor,
       setAccentColor,
+      asciiAnimalsEnabled,
       androidNavigationStyle,
       setAndroidNavigationStyle,
       tabletNavigationSide,
@@ -392,6 +395,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       accentColor,
       setAccentColor,
+      asciiAnimalsEnabled,
       androidNavigationStyle,
       setAndroidNavigationStyle,
       tabletNavigationSide,

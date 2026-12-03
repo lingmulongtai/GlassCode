@@ -241,7 +241,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           invalidate()
         } else {
           val wp = T3GlassBackdropRegistry.wallpaper
-          if (wp.width > 0 && wp.height > 0) {
+          if (wp.renderNode != null && wp.width > 0 && wp.height > 0) {
             val newVisible =
               newX + width > wp.windowX &&
                 newX < wp.windowX + wp.width &&
@@ -260,7 +260,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               lastDrawnWindowY = newY
             }
           } else {
-            invalidate()
+            lastDrawnWindowX = newX
+            lastDrawnWindowY = newY
           }
         }
       }
@@ -529,18 +530,18 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         val recording = node.beginRecording(width, sliceH)
         val drawn = try {
           var anyDrawn = false
-          // Pre-fill offscreen voids above y=0 or below screenHeight with opaque fallback so blur
-          // and edge refraction never pull alpha-0 black seams into cards clipped at viewport edges.
-          recording.drawColor(
-            Color.rgb(
-              Color.red(fallbackColor),
-              Color.green(fallbackColor),
-              Color.blue(fallbackColor),
-            ),
-          )
           // Always composite full-screen WALLPAPER first so headers and floating bars outside
           // CONTENT's vertical bounds still refract live wallpaper instead of blank black.
           if (hasWallpaper) {
+            // Pre-fill offscreen voids above y=0 or below screenHeight with opaque fallback so blur
+            // and edge refraction never pull alpha-0 black seams into cards clipped at viewport edges.
+            recording.drawColor(
+              Color.rgb(
+                Color.red(fallbackColor),
+                Color.green(fallbackColor),
+                Color.blue(fallbackColor),
+              ),
+            )
             anyDrawn = wallpaperSlot.drawInto(recording, windowLocation[0], sampleWindowY) || anyDrawn
           }
           if (Color.alpha(effectiveVeilColor) > 0) {

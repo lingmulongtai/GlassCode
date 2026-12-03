@@ -33,6 +33,7 @@ const reactTests = [
   "src/components/ProjectFavicon.test.tsx",
   "src/components/ui/Dialog.android.test.tsx",
   "src/components/ui/GlassSkeleton.test.tsx",
+  "src/features/liquid-glass/AsciiAnimalsBackdrop.test.tsx",
   "src/components/ui/ListToggleRow.test.tsx",
   "src/features/pull-requests/usePullRequestList.test.tsx",
   "src/features/pull-requests/PullRequestInlineCommentScreen.test.tsx",
@@ -92,6 +93,7 @@ const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "androi
 
 // gt-react-native loads react-native and its hooks need <GTProvider>; tests get GT's core set up the way gt-react's initializeGTSPA does, which renders English without a provider.
 const gtTestModule = "\0gt-react-native";
+const asciiAnimalsTestModule = "\0@t3tools/mobile-ascii-animals";
 const gtReactNativeEntry = require.resolve("gt-react-native");
 const gtTestConfig = JSON.stringify({ defaultLocale: require("./gt.config.json").defaultLocale });
 const gtTestModuleCode = `
@@ -116,12 +118,15 @@ export default defineConfig({
       enforce: "pre",
       resolveId(source, importer) {
         if (source === "gt-react-native") return gtTestModule;
+        if (source === "@t3tools/mobile-ascii-animals") return asciiAnimalsTestModule;
         if (importer === gtTestModule) {
           return this.resolve(source, gtReactNativeEntry, { skipSelf: true });
         }
       },
       load(id) {
         if (id === gtTestModule) return gtTestModuleCode;
+        if (id === asciiAnimalsTestModule)
+          return 'export default "<!doctype html><html><body></body></html>";';
       },
     },
   ],

@@ -77,7 +77,8 @@ export function ScreenContent({
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
-  const { themeAppearance } = useAppearancePreferences();
+  const { asciiAnimalsEnabled, themeAppearance } = useAppearancePreferences();
+  const asciiEnabled = Boolean(asciiAnimalsEnabled);
   const isScreenFocused = useOptionalScreenFocused();
   const isTabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const paneRole = usePaneRole();
@@ -96,8 +97,12 @@ export function ScreenContent({
   const androidSurfaceBackground =
     surface === "canvas"
       ? isDark
-        ? "rgba(8, 13, 24, 0.80)"
-        : "rgba(244, 247, 252, 0.86)"
+        ? asciiEnabled
+          ? "rgba(8, 13, 24, 0.48)"
+          : "rgba(8, 13, 24, 0.80)"
+        : asciiEnabled
+          ? "rgba(244, 247, 252, 0.82)"
+          : "rgba(244, 247, 252, 0.86)"
       : surface === "drawer"
         ? isDark
           ? "rgba(11, 18, 34, 0.56)"

@@ -115,6 +115,7 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     }
     super.onDetachedFromWindow()
     T3GlassBackdropRegistry.wallpaper.clear(backdropNode)
+    T3GlassBackdropRegistry.wallpaper.notifyPublished()
   }
 
   override fun onDraw(canvas: Canvas) {

@@ -84,9 +84,10 @@ export function GlassSurface({
   style,
   ...props
 }: GlassSurfaceProps) {
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const { asciiAnimalsEnabled, themeAppearance, themeVariables } = useAppearancePreferences();
   const depth = useGlassPanelDepth();
   const isDarkMode = themeAppearance === "dark";
+  const asciiEnabled = Boolean(asciiAnimalsEnabled);
 
   if (Platform.OS === "android") {
     const nested = forceNested ?? depth > 0;
@@ -95,6 +96,11 @@ export function GlassSurface({
       cornerRadius ?? (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);
     const defaultTint = isDarkMode ? "rgba(18, 24, 38, 0.44)" : "rgba(255, 255, 255, 0.72)";
     const nestedFlat = isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
+    const asciiFallback = headerScrim
+      ? "rgba(10, 12, 17, 0.24)"
+      : isDarkMode
+        ? "rgba(14, 18, 28, 0.68)"
+        : "rgba(244, 247, 252, 0.84)";
     const resolvedTint =
       tintColor === null
         ? "rgba(0, 0, 0, 0)"
@@ -106,7 +112,9 @@ export function GlassSurface({
         ? fallbackColor
         : nested
           ? nestedFlat
-          : themeVariables["--color-glass-fallback"];
+          : asciiEnabled
+            ? asciiFallback
+            : themeVariables["--color-glass-fallback"];
     const resolvedRim =
       typeof rimColor === "string"
         ? rimColor
