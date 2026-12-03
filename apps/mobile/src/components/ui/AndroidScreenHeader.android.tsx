@@ -82,23 +82,21 @@ export function AndroidHeaderIconButton(props: {
           props.selected
             ? "rgba(47, 107, 255, 0.88)"
             : isDark
-              ? pressed
-                ? "rgba(8, 14, 28, 0.72)"
-                : "rgba(3, 6, 14, 0.50)"
+              ? "rgba(40, 44, 56, 0.56)"
               : "rgba(255, 255, 255, 0.72)"
         }
         fallbackColor={
           props.selected
             ? "rgba(47, 107, 255, 0.92)"
             : isDark
-              ? "rgba(6, 10, 20, 0.80)"
+              ? "rgba(38, 42, 54, 0.72)"
               : "rgba(255, 255, 255, 0.88)"
         }
         rimColor={
           props.selected
             ? "rgba(138, 176, 255, 0.65)"
             : isDark
-              ? "rgba(255, 255, 255, 0.14)"
+              ? "rgba(255, 255, 255, 0.16)"
               : "rgba(0, 0, 0, 0.12)"
         }
         blurRadius={3}
@@ -166,13 +164,13 @@ export function AndroidScreenHeader(props: {
       topRightRadius={0}
       bottomLeftRadius={bottomLeftRadius}
       bottomRightRadius={bottomRightRadius}
-      tintColor={isDark ? "rgba(4, 8, 16, 0.44)" : "rgba(255, 255, 255, 0.62)"}
-      fallbackColor={isDark ? "rgba(5, 9, 18, 0.88)" : "rgba(245, 248, 253, 0.88)"}
+      tintColor={isDark ? null : "rgba(255, 255, 255, 0.62)"}
+      fallbackColor="rgba(0, 0, 0, 0)"
       rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.10)"}
-      blurRadius={0}
-      refraction={0.45}
+      blurRadius={12}
+      refraction={0.32}
       dispersion={0.4}
-      bendReachScale={4}
+      bendReachScale={2.5}
       shaderRimShine={0}
       saturation={1}
       forceNested={false}

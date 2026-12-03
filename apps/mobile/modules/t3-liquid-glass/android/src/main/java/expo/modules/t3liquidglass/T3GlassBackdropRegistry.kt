@@ -191,6 +191,36 @@ object T3GlassBackdropRegistry {
   val wallpaper = Slot(GlassBackdropChannel.WALLPAPER)
   val content = Slot(GlassBackdropChannel.CONTENT)
 
+  @Volatile
+  var activeHeaderWindowY: Int = 0
+    private set
+
+  @Volatile
+  var activeHeaderHeight: Int = 0
+    private set
+
+  @Volatile
+  var activeHeaderActive: Boolean = false
+    private set
+
+  private var activeHeaderOwner: Any? = null
+
+  fun updateActiveHeader(owner: Any, windowY: Int, height: Int) {
+    if (height <= 0) return
+    activeHeaderOwner = owner
+    activeHeaderWindowY = windowY
+    activeHeaderHeight = height
+    activeHeaderActive = true
+  }
+
+  fun clearActiveHeader(owner: Any) {
+    if (activeHeaderOwner !== owner) return
+    activeHeaderOwner = null
+    activeHeaderWindowY = 0
+    activeHeaderHeight = 0
+    activeHeaderActive = false
+  }
+
   fun slotFor(channel: GlassBackdropChannel): Slot? = when (channel) {
     GlassBackdropChannel.WALLPAPER -> wallpaper
     GlassBackdropChannel.CONTENT -> content

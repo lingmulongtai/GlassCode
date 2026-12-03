@@ -1787,7 +1787,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
               sidebarPane
                 ? "min-h-[44px] flex-row items-center gap-2 px-3 py-2"
-                : "min-h-[68px] gap-1.5 py-2.5",
+                : "justify-center gap-1 py-2.5",
             )}
           >
             {sidebarPane ? (

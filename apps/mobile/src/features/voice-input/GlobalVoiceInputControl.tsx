@@ -1,7 +1,7 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { Linking, Platform, Pressable, useWindowDimensions, View } from "react-native";
+import { Linking, Platform, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
   Easing,
   Extrapolation,
@@ -17,8 +17,10 @@ import { FullWindowOverlay } from "react-native-screens";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
@@ -75,6 +77,8 @@ function EdgeDictationPill(props: {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { fabSize } = useAndroidControlSizing();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const { expanded, onExpandedChange: setExpanded } = props;
   const progress = useDerivedValue(() => withTiming(expanded ? 1 : 0, MORPH_TIMING));
 
@@ -110,10 +114,32 @@ function EdgeDictationPill(props: {
     <View pointerEvents="box-none" className="absolute inset-0">
       <Animated.View
         entering={ENTERING}
-        className="absolute rounded-l-full border border-r-0 border-border bg-card shadow-md shadow-black/10"
+        className={cn(
+          "absolute rounded-l-full shadow-md shadow-black/10",
+          Platform.OS !== "android" && "border border-r-0 border-border bg-card",
+        )}
         style={[{ bottom, right: insets.right, height: PILL_HEIGHT }, pillStyle]}
       >
         <View className="flex-1 overflow-hidden rounded-l-full">
+          {Platform.OS === "android" ? (
+            <GlassSurface
+              pointerEvents="none"
+              tuningGroup="controls"
+              backdropChannel="content"
+              forceNested={false}
+              allowAsymmetricCorners
+              topLeftRadius={PILL_HEIGHT / 2}
+              bottomLeftRadius={PILL_HEIGHT / 2}
+              topRightRadius={0}
+              bottomRightRadius={0}
+              blurRadius={16}
+              refraction={0.22}
+              tintColor={isDark ? "rgba(22, 26, 38, 0.52)" : "rgba(255, 255, 255, 0.74)"}
+              style={StyleSheet.absoluteFill}
+            >
+              <View />
+            </GlassSurface>
+          ) : null}
           <Animated.View
             accessibilityElementsHidden={expanded}
             importantForAccessibility={expanded ? "no-hide-descendants" : "auto"}

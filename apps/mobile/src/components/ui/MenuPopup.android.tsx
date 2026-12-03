@@ -308,12 +308,12 @@ export function MenuPopup(props: MenuPopupProps) {
       tuningGroup="containers"
       backdropChannel="content"
       forceNested={false}
-      cornerRadius={20}
-      tintColor={isDark ? "rgba(6, 10, 20, 0.78)" : "rgba(255, 255, 255, 0.86)"}
-      fallbackColor={isDark ? "rgba(8, 12, 22, 0.94)" : "rgba(255, 255, 255, 0.96)"}
-      rimColor={isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.10)"}
-      blurRadius={18}
-      refraction={0.22}
+      cornerRadius={22}
+      tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
+      fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
+      rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+      blurRadius={20}
+      refraction={0.26}
     >
       <GlassMenuRows {...props} />
     </GlassSurface>

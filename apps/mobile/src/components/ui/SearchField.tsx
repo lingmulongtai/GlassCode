@@ -1,7 +1,9 @@
 import type { RefObject } from "react";
-import { Pressable, TextInput, type TextInputInstance, View } from "react-native";
+import { Platform, Pressable, TextInput, type TextInputInstance, View } from "react-native";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { SymbolView } from "./AppSymbol";
+import { GlassSurface } from "./GlassSurface";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
 export interface SearchFieldProps {
@@ -24,15 +26,10 @@ export function SearchField({
   onChangeText,
 }: SearchFieldProps) {
   const { scale, mediumIconSize } = useAndroidControlSizing();
-  return (
-    <View
-      className="min-w-0 flex-1 flex-row items-center rounded-full border border-input-border bg-input"
-      style={{
-        minHeight: Math.max(48, 42 * scale),
-        gap: 7 * scale,
-        paddingHorizontal: 10.5 * scale,
-      }}
-    >
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const content = (
+    <>
       <SymbolView
         name="magnifyingglass"
         size={mediumIconSize}
@@ -72,6 +69,42 @@ export function SearchField({
           />
         </Pressable>
       ) : null}
+    </>
+  );
+
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="controls"
+        backdropChannel="wallpaper"
+        forceNested={false}
+        cornerRadius={999}
+        blurRadius={14}
+        refraction={0.16}
+        tintColor={isDark ? "rgba(24, 28, 42, 0.46)" : "rgba(255, 255, 255, 0.68)"}
+        rimColor={isDark ? "rgba(255, 255, 255, 0.20)" : "rgba(0, 0, 0, 0.10)"}
+        className="min-w-0 flex-1 flex-row items-center"
+        style={{
+          minHeight: Math.max(46, 42 * scale),
+          gap: 7 * scale,
+          paddingHorizontal: 12 * scale,
+        }}
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+
+  return (
+    <View
+      className="min-w-0 flex-1 flex-row items-center rounded-full border border-input-border bg-input"
+      style={{
+        minHeight: Math.max(48, 42 * scale),
+        gap: 7 * scale,
+        paddingHorizontal: 10.5 * scale,
+      }}
+    >
+      {content}
     </View>
   );
 }

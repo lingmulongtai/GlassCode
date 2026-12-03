@@ -12,7 +12,6 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import android.view.View
-import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
@@ -172,7 +171,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val radii = FloatArray(8)
   private val rimRadii = FloatArray(8)
   private val windowLocation = IntArray(2)
-  private val ancestorLocation = IntArray(2)
   private val preDrawLocation = IntArray(2)
   private var lastDrawnWindowX: Int = Int.MIN_VALUE
   private var lastDrawnWindowY: Int = Int.MIN_VALUE
@@ -306,6 +304,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   override fun onDetachedFromWindow() {
+    T3GlassBackdropRegistry.clearActiveHeader(this)
     unregisterPreDrawListener()
     lastDrawnWindowX = Int.MIN_VALUE
     lastDrawnWindowY = Int.MIN_VALUE
@@ -353,23 +352,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     return 0
   }
 
-  private fun findAncestorHeaderScrimView(): T3GlassSurfaceView? {
-    var current = parent
-    var depth = 0
-    while (current is ViewGroup && depth < 8) {
-      if (current is T3GlassBackdropScopeView) return null
-      for (i in 0 until current.childCount) {
-        val child = current.getChildAt(i)
-        if (child is T3GlassSurfaceView && child !== this && child.headerScrim && child.height > 0) {
-          return child
-        }
-      }
-      current = current.parent
-      depth += 1
-    }
-    return null
-  }
-
   private fun computeIsInsideBackdropScope(): Boolean {
     var current = parent
     while (current != null) {
@@ -400,6 +382,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     getLocationInWindow(windowLocation)
     lastDrawnWindowX = windowLocation[0]
     lastDrawnWindowY = windowLocation[1]
+    if (headerScrim && isShown && height > 0) {
+      T3GlassBackdropRegistry.updateActiveHeader(this, windowLocation[1], height)
+    } else if (!headerScrim) {
+      T3GlassBackdropRegistry.clearActiveHeader(this)
+    }
     val density = resources.displayMetrics.density
     val w = width.toFloat()
     val h = height.toFloat()
@@ -495,15 +482,19 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       val styleRevision = T3GlassRuntimeState.revision
       val effectiveVeilColor =
         if (!hasContent && insideBackdropScopeCached) findAncestorBackdropVeilColor() else 0
-      val ancestorScrimView =
-        if (!insideBackdropScopeCached && !headerScrim) findAncestorHeaderScrimView() else null
-      val ancestorScrimH = ancestorScrimView?.height ?: 0
-      val ancestorScrimDy = if (ancestorScrimView != null && ancestorScrimH > 0) {
-        ancestorScrimView.getLocationInWindow(ancestorLocation)
-        ancestorLocation[1] - windowLocation[1]
-      } else {
-        0
-      }
+      val overlayHasActiveHeader =
+        !insideBackdropScopeCached &&
+          !headerScrim &&
+          backdropChannel == GlassBackdropChannel.CONTENT &&
+          T3GlassBackdropRegistry.activeHeaderActive
+      val ancestorScrimH =
+        if (overlayHasActiveHeader) T3GlassBackdropRegistry.activeHeaderHeight else 0
+      val ancestorScrimDy =
+        if (overlayHasActiveHeader && ancestorScrimH > 0) {
+          T3GlassBackdropRegistry.activeHeaderWindowY - windowLocation[1]
+        } else {
+          0
+        }
       val frostPx = (material.frost * density).coerceAtLeast(0f)
       val bleedPx = (frostPx * 2.5f + 56f * density).toInt().coerceAtLeast(64)
       val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(wallpaperSlot.height)
