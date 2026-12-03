@@ -1,5 +1,9 @@
 import defaultThemeVariables from "../../generated-uniwind-default-theme-variables.json";
-import { applyLiquidGlassAndroidThemeVariables } from "./liquidGlassTheme";
+import {
+  applyLiquidGlassAndroidThemeVariables,
+  deriveCustomAccentVariables,
+  normalizeCustomAccentHex,
+} from "./liquidGlassTheme";
 import {
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
@@ -40,14 +44,16 @@ export function getMobileThemeRuntimeVariables(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
   platform: string,
+  accentColor?: string | null,
 ): MobileThemeVariables {
-  return withVisibleSelection(platformThemeVariables(themeId, appearance, platform));
+  return withVisibleSelection(platformThemeVariables(themeId, appearance, platform, accentColor));
 }
 
 function platformThemeVariables(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
   platform: string,
+  accentColor?: string | null,
 ): MobileThemeVariables {
   const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
   const variables = usesDefaultPalette
@@ -58,16 +64,23 @@ function platformThemeVariables(
     1,
   );
   if (platform === "ios" && usesDefaultPalette && appearance === "light") {
+    const normalized = normalizeCustomAccentHex(accentColor);
     return {
       ...variables,
       "--color-header": frame,
       "--color-header-foreground": variables["--color-drawer-foreground"],
       "--color-drawer": frame,
       "--color-drawer-foreground-muted": variables["--color-foreground-muted"],
+      ...(normalized ? deriveCustomAccentVariables(normalized, appearance) : null),
     };
   }
-  if (platform !== "android") return variables;
+  if (platform !== "android") {
+    const normalized = normalizeCustomAccentHex(accentColor);
+    return normalized
+      ? { ...variables, ...deriveCustomAccentVariables(normalized, appearance) }
+      : variables;
+  }
 
   // GlassCode unifies Android around the CodexBar-android Liquid Glass palette.
-  return applyLiquidGlassAndroidThemeVariables(variables, appearance);
+  return applyLiquidGlassAndroidThemeVariables(variables, appearance, accentColor);
 }

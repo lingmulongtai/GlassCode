@@ -198,7 +198,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val barTint = if (dark) Color(0xFF282828).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.60f)
     val barFallback = if (dark) Color(0xFF1C1C1E).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f)
     val barRim = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
-    val selectedColor = if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
+    val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
 
     val density = LocalDensity.current
@@ -430,7 +430,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       onDispose { callback.remove() }
     }
     val density = LocalDensity.current
-    val selectedColor = if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
+    val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
     val railTint = if (dark) Color(0xFF161A26).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.72f)
     val railFallback = if (dark) Color(0xFF141824).copy(alpha = 0.95f) else Color(0xFFF4F6FB).copy(alpha = 0.95f)

@@ -4,6 +4,7 @@ import { withUniwind } from "uniwind";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
@@ -26,8 +27,9 @@ export function Chip(props: {
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
 }) {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = (props.colorScheme ?? themeAppearance) === "dark";
+  const accentPrimary = themeVariables?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
   const small = props.size === "small";
   const layout = cn(
     "flex-row items-center gap-1.5",
@@ -86,27 +88,21 @@ export function Chip(props: {
         cornerRadius={20}
         tintColor={
           props.selected
-            ? isDark
-              ? "rgba(28, 42, 74, 0.80)"
-              : "rgba(232, 240, 255, 0.88)"
+            ? themeColorWithAlpha(accentPrimary, isDark ? 0.28 : 0.18)
             : isDark
               ? "rgba(24, 28, 42, 0.72)"
               : "rgba(255, 255, 255, 0.76)"
         }
         fallbackColor={
           props.selected
-            ? isDark
-              ? "rgba(28, 42, 74, 0.90)"
-              : "rgba(232, 240, 255, 0.95)"
+            ? themeColorWithAlpha(accentPrimary, isDark ? 0.36 : 0.24)
             : isDark
               ? "rgba(24, 28, 42, 0.88)"
               : "rgba(255, 255, 255, 0.90)"
         }
         rimColor={
           props.selected
-            ? isDark
-              ? "rgba(110, 155, 255, 0.65)"
-              : "rgba(47, 107, 255, 0.55)"
+            ? themeColorWithAlpha(accentPrimary, isDark ? 0.65 : 0.55)
             : isDark
               ? "rgba(255, 255, 255, 0.16)"
               : "rgba(17, 17, 20, 0.12)"

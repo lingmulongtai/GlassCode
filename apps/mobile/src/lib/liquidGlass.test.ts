@@ -24,7 +24,10 @@ import {
   selectEditorialWallpaper,
   WALLPAPER_THEMES,
 } from "./liquidGlassWallpaper";
-import { applyLiquidGlassAndroidThemeVariables } from "./liquidGlassTheme";
+import {
+  applyLiquidGlassAndroidThemeVariables,
+  normalizeCustomAccentHex,
+} from "./liquidGlassTheme";
 import {
   DEFAULT_MOBILE_THEME_ID,
   getMobileThemeVariables,
@@ -295,6 +298,40 @@ describe("liquidGlassTheme contrast", () => {
     ).toBeGreaterThan(10);
     expect(dark["--color-primary"]).toBe("#6E9BFF");
     expect(light["--color-primary"]).toBe("#2F6BFF");
+  });
+
+  it("normalizes and applies custom hex accent overrides while keeping foreground legibility", () => {
+    expect(normalizeCustomAccentHex(" #10b981 ")).toBe("#10B981");
+    expect(normalizeCustomAccentHex("ec4899")).toBe("#EC4899");
+    expect(normalizeCustomAccentHex("invalid")).toBeNull();
+    expect(normalizeCustomAccentHex(null)).toBeNull();
+
+    for (const hex of ["#10B981", "#EC4899", "#FBBF24"]) {
+      const dark = applyLiquidGlassAndroidThemeVariables(
+        getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "dark"),
+        "dark",
+        hex,
+      );
+      const light = applyLiquidGlassAndroidThemeVariables(
+        getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "light"),
+        "light",
+        hex,
+      );
+      expect(dark["--color-primary"]).not.toBe("#6E9BFF");
+      expect(light["--color-primary"]).not.toBe("#2F6BFF");
+      expect(
+        themeColorContrastRatio(dark["--color-primary-foreground"], dark["--color-primary"]),
+      ).toBeGreaterThanOrEqual(4);
+      expect(
+        themeColorContrastRatio(light["--color-primary-foreground"], light["--color-primary"]),
+      ).toBeGreaterThanOrEqual(4);
+      expect(
+        themeColorContrastRatio(
+          dark["--color-user-bubble-foreground"],
+          dark["--color-user-bubble"],
+        ),
+      ).toBeGreaterThan(6);
+    }
   });
 });
 

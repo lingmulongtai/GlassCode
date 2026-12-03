@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable } from "react-native";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
@@ -23,13 +24,12 @@ export function Button(props: ButtonProps) {
   const tone = props.tone ?? "secondary";
   const disabled = Boolean(props.disabled || props.loading);
 
+  const primaryAction = colors?.["--color-prominent-action"] ?? "#2F6BFF";
   const containerColor =
     tone === "contrast"
       ? colors["--color-foreground"]
       : tone === "primary"
-        ? isDark
-          ? "rgba(47, 107, 255, 0.90)"
-          : "rgba(47, 107, 255, 0.94)"
+        ? themeColorWithAlpha(primaryAction, isDark ? 0.9 : 0.94)
         : tone === "danger"
           ? isDark
             ? "rgba(220, 56, 56, 0.86)"
@@ -58,11 +58,13 @@ export function Button(props: ButtonProps) {
   const contentColor =
     tone === "contrast"
       ? colors["--color-screen"]
-      : tone === "primary" || tone === "danger"
-        ? "#FFFFFF"
-        : tone === "text"
-          ? colors["--color-primary-text"]
-          : colors["--color-foreground"];
+      : tone === "primary"
+        ? (colors?.["--color-prominent-action-foreground"] ?? "#FFFFFF")
+        : tone === "danger"
+          ? "#FFFFFF"
+          : tone === "text"
+            ? colors["--color-primary-text"]
+            : colors["--color-foreground"];
 
   return (
     <Pressable

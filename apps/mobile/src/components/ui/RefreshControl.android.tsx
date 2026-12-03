@@ -12,7 +12,9 @@ import { BottomSheetContext } from "./BottomSheetContext";
  * keeps the layout style the scroll view hands its refresh control.
  */
 export function RefreshControl(props: RefreshControlProps) {
-  const isDark = useOptionalAppearancePreferences()?.themeAppearance === "dark";
+  const appearance = useOptionalAppearancePreferences();
+  const isDark = appearance?.themeAppearance === "dark";
+  const indicatorColor = appearance?.themeVariables?.["--color-prominent-action"] ?? "#2F6BFF";
   if (use(BottomSheetContext)) {
     return (
       <View collapsable={false} style={props.style}>
@@ -22,7 +24,7 @@ export function RefreshControl(props: RefreshControlProps) {
   }
   return (
     <NativeRefreshControl
-      colors={["#2F6BFF"]}
+      colors={[indicatorColor]}
       progressBackgroundColor={isDark ? "#161C2C" : "#FFFFFF"}
       {...props}
     />

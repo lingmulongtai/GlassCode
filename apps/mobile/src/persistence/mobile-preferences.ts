@@ -26,6 +26,7 @@ import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import { normalizeGlassDeveloperSettings, type GlassDeveloperSettings } from "../lib/liquidGlass";
+import { normalizeCustomAccentHex } from "../lib/liquidGlassTheme";
 import {
   isWallpaperTheme,
   isWallpaperUpdateInterval,
@@ -185,6 +186,7 @@ export interface Preferences {
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
   readonly themeMode?: MobileThemeMode;
+  readonly accentColor?: string | null;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly tabletNavigationSide?: TabletNavigationSide;
   readonly githubDashboardLayouts?: Readonly<Record<string, StoredGitHubDashboardLayout>>;
@@ -346,6 +348,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
     glassDeveloperSettings?: GlassDeveloperSettings;
+    accentColor?: string | null;
     hapticsEnabled?: boolean;
     wallpaperEnabled?: boolean;
     wallpaperDate?: string;
@@ -625,6 +628,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.glassDeveloperSettings = normalizeGlassDeveloperSettings(
       parsed.glassDeveloperSettings,
     );
+  }
+  if (parsed.accentColor === null) {
+    preferences.accentColor = null;
+  } else if (typeof parsed.accentColor === "string") {
+    const normalizedAccent = normalizeCustomAccentHex(parsed.accentColor);
+    if (normalizedAccent !== null) preferences.accentColor = normalizedAccent;
   }
   if (typeof parsed.hapticsEnabled === "boolean") {
     preferences.hapticsEnabled = parsed.hapticsEnabled;

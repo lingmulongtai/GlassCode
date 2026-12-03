@@ -30,6 +30,7 @@ import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { relativeTime } from "../../lib/time";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { presentThreadPr } from "../../state/thread-pr-presentation";
@@ -152,8 +153,9 @@ function PictureChoice(props: {
   readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const accentPrimary = themeVariables?.["--color-primary"] ?? "#2F6BFF";
   const body = (
     <>
       {props.picture}
@@ -197,11 +199,7 @@ function PictureChoice(props: {
           refraction={0.2}
           rimColor={props.selected ? "rgba(0, 0, 0, 0)" : undefined}
           tintColor={
-            props.selected
-              ? isDark
-                ? "rgba(32, 52, 96, 0.54)"
-                : "rgba(224, 236, 255, 0.78)"
-              : undefined
+            props.selected ? themeColorWithAlpha(accentPrimary, isDark ? 0.28 : 0.18) : undefined
           }
           className="flex-1 justify-between gap-3 p-3"
         >

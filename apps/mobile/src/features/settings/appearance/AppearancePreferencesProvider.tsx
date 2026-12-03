@@ -36,6 +36,7 @@ import {
   type MaterialYouPalettes,
 } from "../../../lib/materialYouPalette";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
+import { normalizeCustomAccentHex } from "../../../lib/liquidGlassTheme";
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
@@ -59,6 +60,8 @@ interface AppearancePreferencesContextValue {
   readonly themeId: MobileThemeId;
   readonly themeIds: MobileThemeIds;
   readonly themeMode: MobileThemeMode;
+  readonly accentColor: string | null;
+  readonly setAccentColor: (value: string | null) => void;
   readonly androidNavigationStyle: AndroidNavigationStyle;
   readonly setAndroidNavigationStyle: (value: AndroidNavigationStyle) => void;
   readonly tabletNavigationSide: TabletNavigationSide;
@@ -126,9 +129,15 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
+  accentColor: string | null,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (appearance: MobileThemeAppearance) => {
-    const base = getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS);
+    const base = getMobileThemeRuntimeVariables(
+      themeIds[appearance],
+      appearance,
+      Platform.OS,
+      accentColor,
+    );
     return Platform.OS !== "android" && themeIds[appearance] === "material-you" && palettes
       ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
       : base;
@@ -236,9 +245,11 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const systemColorsActive =
     Platform.OS !== "android" && themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
+  const accentColor = normalizeCustomAccentHex(storedPreferences?.accentColor);
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
+    accentColor,
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
@@ -302,6 +313,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setTabletNavigationSide = (value: TabletNavigationSide) =>
     updatePreferences({ tabletNavigationSide: value });
 
+  const setAccentColor = (value: string | null) => {
+    updateThemePreferences({ accentColor: normalizeCustomAccentHex(value) });
+  };
+
   const setBaseFontSize = (value: number) => {
     applyThemeRuntime({ ...currentRuntimeState(), baseFontSize: value });
     updatePreferences({ baseFontSize: value });
@@ -341,6 +356,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeId,
       themeIds,
       themeMode,
+      accentColor,
+      setAccentColor,
       androidNavigationStyle,
       setAndroidNavigationStyle,
       tabletNavigationSide,
@@ -373,6 +390,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeId,
       themeIds,
       themeMode,
+      accentColor,
+      setAccentColor,
       androidNavigationStyle,
       setAndroidNavigationStyle,
       tabletNavigationSide,

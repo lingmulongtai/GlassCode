@@ -4,6 +4,7 @@ import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
@@ -40,10 +41,13 @@ export function AndroidHeaderIconButton(props: {
   readonly selected?: boolean;
   readonly iconScale?: number;
 }) {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { iconSize } = useAndroidControlSizing();
   const [pressed, setPressed] = useState(false);
   const isDark = themeAppearance === "dark";
+  const selectedAction = themeVariables?.["--color-prominent-action"] ?? "#2F6BFF";
+  const selectedPrimary = themeVariables?.["--color-primary"] ?? "#6E9BFF";
+  const selectedFg = themeVariables?.["--color-prominent-action-foreground"] ?? "#FFFFFF";
   const disabled = Boolean(props.disabled);
   const buttonDiameter = 44;
   const resolvedIcon =
@@ -80,21 +84,21 @@ export function AndroidHeaderIconButton(props: {
         cornerRadius={buttonDiameter / 2}
         tintColor={
           props.selected
-            ? "rgba(47, 107, 255, 0.88)"
+            ? themeColorWithAlpha(selectedAction, 0.88)
             : isDark
               ? "rgba(40, 44, 56, 0.56)"
               : "rgba(255, 255, 255, 0.72)"
         }
         fallbackColor={
           props.selected
-            ? "rgba(47, 107, 255, 0.92)"
+            ? themeColorWithAlpha(selectedAction, 0.92)
             : isDark
               ? "rgba(38, 42, 54, 0.72)"
               : "rgba(255, 255, 255, 0.88)"
         }
         rimColor={
           props.selected
-            ? "rgba(138, 176, 255, 0.65)"
+            ? themeColorWithAlpha(selectedPrimary, 0.65)
             : isDark
               ? "rgba(255, 255, 255, 0.16)"
               : "rgba(0, 0, 0, 0.12)"
@@ -112,7 +116,7 @@ export function AndroidHeaderIconButton(props: {
           <SymbolView
             name={resolvedIcon}
             size={Math.round(iconSize * 0.9 * (props.iconScale ?? 1))}
-            tintColor={props.selected ? "#FFFFFF" : isDark ? "#FFFFFF" : "#000000"}
+            tintColor={props.selected ? selectedFg : isDark ? "#FFFFFF" : "#000000"}
             type="monochrome"
           />
         </View>

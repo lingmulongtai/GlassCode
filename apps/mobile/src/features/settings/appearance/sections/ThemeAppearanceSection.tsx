@@ -1,6 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react-native";
-import { memo, useId } from "react";
-import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { memo, useId, useState } from "react";
+import { Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
@@ -8,10 +8,13 @@ import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@t3tools/shared
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
+import { Button } from "../../../../components/ui/Button";
 import { GlassSurface } from "../../../../components/ui/GlassSurface";
+import { GLASS_ACCENT_PRESETS, normalizeCustomAccentHex } from "../../../../lib/liquidGlassTheme";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
+  themeColorWithAlpha,
   type MobileThemeAppearance,
   type MobileThemeId,
   type MobileThemeIds,
@@ -280,8 +283,9 @@ function ModeCard(props: {
   readonly themeIds: MobileThemeIds;
 }) {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const accentPrimary = themeVariables?.["--color-primary"] ?? "#2F6BFF";
   const body = (
     <>
       <ModePreview mode={props.mode} themeIds={props.themeIds} />
@@ -315,11 +319,7 @@ function ModeCard(props: {
           refraction={0.22}
           rimColor={props.selected ? "rgba(0, 0, 0, 0)" : undefined}
           tintColor={
-            props.selected
-              ? isDark
-                ? "rgba(32, 52, 96, 0.56)"
-                : "rgba(224, 236, 255, 0.78)"
-              : undefined
+            props.selected ? themeColorWithAlpha(accentPrimary, isDark ? 0.28 : 0.18) : undefined
           }
           className="gap-2 p-2.5"
         >
@@ -380,6 +380,162 @@ function SectionLabel({ children }: { readonly children: string }) {
   );
 }
 
+const ACCENT_PRESET_LABELS: Readonly<Record<string, string>> = {
+  blue: msg("Blue", { $context: "accent color name" }),
+  cyan: msg("Cyan", { $context: "accent color name" }),
+  teal: msg("Teal", { $context: "accent color name" }),
+  emerald: msg("Emerald", { $context: "accent color name" }),
+  violet: msg("Violet", { $context: "accent color name" }),
+  pink: msg("Pink", { $context: "accent color name" }),
+  rose: msg("Rose", { $context: "accent color name" }),
+  amber: msg("Amber", { $context: "accent color name" }),
+};
+
+function swatchCheckTint(hex: string): "#FFFFFF" | "#000000" {
+  const cleaned = hex.replace(/^#/, "");
+  if (cleaned.length !== 6) return "#FFFFFF";
+  const r = Number.parseInt(cleaned.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(cleaned.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(cleaned.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? "#000000" : "#FFFFFF";
+}
+
+function AccentColorSection() {
+  const gt = useGT();
+  const resolve = useMessages();
+  const { accentColor, isReady, setAccentColor, themeAppearance, themeVariables } =
+    useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const [customHex, setCustomHex] = useState(accentColor ?? "");
+  const [syncedAccent, setSyncedAccent] = useState(accentColor);
+  if (syncedAccent !== accentColor) {
+    setSyncedAccent(accentColor);
+    setCustomHex(accentColor ?? "");
+  }
+  const normalizedDraft = normalizeCustomAccentHex(customHex);
+  const canApplyDraft =
+    isReady && normalizedDraft !== null && normalizedDraft !== (accentColor ?? null);
+  const activeSwatch =
+    accentColor ?? themeVariables?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
+  const ringBorder = isDark ? "rgba(255, 255, 255, 0.9)" : "rgba(0, 0, 0, 0.85)";
+  const inputBorder = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.14)";
+
+  return (
+    <View className="gap-2.5">
+      <SectionLabel>{gt("Accent color")}</SectionLabel>
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={24}
+        blurRadius={22}
+        refraction={0.22}
+        className="gap-3.5 p-4"
+      >
+        <View className="flex-row flex-wrap items-center gap-2.5">
+          {GLASS_ACCENT_PRESETS.map((preset) => {
+            const swatch = isDark ? preset.swatchDark : preset.swatchLight;
+            const selected =
+              preset.hex === null
+                ? accentColor === null
+                : accentColor?.toUpperCase() === preset.hex.toUpperCase();
+            const label = resolve(ACCENT_PRESET_LABELS[preset.id] ?? preset.id);
+            return (
+              <Pressable
+                key={preset.id}
+                accessibilityLabel={gt("{color} accent color", { color: label })}
+                accessibilityRole="button"
+                accessibilityState={{ selected, disabled: !isReady }}
+                disabled={!isReady}
+                onPress={() => setAccentColor(preset.hex)}
+                className="active:scale-[0.94]"
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: swatch,
+                  borderWidth: selected ? 2.5 : 1,
+                  borderColor: selected
+                    ? ringBorder
+                    : isDark
+                      ? "rgba(255, 255, 255, 0.22)"
+                      : "rgba(0, 0, 0, 0.14)",
+                }}
+              >
+                {selected ? (
+                  <SymbolView
+                    name="checkmark"
+                    size={16}
+                    tintColor={swatchCheckTint(swatch)}
+                    weight="bold"
+                  />
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <View className="flex-row items-center gap-2">
+          <View
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: 12,
+              backgroundColor: normalizedDraft ?? activeSwatch,
+              borderWidth: 1,
+              borderColor: isDark ? "rgba(255, 255, 255, 0.24)" : "rgba(0, 0, 0, 0.16)",
+            }}
+          />
+          <TextInput
+            value={customHex}
+            onChangeText={setCustomHex}
+            onSubmitEditing={() => {
+              if (canApplyDraft) setAccentColor(normalizedDraft);
+            }}
+            placeholder={gt("#38BDF8 (custom hex)")}
+            placeholderTextColor={isDark ? "rgba(255, 255, 255, 0.45)" : "rgba(0, 0, 0, 0.45)"}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            editable={isReady}
+            maxLength={7}
+            returnKeyType="done"
+            style={{
+              flex: 1,
+              minHeight: 40,
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: inputBorder,
+              paddingHorizontal: 12,
+              color: themeVariables?.["--color-foreground"] ?? (isDark ? "#FFFFFF" : "#000000"),
+              backgroundColor: isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(0, 0, 0, 0.04)",
+              fontSize: 14,
+            }}
+          />
+          <Button
+            tone="primary"
+            size="compact"
+            label={gt("Apply")}
+            disabled={!canApplyDraft}
+            onPress={() => {
+              if (normalizedDraft) setAccentColor(normalizedDraft);
+            }}
+          />
+          {accentColor !== null ? (
+            <Button
+              tone="secondary"
+              size="compact"
+              label={gt("Reset")}
+              disabled={!isReady}
+              onPress={() => setAccentColor(null)}
+            />
+          ) : null}
+        </View>
+      </GlassSurface>
+    </View>
+  );
+}
+
 export function ThemeAppearanceSection() {
   const gt = useGT();
   const m = useMessages();
@@ -411,6 +567,8 @@ export function ThemeAppearanceSection() {
           ))}
         </View>
       </View>
+
+      <AccentColorSection />
 
       {Platform.OS === "android" ? null : (
         <View className="gap-3">

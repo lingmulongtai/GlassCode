@@ -3,6 +3,7 @@ import { Platform, Pressable, View } from "react-native";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { resolveScaledTextRole } from "../../lib/appearancePreferences";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { isAppSymbolName, SymbolView } from "./AppSymbol.android";
 import { AppText } from "./AppText";
@@ -164,7 +165,8 @@ function GlassMenuRows(
   const muted = colors["--color-foreground-muted"];
   const danger = colors["--color-danger-foreground"];
   const pressedFill = isDark ? "rgba(3, 6, 14, 0.48)" : "rgba(0, 0, 0, 0.06)";
-  const selectedFill = isDark ? "rgba(47, 107, 255, 0.22)" : "rgba(47, 107, 255, 0.12)";
+  const primaryColor = colors?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
+  const selectedFill = themeColorWithAlpha(primaryColor, isDark ? 0.22 : 0.14);
   const rowMinHeight = Math.max(44, Math.round(menuItemHeight * 0.92));
 
   return (
