@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.0"
+            VERSION="2.4.12"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -164,6 +164,8 @@ jobs:
             app.config.test.ts \
             src/lib/liquidGlass.test.ts \
             src/lib/mobileTheme.test.ts \
+            src/features/github/githubDashboardModel.test.ts \
+            src/features/layout/workspace/navigation-tab-order.test.ts \
             src/features/updates/github-apk-updates.test.ts \
             src/dependency-graph.test.ts
 
@@ -271,7 +273,7 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           set -euo pipefail
-          ./gradlew :t3-liquid-glass:testDebugUnitTest assembleRelease \
+          ./gradlew :t3-liquid-glass:testDebugUnitTest :t3-native-controls:testDebugUnitTest assembleRelease \
             -I ci-ccache.gradle \
             -PreactNativeArchitectures="${REACT_NATIVE_ARCHITECTURES}" \
             --build-cache \
@@ -337,8 +339,9 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### Highlights
-          - **Native AGSL Liquid Glass** (\`modules/t3-liquid-glass\`): real-time edge refraction, chromatic dispersion, specular rim highlights, and dual-channel wallpaper/content backdrop sampling.
-          - **CodexBar-android UI & Controls**: floating Glisse \`GlassNavigationBar\` with live horizontal swipe pager sync, \`GlassTopBar\` scrim headers, frosted glass composer, Glisse switches/sliders/segmented controls, and \`SegmentTick\` haptics.
+          - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
+          - **Native AGSL Liquid Glass** (\`modules/t3-liquid-glass\`): real-time edge refraction, chromatic dispersion, specular rim highlights, dual-channel wallpaper/content backdrop sampling, pure \`#FFFFFF\` / \`#000000\` high-contrast glass ink, and bottom-to-top alpha \`0%\` fade gradient composer.
+          - **Floating Navigation, Transitions & Tablet Ergonomics**: Glisse \`GlassNavigationBar\` with cold-start layout stability and 1:1 press-and-hold tab scrubbing, stationary top header with seam-free fade transitions, **All-time** Usage window (\`24h / 7d / 30d / 90d / All\`), overhauled Android tablet split-view layout, and **Left / Right** tablet sidebar & navigation placement.
           - **Daily Unsplash Wallpaper & Dev Glass Tuning**: curated daily photography rotation + optional personal Unsplash API key and live 4-group × 8-parameter AGSL tuning in **Settings → Appearance**.
           - **Coexistence & Automatic In-App Updates**: installs side-by-side as \`com.lingmulongtai.glasscode\` alongside official T3 Code, with T3 Connect + LAN/Tailscale support, automatic background GitHub Release APK downloads, SHA-256 verification, and Android \`PackageInstaller\` updates in **Settings → About**.
 
