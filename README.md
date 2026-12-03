@@ -5,7 +5,7 @@
     An unofficial Android fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> featuring a Jetpack Compose Liquid Glass UI, an integrated GitHub dashboard, Android tablet split-view improvements, and automated signed APK releases.
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.13)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.14)</a>
     ·
     <a href="#original-t3-code-vs-glasscode-dark-liquid-glass">UI Comparison</a>
     ·
@@ -159,6 +159,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **G4 Continuous Liquid Glass, Richer Thread Cards, Pull-to-Refresh, Voice Draft Preview & GitHub/Notification Fixes (`v2.4.14`)**: Applied `$L^5$` superellipse G4 curvature across native/Compose Liquid Glass surfaces, menus, dialogs, and static loading skeletons; deepened dark header scrim and Model Settings canvas contrast; enriched Chats rows with project, branch, PR, and model metadata; added chat pull-to-refresh and draft text/attachment visibility during voice input; and fixed GitHub public-profile auto-fallback, real commit/activity counts, widget-edit `Done` visibility, and false Android notification registration alerts.
 - **Fixed Android Fabric `topSelect` Event Crash (`v2.4.13`)**: Resolved `Invariant Violation: Event cannot be both direct and bubbling: topSelect` when opening **Settings** or **Usage** by renaming the native event registration in `T3LiquidGlassModule`, `T3GlassComposeControls`, and `SegmentedControl.android.tsx` to `onSegmentSelect` with regression coverage in `liquidGlass.test.ts`.
 - **Stationary Unified Headers & Zero Dark Scrim Seam**: Replaced jumping native Stack header transitions with stationary glass headers and fade transitions so list, detail, review, and tablet split-pane boundaries remain visually seamless.
 - **Alpha-Fade Thread Composer Gradient**: Rebuilt the message input overlay fade using exact alpha `0%` background stops instead of solid opaque strips over wallpaper images.
@@ -172,7 +173,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.13.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.14.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally

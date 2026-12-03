@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.13"
+            VERSION="2.4.14"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -337,6 +337,13 @@ jobs:
           ## GlassCode ${TAG} (Android Liquid Glass Edition)
 
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
+
+          ### What's New in ${TAG}
+          - **G4 Continuous Curvature (\`L^5\` Superellipse)**: Applied curvature-continuous corners and superellipse AGSL lens refraction across headers, cards, pills, tab bar, menus, and dialogs.
+          - **Deepened Header Scrim & Smoked Dark Contrast**: Extended header backdrop scrim and conversation canvas veil so controls, badges, and Model Settings keep dark contrast without washing out.
+          - **Liquid Glass Menus, Dialogs & Loading Skeletons**: Converted anchored dropdowns (\`+\` attachment menu, overflow menus) and alert/prompt dialogs to G4 Liquid Glass, and added static G4 Liquid Glass loading skeletons across Chats, Chat feed, GitHub, Usage, Archive, and Files.
+          - **Richer Thread Cards, Pull-to-Refresh & Voice Input Context**: Enriched Chats rows with project, environment, branch, PR, and model metadata; added pull-to-refresh on chat threads; and kept draft text & attachments visible while dictating.
+          - **GitHub Dashboard & Notification Fixes**: Auto-fallback to public GitHub profile without initial RPC error flash, exact \`<tool-tip>\` & GitHub Search commit/activity counts, inline \`Done\` button when editing widgets, and fixed false T3 Connect registration alerts when enabling Android notifications.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
