@@ -15,6 +15,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { hexWithAlpha, readableTechAccent, resolveGitHubTechStyle } from "./githubTechCatalog";
 import { computeCalendarStats } from "./githubDashboardModel";
 
 const WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
@@ -339,6 +340,9 @@ export function GitHubStackCard({
   readonly extras: GitHubProfileExtras | null;
 }) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+
   const topLanguages = useMemo(() => {
     const counts = new Map<string, number>();
     for (const repo of repositories) {
@@ -350,48 +354,176 @@ export function GitHubStackCard({
       .slice(0, 10);
   }, [repositories]);
 
+  const totalLanguageRepos = useMemo(
+    () => topLanguages.reduce((sum, [, count]) => sum + count, 0),
+    [topLanguages],
+  );
+
   const readmeStack = extras?.stack ?? [];
   const learning = extras?.learning ?? [];
+  const totalBadgeCount = topLanguages.length + readmeStack.length;
+
+  const renderTechBadge = (
+    rawName: string,
+    suffix?: string,
+    trailingSymbol?: "star",
+  ) => {
+    const style = resolveGitHubTechStyle(rawName);
+    const accent = readableTechAccent(style.color, isDark);
+    const badgeBg = hexWithAlpha(style.color, isDark ? 0.24 : 0.16);
+    const badgeBorder = hexWithAlpha(style.color, isDark ? 0.55 : 0.42);
+    const pillBorder = hexWithAlpha(style.color, isDark ? 0.36 : 0.28);
+
+    return (
+      <GlassSurface
+        key={rawName}
+        cornerRadius={16}
+        className="flex-row items-center gap-2 px-2.5 py-1.5"
+        style={{ borderColor: pillBorder, borderWidth: 1 }}
+      >
+        <View
+          style={{
+            width: 22,
+            height: 22,
+            borderRadius: 7,
+            backgroundColor: badgeBg,
+            borderColor: badgeBorder,
+            borderWidth: 1,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {style.symbol ? (
+            <SymbolView name={style.symbol} size={13} tintColor={accent} />
+          ) : (
+            <Text
+              textRole="caption"
+              style={{
+                color: accent,
+                fontSize: style.monogram.length >= 3 ? 9 : 10,
+                fontWeight: "700",
+                letterSpacing: -0.2,
+              }}
+            >
+              {style.monogram}
+            </Text>
+          )}
+        </View>
+        <View className="flex-row items-center gap-1.5">
+          <Text textRole="footnote" className="font-t3-semibold text-foreground">
+            {rawName}
+          </Text>
+          {suffix ? (
+            <Text textRole="caption" style={{ color: accent, fontWeight: "600" }}>
+              {suffix}
+            </Text>
+          ) : null}
+          {trailingSymbol ? (
+            <SymbolView name={trailingSymbol} size={11} tintColor={accent} />
+          ) : null}
+        </View>
+      </GlassSurface>
+    );
+  };
 
   return (
     <GlassSurface
       tuningGroup="containers"
       backdropChannel="wallpaper"
       cornerRadius={24}
-      className="gap-3 p-4"
+      className="gap-3.5 p-4"
     >
-      <Text textRole="headline" className="font-t3-semibold text-foreground">
-        {gt("Tech stack")}
-      </Text>
+      <View className="flex-row items-center justify-between gap-2">
+        <View className="flex-row items-center gap-2.5">
+          <View
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 9,
+              backgroundColor: hexWithAlpha("#38BDF8", isDark ? 0.22 : 0.16),
+              borderColor: hexWithAlpha("#38BDF8", isDark ? 0.45 : 0.32),
+              borderWidth: 1,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <SymbolView
+              name="cube"
+              size={15}
+              tintColor={readableTechAccent("#38BDF8", isDark)}
+            />
+          </View>
+          <Text textRole="headline" className="font-t3-semibold text-foreground">
+            {gt("Tech stack")}
+          </Text>
+        </View>
+        {totalBadgeCount > 0 ? (
+          <GlassSurface cornerRadius={12} className="px-2.5 py-0.5">
+            <Text textRole="caption" className="font-t3-semibold text-foreground-secondary">
+              {totalBadgeCount}
+            </Text>
+          </GlassSurface>
+        ) : null}
+      </View>
 
-      {readmeStack.length > 0 ? (
-        <View className="flex-row flex-wrap gap-1.5">
-          {readmeStack.map((token) => (
-            <GlassSurface key={token} cornerRadius={14} className="px-3 py-1">
-              <Text textRole="footnote" className="font-t3-semibold text-foreground">
-                {token}
-              </Text>
-            </GlassSurface>
-          ))}
+      {topLanguages.length > 0 && totalLanguageRepos > 0 ? (
+        <View className="gap-2.5">
+          <View
+            style={{
+              height: 9,
+              borderRadius: 999,
+              overflow: "hidden",
+              flexDirection: "row",
+              gap: 2,
+              backgroundColor: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)",
+            }}
+          >
+            {topLanguages.map(([language, count]) => {
+              const style = resolveGitHubTechStyle(language);
+              return (
+                <View
+                  key={language}
+                  style={{
+                    flex: Math.max(1, count),
+                    backgroundColor: style.color,
+                    borderRadius: 999,
+                  }}
+                />
+              );
+            })}
+          </View>
+
+          <View className="flex-row flex-wrap gap-2">
+            {topLanguages.map(([language, count]) => {
+              const share = Math.max(1, Math.round((count / totalLanguageRepos) * 100));
+              return renderTechBadge(language, `${share}% · ${count}`);
+            })}
+          </View>
         </View>
       ) : null}
 
-      {topLanguages.length > 0 ? (
-        <View className="flex-row flex-wrap gap-1.5">
-          {topLanguages.map(([language, count]) => (
-            <GlassSurface key={language} cornerRadius={14} className="px-3 py-1">
-              <Text textRole="footnote" className="font-t3-medium text-foreground">
-                {language} · {count}
-              </Text>
-            </GlassSurface>
-          ))}
+      {readmeStack.length > 0 ? (
+        <View className="gap-2">
+          {topLanguages.length > 0 ? (
+            <Text textRole="caption" className="font-t3-semibold text-foreground-secondary">
+              {gt("Tools & frameworks")}
+            </Text>
+          ) : null}
+          <View className="flex-row flex-wrap gap-2">
+            {readmeStack.map((token) => renderTechBadge(token))}
+          </View>
         </View>
       ) : null}
 
       {learning.length > 0 ? (
-        <Text textRole="footnote" className="text-foreground">
-          {gt("Learning: {items}", { items: learning.join(", ") })}
-        </Text>
+        <View className="gap-2">
+          <Text textRole="caption" className="font-t3-semibold text-foreground-secondary">
+            {gt("Exploring")}
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            {learning.map((token) => renderTechBadge(token, undefined, "star"))}
+          </View>
+        </View>
       ) : null}
 
       {readmeStack.length === 0 && topLanguages.length === 0 ? (

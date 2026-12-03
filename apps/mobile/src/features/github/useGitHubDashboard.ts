@@ -1,3 +1,4 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type {
   GitHubDashboardProfile,
@@ -19,12 +20,13 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Clipboard from "expo-clipboard";
 import { msg } from "gt-react-native";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { StoredGitHubDashboardLayout } from "../../persistence/mobile-preferences";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -38,6 +40,21 @@ import {
   type GitHubDashboardLayout,
   type GitHubWidget,
 } from "./githubDashboardModel";
+import {
+  clearMobileGitHubToken,
+  fetchAuthenticatedMobileGitHubDashboard,
+  getMobileGitHubTokenSnapshot,
+  hydrateMobileGitHubToken,
+  saveMobileGitHubToken,
+  subscribeMobileGitHubToken,
+} from "./mobileGitHubAuth";
+import {
+  canAttemptServerTokenSync,
+  isAutoServerTokenSyncSuppressed,
+  resetAttemptedServerTokenSync,
+  suppressAutoServerTokenSync,
+  syncGitHubTokenFromConnectedEnvironment,
+} from "./serverGitHubTokenBridge";
 
 const FALLBACK_DETAIL_MSG = msg("Loaded public GitHub profile fallback.");
 const UNSUPPORTED_DASHBOARD_ERROR_MSG = msg(
@@ -146,6 +163,79 @@ export interface GitHubSignInCopy {
 function commandFailureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   return error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : String(error);
+}
+
+function stableNegativeRepoId(fullName: string): number {
+  let hash = 2166136261;
+  const normalized = fullName.toLowerCase();
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return -1 - ((hash >>> 0) % 1_000_000_000);
+}
+
+function extractWorkspaceGitHubRepositories(
+  projects: ReadonlyArray<EnvironmentProject>,
+): ReadonlyArray<GitHubDashboardRepository> {
+  const seen = new Set<string>();
+  const repos: GitHubDashboardRepository[] = [];
+
+  for (const project of projects) {
+    if (project.archivedAt != null) continue;
+    const identity = project.repositoryIdentity;
+    if (!identity) continue;
+    const canonical = (identity.origin?.canonicalKey ?? identity.canonicalKey).trim();
+    const isGitHub =
+      identity.provider === "github" || canonical.toLowerCase().startsWith("github.com/");
+    if (!isGitHub) continue;
+
+    let fullName = "";
+    if (canonical.toLowerCase().startsWith("github.com/")) {
+      fullName = canonical.slice("github.com/".length).replace(/^\/+|\/+$/g, "");
+    } else if (identity.owner && identity.name) {
+      fullName = `${identity.owner}/${identity.name}`;
+    } else if (identity.webUrl) {
+      const match = /github\.com\/([^/]+\/[^/?#]+)/i.exec(identity.webUrl);
+      if (match?.[1]) fullName = match[1].replace(/\.git$/i, "");
+    }
+    const parts = fullName.split("/").filter(Boolean);
+    if (parts.length < 2) continue;
+    const normalizedFullName = `${parts[0]}/${parts[1]}`;
+    const key = normalizedFullName.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    repos.push({
+      id: stableNegativeRepoId(key),
+      fullName: normalizedFullName,
+      isPrivate: true,
+      htmlUrl: identity.webUrl ?? `https://github.com/${normalizedFullName}`,
+      description: null,
+      stars: 0,
+      updatedAt: project.updatedAt ?? null,
+      pushedAt: project.updatedAt ?? null,
+      language: null,
+    });
+  }
+
+  return repos;
+}
+
+function mergeWorkspaceRepositories(
+  result: GitHubDashboardResult | null,
+  workspaceRepos: ReadonlyArray<GitHubDashboardRepository>,
+): GitHubDashboardResult | null {
+  if (!result || result.status !== "authenticated" || workspaceRepos.length === 0) {
+    return result;
+  }
+  const existing = new Set(result.repositories.map((repo) => repo.fullName.toLowerCase()));
+  const missing = workspaceRepos.filter((repo) => !existing.has(repo.fullName.toLowerCase()));
+  if (missing.length === 0) return result;
+  return {
+    ...result,
+    repositories: [...result.repositories, ...missing],
+  };
 }
 
 function resolveTimeZone(): string | undefined {
@@ -420,13 +510,15 @@ async function refreshDashboardFromEnvironments(args: {
 interface DashboardOverrideState {
   readonly signature: string;
   readonly result: GitHubDashboardResult | null;
-  readonly source: "server" | "public-fallback" | null;
+  readonly source: "server" | "mobile-auth" | "public-fallback" | null;
   readonly error: string | null;
 }
 
 export function useGitHubDashboard() {
   const registry = useContext(RegistryContext);
   const { environments } = useWorkspaceState();
+  const projects = useProjects();
+  const serverConfigs = useServerConfigs();
   const connectedEnvironments = useMemo(
     () => environments.filter((env) => env.isEnabled && env.connectionState === "connected"),
     [environments],
@@ -498,10 +590,23 @@ export function useGitHubDashboard() {
   const [overrideState, setOverrideState] = useState<DashboardOverrideState | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [settledAutoFallbackKey, setSettledAutoFallbackKey] = useState<string | null>(null);
+  const [settledMobileAuthKey, setSettledMobileAuthKey] = useState<string | null>(null);
+  const [settledServerSyncKey, setSettledServerSyncKey] = useState<string | null>(null);
+  const [signingInMobileToken, setSigningInMobileToken] = useState(false);
   const [pendingSignIn, setPendingSignIn] = useState<SourceControlSignInPrompt | "starting" | null>(
     null,
   );
   const attemptRef = useRef<SourceControlSignInPrompt | null>(null);
+
+  const mobileToken = useSyncExternalStore(
+    subscribeMobileGitHubToken,
+    getMobileGitHubTokenSnapshot,
+    () => null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted GitHub token from device secure storage on mount
+  useEffect(() => {
+    void hydrateMobileGitHubToken();
+  }, []);
 
   const queryDerived = useMemo(() => {
     let authed: GitHubDashboardResult | null = null;
@@ -556,8 +661,46 @@ export function useGitHubDashboard() {
       : null;
   const serverAuthenticated =
     queryDerived.result?.status === "authenticated" && Boolean(queryDerived.result.profile);
+  const needsMobileAuthFetch =
+    Boolean(mobileToken) &&
+    !serverAuthenticated &&
+    activeOverride?.source !== "mobile-auth";
+  const mobileAuthKey = mobileToken ? `${envSignature}|${mobileToken}|${timeZone ?? ""}` : null;
+  const mobileAuthPending =
+    Boolean(needsMobileAuthFetch) && mobileAuthKey !== null && settledMobileAuthKey !== mobileAuthKey;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads authenticated GitHub dashboard including private commits using the device's stored GitHub token
+  useEffect(() => {
+    if (!mobileToken || !mobileAuthKey || !needsMobileAuthFetch || settledMobileAuthKey === mobileAuthKey) {
+      return;
+    }
+    let cancelled = false;
+    void fetchAuthenticatedMobileGitHubDashboard(mobileToken, timeZone).then((outcome) => {
+      if (cancelled) return;
+      if (outcome.ok) {
+        setOverrideState({
+          signature: envSignature,
+          result: outcome.result,
+          source: "mobile-auth",
+          error: null,
+        });
+      } else if (outcome.unauthorized) {
+        void clearMobileGitHubToken();
+      }
+      setSettledMobileAuthKey(mobileAuthKey);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [envSignature, mobileAuthKey, mobileToken, needsMobileAuthFetch, settledMobileAuthKey, timeZone]);
+
   const needsAutoFallback =
-    connectedIds.length > 0 && !activeOverride && !queryDerived.loading && !serverAuthenticated;
+    connectedIds.length > 0 &&
+    !mobileToken &&
+    !mobileAuthPending &&
+    !activeOverride &&
+    !queryDerived.loading &&
+    !serverAuthenticated;
   const autoFallbackKey = `${envSignature}|${knownLogin ?? ""}`;
   const autoFallbackPending =
     needsAutoFallback &&
@@ -605,11 +748,90 @@ export function useGitHubDashboard() {
     timeZone,
   ]);
 
-  const data = activeOverride
+  const hasAttemptableServerTokenSync = Boolean(
+    registry &&
+    connectedIds.length > 0 &&
+    mobileToken === null &&
+    !serverAuthenticated &&
+    !queryDerived.loading &&
+    !isAutoServerTokenSyncSuppressed() &&
+    connectedIds.some((environmentId) => {
+      const fallbackCwd =
+        projects.find((project) => project.environmentId === environmentId)?.workspaceRoot ?? null;
+      return (
+        (serverConfigs.get(environmentId) !== undefined || fallbackCwd !== null) &&
+        canAttemptServerTokenSync(registry, environmentId, fallbackCwd)
+      );
+    }),
+  );
+  const serverSyncPending =
+    hasAttemptableServerTokenSync && settledServerSyncKey !== envSignature;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- automatically syncs GitHub CLI auth from connected T3 Code servers so private repos and commits load without manual phone login
+  useEffect(() => {
+    if (!registry || !hasAttemptableServerTokenSync || settledServerSyncKey === envSignature) {
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      for (const environmentId of connectedIds) {
+        if (cancelled) return;
+        const fallbackCwd =
+          projects.find((project) => project.environmentId === environmentId)?.workspaceRoot ??
+          null;
+        const token = await syncGitHubTokenFromConnectedEnvironment({
+          registry,
+          environmentId,
+          fallbackCwd,
+        });
+        if (!token || cancelled) continue;
+        const outcome = await fetchAuthenticatedMobileGitHubDashboard(token, timeZone, true);
+        if (cancelled) return;
+        if (outcome.ok) {
+          await saveMobileGitHubToken(token);
+          if (cancelled) return;
+          setOverrideState({
+            signature: envSignature,
+            result: outcome.result,
+            source: "mobile-auth",
+            error: null,
+          });
+          setSettledServerSyncKey(envSignature);
+          return;
+        }
+      }
+      if (!cancelled) {
+        setSettledServerSyncKey(envSignature);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    connectedIds,
+    envSignature,
+    hasAttemptableServerTokenSync,
+    projects,
+    registry,
+    settledServerSyncKey,
+    timeZone,
+  ]);
+
+  const rawData = activeOverride
     ? activeOverride.result
     : serverAuthenticated
       ? queryDerived.result
       : (cachedFallback ?? (autoFallbackPending ? null : queryDerived.result));
+  const workspaceGitHubRepos = useMemo(
+    () => extractWorkspaceGitHubRepositories(projects),
+    [projects],
+  );
+  const data = useMemo(
+    () => mergeWorkspaceRepositories(rawData, workspaceGitHubRepos),
+    [rawData, workspaceGitHubRepos],
+  );
   const source = activeOverride
     ? activeOverride.source
     : serverAuthenticated
@@ -623,7 +845,9 @@ export function useGitHubDashboard() {
       ? null
       : queryDerived.error;
   const loading =
-    (queryDerived.loading || autoFallbackPending) && !activeOverride?.result && !cachedFallback;
+    (queryDerived.loading || mobileAuthPending || autoFallbackPending || serverSyncPending) &&
+    !activeOverride?.result &&
+    (!cachedFallback || Boolean(mobileToken));
 
   const persistLoginCandidate = discoveredLogin ?? data?.profile?.login ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the discovered GitHub login to mobile preferences so cold opens can fall back immediately
@@ -640,8 +864,30 @@ export function useGitHubDashboard() {
   }, [persistLoginCandidate, preferencesResult, savePreferences]);
 
   const refresh = async () => {
-    if (connectedIds.length === 0) return;
+    if (connectedIds.length === 0 && !mobileToken) return;
     setRefreshing(true);
+    resetAttemptedServerTokenSync();
+    setSettledServerSyncKey(null);
+    if (mobileToken) {
+      const mobileOutcome = await fetchAuthenticatedMobileGitHubDashboard(
+        mobileToken,
+        timeZone,
+        true,
+      );
+      if (mobileOutcome.ok) {
+        setOverrideState({
+          signature: envSignature,
+          result: mobileOutcome.result,
+          source: "mobile-auth",
+          error: null,
+        });
+        setRefreshing(false);
+        return;
+      }
+      if (mobileOutcome.unauthorized) {
+        await clearMobileGitHubToken();
+      }
+    }
     const fallbackLogin = knownLogin ?? resolveGitHubAccountFromRegistry(registry, connectedIds);
     const outcome = await refreshDashboardFromEnvironments({
       environmentIds: connectedIds,
@@ -649,6 +895,31 @@ export function useGitHubDashboard() {
       fetchDashboard: fetchDashboard as FetchDashboardCommand,
       fallbackLogin,
     });
+    if (outcome.source !== "server" && registry && connectedIds.length > 0) {
+      for (const environmentId of connectedIds) {
+        const fallbackCwd =
+          projects.find((project) => project.environmentId === environmentId)?.workspaceRoot ??
+          null;
+        const token = await syncGitHubTokenFromConnectedEnvironment({
+          registry,
+          environmentId,
+          fallbackCwd,
+        });
+        if (!token) continue;
+        const syncedOutcome = await fetchAuthenticatedMobileGitHubDashboard(token, timeZone, true);
+        if (syncedOutcome.ok) {
+          await saveMobileGitHubToken(token);
+          setOverrideState({
+            signature: envSignature,
+            result: syncedOutcome.result,
+            source: "mobile-auth",
+            error: null,
+          });
+          setRefreshing(false);
+          return;
+        }
+      }
+    }
     setOverrideState({
       signature: envSignature,
       result: outcome.result,
@@ -656,6 +927,38 @@ export function useGitHubDashboard() {
       error: outcome.error,
     });
     setRefreshing(false);
+  };
+
+  const signInWithMobileToken = async (
+    rawToken: string,
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> => {
+    const trimmed = rawToken.trim();
+    if (!trimmed) {
+      return { ok: false, error: m(msg("Enter a GitHub personal access token.")) };
+    }
+    setSigningInMobileToken(true);
+    const outcome = await fetchAuthenticatedMobileGitHubDashboard(trimmed, timeZone, true);
+    if (!outcome.ok) {
+      setSigningInMobileToken(false);
+      return { ok: false, error: outcome.error };
+    }
+    await saveMobileGitHubToken(trimmed);
+    setOverrideState({
+      signature: envSignature,
+      result: outcome.result,
+      source: "mobile-auth",
+      error: null,
+    });
+    setSigningInMobileToken(false);
+    return { ok: true };
+  };
+
+  const signOutMobileGitHub = async () => {
+    suppressAutoServerTokenSync();
+    await clearMobileGitHubToken();
+    setOverrideState(null);
+    setSettledMobileAuthKey(null);
+    setSettledAutoFallbackKey(null);
   };
 
   const loadPublicFallback = async () => {
@@ -779,6 +1082,8 @@ export function useGitHubDashboard() {
     source,
     discoveredLogin: knownLogin,
     canServerSignIn,
+    mobileAuthenticated: source === "mobile-auth",
+    signingInMobileToken,
     signingIn: pendingSignIn !== null,
     signingInCode: pendingSignIn && pendingSignIn !== "starting" ? pendingSignIn.userCode : null,
     layout,
@@ -786,6 +1091,8 @@ export function useGitHubDashboard() {
     resetLayout,
     refresh,
     loadPublicFallback,
+    signInWithMobileToken,
+    signOutMobileGitHub,
     startServerSignIn,
     cancelServerSignIn,
   };

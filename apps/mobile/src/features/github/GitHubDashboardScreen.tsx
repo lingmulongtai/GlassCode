@@ -1,8 +1,9 @@
 import type { GitHubDashboardRepository } from "@t3tools/contracts";
 import { isGitHubRepositoryUrl } from "@t3tools/shared/githubProfileParsers";
+import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -53,6 +54,7 @@ import {
   type GitHubWidgetKind,
 } from "./githubDashboardModel";
 import { useGitHubDashboard } from "./useGitHubDashboard";
+import { GITHUB_NEW_TOKEN_URL } from "./mobileGitHubAuth";
 
 type GitHubSubpage = "profile" | "repositories" | "starred" | "widgets" | "pins";
 
@@ -94,6 +96,9 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const [editingWidgets, setEditingWidgets] = useState(false);
   const [repoSearch, setRepoSearch] = useState("");
   const [repoSort, setRepoSort] = useState<GitHubRepositorySort>("updated");
+  const [tokenModalOpen, setTokenModalOpen] = useState(false);
+  const [tokenInput, setTokenInput] = useState("");
+  const [tokenError, setTokenError] = useState<string | null>(null);
 
   const dashboard = useGitHubDashboard();
   const { data, layout } = dashboard;
@@ -201,6 +206,25 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           onPress: () => setEditingWidgets(true),
         });
       }
+      if (dashboard.source === "public-fallback") {
+        actions.push({
+          accessibilityLabel: gt("Sign in to GitHub"),
+          icon: "person.badge.plus",
+          overflowOnly: true,
+          onPress: () => {
+            setTokenError(null);
+            setTokenModalOpen(true);
+          },
+        });
+      } else if (dashboard.mobileAuthenticated) {
+        actions.push({
+          accessibilityLabel: gt("Sign out of GitHub"),
+          icon: "person.fill.xmark",
+          destructive: true,
+          overflowOnly: true,
+          onPress: () => void dashboard.signOutMobileGitHub(),
+        });
+      }
     }
     if (props.onOpenSettings) {
       actions.push({
@@ -210,7 +234,14 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
       });
     }
     return actions;
-  }, [authenticated, dashboard, editingWidgets, gt, props.onOpenSettings, subpage]);
+  }, [
+    authenticated,
+    dashboard,
+    editingWidgets,
+    gt,
+    props.onOpenSettings,
+    subpage,
+  ]);
 
   const moveWidget = (index: number, delta: -1 | 1) => {
     const nextIndex = index + delta;
@@ -431,16 +462,43 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     }
   };
 
+  const openTokenSignInModal = () => {
+    setTokenError(null);
+    setTokenModalOpen(true);
+  };
+
+  const handleSubmitMobileToken = async () => {
+    setTokenError(null);
+    const outcome = await dashboard.signInWithMobileToken(tokenInput);
+    if (outcome.ok) {
+      setTokenInput("");
+      setTokenModalOpen(false);
+    } else {
+      setTokenError(outcome.error);
+    }
+  };
+
   const renderContent = () => {
-    if (dashboard.connectedCount === 0) {
+    if (dashboard.connectedCount === 0 && !dashboard.mobileAuthenticated) {
       return (
-        <EmptyState
-          variant="plain"
-          title={gt("Connect an environment")}
-          detail={gt(
-            "Add an environment in Settings with GitHub connected to view your profile, commit activity, and repositories.",
-          )}
-        />
+        <View className="gap-4">
+          <EmptyState
+            variant="plain"
+            title={gt("Connect an environment")}
+            detail={gt(
+              "Add an environment in Settings with GitHub connected to view your profile, commit activity, and repositories.",
+            )}
+          />
+          <View className="self-center">
+            <Button
+              tone="contrast"
+              size="compact"
+              icon="person.badge.plus"
+              label={gt("Sign in to GitHub")}
+              onPress={openTokenSignInModal}
+            />
+          </View>
+        </View>
       );
     }
 
@@ -502,6 +560,13 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                 }
               />
             ) : null}
+            <Button
+              tone={dashboard.canServerSignIn ? "secondary" : "contrast"}
+              size="compact"
+              icon="person.badge.plus"
+              label={dashboard.canServerSignIn ? gt("Sign in with token") : gt("Sign in with GitHub")}
+              onPress={openTokenSignInModal}
+            />
             {dashboard.discoveredLogin ? (
               <Button
                 tone="secondary"
@@ -520,7 +585,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               />
             ) : null}
             <Button
-              tone={dashboard.canServerSignIn ? "secondary" : "contrast"}
+              tone="secondary"
               size="compact"
               icon="arrow.clockwise"
               label={gt("Retry")}
@@ -761,10 +826,19 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     return (
       <View className="gap-4">
         {dashboard.source === "public-fallback" ? (
-          <GlassSurface cornerRadius={18} className="px-4 py-2.5">
-            <Text textRole="footnote" className="text-foreground">
+          <GlassSurface
+            cornerRadius={18}
+            className="flex-row items-center justify-between gap-3 px-4 py-2.5"
+          >
+            <Text textRole="footnote" className="min-w-0 flex-1 text-foreground">
               {gt("Showing public GitHub profile data.")}
             </Text>
+            <Button
+              tone="contrast"
+              size="compact"
+              label={gt("Sign in")}
+              onPress={openTokenSignInModal}
+            />
           </GlassSurface>
         ) : null}
 
@@ -889,6 +963,111 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           <WallpaperAttributionFooter />
         </View>
       </NativeScrollView>
+      <Modal
+        visible={tokenModalOpen}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => {
+          if (!dashboard.signingInMobileToken) setTokenModalOpen(false);
+        }}
+      >
+        <View className="flex-1 items-center justify-center px-6">
+          <Pressable
+            accessible={false}
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: isDark ? "rgba(2, 5, 12, 0.62)" : "rgba(6, 12, 24, 0.28)" },
+            ]}
+            onPress={() => {
+              if (!dashboard.signingInMobileToken) setTokenModalOpen(false);
+            }}
+          />
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="content"
+            forceNested={false}
+            cornerRadius={28}
+            blurRadius={20}
+            refraction={0.26}
+            tintColor={isDark ? "rgba(22, 26, 38, 0.68)" : "rgba(248, 250, 255, 0.84)"}
+            fallbackColor={isDark ? "rgba(18, 22, 34, 0.94)" : "rgba(255, 255, 255, 0.96)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+            className="w-full max-w-[380px] gap-4 p-6"
+          >
+            <View className="gap-1.5">
+              <Text textRole="headline" className="font-t3-semibold text-foreground">
+                {gt("Sign in to GitHub")}
+              </Text>
+              <Text textRole="footnote" className="text-foreground">
+                {gt(
+                  "Create a GitHub personal access token with repo & read:user scopes to include private commits and repositories.",
+                )}
+              </Text>
+            </View>
+
+            <Button
+              tone="secondary"
+              size="compact"
+              icon="safari"
+              label={gt("Open GitHub token page")}
+              onPress={() => void tryOpenExternalUrl(GITHUB_NEW_TOKEN_URL, "provider-auth")}
+            />
+
+            <View className="gap-2">
+              <View className="flex-row items-center gap-2 rounded-2xl border border-input-border bg-input px-3.5 py-2">
+                <TextInput
+                  value={tokenInput}
+                  onChangeText={setTokenInput}
+                  placeholder="ghp_..."
+                  placeholderTextColor={isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.45)"}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={{ color: ink, flex: 1, fontSize: 15, paddingVertical: 6 }}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Paste")}
+                  onPress={() => {
+                    void Clipboard.getStringAsync().then((clipped) => {
+                      if (clipped) setTokenInput(clipped.trim());
+                    });
+                  }}
+                  className="rounded-xl px-2.5 py-1 active:opacity-70"
+                >
+                  <Text textRole="caption" className="font-t3-semibold text-primary-text">
+                    {gt("Paste")}
+                  </Text>
+                </Pressable>
+              </View>
+              {tokenError ? (
+                <Text textRole="caption" className="text-danger-foreground">
+                  {tokenError}
+                </Text>
+              ) : null}
+            </View>
+
+            <View className="flex-row justify-end gap-2.5">
+              <Button
+                tone="secondary"
+                size="compact"
+                label={gt("Cancel")}
+                disabled={dashboard.signingInMobileToken}
+                onPress={() => setTokenModalOpen(false)}
+              />
+              <Button
+                tone="contrast"
+                size="compact"
+                label={gt("Sign in")}
+                loading={dashboard.signingInMobileToken}
+                disabled={dashboard.signingInMobileToken || !tokenInput.trim()}
+                onPress={() => void handleSubmitMobileToken()}
+              />
+            </View>
+          </GlassSurface>
+        </View>
+      </Modal>
     </ScreenContent>
   );
 

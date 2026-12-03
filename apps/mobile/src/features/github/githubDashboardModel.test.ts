@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type {
   GitHubContributionCalendar,
   GitHubDashboardRepository,
   GitHubRepositoryActivity,
 } from "@t3tools/contracts";
+
+vi.mock("../../state/server", () => ({ serverEnvironment: {} }));
+vi.mock("../../state/terminal", () => ({ terminalEnvironment: {} }));
+
 import {
   computeCalendarStats,
   defaultGitHubDashboardLayout,
@@ -12,6 +16,13 @@ import {
   parsePublicContributionCalendar,
   sortGitHubRepositories,
 } from "./githubDashboardModel";
+import { resolveGitHubTechStyle } from "./githubTechCatalog";
+import {
+  computeMobileGitHubDateWindows,
+  parseAuthenticatedGraphQlContributions,
+  parseAuthenticatedGraphQlRepositoryActivity,
+} from "./mobileGitHubGraphql";
+import { extractGitHubCliTokenFromOutput } from "./serverGitHubTokenBridge";
 
 describe("githubDashboardModel", () => {
   it("seeds pinned repositories into default layout and migrates legacy single-repo widgets", () => {
@@ -197,5 +208,122 @@ describe("githubDashboardModel", () => {
         yearReviews: 5,
       }),
     ).toBeNull();
+  });
+
+  it("computes timezone-aware date windows and parses private GraphQL contributions", () => {
+    const windows = computeMobileGitHubDateWindows(Date.UTC(2026, 11, 3, 15, 0, 0), "UTC");
+    expect(windows.todayIso).toBe("2026-12-03T00:00:00.000Z");
+    expect(windows.weekIso).toBe("2026-11-30T00:00:00.000Z");
+    expect(windows.monthIso).toBe("2026-12-01T00:00:00.000Z");
+    expect(windows.yearIso).toBe("2026-01-01T00:00:00.000Z");
+
+    const parsed = parseAuthenticatedGraphQlContributions({
+      data: {
+        viewer: {
+          isDeveloperProgramMember: true,
+          pinnedItems: { nodes: [{ databaseId: 101 }, { databaseId: null }] },
+          today: { totalCommitContributions: 4, restrictedContributionsCount: 2 },
+          week: { totalCommitContributions: 12, restrictedContributionsCount: 3 },
+          month: { totalCommitContributions: 18, restrictedContributionsCount: 5 },
+          rolling: {
+            contributionCalendar: {
+              totalContributions: 512,
+              weeks: [
+                {
+                  contributionDays: [
+                    {
+                      date: "2026-12-03",
+                      contributionCount: 6,
+                      contributionLevel: "FOURTH_QUARTILE",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+          year: {
+            totalCommitContributions: 320,
+            totalIssueContributions: 14,
+            totalPullRequestContributions: 42,
+            totalPullRequestReviewContributions: 19,
+            restrictedContributionsCount: 80,
+            contributionCalendar: { totalContributions: 475, weeks: [] },
+          },
+        },
+      },
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.pinnedRepositoryIds).toEqual([101]);
+    expect(parsed?.summary.todayCommits).toBe(6);
+    expect(parsed?.summary.weekCommits).toBe(15);
+    expect(parsed?.summary.monthCommits).toBe(23);
+    expect(parsed?.summary.yearCommits).toBe(400);
+    expect(parsed?.summary.restrictedContributionsCount).toBe(80);
+    expect(parsed?.summary.includesPrivateContributions).toBe(true);
+    expect(parsed?.summary.partial).toBe(false);
+
+    const activity = parseAuthenticatedGraphQlRepositoryActivity({
+      data: {
+        viewer: {
+          year: {
+            commits: [
+              {
+                repository: { nameWithOwner: "ryuta/private-repo" },
+                contributions: { nodes: [{ commitCount: 15 }, { commitCount: 5 }] },
+              },
+            ],
+            issues: [],
+            pulls: [
+              {
+                repository: { nameWithOwner: "ryuta/private-repo" },
+                contributions: { totalCount: 3 },
+              },
+            ],
+            reviews: [],
+          },
+        },
+      },
+    });
+    expect(activity?.complete).toBe(true);
+    expect(activity?.counts["ryuta/private-repo"]).toEqual({ commits: 20, contributions: 23 });
+  });
+
+  it("extracts GitHub CLI OAuth tokens and fine-grained PATs from noisy PTY output", () => {
+    expect(
+      extractGitHubCliTokenFromOutput(
+        "PS C:\\Users\\ryuta> gh auth token -h github.com\r\n\u001b[32mgho_1234567890abcdefghijklmnopqr\u001b[0m\r\nPS C:\\Users\\ryuta> exit\r\n",
+      ),
+    ).toBe("gho_1234567890abcdefghijklmnopqr");
+
+    expect(
+      extractGitHubCliTokenFromOutput(
+        "$ gh auth token -h github.com\ngithub_pat_11AAAAAA_0123456789abcdefghijklmnopqrstuvwxyz\n",
+      ),
+    ).toBe("github_pat_11AAAAAA_0123456789abcdefghijklmnopqrstuvwxyz");
+
+    expect(
+      extractGitHubCliTokenFromOutput(
+        "PS C:\\Users\\ryuta> gh auth token -h github.com\r\nno oauth token found for github.com\r\n",
+      ),
+    ).toBeNull();
+  });
+
+  it("resolves brand colors, monograms, and symbols for tech stack items", () => {
+    const ts = resolveGitHubTechStyle("TypeScript");
+    expect(ts.color).toBe("#3178C6");
+    expect(ts.monogram).toBe("TS");
+    expect(ts.symbol).toBe("chevron.left.forwardslash.chevron.right");
+
+    const rn = resolveGitHubTechStyle("React Native");
+    expect(rn.color).toBe("#61DAFB");
+    expect(rn.symbol).toBe("iphone");
+
+    const vueJs = resolveGitHubTechStyle("Vue.js");
+    expect(vueJs.color).toBe("#41B883");
+
+    const custom = resolveGitHubTechStyle("My Custom Engine");
+    expect(custom.color).toMatch(/^#[0-9A-F]{6}$/i);
+    expect(custom.monogram).toBe("MCE");
   });
 });
