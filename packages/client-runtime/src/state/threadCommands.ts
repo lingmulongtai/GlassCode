@@ -160,6 +160,17 @@ export function createThreadEnvironmentAtoms<R, E>(
     );
   });
 
+  const refreshThread = Effect.fn("ThreadCommands.refreshThread")(function* (input: {
+    readonly threadId: ThreadId;
+  }) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const controller = yield* Effect.serviceOption(ThreadHistoryController.ThreadHistoryController);
+    if (Option.isNone(controller)) {
+      return;
+    }
+    return yield* controller.value.refresh(supervisor.target.environmentId, input.threadId);
+  });
+
   // Runs whether or not the server accepted the interrupt, so a stale cached item still
   // settles when Stop had nothing to interrupt; the interrupt's own failure still surfaces.
   // The repair is detached: its lookups must not hold the thread's serial command key, and
@@ -532,6 +543,11 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           `history:${JSON.stringify([environmentId, input.threadId])}`,
       },
+    }),
+    refreshThread: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:refresh",
+      execute: refreshThread,
+      scheduler,
     }),
     uploadFeedback: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:upload-feedback",

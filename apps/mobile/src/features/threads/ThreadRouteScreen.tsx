@@ -437,6 +437,10 @@ function ThreadRouteContent(
     label: "load earlier thread history",
     reportFailure: false,
   });
+  const refreshThread = useAtomCommand(threadEnvironment.refreshThread, {
+    label: "refresh thread",
+    reportFailure: false,
+  });
   const historyControls = (() => {
     const history = selectedThreadDetailState.history;
     if (!selectedThread) {
@@ -584,6 +588,21 @@ function ThreadRouteContent(
       return;
     }
     onReconnectEnvironment(environmentId);
+  };
+  const handleRefreshThread = async () => {
+    if (!selectedThread) {
+      return;
+    }
+    if (routeConnectionState === "disconnected" || routeConnectionState === "error") {
+      handleReconnectEnvironment();
+    }
+    await Promise.allSettled([
+      refreshThread({
+        environmentId: selectedThread.environmentId,
+        input: { threadId: selectedThread.id },
+      }),
+      gitStatus.refetch(),
+    ]);
   };
 
   const gitActionProgressTarget = {
@@ -1109,6 +1128,7 @@ function ThreadRouteContent(
         respondingUserInputId={requests.respondingUserInputId}
         connectionStateLabel={routeConnectionState}
         historyControls={historyControls}
+        onRefreshThread={handleRefreshThread}
         activeThreadBusy={composer.activeThreadBusy}
         canStopThread={awaitingBootstrapTurn || composer.interruptibleRunId !== null}
         queuedRunEdit={composer.queuedRunEdit}

@@ -25,6 +25,7 @@ function handler(
       } satisfies ThreadHistoryController.ThreadHistoryLoadEarlierResult);
     },
     reconcilePendingWork: () => Effect.void,
+    refresh: () => Effect.void,
   };
 }
 
@@ -47,6 +48,27 @@ describe("ThreadHistoryController", () => {
 
       yield* controller.unregister(newerRegistration);
       expect(yield* controller.loadEarlier(ENV, THREAD)).toEqual({ _tag: "noop" });
+    }).pipe(Effect.provide(ThreadHistoryController.layer)),
+  );
+
+  it.effect("forwards refresh to the active registration and no-ops after unregister", () =>
+    Effect.gen(function* () {
+      const controller = yield* ThreadHistoryController.ThreadHistoryController;
+      let refreshed = 0;
+      const registration = yield* controller.register(ENV, THREAD, {
+        ...handler("active"),
+        refresh: () =>
+          Effect.sync(() => {
+            refreshed += 1;
+          }),
+      });
+
+      yield* controller.refresh(ENV, THREAD);
+      expect(refreshed).toBe(1);
+
+      yield* controller.unregister(registration);
+      yield* controller.refresh(ENV, THREAD);
+      expect(refreshed).toBe(1);
     }).pipe(Effect.provide(ThreadHistoryController.layer)),
   );
 });

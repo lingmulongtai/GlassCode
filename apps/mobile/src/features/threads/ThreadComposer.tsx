@@ -31,7 +31,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, ScrollView, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -840,7 +840,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
-          {isExpanded ? editingAttachments : null}
+          {isExpanded || (isVoiceInputPresented && hasEditingAttachments) ? editingAttachments : null}
+          {isVoiceInputPresented && draftMessage.trim().length > 0 ? (
+            <ScrollView
+              style={{ maxHeight: 120 }}
+              contentContainerClassName="px-4 pt-2 pb-1"
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+            >
+              <Text selectable style={{ ...bodyText, color: foregroundColor }}>
+                {draftMessage}
+              </Text>
+            </ScrollView>
+          ) : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
               <SymbolView
@@ -862,6 +874,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               compactEditor.onRowLayout(event);
               setCompactRowWidth(event.nativeEvent.layout.width);
             }}
+            style={showsCompactDictation ? { height: 44, overflow: "hidden" } : undefined}
           >
             <ComposerDictationDraftContent
               className="flex-row items-end"

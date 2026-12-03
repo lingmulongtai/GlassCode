@@ -285,6 +285,7 @@ export interface ThreadDetailScreenProps {
   readonly respondingUserInputId: RuntimeRequestId | null;
   readonly connectionStateLabel: EnvironmentConnectionPhase;
   readonly historyControls?: ThreadFeedHistoryControls;
+  readonly onRefreshThread?: () => Promise<void>;
   readonly activeThreadBusy: boolean;
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
@@ -1614,6 +1615,7 @@ function ThreadDetailBody(
                   }
                   contentMaxWidth={contentMaxWidth}
                   historyControls={props.historyControls}
+                  onRefreshThread={props.onRefreshThread}
                   contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                   layoutVariant={layoutVariant}
                   usesAutomaticContentInsets={props.usesAutomaticContentInsets}

@@ -48,6 +48,7 @@ import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import {
   WorktreePreparingHeader,
   WorktreeSetupCard,
@@ -420,6 +421,7 @@ export interface ThreadFeedProps {
   readonly fitShortFeedToViewport?: boolean;
   readonly contentBottomInset?: number;
   readonly historyControls?: ThreadFeedHistoryControls;
+  readonly onRefreshThread?: () => Promise<void>;
   readonly contentMaxWidth?: number;
   readonly contentSideInsets?: { readonly left: number; readonly right: number };
   readonly layoutVariant?: LayoutVariant;
@@ -3322,6 +3324,25 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const refreshInFlightRef = useRef(false);
+  const handleRefresh = () => {
+    if (!props.onRefreshThread || refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    setIsRefreshing(true);
+    void Promise.resolve(props.onRefreshThread()).finally(() => {
+      refreshInFlightRef.current = false;
+      setIsRefreshing(false);
+    });
+  };
+  const refreshControl = props.onRefreshThread ? (
+    <RefreshControl
+      refreshing={isRefreshing}
+      onRefresh={handleRefresh}
+      tintColor={iconSubtleColor}
+      progressViewOffset={Platform.OS === "android" ? topContentInset : 0}
+    />
+  ) : undefined;
   const { buttonSize: androidButtonSize, smallIconSize: androidIconSize } =
     useAndroidControlSizing();
   const replyActionSize = useMemo(
@@ -4390,13 +4411,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   if (props.contentPresentation.kind === "unavailable" && props.queuedMessages.length === 0) {
     return (
       <View style={{ flex: 1, marginLeft: contentLeftInset, marginRight: contentRightInset }}>
-        <ThreadFeedPlaceholder
-          title={props.contentPresentation.title}
-          detail={props.contentPresentation.detail}
-          topInset={topContentInset}
-          bottomInset={bottomContentInset}
-          horizontalPadding={horizontalPadding}
-        />
+        <ScrollView contentContainerStyle={{ flexGrow: 1 }} refreshControl={refreshControl}>
+          <ThreadFeedPlaceholder
+            title={props.contentPresentation.title}
+            detail={props.contentPresentation.detail}
+            topInset={topContentInset}
+            bottomInset={bottomContentInset}
+            horizontalPadding={horizontalPadding}
+          />
+        </ScrollView>
       </View>
     );
   }
@@ -4419,6 +4442,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ref={attachList}
             dataKey={feedThreadKey}
             style={settling ? { flex: 1, opacity: 0 } : { flex: 1 }}
+            refreshControl={refreshControl}
             // RN 0.81+ drops inset-area touches (facebook/react-native#54123), making blank post-send space unscrollable.
             applyWorkaroundForContentInsetHitTestBug
             {...(Platform.OS === "ios" ? { ScrollViewComponent: ThreadFeedScrollView } : {})}
