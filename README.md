@@ -1,92 +1,221 @@
-<p align="center">
-  <img src="./apps/mobile/assets/glasscode-icon-prod.png" width="88" height="88" alt="GlassCode icon" />
-</p>
+<div align="center">
+  <img src="./apps/mobile/assets/glasscode-icon-prod.png" width="112" height="112" alt="GlassCode icon" />
+  <h1>GlassCode</h1>
+  <p>
+    An unofficial Android fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> featuring a Jetpack Compose Liquid Glass UI, an integrated GitHub dashboard, Android tablet split-view improvements, and automated signed APK releases.
+  </p>
+  <p>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.13)</a>
+    ·
+    <a href="#original-t3-code-vs-glasscode-dark-liquid-glass">UI Comparison</a>
+    ·
+    <a href="#glasscode-exclusive-features">Exclusive Features</a>
+    ·
+    <a href="#ux-improvements--bug-fixes">Fixes</a>
+    ·
+    <a href="#install--build-android-apk">Build Guide</a>
+  </p>
+</div>
 
-<h1 align="center">GlassCode</h1>
+---
 
-<p align="center"><strong>Unofficial Android Liquid Glass edition</strong> derived from the MIT-licensed <a href="https://github.com/pingdotgg/t3code">pingdotgg/t3code</a> source code.</p>
+> [!IMPORTANT]
+> **Unofficial Fork Notice ([TRADEMARK.md](./TRADEMARK.md))**
+>
+> **GlassCode** is an independent, unofficial community fork of **T3 Code** (`pingdotgg/t3code`) and is **not affiliated with, endorsed by, or sponsored by Ping Labs / T3 Tools**.
+> In accordance with [TRADEMARK.md](./TRADEMARK.md), GlassCode uses distinct branding, application package IDs (`com.lingmulongtai.glasscode`), and the name **GlassCode** to avoid any brand confusion with upstream T3 Code releases. All original upstream copyright and license notices remain intact.
 
-> **Unofficial Fork Notice (`TRADEMARK.md`)**  
-> GlassCode is an independent personal fork and custom Android build based on the MIT-licensed source code of T3 Code (`pingdotgg/t3code`). It is **not affiliated with, endorsed by, sponsored by, or maintained by T3 Tools, Inc.** All official T3 Code branding, icons, and package identifiers have been replaced so GlassCode installs side-by-side (`com.lingmulongtai.glasscode`) without colliding with official T3 Code (`com.t3tools.t3code`).
+---
+
+## Original T3 Code vs. GlassCode (Dark Liquid Glass)
+
+Side-by-side comparison captured across the same connected showcase environments (`Moonbase Terminal`, `Suspense Station`, `Kernel Cabin`), highlighting GlassCode's Dark Liquid Glass redesign with daily Unsplash wallpapers, pure `#FFFFFF` / `#000000` ink contrast, stationary frosted headers, and bottom-to-top alpha fade gradients.
+
+<table>
+  <thead>
+    <tr>
+      <th width="16%">Screen</th>
+      <th width="42%">Original T3 Code</th>
+      <th width="42%">GlassCode (Dark Liquid Glass)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>
+        <strong>Threads / Chats</strong><br />
+        <sub>Connected multi-environment workspace cards, live agent state pills, and floating 4-tab Liquid Glass bar</sub>
+      </td>
+      <td align="center">
+        <img src="./docs/readme/original-threads.webp" width="240" alt="Original T3 Code threads screen" />
+      </td>
+      <td align="center">
+        <img src="./docs/readme/glasscode-threads.webp" width="240" alt="GlassCode Dark Liquid Glass chats screen" />
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <strong>Thread &amp; Composer</strong><br />
+        <sub>Stationary glass header buttons with bottom-to-top 0% alpha composer fade over full-bleed wallpaper</sub>
+      </td>
+      <td align="center">
+        <img src="./docs/readme/original-thread.webp" width="240" alt="Original T3 Code thread screen" />
+      </td>
+      <td align="center">
+        <img src="./docs/readme/glasscode-thread.webp" width="240" alt="GlassCode thread screen with fade composer" />
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <strong>Review Changes</strong><br />
+        <sub>Unified dark diff viewer with stationary glass header and zero dark scrim seam</sub>
+      </td>
+      <td align="center">
+        <img src="./docs/readme/original-review.webp" width="240" alt="Original T3 Code review screen" />
+      </td>
+      <td align="center">
+        <img src="./docs/readme/glasscode-review.webp" width="240" alt="GlassCode dark review changes screen" />
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <strong>Environments</strong><br />
+        <sub>Direct, Tailscale, and T3 Connect environments styled on frosted glass cards</sub>
+      </td>
+      <td align="center">
+        <img src="./docs/readme/original-environments.webp" width="240" alt="Original T3 Code environments screen" />
+      </td>
+      <td align="center">
+        <img src="./docs/readme/glasscode-environments.webp" width="240" alt="GlassCode connected environments screen" />
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <strong>Remote Terminal</strong><br />
+        <sub>Interactive remote PTY with frosted glass action buttons and high-contrast output</sub>
+      </td>
+      <td align="center">
+        <img src="./docs/readme/original-terminal.webp" width="240" alt="Original T3 Code terminal screen" />
+      </td>
+      <td align="center">
+        <img src="./docs/readme/glasscode-terminal.webp" width="240" alt="GlassCode remote terminal screen" />
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+---
+
+## Android Tablet Split-View Overhaul
+
+GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows seamlessly across both panes without leftover opaque boxes or harsh header seams, pairing compact grouped list items with a configurable `Left` or `Right` navigation and sidebar placement (`Settings -> General`).
+
+<div align="center">
+  <img src="./docs/readme/glasscode-tablet-thread.webp" width="760" alt="GlassCode Android tablet split-view layout in Dark Liquid Glass" />
+</div>
+
+---
+
+## GlassCode-Exclusive Features
+
+<table>
+  <thead>
+    <tr>
+      <th width="33%" align="center">GitHub Dashboard (CodexBar Port)</th>
+      <th width="33%" align="center">All-Time Usage &amp; Native Segments</th>
+      <th width="33%" align="center">Settings &amp; Tablet Customization</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center" valign="top">
+        <img src="./docs/readme/glasscode-github.webp" width="220" alt="GlassCode GitHub Dashboard screen" /><br />
+        <sub>Integrated <a href="https://github.com/lingmulongtai/CodexBar-android">CodexBar-android</a> GitHub view reusing your connected T3 Server credentials with header switching (<code>GitHub</code> / <code>Pull requests</code> / <code>Issues</code>)</sub>
+      </td>
+      <td align="center" valign="top">
+        <img src="./docs/readme/glasscode-usage.webp" width="220" alt="GlassCode Usage All-time window screen" /><br />
+        <sub>Added an <code>All</code> lifetime window alongside <code>24h / 7d / 30d / 90d</code> inside Jetpack Compose Liquid Glass segmented controls</sub>
+      </td>
+      <td align="center" valign="top">
+        <img src="./docs/readme/glasscode-settings.webp" width="220" alt="GlassCode Settings screen with wallpaper and glass tuning" /><br />
+        <img src="./docs/readme/glasscode-settings-general.webp" width="220" alt="GlassCode General settings with Default GitHub tab and Tablet Left/Right toggle" /><br />
+        <sub>Daily Unsplash wallpapers, <code>Dev glass tuning</code>, <code>Default GitHub tab</code> preference, and <code>Left / Right</code> tablet sidebar placement</sub>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
 ## What Makes GlassCode Different on Android
 
-GlassCode rebuilds the Android experience around the **[CodexBar-android](https://github.com/lingmulongtai/CodexBar-android)** / **[LiquidGlass-Android-Kit](https://github.com/lingmulongtai/LiquidGlass-Android-Kit)** design system:
+- **Native Jetpack Compose Liquid Glass (`t3-liquid-glass`)** — Powered by [LiquidGlass-Android-Kit](https://github.com/lingmulongtai/LiquidGlass-Android-Kit) (`RuntimeShader` + `Modifier.backdrop`), delivering real refractive floating navigation pills, circular icon buttons, headers, cards, switches, sliders, and segmented controls.
+- **Zero-Auth GitHub Dashboard (`CodexBar-android` Port)** — Displays GitHub profile stats, commit counts, contribution calendar, and pinned repositories by reusing your paired T3 Server's GitHub session without a separate login flow, switchable right from the header (`GitHub` / `Pull requests` / `Issues`) with configurable default tab in **Settings → General**.
+- **Seamless Tablet Split-View (`Left` / `Right`)** — Eliminates leftover dual-pane backgrounds and header seams on Android tablets, tightens verbose settings lists, and lets you place the tablet sidebar and floating navigation bar on either the `Left` or `Right`.
+- **1:1 Interactive Tab Scrubbing & Cold-Start Reliability** — Synchronizes the active pill cursor during press-and-hold horizontal scrubs, maintains pill stability when returning from **Settings**, and resolves Android Fabric cold-start measurement timing issues.
+- **All-Time AI Usage Analytics** — Extends Usage tabs (`Cost` / `Tokens` / `Limits`) with an `All` time-window alongside `24h`, `7d`, `30d`, and `90d`.
+- **Daily Dynamic Wallpapers & Live Glass Tuner** — Cycles daily atmospheric wallpapers (`Appearance`) backed by a continuous bottom-to-top alpha fade behind list surfaces and thread composers, plus a live `Dev glass tuning` sheet for real-time shader parameter testing.
 
-- **Native AGSL Real-Time Liquid Glass (`modules/t3-liquid-glass`)**
-  - Hardware `RenderNode` dual-channel (`WALLPAPER` + `CONTENT`) backdrop sampling with AGSL `RuntimeShader` refractive edge bending, RGB chromatic dispersion, diagonal `0.8dp` specular rim highlights, and frosted blur on Android 13+ (with smooth blur on Android 12 and clean fallback on older versions).
-  - Strict nested-glass suppression so cards inside sheets never double-resample.
-- **Daily Unsplash Photography Backdrop**
-  - Rotates curated Unsplash ambient photography daily behind every frosted glass card, pinned header, conversation veil, and floating tab bar (plus optional encrypted personal Unsplash Editorial API key in **Settings → Appearance** and scroll-end attribution footer).
-- **CodexBar Floating Navigation & Continuous Horizontal Swipe Pager**
-  - Floating bottom `GlassNavigationBar` with Glisse press-and-drag lifted lens and spring settle.
-  - Continuous finger-following horizontal swipe between workspace tabs (`WorkspaceTabPanes.android.tsx`) synced live to the glass tab indicator pill.
-- **Glisse Tactile Controls & Android `SegmentTick` Haptics**
-  - Custom Liquid Glass switches, sliders, segmented controls, buttons, frosted `ComposerSurface`, `GlassTopBar` black-to-clear refractive headers, and a refractive glass FAB — backed by single-pulse `SegmentTick` haptics with an 80 ms coalescing gate.
-- **Inter + IBM Plex Mono Typography & Dev Glass Tuning**
-  - Bundled `Inter-Variable.ttf` and `IBMPlexMono` (`Regular`/`Medium`/`SemiBold`) fonts on Android.
-  - Full CodexBar **Dev glass tuning** screen (**Settings → Appearance → Dev glass tuning**) with global animation speed (`0.25×`–`3×`) and 4-group × 8-parameter live AGSL tuning (`frost`, `bend`, `dispersion`, `bendReach`, `rimShine`, `saturation`, `opacity`, `rimOpacity`).
-- **Coexistence, Connectivity & In-App GitHub Release Updates**
-  - Independent Android package IDs (`com.lingmulongtai.glasscode`, `.preview`, `.dev`) and URL schemes (`glasscode://`) so it installs cleanly alongside official T3 Code.
-  - Works with local LAN / Tailscale servers as well as public **T3 Connect** relay & Clerk sign-in (configured via `.env.example` in CI or local builds).
-  - Upstream Expo OTA updates disabled by default; includes a CodexBar-style **GitHub Releases APK updater** in **Settings → About**.
+---
+
+## UX Improvements & Bug Fixes
+
+- **Fixed Android Fabric `topSelect` Event Crash (`v2.4.13`)**: Resolved `Invariant Violation: Event cannot be both direct and bubbling: topSelect` when opening **Settings** or **Usage** by renaming the native event registration in `T3LiquidGlassModule`, `T3GlassComposeControls`, and `SegmentedControl.android.tsx` to `onSegmentSelect` with regression coverage in `liquidGlass.test.ts`.
+- **Stationary Unified Headers & Zero Dark Scrim Seam**: Replaced jumping native Stack header transitions with stationary glass headers and fade transitions so list, detail, review, and tablet split-pane boundaries remain visually seamless.
+- **Alpha-Fade Thread Composer Gradient**: Rebuilt the message input overlay fade using exact alpha `0%` background stops instead of solid opaque strips over wallpaper images.
+- **Consistent Contrast Over Dynamic Wallpapers**: Enforced pure `#FFFFFF` ink on Dark Mode and `#000000` ink on Light Mode across frosted glass surfaces, paired with compact settings spacing and reliable Compose tab bar sizing on cold launch.
 
 ---
 
 ## Install & Build Android APK
 
-### Download from GitHub Releases / Actions
+### Option 1: Automated Cloud Build (Recommended)
 
-1. Download the latest `GlassCode-v*.apk` from [Releases](https://github.com/lingmulongtai/GlassCode/releases) (or from the latest **GlassCode Android APK** GitHub Actions workflow artifact).
-2. Install directly on your Android device (Android 13+ recommended for full AGSL refraction).
-3. Inside **Settings → About**, tap **Check for GitHub update** anytime to download and install newer releases in-app.
+Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-### Build Locally
+1. Download **`GlassCode-v2.4.13.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
-Requirements: Node.js 26, pnpm 12.14.0, Java 21, Android SDK.
+### Option 2: Build Locally
+
+Requires **Node.js 22+**, **Java 17 (JDK 17)**, and **Android SDK**.
 
 ```bash
+# 1. Install workspace dependencies
 pnpm install
-# Optional: enable public T3 Connect relay & Clerk client configuration
-cp .env.example .env
 
-# Typecheck & verify tests
-./node_modules/.bin/vp run --filter @t3tools/mobile typecheck
-./node_modules/.bin/vp run --filter @t3tools/mobile test
-
-# Prebuild & assemble Android Release APK
+# 2. Generate Expo Android native project & bundle
 cd apps/mobile
-EXPO_NO_GIT_STATUS=1 pnpm exec expo prebuild --clean --platform android
+APP_VARIANT=production npx expo prebuild --platform android --clean
+
+# 3. Compile APK via Gradle
 cd android
-./gradlew :t3-liquid-glass:testDebugUnitTest assembleRelease
+./gradlew assembleRelease --no-daemon --max-workers=2
 ```
 
-The signed APK is output at `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`.
+> **Note:** On **Android 13+ (API 33+)**, Jetpack Compose AGSL refractive shader glass (`RuntimeShader`) runs with full hardware refraction. Older Android versions gracefully fall back to translucent backdrop blur.
 
-### Trigger Automated Cloud APK Build (GitHub Actions)
+### Automated CI Secrets
 
-Run the **GlassCode Android APK** workflow manually from the Actions tab (or push a `v*` tag to publish a GitHub Release automatically with `SHA256SUMS.txt`). To sign releases with your own persistent upload keystore, set repository secrets:
+When forking this repository and running the release workflow under your own GitHub Actions secrets, configure:
 
-- `ANDROID_KEYSTORE_BASE64`
-- `ANDROID_KEYSTORE_PASSWORD`
-- `ANDROID_KEY_ALIAS`
-- `ANDROID_KEY_PASSWORD`
+| Secret Name                 | Purpose                                   |
+| --------------------------- | ----------------------------------------- |
+| `ANDROID_KEYSTORE_BASE64`   | Base64-encoded JKS/PKCS12 upload keystore |
+| `ANDROID_KEYSTORE_PASSWORD` | Store password                            |
+| `ANDROID_KEY_ALIAS`         | Key alias inside the keystore             |
+| `ANDROID_KEY_PASSWORD`      | Key password                              |
+
+If these secrets are not configured, the workflow automatically falls back to debug signing so CI builds still produce installable APKs.
 
 ---
 
 ## Keeping Up to Date with Upstream
 
-```bash
-git fetch upstream
-git rebase upstream/main   # or merge upstream/main
-```
+This repository tracks `pingdotgg/t3code` via the `upstream` remote (`upstream/main`) and merges upstream improvements directly into GlassCode while preserving Android Liquid Glass components and CI workflows.
 
-The native Liquid Glass implementation lives cleanly in `apps/mobile/modules/t3-liquid-glass/` and `apps/mobile/src/features/liquid-glass/` to minimize upstream merge conflicts.
+---
 
 ## License & Attribution
 
-- Source code is licensed under the [MIT License](./LICENSE), derived from [pingdotgg/t3code](https://github.com/pingdotgg/t3code).
-- Liquid Glass AGSL shader & Glisse control architecture inspired by [CodexBar-android](https://github.com/lingmulongtai/CodexBar-android) and [LiquidGlass-Android-Kit](https://github.com/lingmulongtai/LiquidGlass-Android-Kit).
-- Third-party font notices (`Inter`, `IBM Plex Mono`) are documented in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+- Upstream **T3 Code** license: [LICENSE](./LICENSE)
+- Third-party notices and acknowledgements (including **LiquidGlass-Android-Kit**, **CodexBar-android**, and Expo/React Native dependencies): [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)
