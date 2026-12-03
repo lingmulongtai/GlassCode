@@ -698,7 +698,7 @@ private fun GlassSegmentedComposable(
               .fillMaxHeight()
               .semantics(mergeDescendants = true) {
                 role = Role.Tab
-                selected = index == selectedIndex
+                this.selected = index == selectedIndex
                 contentDescription = label
                 onClick {
                   latestSelect(index)
