@@ -1,13 +1,14 @@
 package expo.modules.t3liquidglass
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.ViewGroup
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -15,7 +16,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,7 +30,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,12 +59,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
@@ -75,7 +82,9 @@ import androidx.compose.ui.unit.sp
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** Native Glisse Liquid Glass switch with elongated refracting pressed lens and horizontal drag. */
 class T3GlassSwitchView(context: Context, appContext: AppContext) :
@@ -446,6 +455,8 @@ class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
   private val onSegmentSelect by EventDispatcher()
 
   init {
+    clipChildren = false
+    clipToPadding = false
     addGlassComposeContent(isDarkProvider = { dark }) {
       GlassSegmentedComposable(
         labels = labels,
@@ -458,6 +469,9 @@ class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
   }
 }
 
+private const val SEGMENT_HOLD_TO_SCRUB_MS = 80L
+private const val SEGMENT_INACTIVE_HOLD_TO_SCRUB_MS = 140L
+
 @Composable
 private fun GlassSegmentedComposable(
   labels: List<String>,
@@ -469,33 +483,77 @@ private fun GlassSegmentedComposable(
   if (labels.isEmpty()) return
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   val speed = T3GlassRuntimeState.animationSpeed
+  val hostView = LocalView.current
+  val haptic by rememberUpdatedState(LocalHapticFeedback.current)
+  val latestLabels by rememberUpdatedState(labels)
   val latestSelected by rememberUpdatedState(selected)
   val latestSelect by rememberUpdatedState(onSelect)
   val lensBackdrop = rememberComposeGlassBackdrop()
   var dragPosition by remember { mutableStateOf<Float?>(null) }
-  var pressedIndex by remember { mutableStateOf<Int?>(null) }
-  GlassLiftHaptics(pressedIndex != null || dragPosition != null)
-  var anchor by remember { mutableFloatStateOf(0f) }
-  var downX by remember { mutableFloatStateOf(0f) }
-  val target = dragPosition ?: pressedIndex?.toFloat() ?: selected.coerceIn(labels.indices).toFloat()
-  val animatedPosition by animateFloatAsState(
-    targetValue = target,
-    animationSpec = if (dragPosition != null) {
-      snap()
+  var releaseStartPosition by remember { mutableStateOf<Float?>(null) }
+  var releasedSegment by remember { mutableStateOf<Int?>(null) }
+  var activeSegmentPressed by remember { mutableStateOf(false) }
+  val lifted = activeSegmentPressed || dragPosition != null
+  GlassLiftHaptics(lifted)
+
+  val selectedIndex = selected.coerceIn(labels.indices)
+  val animPosition = remember { Animatable(selectedIndex.toFloat()) }
+  val isDragging = dragPosition != null
+  val settleTarget = (releasedSegment ?: selectedIndex).toFloat()
+
+  LaunchedEffect(isDragging, settleTarget, speed) {
+    if (isDragging) {
+      snapshotFlow { dragPosition }
+        .collect { pos ->
+          if (pos != null) {
+            animPosition.snapTo(pos)
+          }
+        }
     } else {
-      spring(
-        dampingRatio = 0.92f,
-        stiffness = AppAnimationSpeed.stiffness(1024f, speed),
+      releaseStartPosition?.let { start ->
+        releaseStartPosition = null
+        animPosition.snapTo(start)
+      }
+      animPosition.animateTo(
+        targetValue = settleTarget,
+        animationSpec = spring(
+          dampingRatio = 0.9f,
+          stiffness = AppAnimationSpeed.stiffness(1200f, speed),
+        ),
       )
-    },
-    label = "seg_pos",
+    }
+  }
+
+  val settledPosition = animPosition.value
+  val canReleaseLanding = canReleaseGlassTabLanding(
+    releasedTab = releasedSegment,
+    selectedIndex = selectedIndex,
+    settledPosition = settledPosition,
+    externalPager = null,
   )
-  val position = dragPosition ?: animatedPosition
+  LaunchedEffect(releasedSegment, canReleaseLanding) {
+    if (canReleaseLanding) {
+      releasedSegment = null
+    } else if (releasedSegment != null) {
+      delay(350L)
+      releasedSegment = null
+    }
+  }
+
+  val logical = resolveGlassTabLogicalPosition(
+    dragPosition = dragPosition,
+    releasedTab = releasedSegment,
+    externalPager = null,
+    animatedPosition = settledPosition,
+    tabCount = labels.size,
+  )
+  val latestLogical by rememberUpdatedState(logical)
   val lift by animateFloatAsState(
-    targetValue = if (dragPosition != null || pressedIndex != null) 1f else 0f,
-    animationSpec = spring(dampingRatio = 0.92f, stiffness = AppAnimationSpeed.stiffness(676f, speed)),
+    targetValue = if (lifted) 1f else 0f,
+    animationSpec = spring(dampingRatio = 0.88f, stiffness = AppAnimationSpeed.stiffness(1800f, speed)),
     label = "seg_lift",
   )
+
   BoxWithConstraints(
     Modifier
       .fillMaxWidth()
@@ -504,39 +562,107 @@ private fun GlassSegmentedComposable(
       .pointerInput(labels.size, rtl) {
         awaitEachGesture {
           val down = awaitFirstDown(requireUnconsumed = false)
-          downX = down.position.x
-          pressedIndex = glassTabPosition(down.position.x, size.width.toFloat(), labels.size, rtl).roundToInt()
+          if (latestLabels.isEmpty()) return@awaitEachGesture
+          val inset = 2.dp.toPx()
+          fun fingerSegmentPos(x: Float): Float {
+            val trackWidth = (size.width - 2f * inset).coerceAtLeast(1f)
+            return glassTabPosition(x - inset, trackWidth, latestLabels.size, rtl)
+          }
+          var currentFingerPos = fingerSegmentPos(down.position.x)
+          val tappedIdx = currentFingerPos.roundToInt().coerceIn(0, latestLabels.lastIndex)
+          val startedOnActive = shouldGrabActiveGlassTab(currentFingerPos, latestLogical)
+          var grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
+          var isScrubbing = false
+          var hasMovedHorizontally = false
+          var lastHapticIndex = resolveGlassTabHighlightIndex(latestLogical, latestLabels.size)
+          fun applyScrubPosition(fingerPos: Float, offset: Float) {
+            val nextPos = glassTabClampedDragPosition(fingerPos, offset, latestLabels.size)
+            dragPosition = nextPos
+            val nextHighlight = resolveGlassTabHighlightIndex(nextPos, latestLabels.size)
+            if (nextHighlight != lastHapticIndex) {
+              lastHapticIndex = nextHighlight
+              GlobalGlassHaptics.gate.performOnCompose(haptic)
+            }
+          }
+          val holdDeadlineMs =
+            SystemClock.uptimeMillis() +
+              if (startedOnActive) SEGMENT_HOLD_TO_SCRUB_MS else SEGMENT_INACTIVE_HOLD_TO_SCRUB_MS
+          if (startedOnActive) {
+            activeSegmentPressed = true
+          }
           try {
-            waitForUpOrCancellation()
+            while (true) {
+              val event = if (!isScrubbing) {
+                val remaining = holdDeadlineMs - SystemClock.uptimeMillis()
+                if (remaining <= 0L) null else withTimeoutOrNull(remaining) { awaitPointerEvent() }
+              } else {
+                awaitPointerEvent()
+              }
+              if (event == null) {
+                isScrubbing = true
+                releasedSegment = null
+                hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                if (!startedOnActive) grabOffset = 0f
+                applyScrubPosition(
+                  if (!startedOnActive && !hasMovedHorizontally) tappedIdx.toFloat() else currentFingerPos,
+                  grabOffset,
+                )
+                continue
+              }
+              val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+              if (change == null || !change.pressed) {
+                val wasReleased = change != null && !change.isConsumed
+                if (wasReleased) {
+                  val finalIdx = if (isScrubbing) {
+                    val finalPos = dragPosition ?: fingerSegmentPos(change.position.x)
+                    releaseStartPosition = finalPos
+                    finalPos.roundToInt().coerceIn(0, latestLabels.lastIndex)
+                  } else {
+                    tappedIdx
+                  }
+                  releasedSegment = finalIdx
+                  dragPosition = null
+                  activeSegmentPressed = false
+                  if (finalIdx != latestSelected) {
+                    if (!isScrubbing) GlobalGlassHaptics.gate.performOnCompose(haptic)
+                    latestSelect(finalIdx)
+                  }
+                }
+                break
+              }
+              currentFingerPos = fingerSegmentPos(change.position.x)
+              val dx = abs(change.position.x - down.position.x)
+              val dy = abs(change.position.y - down.position.y)
+              if (dx > 2.dp.toPx()) {
+                hasMovedHorizontally = true
+              }
+              if (!isScrubbing && dy > viewConfiguration.touchSlop * 1.5f && dy > dx * 1.5f) {
+                break
+              }
+              val startScrubThreshold =
+                if (startedOnActive) 2.dp.toPx() else viewConfiguration.touchSlop * 0.45f
+              if (!isScrubbing && dx > startScrubThreshold && (startedOnActive || dx > dy)) {
+                isScrubbing = true
+                releasedSegment = null
+                hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                if (!startedOnActive) grabOffset = 0f
+              }
+              if (isScrubbing) {
+                change.consume()
+                applyScrubPosition(currentFingerPos, grabOffset)
+              }
+            }
           } finally {
-            pressedIndex = null
+            hostView.parent?.requestDisallowInterceptTouchEvent(false)
+            activeSegmentPressed = false
+            dragPosition = null
           }
         }
-      }
-      .pointerInput(labels.size, rtl) {
-        detectHorizontalDragGestures(
-          onDragStart = {
-            anchor = glassTabPosition(downX, size.width.toFloat(), labels.size, rtl).roundToInt().toFloat()
-            dragPosition = anchor
-          },
-          onHorizontalDrag = { change, _ ->
-            change.consume()
-            val slotWidth = size.width.toFloat() / labels.size
-            dragPosition = glassTabDragPosition(anchor, change.position.x - downX, slotWidth, labels.size, rtl)
-          },
-          onDragEnd = {
-            val idx = dragPosition?.roundToInt()
-            dragPosition = null
-            if (idx != null && idx != latestSelected) latestSelect(idx)
-          },
-          onDragCancel = { dragPosition = null },
-        )
       },
   ) {
     if (maxWidth <= 8.dp) return@BoxWithConstraints
-    val cell = (maxWidth / labels.size).coerceAtLeast(4.dp)
-    val pillWidth = (cell - 4.dp).coerceAtLeast(1.dp)
-    val visual = if (rtl) labels.lastIndex - position else position
+    val cell = ((maxWidth - 4.dp) / labels.size).coerceAtLeast(4.dp)
+    val visual = if (rtl) labels.lastIndex - logical else logical
     val foreground = if (dark) Color.White else Color.Black
     val trackFallback = if (nested) {
       if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
@@ -544,10 +670,13 @@ private fun GlassSegmentedComposable(
       if (dark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)
     }
     val activeLens = lift > 0.01f
+    val liftHeight = 14.dp * lift
+    val highlightedIndex = resolveGlassTabHighlightIndex(logical, labels.size)
+
     Box(
       Modifier
         .fillMaxSize()
-        .then(if (activeLens) Modifier.composeGlassBackdropSource(lensBackdrop) else Modifier),
+        .composeGlassBackdropSource(lensBackdrop, active = activeLens),
     ) {
       ComposeGlassSurface(
         nativeChannel = if (nested) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
@@ -555,65 +684,68 @@ private fun GlassSegmentedComposable(
         tint = if (dark) Color(0xFF282828).copy(alpha = 0.62f) else Color(0xFF767680).copy(alpha = 0.12f),
         fallback = trackFallback,
         rim = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f),
-        modifier = Modifier.fillMaxWidth().height(34.dp).align(Alignment.Center),
+        modifier = Modifier.fillMaxWidth().height(36.dp).align(Alignment.Center),
         blurRadius = 3.dp,
         refraction = 0f,
         elevation = if (dark) 0.dp else 1.dp,
       ) {}
-    }
-    ComposeGlassSurface(
-      localBackdrop = if (activeLens) lensBackdrop else null,
-      shape = CircleShape,
-      tint = if (dark) {
-        Color(0xFFEBEBF5).copy(alpha = 0.30f * (1f - lift))
-      } else {
-        Color.White.copy(alpha = 1f - lift * 0.97f)
-      },
-      fallback = if (dark) Color(0xFF3A3A3C) else Color.White,
-      rim = Color.White.copy(alpha = if (dark) 0.15f else 0.40f),
-      modifier = Modifier
-        .align(AbsoluteAlignment.TopLeft)
-        .width(pillWidth)
-        .height(30.dp)
-        .absoluteOffset { IntOffset((2.dp.toPx() + cell.toPx() * visual).roundToInt(), 9.dp.roundToPx()) }
-        .graphicsLayer {
-          scaleX = 1f + lift * (24.dp.toPx() / pillWidth.toPx().coerceAtLeast(1f))
-          scaleY = 1f + lift * (16f / 30f)
-        },
-      blurRadius = if (activeLens) 0.1.dp else 0.dp,
-      refraction = if (activeLens) 0.55f * lift else 0f,
-      elevation = lift.dp * if (dark) 0 else 4,
-    ) {}
-    Row(Modifier.fillMaxSize()) {
-      labels.forEachIndexed { index, label ->
-        val interaction = remember { MutableInteractionSource() }
-        val focused by interaction.collectIsFocusedAsState()
-        Box(
-          Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .then(if (focused) Modifier.border(2.dp, Color(0xFF6E9BFF), CircleShape) else Modifier)
-            .selectable(
-              selected = index == selected,
-              onClick = { onSelect(index) },
-              role = Role.Tab,
-              interactionSource = interaction,
-              indication = null,
-            ),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = label,
-            color = foreground,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
-            fontWeight = if (index == selected) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+      Row(Modifier.fillMaxSize().padding(horizontal = 2.dp)) {
+        labels.forEachIndexed { index, label ->
+          val highlighted = index == highlightedIndex
+          Box(
+            Modifier
+              .weight(1f)
+              .fillMaxHeight()
+              .semantics(mergeDescendants = true) {
+                role = Role.Tab
+                selected = index == selectedIndex
+                contentDescription = label
+                onClick {
+                  latestSelect(index)
+                  true
+                }
+              },
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = label,
+              color = foreground,
+              fontSize = 13.sp,
+              lineHeight = 17.sp,
+              fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
       }
     }
+    ComposeGlassSurface(
+      tuningGroup = GlassSurfaceGroup.NAVIGATION,
+      localBackdrop = if (activeLens) lensBackdrop else null,
+      shape = CircleShape,
+      tint = if (dark) {
+        Color(0xFFEBEBF5).copy(alpha = 0.28f * (1f - lift * 0.72f))
+      } else {
+        Color.White.copy(alpha = 0.96f - lift * 0.90f)
+      },
+      fallback = if (dark) Color(0xFF3A3A3C) else Color.White,
+      rim = Color.White.copy(alpha = if (dark) 0.20f else 0.45f),
+      blurRadius = if (activeLens) 0.1.dp else 0.dp,
+      refraction = if (activeLens) 0.55f * lift else 0f,
+      elevation = lift.dp * if (dark) 0 else 5,
+      modifier = Modifier
+        .align(AbsoluteAlignment.TopLeft)
+        .absoluteOffset {
+          IntOffset(
+            (2.dp.toPx() + cell.toPx() * visual - 10.dp.toPx() * lift).roundToInt(),
+            (8.dp.toPx() - liftHeight.toPx() / 2f).roundToInt(),
+          )
+        }
+        .width((cell + 20.dp * lift).coerceAtLeast(1.dp))
+        .wrapContentHeight(Alignment.Top, unbounded = true)
+        .height((32.dp + liftHeight).coerceAtLeast(1.dp)),
+    ) {}
   }
 }
 

@@ -25,7 +25,7 @@ import {
 } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
-import { use, useRef, useState, type ReactNode } from "react";
+import { memo, use, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -549,7 +549,7 @@ function UsageUpdating({
   );
 }
 
-function ChartCard(props: {
+const ChartCard = memo(function ChartCard(props: {
   readonly merged: MergedUsage;
   readonly days: readonly string[];
   readonly daily: readonly DailyTotals[];
@@ -653,9 +653,12 @@ function ChartCard(props: {
       {cardContent}
     </View>
   );
-}
+});
 
-function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: UsageChartMetric }) {
+const UsageSummary = memo(function UsageSummary(props: {
+  readonly merged: MergedUsage;
+  readonly metric: UsageChartMetric;
+}) {
   const { merged, metric } = props;
   const gt = useGT();
   return (
@@ -679,9 +682,9 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
       </Text>
     </View>
   );
-}
+});
 
-function ProviderSection(props: {
+const ProviderSection = memo(function ProviderSection(props: {
   readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
   /** Drops the share bar so the list fits beside the chart. */
@@ -690,12 +693,15 @@ function ProviderSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
-  if (merged.providers.length === 0) return null;
-
-  // Hermes lacks toSorted.
-  const ordered = [...merged.providers].sort((a, b) =>
-    metric === "cost" ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens,
+  const ordered = useMemo(
+    () =>
+      // Hermes lacks toSorted.
+      [...merged.providers].sort((a, b) =>
+        metric === "cost" ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens,
+      ),
+    [merged.providers, metric],
   );
+  if (merged.providers.length === 0) return null;
 
   return (
     <SettingsSection title={gt("Providers")}>
@@ -760,9 +766,9 @@ function ProviderSection(props: {
       })}
     </SettingsSection>
   );
-}
+});
 
-function TotalsSection(props: {
+const TotalsSection = memo(function TotalsSection(props: {
   readonly merged: MergedUsage;
   readonly isPast24Hours: boolean;
   readonly columns: number;
@@ -833,9 +839,9 @@ function TotalsSection(props: {
       </View>
     </SettingsSection>
   );
-}
+});
 
-function CostSection(props: { readonly merged: MergedUsage; readonly wide: boolean }) {
+const CostSection = memo(function CostSection(props: { readonly merged: MergedUsage; readonly wide: boolean }) {
   const { categoryCost, speedCost } = props.merged;
   const colors = useUsageMixColors();
   const gt = useGT();
@@ -903,7 +909,7 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
       </View>
     </SettingsSection>
   );
-}
+});
 
 function ShareBar(props: {
   readonly label: string;
@@ -958,7 +964,7 @@ function MetricCell(props: {
   );
 }
 
-function ModelsSection(props: {
+const ModelsSection = memo(function ModelsSection(props: {
   readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
   readonly columns: 1 | 2;
@@ -966,14 +972,17 @@ function ModelsSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
-  if (merged.models.length === 0) return null;
-
-  // Hermes lacks toSorted.
-  const ordered = [...merged.models].sort((a, b) =>
-    metric === "cost"
-      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
-      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
+  const ordered = useMemo(
+    () =>
+      // Hermes lacks toSorted.
+      [...merged.models].sort((a, b) =>
+        metric === "cost"
+          ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
+          : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
+      ),
+    [merged.models, metric],
   );
+  if (merged.models.length === 0) return null;
 
   return (
     <SettingsSection title={gt("By model")}>
@@ -1028,7 +1037,7 @@ function ModelsSection(props: {
       </View>
     </SettingsSection>
   );
-}
+});
 
 function usageEnvironmentStatus(
   environment: EnvironmentUsageStatus,

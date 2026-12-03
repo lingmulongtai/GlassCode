@@ -191,6 +191,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedVeilColor: Int = 0
   private var cachedAncestorScrimDy: Int = 0
   private var cachedAncestorScrimH: Int = 0
+  private var cachedSliceTop: Int = 0
+  private var cachedSliceH: Int = 0
   private var cachedEffectValid: Boolean = false
   private var cachedRenderEffect: RenderEffect? = null
   private var cachedEffectW: Float = -1f
@@ -202,6 +204,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedEffectDensity: Float = -1f
   private var cachedEffectStyleRevision: Long = -1L
   private var cachedEffectPropRevision: Long = -1L
+  private var cachedEffectSliceH: Int = -1
+  private var cachedEffectSliceTop: Int = -1
   private var cachedClipW: Float = -1f
   private var cachedClipH: Float = -1f
   private var cachedClipTl: Float = -1f
@@ -500,6 +504,18 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       } else {
         0
       }
+      val frostPx = (material.frost * density).coerceAtLeast(0f)
+      val bleedPx = (frostPx * 2.5f + 56f * density).toInt().coerceAtLeast(64)
+      val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(wallpaperSlot.height)
+      val rawTop = (-windowLocation[1] - bleedPx).coerceIn(0, height)
+      val rawBottom = (screenH - windowLocation[1] + bleedPx).coerceIn(0, height)
+      // Record only the visible viewport slice (+ bleed) for tall cards (e.g. Usage "By model")
+      // so fast flings never run RenderEffect blur/AGSL across thousands of offscreen pixels.
+      val useViewportSlice = height > screenH + bleedPx * 2 && rawBottom > rawTop
+      val sliceTop = if (useViewportSlice) rawTop else 0
+      val sliceH = if (useViewportSlice) (rawBottom - rawTop).coerceAtLeast(1) else height
+      val sampleWindowY = windowLocation[1] + sliceTop
+
       val cacheMatches =
         cachedLensValid &&
           node.hasDisplayList() &&
@@ -507,6 +523,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedLensWindowY == windowLocation[1] &&
           cachedLensW == width &&
           cachedLensH == height &&
+          cachedSliceTop == sliceTop &&
+          cachedSliceH == sliceH &&
           cachedWallpaperVersion == wallpaperVersion &&
           cachedContentVersion == contentVersion &&
           cachedStyleRevision == styleRevision &&
@@ -516,8 +534,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedAncestorScrimH == ancestorScrimH
 
       if (!cacheMatches) {
-        node.setPosition(0, 0, width, height)
-        val recording = node.beginRecording(width, height)
+        node.setPosition(0, 0, width, sliceH)
+        val recording = node.beginRecording(width, sliceH)
         val drawn = try {
           var anyDrawn = false
           // Pre-fill offscreen voids above y=0 or below screenHeight with opaque fallback so blur
@@ -532,26 +550,27 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           // Always composite full-screen WALLPAPER first so headers and floating bars outside
           // CONTENT's vertical bounds still refract live wallpaper instead of blank black.
           if (hasWallpaper) {
-            anyDrawn = wallpaperSlot.drawInto(recording, windowLocation[0], windowLocation[1]) || anyDrawn
+            anyDrawn = wallpaperSlot.drawInto(recording, windowLocation[0], sampleWindowY) || anyDrawn
           }
           if (Color.alpha(effectiveVeilColor) > 0) {
             recording.drawColor(effectiveVeilColor)
             anyDrawn = true
           }
           if (hasContent && contentSlot != null) {
-            anyDrawn = contentSlot.drawInto(recording, windowLocation[0], windowLocation[1]) || anyDrawn
+            anyDrawn = contentSlot.drawInto(recording, windowLocation[0], sampleWindowY) || anyDrawn
           }
           if (ancestorScrimH > 0) {
+            val sliceScrimDy = ancestorScrimDy - sliceTop
             inheritedScrimPaint.shader = LinearGradient(
               0f,
-              ancestorScrimDy.toFloat(),
+              sliceScrimDy.toFloat(),
               0f,
-              (ancestorScrimDy + ancestorScrimH).toFloat(),
+              (sliceScrimDy + ancestorScrimH).toFloat(),
               HEADER_SCRIM_COLORS,
               HEADER_SCRIM_STOPS,
               Shader.TileMode.CLAMP,
             )
-            recording.drawRect(0f, 0f, w, h, inheritedScrimPaint)
+            recording.drawRect(0f, 0f, w, sliceH.toFloat(), inheritedScrimPaint)
           }
           anyDrawn
         } finally {
@@ -572,10 +591,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             cachedEffectBl == bl &&
             cachedEffectDensity == density &&
             cachedEffectStyleRevision == styleRevision &&
-            cachedEffectPropRevision == localPropRevision
+            cachedEffectPropRevision == localPropRevision &&
+            cachedEffectSliceH == sliceH &&
+            cachedEffectSliceTop == sliceTop
 
         if (!effectMatches) {
-          val frostPx = (material.frost * density).coerceAtLeast(0f)
           val uniformCorners = tl == tr && tl == br && tl == bl
           val activeLens = lens
           val renderEffect = if (
@@ -597,6 +617,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               rimShine = material.shine,
               saturation = material.saturation,
               density = density,
+              nodeHeight = sliceH.toFloat(),
+              coordOffsetY = sliceTop.toFloat(),
             )
           } else if (frostPx > 0f) {
             RenderEffect.createBlurEffect(frostPx, frostPx, Shader.TileMode.CLAMP)
@@ -613,6 +635,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedEffectDensity = density
           cachedEffectStyleRevision = styleRevision
           cachedEffectPropRevision = localPropRevision
+          cachedEffectSliceH = sliceH
+          cachedEffectSliceTop = sliceTop
           cachedEffectValid = true
           node.setRenderEffect(renderEffect)
         }
@@ -621,6 +645,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedLensWindowY = windowLocation[1]
         cachedLensW = width
         cachedLensH = height
+        cachedSliceTop = sliceTop
+        cachedSliceH = sliceH
         cachedWallpaperVersion = wallpaperVersion
         cachedContentVersion = contentVersion
         cachedStyleRevision = styleRevision
@@ -633,7 +659,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
       canvas.save()
       canvas.clipPath(clipPath)
-      canvas.drawRenderNode(node)
+      if (sliceTop != 0) {
+        canvas.save()
+        canvas.translate(0f, sliceTop.toFloat())
+        canvas.drawRenderNode(node)
+        canvas.restore()
+      } else {
+        canvas.drawRenderNode(node)
+      }
       if (Color.alpha(effectiveTint) > 0) {
         fillPaint.color = effectiveTint
         canvas.drawRect(0f, 0f, w, h, fillPaint)
