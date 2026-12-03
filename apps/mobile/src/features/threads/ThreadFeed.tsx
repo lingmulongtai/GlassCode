@@ -3341,7 +3341,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       refreshing={isRefreshing}
       onRefresh={handleRefresh}
       tintColor={iconSubtleColor}
-      progressViewOffset={Platform.OS === "android" ? topContentInset : 0}
+      progressViewOffset={Platform.OS === "android" ? Math.max(topContentInset, 72) + 8 : 0}
     />
   ) : undefined;
   const { buttonSize: androidButtonSize, smallIconSize: androidIconSize } =
@@ -4442,6 +4442,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           <KeyboardAwareLegendList
             ref={attachList}
             dataKey={feedThreadKey}
+            alwaysBounceVertical
             style={settling ? { flex: 1, opacity: 0 } : { flex: 1 }}
             refreshControl={refreshControl}
             // RN 0.81+ drops inset-area touches (facebook/react-native#54123), making blank post-send space unscrollable.

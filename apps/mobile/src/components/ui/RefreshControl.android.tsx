@@ -3,6 +3,7 @@ import { use } from "react";
 import { RefreshControl as NativeRefreshControl } from "react-native";
 import { View, type RefreshControlProps } from "react-native";
 
+import { useOptionalAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { BottomSheetContext } from "./BottomSheetContext";
 
 /**
@@ -11,6 +12,7 @@ import { BottomSheetContext } from "./BottomSheetContext";
  * keeps the layout style the scroll view hands its refresh control.
  */
 export function RefreshControl(props: RefreshControlProps) {
+  const isDark = useOptionalAppearancePreferences()?.themeAppearance === "dark";
   if (use(BottomSheetContext)) {
     return (
       <View collapsable={false} style={props.style}>
@@ -18,5 +20,11 @@ export function RefreshControl(props: RefreshControlProps) {
       </View>
     );
   }
-  return <NativeRefreshControl {...props} />;
+  return (
+    <NativeRefreshControl
+      colors={["#2F6BFF"]}
+      progressBackgroundColor={isDark ? "#161C2C" : "#FFFFFF"}
+      {...props}
+    />
+  );
 }

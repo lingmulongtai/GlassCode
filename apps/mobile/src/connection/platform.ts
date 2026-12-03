@@ -112,9 +112,32 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   ).pipe(Effect.asVoid),
 );
 
+const manualWakeupListeners = new Set<() => void>();
+
+export function emitManualConnectionWakeup(): void {
+  for (const listener of manualWakeupListeners) {
+    listener();
+  }
+}
+
 const layerWakeups = Wakeups.layer({
   changes: Stream.mergeAll(
     [
+      Stream.callback<"application-active">((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const listener = () => {
+              Queue.offerUnsafe(queue, "application-active");
+            };
+            manualWakeupListeners.add(listener);
+            return listener;
+          }),
+          (listener) =>
+            Effect.sync(() => {
+              manualWakeupListeners.delete(listener);
+            }),
+        ).pipe(Effect.asVoid),
+      ),
       Stream.callback<"application-active-probe" | "application-active-long">((queue) =>
         Effect.acquireRelease(
           Effect.gen(function* () {

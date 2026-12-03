@@ -51,6 +51,7 @@ import {
 } from "../../lib/layout";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -132,6 +133,7 @@ interface HomeScreenProps {
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
+  readonly onRefresh?: () => Promise<void>;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
@@ -222,6 +224,27 @@ export function HomeScreen(props: HomeScreenProps) {
     Platform.OS === "android" ? "bg-transparent" : contentBackground,
   );
   const glassHeaderTopInset = useGlassHeaderTopInset();
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlightRef = useRef(false);
+  const { onRefresh } = props;
+  const handleRefresh = () => {
+    if (!onRefresh || refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    setRefreshing(true);
+    void Promise.resolve(onRefresh()).finally(() => {
+      refreshInFlightRef.current = false;
+      setRefreshing(false);
+    });
+  };
+  const refreshControl = onRefresh ? (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={handleRefresh}
+      progressViewOffset={
+        Platform.OS === "android" && glassHeaderTopInset > 0 ? glassHeaderTopInset + 4 : undefined
+      }
+    />
+  ) : undefined;
   const columnMetrics = useNativeColumnLayoutMetrics();
   const activeNewTask = useActiveNewTask();
   const sidebarRowThreadKey = useSidebarRowThreadKey(primaryColumn?.selectedThreadKey ?? null);
@@ -660,46 +683,53 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
-          <View
-            className={cn(
-              "flex-1 items-center justify-center px-8",
-              Platform.OS !== "android" && contentBackground,
-            )}
-            style={{
-              paddingBottom:
-                Platform.OS === "ios"
-                  ? iosBottomClearance
-                  : Math.max(insets.bottom, workspace?.bottomClearance ?? 24),
-              paddingTop: Platform.OS === "android" ? glassHeaderTopInset + 16 : emptyTopInset,
-              paddingLeft: 32 + (contentSideInsets?.left ?? 0),
-              paddingRight: 32 + (contentSideInsets?.right ?? 0),
-            }}
+          <ScrollView
+            alwaysBounceVertical
+            contentContainerStyle={{ flexGrow: 1 }}
+            showsVerticalScrollIndicator={false}
+            refreshControl={!emptyState.loading ? refreshControl : undefined}
           >
-            <View className="w-full max-w-[430px]">
-              {emptyState.loading ? (
-                <GlassThreadListSkeleton title={emptyState.title} detail={emptyState.detail} />
-              ) : (
-                <EmptyState
-                  title={emptyState.title}
-                  detail={emptyState.detail}
-                  actionLabel={emptyState.showsAddEnvironment ? gt("Add environment") : undefined}
-                  onAction={emptyState.showsAddEnvironment ? props.onAddConnection : undefined}
-                  action={
-                    Platform.OS === "android" && emptyState.showsAddEnvironment ? (
-                      <FloatingActionButton
-                        label={gt("Add environment")}
-                        icon="plus"
-                        variant="extended"
-                        tone="primary"
-                        onPress={props.onAddConnection}
-                      />
-                    ) : undefined
-                  }
-                  variant="plain"
-                />
+            <View
+              className={cn(
+                "flex-1 items-center justify-center px-8",
+                Platform.OS !== "android" && contentBackground,
               )}
+              style={{
+                paddingBottom:
+                  Platform.OS === "ios"
+                    ? iosBottomClearance
+                    : Math.max(insets.bottom, workspace?.bottomClearance ?? 24),
+                paddingTop: Platform.OS === "android" ? glassHeaderTopInset + 16 : emptyTopInset,
+                paddingLeft: 32 + (contentSideInsets?.left ?? 0),
+                paddingRight: 32 + (contentSideInsets?.right ?? 0),
+              }}
+            >
+              <View className="w-full max-w-[430px]">
+                {emptyState.loading ? (
+                  <GlassThreadListSkeleton title={emptyState.title} detail={emptyState.detail} />
+                ) : (
+                  <EmptyState
+                    title={emptyState.title}
+                    detail={emptyState.detail}
+                    actionLabel={emptyState.showsAddEnvironment ? gt("Add environment") : undefined}
+                    onAction={emptyState.showsAddEnvironment ? props.onAddConnection : undefined}
+                    action={
+                      Platform.OS === "android" && emptyState.showsAddEnvironment ? (
+                        <FloatingActionButton
+                          label={gt("Add environment")}
+                          icon="plus"
+                          variant="extended"
+                          tone="primary"
+                          onPress={props.onAddConnection}
+                        />
+                      ) : undefined
+                    }
+                    variant="plain"
+                  />
+                )}
+              </View>
             </View>
-          </View>
+          </ScrollView>
         </ScreenContent>
       </View>
     );
@@ -778,15 +808,22 @@ export function HomeScreen(props: HomeScreenProps) {
   if (Platform.OS === "android" && threadListV2Items.length === 0) {
     return (
       <ScreenContent surface="screen">
-        <View
-          className="flex-1 items-center justify-center px-4"
-          style={{
-            paddingTop: glassHeaderTopInset + 16,
-            paddingBottom: Math.max(insets.bottom, workspace?.bottomClearance ?? 24),
-          }}
+        <ScrollView
+          alwaysBounceVertical
+          contentContainerStyle={{ flexGrow: 1 }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={refreshControl}
         >
-          {v2ListEmpty}
-        </View>
+          <View
+            className="flex-1 items-center justify-center px-4"
+            style={{
+              paddingTop: glassHeaderTopInset + 16,
+              paddingBottom: Math.max(insets.bottom, workspace?.bottomClearance ?? 24),
+            }}
+          >
+            {v2ListEmpty}
+          </View>
+        </ScrollView>
       </ScreenContent>
     );
   }
@@ -800,6 +837,8 @@ export function HomeScreen(props: HomeScreenProps) {
               <AnimatedLegendList
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 ref={listRef}
+                alwaysBounceVertical
+                refreshControl={refreshControl}
                 onLoad={() => {
                   settleLaunchSplashHomeRows();
                   activateVisibleRows(threadListV2Items);

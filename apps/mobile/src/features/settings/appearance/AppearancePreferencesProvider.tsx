@@ -408,6 +408,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
 }
 
+export function useOptionalAppearancePreferences(): AppearancePreferencesContextValue | null {
+  return use(AppearancePreferencesContext);
+}
+
 export function useAppearancePreferences(): AppearancePreferencesContextValue {
   const context = use(AppearancePreferencesContext);
   if (!context) {
