@@ -1,5 +1,12 @@
-import { NavigationContext } from "@react-navigation/native";
-import { use, useSyncExternalStore, type ReactNode } from "react";
+import * as ReactNavigation from "@react-navigation/native";
+import {
+  createContext,
+  use,
+  useSyncExternalStore,
+  type Context,
+  type ContextType,
+  type ReactNode,
+} from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
@@ -9,9 +16,26 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { usePaneRole } from "./Pane";
 
 const NOOP_SUBSCRIBE = () => () => {};
+const FALLBACK_NAVIGATION_CONTEXT =
+  createContext<ContextType<typeof ReactNavigation.NavigationContext>>(undefined);
+
+function resolveOptionalNavigationContext(): Context<
+  ContextType<typeof ReactNavigation.NavigationContext>
+> {
+  try {
+    return Object.hasOwn(ReactNavigation, "NavigationContext") &&
+      ReactNavigation.NavigationContext !== undefined
+      ? ReactNavigation.NavigationContext
+      : FALLBACK_NAVIGATION_CONTEXT;
+  } catch {
+    return FALLBACK_NAVIGATION_CONTEXT;
+  }
+}
+
+const OPTIONAL_NAVIGATION_CONTEXT = resolveOptionalNavigationContext();
 
 function useOptionalScreenFocused(): boolean {
-  const navigation = use(NavigationContext);
+  const navigation = use(OPTIONAL_NAVIGATION_CONTEXT);
   return useSyncExternalStore(
     (onStoreChange) => {
       if (!navigation) return NOOP_SUBSCRIBE();

@@ -5,9 +5,9 @@ import { use, useMemo, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction } from "../../components/ui/AppBar.types";
+import { GlassGitHubDashboardSkeleton } from "../../components/ui/GlassSkeleton";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -445,14 +445,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     }
 
     if (dashboard.loading && (!authenticated || !data?.profile)) {
-      return (
-        <GlassSurface cornerRadius={24} className="items-center gap-3 p-8">
-          <AppActivityIndicator />
-          <Text textRole="body" className="font-t3-medium text-foreground">
-            {gt("Loading GitHub dashboard...")}
-          </Text>
-        </GlassSurface>
-      );
+      return <GlassGitHubDashboardSkeleton message={gt("Loading GitHub dashboard...")} />;
     }
 
     if (!authenticated || !data?.profile) {

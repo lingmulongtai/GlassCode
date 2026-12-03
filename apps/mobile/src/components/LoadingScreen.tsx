@@ -1,9 +1,9 @@
 import { StatusBar, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
-
+import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { AppText as Text } from "./ui/AppText";
+import { GlassListSkeleton } from "./ui/GlassSkeleton";
 import { BrandMark } from "./BrandMark";
 
 export function LoadingScreen(props: {
@@ -30,6 +30,11 @@ export function LoadingScreen(props: {
         {messagePlacement === "below-spinner" ? (
           <Text className="font-t3-bold text-lg text-foreground">{props.message}</Text>
         ) : null}
+        {props.embedded ? null : (
+          <View className="w-full max-w-[380px] pt-2">
+            <GlassListSkeleton count={3} />
+          </View>
+        )}
       </View>
     </View>
   );

@@ -1,6 +1,6 @@
 import { View } from "react-native";
 
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { GlassListSkeleton } from "../../components/ui/GlassSkeleton";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 
@@ -11,12 +11,11 @@ export function FilePreviewLoading(props: {
   return (
     <View
       className={cn(
-        "flex-1 items-center justify-center gap-3 px-6",
+        "flex-1 justify-center px-5",
         props.background === "card" ? "bg-card" : "bg-sheet",
       )}
     >
-      <AppActivityIndicator />
-      <Text className="text-center text-sm text-foreground-muted">{props.message}</Text>
+      <GlassListSkeleton count={4} message={props.message} />
     </View>
   );
 }

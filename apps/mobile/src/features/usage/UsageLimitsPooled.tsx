@@ -24,6 +24,7 @@ import { Platform, Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { GlassUsageSkeleton } from "../../components/ui/GlassSkeleton";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Defs, Path, Pattern, Rect, Svg } from "react-native-svg";
@@ -509,11 +510,13 @@ export function UsageLimitsSection({
   failedLabels,
   selectedEnvironmentIds,
   wide = false,
+  loading = false,
 }: {
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly wide?: boolean;
+  readonly loading?: boolean;
 }) {
   const presentations = useAtomValueWhileVisible(
     environmentPresentations.presentationsWithProvidersAtom,
@@ -538,15 +541,19 @@ export function UsageLimitsSection({
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
         Platform.OS === "android" ? (
-          <EmptyState
-            variant="plain"
-            title={gt("Limits", { $context: "usage view tab, subscription limits" })}
-            detail={
-              selected.size === 0
-                ? gt("Select an environment to see limits.")
-                : gt("No provider on the selected environments reports subscription limits.")
-            }
-          />
+          loading ? (
+            <GlassUsageSkeleton />
+          ) : (
+            <EmptyState
+              variant="plain"
+              title={gt("Limits", { $context: "usage view tab, subscription limits" })}
+              detail={
+                selected.size === 0
+                  ? gt("Select an environment to see limits.")
+                  : gt("No provider on the selected environments reports subscription limits.")
+              }
+            />
+          )
         ) : (
           <Text className="py-12 text-center text-base text-foreground-muted">
             {selected.size === 0

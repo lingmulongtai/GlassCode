@@ -12,7 +12,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { GlassListSkeleton } from "../../components/ui/GlassSkeleton";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
@@ -390,11 +390,10 @@ export function ArchivedThreadsScreen(props: {
   const listEmptyComponent = useMemo(() => {
     if (isInitialLoad) {
       return (
-        <View className="items-center py-16">
-          <AppActivityIndicator colorClassName="accent-icon" />
-          <Text className="mt-3 text-sm text-foreground-muted">
+        <View className="py-6">
+          <GlassListSkeleton count={4}>
             <T>Loading archive...</T>
-          </Text>
+          </GlassListSkeleton>
         </View>
       );
     }

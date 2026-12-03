@@ -66,7 +66,11 @@ import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
+import {
+  resolveAgentAwarenessPlatformPresentation,
+  resolveDeviceNotificationsSwitchValue,
+  shouldAlertIncompleteNotificationRegistration,
+} from "./SettingsRouteScreen.logic";
 
 const updateLiveActivityPreference = createEnvironmentCommand(connectionAtomRuntime, {
   label: "updateLiveActivityPreference",
@@ -276,7 +280,12 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     }
     if (result.value.type === "granted") {
       setNotificationStatus("enabled");
-      if (!agentAwarenessNotificationsReady()) {
+      if (
+        shouldAlertIncompleteNotificationRegistration({
+          isSignedIn,
+          registrationStatus: getAgentAwarenessRegistrationStatus(),
+        })
+      ) {
         Dialog.alert(
           gt("Couldn't finish enabling notifications"),
           gt(
@@ -573,9 +582,13 @@ function ConfiguredSettingsNotificationsRouteScreen() {
               notificationStatus === "unsupported"
             }
             subtitle={agentAwarenessSubtitle}
-            value={
-              agentAwarenessPushAvailable && notificationStatus === "enabled" && notificationsReady
-            }
+            value={resolveDeviceNotificationsSwitchValue({
+              agentAwarenessPushAvailable,
+              isSignedIn,
+              notificationStatus,
+              notificationsReady,
+              deviceRegistered,
+            })}
             onValueChange={handleDeviceNotificationsChange}
           />
           <SettingsSwitchRow

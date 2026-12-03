@@ -48,6 +48,7 @@ import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { GlassChatFeedSkeleton } from "../../components/ui/GlassSkeleton";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import {
   WorktreePreparingHeader,
@@ -4549,6 +4550,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
           />
         </View>
+        {presentedFeed.length === 0 &&
+        !props.worktreeSetup &&
+        props.activeWorkStartedAt === null &&
+        props.contentPresentation.kind === "loading" ? (
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { left: contentLeftInset, right: contentRightInset }]}
+          >
+            <GlassChatFeedSkeleton
+              message={gt("Loading messages…")}
+              topInset={topContentInset}
+              bottomInset={bottomContentInset}
+              horizontalPadding={horizontalPadding}
+            />
+          </View>
+        ) : null}
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&

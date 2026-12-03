@@ -51,7 +51,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { LoadingScreen } from "../../components/LoadingScreen";
+import { GlassChatFeedSkeleton } from "../../components/ui/GlassSkeleton";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { connectionRetryLabel } from "./floating-working-status";
@@ -166,7 +166,7 @@ function OpeningThreadLoadingScreen() {
   const gt = useGT();
   return (
     <ThreadRouteFallbackLayout>
-      <LoadingScreen message={gt("Opening thread…")} messagePlacement="above-spinner" embedded />
+      <GlassChatFeedSkeleton message={gt("Opening thread…")} />
     </ThreadRouteFallbackLayout>
   );
 }

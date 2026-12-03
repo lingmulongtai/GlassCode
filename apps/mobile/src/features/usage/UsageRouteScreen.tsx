@@ -32,6 +32,7 @@ import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EmptyState } from "../../components/ui/EmptyState";
+import { GlassUsageSkeleton } from "../../components/ui/GlassSkeleton";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -356,6 +357,7 @@ function UsageScreen(props: {
                   failedLabels={limits.failedLabels}
                   selectedEnvironmentIds={selectedEnvironmentIds}
                   wide={wide}
+                  loading={limits.refreshing}
                 />
               ) : (
                 <>
@@ -378,11 +380,7 @@ function UsageScreen(props: {
                   ) : null}
                   {isPending ? (
                     Platform.OS === "android" ? (
-                      <EmptyState
-                        variant="plain"
-                        title={gt("Usage", { $context: "screen title" })}
-                        detail={gt("Scanning provider transcripts…")}
-                      />
+                      <GlassUsageSkeleton message={gt("Scanning provider transcripts…")} />
                     ) : (
                       <Text className="py-16 text-center text-base text-foreground-muted">
                         <T>Scanning provider transcripts…</T>
