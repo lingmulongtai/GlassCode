@@ -141,9 +141,9 @@ describe("homeAgentFilter", () => {
       },
     });
 
-    expect(
-      matchesThreadHomeAgentFilter(claudeThread, "provider:claudeAgent", providers),
-    ).toBe(true);
+    expect(matchesThreadHomeAgentFilter(claudeThread, "provider:claudeAgent", providers)).toBe(
+      true,
+    );
     expect(matchesThreadHomeAgentFilter(agyThread, "provider:claudeAgent", providers)).toBe(false);
     expect(
       matchesThreadHomeAgentFilter(claudeThread, "model:claudeAgent:claude-sonnet-5-5", providers),
@@ -172,9 +172,9 @@ describe("homeAgentFilter", () => {
       },
     };
     expect(matchesPendingTaskHomeAgentFilter(draftTask, "provider:antigravity")).toBe(true);
-    expect(
-      matchesPendingTaskHomeAgentFilter(draftTask, "model:antigravity:gemini-4-neon"),
-    ).toBe(true);
+    expect(matchesPendingTaskHomeAgentFilter(draftTask, "model:antigravity:gemini-4-neon")).toBe(
+      true,
+    );
     expect(matchesPendingTaskHomeAgentFilter(draftTask, "provider:claudeAgent")).toBe(false);
   });
 

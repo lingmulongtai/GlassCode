@@ -841,7 +841,10 @@ const TotalsSection = memo(function TotalsSection(props: {
   );
 });
 
-const CostSection = memo(function CostSection(props: { readonly merged: MergedUsage; readonly wide: boolean }) {
+const CostSection = memo(function CostSection(props: {
+  readonly merged: MergedUsage;
+  readonly wide: boolean;
+}) {
   const { categoryCost, speedCost } = props.merged;
   const colors = useUsageMixColors();
   const gt = useGT();

@@ -30,7 +30,9 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
       const enabled = AsyncResult.isSuccess(prefs)
         ? prefs.value.deviceNotificationsEnabled !== false
         : true;
-      return Promise.resolve(foregroundNotificationBehavior(notification, deepLinkOnScreen, enabled));
+      return Promise.resolve(
+        foregroundNotificationBehavior(notification, deepLinkOnScreen, enabled),
+      );
     },
   });
 

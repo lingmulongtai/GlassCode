@@ -276,32 +276,39 @@ export async function fetchAuthenticatedMobileGitHubDashboard(
   }
 
   const windows = computeMobileGitHubDateWindows(Date.now(), timeZone);
-  const [reposResult, starredRes, contributionsRes, activityRes, profileHtml, readmeRes, mergedRes] =
-    await Promise.all([
-      fetchAuthenticatedRepositories(token),
-      fetchGitHubRestJson("https://api.github.com/user/starred?per_page=100", token),
-      fetchGitHubGraphQl(token, GITHUB_DASHBOARD_CONTRIBUTIONS_QUERY, {
-        today: windows.todayIso,
-        week: windows.weekIso,
-        month: windows.monthIso,
-        year: windows.yearIso,
-        rolling: windows.rollingIso,
-        end: windows.endIso,
-      }),
-      fetchGitHubGraphQl(token, GITHUB_REPOSITORY_ACTIVITY_QUERY, {
-        year: windows.yearIso,
-        end: windows.endIso,
-      }),
-      fetchSafeText(`https://github.com/${encodeURIComponent(login)}?tab=achievements`),
-      fetchGitHubRestJson(
-        `https://api.github.com/repos/${encodeURIComponent(login)}/${encodeURIComponent(login)}/readme`,
-        token,
-      ),
-      fetchGitHubRestJson(
-        `https://api.github.com/search/issues?q=${encodeURIComponent(`author:${login} is:pr is:merged`)}&per_page=1`,
-        token,
-      ),
-    ]);
+  const [
+    reposResult,
+    starredRes,
+    contributionsRes,
+    activityRes,
+    profileHtml,
+    readmeRes,
+    mergedRes,
+  ] = await Promise.all([
+    fetchAuthenticatedRepositories(token),
+    fetchGitHubRestJson("https://api.github.com/user/starred?per_page=100", token),
+    fetchGitHubGraphQl(token, GITHUB_DASHBOARD_CONTRIBUTIONS_QUERY, {
+      today: windows.todayIso,
+      week: windows.weekIso,
+      month: windows.monthIso,
+      year: windows.yearIso,
+      rolling: windows.rollingIso,
+      end: windows.endIso,
+    }),
+    fetchGitHubGraphQl(token, GITHUB_REPOSITORY_ACTIVITY_QUERY, {
+      year: windows.yearIso,
+      end: windows.endIso,
+    }),
+    fetchSafeText(`https://github.com/${encodeURIComponent(login)}?tab=achievements`),
+    fetchGitHubRestJson(
+      `https://api.github.com/repos/${encodeURIComponent(login)}/${encodeURIComponent(login)}/readme`,
+      token,
+    ),
+    fetchGitHubRestJson(
+      `https://api.github.com/search/issues?q=${encodeURIComponent(`author:${login} is:pr is:merged`)}&per_page=1`,
+      token,
+    ),
+  ]);
 
   const starred =
     starredRes.ok && Array.isArray(starredRes.json)

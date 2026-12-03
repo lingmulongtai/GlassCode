@@ -475,7 +475,9 @@ function SettingsNotificationsContent({
     if (!cloud) return;
     let token: string | null = null;
     if (isSignedIn) {
-      const tokenResult = await settlePromise(() => cloud.getToken(resolveRelayClerkTokenOptions()));
+      const tokenResult = await settlePromise(() =>
+        cloud.getToken(resolveRelayClerkTokenOptions()),
+      );
       if (tokenResult._tag === "Failure") {
         setLiveActivityStatus("enabled");
         reportAtomCommandResult(tokenResult, {

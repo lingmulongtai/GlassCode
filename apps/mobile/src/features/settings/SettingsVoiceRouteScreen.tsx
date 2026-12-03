@@ -442,13 +442,13 @@ function MicrophoneRow(props: {
     zIndex: lifted ? 1 : 0,
   }));
   const row = (
-      // Opaque on iOS so swipe actions stay hidden until the row slides over them; transparent inside Android Liquid Glass sections.
-      <View
-        className={cn(
-          "flex-row items-center",
-          Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
-        )}
-      >
+    // Opaque on iOS so swipe actions stay hidden until the row slides over them; transparent inside Android Liquid Glass sections.
+    <View
+      className={cn(
+        "flex-row items-center",
+        Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
+      )}
+    >
       <View
         accessible
         accessibilityLabel={gt("{title}, {kind}, {position} of {count}", {

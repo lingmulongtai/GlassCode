@@ -234,14 +234,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
       });
     }
     return actions;
-  }, [
-    authenticated,
-    dashboard,
-    editingWidgets,
-    gt,
-    props.onOpenSettings,
-    subpage,
-  ]);
+  }, [authenticated, dashboard, editingWidgets, gt, props.onOpenSettings, subpage]);
 
   const moveWidget = (index: number, delta: -1 | 1) => {
     const nextIndex = index + delta;
@@ -564,7 +557,9 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               tone={dashboard.canServerSignIn ? "secondary" : "contrast"}
               size="compact"
               icon="person.badge.plus"
-              label={dashboard.canServerSignIn ? gt("Sign in with token") : gt("Sign in with GitHub")}
+              label={
+                dashboard.canServerSignIn ? gt("Sign in with token") : gt("Sign in with GitHub")
+              }
               onPress={openTokenSignInModal}
             />
             {dashboard.discoveredLogin ? (

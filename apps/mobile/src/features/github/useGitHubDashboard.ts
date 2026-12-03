@@ -662,16 +662,21 @@ export function useGitHubDashboard() {
   const serverAuthenticated =
     queryDerived.result?.status === "authenticated" && Boolean(queryDerived.result.profile);
   const needsMobileAuthFetch =
-    Boolean(mobileToken) &&
-    !serverAuthenticated &&
-    activeOverride?.source !== "mobile-auth";
+    Boolean(mobileToken) && !serverAuthenticated && activeOverride?.source !== "mobile-auth";
   const mobileAuthKey = mobileToken ? `${envSignature}|${mobileToken}|${timeZone ?? ""}` : null;
   const mobileAuthPending =
-    Boolean(needsMobileAuthFetch) && mobileAuthKey !== null && settledMobileAuthKey !== mobileAuthKey;
+    Boolean(needsMobileAuthFetch) &&
+    mobileAuthKey !== null &&
+    settledMobileAuthKey !== mobileAuthKey;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads authenticated GitHub dashboard including private commits using the device's stored GitHub token
   useEffect(() => {
-    if (!mobileToken || !mobileAuthKey || !needsMobileAuthFetch || settledMobileAuthKey === mobileAuthKey) {
+    if (
+      !mobileToken ||
+      !mobileAuthKey ||
+      !needsMobileAuthFetch ||
+      settledMobileAuthKey === mobileAuthKey
+    ) {
       return;
     }
     let cancelled = false;
@@ -692,7 +697,14 @@ export function useGitHubDashboard() {
     return () => {
       cancelled = true;
     };
-  }, [envSignature, mobileAuthKey, mobileToken, needsMobileAuthFetch, settledMobileAuthKey, timeZone]);
+  }, [
+    envSignature,
+    mobileAuthKey,
+    mobileToken,
+    needsMobileAuthFetch,
+    settledMobileAuthKey,
+    timeZone,
+  ]);
 
   const needsAutoFallback =
     connectedIds.length > 0 &&
@@ -764,8 +776,7 @@ export function useGitHubDashboard() {
       );
     }),
   );
-  const serverSyncPending =
-    hasAttemptableServerTokenSync && settledServerSyncKey !== envSignature;
+  const serverSyncPending = hasAttemptableServerTokenSync && settledServerSyncKey !== envSignature;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- automatically syncs GitHub CLI auth from connected T3 Code servers so private repos and commits load without manual phone login
   useEffect(() => {

@@ -92,8 +92,7 @@ export function GlassSurface({
     const nested = forceNested ?? depth > 0;
     const flatStyle = StyleSheet.flatten(style);
     const resolvedRadius =
-      cornerRadius ??
-      (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);
+      cornerRadius ?? (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);
     const defaultTint = isDarkMode ? "rgba(18, 24, 38, 0.44)" : "rgba(255, 255, 255, 0.72)";
     const nestedFlat = isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
     const resolvedTint =

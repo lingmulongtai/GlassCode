@@ -271,7 +271,10 @@ export function VoiceModelRow(props: {
           onPress={() => voice.cancel(model)}
         />
         <Progress
-          className={cn("px-4 pb-3", Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card")}
+          className={cn(
+            "px-4 pb-3",
+            Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
+          )}
           percent={model.state === "verifying" ? undefined : percent}
           label={gt("{model} download progress", { model: model.name })}
         />

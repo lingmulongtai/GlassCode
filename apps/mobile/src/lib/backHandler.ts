@@ -33,9 +33,9 @@ function resolveOptionalNavigationContext(): Context<
 
 function resolveOptionalIsFocusedContext(): Context<boolean | undefined> {
   try {
-    return Object.hasOwn(ReactNavigation, "IsFocusedContext") &&
-      ReactNavigation.IsFocusedContext !== undefined
-      ? ReactNavigation.IsFocusedContext
+    const nav = ReactNavigation as { readonly IsFocusedContext?: Context<boolean | undefined> };
+    return Object.hasOwn(ReactNavigation, "IsFocusedContext") && nav.IsFocusedContext !== undefined
+      ? nav.IsFocusedContext
       : FALLBACK_IS_FOCUSED_CONTEXT;
   } catch {
     return FALLBACK_IS_FOCUSED_CONTEXT;

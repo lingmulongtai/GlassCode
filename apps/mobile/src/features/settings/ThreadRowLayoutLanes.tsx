@@ -343,10 +343,7 @@ export function ThreadRowLayoutLanes(props: {
           ]}
         >
           <View
-            className={cn(
-              "rounded-full shadow-md",
-              Platform.OS !== "android" && "bg-grouped-card",
-            )}
+            className={cn("rounded-full shadow-md", Platform.OS !== "android" && "bg-grouped-card")}
             style={
               Platform.OS === "android"
                 ? {

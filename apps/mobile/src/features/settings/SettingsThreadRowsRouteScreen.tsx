@@ -264,16 +264,11 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
       {SKETCH_ROWS.map(({ key, lines }) => (
         <View
           key={key}
-          className={cn(
-            "gap-1 rounded-md px-2 py-[7px]",
-            Platform.OS !== "android" && "bg-subtle",
-          )}
+          className={cn("gap-1 rounded-md px-2 py-[7px]", Platform.OS !== "android" && "bg-subtle")}
           style={
             Platform.OS === "android"
               ? {
-                  backgroundColor: isDark
-                    ? "rgba(255, 255, 255, 0.08)"
-                    : "rgba(15, 23, 42, 0.06)",
+                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
                 }
               : undefined
           }
@@ -423,9 +418,7 @@ export function SettingsThreadRowsRouteScreen() {
             style={
               Platform.OS === "android"
                 ? {
-                    textShadowColor: isDark
-                      ? "rgba(0, 0, 0, 0.55)"
-                      : "rgba(255, 255, 255, 0.85)",
+                    textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
                     textShadowOffset: { width: 0, height: 1 },
                     textShadowRadius: 4,
                   }

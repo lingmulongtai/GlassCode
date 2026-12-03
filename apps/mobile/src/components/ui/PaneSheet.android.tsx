@@ -14,7 +14,11 @@ export function PaneSheet({ children, ...props }: PaneSheetProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   return (
-    <FormSheet {...props} preferredCornerRadius={28} nativeContainerStyle={TRANSPARENT_PANE_CONTAINER}>
+    <FormSheet
+      {...props}
+      preferredCornerRadius={28}
+      nativeContainerStyle={TRANSPARENT_PANE_CONTAINER}
+    >
       <BottomSheetContext value>
         {/* Android FormSheet does not bound flex children. */}
         <GlassSurface

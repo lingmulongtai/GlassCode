@@ -166,10 +166,7 @@ export function matchesThreadHomeAgentFilter(
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const provider =
     providers?.find((candidate) => candidate.instanceId === instanceId)?.driver ?? instanceId;
-  return matchesHomeAgentFilter(
-    { provider, model: thread.modelSelection.model },
-    selectedAgentKey,
-  );
+  return matchesHomeAgentFilter({ provider, model: thread.modelSelection.model }, selectedAgentKey);
 }
 
 export function matchesPendingTaskHomeAgentFilter(

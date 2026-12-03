@@ -363,11 +363,7 @@ export function GitHubStackCard({
   const learning = extras?.learning ?? [];
   const totalBadgeCount = topLanguages.length + readmeStack.length;
 
-  const renderTechBadge = (
-    rawName: string,
-    suffix?: string,
-    trailingSymbol?: "star",
-  ) => {
+  const renderTechBadge = (rawName: string, suffix?: string, trailingSymbol?: "star") => {
     const style = resolveGitHubTechStyle(rawName);
     const accent = readableTechAccent(style.color, isDark);
     const badgeBg = hexWithAlpha(style.color, isDark ? 0.24 : 0.16);
@@ -447,11 +443,7 @@ export function GitHubStackCard({
               justifyContent: "center",
             }}
           >
-            <SymbolView
-              name="cube"
-              size={15}
-              tintColor={readableTechAccent("#38BDF8", isDark)}
-            />
+            <SymbolView name="cube" size={15} tintColor={readableTechAccent("#38BDF8", isDark)} />
           </View>
           <Text textRole="headline" className="font-t3-semibold text-foreground">
             {gt("Tech stack")}

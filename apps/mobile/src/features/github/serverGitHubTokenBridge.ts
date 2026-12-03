@@ -1,5 +1,8 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { terminalOutputText, type TerminalBufferState } from "@t3tools/client-runtime/state/terminal";
+import {
+  terminalOutputText,
+  type TerminalBufferState,
+} from "@t3tools/client-runtime/state/terminal";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
@@ -118,20 +121,25 @@ export function syncGitHubTokenFromConnectedEnvironment(args: {
 
     let settled = false;
     let wroteCommand = false;
-    let unsubscribe: (() => void) | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cleanup: {
+      unsubscribe: (() => void) | null;
+      timer: ReturnType<typeof setTimeout> | null;
+    } = {
+      unsubscribe: null,
+      timer: null,
+    };
 
     try {
       return await new Promise<string | null>((resolve) => {
         const finish = (token: string | null) => {
           if (settled) return;
           settled = true;
-          if (timer !== null) {
-            clearTimeout(timer);
-            timer = null;
+          if (cleanup.timer !== null) {
+            clearTimeout(cleanup.timer);
+            cleanup.timer = null;
           }
-          unsubscribe?.();
-          unsubscribe = null;
+          cleanup.unsubscribe?.();
+          cleanup.unsubscribe = null;
           resolve(token);
         };
 
@@ -155,8 +163,8 @@ export function syncGitHubTokenFromConnectedEnvironment(args: {
           }
         };
 
-        timer = setTimeout(() => finish(null), args.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS);
-        unsubscribe = args.registry.subscribe(observeAtom, inspect);
+        cleanup.timer = setTimeout(() => finish(null), args.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS);
+        cleanup.unsubscribe = args.registry.subscribe(observeAtom, inspect);
         inspect(args.registry.get(observeAtom));
 
         void runAtomCommand(
@@ -181,8 +189,8 @@ export function syncGitHubTokenFromConnectedEnvironment(args: {
         });
       });
     } finally {
-      if (timer !== null) clearTimeout(timer);
-      unsubscribe?.();
+      if (cleanup.timer !== null) clearTimeout(cleanup.timer);
+      cleanup.unsubscribe?.();
       void runAtomCommand(
         args.registry,
         terminalEnvironment.close,
