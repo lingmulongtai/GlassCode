@@ -154,37 +154,13 @@ class GlassLogicTest {
     assertEquals(8f, resolved.frost, 0.001f)
     assertEquals(0.18f * 0.7f, resolved.bend, 0.001f)
     assertEquals(0.3f, resolved.dispersion, 0.001f)
-    assertEquals(1.15f, resolved.saturation, 0.001f)
-    assertEquals(0.74f, resolved.tint, 0.001f)
+    assertEquals(1.4f, resolved.saturation, 0.001f)
+    assertEquals(0.2f, resolved.tint, 0.001f)
 
     val clamped = GlassTuning(frost = 999f, bend = -5f, reach = 0.01f).normalized()
     assertEquals(40f, clamped.frost!!, 0.001f)
     assertEquals(0f, clamped.bend!!, 0.001f)
     assertEquals(0.25f, clamped.reach!!, 0.001f)
-  }
-
-  @Test
-  fun g4CornerShouldersPreserveAsymmetryAndClampCapsules() {
-    val symmetric = G4CornerPath.resolveShoulders(200f, 100f, 20f, 20f, 20f, 20f)
-    assertEquals(25.6f, symmetric.tl, 0.001f)
-    assertEquals(25.6f, symmetric.tr, 0.001f)
-    assertEquals(25.6f, symmetric.br, 0.001f)
-    assertEquals(25.6f, symmetric.bl, 0.001f)
-
-    val capsule = G4CornerPath.resolveShoulders(44f, 44f, 22f, 22f, 22f, 22f)
-    assertEquals(22f, capsule.tl, 0.001f)
-    assertEquals(22f, capsule.tr, 0.001f)
-    assertEquals(22f, capsule.br, 0.001f)
-    assertEquals(22f, capsule.bl, 0.001f)
-
-    val header = G4CornerPath.resolveShoulders(400f, 96f, 0f, 0f, 28f, 28f)
-    assertEquals(0f, header.tl, 0.001f)
-    assertEquals(0f, header.tr, 0.001f)
-    assertEquals(35.84f, header.br, 0.001f)
-    assertEquals(35.84f, header.bl, 0.001f)
-
-    val empty = G4CornerPath.resolveShoulders(0f, 50f, 20f, 20f, 20f, 20f)
-    assertEquals(0f, empty.tl, 0.001f)
   }
 
   @Test

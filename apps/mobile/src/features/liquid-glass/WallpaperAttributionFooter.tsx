@@ -34,10 +34,10 @@ export function WallpaperAttributionFooter() {
       <GlassSurface
         tuningGroup="controls"
         backdropChannel="wallpaper"
-        cornerRadius={16}
+        cornerRadius={999}
         blurRadius={8}
         refraction={0.14}
-        tintColor={isDark ? "rgba(18, 22, 34, 0.64)" : "rgba(255, 255, 255, 0.74)"}
+        tintColor={isDark ? "rgba(28, 30, 42, 0.48)" : "rgba(255, 255, 255, 0.68)"}
         className="flex-row items-center gap-1.5 px-3 py-1"
       >
         <Pressable

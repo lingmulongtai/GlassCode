@@ -90,7 +90,7 @@ export function Chip(props: {
               ? "rgba(28, 42, 74, 0.80)"
               : "rgba(232, 240, 255, 0.88)"
             : isDark
-              ? "rgba(5, 9, 18, 0.68)"
+              ? "rgba(24, 28, 42, 0.72)"
               : "rgba(255, 255, 255, 0.76)"
         }
         fallbackColor={
@@ -99,7 +99,7 @@ export function Chip(props: {
               ? "rgba(28, 42, 74, 0.90)"
               : "rgba(232, 240, 255, 0.95)"
             : isDark
-              ? "rgba(6, 10, 20, 0.88)"
+              ? "rgba(24, 28, 42, 0.88)"
               : "rgba(255, 255, 255, 0.90)"
         }
         rimColor={
@@ -108,7 +108,7 @@ export function Chip(props: {
               ? "rgba(110, 155, 255, 0.65)"
               : "rgba(47, 107, 255, 0.55)"
             : isDark
-              ? "rgba(255, 255, 255, 0.14)"
+              ? "rgba(255, 255, 255, 0.16)"
               : "rgba(17, 17, 20, 0.12)"
         }
         blurRadius={4}

@@ -313,7 +313,11 @@ export function ComposerActionButton(props: {
         style={{ width: circleSize, height: circleSize }}
         className={cn(
           "items-center justify-center rounded-full",
-          props.variant === "danger" ? "bg-danger" : props.disabled ? "bg-subtle" : "bg-primary",
+          props.variant === "danger"
+            ? "bg-danger"
+            : props.disabled
+              ? "bg-foreground/12"
+              : "bg-primary",
         )}
       >
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which

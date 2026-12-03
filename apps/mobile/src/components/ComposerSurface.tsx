@@ -188,30 +188,25 @@ export function ComposerSurface(props: {
       : targetBorderRadius,
   );
   const borderCurve = props.style.borderCurve;
-  const isAndroid = Platform.OS === "android";
   const animatedShapeStyle = useAnimatedStyle(() => ({
-    ...(isAndroid ? null : { borderRadius: animatedBorderRadius.value }),
+    borderRadius: animatedBorderRadius.value,
     ...(borderCurve ? { borderCurve } : {}),
   }));
-  const layoutTransition = shouldAnimate && !isAndroid ? COMPOSER_LAYOUT_TRANSITION : undefined;
-  const {
-    overflow: _composerOverflow,
-    borderRadius: _composerBorderRadius,
-    ...androidInnerStyle
-  } = props.style;
+  const layoutTransition =
+    shouldAnimate && Platform.OS !== "android" ? COMPOSER_LAYOUT_TRANSITION : undefined;
 
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
     <Animated.View
-      className={isAndroid ? undefined : "shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"}
+      className={
+        Platform.OS === "android" ? undefined : "shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
+      }
       layout={layoutTransition}
       style={[
         animatedShapeStyle,
-        isAndroid
-          ? { overflow: "visible" }
-          : {
-              overflow: "hidden",
-            },
+        {
+          overflow: "hidden",
+        },
       ]}
     >
       <AnimatedGlassSurface
@@ -221,7 +216,7 @@ export function ComposerSurface(props: {
         cornerRadius={targetBorderRadius || 27}
         blurRadius={14}
         refraction={0.28}
-        tintColor={isAndroid ? colors["--color-composer-surface"] : "transparent"}
+        tintColor={Platform.OS === "android" ? colors["--color-composer-surface"] : "transparent"}
         fallbackColor={colors["--color-composer-surface"]}
         fallbackClassName="border border-composer-border"
         glassEffectStyle="regular"
@@ -235,7 +230,7 @@ export function ComposerSurface(props: {
         collapsable={false}
         className={props.tone === "warning" ? "bg-warning" : undefined}
         layout={layoutTransition}
-        style={[isAndroid ? androidInnerStyle : props.style, animatedShapeStyle]}
+        style={[props.style, animatedShapeStyle]}
       >
         {props.children}
       </Animated.View>

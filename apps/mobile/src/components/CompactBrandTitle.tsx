@@ -100,9 +100,9 @@ export function CompactBrandTitle(
           style={
             isAndroid
               ? {
-                  backgroundColor: isDark ? "rgba(4, 8, 18, 0.52)" : "rgba(0, 0, 0, 0.08)",
+                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.08)",
                   borderWidth: 0.75,
-                  borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.18)",
+                  borderColor: isDark ? "rgba(255, 255, 255, 0.24)" : "rgba(0, 0, 0, 0.18)",
                   paddingHorizontal: 6 * scale,
                   paddingVertical: 1.75 * scale,
                 }

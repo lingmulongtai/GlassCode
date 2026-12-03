@@ -80,7 +80,7 @@ export function ListSection(props: {
             cornerRadius={18}
             blurRadius={10}
             refraction={0.1}
-            tintColor={isDark ? "rgba(5, 9, 18, 0.58)" : "rgba(255, 255, 255, 0.68)"}
+            tintColor={isDark ? "rgba(16, 20, 32, 0.54)" : "rgba(255, 255, 255, 0.68)"}
             rimColor={isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.55)"}
             className="px-4 py-2.5"
           >

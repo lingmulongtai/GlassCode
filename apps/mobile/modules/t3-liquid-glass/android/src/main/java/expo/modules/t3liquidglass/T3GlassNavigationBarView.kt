@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -193,8 +195,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       label = "glass_tab_lift",
     )
 
-    val barTint = if (dark) Color(0xFF060A14).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.60f)
-    val barFallback = if (dark) Color(0xFF060A14).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f)
+    val barTint = if (dark) Color(0xFF282828).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.60f)
+    val barFallback = if (dark) Color(0xFF1C1C1E).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f)
     val barRim = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
     val selectedColor = if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
@@ -324,7 +326,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       Box(Modifier.fillMaxSize().composeGlassBackdropSource(lensBackdrop, active = lensActive)) {
         ComposeGlassSurface(
           nativeChannel = GlassBackdropChannel.CONTENT,
-          shape = g4CapsuleShape(),
+          shape = CircleShape,
           tint = barTint,
           fallback = barFallback,
           rim = barRim,
@@ -382,11 +384,11 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       ComposeGlassSurface(
         tuningGroup = GlassSurfaceGroup.NAVIGATION,
         localBackdrop = if (lensActive) lensBackdrop else null,
-        shape = g4CapsuleShape(),
-        tint = if (dark) Color(0xFF03060E).copy(alpha = 0.56f * (1f - lift * 0.50f))
+        shape = CircleShape,
+        tint = if (dark) Color.White.copy(alpha = 0.145f * (1f - lift * 0.62f))
         else Color.Black.copy(alpha = 0.10f * (1f - lift * 0.70f)),
-        fallback = if (dark) Color(0xFF03060E).copy(alpha = 0.68f) else Color.Black.copy(alpha = 0.10f),
-        rim = Color.White.copy(alpha = if (dark) 0.18f else 0.48f),
+        fallback = if (dark) Color.White.copy(alpha = 0.145f) else Color.Black.copy(alpha = 0.10f),
+        rim = Color.White.copy(alpha = if (dark) 0.22f else 0.48f),
         blurRadius = 0.1.dp,
         refraction = 0.55f * lift,
         elevation = lift.dp * if (dark) 0 else 7,
@@ -430,8 +432,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val density = LocalDensity.current
     val selectedColor = if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
-    val railTint = if (dark) Color(0xFF060A14).copy(alpha = 0.80f) else Color.White.copy(alpha = 0.72f)
-    val railFallback = if (dark) Color(0xFF060A14).copy(alpha = 0.95f) else Color(0xFFF4F6FB).copy(alpha = 0.95f)
+    val railTint = if (dark) Color(0xFF161A26).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.72f)
+    val railFallback = if (dark) Color(0xFF141824).copy(alpha = 0.95f) else Color(0xFFF4F6FB).copy(alpha = 0.95f)
     val railRim = if (dark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.65f)
 
     Box(
@@ -440,7 +442,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       },
     ) {
       val fraction = progress.coerceIn(0f, 1f)
-      val railShape = g4RoundedCornerShape(topEnd = 22.dp * fraction, bottomEnd = 22.dp * fraction)
+      val railShape = RoundedCornerShape(topEnd = 22.dp * fraction, bottomEnd = 22.dp * fraction)
       if (fraction > 0f) {
         Scrim(contentDescription = "Close navigation rail", onClick = { expanded = false }, alpha = { fraction })
       }
@@ -502,7 +504,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     Surface(
       onClick = onClick,
       enabled = newEnabled,
-      shape = g4CapsuleShape(),
+      shape = CircleShape,
       color = fill,
       contentColor = fg,
       shadowElevation = 3.dp,
@@ -541,13 +543,13 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val selected = selectedTab == tab
     val title = expandedTabTitle(tab)
     val tint = if (selected) selectedColor else unselectedColor
-    val indicator = if (dark) Color(0xFF03060E).copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.08f)
+    val indicator = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
     Box(
       Modifier
         .padding(start = RAIL_INSET, bottom = 4.dp)
         .height(ITEM_HEIGHT)
         .width(lerp(ITEM_HEIGHT, EXPANDED_RAIL_WIDTH - RAIL_INSET * 2, fraction))
-        .clip(g4CapsuleShape())
+        .clip(CircleShape)
         .background(if (selected) indicator else Color.Transparent)
         .selectable(selected = selected, role = Role.Tab, onClick = onClick)
         .semantics { contentDescription = title },

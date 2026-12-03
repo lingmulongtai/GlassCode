@@ -29,6 +29,8 @@ class GlassLens {
     val rimShine: Float,
     val saturation: Float,
     val density: Float,
+    val nodeHeight: Float,
+    val coordOffsetY: Float,
   )
 
   fun androidEffect(
@@ -44,13 +46,15 @@ class GlassLens {
     rimShine: Float,
     saturation: Float,
     density: Float,
+    nodeHeight: Float = height,
+    coordOffsetY: Float = 0f,
   ): RenderEffect? {
     val activeShader = shader ?: return if (blur > 0f) {
       RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
     } else {
       null
     }
-    if (width <= 1f || height <= 1f) return null
+    if (width <= 1f || height <= 1f || nodeHeight <= 1f) return null
     val parameters = Parameters(
       width = width,
       height = height,
@@ -64,10 +68,14 @@ class GlassLens {
       rimShine = rimShine,
       saturation = saturation,
       density = density,
+      nodeHeight = nodeHeight,
+      coordOffsetY = coordOffsetY,
     )
     if (previous == parameters) cachedAndroidEffect?.let { return it }
     val effect = runCatching {
       activeShader.setFloatUniform("panelSize", width, height)
+      activeShader.setFloatUniform("nodeSize", width, nodeHeight)
+      activeShader.setFloatUniform("coordOffsetY", coordOffsetY)
       activeShader.setFloatUniform("corners", topLeft, topRight, bottomRight, bottomLeft)
       activeShader.setFloatUniform("bend", bend)
       activeShader.setFloatUniform("dispersion", dispersion)
@@ -129,6 +137,8 @@ class GlassLens {
     const val SOURCE = """
       uniform shader backdrop;
       uniform float2 panelSize;
+      uniform float2 nodeSize;
+      uniform float coordOffsetY;
       uniform float4 corners;
       uniform float bend;
       uniform float dispersion;
@@ -137,37 +147,22 @@ class GlassLens {
       uniform float density;
 
       float2 bounded(float2 p) {
-          return clamp(p, float2(0.5), panelSize - float2(0.5));
+          return clamp(p, float2(0.5), nodeSize - float2(0.5));
       }
 
       half4 main(float2 coord) {
           float2 halfSize = panelSize * 0.5;
-          float2 p = coord - halfSize;
+          float2 p = float2(coord.x, coord.y + coordOffsetY) - halfSize;
           float corner = p.y < 0.0 ? (p.x < 0.0 ? corners.x : corners.y)
               : (p.x < 0.0 ? corners.w : corners.z);
-          float s = min(corner * 1.28, min(halfSize.x, halfSize.y));
-          float2 q = abs(p) - halfSize + s;
-          float distance;
+          float r = min(corner, min(halfSize.x, halfSize.y));
+          float2 q = abs(p) - halfSize + r;
+          float distance = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
           float2 normal;
-          if (q.x > 0.0 && q.y > 0.0 && s > 0.5) {
-              float2 u = q / s;
-              float p5 = pow(u.x, 5.0) + pow(u.y, 5.0);
-              distance = (pow(p5, 0.2) - 1.0) * s;
-              float2 grad = float2(pow(u.x, 4.0), pow(u.y, 4.0)) + float2(1e-6);
-              normal = normalize(grad) * sign(p);
+          if (q.x > 0.0 && q.y > 0.0) {
+              normal = normalize(q) * sign(p);
           } else {
-              distance = max(q.x, q.y) - s;
-              float2 nx = float2(sign(p.x), 0.0);
-              float2 ny = float2(0.0, sign(p.y));
-              if (q.x > 0.0) {
-                  normal = nx;
-              } else if (q.y > 0.0) {
-                  normal = ny;
-              } else {
-                  float miter = max(1.0, 8.0 * density);
-                  float w = smoothstep(-miter, miter, q.x - q.y);
-                  normal = normalize(mix(ny, nx, w) + float2(1e-6));
-              }
+              normal = q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y));
           }
           float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5);
           float edge = 1.0 - smoothstep(0.0, band, max(0.0, -distance));
@@ -179,7 +174,7 @@ class GlassLens {
           half luminance = dot(colour, half3(0.2126, 0.7152, 0.0722));
           colour = mix(half3(luminance), colour, half(saturation));
           float gleam = (1.0 - smoothstep(0.0, 1.2 * density, abs(distance)))
-              * pow(abs(dot(normal, normalize(float2(-1.0, -1.0)))), 2.0);
+              * (0.42 + 0.58 * pow(abs(dot(normal, normalize(float2(-1.0, -1.0)))), 1.6));
           colour = mix(colour, half3(middle.a), half(gleam * rimShine));
           return half4(clamp(colour, half3(0.0), half3(middle.a)), middle.a);
       }

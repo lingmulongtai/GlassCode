@@ -38,10 +38,10 @@ export function Button(props: ButtonProps) {
             ? "rgba(0, 0, 0, 0)"
             : nested
               ? isDark
-                ? "rgba(3, 6, 14, 0.52)"
+                ? "rgba(255, 255, 255, 0.13)"
                 : "rgba(17, 17, 20, 0.08)"
               : isDark
-                ? "rgba(6, 10, 20, 0.72)"
+                ? "rgba(38, 44, 64, 0.76)"
                 : "rgba(255, 255, 255, 0.78)";
 
   const rimColor =

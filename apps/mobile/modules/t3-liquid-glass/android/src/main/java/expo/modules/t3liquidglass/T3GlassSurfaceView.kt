@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -62,7 +63,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       markVisualDirty()
     }
 
-  var cornerRadiusDp: Float = 26f
+  var cornerRadiusDp: Float = 24f
     set(value) {
       if (field == value) return
       field = value
@@ -165,6 +166,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val inheritedScrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val clipPath = Path()
+  private val rimPath = Path()
+  private val boundsRect = RectF()
+  private val rimRect = RectF()
+  private val radii = FloatArray(8)
+  private val rimRadii = FloatArray(8)
   private val windowLocation = IntArray(2)
   private val ancestorLocation = IntArray(2)
   private val preDrawLocation = IntArray(2)
@@ -660,7 +666,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   private fun drawSpecularRim(canvas: Canvas, w: Float, h: Float, density: Float, rim: Int) {
     if (Color.alpha(rim) <= 0) return
-    rimPaint.strokeWidth = 0.8f * density
+    val strokeWidth = 1.0f * density
+    rimPaint.strokeWidth = strokeWidth
     if (rimPaint.shader == null || cachedRimW != w || cachedRimH != h || cachedRimColor != rim) {
       cachedRimW = w
       cachedRimH = h
@@ -673,15 +680,27 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         h,
         intArrayOf(
           withAlpha(rim, baseAlpha),
-          withAlpha(rim, baseAlpha * 0.22f),
-          withAlpha(rim, baseAlpha * 0.12f),
-          withAlpha(rim, baseAlpha * 0.65f),
+          withAlpha(rim, baseAlpha * 0.58f),
+          withAlpha(rim, baseAlpha * 0.48f),
+          withAlpha(rim, baseAlpha * 0.82f),
         ),
         RIM_STOPS,
         Shader.TileMode.CLAMP,
       )
     }
-    canvas.drawPath(clipPath, rimPaint)
+    val halfStroke = strokeWidth * 0.5f
+    rimRect.set(
+      halfStroke,
+      halfStroke,
+      (w - halfStroke).coerceAtLeast(halfStroke),
+      (h - halfStroke).coerceAtLeast(halfStroke),
+    )
+    for (i in rimRadii.indices) {
+      rimRadii[i] = (radii[i] - halfStroke).coerceAtLeast(0f)
+    }
+    rimPath.reset()
+    rimPath.addRoundRect(rimRect, rimRadii, Path.Direction.CW)
+    canvas.drawPath(rimPath, rimPaint)
   }
 
   private fun updateClipPath(w: Float, h: Float, tl: Float, tr: Float, br: Float, bl: Float) {
@@ -701,7 +720,17 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     cachedClipTr = tr
     cachedClipBr = br
     cachedClipBl = bl
-    G4CornerPath.build(clipPath, w, h, tl, tr, br, bl)
+    boundsRect.set(0f, 0f, w, h)
+    radii[0] = tl
+    radii[1] = tl
+    radii[2] = tr
+    radii[3] = tr
+    radii[4] = br
+    radii[5] = br
+    radii[6] = bl
+    radii[7] = bl
+    clipPath.reset()
+    clipPath.addRoundRect(boundsRect, radii, Path.Direction.CW)
   }
 
   private fun withAlpha(color: Int, alpha: Float): Int {
@@ -710,14 +739,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private companion object {
-    // Vertical dark scrim extending cleanly to the bottom edge so buttons never sit over bright sky.
+    // Matches CodexBar-android ThemedTopBar.kt GlassPageHeader vertical scrim over live refracted wallpaper.
     val HEADER_SCRIM_COLORS = intArrayOf(
       Color.argb(255, 0, 0, 0),
-      Color.argb(248, 0, 0, 0),
-      Color.argb(224, 0, 0, 0),
-      Color.argb(184, 0, 0, 0),
+      Color.argb(250, 0, 0, 0),
+      Color.argb(194, 0, 0, 0),
+      Color.argb(41, 0, 0, 0),
     )
-    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.36f, 0.72f, 1f)
+    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.32f, 0.70f, 1f)
     val RIM_STOPS = floatArrayOf(0f, 0.36f, 0.64f, 1f)
   }
 }

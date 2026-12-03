@@ -112,9 +112,9 @@ private class ComposeSurfaceDrawCache {
     }
     return Brush.linearGradient(
       0f to color,
-      0.36f to color.copy(alpha = color.alpha * 0.22f),
-      0.64f to color.copy(alpha = color.alpha * 0.12f),
-      1f to color.copy(alpha = color.alpha * 0.65f),
+      0.36f to color.copy(alpha = color.alpha * 0.58f),
+      0.64f to color.copy(alpha = color.alpha * 0.48f),
+      1f to color.copy(alpha = color.alpha * 0.82f),
       start = Offset.Zero,
       end = Offset(width, height),
     ).also {
@@ -176,19 +176,18 @@ fun ComposeGlassSurface(
   val outlinePath = remember { Path() }
   val hostView = LocalView.current
   val nativeSlot = T3GlassBackdropRegistry.slotFor(nativeChannel)
-  val ancestorBackdropScope = remember(hostView) {
+  val insideBackdropScope = remember(hostView) {
     var current = hostView.parent
-    var found: T3GlassBackdropScopeView? = null
+    var found = false
     while (current != null) {
       if (current is T3GlassBackdropScopeView) {
-        found = current
+        found = true
         break
       }
       current = current.parent
     }
     found
   }
-  val insideBackdropScope = ancestorBackdropScope != null
   var backdropTick by remember { mutableIntStateOf(0) }
   DisposableEffect(nativeChannel, insideBackdropScope) {
     if (nativeChannel == GlassBackdropChannel.NONE) {
@@ -224,7 +223,6 @@ fun ComposeGlassSurface(
         outlinePath.reset()
         outlinePath.addOutline(outline)
         val drewBackdrop = drawComposeBackdrop(
-          shape = shape,
           outline = outline,
           path = outlinePath,
           localBackdrop = localBackdrop,
@@ -241,7 +239,6 @@ fun ComposeGlassSurface(
           drawCache = drawCache,
           material = material,
           effectiveTint = effectiveTint,
-          ancestorVeilColor = ancestorBackdropScope?.veilColor ?: 0,
         )
         if (!drewBackdrop) {
           drawPath(outlinePath, effectiveFallback)
@@ -258,7 +255,6 @@ fun ComposeGlassSurface(
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop(
-  shape: Shape,
   outline: Outline,
   path: Path,
   localBackdrop: ComposeGlassBackdrop?,
@@ -271,7 +267,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   drawCache: ComposeSurfaceDrawCache,
   material: GlassMaterial,
   effectiveTint: Color,
-  ancestorVeilColor: Int = 0,
 ): Boolean {
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
   val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
@@ -288,21 +283,26 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
 
   return runCatching {
     val radius = material.frost.dp.toPx()
-    val g4Radii = (shape as? G4CornerRadiiProvider)?.cornerRadiiPx(size, layoutDirection, this)
     val rounded = (outline as? Outline.Rounded)?.roundRect
+    val uniformCorners = rounded == null || (
+      rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
+        rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius &&
+        rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
+      )
     blurLayer.renderEffect = if (
       lens != null &&
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       material.bend > 0f &&
-      (outline !is Outline.Generic || g4Radii != null)
+      outline !is Outline.Generic &&
+      uniformCorners
     ) {
       lens.composeEffect(
         width = size.width,
         height = size.height,
-        topLeft = g4Radii?.get(0) ?: rounded?.topLeftCornerRadius?.x ?: 0f,
-        topRight = g4Radii?.get(1) ?: rounded?.topRightCornerRadius?.x ?: 0f,
-        bottomRight = g4Radii?.get(2) ?: rounded?.bottomRightCornerRadius?.x ?: 0f,
-        bottomLeft = g4Radii?.get(3) ?: rounded?.bottomLeftCornerRadius?.x ?: 0f,
+        topLeft = rounded?.topLeftCornerRadius?.x ?: 0f,
+        topRight = rounded?.topRightCornerRadius?.x ?: 0f,
+        bottomRight = rounded?.bottomRightCornerRadius?.x ?: 0f,
+        bottomLeft = rounded?.bottomLeftCornerRadius?.x ?: 0f,
         blur = radius,
         bend = material.bend * material.reach,
         dispersion = material.dispersion,
@@ -332,10 +332,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
             var anyDrawn = false
             if (hasWallpaper) {
               anyDrawn = wallpaperSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
-            }
-            if (!hasContent && android.graphics.Color.alpha(ancestorVeilColor) > 0) {
-              canvas.nativeCanvas.drawColor(ancestorVeilColor)
-              anyDrawn = true
             }
             if (hasContent && nativeSlot != null) {
               anyDrawn = nativeSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
