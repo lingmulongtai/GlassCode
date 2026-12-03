@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.14"
+            VERSION="2.4.15"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -339,11 +339,11 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **G4 Continuous Curvature (\`L^5\` Superellipse)**: Applied curvature-continuous corners and superellipse AGSL lens refraction across headers, cards, pills, tab bar, menus, and dialogs.
-          - **Deepened Header Scrim & Smoked Dark Contrast**: Extended header backdrop scrim and conversation canvas veil so controls, badges, and Model Settings keep dark contrast without washing out.
-          - **Liquid Glass Menus, Dialogs & Loading Skeletons**: Converted anchored dropdowns (\`+\` attachment menu, overflow menus) and alert/prompt dialogs to G4 Liquid Glass, and added static G4 Liquid Glass loading skeletons across Chats, Chat feed, GitHub, Usage, Archive, and Files.
-          - **Richer Thread Cards, Pull-to-Refresh & Voice Input Context**: Enriched Chats rows with project, environment, branch, PR, and model metadata; added pull-to-refresh on chat threads; and kept draft text & attachments visible while dictating.
-          - **GitHub Dashboard & Notification Fixes**: Auto-fallback to public GitHub profile without initial RPC error flash, exact \`<tool-tip>\` & GitHub Search commit/activity counts, inline \`Done\` button when editing widgets, and fixed false T3 Connect registration alerts when enabling Android notifications.
+          - **Restored v2.4.13 Liquid Glass Shapes, Refraction & Full Frosted Blur**: Restored circular Liquid Glass pills, real-time lens refraction, continuous corner rim highlights, bottom Octocat GitHub tab icon, flush selection borders, and full frosted blur across cards, headers, switcher overlays, search bars, floating voice pill, and Android modal sheets.
+          - **Customizable App Accent Color**: Added 8 Liquid Glass accent presets (\`Blue\`, \`Cyan\`, \`Teal\`, \`Emerald\`, \`Violet\`, \`Pink\`, \`Rose\`, \`Amber\`) plus custom \`#RRGGBB\` hex input in **Settings → Appearance**, tinting the native bottom tab bar, Compose FAB, buttons, chips, menus, and user message bubbles with WCAG-compliant contrast.
+          - **Zero-Login GitHub Auto-Sync & Styled Tech Stack Widget**: Automatically syncs GitHub CLI auth and workspace repositories from connected T3 Code servers so private repositories and private contributions load without separate phone login, and upgraded the **Tech stack** widget with multi-segment language share bars, brand colors, and icons.
+          - **Chat Agent/Model Filter, Pull-to-Refresh & Auto-Pagination on Scroll**: Added **Agent & model** filtering and pull-to-refresh on the Chats list, tightened settled row spacing, and enabled automatic scroll-based loading for **Load earlier activity** in threads and **Show more** in settled chats.
+          - **Stability & Android Notification Fixes**: Eliminated Usage chart scroll jank, fixed the \`NavigationContainer\` dialog crash on startup/alerts, and enabled local Android notification ON/OFF toggling without requiring T3 Connect sign-in.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
