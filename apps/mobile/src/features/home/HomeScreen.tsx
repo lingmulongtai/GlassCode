@@ -345,20 +345,38 @@ export function HomeScreen(props: HomeScreenProps) {
   };
   // Status-bar, accessibility and programmatic scrolls bypass the gate; activate visible rows after settling.
   const activationTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const autoShowMoreSettledRef = useRef<{ resetKey: string; count: number }>({
+    resetKey: "",
+    count: 0,
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the row activation timer on unmount
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     onFabScroll?.(event);
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
     if (workspace)
-      workspace.recordScrollOffset(
-        "threads",
-        Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
-      );
+      workspace.recordScrollOffset("threads", Math.max(0, contentOffset.y + contentTopInset));
     clearTimeout(activationTimerRef.current);
     activationTimerRef.current = setTimeout(
       () => activateVisibleRows(listRef.current?.getState().data ?? []),
       200,
     );
+    if (autoShowMoreSettledRef.current.resetKey !== settledResetKey) {
+      autoShowMoreSettledRef.current = { resetKey: settledResetKey, count: 0 };
+    }
+    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+    if (
+      settledShelfExpanded &&
+      threadListV2Layout.hiddenSettledCount > 0 &&
+      !olderSettledShelf.loading &&
+      !olderSettledShelf.failed &&
+      layoutMeasurement.height > 0 &&
+      distanceFromBottom <= Math.max(layoutMeasurement.height * 1.25, 640) &&
+      autoShowMoreSettledRef.current.count !== settledVisibleCount
+    ) {
+      autoShowMoreSettledRef.current = { resetKey: settledResetKey, count: settledVisibleCount };
+      showMoreSettled();
+    }
   };
   const trackListTouches = (event: GestureResponderEvent, started: boolean) => {
     const { changedTouches, touches } = event.nativeEvent;

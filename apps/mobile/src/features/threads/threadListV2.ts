@@ -266,8 +266,8 @@ export function threadListV2LayoutTime(input: {
   return new Date(previousWakeAt ?? (nextWakeAt === undefined ? 0 : nextWakeAt - 1)).toISOString();
 }
 
-export const THREAD_LIST_V2_SETTLED_INITIAL_COUNT = 10;
-export const THREAD_LIST_V2_SETTLED_PAGE_COUNT = 25;
+export const THREAD_LIST_V2_SETTLED_INITIAL_COUNT = 25;
+export const THREAD_LIST_V2_SETTLED_PAGE_COUNT = 30;
 
 export function threadHasUnseenCompletion(
   thread: Pick<EnvironmentThreadShell, "latestRun" | "lastVisitedAt">,

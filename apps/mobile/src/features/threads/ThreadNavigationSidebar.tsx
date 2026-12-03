@@ -14,7 +14,13 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
 import { use, useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import {
+  Platform,
+  StyleSheet,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
@@ -413,8 +419,32 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     openSwipeableRef.current?.close();
   };
   const onFabScroll = useFabScroll();
+  const autoShowMoreSettledRef = useRef<{ resetKey: string; count: number }>({
+    resetKey: "",
+    count: 0,
+  });
+  const handleSidebarScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    onFabScroll?.(event);
+    if (autoShowMoreSettledRef.current.resetKey !== settledResetKey) {
+      autoShowMoreSettledRef.current = { resetKey: settledResetKey, count: 0 };
+    }
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+    if (
+      settledShelfExpanded &&
+      threadListV2Layout.hiddenSettledCount > 0 &&
+      !olderSettledShelf.loading &&
+      !olderSettledShelf.failed &&
+      layoutMeasurement.height > 0 &&
+      distanceFromBottom <= Math.max(layoutMeasurement.height * 1.25, 640) &&
+      autoShowMoreSettledRef.current.count !== settledVisibleCount
+    ) {
+      autoShowMoreSettledRef.current = { resetKey: settledResetKey, count: settledVisibleCount };
+      showMoreSettled();
+    }
+  };
   const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
-    onScroll: onFabScroll,
+    onScroll: handleSidebarScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.

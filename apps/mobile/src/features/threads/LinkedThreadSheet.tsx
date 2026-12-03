@@ -292,6 +292,7 @@ export function LinkedThreadView(props: {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // Follows new items only while the reader is already at the end.
   const atEnd = useRef(true);
+  const autoLoadedCursorRef = useRef<string | null>(null);
   const showHistoryError =
     view !== null && view.thread.historyCursor !== null && view.history.failed;
   const lastLayoutHadHistoryError = useRef(false);
@@ -341,6 +342,18 @@ export function LinkedThreadView(props: {
           onScroll={({ nativeEvent }) => {
             const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
             atEnd.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 80;
+            if (
+              !atEnd.current &&
+              contentOffset.y < 360 &&
+              view !== null &&
+              view.thread.historyCursor !== null &&
+              !view.history.loading &&
+              !showHistoryError &&
+              autoLoadedCursorRef.current !== view.thread.historyCursor
+            ) {
+              autoLoadedCursorRef.current = view.thread.historyCursor;
+              view.loadEarlier();
+            }
           }}
           onContentSizeChange={() => {
             // A page error can resize the top of a short feed whose reader is also near the end.

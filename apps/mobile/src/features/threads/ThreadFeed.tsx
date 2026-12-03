@@ -3895,43 +3895,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reportMetrics = (ready: boolean) => {
-    const state = listRef.current?.getState();
-    if (!state) return;
-    if (
-      settling &&
-      ready &&
-      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
-    ) {
-      setLandedListKey(feedThreadKey);
-    }
-    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
-    // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
-  };
-  const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    reportHeaderMaterialVisibility(
-      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
-    );
-    handleMetricsChange();
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
-  useLayoutEffect(() => {
-    const state = listRef.current?.getState();
-    if (!state) return;
-    handleMetricsChange();
-    const stops = [
-      state.listen("isAtEnd", handleMetricsChange),
-      state.listen("isFollowingEnd", handleMetricsChange),
-      state.listen("totalSize", handleMetricsChange),
-      state.listen("footerSize", handleMetricsChange),
-      state.listen("headerSize", handleMetricsChange),
-    ];
-    return () => {
-      for (const stop of stops) stop();
-    };
-  }, [listRef, handleMetricsChange]);
+  const autoPrefetchRef = useRef<{
+    key: string;
+    count: number;
+    firstEntryId: string | null;
+  }>({ key: "", count: 0, firstEntryId: null });
+  const scrollAutoLoadFirstIdRef = useRef<{
+    key: string;
+    firstEntryId: string | null;
+  }>({ key: "", firstEntryId: null });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
   useEffect(
     () => () => {
@@ -3994,6 +3966,89 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     workflowOpeningMessageId: workflowOpening?.messageId,
     setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
   });
+  const firstFeedEntryId = groupedFeed[0]?.id ?? null;
+  const { historyControls } = props;
+  const reportMetrics = (ready: boolean) => {
+    const state = listRef.current?.getState();
+    if (!state) return;
+    const justLanded =
+      settling &&
+      ready &&
+      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId);
+    if (justLanded) {
+      setLandedListKey(feedThreadKey);
+    }
+    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
+    // user leaving the end; only a scroll away stops end following.
+    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+
+    if (autoPrefetchRef.current.key !== feedThreadKey) {
+      autoPrefetchRef.current = { key: feedThreadKey, count: 0, firstEntryId: null };
+    }
+    const minPrefetchHeight = Math.max((viewportHeight || 720) * 2.6, 1750);
+    if (
+      !settling &&
+      ready &&
+      historyControls?.hasMoreHistory &&
+      !historyControls.loading &&
+      historyControls.error === null &&
+      state.totalSize > 0 &&
+      state.totalSize < minPrefetchHeight &&
+      autoPrefetchRef.current.count < 2 &&
+      firstFeedEntryId !== null &&
+      autoPrefetchRef.current.firstEntryId !== firstFeedEntryId
+    ) {
+      autoPrefetchRef.current = {
+        key: feedThreadKey,
+        count: autoPrefetchRef.current.count + 1,
+        firstEntryId: firstFeedEntryId,
+      };
+      historyControls.onLoadEarlier();
+    }
+  };
+  const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offsetY = event.nativeEvent.contentOffset.y;
+    reportHeaderMaterialVisibility(offsetY + (usesNativeAutomaticInsets ? barInset : 0) > 6);
+    handleMetricsChange();
+
+    if (scrollAutoLoadFirstIdRef.current.key !== feedThreadKey) {
+      scrollAutoLoadFirstIdRef.current = { key: feedThreadKey, firstEntryId: null };
+    }
+    const autoLoadThreshold = Math.max((viewportHeight || 720) * 1.5, 950);
+    if (
+      !settling &&
+      loadedListKey === feedThreadKey &&
+      historyControls?.hasMoreHistory &&
+      !historyControls.loading &&
+      historyControls.error === null &&
+      offsetY <= autoLoadThreshold &&
+      firstFeedEntryId !== null &&
+      scrollAutoLoadFirstIdRef.current.firstEntryId !== firstFeedEntryId
+    ) {
+      scrollAutoLoadFirstIdRef.current = {
+        key: feedThreadKey,
+        firstEntryId: firstFeedEntryId,
+      };
+      historyControls.onLoadEarlier();
+    }
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
+  useLayoutEffect(() => {
+    const state = listRef.current?.getState();
+    if (!state) return;
+    handleMetricsChange();
+    const stops = [
+      state.listen("isAtEnd", handleMetricsChange),
+      state.listen("isFollowingEnd", handleMetricsChange),
+      state.listen("totalSize", handleMetricsChange),
+      state.listen("footerSize", handleMetricsChange),
+      state.listen("headerSize", handleMetricsChange),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [listRef, handleMetricsChange]);
   const { contentInsetEndAdjustment } = props;
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
@@ -4607,8 +4662,8 @@ function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
     return null;
   }
   return (
-    <View className="mb-3 items-center gap-1.5 px-2">
-      {props.hasMoreHistory ? (
+    <View className="mb-2 items-center gap-1.5 px-2">
+      {props.hasMoreHistory && props.error !== null ? (
         <View className="self-center">
           <Button
             label={props.loading ? gt("Loading earlier activity…") : gt("Load earlier activity")}
@@ -4620,6 +4675,23 @@ function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
             loading={props.loading}
           />
         </View>
+      ) : props.hasMoreHistory ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("Load earlier activity")}
+          disabled={props.loading}
+          onPress={props.onLoadEarlier}
+          className="flex-row items-center justify-center gap-1.5 py-2 active:opacity-70"
+        >
+          {props.loading ? (
+            <AppActivityIndicator size="small" color={mutedColor} />
+          ) : (
+            <SymbolView name="chevron.up" size={13} tintColor={mutedColor} />
+          )}
+          <Text className="text-xs" style={{ color: mutedColor }}>
+            {props.loading ? gt("Loading earlier activity…") : gt("Load earlier activity")}
+          </Text>
+        </Pressable>
       ) : null}
       {props.error !== null ? (
         <Text className="text-center text-xs" style={{ color: mutedColor }}>
