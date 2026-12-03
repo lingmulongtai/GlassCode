@@ -28,7 +28,7 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
       ? "rgba(47, 107, 255, 0.86)"
       : "rgba(47, 107, 255, 0.90)"
     : themeAppearance === "dark"
-      ? "rgba(28, 36, 52, 0.78)"
+      ? "rgba(6, 10, 20, 0.78)"
       : "rgba(245, 248, 253, 0.86)";
   const contentColor = primary ? "#FFFFFF" : colors["--color-secondary-foreground"];
 

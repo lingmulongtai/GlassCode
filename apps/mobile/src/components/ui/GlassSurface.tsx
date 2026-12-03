@@ -106,8 +106,8 @@ export function GlassSurface({
     const resolvedRadius =
       cornerRadius ??
       (typeof flatBorderRadius === "number" ? flatBorderRadius : MOBILE_SHAPE.glass);
-    const defaultTint = isDarkMode ? "rgba(20, 24, 38, 0.70)" : "rgba(255, 255, 255, 0.74)";
-    const nestedFlat = isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
+    const defaultTint = isDarkMode ? "rgba(6, 10, 20, 0.62)" : "rgba(255, 255, 255, 0.74)";
+    const nestedFlat = isDarkMode ? "rgba(3, 6, 14, 0.44)" : "rgba(0, 0, 0, 0.05)";
     const resolvedTint =
       tintColor === null
         ? "rgba(0, 0, 0, 0)"
@@ -126,7 +126,7 @@ export function GlassSurface({
         : headerScrim
           ? "rgba(255, 255, 255, 0.13)"
           : isDarkMode
-            ? "rgba(255, 255, 255, 0.20)"
+            ? "rgba(255, 255, 255, 0.15)"
             : "rgba(255, 255, 255, 0.72)";
     const containerRadiusStyle: ViewStyle = {
       borderRadius: 0,

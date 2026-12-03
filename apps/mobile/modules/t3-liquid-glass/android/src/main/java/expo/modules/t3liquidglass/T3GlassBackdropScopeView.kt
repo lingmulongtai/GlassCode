@@ -2,6 +2,7 @@ package expo.modules.t3liquidglass
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.RenderNode
 import android.os.Build
 import android.os.SystemClock
@@ -18,11 +19,29 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     set(value) {
       if (field == value) return
       field = value
+      val slot = T3GlassBackdropRegistry.content
       if (!value) {
-        T3GlassBackdropRegistry.content.clear(contentNode)
+        slot.clear(contentNode)
+        if (slot.activeInvalidator === scopeInvalidator) {
+          slot.activeInvalidator = null
+          slot.veilColor = 0
+        }
         scheduleNotifyContentCleared()
       } else {
+        slot.activeInvalidator = scopeInvalidator
+        slot.veilColor = veilColor
         invalidate()
+      }
+    }
+
+  var veilColor: Int = Color.TRANSPARENT
+    set(value) {
+      if (field == value) return
+      field = value
+      if (active) {
+        T3GlassBackdropRegistry.content.veilColor = value
+        invalidate()
+        scheduleNotifyContentPublished()
       }
     }
 
@@ -32,6 +51,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private var localRecording = false
   private var notifyPosted = false
   private var lastNotifyUptimeMs = 0L
+  private val scopeInvalidator: () -> Unit = { postInvalidate() }
 
   private val notifyContentRunnable = Runnable {
     notifyPosted = false
@@ -43,6 +63,19 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   init {
     orientation = VERTICAL
+    // ViewGroup defaults to WILL_NOT_DRAW, which turns active = true -> invalidate() into a no-op
+    // when child RenderNodes are already clean after a back navigation pop.
+    setWillNotDraw(false)
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    if (active) {
+      val slot = T3GlassBackdropRegistry.content
+      slot.activeInvalidator = scopeInvalidator
+      slot.veilColor = veilColor
+      invalidate()
+    }
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -77,8 +110,13 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     removeCallbacks(notifyContentRunnable)
     notifyPosted = false
     super.onDetachedFromWindow()
-    T3GlassBackdropRegistry.content.clear(contentNode)
-    T3GlassBackdropRegistry.content.notifyPublished()
+    val slot = T3GlassBackdropRegistry.content
+    if (slot.activeInvalidator === scopeInvalidator) {
+      slot.activeInvalidator = null
+      slot.veilColor = 0
+    }
+    slot.clear(contentNode)
+    slot.notifyPublished()
   }
 
   override fun dispatchDraw(canvas: Canvas) {
@@ -87,7 +125,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (!active ||
       localRecording ||
       slot.isRecording ||
-      !slot.hasListeners() ||
       Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
       node == null ||
       !canvas.isHardwareAccelerated ||
@@ -97,6 +134,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       super.dispatchDraw(canvas)
       return
     }
+    slot.activeInvalidator = scopeInvalidator
+    slot.veilColor = veilColor
     localRecording = true
     slot.isRecording = true
     var recorded = false
@@ -121,7 +160,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           w = width,
           h = height,
         )
-        scheduleNotifyContentPublished()
+        if (slot.hasListeners()) {
+          scheduleNotifyContentPublished()
+        }
       }
     } catch (_: Throwable) {
       recorded = false

@@ -11,6 +11,7 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
@@ -161,9 +162,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val inheritedScrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val clipPath = Path()
   private val windowLocation = IntArray(2)
+  private val ancestorLocation = IntArray(2)
   private val preDrawLocation = IntArray(2)
   private var lastDrawnWindowX: Int = Int.MIN_VALUE
   private var lastDrawnWindowY: Int = Int.MIN_VALUE
@@ -179,6 +182,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedContentVersion: Long = -1L
   private var cachedStyleRevision: Long = -1L
   private var cachedPropRevision: Long = -1L
+  private var cachedVeilColor: Int = 0
+  private var cachedAncestorScrimDy: Int = 0
+  private var cachedAncestorScrimH: Int = 0
   private var cachedEffectValid: Boolean = false
   private var cachedRenderEffect: RenderEffect? = null
   private var cachedEffectW: Float = -1f
@@ -328,6 +334,32 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     preDrawRegistered = false
   }
 
+  private fun findAncestorBackdropVeilColor(): Int {
+    var current = parent
+    while (current != null) {
+      if (current is T3GlassBackdropScopeView) return current.veilColor
+      current = current.parent
+    }
+    return 0
+  }
+
+  private fun findAncestorHeaderScrimView(): T3GlassSurfaceView? {
+    var current = parent
+    var depth = 0
+    while (current is ViewGroup && depth < 8) {
+      if (current is T3GlassBackdropScopeView) return null
+      for (i in 0 until current.childCount) {
+        val child = current.getChildAt(i)
+        if (child is T3GlassSurfaceView && child !== this && child.headerScrim && child.height > 0) {
+          return child
+        }
+      }
+      current = current.parent
+      depth += 1
+    }
+    return null
+  }
+
   private fun computeIsInsideBackdropScope(): Boolean {
     var current = parent
     while (current != null) {
@@ -451,6 +483,17 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       val wallpaperVersion = if (hasWallpaper) wallpaperSlot.version else -1L
       val contentVersion = if (hasContent && contentSlot != null) contentSlot.version else -1L
       val styleRevision = T3GlassRuntimeState.revision
+      val effectiveVeilColor =
+        if (!hasContent && insideBackdropScopeCached) findAncestorBackdropVeilColor() else 0
+      val ancestorScrimView =
+        if (!insideBackdropScopeCached && !headerScrim) findAncestorHeaderScrimView() else null
+      val ancestorScrimH = ancestorScrimView?.height ?: 0
+      val ancestorScrimDy = if (ancestorScrimView != null && ancestorScrimH > 0) {
+        ancestorScrimView.getLocationInWindow(ancestorLocation)
+        ancestorLocation[1] - windowLocation[1]
+      } else {
+        0
+      }
       val cacheMatches =
         cachedLensValid &&
           node.hasDisplayList() &&
@@ -461,7 +504,10 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedWallpaperVersion == wallpaperVersion &&
           cachedContentVersion == contentVersion &&
           cachedStyleRevision == styleRevision &&
-          cachedPropRevision == localPropRevision
+          cachedPropRevision == localPropRevision &&
+          cachedVeilColor == effectiveVeilColor &&
+          cachedAncestorScrimDy == ancestorScrimDy &&
+          cachedAncestorScrimH == ancestorScrimH
 
       if (!cacheMatches) {
         node.setPosition(0, 0, width, height)
@@ -482,8 +528,24 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           if (hasWallpaper) {
             anyDrawn = wallpaperSlot.drawInto(recording, windowLocation[0], windowLocation[1]) || anyDrawn
           }
+          if (Color.alpha(effectiveVeilColor) > 0) {
+            recording.drawColor(effectiveVeilColor)
+            anyDrawn = true
+          }
           if (hasContent && contentSlot != null) {
             anyDrawn = contentSlot.drawInto(recording, windowLocation[0], windowLocation[1]) || anyDrawn
+          }
+          if (ancestorScrimH > 0) {
+            inheritedScrimPaint.shader = LinearGradient(
+              0f,
+              ancestorScrimDy.toFloat(),
+              0f,
+              (ancestorScrimDy + ancestorScrimH).toFloat(),
+              HEADER_SCRIM_COLORS,
+              HEADER_SCRIM_STOPS,
+              Shader.TileMode.CLAMP,
+            )
+            recording.drawRect(0f, 0f, w, h, inheritedScrimPaint)
           }
           anyDrawn
         } finally {
@@ -557,6 +619,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedContentVersion = contentVersion
         cachedStyleRevision = styleRevision
         cachedPropRevision = localPropRevision
+        cachedVeilColor = effectiveVeilColor
+        cachedAncestorScrimDy = ancestorScrimDy
+        cachedAncestorScrimH = ancestorScrimH
         cachedLensValid = true
       }
 
@@ -645,14 +710,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private companion object {
-    // Matches CodexBar-android ThemedTopBar.kt GlassPageHeader vertical scrim over live refracted wallpaper.
+    // Vertical dark scrim extending cleanly to the bottom edge so buttons never sit over bright sky.
     val HEADER_SCRIM_COLORS = intArrayOf(
       Color.argb(255, 0, 0, 0),
-      Color.argb(250, 0, 0, 0),
-      Color.argb(194, 0, 0, 0),
-      Color.argb(41, 0, 0, 0),
+      Color.argb(248, 0, 0, 0),
+      Color.argb(224, 0, 0, 0),
+      Color.argb(184, 0, 0, 0),
     )
-    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.32f, 0.70f, 1f)
+    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.36f, 0.72f, 1f)
     val RIM_STOPS = floatArrayOf(0f, 0.36f, 0.64f, 1f)
   }
 }

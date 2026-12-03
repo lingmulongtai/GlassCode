@@ -4,8 +4,9 @@ import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import { T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
+import { nativeArgbColor, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { usePaneRole } from "./Pane";
 
 const NOOP_SUBSCRIBE = () => () => {};
 
@@ -55,6 +56,7 @@ export function ScreenContent({
   const { themeAppearance } = useAppearancePreferences();
   const isScreenFocused = useOptionalScreenFocused();
   const isTabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const paneRole = usePaneRole();
 
   if (Platform.OS !== "android") {
     return onLayout ? (
@@ -70,17 +72,18 @@ export function ScreenContent({
   const androidSurfaceBackground =
     surface === "canvas"
       ? isDark
-        ? "rgba(8, 13, 24, 0.80)"
+        ? "rgba(6, 10, 20, 0.84)"
         : "rgba(244, 247, 252, 0.86)"
       : surface === "drawer"
         ? isDark
-          ? "rgba(11, 18, 34, 0.56)"
+          ? "rgba(8, 13, 25, 0.62)"
           : "rgba(235, 240, 248, 0.58)"
         : "transparent";
 
   return (
     <T3GlassBackdropScopeView
-      active={!fitToContents && !layout.usesSplitView && isScreenFocused && isTabActive}
+      active={!fitToContents && paneRole !== "sidebar" && isScreenFocused && isTabActive}
+      veilColor={nativeArgbColor(androidSurfaceBackground)}
       style={fitToContents ? { flexShrink: 1 } : { flex: 1 }}
     >
       <View

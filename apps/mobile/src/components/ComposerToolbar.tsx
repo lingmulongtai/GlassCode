@@ -316,7 +316,7 @@ export function ComposerActionButton(props: {
           props.variant === "danger"
             ? "bg-danger"
             : props.disabled
-              ? "bg-foreground/12"
+              ? "bg-foreground/8 dark:bg-black/40"
               : "bg-primary",
         )}
       >

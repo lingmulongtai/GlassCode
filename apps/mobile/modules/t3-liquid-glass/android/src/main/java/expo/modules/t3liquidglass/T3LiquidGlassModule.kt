@@ -125,6 +125,7 @@ class T3LiquidGlassModule : Module() {
     View(T3GlassBackdropScopeView::class) {
       Name("T3GlassBackdropScopeView")
       Prop("active") { view: T3GlassBackdropScopeView, value: Boolean -> view.active = value }
+      Prop("veilColor") { view: T3GlassBackdropScopeView, value: Int -> view.veilColor = value }
     }
 
     View(T3GlassSurfaceView::class) {

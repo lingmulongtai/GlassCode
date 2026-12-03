@@ -538,9 +538,9 @@ private fun GlassSegmentedComposable(
     val visual = if (rtl) labels.lastIndex - position else position
     val foreground = if (dark) Color.White else Color.Black
     val trackFallback = if (nested) {
-      if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+      if (dark) Color(0xFF03060E).copy(alpha = 0.48f) else Color.Black.copy(alpha = 0.06f)
     } else {
-      if (dark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)
+      if (dark) Color(0xFF060A14) else Color(0xFFE9E9EE)
     }
     val activeLens = lift > 0.01f
     Box(
@@ -551,7 +551,7 @@ private fun GlassSegmentedComposable(
       ComposeGlassSurface(
         nativeChannel = if (nested) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
         shape = g4CapsuleShape(),
-        tint = if (dark) Color(0xFF282828).copy(alpha = 0.62f) else Color(0xFF767680).copy(alpha = 0.12f),
+        tint = if (dark) Color(0xFF060A14).copy(alpha = 0.68f) else Color(0xFF767680).copy(alpha = 0.12f),
         fallback = trackFallback,
         rim = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f),
         modifier = Modifier.fillMaxWidth().height(34.dp).align(Alignment.Center),
@@ -564,12 +564,12 @@ private fun GlassSegmentedComposable(
       localBackdrop = if (activeLens) lensBackdrop else null,
       shape = g4CapsuleShape(),
       tint = if (dark) {
-        Color(0xFFEBEBF5).copy(alpha = 0.30f * (1f - lift))
+        Color(0xFF03060E).copy(alpha = 0.62f * (1f - lift * 0.60f))
       } else {
         Color.White.copy(alpha = 1f - lift * 0.97f)
       },
-      fallback = if (dark) Color(0xFF3A3A3C) else Color.White,
-      rim = Color.White.copy(alpha = if (dark) 0.15f else 0.40f),
+      fallback = if (dark) Color(0xFF090F1D) else Color.White,
+      rim = Color.White.copy(alpha = if (dark) 0.16f else 0.40f),
       modifier = Modifier
         .align(AbsoluteAlignment.TopLeft)
         .width(pillWidth)
@@ -674,7 +674,7 @@ private fun GlassButtonComposable(
     customContainer != 0 -> Color(customContainer).copy(alpha = if (tone == "secondary") 0.56f else 0.86f)
     tone == "primary" -> Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF).copy(alpha = 0.88f)
     tone == "danger" -> Color(if (dark) 0xFFFF6961 else 0xFFD93025).copy(alpha = 0.88f)
-    else -> (if (dark) Color(0xFF2C2C2E) else Color.White).copy(alpha = 0.56f)
+    else -> (if (dark) Color(0xFF060A14) else Color.White).copy(alpha = if (dark) 0.68f else 0.56f)
   }
   val foreground = when {
     customContent != 0 -> Color(customContent)

@@ -82,7 +82,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const { search, searchState } = props;
   const inFormSheet = use(RoutedFormSheetContext);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
-  const { themeVariables } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
   const inWorkspace =
@@ -292,13 +293,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         <GlassSurface
           tuningGroup="header"
           backdropChannel="content"
-          headerScrim
+          headerScrim={isDark}
           allowAsymmetricCorners
           topLeftRadius={0}
           topRightRadius={0}
           bottomLeftRadius={24}
           bottomRightRadius={24}
-          tintColor={null}
+          tintColor={isDark ? "rgba(4, 8, 16, 0.44)" : "rgba(255, 255, 255, 0.62)"}
+          fallbackColor={isDark ? "rgba(5, 9, 18, 0.88)" : "rgba(245, 248, 253, 0.88)"}
+          rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.10)"}
           blurRadius={0}
           refraction={0.45}
           dispersion={0.4}

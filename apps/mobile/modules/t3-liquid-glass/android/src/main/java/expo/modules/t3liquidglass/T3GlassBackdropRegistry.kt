@@ -121,11 +121,20 @@ object T3GlassBackdropRegistry {
     var version: Long = 0L
       private set
 
+    @Volatile
+    var veilColor: Int = 0
+
+    @Volatile
+    var activeInvalidator: (() -> Unit)? = null
+
     private val listeners = CopyOnWriteArrayList<WeakReference<() -> Unit>>()
 
     fun addListener(listener: () -> Unit): () -> Unit {
       val ref = WeakReference(listener)
       listeners.add(ref)
+      if (renderNode == null) {
+        activeInvalidator?.invoke()
+      }
       return { listeners.remove(ref) }
     }
 
@@ -158,6 +167,7 @@ object T3GlassBackdropRegistry {
     fun clear(node: Any?) {
       if (renderNode !== node) return
       renderNode = null
+      veilColor = 0
       version += 1L
     }
 

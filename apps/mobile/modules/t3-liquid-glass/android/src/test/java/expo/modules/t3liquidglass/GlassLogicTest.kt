@@ -154,8 +154,8 @@ class GlassLogicTest {
     assertEquals(8f, resolved.frost, 0.001f)
     assertEquals(0.18f * 0.7f, resolved.bend, 0.001f)
     assertEquals(0.3f, resolved.dispersion, 0.001f)
-    assertEquals(1.4f, resolved.saturation, 0.001f)
-    assertEquals(0.2f, resolved.tint, 0.001f)
+    assertEquals(1.15f, resolved.saturation, 0.001f)
+    assertEquals(0.74f, resolved.tint, 0.001f)
 
     val clamped = GlassTuning(frost = 999f, bend = -5f, reach = 0.01f).normalized()
     assertEquals(40f, clamped.frost!!, 0.001f)

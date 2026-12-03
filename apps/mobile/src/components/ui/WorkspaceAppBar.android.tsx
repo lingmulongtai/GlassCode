@@ -350,8 +350,8 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       topRightRadius={0}
       bottomLeftRadius={bottomLeftRadius}
       bottomRightRadius={bottomRightRadius}
-      tintColor={isDark ? null : "rgba(255, 255, 255, 0.62)"}
-      fallbackColor="rgba(0, 0, 0, 0)"
+      tintColor={isDark ? "rgba(4, 8, 16, 0.44)" : "rgba(255, 255, 255, 0.62)"}
+      fallbackColor={isDark ? "rgba(5, 9, 18, 0.88)" : "rgba(245, 248, 253, 0.88)"}
       rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.10)"}
       blurRadius={0}
       refraction={0.45}

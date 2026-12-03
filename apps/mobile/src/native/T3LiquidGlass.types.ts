@@ -44,6 +44,7 @@ export interface NativeGlassWallpaperProps extends ViewProps {
 
 export interface NativeGlassBackdropScopeProps extends ViewProps {
   readonly active?: boolean;
+  readonly veilColor?: number;
 }
 
 export interface NativeGlassSurfaceProps extends ViewProps {

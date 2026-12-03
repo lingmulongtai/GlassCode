@@ -176,18 +176,19 @@ fun ComposeGlassSurface(
   val outlinePath = remember { Path() }
   val hostView = LocalView.current
   val nativeSlot = T3GlassBackdropRegistry.slotFor(nativeChannel)
-  val insideBackdropScope = remember(hostView) {
+  val ancestorBackdropScope = remember(hostView) {
     var current = hostView.parent
-    var found = false
+    var found: T3GlassBackdropScopeView? = null
     while (current != null) {
       if (current is T3GlassBackdropScopeView) {
-        found = true
+        found = current
         break
       }
       current = current.parent
     }
     found
   }
+  val insideBackdropScope = ancestorBackdropScope != null
   var backdropTick by remember { mutableIntStateOf(0) }
   DisposableEffect(nativeChannel, insideBackdropScope) {
     if (nativeChannel == GlassBackdropChannel.NONE) {
@@ -240,6 +241,7 @@ fun ComposeGlassSurface(
           drawCache = drawCache,
           material = material,
           effectiveTint = effectiveTint,
+          ancestorVeilColor = ancestorBackdropScope?.veilColor ?: 0,
         )
         if (!drewBackdrop) {
           drawPath(outlinePath, effectiveFallback)
@@ -269,6 +271,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   drawCache: ComposeSurfaceDrawCache,
   material: GlassMaterial,
   effectiveTint: Color,
+  ancestorVeilColor: Int = 0,
 ): Boolean {
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
   val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
@@ -329,6 +332,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
             var anyDrawn = false
             if (hasWallpaper) {
               anyDrawn = wallpaperSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
+            }
+            if (!hasContent && android.graphics.Color.alpha(ancestorVeilColor) > 0) {
+              canvas.nativeCanvas.drawColor(ancestorVeilColor)
+              anyDrawn = true
             }
             if (hasContent && nativeSlot != null) {
               anyDrawn = nativeSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
