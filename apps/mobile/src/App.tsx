@@ -48,6 +48,7 @@ import {
   installAppearanceRuntime,
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
+import { forwardAsciiAnimalsTap } from "./features/liquid-glass/AsciiAnimalsBackdrop";
 import { GlassWallpaperBackdrop } from "./features/liquid-glass/GlassWallpaperBackdrop";
 import { LiquidGlassProvider } from "./features/liquid-glass/LiquidGlassProvider";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
@@ -384,7 +385,10 @@ function AppContent() {
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"
-        onTouchStartCapture={perfProbe?.touchStart}
+        onTouchStartCapture={(event) => {
+          perfProbe?.touchStart();
+          forwardAsciiAnimalsTap(event.nativeEvent.pageX, event.nativeEvent.pageY);
+        }}
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
