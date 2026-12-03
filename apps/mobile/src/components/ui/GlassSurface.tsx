@@ -73,7 +73,7 @@ export function GlassSurface({
   bottomLeftRadius,
   allowAsymmetricCorners = false,
   headerScrim = false,
-  blurRadius = 16,
+  blurRadius = 20,
   refraction = 0.18,
   dispersion = 0.4,
   bendReachScale = 1,
@@ -94,7 +94,7 @@ export function GlassSurface({
     const resolvedRadius =
       cornerRadius ??
       (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);
-    const defaultTint = isDarkMode ? "rgba(20, 24, 38, 0.70)" : "rgba(255, 255, 255, 0.74)";
+    const defaultTint = isDarkMode ? "rgba(18, 24, 38, 0.44)" : "rgba(255, 255, 255, 0.72)";
     const nestedFlat = isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
     const resolvedTint =
       tintColor === null

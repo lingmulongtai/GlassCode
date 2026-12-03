@@ -442,8 +442,13 @@ function MicrophoneRow(props: {
     zIndex: lifted ? 1 : 0,
   }));
   const row = (
-    // Opaque so the swipe actions stay hidden until the row slides over them.
-    <View className="flex-row items-center bg-grouped-card">
+      // Opaque on iOS so swipe actions stay hidden until the row slides over them; transparent inside Android Liquid Glass sections.
+      <View
+        className={cn(
+          "flex-row items-center",
+          Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
+        )}
+      >
       <View
         accessible
         accessibilityLabel={gt("{title}, {kind}, {position} of {count}", {
@@ -487,7 +492,7 @@ function MicrophoneRow(props: {
       onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
       className={cn(
         props.position > 1 && !lifted && "border-t border-border-subtle",
-        lifted && "bg-grouped-card shadow-md",
+        lifted && (Platform.OS === "android" ? "shadow-md" : "bg-grouped-card shadow-md"),
       )}
     >
       {onForget ? (

@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 
@@ -182,11 +183,26 @@ export function SettingsOpenSourceLicenseRouteScreen({ route }: LicenseDetailPro
           ) : null}
         </View>
 
-        <View className="overflow-hidden rounded-[24px] border-continuous bg-grouped-card p-4">
-          <Text selectable className="font-mono text-base leading-normal text-foreground">
-            {entry.noticeText}
-          </Text>
-        </View>
+        {Platform.OS === "android" ? (
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={24}
+            blurRadius={22}
+            refraction={0.2}
+            className="p-4"
+          >
+            <Text selectable className="font-mono text-base leading-normal text-foreground">
+              {entry.noticeText}
+            </Text>
+          </GlassSurface>
+        ) : (
+          <View className="overflow-hidden rounded-[24px] border-continuous bg-grouped-card p-4">
+            <Text selectable className="font-mono text-base leading-normal text-foreground">
+              {entry.noticeText}
+            </Text>
+          </View>
+        )}
       </ScrollView>
     </SettingsScreen>
   );

@@ -1,6 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react-native";
 import { memo, useId } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
@@ -311,25 +311,26 @@ function ModeCard(props: {
           tuningGroup="containers"
           backdropChannel="wallpaper"
           cornerRadius={24}
-          blurRadius={16}
-          refraction={0.18}
+          blurRadius={22}
+          refraction={0.22}
+          rimColor={props.selected ? "rgba(0, 0, 0, 0)" : undefined}
           tintColor={
             props.selected
               ? isDark
-                ? "rgba(30, 44, 78, 0.78)"
-                : "rgba(232, 240, 255, 0.82)"
+                ? "rgba(32, 52, 96, 0.56)"
+                : "rgba(224, 236, 255, 0.78)"
               : undefined
           }
-          rimColor={
-            props.selected
-              ? isDark
-                ? "rgba(110, 155, 255, 0.80)"
-                : "rgba(47, 107, 255, 0.72)"
-              : undefined
-          }
-          className={cn("gap-2 p-2.5", props.selected && "border-2 border-primary")}
+          className="gap-2 p-2.5"
         >
           {body}
+          {props.selected ? (
+            <View
+              pointerEvents="none"
+              className="rounded-[24px] border-2 border-primary"
+              style={[StyleSheet.absoluteFill, { borderRadius: 24 }]}
+            />
+          ) : null}
         </GlassSurface>
       </Pressable>
     );

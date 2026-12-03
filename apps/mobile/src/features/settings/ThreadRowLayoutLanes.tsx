@@ -9,7 +9,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffectEvent, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
@@ -17,6 +17,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { threadRowItemNode, type ThreadRowItemContent } from "../threads/thread-list-v2-items";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 // How far past the first or last line a drop still lands on it.
@@ -61,6 +62,8 @@ export function ThreadRowLayoutLanes(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const { layout, edit } = props;
   const lineLabels: Record<SidebarRowLine, string> = {
     top: gt("Top", { $context: "thread row line" }),
@@ -339,7 +342,21 @@ export function ThreadRowLayoutLanes(props: {
             liftedStyle,
           ]}
         >
-          <View className="rounded-full bg-grouped-card shadow-md">
+          <View
+            className={cn(
+              "rounded-full shadow-md",
+              Platform.OS !== "android" && "bg-grouped-card",
+            )}
+            style={
+              Platform.OS === "android"
+                ? {
+                    backgroundColor: isDark
+                      ? "rgba(22, 28, 46, 0.86)"
+                      : "rgba(255, 255, 255, 0.90)",
+                  }
+                : undefined
+            }
+          >
             <LayoutChip token={dragged} content={props.sample} />
           </View>
           <View className="rounded-full bg-foreground px-2.5 py-1 shadow-md">
@@ -414,6 +431,8 @@ function LayoutChip(props: {
   readonly content: ThreadRowItemContent;
 }) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const { token, content } = props;
   if (token.id === "spacer") {
     return (
@@ -430,7 +449,21 @@ function LayoutChip(props: {
     );
   }
   return (
-    <View className="h-[30px] min-w-10 items-center justify-center rounded-full bg-subtle px-3">
+    <View
+      className={cn(
+        "h-[30px] min-w-10 items-center justify-center rounded-full px-3",
+        Platform.OS !== "android" && "bg-subtle",
+      )}
+      style={
+        Platform.OS === "android"
+          ? {
+              backgroundColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.07)",
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.10)",
+            }
+          : undefined
+      }
+    >
       <View
         className="flex-row items-center gap-1.5"
         style={{ maxWidth: token.id === "title" ? 170 : 150 }}

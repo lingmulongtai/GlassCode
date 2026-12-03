@@ -93,7 +93,7 @@ export function ScreenContent({
   }
 
   const isDark = themeAppearance === "dark";
-  val androidSurfaceBackground =
+  const androidSurfaceBackground =
     surface === "canvas"
       ? isDark
         ? "rgba(8, 13, 24, 0.80)"

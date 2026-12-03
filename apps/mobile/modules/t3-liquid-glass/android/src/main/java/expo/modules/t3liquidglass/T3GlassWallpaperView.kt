@@ -57,6 +57,7 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   private var lastW: Int = 0
   private var lastH: Int = 0
   private var notifyPosted: Boolean = false
+  private val backdropInvalidator: () -> Unit = { post { markBackdropDirty() } }
 
   private val notifyRunnable = Runnable {
     notifyPosted = false
@@ -95,6 +96,12 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     }
   }
 
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    T3GlassBackdropRegistry.wallpaper.activeInvalidator = backdropInvalidator
+    markBackdropDirty()
+  }
+
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
     markBackdropDirty()
@@ -103,6 +110,9 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   override fun onDetachedFromWindow() {
     removeCallbacks(notifyRunnable)
     notifyPosted = false
+    if (T3GlassBackdropRegistry.wallpaper.activeInvalidator === backdropInvalidator) {
+      T3GlassBackdropRegistry.wallpaper.activeInvalidator = null
+    }
     super.onDetachedFromWindow()
     T3GlassBackdropRegistry.wallpaper.clear(backdropNode)
   }

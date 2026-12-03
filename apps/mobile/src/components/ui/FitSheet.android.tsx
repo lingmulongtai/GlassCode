@@ -3,7 +3,9 @@ import { ScrollView, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { fitSheetBottomInset, type FitSheetProps } from "./FitSheet.types";
+import { GlassSurface } from "./GlassSurface";
 import { ScreenContent } from "./ScreenContent";
 export type { FitSheetProps } from "./FitSheet.types";
 
@@ -18,34 +20,51 @@ export function FitSheet({
   ...scrollProps
 }: FitSheetProps) {
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   return (
     // Material sheet drags follow the first nested-scrolling native view, and a header's
     // Compose button is one, so the content renders first in a reversed column.
     <SheetContainer avoidsKeyboard={avoidsKeyboard}>
-      <ScreenContent fitToContents>
-        <ScrollView
-          {...scrollProps}
-          nestedScrollEnabled
-          contentContainerClassName={contentContainerClassName}
-          className="shrink grow-0"
-          contentContainerStyle={[
-            footer ? undefined : { paddingBottom: fitSheetBottomInset(insets.bottom) },
-            contentContainerStyle,
-          ]}
-        >
-          {children}
-          {/* Partial-height sheets keep submit actions inside the scrolling form. */}
-          {footer ? (
-            <View
-              className="mt-4 bg-sheet-solid pt-3"
-              style={{ paddingBottom: Math.max(insets.bottom, 16) }}
-            >
-              <View style={{ minHeight: 48 }}>{footer}</View>
-            </View>
-          ) : null}
-        </ScrollView>
-      </ScreenContent>
-      {header}
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        forceNested={false}
+        allowAsymmetricCorners
+        topLeftRadius={28}
+        topRightRadius={28}
+        bottomLeftRadius={0}
+        bottomRightRadius={0}
+        blurRadius={24}
+        refraction={0.24}
+        tintColor={isDark ? "rgba(16, 22, 36, 0.62)" : "rgba(248, 250, 255, 0.80)"}
+        className="shrink grow-0 flex-col-reverse"
+      >
+        <ScreenContent fitToContents>
+          <ScrollView
+            {...scrollProps}
+            nestedScrollEnabled
+            contentContainerClassName={contentContainerClassName}
+            className="shrink grow-0"
+            contentContainerStyle={[
+              footer ? undefined : { paddingBottom: fitSheetBottomInset(insets.bottom) },
+              contentContainerStyle,
+            ]}
+          >
+            {children}
+            {/* Partial-height sheets keep submit actions inside the scrolling form. */}
+            {footer ? (
+              <View
+                className="mt-4 bg-transparent pt-3"
+                style={{ paddingBottom: Math.max(insets.bottom, 16) }}
+              >
+                <View style={{ minHeight: 48 }}>{footer}</View>
+              </View>
+            ) : null}
+          </ScrollView>
+        </ScreenContent>
+        {header}
+      </GlassSurface>
     </SheetContainer>
   );
 }
@@ -61,13 +80,13 @@ function SheetContainer(props: {
       automaticOffset
       behavior="padding"
       collapsable={false}
-      className="flex-col-reverse bg-sheet"
+      className="flex-col-reverse bg-transparent"
       style={style}
     >
       {props.children}
     </KeyboardAvoidingView>
   ) : (
-    <View collapsable={false} className="flex-col-reverse bg-sheet" style={style}>
+    <View collapsable={false} className="flex-col-reverse bg-transparent" style={style}>
       {props.children}
     </View>
   );

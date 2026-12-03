@@ -53,6 +53,21 @@ describe("liquidGlass tuning", () => {
     expect(parsed.animationSpeed).toBe(1.5);
     expect(parsed.containers.frost).toBe(0);
     expect(parsed.containers.saturation).toBe(2);
+
+    const migrated = normalizeGlassDeveloperSettings({
+      animationSpeed: 1,
+      containers: {
+        frost: 8,
+        bend: 0.7,
+        dispersion: 0.3,
+        shine: 0.15,
+        saturation: 1.4,
+        tint: 0.2,
+        reach: 1,
+      },
+    });
+    expect(DEFAULT_GLASS_DEVELOPER_SETTINGS.containers).toEqual({});
+    expect(migrated.containers).toEqual({});
   });
 });
 

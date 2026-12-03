@@ -56,8 +56,8 @@ export function ListSection(props: {
           tuningGroup="containers"
           backdropChannel="wallpaper"
           cornerRadius={26}
-          blurRadius={16}
-          refraction={0.18}
+          blurRadius={22}
+          refraction={0.22}
           className="overflow-hidden"
         >
           {props.children}
@@ -78,9 +78,9 @@ export function ListSection(props: {
             tuningGroup="containers"
             backdropChannel="wallpaper"
             cornerRadius={18}
-            blurRadius={10}
-            refraction={0.1}
-            tintColor={isDark ? "rgba(16, 20, 32, 0.54)" : "rgba(255, 255, 255, 0.68)"}
+            blurRadius={18}
+            refraction={0.16}
+            tintColor={isDark ? "rgba(16, 20, 32, 0.48)" : "rgba(255, 255, 255, 0.68)"}
             rimColor={isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.55)"}
             className="px-4 py-2.5"
           >

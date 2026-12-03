@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
@@ -76,8 +77,17 @@ function ConfiguredSettingsAuthRouteScreen() {
               <AuthView isDismissible={false} onHostBack={handleHostBack} />
             </View>
             {showForkEmailNotice ? (
-              <View
-                className="border-t border-border bg-grouped-card px-5 pt-3"
+              <GlassSurface
+                tuningGroup="containers"
+                backdropChannel="wallpaper"
+                allowAsymmetricCorners
+                topLeftRadius={24}
+                topRightRadius={24}
+                bottomLeftRadius={0}
+                bottomRightRadius={0}
+                blurRadius={22}
+                refraction={0.2}
+                className="px-5 pt-3"
                 style={{ paddingBottom: Math.max(insets.bottom, 12) + 6 }}
               >
                 <AppText className="text-xs font-t3-semibold text-foreground">
@@ -89,7 +99,7 @@ function ConfiguredSettingsAuthRouteScreen() {
                     { official: "T3 Code", host: "clerk.t3.codes" },
                   )}
                 </AppText>
-              </View>
+              </GlassSurface>
             ) : null}
           </View>
         )

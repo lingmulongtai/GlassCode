@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useGT } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -62,7 +62,8 @@ export function SettingsProviderRow(props: {
   return (
     <View
       className={cn(
-        "flex-row items-center gap-3 bg-grouped-card px-4 py-3.5",
+        "flex-row items-center gap-3 px-4 py-3.5",
+        Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
         props.separated && "border-t border-border-subtle",
       )}
     >

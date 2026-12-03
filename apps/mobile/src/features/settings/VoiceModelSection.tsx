@@ -18,6 +18,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Text as NativeText, View } from "react-native";
 import { m } from "../../i18n/messages";
 
+import { cn } from "../../lib/cn";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
@@ -270,7 +271,7 @@ export function VoiceModelRow(props: {
           onPress={() => voice.cancel(model)}
         />
         <Progress
-          className="bg-grouped-card px-4 pb-3"
+          className={cn("px-4 pb-3", Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card")}
           percent={model.state === "verifying" ? undefined : percent}
           label={gt("{model} download progress", { model: model.name })}
         />

@@ -79,18 +79,10 @@ export interface GlassDeveloperSettings {
   readonly controls: GlassTuning;
 }
 
-/** Exact CodexBar-android v0.16.6 Liquid Glass default material tuning. */
+/** Default Android Liquid Glass overrides (empty so each surface uses its calibrated material). */
 export const DEFAULT_GLASS_DEVELOPER_SETTINGS: GlassDeveloperSettings = {
   animationSpeed: APP_ANIMATION_SPEED.default,
-  containers: {
-    frost: 8,
-    bend: 0.7,
-    dispersion: 0.3,
-    shine: 0.15,
-    saturation: 1.4,
-    tint: 0.2,
-    reach: 1,
-  },
+  containers: {},
   header: {},
   navigation: {},
   controls: {},
@@ -105,7 +97,7 @@ export function defaultGlassParameterValue(
       if (group === "header") return 0;
       if (group === "navigation") return 3;
       if (group === "controls") return 5;
-      return 16;
+      return 20;
     case "bend":
     case "reach":
       return 1;
@@ -119,7 +111,7 @@ export function defaultGlassParameterValue(
       return group === "header" ? 1 : 1.12;
     case "tint":
       if (group === "header") return 0;
-      if (group === "containers") return 0.74;
+      if (group === "containers") return 0.44;
       return 0.15;
   }
 }
@@ -138,17 +130,31 @@ export function normalizeGlassTuning(raw: unknown): GlassTuning {
   return result as GlassTuning;
 }
 
+function isLegacyDefaultContainersTuning(tuning: GlassTuning): boolean {
+  return (
+    tuning.frost === 8 &&
+    tuning.bend === 0.7 &&
+    tuning.dispersion === 0.3 &&
+    tuning.shine === 0.15 &&
+    tuning.saturation === 1.4 &&
+    tuning.tint === 0.2 &&
+    tuning.reach === 1 &&
+    tuning.rim === undefined
+  );
+}
+
 export function normalizeGlassDeveloperSettings(raw: unknown): GlassDeveloperSettings {
   if (typeof raw !== "object" || raw === null) {
     return DEFAULT_GLASS_DEVELOPER_SETTINGS;
   }
   const record = raw as Record<string, unknown>;
+  const containers =
+    record.containers === undefined
+      ? DEFAULT_GLASS_DEVELOPER_SETTINGS.containers
+      : normalizeGlassTuning(record.containers);
   return {
     animationSpeed: normalizeAppAnimationSpeed(record.animationSpeed),
-    containers:
-      record.containers === undefined
-        ? DEFAULT_GLASS_DEVELOPER_SETTINGS.containers
-        : normalizeGlassTuning(record.containers),
+    containers: isLegacyDefaultContainersTuning(containers) ? {} : containers,
     header: normalizeGlassTuning(record.header),
     navigation: normalizeGlassTuning(record.navigation),
     controls: normalizeGlassTuning(record.controls),

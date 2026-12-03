@@ -20,12 +20,13 @@ import { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
@@ -45,6 +46,7 @@ import {
 import { THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME } from "../threads/thread-list-v2-row-appearance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
@@ -150,18 +152,10 @@ function PictureChoice(props: {
   readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityLabel={props.label}
-      accessibilityState={{ checked: props.selected, disabled: props.disabled }}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      className={cn(
-        "flex-1 justify-between gap-3 rounded-[22px] border-2 bg-grouped-card p-3 active:opacity-70",
-        props.selected ? "border-primary" : "border-transparent",
-      )}
-    >
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const body = (
+    <>
       {props.picture}
       <View className="flex-row items-center gap-2 px-0.5">
         {props.selected ? (
@@ -182,6 +176,61 @@ function PictureChoice(props: {
           {props.label}
         </Text>
       </View>
+    </>
+  );
+
+  if (Platform.OS === "android") {
+    return (
+      <Pressable
+        accessibilityRole="radio"
+        accessibilityLabel={props.label}
+        accessibilityState={{ checked: props.selected, disabled: props.disabled }}
+        disabled={props.disabled}
+        onPress={props.onPress}
+        className="flex-1 active:opacity-80"
+      >
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={22}
+          blurRadius={22}
+          refraction={0.2}
+          rimColor={props.selected ? "rgba(0, 0, 0, 0)" : undefined}
+          tintColor={
+            props.selected
+              ? isDark
+                ? "rgba(32, 52, 96, 0.54)"
+                : "rgba(224, 236, 255, 0.78)"
+              : undefined
+          }
+          className="flex-1 justify-between gap-3 p-3"
+        >
+          {body}
+          {props.selected ? (
+            <View
+              pointerEvents="none"
+              className="rounded-[22px] border-2 border-primary"
+              style={[StyleSheet.absoluteFill, { borderRadius: 22 }]}
+            />
+          ) : null}
+        </GlassSurface>
+      </Pressable>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityLabel={props.label}
+      accessibilityState={{ checked: props.selected, disabled: props.disabled }}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      className={cn(
+        "flex-1 justify-between gap-3 rounded-[22px] border-2 bg-grouped-card p-3 active:opacity-70",
+        props.selected ? "border-primary" : "border-transparent",
+      )}
+    >
+      {body}
     </Pressable>
   );
 }
@@ -196,11 +245,39 @@ const SKETCH_LINES = ["project", "title", "details"] as const;
 const SKETCH_LINE_WIDTHS = [40, 80, 60] as const;
 
 function HeightSketch(props: { readonly sameHeight: boolean }) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   // Fit each thread drops a thread's empty lines; Same height keeps them as blank space.
   return (
-    <View className="gap-1 rounded-xl bg-screen p-2">
+    <View
+      className={cn("gap-1 rounded-xl p-2", Platform.OS !== "android" && "bg-screen")}
+      style={
+        Platform.OS === "android"
+          ? {
+              backgroundColor: isDark ? "rgba(8, 12, 22, 0.38)" : "rgba(255, 255, 255, 0.48)",
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)",
+            }
+          : undefined
+      }
+    >
       {SKETCH_ROWS.map(({ key, lines }) => (
-        <View key={key} className="gap-1 rounded-md bg-subtle px-2 py-[7px]">
+        <View
+          key={key}
+          className={cn(
+            "gap-1 rounded-md px-2 py-[7px]",
+            Platform.OS !== "android" && "bg-subtle",
+          )}
+          style={
+            Platform.OS === "android"
+              ? {
+                  backgroundColor: isDark
+                    ? "rgba(255, 255, 255, 0.08)"
+                    : "rgba(15, 23, 42, 0.06)",
+                }
+              : undefined
+          }
+        >
           {SKETCH_LINES.map((name, line) =>
             lines[line] || props.sameHeight ? (
               <View
@@ -223,6 +300,8 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
 export function SettingsThreadRowsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const preferences = useAtomValue(mobilePreferencesAtom);
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
   const save = useAtomCommand(saveMobilePreferences);
@@ -334,7 +413,25 @@ export function SettingsThreadRowsRouteScreen() {
           />
         </SettingsSection>
         <View className="gap-2">
-          <Text textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">
+          <Text
+            textRole="footnote"
+            className={
+              Platform.OS === "android"
+                ? "px-4 font-t3-bold text-foreground"
+                : "px-2 font-t3-medium text-foreground-muted"
+            }
+            style={
+              Platform.OS === "android"
+                ? {
+                    textShadowColor: isDark
+                      ? "rgba(0, 0, 0, 0.55)"
+                      : "rgba(255, 255, 255, 0.85)",
+                    textShadowOffset: { width: 0, height: 1 },
+                    textShadowRadius: 4,
+                  }
+                : undefined
+            }
+          >
             {gt("Row height")}
           </Text>
           <View className="flex-row gap-2.5">
@@ -354,17 +451,37 @@ export function SettingsThreadRowsRouteScreen() {
             />
           </View>
         </View>
-        <View className="rounded-full bg-grouped-card">
-          <Button
-            label={gt("Reset to default")}
-            tone="text"
-            fullWidth
-            disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
-            onPress={() => {
-              void save({ threadRowLayout: {} });
-            }}
-          />
-        </View>
+        {Platform.OS === "android" ? (
+          <GlassSurface
+            tuningGroup="controls"
+            backdropChannel="wallpaper"
+            cornerRadius={999}
+            blurRadius={20}
+            refraction={0.2}
+          >
+            <Button
+              label={gt("Reset to default")}
+              tone="text"
+              fullWidth
+              disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
+              onPress={() => {
+                void save({ threadRowLayout: {} });
+              }}
+            />
+          </GlassSurface>
+        ) : (
+          <View className="rounded-full bg-grouped-card">
+            <Button
+              label={gt("Reset to default")}
+              tone="text"
+              fullWidth
+              disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
+              onPress={() => {
+                void save({ threadRowLayout: {} });
+              }}
+            />
+          </View>
+        )}
       </ScreenScrollView>
       {formToken?.form ? (
         <ItemFormSheet
@@ -409,6 +526,8 @@ function ItemFormSheet(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const forms = FORM_ORDER.filter((form) => sidebarRowItemForms(props.token.id).includes(form));
   const formLabel = (form: SidebarRowItemForm) => {
     switch (form) {
@@ -438,7 +557,25 @@ function ItemFormSheet(props: {
               key={form}
               label={formLabel(form)}
               picture={
-                <View className="h-16 items-center justify-center overflow-hidden rounded-xl bg-screen px-3">
+                <View
+                  className={cn(
+                    "h-16 items-center justify-center overflow-hidden rounded-xl px-3",
+                    Platform.OS !== "android" && "bg-screen",
+                  )}
+                  style={
+                    Platform.OS === "android"
+                      ? {
+                          backgroundColor: isDark
+                            ? "rgba(8, 12, 22, 0.38)"
+                            : "rgba(255, 255, 255, 0.48)",
+                          borderWidth: StyleSheet.hairlineWidth,
+                          borderColor: isDark
+                            ? "rgba(255, 255, 255, 0.14)"
+                            : "rgba(15, 23, 42, 0.08)",
+                        }
+                      : undefined
+                  }
+                >
                   <View
                     className={cn(
                       "max-w-full flex-row items-center",
@@ -462,15 +599,33 @@ function ItemFormSheet(props: {
           ))}
         </View>
         {props.onHide ? (
-          <View className="rounded-full bg-grouped-card">
-            <Button
-              label={gt("Hide {item}", { item: name })}
-              tone="text"
-              fullWidth
-              disabled={props.disabled}
-              onPress={props.onHide}
-            />
-          </View>
+          Platform.OS === "android" ? (
+            <GlassSurface
+              tuningGroup="controls"
+              backdropChannel="wallpaper"
+              cornerRadius={999}
+              blurRadius={20}
+              refraction={0.2}
+            >
+              <Button
+                label={gt("Hide {item}", { item: name })}
+                tone="text"
+                fullWidth
+                disabled={props.disabled}
+                onPress={props.onHide}
+              />
+            </GlassSurface>
+          ) : (
+            <View className="rounded-full bg-grouped-card">
+              <Button
+                label={gt("Hide {item}", { item: name })}
+                tone="text"
+                fullWidth
+                disabled={props.disabled}
+                onPress={props.onHide}
+              />
+            </View>
+          )
         ) : null}
       </ScrollView>
     </Sheet>
