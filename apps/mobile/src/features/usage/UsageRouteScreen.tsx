@@ -36,7 +36,7 @@ import { GlassUsageSkeleton } from "../../components/ui/GlassSkeleton";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { useReduceMotionEnabled } from "../../lib/appState";
+import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
@@ -50,15 +50,17 @@ import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
+import { SystemMonitorSection } from "./SystemMonitorSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
-type UsageView = UsageChartMetric | "limits";
+type UsageView = UsageChartMetric | "limits" | "system";
 const VIEW_OPTIONS = [
   { value: "cost", label: msg("Cost", { $context: "usage view tab" }) },
   { value: "tokens", label: msg("Tokens", { $context: "usage view tab" }) },
   { value: "limits", label: msg("Limits", { $context: "usage view tab, subscription limits" }) },
+  { value: "system", label: msg("System", { $context: "usage view tab, live computer stats" }) },
 ] as const satisfies readonly { value: UsageView; label: string }[];
 
 const WINDOW_OPTIONS = [
@@ -147,6 +149,7 @@ function UsageScreen(props: {
     !headerOnly,
   );
   const isFocused = useIsFocused();
+  const appActive = useAppActive();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
@@ -198,6 +201,7 @@ function UsageScreen(props: {
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
+  const showingSystem = view === "system";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
@@ -292,7 +296,7 @@ function UsageScreen(props: {
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
-            showingLimits || canReadDiagnostics ? (
+            !showingSystem && (showingLimits || canReadDiagnostics) ? (
               <RefreshControl
                 refreshing={showingLimits ? limits.refreshing : refreshingUsage}
                 onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
@@ -307,7 +311,7 @@ function UsageScreen(props: {
         >
           <View className="w-full gap-6 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
             {wide ? (
-              showingLimits ? (
+              showingLimits || showingSystem ? (
                 <View className="w-full max-w-[420px] self-center">
                   <SegmentedControl
                     options={viewOptions}
@@ -345,11 +349,17 @@ function UsageScreen(props: {
               />
             )}
             <Animated.View
-              key={showingLimits ? "limits" : "usage"}
+              key={showingSystem ? "system" : showingLimits ? "limits" : "usage"}
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-6"
             >
-              {accessPrompts.length > 0 ? (
+              {showingSystem ? (
+                <SystemMonitorSection
+                  environments={environments}
+                  active={isFocused && appActive && !headerOnly}
+                  wide={wide}
+                />
+              ) : accessPrompts.length > 0 ? (
                 <UsageAccessCard prompts={accessPrompts} />
               ) : showingLimits ? (
                 <UsageLimitsSection
