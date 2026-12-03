@@ -26,6 +26,10 @@ import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import { normalizeGlassDeveloperSettings, type GlassDeveloperSettings } from "../lib/liquidGlass";
+import {
+  normalizeAsciiAnimalsSettings,
+  type AsciiAnimalsSettings,
+} from "../lib/asciiAnimalsBackground";
 import { normalizeCustomAccentHex } from "../lib/liquidGlassTheme";
 import {
   isWallpaperTheme,
@@ -247,6 +251,8 @@ export interface Preferences {
   readonly wallpaperTheme?: WallpaperTheme;
   readonly wallpaperUpdateInterval?: WallpaperUpdateInterval;
   readonly wallpaperUpdatedAt?: number;
+  /** When `enabled`, the ASCII Animals scene replaces the Unsplash wallpaper. */
+  readonly asciiAnimals?: AsciiAnimalsSettings;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -358,6 +364,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     wallpaperTheme?: WallpaperTheme;
     wallpaperUpdateInterval?: WallpaperUpdateInterval;
     wallpaperUpdatedAt?: number;
+    asciiAnimals?: AsciiAnimalsSettings;
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -668,6 +675,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     parsed.wallpaperUpdatedAt > 0
   ) {
     preferences.wallpaperUpdatedAt = parsed.wallpaperUpdatedAt;
+  }
+  if (parsed.asciiAnimals !== undefined) {
+    preferences.asciiAnimals = normalizeAsciiAnimalsSettings(parsed.asciiAnimals);
   }
   return preferences;
 }
