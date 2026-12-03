@@ -300,6 +300,22 @@ describe("Android Settings tab", () => {
         false,
       ),
     ).toBe("fade");
+    for (const modelRoute of [
+      "NewTaskThreadSettings",
+      "ThreadSettingsSheet",
+      "SettingsScheduledTaskModel",
+    ]) {
+      expect(
+        androidWorkspaceDestinationAnimation(
+          { key: modelRoute, name: modelRoute },
+          [
+            { key: "home", name: "Home" },
+            { key: modelRoute, name: modelRoute },
+          ],
+          false,
+        ),
+      ).toBe("fade");
+    }
     expect(
       androidWorkspaceDestinationAnimation(
         { key: "pr", name: "PullRequest" },

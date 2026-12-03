@@ -1738,7 +1738,7 @@ function ThreadSettingsModelsScreen() {
         />
       }
     >
-      <ScreenContent>
+      <ScreenContent surface="canvas">
         <ThreadSettingsMainContent
           bottomInset={searchToolbarInset}
           onOpenSubmenu={(submenu) => {
@@ -1766,7 +1766,7 @@ function ThreadSettingsChoiceScreen() {
         <AppBar title={route.params.title} onBack={() => navigation.goBack()} hideBottomBorder />
       }
     >
-      <ScreenContent>
+      <ScreenContent surface="canvas">
         <ThreadSettingsChoiceContent
           submenu={route.params}
           onSelected={() => navigation.goBack()}
@@ -1835,7 +1835,9 @@ export function ExistingThreadSettingsRouteScreen({
 
   if (!selectedThread) {
     return (
-      <View className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-sheet"} />
+      <ScreenContent surface="canvas">
+        <View className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-sheet"} />
+      </ScreenContent>
     );
   }
 

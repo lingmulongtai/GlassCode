@@ -18,7 +18,7 @@ export function useSheetStackOptions(): AppScreenOptions {
   const background = Platform.OS === "android" ? "transparent" : theme["--color-sheet-solid"];
   return {
     ...pageRoute({ itemStyle: "standard" }),
-    animation: Platform.OS === "android" ? "default" : "slide_from_right",
+    animation: Platform.OS === "android" ? "fade" : "slide_from_right",
     contentStyle: { backgroundColor: background },
     gestureEnabled: true,
     headerShown: Platform.OS !== "android",
