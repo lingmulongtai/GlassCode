@@ -328,7 +328,8 @@ private fun GlassSliderComposable(
       if (selected != latestValue) latestOnValueChange(selected)
     }
 
-    // Like the Material slider CodexBar wraps: the thumb jumps under the finger on press, then follows it.
+    // Like the Material slider CodexBar wraps, a tap or drag puts the thumb under the finger. The
+    // value waits for a horizontal drag or a still tap: the hosting ScrollView steals vertical swipes.
     val gestureModifier = Modifier
       .fillMaxSize()
       .pointerInput(enabled, range, steps, rtl, maxWidthPx) {
@@ -336,21 +337,29 @@ private fun GlassSliderComposable(
         awaitEachGesture {
           val down = awaitFirstDown(requireUnconsumed = false)
           pressed = true
+          var moved = false
           try {
-            moveTo(down.position.x)
             val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+            // A parent ScrollView taking the swipe arrives as a consumed up, not a tap.
+            val end = currentEvent.changes.firstOrNull { it.id == down.id }
+            val tapped = end != null && !end.isConsumed &&
+              abs(end.position.y - down.position.y) < viewConfiguration.touchSlop / 2
             if (drag != null) {
               dragged = true
+              moved = true
               moveTo(drag.position.x)
               horizontalDrag(drag.id) { change ->
                 change.consume()
                 moveTo(change.position.x)
               }
+            } else if (tapped) {
+              moved = true
+              moveTo(down.position.x)
             }
           } finally {
             pressed = false
             dragged = false
-            latestOnFinished(glassSliderValue(rawValue, range, steps))
+            if (moved) latestOnFinished(glassSliderValue(rawValue, range, steps))
           }
         }
       }
