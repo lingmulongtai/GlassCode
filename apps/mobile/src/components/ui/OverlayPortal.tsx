@@ -15,35 +15,44 @@ const FALLBACK_NAVIGATION_CONTEXT =
   createContext<ContextType<typeof ReactNavigation.NavigationContext>>(undefined);
 const FALLBACK_ROUTE_CONTEXT =
   createContext<ContextType<typeof ReactNavigation.NavigationRouteContext>>(undefined);
+const FALLBACK_CONTAINER_REF_CONTEXT =
+  createContext<ContextType<typeof ReactNavigation.NavigationContainerRefContext>>(undefined);
+const FALLBACK_HELPERS_CONTEXT =
+  createContext<ContextType<typeof ReactNavigation.NavigationHelpersContext>>(undefined);
 
-function resolveNavigationContext(): Context<
-  ContextType<typeof ReactNavigation.NavigationContext>
-> {
+function resolveOptionalContext<Value>(
+  key:
+    | "NavigationContext"
+    | "NavigationRouteContext"
+    | "NavigationContainerRefContext"
+    | "NavigationHelpersContext",
+  fallback: Context<Value>,
+): Context<Value> {
   try {
-    return Object.hasOwn(ReactNavigation, "NavigationContext") &&
-      ReactNavigation.NavigationContext !== undefined
-      ? ReactNavigation.NavigationContext
-      : FALLBACK_NAVIGATION_CONTEXT;
+    return Object.hasOwn(ReactNavigation, key) && ReactNavigation[key] !== undefined
+      ? (ReactNavigation[key] as unknown as Context<Value>)
+      : fallback;
   } catch {
-    return FALLBACK_NAVIGATION_CONTEXT;
+    return fallback;
   }
 }
 
-function resolveRouteContext(): Context<
-  ContextType<typeof ReactNavigation.NavigationRouteContext>
-> {
-  try {
-    return Object.hasOwn(ReactNavigation, "NavigationRouteContext") &&
-      ReactNavigation.NavigationRouteContext !== undefined
-      ? ReactNavigation.NavigationRouteContext
-      : FALLBACK_ROUTE_CONTEXT;
-  } catch {
-    return FALLBACK_ROUTE_CONTEXT;
-  }
-}
-
-const OPTIONAL_NAVIGATION_CONTEXT = resolveNavigationContext();
-const OPTIONAL_ROUTE_CONTEXT = resolveRouteContext();
+const OPTIONAL_NAVIGATION_CONTEXT = resolveOptionalContext(
+  "NavigationContext",
+  FALLBACK_NAVIGATION_CONTEXT,
+);
+const OPTIONAL_ROUTE_CONTEXT = resolveOptionalContext(
+  "NavigationRouteContext",
+  FALLBACK_ROUTE_CONTEXT,
+);
+const OPTIONAL_CONTAINER_REF_CONTEXT = resolveOptionalContext(
+  "NavigationContainerRefContext",
+  FALLBACK_CONTAINER_REF_CONTEXT,
+);
+const OPTIONAL_HELPERS_CONTEXT = resolveOptionalContext(
+  "NavigationHelpersContext",
+  FALLBACK_HELPERS_CONTEXT,
+);
 
 // RN Modals move native window focus and close the keyboard. Keep composer menus in-window.
 type Entries = ReadonlyMap<number, ReactNode>;
@@ -79,6 +88,8 @@ export function OverlayPortal(props: { readonly children: ReactNode }) {
   const [key] = useState(allocateKey);
   const navigation = use(OPTIONAL_NAVIGATION_CONTEXT);
   const route = use(OPTIONAL_ROUTE_CONTEXT);
+  const containerRef = use(OPTIONAL_CONTAINER_REF_CONTEXT);
+  const helpers = use(OPTIONAL_HELPERS_CONTEXT);
 
   let content = props.children;
   if (route !== undefined && OPTIONAL_ROUTE_CONTEXT !== FALLBACK_ROUTE_CONTEXT) {
@@ -87,6 +98,19 @@ export function OverlayPortal(props: { readonly children: ReactNode }) {
   if (navigation !== undefined && OPTIONAL_NAVIGATION_CONTEXT !== FALLBACK_NAVIGATION_CONTEXT) {
     content = (
       <OPTIONAL_NAVIGATION_CONTEXT value={navigation}>{content}</OPTIONAL_NAVIGATION_CONTEXT>
+    );
+  }
+  if (helpers !== undefined && OPTIONAL_HELPERS_CONTEXT !== FALLBACK_HELPERS_CONTEXT) {
+    content = <OPTIONAL_HELPERS_CONTEXT value={helpers}>{content}</OPTIONAL_HELPERS_CONTEXT>;
+  }
+  if (
+    containerRef !== undefined &&
+    OPTIONAL_CONTAINER_REF_CONTEXT !== FALLBACK_CONTAINER_REF_CONTEXT
+  ) {
+    content = (
+      <OPTIONAL_CONTAINER_REF_CONTEXT value={containerRef}>
+        {content}
+      </OPTIONAL_CONTAINER_REF_CONTEXT>
     );
   }
 

@@ -60,3 +60,55 @@ export function linkToRootPath(href: string, toAction: (href: string) => Navigat
     });
   });
 }
+
+type RootContainerRef = NavigationContainerRef<ReactNavigation.RootParamList>;
+
+/**
+ * Fallback container navigation object for hosts and portals rendered beside or before
+ * `<Navigation />` so `useNavigation()`, `useIsFocused()`, and `useFocusEffect()` never throw.
+ */
+export const rootNavigationContainerFallback: RootContainerRef = {
+  ...rootNavigationRef,
+  get current() {
+    return rootNavigationRef.current;
+  },
+  isReady: () => rootNavigationRef.isReady(),
+  isFocused: () => (rootNavigationRef.isReady() ? rootNavigationRef.isFocused() : true),
+  canGoBack: () => (rootNavigationRef.isReady() ? rootNavigationRef.canGoBack() : false),
+  getParent: (() => undefined) as RootContainerRef["getParent"],
+  getState: (() =>
+    rootNavigationRef.isReady()
+      ? rootNavigationRef.getState()
+      : undefined) as RootContainerRef["getState"],
+  getRootState: () => (rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined),
+  getCurrentRoute: () =>
+    rootNavigationRef.isReady() ? rootNavigationRef.getCurrentRoute() : undefined,
+  getCurrentOptions: () =>
+    rootNavigationRef.isReady() ? rootNavigationRef.getCurrentOptions() : undefined,
+  addListener: ((...args: Parameters<RootContainerRef["addListener"]>) =>
+    typeof rootNavigationRef.addListener === "function"
+      ? rootNavigationRef.addListener(...args)
+      : () => undefined) as RootContainerRef["addListener"],
+  removeListener: ((...args: Parameters<RootContainerRef["removeListener"]>) => {
+    if (typeof rootNavigationRef.removeListener === "function") {
+      rootNavigationRef.removeListener(...args);
+    }
+  }) as RootContainerRef["removeListener"],
+  dispatch: (action) => whenRootNavigationReady(() => rootNavigationRef.dispatch(action)),
+  navigate: ((...args: unknown[]) =>
+    whenRootNavigationReady(() =>
+      (rootNavigationRef.navigate as (...params: unknown[]) => void)(...args),
+    )) as RootContainerRef["navigate"],
+  resetRoot: (state) => whenRootNavigationReady(() => rootNavigationRef.resetRoot(state)),
+  goBack: () =>
+    whenRootNavigationReady(() => {
+      if (rootNavigationRef.canGoBack()) rootNavigationRef.goBack();
+    }),
+  setParams: ((params: unknown) =>
+    whenRootNavigationReady(() =>
+      (rootNavigationRef.setParams as (value: unknown) => void)(params),
+    )) as RootContainerRef["setParams"],
+  setOptions: () => {
+    throw new Error("Cannot call setOptions outside a screen");
+  },
+};

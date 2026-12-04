@@ -3,15 +3,48 @@ import type { NavigationContainerRef } from "@react-navigation/native";
 
 vi.mock("@react-navigation/native", () => ({
   createNavigationContainerRef: () => ({
-    current: null as { isReady(): boolean } | null,
+    current: null as Record<string, (...args: Array<unknown>) => unknown> | null,
     isReady() {
-      return this.current?.isReady() ?? false;
+      return (this.current?.isReady?.() as boolean | undefined) ?? false;
     },
     dispatched: [] as Array<unknown>,
     dispatch(action: unknown) {
       this.dispatched.push(action);
+      this.current?.dispatch?.(action);
+    },
+    isFocused() {
+      return (this.current?.isFocused?.() as boolean | undefined) ?? false;
+    },
+    canGoBack() {
+      return (this.current?.canGoBack?.() as boolean | undefined) ?? false;
+    },
+    getParent() {
+      return this.current?.getParent?.();
+    },
+    getState() {
+      return this.current?.getState?.();
     },
     getRootState: () => ({ key: "root" }),
+    getCurrentRoute() {
+      return this.current?.getCurrentRoute?.();
+    },
+    getCurrentOptions() {
+      return this.current?.getCurrentOptions?.();
+    },
+    addListener: () => () => undefined,
+    removeListener: () => undefined,
+    navigate(...args: Array<unknown>) {
+      this.current?.navigate?.(...args);
+    },
+    resetRoot(...args: Array<unknown>) {
+      this.current?.resetRoot?.(...args);
+    },
+    goBack() {
+      this.current?.goBack?.();
+    },
+    setParams(...args: Array<unknown>) {
+      this.current?.setParams?.(...args);
+    },
   }),
 }));
 
@@ -19,6 +52,7 @@ const {
   attachRootNavigation,
   flushRootNavigationQueue,
   linkToRootPath,
+  rootNavigationContainerFallback,
   rootNavigationRef,
   whenRootNavigationReady,
 } = await import("./rootNavigation");
@@ -78,4 +112,56 @@ it("rejects an href without a leading slash, as useLinkTo does", () => {
   expect(toAction).toHaveBeenCalledExactlyOnceWith("/threads/env/t1");
   expect(dispatched).toEqual([{ target: "root", type: "NAVIGATE" }]);
   detach();
+});
+
+it("provides safe container fallback reads before attach and queues mutations until ready", () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { dispatched } = rootNavigationRef as unknown as { dispatched: Array<unknown> };
+  dispatched.length = 0;
+
+  expect(rootNavigationContainerFallback.isReady()).toBe(false);
+  expect(rootNavigationContainerFallback.isFocused()).toBe(true);
+  expect(rootNavigationContainerFallback.canGoBack()).toBe(false);
+  expect(rootNavigationContainerFallback.getParent()).toBeUndefined();
+  expect(rootNavigationContainerFallback.getState()).toBeUndefined();
+  expect(rootNavigationContainerFallback.getRootState()).toBeUndefined();
+  expect(rootNavigationContainerFallback.getCurrentRoute()).toBeUndefined();
+  expect(rootNavigationContainerFallback.getCurrentOptions()).toBeUndefined();
+  expect(() => rootNavigationContainerFallback.setOptions()).toThrow(
+    "Cannot call setOptions outside a screen",
+  );
+
+  const navigateSpy = vi.fn();
+  const dispatchSpy = vi.fn();
+  const action = { type: "CUSTOM_ACTION" };
+  rootNavigationContainerFallback.dispatch(action);
+  rootNavigationContainerFallback.navigate("Home");
+  expect(dispatchSpy).not.toHaveBeenCalled();
+  expect(navigateSpy).not.toHaveBeenCalled();
+  expect(logged).not.toHaveBeenCalled();
+
+  const liveContainer = {
+    isReady: () => true,
+    isFocused: () => false,
+    canGoBack: () => true,
+    getState: () => ({ key: "live", index: 0, routes: [] }),
+    getCurrentRoute: () => ({ key: "r1", name: "Home" }),
+    getCurrentOptions: () => ({ headerShown: false }),
+    dispatch: dispatchSpy,
+    navigate: navigateSpy,
+  } as unknown as NavigationContainerRef<ReactNavigation.RootParamList>;
+
+  const detach = attachRootNavigation(liveContainer);
+  flushRootNavigationQueue();
+
+  expect(rootNavigationContainerFallback.isReady()).toBe(true);
+  expect(rootNavigationContainerFallback.isFocused()).toBe(false);
+  expect(rootNavigationContainerFallback.canGoBack()).toBe(true);
+  expect(rootNavigationContainerFallback.getRootState()).toEqual({ key: "root" });
+  expect(rootNavigationContainerFallback.getCurrentRoute()).toEqual({ key: "r1", name: "Home" });
+  expect(dispatchSpy).toHaveBeenCalledWith(action);
+  expect(navigateSpy).toHaveBeenCalledWith("Home");
+
+  detach();
+  logged.mockRestore();
 });

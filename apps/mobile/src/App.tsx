@@ -1,6 +1,7 @@
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
+import Constants from "expo-constants";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
@@ -12,6 +13,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
   CommonActions,
+  NavigationContainerRefContext,
   createPathConfigForStaticNavigation,
   createStaticNavigation,
   getActionFromState,
@@ -107,6 +109,7 @@ import {
   attachRootNavigation,
   flushRootNavigationQueue,
   linkToRootPath,
+  rootNavigationContainerFallback,
   rootNavigationRef,
 } from "./lib/rootNavigation";
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
@@ -258,6 +261,8 @@ class LaunchErrorBoundary extends Component<
   override render() {
     if (!this.state.error) return this.props.children;
     const message = this.state.error.message || String(this.state.error);
+    const appVersion = Constants.expoConfig?.version;
+    const heading = appVersion ? `${LAUNCH_ERROR_TITLE} (v${appVersion})` : LAUNCH_ERROR_TITLE;
     return (
       <View
         style={{
@@ -268,9 +273,7 @@ class LaunchErrorBoundary extends Component<
           gap: 12,
         }}
       >
-        <RNText style={{ color: "#FFFFFF", fontSize: 18, fontWeight: "700" }}>
-          {LAUNCH_ERROR_TITLE}
-        </RNText>
+        <RNText style={{ color: "#FFFFFF", fontSize: 18, fontWeight: "700" }}>{heading}</RNText>
         <RNText selectable style={{ color: "#CBD5E1", fontSize: 13 }}>
           {message}
         </RNText>
@@ -378,7 +381,7 @@ function AppContent() {
   }, [themeAppearance]);
 
   return (
-    <>
+    <NavigationContainerRefContext value={rootNavigationContainerFallback}>
       <SplashScreenCoordinator />
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
@@ -423,6 +426,6 @@ function AppContent() {
           </SafeAreaProvider>
         </KeyboardProvider>
       </GestureHandlerRootView>
-    </>
+    </NavigationContainerRefContext>
   );
 }
