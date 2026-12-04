@@ -1,11 +1,20 @@
 <div align="center">
   <img src="./apps/mobile/assets/glasscode-icon-prod.png" width="112" height="112" alt="GlassCode icon" />
   <h1>GlassCode</h1>
+  <p><strong>Your coding agents, behind real Liquid Glass.</strong></p>
   <p>
-    An unofficial Android fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> featuring a Jetpack Compose Liquid Glass UI, an integrated GitHub dashboard, Android tablet split-view improvements, and automated signed APK releases.
+    An unofficial Android fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> with a native AGSL Liquid Glass UI, a built-in GitHub dashboard, a live PC system monitor, tablet split view, and signed APK releases.
+  </p>
+  <p>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases/latest"><img src="https://img.shields.io/github/v/release/lingmulongtai/GlassCode?style=for-the-badge&amp;label=APK&amp;color=6E9BFF" alt="Latest APK release" /></a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases"><img src="https://img.shields.io/github/downloads/lingmulongtai/GlassCode/total?style=for-the-badge&amp;color=2F6BFF" alt="Total downloads" /></a>
+    <img src="https://img.shields.io/badge/Android-8.0%2B%20%C2%B7%20AGSL%2013%2B-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Android 8.0+, AGSL refraction on Android 13+" />
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
     <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.27)</a>
+    ·
+    <a href="#see-it-move">Demos</a>
     ·
     <a href="#original-t3-code-vs-glasscode-dark-liquid-glass">UI Comparison</a>
     ·
@@ -17,6 +26,30 @@
   </p>
 </div>
 
+## See It Move
+
+Unedited screen recordings of the release build on an Android 15 emulator.
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="./docs/readme/demo-ascii-glass.webp" width="250" alt="Liquid Glass cards and tab bar refracting the animated ASCII Animals background" /><br />
+      <strong>Glass over ASCII Animals</strong><br />
+      <sub>Cards, header and tab bar refract the live animated scene frame by frame</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./docs/readme/demo-glass-tuning.webp" width="250" alt="Dev glass tuning sliders changing frost, bend and dispersion live" /><br />
+      <strong>Live glass tuning</strong><br />
+      <sub>Frost, bend, dispersion and more reshape the AGSL lens as you drag</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./docs/readme/demo-tab-bar.webp" width="250" alt="Floating Liquid Glass tab bar switching tabs over the daily wallpaper" /><br />
+      <strong>Floating glass tab bar</strong><br />
+      <sub>Daily Unsplash wallpaper under a sliding lens pill and frosted cards</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 > [!IMPORTANT]
@@ -24,6 +57,43 @@
 >
 > **GlassCode** is an independent, unofficial community fork of **T3 Code** (`pingdotgg/t3code`) and is **not affiliated with, endorsed by, or sponsored by Ping Labs / T3 Tools**.
 > In accordance with [TRADEMARK.md](./TRADEMARK.md), GlassCode uses distinct branding, application package IDs (`com.lingmulongtai.glasscode`), and the name **GlassCode** to avoid any brand confusion with upstream T3 Code releases. All original upstream copyright and license notices remain intact.
+
+---
+
+## What Makes GlassCode Different
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Native AGSL Liquid Glass</h3>
+      A Kotlin <code>RuntimeShader</code> lens ported from <a href="https://github.com/lingmulongtai/CodexBar-android">CodexBar-android</a> refracts the real backdrop behind headers, cards, the floating tab bar, switches, sliders and segmented controls, with per-surface tuning in <strong>Dev glass tuning</strong>.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Live Backgrounds</h3>
+      Daily Unsplash wallpapers, or the open-source <strong>ASCII Animals</strong> scene animated behind the glass. Glass keeps refracting either one in real time.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Zero-Auth GitHub Dashboard</h3>
+      Profile, commit counts, contribution calendar and pinned repositories through your paired T3 server's GitHub session, switchable between <code>GitHub</code>, <code>Pull requests</code> and <code>Issues</code> from the header.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Usage &amp; Live System Monitor</h3>
+      Cost, tokens and limits with an <code>All</code> time window, plus a <strong>System</strong> tab streaming CPU per core, memory, GPU, disks, network, top processes and battery from the connected Windows PC.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Tablet Split View</h3>
+      The wallpaper flows across both panes without seams, and the sidebar and floating tab bar can sit on the <code>Left</code> or <code>Right</code>.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Signed APK Releases</h3>
+      Every <code>v*</code> tag builds a signed APK with checksums, and the app can update itself from GitHub Releases.
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -146,22 +216,15 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ---
 
-## What Makes GlassCode Different on Android
-
-- **Native Jetpack Compose Liquid Glass (`t3-liquid-glass`)** — Powered by [LiquidGlass-Android-Kit](https://github.com/lingmulongtai/LiquidGlass-Android-Kit) (`RuntimeShader` + `Modifier.backdrop`), delivering real refractive floating navigation pills, circular icon buttons, headers, cards, switches, sliders, and segmented controls.
-- **Zero-Auth GitHub Dashboard (`CodexBar-android` Port)** — Displays GitHub profile stats, commit counts, contribution calendar, and pinned repositories by reusing your paired T3 Server's GitHub session without a separate login flow, switchable right from the header (`GitHub` / `Pull requests` / `Issues`) with configurable default tab in **Settings → General**.
-- **Seamless Tablet Split-View (`Left` / `Right`)** — Eliminates leftover dual-pane backgrounds and header seams on Android tablets, tightens verbose settings lists, and lets you place the tablet sidebar and floating navigation bar on either the `Left` or `Right`.
-- **1:1 Interactive Tab Scrubbing & Cold-Start Reliability** — Synchronizes the active pill cursor during press-and-hold horizontal scrubs, maintains pill stability when returning from **Settings**, and resolves Android Fabric cold-start measurement timing issues.
-- **All-Time AI Usage Analytics** — Extends Usage tabs (`Cost` / `Tokens` / `Limits`) with an `All` time-window alongside `24h`, `7d`, `30d`, and `90d`.
-- **Daily Dynamic Wallpapers & Live Glass Tuner** — Cycles daily atmospheric wallpapers (`Appearance`) backed by a continuous bottom-to-top alpha fade behind list surfaces and thread composers, plus a live `Dev glass tuning` sheet for real-time shader parameter testing.
-
----
-
 ## UX Improvements & Bug Fixes
 
 - **System Monitor & Glass Over ASCII (`v2.4.27`)**: Usage > System streams live stats from the connected Windows PC again, and cards and the tab bar keep real Liquid Glass refraction over the animated ASCII Animals background.
 - **Working Glass Refraction & Header Radius (`v2.4.26`)**: The Liquid Glass lens shader compiles again with CodexBar-android's exact AGSL lens, so every Dev glass tuning slider now visibly changes the glass, headers use CodexBar's header material, and Appearance > Liquid Glass adds a Header corner radius slider.
 - **CodexBar Dev Settings & Glass Defaults (`v2.4.25`)**: Dev glass tuning now follows CodexBar-android's Dev settings layout with group chips and a live glass preview, cards ship CodexBar's tuned glass defaults again, vertical scrolls that start on a glass slider no longer change its value, and the GitHub sign-in sits in a CodexBar-style card.
+
+<details>
+<summary><strong>Earlier releases</strong></summary>
+
 - **Dictation, Voice Pill & Slider Fixes (`v2.4.24`)**: Android dictation now rides out brief zero-sample microphone reads instead of failing with `The microphone stopped supplying audio.`, the recording pill floats above the New thread button with floating tabs, and lifted glass slider thumbs are no longer clipped at either end while pressing the track jumps the thumb under the finger like CodexBar-android.
 - **CodexBar Strong-Refraction Header & Tab Bar, Cross-Tab Live Backdrop & ASCII Performance (`v2.4.23`)**: Restored `CodexBar-android`'s clear, unblurred strong-refraction `GlassPageHeader` (`blurRadius: 0`, `refraction: 0.55`, `bendReachScale: 4`, deep top-to-clear vertical scrim) and crisp `3dp` smoked-glass bottom `GlassNavigationBar` (`refraction: 0.56`, `bendReachScale: 1.6`); fixed the bug where the tab bar froze on a still background after leaving **Chats** by holding strong listener registrations in `T3GlassBackdropRegistry`, hoisting a stationary `T3GlassBackdropScopeView` across workspace tabs and settings transitions with multi-scope spatial compositing and `Choreographer` transition pulses, and invalidating on descendant updates; and eliminated heavy per-card `RenderEffect` shaders during ASCII Animals mode while adding low-latency `desynchronized` `#world` rendering, `0.35x` `#bokeh` buffering, and tap-only WebView IPC without altering the visual look.
 - **Android Tablet Navigation Context & Foreground APK Updater Fix (`v2.4.21`)**: Provided a root `NavigationContainerRefContext` fallback across all sibling overlay/dialog/coordinator hosts outside `<Navigation />`, forwarded `NavigationContainerRefContext` and `NavigationHelpersContext` through `<OverlayPortal>` for Android tablet `presentationEnvelope` split-view panes (fixing the Galaxy Tab S11 Ultra `Couldn't find a navigation object` startup crash), added version tagging to `LaunchErrorBoundary`, and routed non-self-owned APK updates directly through the foreground Android system package installer to avoid Android 14–16 background-activity restrictions.
@@ -175,6 +238,8 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 - **Stationary Unified Headers & Zero Dark Scrim Seam**: Replaced jumping native Stack header transitions with stationary glass headers and fade transitions so list, detail, review, and tablet split-pane boundaries remain visually seamless.
 - **Alpha-Fade Thread Composer Gradient**: Rebuilt the message input overlay fade using exact alpha `0%` background stops instead of solid opaque strips over wallpaper images.
 - **Consistent Contrast Over Dynamic Wallpapers**: Enforced pure `#FFFFFF` ink on Dark Mode and `#000000` ink on Light Mode across frosted glass surfaces, paired with compact settings spacing and reliable Compose tab bar sizing on cold launch.
+
+</details>
 
 ---
 
