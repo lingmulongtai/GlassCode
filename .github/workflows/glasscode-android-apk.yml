@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.19"
+            VERSION="2.4.20"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -339,8 +339,9 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **ASCII Animals Fullscreen Background Fix**: Fixed a \`react-native-webview\` container layout bug that pushed the app into the bottom half of the screen, unmounted the opaque fallback wallpaper while ASCII Animals is active, and tuned translucent smoked-glass cards, headers, and chat canvas veils so the animated scene shines behind every screen.
-          - **Live System Monitor in Usage**: Real-time **System** tab next to Cost, Tokens, and Limits with CPU (per-core), memory, GPU (\`nvidia-smi\`), disk, network, drive capacity, top processes, uptime, and battery graphs for the connected Windows PC.
+          - **SegmentedControl & Live Content Refraction Fixes**: Fixed resting \`SegmentedControl\` selection pills occluding selected labels on Usage bars, added active-scope ownership and live scroll/translation tracking in \`T3GlassBackdropScopeView\` / \`T3GlassBackdropRegistry\` so headers and bottom bars refract scrolling content across Chats, Usage, Settings, and Thread without freezing, and upgraded frame scheduling to \`Choreographer\`.
+          - **Liquid Glass Depth & Pinned Interactive Tuning**: Wired \`reach\` and premultiplied-alpha specular \`rimShine\` into \`GlassLens.kt\`, preserved AGSL glass edge highlights and slider responsiveness while ASCII Animals is active, softened header scrims and restored translucent depth across buttons, chips, search fields, header buttons, navigation bar, and composer, and added a pinned live calibration stage in **Dev glass tuning** (\`Cards\`, \`Header\`, \`Tab bar\`, \`Controls\`).
+          - **OAP16 System Monitor Fix & Desktop/Web System Tab**: Replaced the 13 KB single-line \`-EncodedCommand\` with short stdin bootstrap chunks via \`powershell -Command -\`, added reactive CWD resolution and connected-host selection in \`useSystemMonitor\`, and added the live **System** tab to Web/Desktop **Usage**.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).

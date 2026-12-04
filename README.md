@@ -5,7 +5,7 @@
     An unofficial Android fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> featuring a Jetpack Compose Liquid Glass UI, an integrated GitHub dashboard, Android tablet split-view improvements, and automated signed APK releases.
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.19)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.20)</a>
     ·
     <a href="#original-t3-code-vs-glasscode-dark-liquid-glass">UI Comparison</a>
     ·
@@ -159,6 +159,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **Live Content Glass Refraction, SegmentedControl Fix, Pinned Dev Tuning & OAP16 System Monitor (`v2.4.20`)**: Fixed selected-item label occlusion in `SegmentedControl` at rest, added active-scope ownership and live scroll/translation tracking so headers and navigation bars refract scrolling content on every screen rather than freezing across tab switches, wired `reach` and premultiplied-alpha specular gleam into `GlassLens` (even while ASCII Animals is active), softened header scrims and restored Liquid Glass depth across buttons/chips/inputs/composer, added a pinned multi-surface live calibration preview in **Dev glass tuning**, hardened Windows ConPTY system monitor bootstrapping into short stdin chunks with reactive CWD resolution, and added the live **System** tab to Desktop/Web **Usage**.
 - **ASCII Animals Fullscreen Background Fix (`v2.4.19`)**: Fixed `react-native-webview`'s `containerStyle` splitting the screen 50/50 vertically, unmounted `T3GlassWallpaperView` while ASCII Animals is active, cleared translucent backdrop recording voids in `T3GlassSurfaceView`, and lightened card/canvas veils so the live ASCII Animals scene fills the entire background behind floating Liquid Glass panels.
 - **Live System Monitor in Usage (`v2.4.18`)**: New **System** tab beside Cost, Tokens, and Limits with real-time CPU (per-core), memory, GPU, disk, network, drives, top processes, and battery for the connected Windows PC, plus three-minute history graphs, streamed over a temporary terminal with no server update needed.
 - **ASCII Animals Animated Background (`v2.4.17`)**: Added the open-source ASCII Animals scene as an optional Labs background (Unsplash stays the default), drawn by the unmodified original renderer with all seven animals and every upstream tweak, plus tap interaction, background pause, and frame-rate / resolution controls.
@@ -177,7 +178,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.19.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.20.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
