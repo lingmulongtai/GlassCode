@@ -1,10 +1,12 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -19,7 +21,7 @@ import {
   type GlassParameter,
   type GlassSurfaceGroup,
 } from "../../lib/liquidGlass";
-import { T3GlassSliderView } from "../../native/T3LiquidGlass";
+import { T3GlassSliderView, T3GlassSwitchView } from "../../native/T3LiquidGlass";
 import { useLiquidGlass } from "../liquid-glass/LiquidGlassProvider";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
@@ -28,19 +30,49 @@ import { SettingsSection } from "./components/SettingsSection";
 
 const SPEED_PRESETS = [0.5, 1, 2] as const;
 const PREVIEW_SPECIMEN = "Aa";
+const CALIBRATION_GLYPHS = "Aa Bb Cc 123";
+const NAV_SAMPLE_KEYS = ["chats", "github", "usage"] as const;
 
 function formatParameterValue(parameter: GlassParameter, value: number): string {
   if (parameter === "frost") return `${Math.round(value)} dp`;
   return value.toFixed(2);
 }
 
-/** Exact CodexBar-android Dev glass tuning screen with live AGSL preview and 4-group overrides. */
+function GlassCalibrationPattern() {
+  return (
+    <View className="mx-5 mt-2 overflow-hidden rounded-[26px] border border-white/15 px-4 py-3">
+      <View className="flex-row items-center justify-between gap-2 pb-2">
+        <View className="h-9 flex-1 rounded-2xl" style={{ backgroundColor: "#2563EB" }} />
+        <View className="h-9 flex-1 rounded-2xl" style={{ backgroundColor: "#EC4899" }} />
+        <View className="h-9 flex-1 rounded-2xl" style={{ backgroundColor: "#10B981" }} />
+        <View className="h-9 flex-1 rounded-2xl" style={{ backgroundColor: "#F59E0B" }} />
+      </View>
+      <View className="flex-row items-center justify-between py-1">
+        <View className="size-10 rounded-full" style={{ backgroundColor: "#06B6D4" }} />
+        <Text textRole="title" className="font-t3-bold tracking-wider text-white">
+          {CALIBRATION_GLYPHS}
+        </Text>
+        <View className="size-10 rounded-full" style={{ backgroundColor: "#8B5CF6" }} />
+      </View>
+      <View className="flex-row items-center justify-between gap-2 pt-2">
+        <View className="h-6 flex-1 rounded-xl" style={{ backgroundColor: "#F43F5E" }} />
+        <View className="h-6 flex-1 rounded-xl" style={{ backgroundColor: "#38BDF8" }} />
+        <View className="h-6 flex-1 rounded-xl" style={{ backgroundColor: "#A855F7" }} />
+        <View className="h-6 flex-1 rounded-xl" style={{ backgroundColor: "#22C55E" }} />
+      </View>
+    </View>
+  );
+}
+
+/** CodexBar-android Dev glass tuning screen with pinned live multi-surface AGSL preview. */
 export function SettingsDevGlassRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
   const { isReady, glassSettings, previewGlassSettings, saveGlassSettings } = useLiquidGlass();
   const [group, setGroup] = useState<GlassSurfaceGroup>("containers");
+  const [navSample, setNavSample] = useState<(typeof NAV_SAMPLE_KEYS)[number]>("chats");
+  const [switchSample, setSwitchSample] = useState(true);
   const isDark = themeAppearance === "dark";
 
   const clearPreviewOnUnmount = useEffectEvent(() => previewGlassSettings(null));
@@ -50,12 +82,13 @@ export function SettingsDevGlassRouteScreen() {
     return () => clearPreviewOnUnmount();
   }, []);
 
-  const groupLabels: ReadonlyArray<{ readonly value: GlassSurfaceGroup; readonly label: string }> = [
-    { value: "containers", label: gt("Cards") },
-    { value: "header", label: gt("Header") },
-    { value: "navigation", label: gt("Tab bar") },
-    { value: "controls", label: gt("Controls") },
-  ];
+  const groupLabels: ReadonlyArray<{ readonly value: GlassSurfaceGroup; readonly label: string }> =
+    [
+      { value: "containers", label: gt("Cards") },
+      { value: "header", label: gt("Header") },
+      { value: "navigation", label: gt("Tab bar") },
+      { value: "controls", label: gt("Controls") },
+    ];
 
   const parameterLabels: Readonly<Record<GlassParameter, string>> = {
     frost: gt("Frost blur"),
@@ -68,8 +101,202 @@ export function SettingsDevGlassRouteScreen() {
     reach: gt("Bend reach"),
   };
 
+  const navPreviewOptions = [
+    { value: "chats" as const, label: gt("Chats") },
+    { value: "github" as const, label: gt("GitHub") },
+    { value: "usage" as const, label: gt("Usage") },
+  ];
+
+  const previewStage = (
+    <View className="gap-3 px-5 pt-2 pb-3">
+      <SegmentedControl options={groupLabels} selected={group} onSelect={setGroup} />
+      {group === "containers" ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="content"
+          forceNested={false}
+          cornerRadius={24}
+          blurRadius={20}
+          refraction={0.32}
+          shaderRimShine={0.22}
+          style={{ width: "100%", height: 118, justifyContent: "center", paddingHorizontal: 20 }}
+        >
+          <View className="flex-row items-center justify-between gap-3">
+            <View className="gap-0.5">
+              <Text textRole="display" className="font-t3-bold text-foreground">
+                {PREVIEW_SPECIMEN}
+              </Text>
+              <Text textRole="footnote" className="font-t3-medium text-foreground-secondary">
+                {gt("Cards · Live Glass surface")}
+              </Text>
+            </View>
+            <View className="rounded-full bg-white/15 px-3 py-1">
+              <Text textRole="caption" className="font-t3-medium text-foreground">
+                {gt("Live")}
+              </Text>
+            </View>
+          </View>
+        </GlassSurface>
+      ) : group === "header" ? (
+        <View style={{ height: 118, justifyContent: "center" }}>
+          <GlassSurface
+            tuningGroup="header"
+            backdropChannel="content"
+            headerScrim={isDark}
+            forceNested={false}
+            cornerRadius={22}
+            tintColor={isDark ? "rgba(14, 18, 30, 0.26)" : "rgba(255, 255, 255, 0.56)"}
+            fallbackColor="rgba(0, 0, 0, 0)"
+            rimColor={isDark ? "rgba(255, 255, 255, 0.24)" : "rgba(17, 17, 20, 0.12)"}
+            blurRadius={16}
+            refraction={0.38}
+            dispersion={0.42}
+            bendReachScale={2.2}
+            shaderRimShine={0.22}
+            saturation={1.2}
+            style={{ width: "100%", height: 76, justifyContent: "center", paddingHorizontal: 16 }}
+          >
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="gap-0.5">
+                <Text textRole="title" className="font-t3-bold text-foreground">
+                  {gt("Header preview")}
+                </Text>
+                <Text textRole="caption" className="text-foreground-secondary">
+                  {gt("Refracts content below the bar")}
+                </Text>
+              </View>
+              <View className="flex-row items-center gap-2">
+                <GlassSurface
+                  tuningGroup="controls"
+                  backdropChannel="content"
+                  forceNested={false}
+                  cornerRadius={20}
+                  tintColor={isDark ? "rgba(38, 46, 68, 0.36)" : "rgba(255, 255, 255, 0.62)"}
+                  rimColor={isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(17, 17, 20, 0.14)"}
+                  blurRadius={10}
+                  refraction={0.32}
+                  shaderRimShine={0.26}
+                  style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
+                >
+                  <SymbolView
+                    name="magnifyingglass"
+                    size={16}
+                    tintColor={isDark ? "#FFFFFF" : "#111114"}
+                    type="monochrome"
+                  />
+                </GlassSurface>
+                <GlassSurface
+                  tuningGroup="controls"
+                  backdropChannel="content"
+                  forceNested={false}
+                  cornerRadius={20}
+                  tintColor={isDark ? "rgba(38, 46, 68, 0.36)" : "rgba(255, 255, 255, 0.62)"}
+                  rimColor={isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(17, 17, 20, 0.14)"}
+                  blurRadius={10}
+                  refraction={0.32}
+                  shaderRimShine={0.26}
+                  style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
+                >
+                  <SymbolView
+                    name="line.3.horizontal.decrease"
+                    size={16}
+                    tintColor={isDark ? "#FFFFFF" : "#111114"}
+                    type="monochrome"
+                  />
+                </GlassSurface>
+              </View>
+            </View>
+          </GlassSurface>
+        </View>
+      ) : group === "navigation" ? (
+        <View style={{ height: 118, justifyContent: "center", gap: 10 }}>
+          <GlassSurface
+            tuningGroup="navigation"
+            backdropChannel="content"
+            forceNested={false}
+            cornerRadius={999}
+            tintColor={isDark ? "rgba(20, 24, 38, 0.36)" : "rgba(255, 255, 255, 0.54)"}
+            fallbackColor={isDark ? "rgba(22, 26, 38, 0.84)" : "rgba(255, 255, 255, 0.92)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(0, 0, 0, 0.12)"}
+            blurRadius={10}
+            refraction={0.34}
+            dispersion={0.35}
+            shaderRimShine={0.24}
+            style={{ width: "100%", height: 52, justifyContent: "center", paddingHorizontal: 18 }}
+          >
+            <View className="flex-row items-center justify-between">
+              <Text textRole="footnote" className="font-t3-bold text-primary-text">
+                {gt("Tab bar pill")}
+              </Text>
+              <Text textRole="caption" className="text-foreground-secondary">
+                {gt("Refracts below the floating bar")}
+              </Text>
+            </View>
+          </GlassSurface>
+          <SegmentedControl
+            options={navPreviewOptions}
+            selected={navSample}
+            onSelect={setNavSample}
+            size="compact"
+          />
+        </View>
+      ) : (
+        <View style={{ height: 118, justifyContent: "center", gap: 10 }}>
+          <View className="flex-row items-center justify-between gap-2">
+            <Button
+              tone="secondary"
+              label={gt("Button")}
+              onPress={() => setSwitchSample((v) => !v)}
+            />
+            <Chip
+              label={gt("Selected")}
+              selected={switchSample}
+              onPress={() => setSwitchSample((v) => !v)}
+            />
+            <T3GlassSwitchView
+              value={switchSample}
+              enabled
+              dark={isDark}
+              onValueChange={(event) => setSwitchSample(event.nativeEvent.value)}
+              style={{ width: 64, height: 48 }}
+            />
+          </View>
+          <GlassSurface
+            tuningGroup="controls"
+            backdropChannel="content"
+            forceNested={false}
+            cornerRadius={999}
+            tintColor={isDark ? "rgba(18, 24, 38, 0.44)" : "rgba(255, 255, 255, 0.62)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(17, 17, 20, 0.14)"}
+            blurRadius={14}
+            refraction={0.34}
+            shaderRimShine={0.24}
+            style={{ width: "100%", height: 44, justifyContent: "center", paddingHorizontal: 16 }}
+          >
+            <View className="flex-row items-center gap-2">
+              <SymbolView
+                name="magnifyingglass"
+                size={15}
+                tintColorClassName="accent-foreground-muted"
+              />
+              <Text textRole="footnote" className="text-foreground-secondary">
+                {gt("Search & composer input bar")}
+              </Text>
+            </View>
+          </GlassSurface>
+        </View>
+      )}
+    </View>
+  );
+
   return (
-    <SettingsScreen title={gt("Dev glass tuning")}>
+    <SettingsScreen
+      title={gt("Dev glass tuning")}
+      floatingSubheader={Platform.OS === "android" ? previewStage : undefined}
+      floatingSubheaderBackdrop={
+        Platform.OS === "android" ? <GlassCalibrationPattern /> : undefined
+      }
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -77,6 +304,13 @@ export function SettingsDevGlassRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 24 }}
       >
+        {Platform.OS !== "android" ? (
+          <View className="gap-2">
+            <GlassCalibrationPattern />
+            {previewStage}
+          </View>
+        ) : null}
+
         <SettingsSection title={gt("Animation speed")}>
           <View className="gap-3 p-4">
             <View className="flex-row items-center justify-between">
@@ -107,7 +341,9 @@ export function SettingsDevGlassRouteScreen() {
               {SPEED_PRESETS.map((preset) => (
                 <Button
                   key={preset}
-                  tone={Math.abs(glassSettings.animationSpeed - preset) < 0.01 ? "primary" : "secondary"}
+                  tone={
+                    Math.abs(glassSettings.animationSpeed - preset) < 0.01 ? "primary" : "secondary"
+                  }
                   label={`${preset}×`}
                   disabled={!isReady}
                   onPress={() => saveGlassSettings({ ...glassSettings, animationSpeed: preset })}
@@ -117,38 +353,10 @@ export function SettingsDevGlassRouteScreen() {
           </View>
         </SettingsSection>
 
-        <View className="gap-3">
-          <SegmentedControl
-            options={groupLabels}
-            selected={group}
-            onSelect={setGroup}
-          />
-          <GlassSurface
-            tuningGroup={group}
-            backdropChannel="wallpaper"
-            cornerRadius={26}
-            blurRadius={16}
-            refraction={0.45}
-            tintColor={isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.56)"}
-            fallbackColor={isDark ? "rgba(32, 36, 52, 0.78)" : "rgba(255, 255, 255, 0.84)"}
-            forceNested={false}
-            style={{ width: "100%", height: 146, alignItems: "center", justifyContent: "center" }}
-          >
-            <View className="items-center gap-1.5">
-              <Text textRole="display" className="font-t3-bold text-foreground">
-                {PREVIEW_SPECIMEN}
-              </Text>
-              <Text textRole="footnote" className="font-t3-medium text-foreground-secondary">
-                {gt("Live Liquid Glass preview")}
-              </Text>
-            </View>
-          </GlassSurface>
-        </View>
-
         <SettingsSection
           title={gt("Material parameters")}
           footer={gt(
-            "Drag any slider to preview real-time AGSL shader changes immediately. Values persist on release.",
+            "Drag any slider to preview real-time AGSL shader changes immediately. Scroll underneath the pinned preview to test refraction across every surface group.",
           )}
         >
           <View className="gap-4 p-4">
@@ -156,7 +364,9 @@ export function SettingsDevGlassRouteScreen() {
               const range = GLASS_PARAMETER_RANGES[parameter];
               const override = glassSettings[group][parameter];
               const value =
-                typeof override === "number" ? override : defaultGlassParameterValue(group, parameter);
+                typeof override === "number"
+                  ? override
+                  : defaultGlassParameterValue(group, parameter);
               return (
                 <View key={parameter} className="gap-1">
                   <View className="flex-row items-center justify-between">
@@ -180,12 +390,22 @@ export function SettingsDevGlassRouteScreen() {
                     dark={isDark}
                     onValueChange={(event) => {
                       previewGlassSettings(
-                        withGlassParameter(glassSettings, group, parameter, event.nativeEvent.value),
+                        withGlassParameter(
+                          glassSettings,
+                          group,
+                          parameter,
+                          event.nativeEvent.value,
+                        ),
                       );
                     }}
                     onValueChangeFinished={(event) => {
                       saveGlassSettings(
-                        withGlassParameter(glassSettings, group, parameter, event.nativeEvent.value),
+                        withGlassParameter(
+                          glassSettings,
+                          group,
+                          parameter,
+                          event.nativeEvent.value,
+                        ),
                       );
                     }}
                     style={{ width: "100%", height: 44 }}

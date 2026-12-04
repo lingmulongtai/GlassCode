@@ -94,25 +94,31 @@ export function defaultGlassParameterValue(
 ): number {
   switch (parameter) {
     case "frost":
-      if (group === "header") return 0;
-      if (group === "navigation") return 3;
-      if (group === "controls") return 5;
+      if (group === "header") return 16;
+      if (group === "navigation") return 10;
+      if (group === "controls") return 10;
       return 20;
     case "bend":
     case "reach":
       return 1;
     case "dispersion":
+      if (group === "header") return 0.42;
+      if (group === "navigation") return 0.35;
       return 0.4;
     case "rim":
-      return group === "header" ? 0.13 : 0.18;
+      if (group === "header") return 0.24;
+      if (group === "navigation" || group === "controls") return 0.28;
+      return 0.2;
     case "shine":
-      return group === "header" ? 0 : 0.14;
+      if (group === "header" || group === "navigation") return 0.22;
+      if (group === "controls") return 0.26;
+      return 0.14;
     case "saturation":
-      return group === "header" ? 1 : 1.12;
+      return group === "header" ? 1.2 : 1.12;
     case "tint":
-      if (group === "header") return 0;
-      if (group === "containers") return 0.44;
-      return 0.15;
+      if (group === "header") return 0.26;
+      if (group === "controls") return 0.44;
+      return 0.36;
   }
 }
 

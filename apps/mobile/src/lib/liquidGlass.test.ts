@@ -4,6 +4,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   DEFAULT_GLASS_DEVELOPER_SETTINGS,
+  GLASS_PARAMETERS,
+  GLASS_PARAMETER_RANGES,
+  GLASS_SURFACE_GROUPS,
+  defaultGlassParameterValue,
   normalizeAppAnimationSpeed,
   normalizeGlassDeveloperSettings,
   resetGlassGroup,
@@ -71,6 +75,20 @@ describe("liquidGlass tuning", () => {
     });
     expect(DEFAULT_GLASS_DEVELOPER_SETTINGS.containers).toEqual({});
     expect(migrated.containers).toEqual({});
+  });
+
+  it("reports calibrated defaults within valid ranges for every group", () => {
+    expect(defaultGlassParameterValue("header", "frost")).toBe(16);
+    expect(defaultGlassParameterValue("header", "shine")).toBeGreaterThan(0);
+    expect(defaultGlassParameterValue("controls", "frost")).toBe(10);
+    for (const group of GLASS_SURFACE_GROUPS) {
+      for (const param of GLASS_PARAMETERS) {
+        const range = GLASS_PARAMETER_RANGES[param];
+        const value = defaultGlassParameterValue(group, param);
+        expect(value).toBeGreaterThanOrEqual(range.min);
+        expect(value).toBeLessThanOrEqual(range.max);
+      }
+    }
   });
 });
 

@@ -76,13 +76,14 @@ export function SearchField({
     return (
       <GlassSurface
         tuningGroup="controls"
-        backdropChannel="wallpaper"
+        backdropChannel="content"
         forceNested={false}
         cornerRadius={999}
         blurRadius={14}
-        refraction={0.16}
-        tintColor={isDark ? "rgba(24, 28, 42, 0.46)" : "rgba(255, 255, 255, 0.68)"}
-        rimColor={isDark ? "rgba(255, 255, 255, 0.20)" : "rgba(0, 0, 0, 0.10)"}
+        refraction={0.3}
+        shaderRimShine={0.24}
+        tintColor={isDark ? "rgba(22, 28, 44, 0.40)" : "rgba(255, 255, 255, 0.62)"}
+        rimColor={isDark ? "rgba(255, 255, 255, 0.26)" : "rgba(0, 0, 0, 0.12)"}
         className="min-w-0 flex-1 flex-row items-center"
         style={{
           minHeight: Math.max(46, 42 * scale),

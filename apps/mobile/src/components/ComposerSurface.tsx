@@ -14,7 +14,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAdaptiveWorkspaceLayout } from "../features/layout/AdaptiveWorkspaceLayout";
 import { useSidebarWorkspaceTabs } from "../features/layout/workspace/useSystemWorkspaceTabBar";
-import { useAndroidFloatingTabs } from "../features/settings/appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+} from "../features/settings/appearance/AppearancePreferencesProvider";
 import { compactEditorInsets } from "../features/threads/compactEditorInsets";
 import {
   useDeviceType,
@@ -176,6 +179,8 @@ export function ComposerSurface(props: {
   readonly tone?: "warning";
 }) {
   const colors = useUniwindTheme();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false;
@@ -213,11 +218,20 @@ export function ComposerSurface(props: {
         chrome="none"
         tuningGroup="controls"
         backdropChannel="content"
+        forceNested={false}
         cornerRadius={targetBorderRadius || 27}
-        blurRadius={14}
-        refraction={0.28}
-        tintColor={Platform.OS === "android" ? colors["--color-composer-surface"] : "transparent"}
+        blurRadius={16}
+        refraction={0.36}
+        shaderRimShine={0.24}
+        tintColor={
+          Platform.OS === "android"
+            ? isDark
+              ? "rgba(18, 24, 38, 0.44)"
+              : "rgba(255, 255, 255, 0.62)"
+            : "transparent"
+        }
         fallbackColor={colors["--color-composer-surface"]}
+        rimColor={isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(17, 17, 20, 0.14)"}
         fallbackClassName="border border-composer-border"
         glassEffectStyle="regular"
         pointerEvents="none"

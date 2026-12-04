@@ -295,6 +295,18 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     syncNativeGlassSettings(glassSettings, hapticsEnabled);
   }, [glassSettings, hapticsEnabled]);
 
+  const previewSyncRafRef = useRef<number | null>(null);
+  const pendingPreviewSettingsRef = useRef<GlassDeveloperSettings | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending rAF preview sync if provider unmounts
+  useEffect(() => {
+    return () => {
+      if (previewSyncRafRef.current !== null) {
+        cancelAnimationFrame(previewSyncRafRef.current);
+      }
+    };
+  }, []);
+
   const syncWallpaper = async (options: {
     readonly force?: boolean;
     readonly changePhoto?: boolean;
@@ -403,7 +415,19 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   }, [effectiveInterval, isReady, wallpaperEnabled]);
 
   const previewGlassSettings = (next: GlassDeveloperSettings | null) => {
-    setPreviewOverride(next ? normalizeGlassDeveloperSettings(next) : null);
+    const normalized = next ? normalizeGlassDeveloperSettings(next) : null;
+    if (Platform.OS === "android") {
+      pendingPreviewSettingsRef.current = normalized ?? savedGlassSettings;
+      if (previewSyncRafRef.current === null) {
+        previewSyncRafRef.current = requestAnimationFrame(() => {
+          previewSyncRafRef.current = null;
+          if (pendingPreviewSettingsRef.current) {
+            syncNativeGlassSettings(pendingPreviewSettingsRef.current, hapticsEnabled);
+          }
+        });
+      }
+    }
+    setPreviewOverride(normalized);
   };
 
   const saveGlassSettings = (next: GlassDeveloperSettings) => {

@@ -350,15 +350,15 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       topRightRadius={0}
       bottomLeftRadius={bottomLeftRadius}
       bottomRightRadius={bottomRightRadius}
-      tintColor={isDark ? null : "rgba(255, 255, 255, 0.62)"}
+      tintColor={isDark ? "rgba(14, 18, 30, 0.26)" : "rgba(255, 255, 255, 0.56)"}
       fallbackColor="rgba(0, 0, 0, 0)"
-      rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.10)"}
-      blurRadius={12}
-      refraction={0.32}
-      dispersion={0.4}
-      bendReachScale={2.5}
-      shaderRimShine={0}
-      saturation={1}
+      rimColor={isDark ? "rgba(255, 255, 255, 0.24)" : "rgba(17, 17, 20, 0.12)"}
+      blurRadius={16}
+      refraction={0.38}
+      dispersion={0.42}
+      bendReachScale={2.2}
+      shaderRimShine={0.22}
+      saturation={1.2}
       forceNested={false}
       onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
       style={{

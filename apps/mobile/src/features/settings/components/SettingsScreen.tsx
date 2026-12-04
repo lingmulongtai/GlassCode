@@ -32,6 +32,8 @@ export function SettingsScreen(
   > & {
     readonly children: ReactNode;
     readonly workspaceRoot?: boolean;
+    readonly floatingSubheader?: ReactNode;
+    readonly floatingSubheaderBackdrop?: ReactNode;
   },
 ) {
   const route = useRoute();
@@ -44,6 +46,7 @@ export function SettingsScreen(
   const insets = useSafeAreaInsets();
   const hostedOverlay = useHasHostedGlassHeaderOverlay();
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
+  const [measuredAppBarHeight, setMeasuredAppBarHeight] = useState(0);
   const cover = deviceType === "duo-folded";
   // Opened as a workspace tab, the Settings list has nothing to go back to.
   const workspaceRoot = props.workspaceRoot || (workspace !== null && route.name === "Settings");
@@ -74,19 +77,31 @@ export function SettingsScreen(
       ? 760
       : null;
 
+  const appBarInset =
+    measuredAppBarHeight > 0 ? measuredAppBarHeight : Math.max(insets.top, 12) + 84;
+
   const body = (
     <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
       <ScreenScrollViewMaxWidth value={detailMaxWidth}>
         <ScreenScrollViewSurface value={surfaceClassName}>
-          <SettingsScreenContent>{props.children}</SettingsScreenContent>
+          <SettingsScreenContent>
+            {Platform.OS === "android" && !hostedOverlay && props.floatingSubheaderBackdrop ? (
+              <View
+                pointerEvents="none"
+                style={{ position: "absolute", top: appBarInset, left: 0, right: 0 }}
+              >
+                {props.floatingSubheaderBackdrop}
+              </View>
+            ) : null}
+            {props.children}
+          </SettingsScreenContent>
         </ScreenScrollViewSurface>
       </ScreenScrollViewMaxWidth>
     </ScreenScrollViewBottomInset>
   );
 
   if (Platform.OS === "android" && !hostedOverlay) {
-    const headerInset =
-      measuredHeaderHeight > 0 ? measuredHeaderHeight : Math.max(insets.top, 12) + 84;
+    const headerInset = measuredHeaderHeight > 0 ? measuredHeaderHeight : appBarInset;
     return (
       <GlassHeaderOverlayHostedContext value={true}>
         <GlassHeaderTopInsetContext value={headerInset}>
@@ -100,7 +115,16 @@ export function SettingsScreen(
                 if (next > 0 && next !== measuredHeaderHeight) setMeasuredHeaderHeight(next);
               }}
             >
-              {appBar}
+              <View
+                pointerEvents="box-none"
+                onLayout={(event) => {
+                  const next = Math.round(event.nativeEvent.layout.height);
+                  if (next > 0 && next !== measuredAppBarHeight) setMeasuredAppBarHeight(next);
+                }}
+              >
+                {appBar}
+              </View>
+              {props.floatingSubheader}
             </View>
           </View>
         </GlassHeaderTopInsetContext>

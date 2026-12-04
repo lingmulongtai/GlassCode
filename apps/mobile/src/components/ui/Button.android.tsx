@@ -8,7 +8,6 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
 import type { ButtonProps } from "./Button";
-import { useGlassPanelDepth } from "./GlassPanelDepthContext";
 import { GlassSurface } from "./GlassSurface";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useControlTheme } from "./useControlTheme";
@@ -18,7 +17,6 @@ export function Button(props: ButtonProps) {
   const { colors } = useControlTheme();
   const { themeAppearance } = useAppearancePreferences();
   const { mediumIconSize } = useAndroidControlSizing();
-  const nested = useGlassPanelDepth() > 0;
   const [pressed, setPressed] = useState(false);
   const isDark = themeAppearance === "dark";
   const tone = props.tone ?? "secondary";
@@ -29,31 +27,34 @@ export function Button(props: ButtonProps) {
     tone === "contrast"
       ? colors["--color-foreground"]
       : tone === "primary"
-        ? themeColorWithAlpha(primaryAction, isDark ? 0.9 : 0.94)
+        ? themeColorWithAlpha(primaryAction, isDark ? 0.88 : 0.92)
         : tone === "danger"
           ? isDark
-            ? "rgba(220, 56, 56, 0.86)"
-            : "rgba(210, 42, 42, 0.92)"
+            ? "rgba(220, 56, 56, 0.84)"
+            : "rgba(210, 42, 42, 0.90)"
           : tone === "text"
             ? "rgba(0, 0, 0, 0)"
-            : nested
-              ? isDark
-                ? "rgba(255, 255, 255, 0.13)"
-                : "rgba(17, 17, 20, 0.08)"
-              : isDark
-                ? "rgba(38, 44, 64, 0.76)"
-                : "rgba(255, 255, 255, 0.78)";
+            : isDark
+              ? "rgba(34, 42, 62, 0.44)"
+              : "rgba(255, 255, 255, 0.66)";
+
+  const fallbackColor =
+    tone === "secondary"
+      ? isDark
+        ? "rgba(32, 38, 56, 0.72)"
+        : "rgba(255, 255, 255, 0.86)"
+      : containerColor;
 
   const rimColor =
     tone === "text"
       ? "rgba(0, 0, 0, 0)"
       : tone === "primary"
-        ? "rgba(255, 255, 255, 0.30)"
+        ? "rgba(255, 255, 255, 0.36)"
         : tone === "danger"
-          ? "rgba(255, 255, 255, 0.28)"
+          ? "rgba(255, 255, 255, 0.30)"
           : isDark
-            ? "rgba(255, 255, 255, 0.14)"
-            : "rgba(17, 17, 20, 0.10)";
+            ? "rgba(255, 255, 255, 0.28)"
+            : "rgba(17, 17, 20, 0.14)";
 
   const contentColor =
     tone === "contrast"
@@ -88,13 +89,15 @@ export function Button(props: ButtonProps) {
     >
       <GlassSurface
         tuningGroup="controls"
-        backdropChannel={tone === "text" ? "none" : "wallpaper"}
+        backdropChannel={tone === "text" ? "none" : "content"}
+        forceNested={false}
         cornerRadius={24}
         tintColor={tone === "text" ? null : containerColor}
-        fallbackColor={containerColor}
+        fallbackColor={fallbackColor}
         rimColor={rimColor}
-        blurRadius={tone === "text" ? 0 : 8}
-        refraction={tone === "text" ? 0 : 0.3}
+        blurRadius={tone === "text" ? 0 : 10}
+        refraction={tone === "text" ? 0 : 0.32}
+        shaderRimShine={tone === "text" ? 0 : 0.26}
         style={{
           minHeight: 46,
           minWidth: tone === "text" ? 44 : 88,

@@ -84,31 +84,33 @@ export function Chip(props: {
     ) : Platform.OS === "android" ? (
       <GlassSurface
         tuningGroup="controls"
-        backdropChannel="wallpaper"
+        backdropChannel="content"
+        forceNested={false}
         cornerRadius={20}
         tintColor={
           props.selected
-            ? themeColorWithAlpha(accentPrimary, isDark ? 0.28 : 0.18)
+            ? themeColorWithAlpha(accentPrimary, isDark ? 0.3 : 0.2)
             : isDark
-              ? "rgba(24, 28, 42, 0.72)"
-              : "rgba(255, 255, 255, 0.76)"
+              ? "rgba(24, 30, 48, 0.42)"
+              : "rgba(255, 255, 255, 0.64)"
         }
         fallbackColor={
           props.selected
-            ? themeColorWithAlpha(accentPrimary, isDark ? 0.36 : 0.24)
+            ? themeColorWithAlpha(accentPrimary, isDark ? 0.38 : 0.26)
             : isDark
-              ? "rgba(24, 28, 42, 0.88)"
-              : "rgba(255, 255, 255, 0.90)"
+              ? "rgba(24, 28, 42, 0.72)"
+              : "rgba(255, 255, 255, 0.86)"
         }
         rimColor={
           props.selected
-            ? themeColorWithAlpha(accentPrimary, isDark ? 0.65 : 0.55)
+            ? themeColorWithAlpha(accentPrimary, isDark ? 0.72 : 0.6)
             : isDark
-              ? "rgba(255, 255, 255, 0.16)"
-              : "rgba(17, 17, 20, 0.12)"
+              ? "rgba(255, 255, 255, 0.26)"
+              : "rgba(17, 17, 20, 0.14)"
         }
-        blurRadius={4}
-        refraction={0.14}
+        blurRadius={10}
+        refraction={0.28}
+        shaderRimShine={0.24}
         className={layout}
       >
         {content}
