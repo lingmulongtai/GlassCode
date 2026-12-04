@@ -79,10 +79,18 @@ export interface GlassDeveloperSettings {
   readonly controls: GlassTuning;
 }
 
-/** Default Android Liquid Glass overrides (empty so each surface uses its calibrated material). */
+/** CodexBar-android Dev settings defaults: cards ship a tuned material, other groups none. */
 export const DEFAULT_GLASS_DEVELOPER_SETTINGS: GlassDeveloperSettings = {
   animationSpeed: APP_ANIMATION_SPEED.default,
-  containers: {},
+  containers: {
+    frost: 8,
+    bend: 0.7,
+    dispersion: 0.3,
+    shine: 0.15,
+    saturation: 1.4,
+    tint: 0.2,
+    reach: 1,
+  },
   header: {},
   navigation: {},
   controls: {},
@@ -96,33 +104,23 @@ export function defaultGlassParameterValue(
     case "frost":
       if (group === "header") return 0;
       if (group === "navigation") return 3;
-      if (group === "controls") return 3;
-      return 20;
+      if (group === "controls") return 5;
+      return 16;
     case "bend":
     case "reach":
       return 1;
     case "dispersion":
-      if (group === "header") return 0.48;
-      if (group === "navigation") return 0.45;
-      if (group === "controls") return 0.42;
       return 0.4;
     case "rim":
-      if (group === "header" || group === "navigation" || group === "controls") return 0.16;
-      return 0.2;
+      return group === "header" ? 0.13 : 0.18;
     case "shine":
-      if (group === "header") return 0.06;
-      if (group === "navigation") return 0.16;
-      if (group === "controls") return 0.14;
-      return 0.14;
+      return group === "header" ? 0 : 0.14;
     case "saturation":
-      if (group === "header") return 1.08;
-      if (group === "navigation") return 1.15;
-      return 1.12;
+      return group === "header" ? 1 : 1.12;
     case "tint":
       if (group === "header") return 0;
-      if (group === "navigation") return 0.46;
-      if (group === "controls") return 0.52;
-      return 0.36;
+      if (group === "containers") return 0.74;
+      return 0.15;
   }
 }
 
@@ -140,31 +138,17 @@ export function normalizeGlassTuning(raw: unknown): GlassTuning {
   return result as GlassTuning;
 }
 
-function isLegacyDefaultContainersTuning(tuning: GlassTuning): boolean {
-  return (
-    tuning.frost === 8 &&
-    tuning.bend === 0.7 &&
-    tuning.dispersion === 0.3 &&
-    tuning.shine === 0.15 &&
-    tuning.saturation === 1.4 &&
-    tuning.tint === 0.2 &&
-    tuning.reach === 1 &&
-    tuning.rim === undefined
-  );
-}
-
 export function normalizeGlassDeveloperSettings(raw: unknown): GlassDeveloperSettings {
   if (typeof raw !== "object" || raw === null) {
     return DEFAULT_GLASS_DEVELOPER_SETTINGS;
   }
   const record = raw as Record<string, unknown>;
-  const containers =
-    record.containers === undefined
-      ? DEFAULT_GLASS_DEVELOPER_SETTINGS.containers
-      : normalizeGlassTuning(record.containers);
+  const containers = normalizeGlassTuning(record.containers);
   return {
     animationSpeed: normalizeAppAnimationSpeed(record.animationSpeed),
-    containers: isLegacyDefaultContainersTuning(containers) ? {} : containers,
+    // Builds that briefly shipped empty card defaults stored {}; CodexBar has no such state.
+    containers:
+      Object.keys(containers).length === 0 ? DEFAULT_GLASS_DEVELOPER_SETTINGS.containers : containers,
     header: normalizeGlassTuning(record.header),
     navigation: normalizeGlassTuning(record.navigation),
     controls: normalizeGlassTuning(record.controls),

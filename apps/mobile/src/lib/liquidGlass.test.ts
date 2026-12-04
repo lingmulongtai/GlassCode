@@ -61,27 +61,25 @@ describe("liquidGlass tuning", () => {
     expect(parsed.containers.frost).toBe(0);
     expect(parsed.containers.saturation).toBe(2);
 
-    const migrated = normalizeGlassDeveloperSettings({
-      animationSpeed: 1,
-      containers: {
-        frost: 8,
-        bend: 0.7,
-        dispersion: 0.3,
-        shine: 0.15,
-        saturation: 1.4,
-        tint: 0.2,
-        reach: 1,
-      },
+    const restored = normalizeGlassDeveloperSettings({ animationSpeed: 1, containers: {} });
+    expect(DEFAULT_GLASS_DEVELOPER_SETTINGS.containers).toEqual({
+      frost: 8,
+      bend: 0.7,
+      dispersion: 0.3,
+      shine: 0.15,
+      saturation: 1.4,
+      tint: 0.2,
+      reach: 1,
     });
-    expect(DEFAULT_GLASS_DEVELOPER_SETTINGS.containers).toEqual({});
-    expect(migrated.containers).toEqual({});
+    expect(restored.containers).toEqual(DEFAULT_GLASS_DEVELOPER_SETTINGS.containers);
   });
 
   it("reports calibrated defaults within valid ranges for every group", () => {
     expect(defaultGlassParameterValue("header", "frost")).toBe(0);
     expect(defaultGlassParameterValue("navigation", "frost")).toBe(3);
-    expect(defaultGlassParameterValue("header", "shine")).toBeGreaterThan(0);
-    expect(defaultGlassParameterValue("controls", "frost")).toBe(3);
+    expect(defaultGlassParameterValue("header", "shine")).toBe(0);
+    expect(defaultGlassParameterValue("controls", "frost")).toBe(5);
+    expect(defaultGlassParameterValue("containers", "tint")).toBe(0.74);
     for (const group of GLASS_SURFACE_GROUPS) {
       for (const param of GLASS_PARAMETERS) {
         const range = GLASS_PARAMETER_RANGES[param];
