@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.24"
+            VERSION="2.4.25"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -344,9 +344,10 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **Dictation Recovers From Microphone Gaps**: Android dictation no longer fails with \`The microphone stopped supplying audio.\` when the input briefly returns no samples during routing changes; it retries and only fails after a sustained 3-second stall.
-          - **Dictation Pill Clears the New Thread Button**: With floating (One UI) tabs, the recording pill now sits above the New thread button instead of overlapping it.
-          - **CodexBar Slider Thumbs**: Lifted glass slider thumbs are no longer clipped at the far left/right, and pressing the track now jumps the thumb under your finger before dragging, matching CodexBar-android's Material slider.
+          - **CodexBar Dev Settings Layout**: Dev glass tuning now matches CodexBar-android's Dev settings: an Animation card, a Liquid Glass title with Cards / Header / Tab bar / Controls chips, a live "Aa" glass preview that follows the selected group, CodexBar labels and "Default" values, and Reset this group / Reset all buttons.
+          - **CodexBar Card Glass Defaults Restored**: Cards again ship CodexBar's tuned material (frost 8, bend 0.70, dispersion 0.30, shine 0.15, saturation 1.40, tint 0.20), and every group shows CodexBar's default values; settings saved with the earlier empty card defaults are restored automatically.
+          - **Sliders Ignore Scroll Swipes**: Starting a vertical scroll on a glass slider no longer changes its value; a still tap or a horizontal drag still moves the thumb under your finger.
+          - **CodexBar GitHub Card**: The GitHub tab's sign-in now sits inside a left-aligned dashboard card with a glass button, like CodexBar-android.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
