@@ -474,24 +474,20 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const renderContent = () => {
     if (dashboard.connectedCount === 0 && !dashboard.mobileAuthenticated) {
       return (
-        <View className="gap-4">
-          <EmptyState
-            variant="plain"
-            title={gt("Connect an environment")}
-            detail={gt(
-              "Add an environment in Settings with GitHub connected to view your profile, commit activity, and repositories.",
-            )}
-          />
-          <View className="self-center">
+        <EmptyState
+          title={gt("Connect an environment")}
+          detail={gt(
+            "Add an environment in Settings with GitHub connected to view your profile, commit activity, and repositories.",
+          )}
+          action={
             <Button
-              tone="contrast"
-              size="compact"
+              tone="secondary"
               icon="person.badge.plus"
               label={gt("Sign in to GitHub")}
               onPress={openTokenSignInModal}
             />
-          </View>
-        </View>
+          }
+        />
       );
     }
 
@@ -531,8 +527,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           <View className="flex-row flex-wrap items-center gap-2.5">
             {dashboard.canServerSignIn ? (
               <Button
-                tone="contrast"
-                size="compact"
+                tone="secondary"
                 icon="chevron.left.forwardslash.chevron.right"
                 label={
                   dashboard.signingIn ? gt("Waiting for GitHub...") : gt("Sign in with GitHub")
