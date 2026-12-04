@@ -3,6 +3,7 @@ package expo.modules.t3liquidglass
 import android.graphics.Canvas
 import android.graphics.RenderNode
 import android.os.Build
+import android.view.Choreographer
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -190,6 +191,53 @@ object T3GlassBackdropRegistry {
 
   val wallpaper = Slot(GlassBackdropChannel.WALLPAPER)
   val content = Slot(GlassBackdropChannel.CONTENT)
+
+  private val activeContentScopes = CopyOnWriteArrayList<T3GlassBackdropScopeView>()
+
+  @Volatile
+  private var contentFrameCallbackScheduled = false
+
+  private val contentFrameCallback = Choreographer.FrameCallback {
+    contentFrameCallbackScheduled = false
+    content.notifyPublished()
+  }
+
+  fun scheduleNotifyContentPublished() {
+    if (contentFrameCallbackScheduled) return
+    contentFrameCallbackScheduled = true
+    Choreographer.getInstance().postFrameCallback(contentFrameCallback)
+  }
+
+  fun registerContentScope(scope: T3GlassBackdropScopeView) {
+    activeContentScopes.remove(scope)
+    activeContentScopes.add(scope)
+    scope.requestRepublish()
+  }
+
+  fun unregisterContentScope(
+    scope: T3GlassBackdropScopeView,
+    invalidator: () -> Unit,
+    node: Any?,
+  ) {
+    val wasOwner = activeContentScopes.lastOrNull() === scope
+    activeContentScopes.remove(scope)
+    if (content.activeInvalidator === invalidator) {
+      content.activeInvalidator = null
+      content.veilColor = 0
+    }
+    content.clear(node)
+    if (wasOwner) {
+      val nextOwner = activeContentScopes.lastOrNull()
+      if (nextOwner != null) {
+        nextOwner.requestRepublish()
+      } else {
+        scheduleNotifyContentPublished()
+      }
+    }
+  }
+
+  fun isActiveContentOwner(scope: T3GlassBackdropScopeView): Boolean =
+    activeContentScopes.lastOrNull() === scope
 
   @Volatile
   var activeHeaderWindowY: Int = 0

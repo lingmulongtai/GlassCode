@@ -31,6 +31,7 @@ class GlassLens {
     val density: Float,
     val nodeHeight: Float,
     val coordOffsetY: Float,
+    val reach: Float,
   )
 
   fun androidEffect(
@@ -48,6 +49,7 @@ class GlassLens {
     density: Float,
     nodeHeight: Float = height,
     coordOffsetY: Float = 0f,
+    reach: Float = 1f,
   ): RenderEffect? {
     val activeShader = shader ?: return if (blur > 0f) {
       RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
@@ -55,6 +57,7 @@ class GlassLens {
       null
     }
     if (width <= 1f || height <= 1f || nodeHeight <= 1f) return null
+    val clampedReach = reach.coerceIn(0.25f, 2f)
     val parameters = Parameters(
       width = width,
       height = height,
@@ -70,6 +73,7 @@ class GlassLens {
       density = density,
       nodeHeight = nodeHeight,
       coordOffsetY = coordOffsetY,
+      reach = clampedReach,
     )
     if (previous == parameters) cachedAndroidEffect?.let { return it }
     val effect = runCatching {
@@ -82,6 +86,7 @@ class GlassLens {
       activeShader.setFloatUniform("rimShine", rimShine)
       activeShader.setFloatUniform("saturation", saturation)
       activeShader.setFloatUniform("density", density)
+      activeShader.setFloatUniform("reach", clampedReach)
       val lens = RenderEffect.createRuntimeShaderEffect(activeShader, "backdrop")
       if (blur > 0f) {
         RenderEffect.createChainEffect(
@@ -115,6 +120,7 @@ class GlassLens {
     rimShine: Float,
     saturation: Float,
     density: Float,
+    reach: Float = 1f,
   ): androidx.compose.ui.graphics.RenderEffect? {
     val effect = androidEffect(
       width = width,
@@ -129,6 +135,7 @@ class GlassLens {
       rimShine = rimShine,
       saturation = saturation,
       density = density,
+      reach = reach,
     ) ?: return null
     return cachedComposeEffect ?: effect.asComposeRenderEffect().also { cachedComposeEffect = it }
   }
@@ -145,6 +152,7 @@ class GlassLens {
       uniform float rimShine;
       uniform float saturation;
       uniform float density;
+      uniform float reach;
 
       float2 bounded(float2 p) {
           return clamp(p, float2(0.5), nodeSize - float2(0.5));
@@ -164,7 +172,7 @@ class GlassLens {
           } else {
               normal = q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y));
           }
-          float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5);
+          float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5 * reach);
           float edge = 1.0 - smoothstep(0.0, band, max(0.0, -distance));
           float2 shift = -normal * edge * edge * band * bend;
           half4 middle = backdrop.eval(bounded(coord + shift));
@@ -173,10 +181,12 @@ class GlassLens {
           half3 colour = half3(red, middle.g, blue);
           half luminance = dot(colour, half3(0.2126, 0.7152, 0.0722));
           colour = mix(half3(luminance), colour, half(saturation));
-          float gleam = (1.0 - smoothstep(0.0, 1.2 * density, abs(distance)))
+          float gleam = (1.0 - smoothstep(0.0, 1.4 * density, abs(distance)))
               * (0.42 + 0.58 * pow(abs(dot(normal, normalize(float2(-1.0, -1.0)))), 1.6));
-          colour = mix(colour, half3(middle.a), half(gleam * rimShine));
-          return half4(clamp(colour, half3(0.0), half3(middle.a)), middle.a);
+          half s = half(clamp(gleam * rimShine, 0.0, 1.0));
+          half outAlpha = middle.a * (1.0h - s) + s;
+          colour = colour * (1.0h - s) + half3(s);
+          return half4(clamp(colour, half3(0.0), half3(outAlpha)), outAlpha);
       }
     """
   }

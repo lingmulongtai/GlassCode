@@ -5,60 +5,81 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.RenderNode
 import android.os.Build
-import android.os.SystemClock
+import android.view.ViewTreeObserver
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 
 /**
- * Wraps scrollable page content above the wallpaper and records wallpaper + children into the
- * CONTENT RenderNode channel so sibling pinned headers and floating tab bars refract real content
- * without triggering recursive draws or synchronous invalidation loops.
+ * Wraps scrollable page content above the wallpaper and records children into the CONTENT
+ * RenderNode channel so sibling pinned headers and floating tab bars refract real content in real
+ * time without recursive draws or stale tab snapshots.
  */
 class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   var active: Boolean = true
     set(value) {
       if (field == value) return
       field = value
-      val slot = T3GlassBackdropRegistry.content
-      if (!value) {
-        slot.clear(contentNode)
-        if (slot.activeInvalidator === scopeInvalidator) {
-          slot.activeInvalidator = null
-          slot.veilColor = 0
-        }
-        scheduleNotifyContentCleared()
-      } else {
-        slot.activeInvalidator = scopeInvalidator
-        slot.veilColor = veilColor
-        invalidate()
-      }
+      hasRecordedDisplayList = false
+      syncScopeRegistration()
     }
 
   var veilColor: Int = Color.TRANSPARENT
     set(value) {
       if (field == value) return
       field = value
-      if (active) {
+      if (T3GlassBackdropRegistry.isActiveContentOwner(this)) {
         T3GlassBackdropRegistry.content.veilColor = value
         invalidate()
-        scheduleNotifyContentPublished()
+        T3GlassBackdropRegistry.scheduleNotifyContentPublished()
       }
     }
 
   private val contentNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassContent") else null
+  internal val contentNodeRef: RenderNode?
+    get() = contentNode
+
   private val windowLocation = IntArray(2)
+  private val preDrawLocation = IntArray(2)
   private var localRecording = false
-  private var notifyPosted = false
-  private var lastNotifyUptimeMs = 0L
+  private var hasRecordedDisplayList = false
+  private var lastPublishedWindowX = Int.MIN_VALUE
+  private var lastPublishedWindowY = Int.MIN_VALUE
+  private var observersRegistered = false
   private val scopeInvalidator: () -> Unit = { postInvalidate() }
 
-  private val notifyContentRunnable = Runnable {
-    notifyPosted = false
-    lastNotifyUptimeMs = SystemClock.uptimeMillis()
-    if (isAttachedToWindow) {
-      T3GlassBackdropRegistry.content.notifyPublished()
+  private val scrollChangedListener = ViewTreeObserver.OnScrollChangedListener {
+    if (isAttachedToWindow && active && isShown && T3GlassBackdropRegistry.isActiveContentOwner(this)) {
+      invalidate()
     }
+  }
+
+  private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+    if (isAttachedToWindow && active && isShown && width > 0 && height > 0 && T3GlassBackdropRegistry.isActiveContentOwner(this)) {
+      val node = contentNode
+      val slot = T3GlassBackdropRegistry.content
+      getLocationInWindow(preDrawLocation)
+      val newX = preDrawLocation[0]
+      val newY = preDrawLocation[1]
+      val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(width)
+      val onScreen = newX < screenW && newX + width > 0
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null) {
+        if (onScreen && (!hasRecordedDisplayList || !node.hasDisplayList() || slot.renderNode !== node)) {
+          invalidate()
+        } else if (hasRecordedDisplayList && node.hasDisplayList() && (newX != lastPublishedWindowX || newY != lastPublishedWindowY)) {
+          lastPublishedWindowX = newX
+          lastPublishedWindowY = newY
+          slot.updateSnapshot(node = node, x = newX, y = newY, w = width, h = height)
+          if (slot.hasListeners()) {
+            T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+          }
+          if (newX == 0) {
+            invalidate()
+          }
+        }
+      }
+    }
+    true
   }
 
   init {
@@ -70,12 +91,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    if (active) {
-      val slot = T3GlassBackdropRegistry.content
-      slot.activeInvalidator = scopeInvalidator
-      slot.veilColor = veilColor
-      invalidate()
-    }
+    hasRecordedDisplayList = false
+    syncScopeRegistration()
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -89,40 +106,69 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     // Yoga/Fabric lays out React children directly; keep LinearLayout from stacking absolute views.
   }
 
-  private fun scheduleNotifyContentPublished() {
-    if (notifyPosted) return
-    notifyPosted = true
-    val remaining = CONTENT_NOTIFY_INTERVAL_MS - (SystemClock.uptimeMillis() - lastNotifyUptimeMs)
-    if (remaining <= 0L) {
-      post(notifyContentRunnable)
+  internal fun requestRepublish() {
+    if (!isAttachedToWindow || !active) return
+    val slot = T3GlassBackdropRegistry.content
+    slot.activeInvalidator = scopeInvalidator
+    slot.veilColor = veilColor
+    val node = contentNode
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && node.hasDisplayList() && width > 0 && height > 0) {
+      getLocationInWindow(windowLocation)
+      lastPublishedWindowX = windowLocation[0]
+      lastPublishedWindowY = windowLocation[1]
+      slot.updateSnapshot(node = node, x = windowLocation[0], y = windowLocation[1], w = width, h = height)
+      if (slot.hasListeners()) {
+        T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+      }
+    }
+    invalidate()
+  }
+
+  private fun syncScopeRegistration() {
+    val shouldObserve = isAttachedToWindow && active
+    if (shouldObserve) {
+      if (!observersRegistered) {
+        val observer = viewTreeObserver
+        if (observer.isAlive) {
+          observer.addOnScrollChangedListener(scrollChangedListener)
+          observer.addOnPreDrawListener(preDrawListener)
+          observersRegistered = true
+        }
+      }
+      val slot = T3GlassBackdropRegistry.content
+      slot.activeInvalidator = scopeInvalidator
+      slot.veilColor = veilColor
+      T3GlassBackdropRegistry.registerContentScope(this)
     } else {
-      postDelayed(notifyContentRunnable, remaining)
+      unregisterTreeObservers()
+      T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode)
     }
   }
 
-  private fun scheduleNotifyContentCleared() {
-    removeCallbacks(notifyContentRunnable)
-    notifyPosted = true
-    post(notifyContentRunnable)
+  private fun unregisterTreeObservers() {
+    if (!observersRegistered) return
+    val observer = viewTreeObserver
+    if (observer.isAlive) {
+      observer.removeOnScrollChangedListener(scrollChangedListener)
+      observer.removeOnPreDrawListener(preDrawListener)
+    }
+    observersRegistered = false
   }
 
   override fun onDetachedFromWindow() {
-    removeCallbacks(notifyContentRunnable)
-    notifyPosted = false
+    unregisterTreeObservers()
+    hasRecordedDisplayList = false
+    lastPublishedWindowX = Int.MIN_VALUE
+    lastPublishedWindowY = Int.MIN_VALUE
     super.onDetachedFromWindow()
-    val slot = T3GlassBackdropRegistry.content
-    if (slot.activeInvalidator === scopeInvalidator) {
-      slot.activeInvalidator = null
-      slot.veilColor = 0
-    }
-    slot.clear(contentNode)
-    slot.notifyPublished()
+    T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode)
   }
 
   override fun dispatchDraw(canvas: Canvas) {
     val node = contentNode
     val slot = T3GlassBackdropRegistry.content
     if (!active ||
+      !T3GlassBackdropRegistry.isActiveContentOwner(this) ||
       localRecording ||
       slot.isRecording ||
       Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
@@ -152,6 +198,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       }
       recorded = node.hasDisplayList()
       if (recorded) {
+        hasRecordedDisplayList = true
+        lastPublishedWindowX = windowLocation[0]
+        lastPublishedWindowY = windowLocation[1]
         canvas.drawRenderNode(node)
         slot.updateSnapshot(
           node = node,
@@ -161,7 +210,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           h = height,
         )
         if (slot.hasListeners()) {
-          scheduleNotifyContentPublished()
+          T3GlassBackdropRegistry.scheduleNotifyContentPublished()
         }
       }
     } catch (_: Throwable) {
@@ -173,9 +222,5 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (!recorded) {
       super.dispatchDraw(canvas)
     }
-  }
-
-  private companion object {
-    const val CONTENT_NOTIFY_INTERVAL_MS = 16L
   }
 }

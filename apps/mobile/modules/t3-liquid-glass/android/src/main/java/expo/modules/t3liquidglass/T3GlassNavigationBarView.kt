@@ -195,9 +195,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       label = "glass_tab_lift",
     )
 
-    val barTint = if (dark) Color(0xFF282828).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.60f)
-    val barFallback = if (dark) Color(0xFF1C1C1E).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f)
-    val barRim = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+    val barTint = if (dark) Color(0xFF141826).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.54f)
+    val barFallback = if (dark) Color(0xFF161A26).copy(alpha = 0.84f) else Color.White.copy(alpha = 0.92f)
+    val barRim = if (dark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.12f)
     val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
 
@@ -332,8 +332,10 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           rim = barRim,
           tuningGroup = GlassSurfaceGroup.NAVIGATION,
           modifier = Modifier.fillMaxSize(),
-          blurRadius = 3.dp,
-          refraction = 0.25f,
+          blurRadius = 10.dp,
+          refraction = 0.34f,
+          dispersion = 0.35f,
+          shaderRimShine = 0.24f,
           elevation = if (dark) 2.dp else 4.dp,
         ) {}
         Row(Modifier.fillMaxSize().padding(4.dp)) {

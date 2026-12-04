@@ -90,9 +90,10 @@ data class GlassTuning(
 
   fun resolve(base: GlassMaterial): GlassMaterial {
     val safe = normalized()
+    val effectiveBaseBend = if (safe.bend != null && base.bend <= 0.02f) 0.24f else base.bend
     return GlassMaterial(
       frost = safe.frost ?: base.frost,
-      bend = base.bend * (safe.bend ?: 1f),
+      bend = effectiveBaseBend * (safe.bend ?: 1f),
       dispersion = safe.dispersion ?: base.dispersion,
       rim = safe.rim ?: base.rim,
       shine = safe.shine ?: base.shine,

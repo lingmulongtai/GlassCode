@@ -304,11 +304,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         bottomRight = rounded?.bottomRightCornerRadius?.x ?: 0f,
         bottomLeft = rounded?.bottomLeftCornerRadius?.x ?: 0f,
         blur = radius,
-        bend = material.bend * material.reach,
+        bend = material.bend,
         dispersion = material.dispersion,
         rimShine = material.shine,
         saturation = material.saturation,
         density = density,
+        reach = material.reach,
       )
     } else if (radius > 0f) {
       drawCache.fallbackBlur(radius)
@@ -327,9 +328,20 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       val consumerX = hostLoc[0] + position.value.x.toInt()
       val consumerY = hostLoc[1] + position.value.y.toInt()
       blurLayer.record {
+        if (!hasWallpaper && hasContent) {
+          drawRect(
+            brush = Brush.linearGradient(
+              0f to Color.White.copy(alpha = 0.10f),
+              0.5f to Color(0xFF0E121E).copy(alpha = 0.05f),
+              1f to Color.White.copy(alpha = 0.08f),
+              start = Offset.Zero,
+              end = Offset(size.width, size.height),
+            ),
+          )
+        }
         drawIntoCanvas { canvas ->
           if (canvas.nativeCanvas.isHardwareAccelerated) {
-            var anyDrawn = false
+            var anyDrawn = !hasWallpaper && hasContent
             if (hasWallpaper) {
               anyDrawn = wallpaperSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
             }

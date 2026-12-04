@@ -161,8 +161,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     }
 
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val ambientFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-  private val inheritedScrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val clipPath = Path()
   private val rimPath = Path()
@@ -187,8 +187,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedStyleRevision: Long = -1L
   private var cachedPropRevision: Long = -1L
   private var cachedVeilColor: Int = 0
-  private var cachedAncestorScrimDy: Int = 0
-  private var cachedAncestorScrimH: Int = 0
+  private var cachedAmbientFallback: Int = 0
   private var cachedSliceTop: Int = 0
   private var cachedSliceH: Int = 0
   private var cachedEffectValid: Boolean = false
@@ -200,6 +199,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedEffectBr: Float = -1f
   private var cachedEffectBl: Float = -1f
   private var cachedEffectDensity: Float = -1f
+  private var cachedEffectReach: Float = -1f
   private var cachedEffectStyleRevision: Long = -1L
   private var cachedEffectPropRevision: Long = -1L
   private var cachedEffectSliceH: Int = -1
@@ -429,6 +429,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       density = density,
       material = material,
       effectiveTint = effectiveTint,
+      effectiveFallback = effectiveFallback,
     )
     if (!drewLiveBackdrop) {
       if (Color.alpha(effectiveFallback) > 0) {
@@ -452,17 +453,18 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     density: Float,
     material: GlassMaterial,
     effectiveTint: Int,
+    effectiveFallback: Int,
   ): Boolean {
     if (nested || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canvas.isHardwareAccelerated) {
       return false
     }
+    if (backdropChannel == GlassBackdropChannel.NONE) return false
     val preferred = T3GlassBackdropRegistry.slotFor(backdropChannel) ?: return false
     val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
     val contentSlot =
       if (preferred.channel == GlassBackdropChannel.CONTENT && !insideBackdropScopeCached) preferred else null
     val hasWallpaper = !wallpaperSlot.isRecording && wallpaperSlot.renderNode != null
     val hasContent = contentSlot != null && !contentSlot.isRecording && contentSlot.renderNode != null
-    if (!hasWallpaper && !hasContent) return false
     val node = lensNode ?: return false
 
     // Skip recording when completely outside the wallpaper viewport (e.g. offscreen pager tab).
@@ -477,28 +479,25 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       if (!overlapsWallpaper && !hasContent) return false
     }
 
+    // Without a wallpaper or live content node (e.g. ASCII Animals background), synthesize a
+    // directional translucent glass base so the AGSL lens, edge shine, and tuning sliders still
+    // sculpt the panel without hiding the animated background.
+    val usesAmbientFallback = !hasWallpaper && !hasContent
+    if (usesAmbientFallback && Color.alpha(effectiveFallback) <= 0 && !headerScrim) {
+      return false
+    }
+
     return runCatching {
       val wallpaperVersion = if (hasWallpaper) wallpaperSlot.version else -1L
       val contentVersion = if (hasContent && contentSlot != null) contentSlot.version else -1L
       val styleRevision = T3GlassRuntimeState.revision
       val effectiveVeilColor =
         if (!hasContent && insideBackdropScopeCached) findAncestorBackdropVeilColor() else 0
-      val overlayHasActiveHeader =
-        !insideBackdropScopeCached &&
-          !headerScrim &&
-          backdropChannel == GlassBackdropChannel.CONTENT &&
-          T3GlassBackdropRegistry.activeHeaderActive
-      val ancestorScrimH =
-        if (overlayHasActiveHeader) T3GlassBackdropRegistry.activeHeaderHeight else 0
-      val ancestorScrimDy =
-        if (overlayHasActiveHeader && ancestorScrimH > 0) {
-          T3GlassBackdropRegistry.activeHeaderWindowY - windowLocation[1]
-        } else {
-          0
-        }
+      val ambientColorForCache = if (usesAmbientFallback) effectiveFallback else 0
       val frostPx = (material.frost * density).coerceAtLeast(0f)
       val bleedPx = (frostPx * 2.5f + 56f * density).toInt().coerceAtLeast(64)
-      val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(wallpaperSlot.height)
+      val viewportH = wallpaperSlot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+      val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(viewportH)
       val rawTop = (-windowLocation[1] - bleedPx).coerceIn(0, height)
       val rawBottom = (screenH - windowLocation[1] + bleedPx).coerceIn(0, height)
       // Record only the visible viewport slice (+ bleed) for tall cards (e.g. Usage "By model")
@@ -522,8 +521,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedStyleRevision == styleRevision &&
           cachedPropRevision == localPropRevision &&
           cachedVeilColor == effectiveVeilColor &&
-          cachedAncestorScrimDy == ancestorScrimDy &&
-          cachedAncestorScrimH == ancestorScrimH
+          cachedAmbientFallback == ambientColorForCache
 
       if (!cacheMatches) {
         node.setPosition(0, 0, width, sliceH)
@@ -543,6 +541,43 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               ),
             )
             anyDrawn = wallpaperSlot.drawInto(recording, windowLocation[0], sampleWindowY) || anyDrawn
+          } else if (hasContent) {
+            // In ASCII Animals mode keep a subtle directional sheen behind foreground content so
+            // AGSL rimShine still catches borders where no scrolled card sits underneath.
+            ambientFillPaint.shader = LinearGradient(
+              0f,
+              0f,
+              w,
+              sliceH.toFloat(),
+              intArrayOf(
+                Color.argb(30, 255, 255, 255),
+                Color.argb(12, 14, 18, 30),
+                Color.argb(24, 255, 255, 255),
+              ),
+              AMBIENT_STOPS,
+              Shader.TileMode.CLAMP,
+            )
+            recording.drawRect(0f, 0f, w, sliceH.toFloat(), ambientFillPaint)
+            anyDrawn = true
+          } else {
+            val baseAlpha = (Color.alpha(effectiveFallback) / 255f).coerceIn(0f, 1f)
+            val topLight = blendRgb(effectiveFallback, Color.WHITE, 0.16f)
+            val bottomDeep = blendRgb(effectiveFallback, Color.BLACK, 0.14f)
+            ambientFillPaint.shader = LinearGradient(
+              0f,
+              0f,
+              w,
+              sliceH.toFloat(),
+              intArrayOf(
+                withAlpha(topLight, (baseAlpha * 0.90f).coerceIn(0f, 1f)),
+                withAlpha(effectiveFallback, baseAlpha),
+                withAlpha(bottomDeep, baseAlpha),
+              ),
+              AMBIENT_STOPS,
+              Shader.TileMode.CLAMP,
+            )
+            recording.drawRect(0f, 0f, w, sliceH.toFloat(), ambientFillPaint)
+            anyDrawn = true
           }
           if (Color.alpha(effectiveVeilColor) > 0) {
             recording.drawColor(effectiveVeilColor)
@@ -550,19 +585,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           }
           if (hasContent && contentSlot != null) {
             anyDrawn = contentSlot.drawInto(recording, windowLocation[0], sampleWindowY) || anyDrawn
-          }
-          if (ancestorScrimH > 0) {
-            val sliceScrimDy = ancestorScrimDy - sliceTop
-            inheritedScrimPaint.shader = LinearGradient(
-              0f,
-              sliceScrimDy.toFloat(),
-              0f,
-              (sliceScrimDy + ancestorScrimH).toFloat(),
-              HEADER_SCRIM_COLORS,
-              HEADER_SCRIM_STOPS,
-              Shader.TileMode.CLAMP,
-            )
-            recording.drawRect(0f, 0f, w, sliceH.toFloat(), inheritedScrimPaint)
           }
           anyDrawn
         } finally {
@@ -582,6 +604,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             cachedEffectBr == br &&
             cachedEffectBl == bl &&
             cachedEffectDensity == density &&
+            cachedEffectReach == material.reach &&
             cachedEffectStyleRevision == styleRevision &&
             cachedEffectPropRevision == localPropRevision &&
             cachedEffectSliceH == sliceH &&
@@ -604,13 +627,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               bottomRight = br,
               bottomLeft = bl,
               blur = frostPx,
-              bend = material.bend * material.reach,
+              bend = material.bend,
               dispersion = material.dispersion,
               rimShine = material.shine,
               saturation = material.saturation,
               density = density,
               nodeHeight = sliceH.toFloat(),
               coordOffsetY = sliceTop.toFloat(),
+              reach = material.reach,
             )
           } else if (frostPx > 0f) {
             RenderEffect.createBlurEffect(frostPx, frostPx, Shader.TileMode.CLAMP)
@@ -625,6 +649,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedEffectBr = br
           cachedEffectBl = bl
           cachedEffectDensity = density
+          cachedEffectReach = material.reach
           cachedEffectStyleRevision = styleRevision
           cachedEffectPropRevision = localPropRevision
           cachedEffectSliceH = sliceH
@@ -644,8 +669,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedStyleRevision = styleRevision
         cachedPropRevision = localPropRevision
         cachedVeilColor = effectiveVeilColor
-        cachedAncestorScrimDy = ancestorScrimDy
-        cachedAncestorScrimH = ancestorScrimH
+        cachedAmbientFallback = ambientColorForCache
         cachedLensValid = true
       }
 
@@ -659,7 +683,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       } else {
         canvas.drawRenderNode(node)
       }
-      if (Color.alpha(effectiveTint) > 0) {
+      if (!usesAmbientFallback && Color.alpha(effectiveTint) > 0) {
         fillPaint.color = effectiveTint
         canvas.drawRect(0f, 0f, w, h, fillPaint)
       }
@@ -758,20 +782,29 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     clipPath.addRoundRect(boundsRect, radii, Path.Direction.CW)
   }
 
+  private fun blendRgb(base: Int, target: Int, ratio: Float): Int {
+    val t = ratio.coerceIn(0f, 1f)
+    val inv = 1f - t
+    val r = (Color.red(base) * inv + Color.red(target) * t).toInt().coerceIn(0, 255)
+    val g = (Color.green(base) * inv + Color.green(target) * t).toInt().coerceIn(0, 255)
+    val b = (Color.blue(base) * inv + Color.blue(target) * t).toInt().coerceIn(0, 255)
+    return Color.argb(Color.alpha(base), r, g, b)
+  }
+
   private fun withAlpha(color: Int, alpha: Float): Int {
     val a = (alpha.coerceIn(0f, 1f) * 255f).toInt()
     return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
   }
 
   private companion object {
-    // Matches CodexBar-android ThemedTopBar.kt GlassPageHeader vertical scrim over live refracted wallpaper.
     val HEADER_SCRIM_COLORS = intArrayOf(
-      Color.argb(255, 0, 0, 0),
-      Color.argb(250, 0, 0, 0),
-      Color.argb(194, 0, 0, 0),
-      Color.argb(41, 0, 0, 0),
+      Color.argb(204, 6, 8, 15),
+      Color.argb(132, 6, 8, 15),
+      Color.argb(52, 6, 8, 15),
+      Color.argb(0, 6, 8, 15),
     )
-    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.32f, 0.70f, 1f)
+    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.36f, 0.72f, 1f)
+    val AMBIENT_STOPS = floatArrayOf(0f, 0.5f, 1f)
     val RIM_STOPS = floatArrayOf(0f, 0.36f, 0.64f, 1f)
   }
 }

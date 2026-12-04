@@ -667,7 +667,7 @@ private fun GlassSegmentedComposable(
     val trackFallback = if (nested) {
       if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
     } else {
-      if (dark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)
+      if (dark) Color(0xFF202430).copy(alpha = 0.72f) else Color(0xFFE9E9EE).copy(alpha = 0.84f)
     }
     val activeLens = lift > 0.01f
     val liftHeight = 14.dp * lift
@@ -679,16 +679,40 @@ private fun GlassSegmentedComposable(
         .composeGlassBackdropSource(lensBackdrop, active = activeLens),
     ) {
       ComposeGlassSurface(
+        tuningGroup = GlassSurfaceGroup.NAVIGATION,
         nativeChannel = if (nested) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
         shape = CircleShape,
-        tint = if (dark) Color(0xFF282828).copy(alpha = 0.62f) else Color(0xFF767680).copy(alpha = 0.12f),
+        tint = if (dark) Color(0xFF181D2B).copy(alpha = 0.44f) else Color(0xFF767680).copy(alpha = 0.14f),
         fallback = trackFallback,
-        rim = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f),
+        rim = if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f),
         modifier = Modifier.fillMaxWidth().height(36.dp).align(Alignment.Center),
-        blurRadius = 3.dp,
-        refraction = 0f,
+        blurRadius = 6.dp,
+        refraction = 0.22f,
+        shaderRimShine = 0.20f,
         elevation = if (dark) 0.dp else 1.dp,
       ) {}
+      if (!activeLens) {
+        // Draw the resting selection capsule behind the label row so text stays readable in both themes.
+        ComposeGlassSurface(
+          tuningGroup = GlassSurfaceGroup.NAVIGATION,
+          nativeChannel = GlassBackdropChannel.NONE,
+          shape = CircleShape,
+          tint = if (dark) Color(0xFFEBEBF5).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.96f),
+          fallback = if (dark) Color(0xFF4A4E5C).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.96f),
+          rim = Color.White.copy(alpha = if (dark) 0.28f else 0.76f),
+          blurRadius = 4.dp,
+          refraction = 0f,
+          shaderRimShine = 0.22f,
+          elevation = if (dark) 0.dp else 1.dp,
+          modifier = Modifier
+            .align(AbsoluteAlignment.TopLeft)
+            .absoluteOffset {
+              IntOffset((2.dp.toPx() + cell.toPx() * visual).roundToInt(), 8.dp.toPx().roundToInt())
+            }
+            .width(cell.coerceAtLeast(1.dp))
+            .height(32.dp),
+        ) {}
+      }
       Row(Modifier.fillMaxSize().padding(horizontal = 2.dp)) {
         labels.forEachIndexed { index, label ->
           val highlighted = index == highlightedIndex
@@ -720,32 +744,35 @@ private fun GlassSegmentedComposable(
         }
       }
     }
-    ComposeGlassSurface(
-      tuningGroup = GlassSurfaceGroup.NAVIGATION,
-      localBackdrop = if (activeLens) lensBackdrop else null,
-      shape = CircleShape,
-      tint = if (dark) {
-        Color(0xFFEBEBF5).copy(alpha = 0.28f * (1f - lift * 0.72f))
-      } else {
-        Color.White.copy(alpha = 0.96f - lift * 0.90f)
-      },
-      fallback = if (dark) Color(0xFF3A3A3C) else Color.White,
-      rim = Color.White.copy(alpha = if (dark) 0.20f else 0.45f),
-      blurRadius = if (activeLens) 0.1.dp else 0.dp,
-      refraction = if (activeLens) 0.55f * lift else 0f,
-      elevation = lift.dp * if (dark) 0 else 5,
-      modifier = Modifier
-        .align(AbsoluteAlignment.TopLeft)
-        .absoluteOffset {
-          IntOffset(
-            (2.dp.toPx() + cell.toPx() * visual - 10.dp.toPx() * lift).roundToInt(),
-            (8.dp.toPx() - liftHeight.toPx() / 2f).roundToInt(),
-          )
-        }
-        .width((cell + 20.dp * lift).coerceAtLeast(1.dp))
-        .wrapContentHeight(Alignment.Top, unbounded = true)
-        .height((32.dp + liftHeight).coerceAtLeast(1.dp)),
-    ) {}
+    if (activeLens) {
+      ComposeGlassSurface(
+        tuningGroup = GlassSurfaceGroup.NAVIGATION,
+        localBackdrop = lensBackdrop,
+        shape = CircleShape,
+        tint = if (dark) {
+          Color(0xFFEBEBF5).copy(alpha = 0.14f)
+        } else {
+          Color.White.copy(alpha = 0.16f)
+        },
+        fallback = Color.White.copy(alpha = if (dark) 0.16f else 0.22f),
+        rim = Color.White.copy(alpha = if (dark) 0.34f else 0.65f),
+        blurRadius = 0.1.dp,
+        refraction = 0.55f * lift,
+        shaderRimShine = 0.32f,
+        elevation = lift.dp * if (dark) 0 else 5,
+        modifier = Modifier
+          .align(AbsoluteAlignment.TopLeft)
+          .absoluteOffset {
+            IntOffset(
+              (2.dp.toPx() + cell.toPx() * visual - 10.dp.toPx() * lift).roundToInt(),
+              (8.dp.toPx() - liftHeight.toPx() / 2f).roundToInt(),
+            )
+          }
+          .width((cell + 20.dp * lift).coerceAtLeast(1.dp))
+          .wrapContentHeight(Alignment.Top, unbounded = true)
+          .height((32.dp + liftHeight).coerceAtLeast(1.dp)),
+      ) {}
+    }
   }
 }
 
