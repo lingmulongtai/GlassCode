@@ -37,9 +37,7 @@ export function Chip(props: {
     small ? "py-1" : Platform.OS === "android" ? "min-h-9 py-1.5" : "min-h-8 py-1.5",
   );
   const iconColor = props.selected
-    ? Platform.OS === "android"
-      ? "accent-primary-text"
-      : "accent-primary-foreground"
+    ? "accent-primary-foreground"
     : Platform.OS === "android"
       ? "accent-icon"
       : "accent-icon-muted";
@@ -56,9 +54,7 @@ export function Chip(props: {
           !small && "max-w-[180px]",
           !small && "font-t3-medium",
           props.selected
-            ? Platform.OS === "android"
-              ? "text-primary-text"
-              : "text-primary-foreground"
+            ? "text-primary-foreground"
             : Platform.OS === "android"
               ? "text-foreground"
               : "text-foreground-muted",
@@ -89,14 +85,14 @@ export function Chip(props: {
         cornerRadius={20}
         tintColor={
           props.selected
-            ? themeColorWithAlpha(accentPrimary, isDark ? 0.3 : 0.2)
+            ? themeColorWithAlpha(accentPrimary, 0.88)
             : isDark
               ? "rgba(24, 30, 48, 0.42)"
               : "rgba(255, 255, 255, 0.64)"
         }
         fallbackColor={
           props.selected
-            ? themeColorWithAlpha(accentPrimary, isDark ? 0.38 : 0.26)
+            ? themeColorWithAlpha(accentPrimary, 0.92)
             : isDark
               ? "rgba(24, 28, 42, 0.72)"
               : "rgba(255, 255, 255, 0.86)"
