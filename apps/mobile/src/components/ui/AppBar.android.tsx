@@ -299,15 +299,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           topRightRadius={0}
           bottomLeftRadius={24}
           bottomRightRadius={24}
-          tintColor={isDark ? null : "rgba(255, 255, 255, 0.62)"}
+          tintColor={isDark ? null : "rgba(255, 255, 255, 0.52)"}
           fallbackColor="rgba(0, 0, 0, 0)"
-          rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.10)"}
-          blurRadius={12}
-          refraction={0.32}
-          dispersion={0.4}
-          bendReachScale={2.5}
-          shaderRimShine={0}
-          saturation={1}
+          rimColor={isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(17, 17, 20, 0.12)"}
+          blurRadius={0}
+          refraction={0.55}
+          dispersion={0.48}
+          bendReachScale={4}
+          shaderRimShine={0.06}
+          saturation={1.08}
           forceNested={false}
           style={{
             paddingTop,

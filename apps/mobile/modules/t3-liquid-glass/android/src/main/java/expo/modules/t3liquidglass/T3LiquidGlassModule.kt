@@ -77,6 +77,10 @@ class T3LiquidGlassModule : Module() {
       }
     }
 
+    Function("pulseBackdropTransition") { durationMs: Double ->
+      T3GlassBackdropRegistry.pulseTransitionFrames(durationMs.toLong())
+    }
+
     AsyncFunction("triggerSegmentTick") {
       GlobalGlassHaptics.gate.performOnView(appContext.currentActivity?.window?.decorView)
     }.runOnQueue(Queues.MAIN)

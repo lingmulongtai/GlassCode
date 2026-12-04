@@ -57,7 +57,7 @@ class GlassLens {
       null
     }
     if (width <= 1f || height <= 1f || nodeHeight <= 1f) return null
-    val clampedReach = reach.coerceIn(0.25f, 2f)
+    val clampedReach = reach.coerceIn(0.25f, 6f)
     val parameters = Parameters(
       width = width,
       height = height,
@@ -172,9 +172,11 @@ class GlassLens {
           } else {
               normal = q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y));
           }
-          float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5 * reach);
+          float bandScale = clamp(reach, 0.25, 1.35);
+          float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5 * bandScale);
+          float effectiveBend = bend * (reach / bandScale);
           float edge = 1.0 - smoothstep(0.0, band, max(0.0, -distance));
-          float2 shift = -normal * edge * edge * band * bend;
+          float2 shift = -normal * edge * edge * band * effectiveBend;
           half4 middle = backdrop.eval(bounded(coord + shift));
           half red = backdrop.eval(bounded(coord + shift * (1.0 + 0.1 * dispersion))).r;
           half blue = backdrop.eval(bounded(coord + shift * (1.0 - 0.1 * dispersion))).b;

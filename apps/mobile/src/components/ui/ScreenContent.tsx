@@ -13,7 +13,7 @@ import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-works
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { nativeArgbColor, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
-import { usePaneRole } from "./Pane";
+import { useHasHostedGlassBackdropScope } from "./GlassHeaderOverlayContext";
 
 const NOOP_SUBSCRIBE = () => () => {};
 const FALLBACK_NAVIGATION_CONTEXT =
@@ -81,7 +81,7 @@ export function ScreenContent({
   const asciiEnabled = Boolean(asciiAnimalsEnabled);
   const isScreenFocused = useOptionalScreenFocused();
   const isTabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
-  const paneRole = usePaneRole();
+  const hostedBackdropScope = useHasHostedGlassBackdropScope();
 
   if (Platform.OS !== "android") {
     return onLayout ? (
@@ -109,25 +109,33 @@ export function ScreenContent({
           : "rgba(235, 240, 248, 0.58)"
         : "transparent";
 
+  const content = (
+    <View
+      collapsable={false}
+      onLayout={onLayout}
+      style={{
+        flexShrink: 1,
+        flexGrow: fitToContents ? 0 : 1,
+        flexBasis: fitToContents ? "auto" : 0,
+        marginHorizontal: (insetHorizontal ?? layout.usesSplitView) ? 4 : 0,
+        backgroundColor: androidSurfaceBackground,
+      }}
+    >
+      {children}
+    </View>
+  );
+
+  if (fitToContents || hostedBackdropScope) {
+    return content;
+  }
+
   return (
     <T3GlassBackdropScopeView
-      active={!fitToContents && paneRole !== "sidebar" && isScreenFocused && isTabActive}
+      active={isScreenFocused && isTabActive}
       veilColor={nativeArgbColor(androidSurfaceBackground)}
-      style={fitToContents ? { flexShrink: 1 } : { flex: 1 }}
+      style={{ flex: 1 }}
     >
-      <View
-        collapsable={false}
-        onLayout={onLayout}
-        style={{
-          flexShrink: 1,
-          flexGrow: fitToContents ? 0 : 1,
-          flexBasis: fitToContents ? "auto" : 0,
-          marginHorizontal: (insetHorizontal ?? layout.usesSplitView) ? 4 : 0,
-          backgroundColor: androidSurfaceBackground,
-        }}
-      >
-        {children}
-      </View>
+      {content}
     </T3GlassBackdropScopeView>
   );
 }

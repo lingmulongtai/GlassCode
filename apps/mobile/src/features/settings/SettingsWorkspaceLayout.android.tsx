@@ -14,12 +14,17 @@ import Animated, {
 } from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import {
+  GlassBackdropScopeHostedContext,
+  useHasHostedGlassBackdropScope,
+} from "../../components/ui/GlassHeaderOverlayContext";
 import { PaneContext } from "../../components/ui/Pane";
 import { SplitHeaderAdjacentSidebarContext } from "../../components/ui/splitHeaderCorners";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { WorkspaceAppBarScope } from "../../components/ui/WorkspaceAppBar.android";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { rootNavigationRef } from "../../lib/rootNavigation";
+import { pulseNativeGlassBackdrop, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "../layout/workspace/AndroidWorkspaceTabsProvider";
 import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
@@ -43,6 +48,10 @@ const SETTINGS_LIST_ROUTE = { key: "settings-sidebar", name: "Settings" };
 
 function createPanGesture() {
   return Gesture.Pan();
+}
+
+function pulseSettingsBackdrop(durationMs: number) {
+  pulseNativeGlassBackdrop(durationMs);
 }
 
 function sameEntryKeys(
@@ -118,6 +127,7 @@ function AndroidSettingsStackStage(props: {
   const glass = useOptionalLiquidGlass();
   const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
   const isRtl = I18nManager.isRTL;
+  const hostedBackdropScope = useHasHostedGlassBackdropScope();
 
   const [snapshot, setSnapshot] = useState<{
     readonly entries: readonly AndroidSettingsStackEntry[];
@@ -170,6 +180,7 @@ function AndroidSettingsStackStage(props: {
     }
     pendingDepthSv.set(-1);
     const duration = scaleAnimationDuration(260, animationSpeed);
+    pulseNativeGlassBackdrop(duration + 140);
     depthSv.set(
       withTiming(
         targetDepth,
@@ -239,11 +250,12 @@ function AndroidSettingsStackStage(props: {
         ),
       );
       if (shouldPop) {
+        runOnJS(pulseSettingsBackdrop)(snapDuration + 140);
         runOnJS(commitBack)();
       }
     });
 
-  return (
+  const stage = (
     <GestureDetector gesture={panGesture}>
       <View
         className="flex-1 overflow-hidden bg-transparent"
@@ -293,6 +305,16 @@ function AndroidSettingsStackStage(props: {
         })}
       </View>
     </GestureDetector>
+  );
+
+  return hostedBackdropScope ? (
+    stage
+  ) : (
+    <GlassBackdropScopeHostedContext value={true}>
+      <T3GlassBackdropScopeView active style={{ flex: 1 }}>
+        {stage}
+      </T3GlassBackdropScopeView>
+    </GlassBackdropScopeHostedContext>
   );
 }
 

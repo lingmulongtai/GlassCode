@@ -145,15 +145,15 @@ export function SettingsDevGlassRouteScreen() {
             headerScrim={isDark}
             forceNested={false}
             cornerRadius={22}
-            tintColor={isDark ? "rgba(14, 18, 30, 0.26)" : "rgba(255, 255, 255, 0.56)"}
+            tintColor={isDark ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.52)"}
             fallbackColor="rgba(0, 0, 0, 0)"
-            rimColor={isDark ? "rgba(255, 255, 255, 0.24)" : "rgba(17, 17, 20, 0.12)"}
-            blurRadius={16}
-            refraction={0.38}
-            dispersion={0.42}
-            bendReachScale={2.2}
-            shaderRimShine={0.22}
-            saturation={1.2}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(17, 17, 20, 0.12)"}
+            blurRadius={0}
+            refraction={0.55}
+            dispersion={0.48}
+            bendReachScale={4}
+            shaderRimShine={0.06}
+            saturation={1.08}
             style={{ width: "100%", height: 76, justifyContent: "center", paddingHorizontal: 16 }}
           >
             <View className="flex-row items-center justify-between gap-2">
@@ -171,11 +171,13 @@ export function SettingsDevGlassRouteScreen() {
                   backdropChannel="content"
                   forceNested={false}
                   cornerRadius={20}
-                  tintColor={isDark ? "rgba(38, 46, 68, 0.36)" : "rgba(255, 255, 255, 0.62)"}
-                  rimColor={isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(17, 17, 20, 0.14)"}
-                  blurRadius={10}
-                  refraction={0.32}
-                  shaderRimShine={0.26}
+                  tintColor={isDark ? "rgba(36, 36, 40, 0.52)" : "rgba(255, 255, 255, 0.60)"}
+                  rimColor={isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(17, 17, 20, 0.12)"}
+                  blurRadius={3}
+                  refraction={0.45}
+                  dispersion={0.42}
+                  bendReachScale={1.4}
+                  shaderRimShine={0.14}
                   style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
                 >
                   <SymbolView
@@ -190,11 +192,13 @@ export function SettingsDevGlassRouteScreen() {
                   backdropChannel="content"
                   forceNested={false}
                   cornerRadius={20}
-                  tintColor={isDark ? "rgba(38, 46, 68, 0.36)" : "rgba(255, 255, 255, 0.62)"}
-                  rimColor={isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(17, 17, 20, 0.14)"}
-                  blurRadius={10}
-                  refraction={0.32}
-                  shaderRimShine={0.26}
+                  tintColor={isDark ? "rgba(36, 36, 40, 0.52)" : "rgba(255, 255, 255, 0.60)"}
+                  rimColor={isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(17, 17, 20, 0.12)"}
+                  blurRadius={3}
+                  refraction={0.45}
+                  dispersion={0.42}
+                  bendReachScale={1.4}
+                  shaderRimShine={0.14}
                   style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
                 >
                   <SymbolView
@@ -215,13 +219,15 @@ export function SettingsDevGlassRouteScreen() {
             backdropChannel="content"
             forceNested={false}
             cornerRadius={999}
-            tintColor={isDark ? "rgba(20, 24, 38, 0.36)" : "rgba(255, 255, 255, 0.54)"}
-            fallbackColor={isDark ? "rgba(22, 26, 38, 0.84)" : "rgba(255, 255, 255, 0.92)"}
-            rimColor={isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(0, 0, 0, 0.12)"}
-            blurRadius={10}
-            refraction={0.34}
-            dispersion={0.35}
-            shaderRimShine={0.24}
+            tintColor={isDark ? "rgba(34, 34, 38, 0.46)" : "rgba(255, 255, 255, 0.58)"}
+            fallbackColor={isDark ? "rgba(28, 28, 30, 0.62)" : "rgba(255, 255, 255, 0.88)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.10)"}
+            blurRadius={3}
+            refraction={0.56}
+            bendReachScale={1.6}
+            dispersion={0.45}
+            shaderRimShine={0.16}
+            saturation={1.15}
             style={{ width: "100%", height: 52, justifyContent: "center", paddingHorizontal: 18 }}
           >
             <View className="flex-row items-center justify-between">

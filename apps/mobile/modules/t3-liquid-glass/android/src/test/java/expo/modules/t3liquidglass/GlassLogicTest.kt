@@ -243,4 +243,16 @@ class GlassLogicTest {
     )
     assertFalse(GlassCodeApkUpdater.isSelfInstallerPackage(pkg, null, null))
   }
+
+  @Test
+  fun backdropScopeOverlapHandlesFullscreenAndSplitViewBounds() {
+    // Fullscreen scope overlaps pinned header and bottom tab bar.
+    assertTrue(T3GlassBackdropRegistry.scopesOverlap(0, 0, 1080, 2400, 0, 0, 1080, 220))
+    assertTrue(T3GlassBackdropRegistry.scopesOverlap(0, 0, 1080, 2400, 32, 2180, 1016, 148))
+    // Split-view sidebar (left column) overlaps floating tabs anchored in sidebar, not content column.
+    assertTrue(T3GlassBackdropRegistry.scopesOverlap(72, 0, 360, 1800, 88, 1620, 328, 130))
+    assertFalse(T3GlassBackdropRegistry.scopesOverlap(72, 0, 360, 1800, 440, 0, 800, 220))
+    // Degenerate zero bounds never overlap.
+    assertFalse(T3GlassBackdropRegistry.scopesOverlap(0, 0, 0, 2400, 0, 0, 1080, 220))
+  }
 }

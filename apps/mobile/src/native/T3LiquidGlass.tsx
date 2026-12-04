@@ -52,6 +52,8 @@ export function syncNativeGlassSettings(
 
 export function setNativeGlassPagerPosition(_position: number): void {}
 
+export function pulseNativeGlassBackdrop(_durationMs?: number): void {}
+
 export function triggerGlassSegmentTick(): void {}
 
 export function canRequestAndroidPackageInstalls(): boolean {

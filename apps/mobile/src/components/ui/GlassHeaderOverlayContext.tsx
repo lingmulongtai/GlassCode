@@ -15,6 +15,13 @@ export const GlassHeaderTopInsetContext = createContext(0);
  */
 export const GlassHeaderOverlayHostedContext = createContext(false);
 
+/**
+ * True when an ancestor navigator container (WorkspaceTabPanes or AndroidSettingsStackStage)
+ * already wraps scrollable panes in a stationary T3GlassBackdropScopeView so nested tabs and
+ * screens do not mount competing offscreen scopes during horizontal transitions.
+ */
+export const GlassBackdropScopeHostedContext = createContext(false);
+
 export function useGlassHeaderTopInset(): number {
   const inset = use(GlassHeaderTopInsetContext);
   return Platform.OS === "android" ? inset : 0;
@@ -22,4 +29,8 @@ export function useGlassHeaderTopInset(): number {
 
 export function useHasHostedGlassHeaderOverlay(): boolean {
   return Platform.OS === "android" && use(GlassHeaderOverlayHostedContext);
+}
+
+export function useHasHostedGlassBackdropScope(): boolean {
+  return Platform.OS === "android" && use(GlassBackdropScopeHostedContext);
 }

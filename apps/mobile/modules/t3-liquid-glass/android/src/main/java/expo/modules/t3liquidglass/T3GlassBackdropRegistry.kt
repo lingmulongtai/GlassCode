@@ -3,6 +3,9 @@ package expo.modules.t3liquidglass
 import android.graphics.Canvas
 import android.graphics.RenderNode
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Choreographer
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
@@ -10,7 +13,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 
 enum class GlassBackdropChannel {
@@ -37,12 +39,14 @@ object T3GlassRuntimeState {
   var revision by mutableLongStateOf(0L)
     private set
 
-  private val listeners = CopyOnWriteArrayList<WeakReference<() -> Unit>>()
+  private class ListenerEntry(val callback: () -> Unit)
+
+  private val listeners = CopyOnWriteArrayList<ListenerEntry>()
 
   fun addListener(listener: () -> Unit): () -> Unit {
-    val ref = WeakReference(listener)
-    listeners.add(ref)
-    return { listeners.remove(ref) }
+    val entry = ListenerEntry(listener)
+    listeners.add(entry)
+    return { listeners.remove(entry) }
   }
 
   fun updateStyle(next: GlassStyle) {
@@ -66,8 +70,12 @@ object T3GlassRuntimeState {
 
   fun updateLivePagerPosition(next: Float) {
     val normalized = if (next.isFinite()) next else -1f
-    if (livePagerPosition == normalized) return
+    val previous = livePagerPosition
+    if (previous == normalized) return
     livePagerPosition = normalized
+    if (normalized >= 0f || previous >= 0f) {
+      T3GlassBackdropRegistry.pulseTransitionFrames(if (normalized < 0f) 420L else 240L)
+    }
   }
 
   private fun bumpRevision() {
@@ -76,12 +84,9 @@ object T3GlassRuntimeState {
   }
 
   private fun notifyListeners() {
-    val stale = ArrayList<WeakReference<() -> Unit>>()
-    for (ref in listeners) {
-      val target = ref.get()
-      if (target == null) stale.add(ref) else target.invoke()
+    for (entry in listeners) {
+      entry.callback()
     }
-    if (stale.isNotEmpty()) listeners.removeAll(stale.toSet())
   }
 }
 
@@ -128,23 +133,20 @@ object T3GlassBackdropRegistry {
     @Volatile
     var activeInvalidator: (() -> Unit)? = null
 
-    private val listeners = CopyOnWriteArrayList<WeakReference<() -> Unit>>()
+    private class ListenerEntry(val callback: () -> Unit)
+
+    private val listeners = CopyOnWriteArrayList<ListenerEntry>()
 
     fun addListener(listener: () -> Unit): () -> Unit {
-      val ref = WeakReference(listener)
-      listeners.add(ref)
-      if (renderNode == null) {
+      val entry = ListenerEntry(listener)
+      listeners.add(entry)
+      if (renderNode == null && (channel != GlassBackdropChannel.CONTENT || activeContentScopes.isEmpty())) {
         activeInvalidator?.invoke()
       }
-      return { listeners.remove(ref) }
+      return { listeners.remove(entry) }
     }
 
-    fun hasListeners(): Boolean {
-      for (ref in listeners) {
-        if (ref.get() != null) return true
-      }
-      return false
-    }
+    fun hasListeners(): Boolean = listeners.isNotEmpty()
 
     @RequiresApi(Build.VERSION_CODES.Q)
     fun updateSnapshot(node: RenderNode, x: Int, y: Int, w: Int, h: Int) {
@@ -156,13 +158,14 @@ object T3GlassBackdropRegistry {
       version += 1L
     }
 
+    fun bumpVersion() {
+      version += 1L
+    }
+
     fun notifyPublished() {
-      val stale = ArrayList<WeakReference<() -> Unit>>()
-      for (ref in listeners) {
-        val target = ref.get()
-        if (target == null) stale.add(ref) else target.invoke()
+      for (entry in listeners) {
+        entry.callback()
       }
-      if (stale.isNotEmpty()) listeners.removeAll(stale.toSet())
     }
 
     fun clear(node: Any?) {
@@ -193,13 +196,51 @@ object T3GlassBackdropRegistry {
   val content = Slot(GlassBackdropChannel.CONTENT)
 
   private val activeContentScopes = CopyOnWriteArrayList<T3GlassBackdropScopeView>()
+  private val mainHandler = Handler(Looper.getMainLooper())
 
   @Volatile
   private var contentFrameCallbackScheduled = false
 
+  @Volatile
+  private var pulseDeadlineUptimeMs: Long = 0L
+
+  @Volatile
+  private var pulseScheduled = false
+
   private val contentFrameCallback = Choreographer.FrameCallback {
     contentFrameCallbackScheduled = false
     content.notifyPublished()
+  }
+
+  private val transitionPulseCallback = Choreographer.FrameCallback {
+    pulseScheduled = false
+    var anyRefreshed = false
+    for (scope in activeContentScopes) {
+      if (scope.refreshTransitionFrame()) {
+        anyRefreshed = true
+      }
+    }
+    if (anyRefreshed) {
+      content.bumpVersion()
+      content.notifyPublished()
+    }
+    if (SystemClock.uptimeMillis() < pulseDeadlineUptimeMs && activeContentScopes.isNotEmpty()) {
+      scheduleTransitionPulseFrame()
+    }
+  }
+
+  internal fun scopesOverlap(
+    ax: Int,
+    ay: Int,
+    aw: Int,
+    ah: Int,
+    bx: Int,
+    by: Int,
+    bw: Int,
+    bh: Int,
+  ): Boolean {
+    if (aw <= 0 || ah <= 0 || bw <= 0 || bh <= 0) return false
+    return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by
   }
 
   fun scheduleNotifyContentPublished() {
@@ -208,10 +249,31 @@ object T3GlassBackdropRegistry {
     Choreographer.getInstance().postFrameCallback(contentFrameCallback)
   }
 
+  fun pulseTransitionFrames(durationMs: Long = 480L) {
+    val safeDuration = durationMs.coerceIn(16L, 2_000L)
+    val deadline = SystemClock.uptimeMillis() + safeDuration
+    if (deadline > pulseDeadlineUptimeMs) {
+      pulseDeadlineUptimeMs = deadline
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      scheduleTransitionPulseFrame()
+    } else {
+      mainHandler.post { scheduleTransitionPulseFrame() }
+    }
+  }
+
+  private fun scheduleTransitionPulseFrame() {
+    if (pulseScheduled || activeContentScopes.isEmpty()) return
+    pulseScheduled = true
+    Choreographer.getInstance().postFrameCallback(transitionPulseCallback)
+  }
+
   fun registerContentScope(scope: T3GlassBackdropScopeView) {
-    activeContentScopes.remove(scope)
-    activeContentScopes.add(scope)
+    if (!activeContentScopes.contains(scope)) {
+      activeContentScopes.add(scope)
+    }
     scope.requestRepublish()
+    pulseTransitionFrames(240L)
   }
 
   fun unregisterContentScope(
@@ -219,25 +281,51 @@ object T3GlassBackdropRegistry {
     invalidator: () -> Unit,
     node: Any?,
   ) {
-    val wasOwner = activeContentScopes.lastOrNull() === scope
-    activeContentScopes.remove(scope)
+    val removed = activeContentScopes.remove(scope)
     if (content.activeInvalidator === invalidator) {
       content.activeInvalidator = null
       content.veilColor = 0
     }
     content.clear(node)
-    if (wasOwner) {
-      val nextOwner = activeContentScopes.lastOrNull()
-      if (nextOwner != null) {
-        nextOwner.requestRepublish()
-      } else {
+    if (removed) {
+      content.bumpVersion()
+      if (content.hasListeners()) {
         scheduleNotifyContentPublished()
       }
     }
   }
 
-  fun isActiveContentOwner(scope: T3GlassBackdropScopeView): Boolean =
-    activeContentScopes.lastOrNull() === scope
+  fun hasDrawableContent(
+    consumerWindowX: Int,
+    consumerWindowY: Int,
+    consumerWidth: Int,
+    consumerHeight: Int,
+  ): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    for (scope in activeContentScopes) {
+      if (scope.canDrawIntoBackdrop(consumerWindowX, consumerWindowY, consumerWidth, consumerHeight)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  fun drawContentInto(
+    canvas: Canvas,
+    consumerWindowX: Int,
+    consumerWindowY: Int,
+    consumerWidth: Int,
+    consumerHeight: Int,
+  ): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    var anyDrawn = false
+    for (scope in activeContentScopes) {
+      if (scope.drawSnapshotInto(canvas, consumerWindowX, consumerWindowY, consumerWidth, consumerHeight)) {
+        anyDrawn = true
+      }
+    }
+    return anyDrawn
+  }
 
   @Volatile
   var activeHeaderWindowY: Int = 0

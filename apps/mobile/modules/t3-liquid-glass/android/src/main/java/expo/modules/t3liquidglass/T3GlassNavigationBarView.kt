@@ -131,6 +131,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val lifted = activeTabPressed || dragPosition != null
     GlassLiftHaptics(lifted)
 
+    LaunchedEffect(selectedTab) {
+      T3GlassBackdropRegistry.pulseTransitionFrames(480L)
+    }
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val rawPagerPosition = if (useLivePager) T3GlassRuntimeState.livePagerPosition else pagerPosition
     val externalPager = rawPagerPosition.takeIf { it >= 0f }?.coerceIn(0f, tabs.lastIndex.toFloat())
@@ -195,9 +198,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       label = "glass_tab_lift",
     )
 
-    val barTint = if (dark) Color(0xFF141826).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.54f)
-    val barFallback = if (dark) Color(0xFF161A26).copy(alpha = 0.84f) else Color.White.copy(alpha = 0.92f)
-    val barRim = if (dark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.12f)
+    val barTint = if (dark) Color(0xFF222226).copy(alpha = 0.46f) else Color.White.copy(alpha = 0.58f)
+    val barFallback = if (dark) Color(0xFF1C1C1E).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.88f)
+    val barRim = if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
     val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
 
@@ -332,10 +335,12 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           rim = barRim,
           tuningGroup = GlassSurfaceGroup.NAVIGATION,
           modifier = Modifier.fillMaxSize(),
-          blurRadius = 10.dp,
-          refraction = 0.34f,
-          dispersion = 0.35f,
-          shaderRimShine = 0.24f,
+          blurRadius = 3.dp,
+          refraction = 0.56f,
+          bendReachScale = 1.6f,
+          dispersion = 0.45f,
+          shaderRimShine = 0.16f,
+          saturation = 1.15f,
           elevation = if (dark) 2.dp else 4.dp,
         ) {}
         Row(Modifier.fillMaxSize().padding(4.dp)) {
@@ -392,7 +397,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
         fallback = if (dark) Color.White.copy(alpha = 0.145f) else Color.Black.copy(alpha = 0.10f),
         rim = Color.White.copy(alpha = if (dark) 0.22f else 0.48f),
         blurRadius = 0.1.dp,
-        refraction = 0.55f * lift,
+        refraction = 0.65f * lift,
+        bendReachScale = 1.35f,
         elevation = lift.dp * if (dark) 0 else 7,
         modifier = Modifier
           .align(AbsoluteAlignment.TopLeft)
@@ -434,9 +440,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val density = LocalDensity.current
     val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
-    val railTint = if (dark) Color(0xFF161A26).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.72f)
-    val railFallback = if (dark) Color(0xFF141824).copy(alpha = 0.95f) else Color(0xFFF4F6FB).copy(alpha = 0.95f)
-    val railRim = if (dark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.65f)
+    val railTint = if (dark) Color(0xFF222226).copy(alpha = 0.56f) else Color.White.copy(alpha = 0.72f)
+    val railFallback = if (dark) Color(0xFF1C1C1E).copy(alpha = 0.78f) else Color(0xFFF4F6FB).copy(alpha = 0.92f)
+    val railRim = if (dark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.65f)
 
     Box(
       Modifier.fillMaxSize().onSizeChanged {
@@ -454,8 +460,9 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
         tint = railTint,
         fallback = railFallback,
         rim = railRim,
-        blurRadius = 14.dp,
-        refraction = 0.16f,
+        blurRadius = 4.dp,
+        refraction = 0.48f,
+        bendReachScale = 1.4f,
         elevation = RAIL_SHADOW * fraction,
         tuningGroup = GlassSurfaceGroup.NAVIGATION,
         contentAlignment = Alignment.TopStart,

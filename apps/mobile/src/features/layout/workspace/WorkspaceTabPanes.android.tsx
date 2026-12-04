@@ -12,13 +12,25 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import {
+  GlassBackdropScopeHostedContext,
+  useHasHostedGlassBackdropScope,
+} from "../../../components/ui/GlassHeaderOverlayContext";
 import { scaleAnimationDuration } from "../../../lib/liquidGlass";
-import { setNativeGlassPagerPosition } from "../../../native/T3LiquidGlass";
+import {
+  pulseNativeGlassBackdrop,
+  setNativeGlassPagerPosition,
+  T3GlassBackdropScopeView,
+} from "../../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { useOptionalLiquidGlass } from "../../liquid-glass/LiquidGlassProvider";
 
 function createPanGesture() {
   return Gesture.Pan();
+}
+
+function pulseTabBackdrop(durationMs: number) {
+  pulseNativeGlassBackdrop(durationMs);
 }
 
 /**
@@ -50,6 +62,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   }
   const [preloadAdjacent, setPreloadAdjacent] = useState(false);
 
+  const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const [viewportWidth, setViewportWidth] = useState(0);
   const widthSv = useSharedValue(0);
   const progressSv = useSharedValue(selectedIndex);
@@ -86,6 +99,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     const distance = Math.abs(progressSv.get() - selectedIndex);
     const baseMs = Math.min(460, Math.max(220, Math.round(distance * 210)));
     const duration = scaleAnimationDuration(baseMs, animationSpeed);
+    pulseNativeGlassBackdrop(duration + 140);
     progressSv.set(
       withTiming(selectedIndex, {
         duration,
@@ -185,6 +199,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
           },
         ),
       );
+      runOnJS(pulseTabBackdrop)(snapDuration + 140);
       runOnJS(commitTabIndex)(targetIndex);
     })
     .onFinalize((_, success) => {
@@ -202,10 +217,21 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     };
   });
 
+  const wrapBackdropScope = (content: ReactNode) =>
+    hostedBackdropScope ? (
+      content
+    ) : (
+      <GlassBackdropScopeHostedContext value={true}>
+        <T3GlassBackdropScopeView active style={{ flex: 1 }}>
+          {content}
+        </T3GlassBackdropScopeView>
+      </GlassBackdropScopeHostedContext>
+    );
+
   // In split-view tablet panes (swipe disabled), stack visited panes cleanly instead of a
   // viewportWidth * N horizontal track that mis-sizes across rotations and sidebar toggles.
   if (!props.swipeEnabled) {
-    return (
+    return wrapBackdropScope(
       <View className="flex-1 overflow-hidden">
         {props.tabs.map((tab) => {
           if (!visited.includes(tab)) return null;
@@ -220,7 +246,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
             </View>
           );
         })}
-      </View>
+      </View>,
     );
   }
 
@@ -235,7 +261,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       : [selectedIndex],
   );
 
-  return (
+  return wrapBackdropScope(
     <GestureDetector gesture={panGesture}>
       <View
         className="flex-1 overflow-hidden"
@@ -280,7 +306,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
           })}
         </Animated.View>
       </View>
-    </GestureDetector>
+    </GestureDetector>,
   );
 }
 

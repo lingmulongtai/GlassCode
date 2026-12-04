@@ -187,7 +187,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedStyleRevision: Long = -1L
   private var cachedPropRevision: Long = -1L
   private var cachedVeilColor: Int = 0
-  private var cachedAmbientFallback: Int = 0
+  private var cachedAmbientW: Float = -1f
+  private var cachedAmbientH: Float = -1f
+  private var cachedAmbientColor: Int = 0
   private var cachedSliceTop: Int = 0
   private var cachedSliceH: Int = 0
   private var cachedEffectValid: Boolean = false
@@ -323,7 +325,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private fun updatePreDrawTracking() {
-    val shouldTrack = isAttachedToWindow && !nested && backdropChannel != GlassBackdropChannel.NONE
+    val hasWallpaper = T3GlassBackdropRegistry.wallpaper.renderNode != null
+    val needsContentTracking = backdropChannel == GlassBackdropChannel.CONTENT && !insideBackdropScopeCached
+    val shouldTrack =
+      isAttachedToWindow &&
+        !nested &&
+        (needsContentTracking || (backdropChannel != GlassBackdropChannel.NONE && hasWallpaper))
     if (shouldTrack && !preDrawRegistered) {
       val observer = viewTreeObserver
       if (observer.isAlive) {
@@ -370,7 +377,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     updatePreDrawTracking()
     if (!isAttachedToWindow) return
     if (backdropChannel == GlassBackdropChannel.NONE) return
-    removeWallpaperListener = T3GlassBackdropRegistry.wallpaper.addListener { postInvalidate() }
+    removeWallpaperListener = T3GlassBackdropRegistry.wallpaper.addListener {
+      post {
+        updatePreDrawTracking()
+        invalidate()
+      }
+    }
     // Sibling overlays (pinned header, floating chrome) sit outside T3GlassBackdropScopeView and
     // safely subscribe to live CONTENT updates for scroll-driven refraction without forming a loop.
     if (backdropChannel == GlassBackdropChannel.CONTENT && !insideBackdropScopeCached) {
@@ -429,17 +441,17 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       density = density,
       material = material,
       effectiveTint = effectiveTint,
-      effectiveFallback = effectiveFallback,
     )
     if (!drewLiveBackdrop) {
       if (Color.alpha(effectiveFallback) > 0) {
-        fillPaint.color = effectiveFallback
-        canvas.drawPath(clipPath, fillPaint)
+        drawAmbientGlassFill(canvas, w, h, effectiveFallback)
       }
       if (headerScrim) drawHeaderScrim(canvas, h)
     }
 
-    drawSpecularRim(canvas, w, h, density, effectiveRim)
+    val effectiveRimAlpha =
+      if (drewLiveBackdrop) material.rim else (material.rim + material.shine * 0.35f).coerceIn(0f, 1f)
+    drawSpecularRim(canvas, w, h, density, withAlpha(rimColor, effectiveRimAlpha))
   }
 
   private fun drawLiveBackdropIfAvailable(
@@ -453,18 +465,25 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     density: Float,
     material: GlassMaterial,
     effectiveTint: Int,
-    effectiveFallback: Int,
   ): Boolean {
     if (nested || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canvas.isHardwareAccelerated) {
       return false
     }
     if (backdropChannel == GlassBackdropChannel.NONE) return false
-    val preferred = T3GlassBackdropRegistry.slotFor(backdropChannel) ?: return false
     val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
-    val contentSlot =
-      if (preferred.channel == GlassBackdropChannel.CONTENT && !insideBackdropScopeCached) preferred else null
+    val sampleContent = backdropChannel == GlassBackdropChannel.CONTENT && !insideBackdropScopeCached
     val hasWallpaper = !wallpaperSlot.isRecording && wallpaperSlot.renderNode != null
-    val hasContent = contentSlot != null && !contentSlot.isRecording && contentSlot.renderNode != null
+    val hasContent =
+      sampleContent &&
+        T3GlassBackdropRegistry.hasDrawableContent(
+          consumerWindowX = windowLocation[0],
+          consumerWindowY = windowLocation[1],
+          consumerWidth = width,
+          consumerHeight = height,
+        )
+    if (!hasWallpaper && !hasContent) {
+      return false
+    }
     val node = lensNode ?: return false
 
     // Skip recording when completely outside the wallpaper viewport (e.g. offscreen pager tab).
@@ -479,21 +498,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       if (!overlapsWallpaper && !hasContent) return false
     }
 
-    // Without a wallpaper or live content node (e.g. ASCII Animals background), synthesize a
-    // directional translucent glass base so the AGSL lens, edge shine, and tuning sliders still
-    // sculpt the panel without hiding the animated background.
-    val usesAmbientFallback = !hasWallpaper && !hasContent
-    if (usesAmbientFallback && Color.alpha(effectiveFallback) <= 0 && !headerScrim) {
-      return false
-    }
-
     return runCatching {
       val wallpaperVersion = if (hasWallpaper) wallpaperSlot.version else -1L
-      val contentVersion = if (hasContent && contentSlot != null) contentSlot.version else -1L
+      val contentVersion = if (hasContent) T3GlassBackdropRegistry.content.version else -1L
       val styleRevision = T3GlassRuntimeState.revision
       val effectiveVeilColor =
         if (!hasContent && insideBackdropScopeCached) findAncestorBackdropVeilColor() else 0
-      val ambientColorForCache = if (usesAmbientFallback) effectiveFallback else 0
       val frostPx = (material.frost * density).coerceAtLeast(0f)
       val bleedPx = (frostPx * 2.5f + 56f * density).toInt().coerceAtLeast(64)
       val viewportH = wallpaperSlot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
@@ -520,8 +530,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedContentVersion == contentVersion &&
           cachedStyleRevision == styleRevision &&
           cachedPropRevision == localPropRevision &&
-          cachedVeilColor == effectiveVeilColor &&
-          cachedAmbientFallback == ambientColorForCache
+          cachedVeilColor == effectiveVeilColor
 
       if (!cacheMatches) {
         node.setPosition(0, 0, width, sliceH)
@@ -541,7 +550,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               ),
             )
             anyDrawn = wallpaperSlot.drawInto(recording, windowLocation[0], sampleWindowY) || anyDrawn
-          } else if (hasContent) {
+          } else if (hasContent && !headerScrim) {
             // In ASCII Animals mode keep a subtle directional sheen behind foreground content so
             // AGSL rimShine still catches borders where no scrolled card sits underneath.
             ambientFillPaint.shader = LinearGradient(
@@ -550,32 +559,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               w,
               sliceH.toFloat(),
               intArrayOf(
-                Color.argb(30, 255, 255, 255),
-                Color.argb(12, 14, 18, 30),
                 Color.argb(24, 255, 255, 255),
+                Color.argb(10, 14, 18, 30),
+                Color.argb(20, 255, 255, 255),
               ),
               AMBIENT_STOPS,
               Shader.TileMode.CLAMP,
             )
-            recording.drawRect(0f, 0f, w, sliceH.toFloat(), ambientFillPaint)
-            anyDrawn = true
-          } else {
-            val baseAlpha = (Color.alpha(effectiveFallback) / 255f).coerceIn(0f, 1f)
-            val topLight = blendRgb(effectiveFallback, Color.WHITE, 0.16f)
-            val bottomDeep = blendRgb(effectiveFallback, Color.BLACK, 0.14f)
-            ambientFillPaint.shader = LinearGradient(
-              0f,
-              0f,
-              w,
-              sliceH.toFloat(),
-              intArrayOf(
-                withAlpha(topLight, (baseAlpha * 0.90f).coerceIn(0f, 1f)),
-                withAlpha(effectiveFallback, baseAlpha),
-                withAlpha(bottomDeep, baseAlpha),
-              ),
-              AMBIENT_STOPS,
-              Shader.TileMode.CLAMP,
-            )
+            cachedAmbientW = -1f
             recording.drawRect(0f, 0f, w, sliceH.toFloat(), ambientFillPaint)
             anyDrawn = true
           }
@@ -583,8 +574,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             recording.drawColor(effectiveVeilColor)
             anyDrawn = true
           }
-          if (hasContent && contentSlot != null) {
-            anyDrawn = contentSlot.drawInto(recording, windowLocation[0], sampleWindowY) || anyDrawn
+          if (hasContent) {
+            anyDrawn = T3GlassBackdropRegistry.drawContentInto(
+              canvas = recording,
+              consumerWindowX = windowLocation[0],
+              consumerWindowY = sampleWindowY,
+              consumerWidth = width,
+              consumerHeight = sliceH,
+            ) || anyDrawn
           }
           anyDrawn
         } finally {
@@ -669,7 +666,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedStyleRevision = styleRevision
         cachedPropRevision = localPropRevision
         cachedVeilColor = effectiveVeilColor
-        cachedAmbientFallback = ambientColorForCache
         cachedLensValid = true
       }
 
@@ -683,7 +679,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       } else {
         canvas.drawRenderNode(node)
       }
-      if (!usesAmbientFallback && Color.alpha(effectiveTint) > 0) {
+      if (Color.alpha(effectiveTint) > 0) {
         fillPaint.color = effectiveTint
         canvas.drawRect(0f, 0f, w, h, fillPaint)
       }
@@ -691,6 +687,36 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       canvas.restore()
       true
     }.getOrDefault(false)
+  }
+
+  private fun drawAmbientGlassFill(canvas: Canvas, w: Float, h: Float, fallback: Int) {
+    if (
+      ambientFillPaint.shader == null ||
+      cachedAmbientW != w ||
+      cachedAmbientH != h ||
+      cachedAmbientColor != fallback
+    ) {
+      cachedAmbientW = w
+      cachedAmbientH = h
+      cachedAmbientColor = fallback
+      val baseAlpha = (Color.alpha(fallback) / 255f).coerceIn(0f, 1f)
+      val topLight = blendRgb(fallback, Color.WHITE, 0.16f)
+      val bottomDeep = blendRgb(fallback, Color.BLACK, 0.14f)
+      ambientFillPaint.shader = LinearGradient(
+        0f,
+        0f,
+        w,
+        h,
+        intArrayOf(
+          withAlpha(topLight, (baseAlpha * 0.90f).coerceIn(0f, 1f)),
+          withAlpha(fallback, baseAlpha),
+          withAlpha(bottomDeep, baseAlpha),
+        ),
+        AMBIENT_STOPS,
+        Shader.TileMode.CLAMP,
+      )
+    }
+    canvas.drawPath(clipPath, ambientFillPaint)
   }
 
   private fun drawHeaderScrim(canvas: Canvas, h: Float) {
@@ -797,13 +823,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private companion object {
+    // Matches CodexBar-android ThemedTopBar.kt GlassPageHeader vertical scrim over live refracted wallpaper.
     val HEADER_SCRIM_COLORS = intArrayOf(
-      Color.argb(204, 6, 8, 15),
-      Color.argb(132, 6, 8, 15),
-      Color.argb(52, 6, 8, 15),
-      Color.argb(0, 6, 8, 15),
+      Color.argb(255, 0, 0, 0),
+      Color.argb(248, 0, 0, 0),
+      Color.argb(188, 0, 0, 0),
+      Color.argb(36, 0, 0, 0),
     )
-    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.36f, 0.72f, 1f)
+    val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.32f, 0.70f, 1f)
     val AMBIENT_STOPS = floatArrayOf(0f, 0.5f, 1f)
     val RIM_STOPS = floatArrayOf(0f, 0.36f, 0.64f, 1f)
   }

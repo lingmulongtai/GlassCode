@@ -44,6 +44,7 @@ interface T3LiquidGlassNativeModule {
   setAnimationSpeed(speed: number): Promise<void>;
   setHapticsEnabled(enabled: boolean): Promise<void>;
   setPagerPosition(position: number): void;
+  pulseBackdropTransition(durationMs: number): void;
   triggerSegmentTick(): Promise<boolean>;
   canRequestPackageInstalls(): boolean;
   downloadApk(
@@ -164,6 +165,16 @@ export function setNativeGlassPagerPosition(position: number): void {
     mod.setPagerPosition(normalized);
   } catch {
     // Best-effort sync during horizontal swipe animations.
+  }
+}
+
+export function pulseNativeGlassBackdrop(durationMs = 480): void {
+  const mod = getNativeModule();
+  if (!mod) return;
+  try {
+    mod.pulseBackdropTransition(durationMs);
+  } catch {
+    // Best-effort transition refresh.
   }
 }
 

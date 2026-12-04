@@ -271,12 +271,21 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
   val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
   val hasWallpaper = nativeSlot != null && !wallpaperSlot.isRecording && wallpaperSlot.renderNode != null
-  val hasContent = nativeSlot?.channel == GlassBackdropChannel.CONTENT &&
-    !nativeSlot.isRecording &&
-    nativeSlot.renderNode != null
   val canSampleLocal = localBackdrop != null &&
     position.coordinateRoot != null &&
     position.coordinateRoot === localBackdrop.coordinateRoot
+  val consumerW = size.width.toInt().coerceAtLeast(1)
+  val consumerH = size.height.toInt().coerceAtLeast(1)
+  var consumerX = 0
+  var consumerY = 0
+  val hasContent = if (!canSampleLocal && nativeSlot?.channel == GlassBackdropChannel.CONTENT) {
+    hostView.getLocationInWindow(hostLoc)
+    consumerX = hostLoc[0] + position.value.x.toInt()
+    consumerY = hostLoc[1] + position.value.y.toInt()
+    T3GlassBackdropRegistry.hasDrawableContent(consumerX, consumerY, consumerW, consumerH)
+  } else {
+    false
+  }
   val canSampleNative = !canSampleLocal && (hasWallpaper || hasContent)
 
   if (!canSampleLocal && !canSampleNative) return false
@@ -324,16 +333,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       blurLayer.record { translate(-offset.x, -offset.y) { drawLayer(localBackdrop.layer) } }
       recorded = true
     } else if (canSampleNative) {
-      hostView.getLocationInWindow(hostLoc)
-      val consumerX = hostLoc[0] + position.value.x.toInt()
-      val consumerY = hostLoc[1] + position.value.y.toInt()
       blurLayer.record {
         if (!hasWallpaper && hasContent) {
           drawRect(
             brush = Brush.linearGradient(
-              0f to Color.White.copy(alpha = 0.10f),
-              0.5f to Color(0xFF0E121E).copy(alpha = 0.05f),
-              1f to Color.White.copy(alpha = 0.08f),
+              0f to Color.White.copy(alpha = 0.08f),
+              0.5f to Color(0xFF0E121E).copy(alpha = 0.04f),
+              1f to Color.White.copy(alpha = 0.06f),
               start = Offset.Zero,
               end = Offset(size.width, size.height),
             ),
@@ -341,12 +347,18 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         }
         drawIntoCanvas { canvas ->
           if (canvas.nativeCanvas.isHardwareAccelerated) {
-            var anyDrawn = !hasWallpaper && hasContent
+            var anyDrawn = false
             if (hasWallpaper) {
               anyDrawn = wallpaperSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
             }
-            if (hasContent && nativeSlot != null) {
-              anyDrawn = nativeSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
+            if (hasContent) {
+              anyDrawn = T3GlassBackdropRegistry.drawContentInto(
+                canvas = canvas.nativeCanvas,
+                consumerWindowX = consumerX,
+                consumerWindowY = consumerY,
+                consumerWidth = consumerW,
+                consumerHeight = consumerH,
+              ) || anyDrawn
             }
             recorded = anyDrawn
           }

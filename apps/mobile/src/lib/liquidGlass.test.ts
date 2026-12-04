@@ -78,9 +78,10 @@ describe("liquidGlass tuning", () => {
   });
 
   it("reports calibrated defaults within valid ranges for every group", () => {
-    expect(defaultGlassParameterValue("header", "frost")).toBe(16);
+    expect(defaultGlassParameterValue("header", "frost")).toBe(0);
+    expect(defaultGlassParameterValue("navigation", "frost")).toBe(3);
     expect(defaultGlassParameterValue("header", "shine")).toBeGreaterThan(0);
-    expect(defaultGlassParameterValue("controls", "frost")).toBe(10);
+    expect(defaultGlassParameterValue("controls", "frost")).toBe(3);
     for (const group of GLASS_SURFACE_GROUPS) {
       for (const param of GLASS_PARAMETERS) {
         const range = GLASS_PARAMETER_RANGES[param];
