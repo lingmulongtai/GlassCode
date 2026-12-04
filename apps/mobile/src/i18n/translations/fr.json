@@ -6162,6 +6162,8 @@
   "d38d7a8aaaed689a": "GlassCode runs exclusively on the CodexBar-android Liquid Glass system with real-time edge refraction and Glisse press-and-drag controls.",
   "769bce57b86d04ef": "Haptic feedback",
   "abc50c03fcfff792": "Emit a single Android SegmentTick pulse when glass tabs, switches, or sliders lift.",
+  "464ca71b9d9399e5": "Header corner radius",
+  "47265282a6fae13a": "{radius} dp",
   "0ae00cf0cbeff43f": "Material & animation · {speed}×",
   "0693ca29c961e19b": "Renderer",
   "2aba3a08e7d6bc35": "Terminal",

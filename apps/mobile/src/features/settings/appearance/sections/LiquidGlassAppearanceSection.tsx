@@ -1,6 +1,8 @@
 import { useGT } from "gt-react-native";
 import { Platform } from "react-native";
 
+import { SliderRow } from "../../../../components/ui/SliderRow";
+import { HEADER_CORNER_RADIUS } from "../../../../lib/liquidGlass";
 import { useLiquidGlass } from "../../../liquid-glass/LiquidGlassProvider";
 import { SettingsRow } from "../../components/SettingsRow";
 import { SettingsSection } from "../../components/SettingsSection";
@@ -9,7 +11,15 @@ import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
 /** Unified Liquid Glass controls: SegmentTick haptics, capability readout, and Dev glass tuning. */
 export function LiquidGlassAppearanceSection() {
   const gt = useGT();
-  const { isReady, capabilities, glassSettings, hapticsEnabled, setHapticsEnabled } = useLiquidGlass();
+  const {
+    isReady,
+    capabilities,
+    glassSettings,
+    hapticsEnabled,
+    setHapticsEnabled,
+    headerCornerRadius,
+    setHeaderCornerRadius,
+  } = useLiquidGlass();
 
   if (Platform.OS !== "android") return null;
 
@@ -35,6 +45,17 @@ export function LiquidGlassAppearanceSection() {
         )}
         value={hapticsEnabled}
         onValueChange={setHapticsEnabled}
+      />
+      <SliderRow
+        disabled={!isReady}
+        icon="point.topleft.down.curvedto.point.bottomright.up"
+        label={gt("Header corner radius")}
+        min={HEADER_CORNER_RADIUS.min}
+        max={HEADER_CORNER_RADIUS.max}
+        step={1}
+        value={headerCornerRadius}
+        valueLabel={gt("{radius} dp", { radius: headerCornerRadius })}
+        onChange={setHeaderCornerRadius}
       />
       <SettingsRow
         icon="slider.horizontal.3"

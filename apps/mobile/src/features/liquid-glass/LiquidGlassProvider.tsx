@@ -15,6 +15,7 @@ import {
 import { AppState, Platform } from "react-native";
 
 import {
+  HEADER_CORNER_RADIUS,
   normalizeGlassDeveloperSettings,
   type GlassDeveloperSettings,
 } from "../../lib/liquidGlass";
@@ -65,10 +66,12 @@ interface LiquidGlassContextValue {
   readonly glassSettings: GlassDeveloperSettings;
   readonly savedGlassSettings: GlassDeveloperSettings;
   readonly hapticsEnabled: boolean;
+  readonly headerCornerRadius: number;
   readonly wallpaper: LiquidGlassWallpaperState;
   readonly previewGlassSettings: (next: GlassDeveloperSettings | null) => void;
   readonly saveGlassSettings: (next: GlassDeveloperSettings) => void;
   readonly setHapticsEnabled: (enabled: boolean) => void;
+  readonly setHeaderCornerRadius: (radius: number) => void;
   readonly setWallpaperEnabled: (enabled: boolean) => Promise<void>;
   readonly setWallpaperTheme: (theme: WallpaperTheme) => Promise<void>;
   readonly setWallpaperUpdateInterval: (interval: WallpaperUpdateInterval) => Promise<void>;
@@ -237,6 +240,7 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
   const [previewOverride, setPreviewOverride] = useState<GlassDeveloperSettings | null>(null);
   const glassSettings = previewOverride ?? savedGlassSettings;
   const hapticsEnabled = stored?.hapticsEnabled ?? true;
+  const headerCornerRadius = stored?.headerCornerRadius ?? HEADER_CORNER_RADIUS.default;
   const wallpaperEnabled = stored?.wallpaperEnabled ?? true;
   const hasAccessKey = stored?.wallpaperHasAccessKey ?? false;
 
@@ -440,6 +444,10 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     void savePreferences({ hapticsEnabled: enabled });
   };
 
+  const setHeaderCornerRadius = (radius: number) => {
+    void savePreferences({ headerCornerRadius: radius });
+  };
+
   const setWallpaperEnabled = async (enabled: boolean): Promise<void> => {
     wallpaperEnabledRef.current = enabled;
     void savePreferences({ wallpaperEnabled: enabled });
@@ -500,6 +508,7 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     glassSettings,
     savedGlassSettings,
     hapticsEnabled,
+    headerCornerRadius,
     wallpaper: {
       enabled: wallpaperEnabled,
       status: wallpaperStatus,
@@ -515,6 +524,7 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     previewGlassSettings,
     saveGlassSettings,
     setHapticsEnabled,
+    setHeaderCornerRadius,
     setWallpaperEnabled,
     setWallpaperTheme,
     setWallpaperUpdateInterval,

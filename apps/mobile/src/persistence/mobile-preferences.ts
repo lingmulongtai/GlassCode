@@ -25,7 +25,11 @@ import {
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
-import { normalizeGlassDeveloperSettings, type GlassDeveloperSettings } from "../lib/liquidGlass";
+import {
+  HEADER_CORNER_RADIUS,
+  normalizeGlassDeveloperSettings,
+  type GlassDeveloperSettings,
+} from "../lib/liquidGlass";
 import {
   normalizeAsciiAnimalsSettings,
   type AsciiAnimalsSettings,
@@ -243,6 +247,7 @@ export interface Preferences {
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
   readonly glassDeveloperSettings?: GlassDeveloperSettings;
   readonly hapticsEnabled?: boolean;
+  readonly headerCornerRadius?: number;
   readonly wallpaperEnabled?: boolean;
   readonly wallpaperDate?: string;
   readonly wallpaperPhoto?: WallpaperPhoto;
@@ -356,6 +361,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     glassDeveloperSettings?: GlassDeveloperSettings;
     accentColor?: string | null;
     hapticsEnabled?: boolean;
+    headerCornerRadius?: number;
     wallpaperEnabled?: boolean;
     wallpaperDate?: string;
     wallpaperPhoto?: WallpaperPhoto;
@@ -644,6 +650,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.hapticsEnabled === "boolean") {
     preferences.hapticsEnabled = parsed.hapticsEnabled;
+  }
+  if (typeof parsed.headerCornerRadius === "number" && Number.isFinite(parsed.headerCornerRadius)) {
+    preferences.headerCornerRadius = Math.min(
+      HEADER_CORNER_RADIUS.max,
+      Math.max(HEADER_CORNER_RADIUS.min, Math.round(parsed.headerCornerRadius)),
+    );
   }
   if (typeof parsed.wallpaperEnabled === "boolean") {
     preferences.wallpaperEnabled = parsed.wallpaperEnabled;

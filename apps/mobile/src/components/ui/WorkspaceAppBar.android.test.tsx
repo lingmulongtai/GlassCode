@@ -79,6 +79,9 @@ vi.mock("./useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ scale: 1, fabSize: 56, buttonSize: 48 }),
 }));
 
+vi.mock("../../features/liquid-glass/LiquidGlassProvider", () => ({
+  useOptionalLiquidGlass: () => null,
+}));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark" }),
 }));

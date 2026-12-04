@@ -41,6 +41,8 @@ export const GLASS_PARAMETER_RANGES: Readonly<
   reach: { min: 0.25, max: 2, step: 0.05 },
 };
 
+export const HEADER_CORNER_RADIUS = { default: 24, min: 0, max: 40 } as const;
+
 export const APP_ANIMATION_SPEED = {
   default: 1,
   min: 0.25,

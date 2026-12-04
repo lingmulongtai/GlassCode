@@ -47,6 +47,9 @@ vi.mock("./useToolbarLayout", () => ({
 }));
 vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
 vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
+vi.mock("../../features/liquid-glass/LiquidGlassProvider", () => ({
+  useOptionalLiquidGlass: () => null,
+}));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));

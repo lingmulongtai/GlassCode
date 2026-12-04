@@ -19,6 +19,7 @@ import { SearchField } from "./SearchField";
 import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
 import type { AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";
 import { useHasWorkspaceAppBar, WorkspaceAppBar } from "./WorkspaceAppBar.android";
+import { useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
 
 function selectMenuItem(items: ReadonlyArray<AppBarMenuItem>, id: string) {
   const action = findAppBarMenuItem(items, id);
@@ -84,6 +85,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const searchCorners = useAndroidSplitHeaderRadii({ isolatedSurface: true });
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
   const inWorkspace =
@@ -297,8 +299,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           allowAsymmetricCorners
           topLeftRadius={0}
           topRightRadius={0}
-          bottomLeftRadius={24}
-          bottomRightRadius={24}
+          bottomLeftRadius={searchCorners.bottomLeftRadius}
+          bottomRightRadius={searchCorners.bottomRightRadius}
           tintColor={isDark ? null : "rgba(255, 255, 255, 0.52)"}
           fallbackColor="rgba(0, 0, 0, 0)"
           rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
@@ -314,8 +316,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             paddingBottom,
             paddingHorizontal: 4,
             borderRadius: 0,
-            borderBottomLeftRadius: 24,
-            borderBottomRightRadius: 24,
+            borderBottomLeftRadius: searchCorners.bottomLeftRadius,
+            borderBottomRightRadius: searchCorners.bottomRightRadius,
             zIndex: 4,
           }}
         >

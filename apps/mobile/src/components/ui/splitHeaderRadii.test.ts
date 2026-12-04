@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { resolveAndroidSplitHeaderRadii } from "./splitHeaderCorners";
+import { resolveAndroidSplitHeaderRadii } from "./splitHeaderRadii";
 
 describe("resolveAndroidSplitHeaderRadii", () => {
   it("rounds both bottom corners outside split view or when panes have a gap", () => {

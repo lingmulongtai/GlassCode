@@ -1,48 +1,32 @@
 import { createContext, use } from "react";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { useOptionalLiquidGlass } from "../../features/liquid-glass/LiquidGlassProvider";
+import { HEADER_CORNER_RADIUS } from "../../lib/liquidGlass";
 import { usePaneRole } from "./Pane";
+import { resolveAndroidSplitHeaderRadii } from "./splitHeaderRadii";
 
 export const SplitHeaderAdjacentSidebarContext = createContext(false);
 export const SplitHeaderSidebarSideContext = createContext<"left" | "right">("left");
-
-export function resolveAndroidSplitHeaderRadii(input: {
-  readonly usesSplitView: boolean;
-  readonly hasSplitGap: boolean;
-  readonly inSidebar: boolean;
-  readonly adjacentSidebarVisible: boolean;
-  readonly sidebarSide: "left" | "right";
-}): { readonly bottomLeftRadius: number; readonly bottomRightRadius: number } {
-  if (!input.usesSplitView || input.hasSplitGap) {
-    return { bottomLeftRadius: 24, bottomRightRadius: 24 };
-  }
-  if (input.inSidebar) {
-    return input.sidebarSide === "right"
-      ? { bottomLeftRadius: 0, bottomRightRadius: 24 }
-      : { bottomLeftRadius: 24, bottomRightRadius: 0 };
-  }
-  if (input.adjacentSidebarVisible) {
-    return input.sidebarSide === "right"
-      ? { bottomLeftRadius: 24, bottomRightRadius: 0 }
-      : { bottomLeftRadius: 0, bottomRightRadius: 24 };
-  }
-  return { bottomLeftRadius: 24, bottomRightRadius: 24 };
-}
 
 export function useAndroidSplitHeaderRadii(options?: { readonly isolatedSurface?: boolean }) {
   const layoutContext = useAdaptiveWorkspaceLayout();
   const inSidebar = usePaneRole() === "sidebar";
   const adjacentSidebarVisible = use(SplitHeaderAdjacentSidebarContext);
   const sidebarSide = use(SplitHeaderSidebarSideContext);
+  const radius = useOptionalLiquidGlass()?.headerCornerRadius ?? HEADER_CORNER_RADIUS.default;
 
-  if (options?.isolatedSurface) {
-    return { bottomLeftRadius: 24, bottomRightRadius: 24 };
-  }
-
-  return resolveAndroidSplitHeaderRadii({
-    usesSplitView: Boolean(layoutContext?.layout?.usesSplitView),
-    hasSplitGap: (layoutContext?.layout?.listPaneGap ?? 0) > 0,
-    inSidebar,
-    adjacentSidebarVisible,
-    sidebarSide,
-  });
+  const corners = options?.isolatedSurface
+    ? { bottomLeftRadius: 24, bottomRightRadius: 24 }
+    : resolveAndroidSplitHeaderRadii({
+        usesSplitView: Boolean(layoutContext?.layout?.usesSplitView),
+        hasSplitGap: (layoutContext?.layout?.listPaneGap ?? 0) > 0,
+        inSidebar,
+        adjacentSidebarVisible,
+        sidebarSide,
+      });
+  // The resolver marks rounded corners with 24; the user's Appearance radius replaces it.
+  return {
+    bottomLeftRadius: corners.bottomLeftRadius > 0 ? radius : 0,
+    bottomRightRadius: corners.bottomRightRadius > 0 ? radius : 0,
+  };
 }
