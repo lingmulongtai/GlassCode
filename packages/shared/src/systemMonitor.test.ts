@@ -46,4 +46,20 @@ describe("systemMonitor", () => {
     const wrapped = `${encoded.slice(0, 24)}\r\n\x1b[?25h${encoded.slice(24)}`;
     expect(extractSystemMonitorSamples(wrapped)).toEqual({ samples: [sample], rest: "" });
   });
+
+  it("decodes frames the sampler splits into short lines", () => {
+    const base64 = btoa(JSON.stringify(sample));
+    const lines = `@@SM:\r\n${base64.slice(0, 20)}\r\n${base64.slice(20)}\r\n:MS@@\r\n`;
+    expect(extractSystemMonitorSamples(lines).samples).toEqual([sample]);
+  });
+
+  it("emits sampler frames in lines shorter than the terminal width", () => {
+    const script = atob(
+      buildSystemMonitorBootstrapChunks(1_000)
+        .filter((line) => line.startsWith("$__sm+='"))
+        .map((line) => line.slice("$__sm+='".length, -2))
+        .join(""),
+    );
+    expect(script).toContain("'.{200}'");
+  });
 });

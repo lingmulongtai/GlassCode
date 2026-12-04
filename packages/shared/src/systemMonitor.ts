@@ -94,7 +94,9 @@ function Get-ProcessTimes {
 function Write-Frame($frame) {
   $json = $frame | ConvertTo-Json -Compress -Depth 5
   $ascii = [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
-  [Console]::Out.WriteLine('@@SM:' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($ascii)) + ':MS@@')
+  # ConPTY repaints the last column when it wraps a long line, duplicating a character, so keep lines short.
+  $b64 = [regex]::Replace([Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($ascii)), '.{200}', '$0' + [Environment]::NewLine)
+  [Console]::Out.WriteLine('@@SM:' + [Environment]::NewLine + $b64 + [Environment]::NewLine + ':MS@@')
   [Console]::Out.Flush()
 }
 
