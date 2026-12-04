@@ -255,4 +255,18 @@ class GlassLogicTest {
     // Degenerate zero bounds never overlap.
     assertFalse(T3GlassBackdropRegistry.scopesOverlap(0, 0, 0, 2400, 0, 0, 1080, 220))
   }
+
+  @Test
+  fun backdropSlotRetainsListenerUntilDisposed() {
+    val slot = T3GlassBackdropRegistry.Slot(GlassBackdropChannel.CONTENT)
+    var notifications = 0
+    val dispose = slot.addListener { notifications += 1 }
+    assertTrue(slot.hasListeners())
+    slot.notifyPublished()
+    assertEquals(1, notifications)
+    dispose()
+    assertFalse(slot.hasListeners())
+    slot.notifyPublished()
+    assertEquals(1, notifications)
+  }
 }

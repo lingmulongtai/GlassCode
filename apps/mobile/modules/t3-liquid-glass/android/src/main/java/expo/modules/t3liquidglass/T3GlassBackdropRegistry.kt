@@ -196,7 +196,9 @@ object T3GlassBackdropRegistry {
   val content = Slot(GlassBackdropChannel.CONTENT)
 
   private val activeContentScopes = CopyOnWriteArrayList<T3GlassBackdropScopeView>()
-  private val mainHandler = Handler(Looper.getMainLooper())
+  private val mainHandler by lazy {
+    Handler(Looper.getMainLooper())
+  }
 
   @Volatile
   private var contentFrameCallbackScheduled = false
@@ -207,25 +209,29 @@ object T3GlassBackdropRegistry {
   @Volatile
   private var pulseScheduled = false
 
-  private val contentFrameCallback = Choreographer.FrameCallback {
-    contentFrameCallbackScheduled = false
-    content.notifyPublished()
-  }
-
-  private val transitionPulseCallback = Choreographer.FrameCallback {
-    pulseScheduled = false
-    var anyRefreshed = false
-    for (scope in activeContentScopes) {
-      if (scope.refreshTransitionFrame()) {
-        anyRefreshed = true
-      }
-    }
-    if (anyRefreshed) {
-      content.bumpVersion()
+  private val contentFrameCallback by lazy(LazyThreadSafetyMode.NONE) {
+    Choreographer.FrameCallback {
+      contentFrameCallbackScheduled = false
       content.notifyPublished()
     }
-    if (SystemClock.uptimeMillis() < pulseDeadlineUptimeMs && activeContentScopes.isNotEmpty()) {
-      scheduleTransitionPulseFrame()
+  }
+
+  private val transitionPulseCallback by lazy(LazyThreadSafetyMode.NONE) {
+    Choreographer.FrameCallback {
+      pulseScheduled = false
+      var anyRefreshed = false
+      for (scope in activeContentScopes) {
+        if (scope.refreshTransitionFrame()) {
+          anyRefreshed = true
+        }
+      }
+      if (anyRefreshed) {
+        content.bumpVersion()
+        content.notifyPublished()
+      }
+      if (SystemClock.uptimeMillis() < pulseDeadlineUptimeMs && activeContentScopes.isNotEmpty()) {
+        scheduleTransitionPulseFrame()
+      }
     }
   }
 
