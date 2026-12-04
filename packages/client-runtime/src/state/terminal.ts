@@ -7,9 +7,14 @@ import {
   type TerminalResizeInput,
   type TerminalSummary,
   type TerminalWriteInput,
-  type ThreadId,
+  ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
+import {
+  buildSystemMonitorBootstrapChunks,
+  extractSystemMonitorSamples,
+  type SystemMonitorSample,
+} from "@t3tools/shared/systemMonitor";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -28,7 +33,9 @@ import {
   applyTerminalAttachStreamEvent,
   applyTerminalMetadataStreamEvent,
   EMPTY_TERMINAL_BUFFER_STATE,
+  INITIAL_TERMINAL_OUTPUT_CURSOR,
   nextTerminalAttachSeedState,
+  readTerminalOutputUpdate,
   type TerminalBufferState,
 } from "./terminalSession.ts";
 import { terminalOutputText } from "./terminalOutput.ts";
@@ -474,3 +481,182 @@ export function createTerminalSession(
 }
 
 export * from "./terminalSession.ts";
+
+const SYSTEM_MONITOR_THREAD_ID = ThreadId.make("__glasscode_system_monitor__");
+export const SYSTEM_MONITOR_INTERVAL_MS = 2_000;
+/** Three minutes of history at the sample interval. */
+export const SYSTEM_MONITOR_HISTORY = 90;
+const FIRST_SAMPLE_TIMEOUT_MS = 25_000;
+const SHELL_READY_FALLBACK_MS = 650;
+const SUBSHELL_SETTLE_MS = 250;
+const CHUNK_BATCH_SIZE = 3;
+const CHUNK_PACING_MS = 20;
+let systemMonitorSessionSeq = 0;
+
+export type SystemMonitorStatus = "idle" | "starting" | "live" | "unsupported" | "error";
+
+export interface SystemMonitorState {
+  readonly status: SystemMonitorStatus;
+  readonly samples: readonly SystemMonitorSample[];
+}
+
+export const IDLE_SYSTEM_MONITOR_STATE: SystemMonitorState = { status: "idle", samples: [] };
+
+export function resolveSystemMonitorCwd(input: {
+  readonly scratchWorkspaceRoot?: string | null | undefined;
+  readonly cwd?: string | null | undefined;
+  readonly workspaceRoots?: readonly string[];
+}): string | null {
+  const scratch = input.scratchWorkspaceRoot?.trim();
+  if (scratch) return scratch;
+  const serverCwd = input.cwd?.trim();
+  if (serverCwd) return serverCwd;
+  for (const root of input.workspaceRoots ?? []) {
+    const trimmed = root.trim();
+    if (trimmed) return trimmed;
+  }
+  return null;
+}
+
+const monitorDelay = (ms: number) =>
+  new Promise<void>((resolve) => {
+    // @effect-diagnostics-next-line globalTimers:off - Imperative ConPTY pacing runs outside an Effect runtime.
+    setTimeout(resolve, ms);
+  });
+
+export function startSystemMonitorSession<R, E>(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly terminalAtoms: Pick<
+    ReturnType<typeof createTerminalEnvironmentAtoms<R, E>>,
+    "open" | "observe" | "write" | "close"
+  >;
+  readonly intervalMs?: number;
+  readonly historyLimit?: number;
+  readonly onUpdate: (updater: (current: SystemMonitorState) => SystemMonitorState) => void;
+}): () => void {
+  const intervalMs = input.intervalMs ?? SYSTEM_MONITOR_INTERVAL_MS;
+  const historyLimit = input.historyLimit ?? SYSTEM_MONITOR_HISTORY;
+  const target = {
+    threadId: SYSTEM_MONITOR_THREAD_ID,
+    terminalId: `system-monitor-${(++systemMonitorSessionSeq).toString(36)}`,
+  };
+  let disposed = false;
+  let receivedSample = false;
+  let unsubscribe: (() => void) | null = null;
+  let cursor = INITIAL_TERMINAL_OUTPUT_CURSOR;
+  let pending = "";
+  let resolveShellReady: (() => void) | null = null;
+  const shellReadyPromise = new Promise<void>((resolve) => {
+    resolveShellReady = resolve;
+  });
+  // @effect-diagnostics-next-line globalTimers:off - React hook cleanup owns and clears this fallback timer.
+  const shellFallbackTimer = setTimeout(() => resolveShellReady?.(), SHELL_READY_FALLBACK_MS);
+  // @effect-diagnostics-next-line globalTimers:off - React hook cleanup owns and clears this sample deadline timer.
+  const firstSampleTimer = setTimeout(() => {
+    if (!disposed) {
+      input.onUpdate((current) =>
+        current.status === "idle" ? { ...current, status: "unsupported" } : current,
+      );
+    }
+  }, FIRST_SAMPLE_TIMEOUT_MS);
+
+  void (async () => {
+    const opened = await runAtomCommand(
+      input.registry,
+      input.terminalAtoms.open,
+      {
+        environmentId: input.environmentId,
+        input: { ...target, cwd: input.cwd, cols: 500, rows: 12 },
+      },
+      { reportFailure: false },
+    );
+    if (opened._tag === "Success" && disposed) {
+      void runAtomCommand(
+        input.registry,
+        input.terminalAtoms.close,
+        { environmentId: input.environmentId, input: { ...target, deleteHistory: true } },
+        { reportFailure: false },
+      );
+      return;
+    }
+    if (disposed) return;
+    if (opened._tag !== "Success") {
+      input.onUpdate(() => ({ status: "error", samples: [] }));
+      return;
+    }
+    const observeAtom = input.terminalAtoms.observe({
+      environmentId: input.environmentId,
+      input: target,
+    });
+    unsubscribe = input.registry.subscribe(observeAtom, (result) => {
+      if (!AsyncResult.isSuccess(result)) return;
+      const update = readTerminalOutputUpdate(result.value.output, cursor);
+      cursor = update.cursor;
+      if (update.type === "none") return;
+      resolveShellReady?.();
+      const { samples, rest } = extractSystemMonitorSamples(
+        update.type === "reset" ? update.data : pending + update.data,
+      );
+      pending = rest;
+      if (samples.length === 0) return;
+      receivedSample = true;
+      input.onUpdate((current) => ({
+        status: "live",
+        samples: [...current.samples, ...samples].slice(-historyLimit),
+      }));
+    });
+
+    await shellReadyPromise;
+    if (disposed) return;
+
+    const sendBootstrap = async (): Promise<boolean> => {
+      const [launchCmd, ...scriptLines] = buildSystemMonitorBootstrapChunks(intervalMs);
+      if (!launchCmd) return false;
+      const launchWrite = await runAtomCommand(
+        input.registry,
+        input.terminalAtoms.write,
+        { environmentId: input.environmentId, input: { ...target, data: launchCmd } },
+        { reportFailure: false },
+      );
+      if (launchWrite._tag !== "Success" || disposed) return false;
+      await monitorDelay(SUBSHELL_SETTLE_MS);
+      for (let index = 0; index < scriptLines.length; index += CHUNK_BATCH_SIZE) {
+        if (disposed || receivedSample) return true;
+        const batch = scriptLines.slice(index, index + CHUNK_BATCH_SIZE).join("");
+        const written = await runAtomCommand(
+          input.registry,
+          input.terminalAtoms.write,
+          { environmentId: input.environmentId, input: { ...target, data: batch } },
+          { reportFailure: false },
+        );
+        if (written._tag !== "Success" || disposed) return false;
+        await monitorDelay(CHUNK_PACING_MS);
+      }
+      return true;
+    };
+
+    const sent = await sendBootstrap();
+    if (!sent || disposed) return;
+    await monitorDelay(7_000);
+    if (!disposed && !receivedSample) {
+      await sendBootstrap();
+    }
+  })();
+
+  return () => {
+    disposed = true;
+    resolveShellReady?.();
+    clearTimeout(shellFallbackTimer);
+    clearTimeout(firstSampleTimer);
+    unsubscribe?.();
+    void runAtomCommand(
+      input.registry,
+      input.terminalAtoms.close,
+      { environmentId: input.environmentId, input: { ...target, deleteHistory: true } },
+      { reportFailure: false },
+    );
+    input.onUpdate(() => IDLE_SYSTEM_MONITOR_STATE);
+  };
+}

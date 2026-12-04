@@ -167,6 +167,10 @@
       "types": "./src/terminalOutput.ts",
       "import": "./src/terminalOutput.ts"
     },
+    "./systemMonitor": {
+      "types": "./src/systemMonitor.ts",
+      "import": "./src/systemMonitor.ts"
+    },
     "./notebookOutput": {
       "types": "./src/notebookOutput.ts",
       "import": "./src/notebookOutput.ts"

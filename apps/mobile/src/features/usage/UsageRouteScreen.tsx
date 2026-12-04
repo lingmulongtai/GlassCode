@@ -355,7 +355,9 @@ function UsageScreen(props: {
             >
               {showingSystem ? (
                 <SystemMonitorSection
-                  environments={environments}
+                  environments={
+                    selectedEnvironments.length > 0 ? selectedEnvironments : environments
+                  }
                   active={isFocused && appActive && !headerOnly}
                   wide={wide}
                 />

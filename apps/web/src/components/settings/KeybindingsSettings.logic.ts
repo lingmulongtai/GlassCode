@@ -25,15 +25,20 @@ import {
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
+const usageMetricCommands = METRIC_OPTIONS.flatMap((option) =>
+  "command" in option && option.command ? [option.command] : [],
+);
+
 // Rank every usage command; mixing rank and alphabetical comparisons makes order input-dependent.
 const usageCommandOrder = new Map<KeybindingCommand, number>(
   [
     "usage.open" as const,
-    ...[...METRIC_OPTIONS, ...WINDOW_OPTIONS].map((option) => option.command),
+    ...usageMetricCommands,
+    ...WINDOW_OPTIONS.map((option) => option.command),
   ].map((command, index) => [command, index]),
 );
 
-const firstUsageCommand = METRIC_OPTIONS[0].command;
+const firstUsageCommand = usageMetricCommands[0] ?? ("usage.cost" as const);
 
 function compareCommands(
   left: KeybindingCommand,
@@ -537,9 +542,14 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.undo": msg("Thread: Undo"),
 };
 
+type UsageMetricShortcutCommand = Extract<
+  (typeof METRIC_OPTIONS)[number],
+  { readonly command: KeybindingCommand }
+>["command"];
+
 // Whole labels: search titles keep the encoded message, which cannot nest another one.
 const USAGE_COMMAND_LABELS: Record<
-  (typeof METRIC_OPTIONS)[number]["command"] | (typeof WINDOW_OPTIONS)[number]["command"],
+  UsageMetricShortcutCommand | (typeof WINDOW_OPTIONS)[number]["command"],
   string
 > = {
   "usage.cost": msg("Usage: Cost"),

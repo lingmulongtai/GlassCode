@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { readUsagePagePreferences, saveUsagePagePreferences } from "./usagePagePreferences";
+import { METRIC_OPTIONS } from "./usageShortcuts";
 
 const key = "t3code:usage-page-preferences:v1";
 let values: Map<string, string>;
@@ -27,6 +28,10 @@ describe("Usage page preferences", () => {
   it("round-trips hidden providers and reads older saves without them", () => {
     saveUsagePagePreferences({ metric: "cost", windowDays: 7, hiddenProviders: ["codex"] });
     expect(readUsagePagePreferences().hiddenProviders).toEqual(["codex"]);
+
+    saveUsagePagePreferences({ metric: "system", windowDays: 30 });
+    expect(readUsagePagePreferences().metric).toBe("system");
+    expect(METRIC_OPTIONS.some((option) => option.value === "system")).toBe(true);
 
     values.set(key, '{"metric":"tokens","windowDays":30}');
     expect(readUsagePagePreferences()).toEqual({ metric: "tokens", windowDays: 30 });

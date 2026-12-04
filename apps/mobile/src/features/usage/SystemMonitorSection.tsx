@@ -8,7 +8,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { cn } from "../../lib/cn";
-import type { SystemMonitorSample } from "./systemMonitor";
+import {
+  formatSystemBytes,
+  formatSystemRate,
+  formatSystemUptime,
+  type SystemMonitorSample,
+} from "./systemMonitor";
 import { SYSTEM_MONITOR_HISTORY, useSystemMonitor } from "./useSystemMonitor";
 
 const COLORS = {
@@ -22,26 +27,7 @@ const COLORS = {
 
 const SPARK_HEIGHT = 44;
 
-function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = Math.max(0, bytes);
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value >= 100 || unit === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
-}
-
-const formatRate = (bytesPerSecond: number) => `${formatBytes(bytesPerSecond)}/s`;
 const percent = (value: number) => `${Math.round(value)}%`;
-
-function formatUptime(seconds: number): string {
-  const days = Math.floor(seconds / 86_400);
-  const hours = Math.floor((seconds % 86_400) / 3_600);
-  const minutes = Math.floor((seconds % 3_600) / 60);
-  return days > 0 ? `${days}d ${hours}h` : `${hours}h ${minutes}m`;
-}
 
 /** Line + area over the history window; `max` null scales to the largest value shown. */
 function Sparkline(props: {
@@ -150,6 +136,7 @@ export function SystemMonitorSection(props: {
   readonly environments: readonly {
     readonly environmentId: EnvironmentId;
     readonly label: string;
+    readonly isConnected?: boolean;
   }[];
   readonly active: boolean;
   readonly wide: boolean;
@@ -158,6 +145,7 @@ export function SystemMonitorSection(props: {
   const [chosen, setChosen] = useState<EnvironmentId | null>(null);
   const environmentId =
     props.environments.find((environment) => environment.environmentId === chosen)?.environmentId ??
+    props.environments.find((environment) => environment.isConnected)?.environmentId ??
     props.environments[0]?.environmentId ??
     null;
   const { status, samples } = useSystemMonitor(environmentId, props.active);
@@ -217,7 +205,7 @@ export function SystemMonitorSection(props: {
         title={gt("Memory")}
         color={COLORS.mem}
         value={percent(memFraction * 100)}
-        detail={`${formatBytes(mem.used)} / ${formatBytes(mem.total)}`}
+        detail={`${formatSystemBytes(mem.used)} / ${formatSystemBytes(mem.total)}`}
         chart={
           <Sparkline
             max={100}
@@ -239,7 +227,7 @@ export function SystemMonitorSection(props: {
             gpu.temp !== null ? `${Math.round(gpu.temp)}°C` : null,
             gpu.power !== null ? `${gpu.power.toFixed(1)} W` : null,
             gpu.memUsed !== null && gpu.memTotal
-              ? `${formatBytes(gpu.memUsed)} / ${formatBytes(gpu.memTotal)}`
+              ? `${formatSystemBytes(gpu.memUsed)} / ${formatSystemBytes(gpu.memTotal)}`
               : null,
           ]
             .filter(Boolean)
@@ -257,8 +245,8 @@ export function SystemMonitorSection(props: {
         color={COLORS.disk}
         value={percent(disk.active)}
         detail={gt("Read {read} · Write {write}", {
-          read: formatRate(disk.read),
-          write: formatRate(disk.write),
+          read: formatSystemRate(disk.read),
+          write: formatSystemRate(disk.write),
         })}
         chart={
           <Sparkline
@@ -270,8 +258,8 @@ export function SystemMonitorSection(props: {
       <MetricCard
         title={gt("Network")}
         color={COLORS.down}
-        value={`↓ ${formatRate(net.down)}`}
-        detail={`↑ ${formatRate(net.up)}`}
+        value={`↓ ${formatSystemRate(net.down)}`}
+        detail={`↑ ${formatSystemRate(net.up)}`}
         chart={
           <Sparkline
             max={null}
@@ -329,8 +317,8 @@ export function SystemMonitorSection(props: {
               </Text>
               <Text className="text-xs tabular-nums text-foreground-muted">
                 {gt("{free} free of {size}", {
-                  free: formatBytes(volume.free),
-                  size: formatBytes(volume.size),
+                  free: formatSystemBytes(volume.free),
+                  size: formatSystemBytes(volume.size),
                 })}
               </Text>
             </View>
@@ -355,7 +343,7 @@ export function SystemMonitorSection(props: {
                 {`${process.cpu.toFixed(1)}%`}
               </Text>
               <Text className="w-16 text-right text-xs tabular-nums text-foreground-muted">
-                {formatBytes(process.mem)}
+                {formatSystemBytes(process.mem)}
               </Text>
             </View>
           ))}
@@ -369,7 +357,7 @@ export function SystemMonitorSection(props: {
             cores: latest.static.cores,
             threads: latest.static.threads,
             processes: latest.processes,
-            uptime: formatUptime(latest.uptime),
+            uptime: formatSystemUptime(latest.uptime),
           })}
         </Text>
         {gpu ? <Text className="text-xs text-foreground-muted">{gpu.name}</Text> : null}
