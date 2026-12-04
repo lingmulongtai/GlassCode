@@ -20,7 +20,12 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
+import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+} from "../settings/appearance/AppearancePreferencesProvider";
 import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
@@ -76,7 +81,9 @@ function EdgeDictationPill(props: {
   const voice = useGlobalVoiceInput();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { fabSize } = useAndroidControlSizing();
+  const { fabSize, scale } = useAndroidControlSizing();
+  const floatingTabs = useAndroidFloatingTabs();
+  const tabCount = useEnabledNavigationTabs().length;
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const { expanded, onExpandedChange: setExpanded } = props;
@@ -93,10 +100,17 @@ function EdgeDictationPill(props: {
     opacity: interpolate(progress.value, [0.3, 1], [0, 1], Extrapolation.CLAMP),
   }));
 
+  // Sit above the New thread FAB, which floats above the tab bar in the One UI layout.
+  const floatingBarHeight = Math.max(
+    60,
+    floatingTabsMetrics(tabCount + 1, scale, fabSize, width - insets.left - insets.right).height,
+  );
   const bottom =
-    Platform.OS === "android"
-      ? Math.max(insets.bottom, 16) + 16 + fabSize + 12
-      : Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE;
+    Platform.OS !== "android"
+      ? Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE
+      : floatingTabs
+        ? insets.bottom + FLOATING_TABS.bottom + floatingBarHeight + 12 + fabSize + 12
+        : Math.max(insets.bottom, 16) + 16 + fabSize + 12;
 
   const gt = useGT();
   const resolveMessage = useMessages();
