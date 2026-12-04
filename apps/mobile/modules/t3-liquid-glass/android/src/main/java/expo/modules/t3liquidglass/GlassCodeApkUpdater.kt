@@ -1,5 +1,6 @@
 package expo.modules.t3liquidglass
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -199,6 +200,24 @@ object GlassCodeApkUpdater {
     }
   }
 
+  internal fun isSelfInstallerPackage(
+    packageName: String,
+    installingPackage: String?,
+    initiatingPackage: String?,
+  ): Boolean = installingPackage == packageName || initiatingPackage == packageName
+
+  private fun isSelfInstallerOfRecord(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+    val sourceInfo = runCatching {
+      context.packageManager.getInstallSourceInfo(context.packageName)
+    }.getOrNull() ?: return false
+    return isSelfInstallerPackage(
+      packageName = context.packageName,
+      installingPackage = sourceInfo.installingPackageName,
+      initiatingPackage = sourceInfo.initiatingPackageName,
+    )
+  }
+
   fun installApk(context: Context, filePathOrUri: String): String {
     if (!canRequestPackageInstalls(context)) {
       openUnknownSourcesSettings(context)
@@ -206,16 +225,22 @@ object GlassCodeApkUpdater {
     }
 
     val apkFile = resolveCachedApkFile(context, filePathOrUri)
-    val packageInstallerOk = runCatching {
-      commitWithPackageInstaller(context, apkFile)
-      true
-    }.getOrDefault(false)
-
-    if (packageInstallerOk) {
-      return "installing"
+    if (isSelfInstallerOfRecord(context)) {
+      val packageInstallerOk = runCatching {
+        commitWithPackageInstaller(context, apkFile)
+        true
+      }.getOrDefault(false)
+      if (packageInstallerOk) {
+        return "installing"
+      }
     }
 
-    // Fallback to ACTION_VIEW + FileProvider if an OEM PackageInstaller session fails.
+    // Without self-installer ownership, Android ignores USER_ACTION_NOT_REQUIRED and routes
+    // confirmation through a BroadcastReceiver where Android 14+ BAL can block it silently.
+    return launchSystemPackageInstaller(context, apkFile)
+  }
+
+  private fun launchSystemPackageInstaller(context: Context, apkFile: File): String {
     val contentUri = FileProvider.getUriForFile(
       context,
       "${context.packageName}.FileSystemFileProvider",
@@ -223,7 +248,10 @@ object GlassCodeApkUpdater {
     )
     val intent = Intent(Intent.ACTION_VIEW).apply {
       setDataAndType(contentUri, "application/vnd.android.package-archive")
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      if (context !is Activity) {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
     }
     context.startActivity(intent)
     return "launched"

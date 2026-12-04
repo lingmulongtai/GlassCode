@@ -228,4 +228,19 @@ class GlassLogicTest {
     assertEquals(null, GlassCodeApkUpdater.normalizeSha256("sha256:short"))
     assertEquals(null, GlassCodeApkUpdater.normalizeSha256("g".repeat(64)))
   }
+
+  @Test
+  fun apkUpdaterDetectsSelfInstallerOwnership() {
+    val pkg = "com.lingmulongtai.glasscode"
+    assertTrue(GlassCodeApkUpdater.isSelfInstallerPackage(pkg, pkg, null))
+    assertTrue(GlassCodeApkUpdater.isSelfInstallerPackage(pkg, "com.android.packageinstaller", pkg))
+    assertFalse(
+      GlassCodeApkUpdater.isSelfInstallerPackage(
+        pkg,
+        "com.google.android.packageinstaller",
+        "com.sec.android.app.myfiles",
+      ),
+    )
+    assertFalse(GlassCodeApkUpdater.isSelfInstallerPackage(pkg, null, null))
+  }
 }

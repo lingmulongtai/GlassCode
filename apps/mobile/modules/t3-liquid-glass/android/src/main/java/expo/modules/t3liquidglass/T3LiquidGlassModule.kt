@@ -6,6 +6,7 @@ import android.os.Looper
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.functions.Queues
+import java.lang.ref.WeakReference
 
 class T3LiquidGlassModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -15,6 +16,13 @@ class T3LiquidGlassModule : Module() {
 
   private val applyPagerPositionRunnable = Runnable {
     T3GlassRuntimeState.updateLivePagerPosition(pendingPagerPosition)
+  }
+
+  private fun launchApkInstall(filePathOrUri: String): String {
+    val activity = appContext.currentActivity
+    val context = activity ?: appContext.reactContext ?: error("The app is not active.")
+    GlassCodeApkInstallReceiver.foregroundActivityRef = activity?.let(::WeakReference)
+    return GlassCodeApkUpdater.installApk(context, filePathOrUri)
   }
 
   override fun definition() = ModuleDefinition {
@@ -106,13 +114,11 @@ class T3LiquidGlassModule : Module() {
     }
 
     AsyncFunction("installApk") { filePathOrUri: String ->
-      val context = appContext.currentActivity ?: appContext.reactContext ?: error("The app is not active.")
-      GlassCodeApkUpdater.installApk(context, filePathOrUri)
+      launchApkInstall(filePathOrUri)
     }
 
     AsyncFunction("openApkInstaller") { fileUri: String ->
-      val context = appContext.currentActivity ?: appContext.reactContext ?: error("The app is not active.")
-      GlassCodeApkUpdater.installApk(context, fileUri)
+      launchApkInstall(fileUri)
     }
 
     View(T3GlassWallpaperView::class) {

@@ -1,10 +1,12 @@
 package expo.modules.t3liquidglass
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import java.lang.ref.WeakReference
 
 /**
  * Receives Android PackageInstaller session commit callbacks and launches the system confirmation
@@ -21,9 +23,15 @@ class GlassCodeApkInstallReceiver : BroadcastReceiver() {
           onInstallStatus?.invoke("failed", "Missing installer confirmation intent.")
           return
         }
-        confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val foregroundActivity =
+          foregroundActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
         val launched = runCatching {
-          context.startActivity(confirmIntent)
+          if (foregroundActivity != null) {
+            // Launching from the active Activity avoids Android 14+ BAL blocks on BroadcastReceivers.
+            foregroundActivity.startActivity(Intent(confirmIntent))
+          } else {
+            context.startActivity(Intent(confirmIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          }
           true
         }.getOrElse { error ->
           onInstallStatus?.invoke("failed", error.message ?: "Failed to open Android installer.")
@@ -59,5 +67,8 @@ class GlassCodeApkInstallReceiver : BroadcastReceiver() {
   companion object {
     @Volatile
     var onInstallStatus: ((status: String, message: String?) -> Unit)? = null
+
+    @Volatile
+    var foregroundActivityRef: WeakReference<Activity>? = null
   }
 }
