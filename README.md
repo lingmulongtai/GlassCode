@@ -5,7 +5,7 @@
     An unofficial Android fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> featuring a Jetpack Compose Liquid Glass UI, an integrated GitHub dashboard, Android tablet split-view improvements, and automated signed APK releases.
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.25)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.26)</a>
     ·
     <a href="#original-t3-code-vs-glasscode-dark-liquid-glass">UI Comparison</a>
     ·
@@ -159,6 +159,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **Working Glass Refraction & Header Radius (`v2.4.26`)**: The Liquid Glass lens shader compiles again with CodexBar-android's exact AGSL lens, so every Dev glass tuning slider now visibly changes the glass, headers use CodexBar's header material, and Appearance > Liquid Glass adds a Header corner radius slider.
 - **CodexBar Dev Settings & Glass Defaults (`v2.4.25`)**: Dev glass tuning now follows CodexBar-android's Dev settings layout with group chips and a live glass preview, cards ship CodexBar's tuned glass defaults again, vertical scrolls that start on a glass slider no longer change its value, and the GitHub sign-in sits in a CodexBar-style card.
 - **Dictation, Voice Pill & Slider Fixes (`v2.4.24`)**: Android dictation now rides out brief zero-sample microphone reads instead of failing with `The microphone stopped supplying audio.`, the recording pill floats above the New thread button with floating tabs, and lifted glass slider thumbs are no longer clipped at either end while pressing the track jumps the thumb under the finger like CodexBar-android.
 - **CodexBar Strong-Refraction Header & Tab Bar, Cross-Tab Live Backdrop & ASCII Performance (`v2.4.23`)**: Restored `CodexBar-android`'s clear, unblurred strong-refraction `GlassPageHeader` (`blurRadius: 0`, `refraction: 0.55`, `bendReachScale: 4`, deep top-to-clear vertical scrim) and crisp `3dp` smoked-glass bottom `GlassNavigationBar` (`refraction: 0.56`, `bendReachScale: 1.6`); fixed the bug where the tab bar froze on a still background after leaving **Chats** by holding strong listener registrations in `T3GlassBackdropRegistry`, hoisting a stationary `T3GlassBackdropScopeView` across workspace tabs and settings transitions with multi-scope spatial compositing and `Choreographer` transition pulses, and invalidating on descendant updates; and eliminated heavy per-card `RenderEffect` shaders during ASCII Animals mode while adding low-latency `desynchronized` `#world` rendering, `0.35x` `#bokeh` buffering, and tap-only WebView IPC without altering the visual look.
@@ -182,7 +183,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.25.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.26.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
