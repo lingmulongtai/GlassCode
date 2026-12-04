@@ -3,6 +3,7 @@ package expo.modules.t3liquidglass
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.asComposeRenderEffect
 
@@ -10,7 +11,9 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 @RequiresApi(33)
 class GlassLens {
   private val shader: RuntimeShader? by lazy(LazyThreadSafetyMode.NONE) {
-    runCatching { RuntimeShader(SOURCE) }.getOrNull()
+    runCatching { RuntimeShader(SOURCE) }
+      .onFailure { Log.e("T3GlassLens", "AGSL lens failed to compile; falling back to blur", it) }
+      .getOrNull()
   }
   private var previous: Parameters? = null
   private var cachedAndroidEffect: RenderEffect? = null
@@ -81,12 +84,12 @@ class GlassLens {
       activeShader.setFloatUniform("nodeSize", width, nodeHeight)
       activeShader.setFloatUniform("coordOffsetY", coordOffsetY)
       activeShader.setFloatUniform("corners", topLeft, topRight, bottomRight, bottomLeft)
-      activeShader.setFloatUniform("bend", bend)
+      // CodexBar-android applies reach as a bend multiplier.
+      activeShader.setFloatUniform("bend", bend * clampedReach)
       activeShader.setFloatUniform("dispersion", dispersion)
       activeShader.setFloatUniform("rimShine", rimShine)
       activeShader.setFloatUniform("saturation", saturation)
       activeShader.setFloatUniform("density", density)
-      activeShader.setFloatUniform("reach", clampedReach)
       val lens = RenderEffect.createRuntimeShaderEffect(activeShader, "backdrop")
       if (blur > 0f) {
         RenderEffect.createChainEffect(
@@ -152,7 +155,6 @@ class GlassLens {
       uniform float rimShine;
       uniform float saturation;
       uniform float density;
-      uniform float reach;
 
       float2 bounded(float2 p) {
           return clamp(p, float2(0.5), nodeSize - float2(0.5));
@@ -172,23 +174,19 @@ class GlassLens {
           } else {
               normal = q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y));
           }
-          float bandScale = clamp(reach, 0.25, 1.35);
-          float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5 * bandScale);
-          float effectiveBend = bend * (reach / bandScale);
+          float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5);
           float edge = 1.0 - smoothstep(0.0, band, max(0.0, -distance));
-          float2 shift = -normal * edge * edge * band * effectiveBend;
+          float2 shift = -normal * edge * edge * band * bend;
           half4 middle = backdrop.eval(bounded(coord + shift));
           half red = backdrop.eval(bounded(coord + shift * (1.0 + 0.1 * dispersion))).r;
           half blue = backdrop.eval(bounded(coord + shift * (1.0 - 0.1 * dispersion))).b;
           half3 colour = half3(red, middle.g, blue);
           half luminance = dot(colour, half3(0.2126, 0.7152, 0.0722));
           colour = mix(half3(luminance), colour, half(saturation));
-          float gleam = (1.0 - smoothstep(0.0, 1.4 * density, abs(distance)))
-              * (0.42 + 0.58 * pow(abs(dot(normal, normalize(float2(-1.0, -1.0)))), 1.6));
-          half s = half(clamp(gleam * rimShine, 0.0, 1.0));
-          half outAlpha = middle.a * (1.0h - s) + s;
-          colour = colour * (1.0h - s) + half3(s);
-          return half4(clamp(colour, half3(0.0), half3(outAlpha)), outAlpha);
+          float gleam = (1.0 - smoothstep(0.0, 1.2 * density, abs(distance)))
+              * pow(abs(dot(normal, normalize(float2(-1.0, -1.0)))), 2.0);
+          colour = mix(colour, half3(middle.a), half(gleam * rimShine));
+          return half4(clamp(colour, half3(0.0), half3(middle.a)), middle.a);
       }
     """
   }
