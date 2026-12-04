@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.18"
+            VERSION="2.4.19"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -339,8 +339,8 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **Live System Monitor in Usage**: A new **System** tab next to Cost, Tokens, and Limits shows the connected Windows PC in real time, like Task Manager: CPU (total, clock, per-core), memory, GPU (utilization, temperature, power, VRAM via \`nvidia-smi\`), disk activity and read/write speed, network download/upload, drive capacity, top processes, uptime, and battery, with three-minute history graphs. It runs over a temporary terminal on the connected PC, so no server update is needed, and stops when you leave the tab.
-          - **ASCII Animals Animated Background (Labs)**: Optional animated background from the open-source ASCII Animals extension, drawn by its unmodified renderer with every upstream tweak; Unsplash stays the default.
+          - **ASCII Animals Fullscreen Background Fix**: Fixed a \`react-native-webview\` container layout bug that pushed the app into the bottom half of the screen, unmounted the opaque fallback wallpaper while ASCII Animals is active, and tuned translucent smoked-glass cards, headers, and chat canvas veils so the animated scene shines behind every screen.
+          - **Live System Monitor in Usage**: Real-time **System** tab next to Cost, Tokens, and Limits with CPU (per-core), memory, GPU (\`nvidia-smi\`), disk, network, drive capacity, top processes, uptime, and battery graphs for the connected Windows PC.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
