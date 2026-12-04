@@ -148,7 +148,9 @@ export function normalizeGlassDeveloperSettings(raw: unknown): GlassDeveloperSet
     animationSpeed: normalizeAppAnimationSpeed(record.animationSpeed),
     // Builds that briefly shipped empty card defaults stored {}; CodexBar has no such state.
     containers:
-      Object.keys(containers).length === 0 ? DEFAULT_GLASS_DEVELOPER_SETTINGS.containers : containers,
+      Object.keys(containers).length === 0
+        ? DEFAULT_GLASS_DEVELOPER_SETTINGS.containers
+        : containers,
     header: normalizeGlassTuning(record.header),
     navigation: normalizeGlassTuning(record.navigation),
     controls: normalizeGlassTuning(record.controls),

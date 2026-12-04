@@ -27,6 +27,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
 const SPEED_PRESETS = [0.5, 1, 2] as const;
+const PREVIEW_SPECIMEN = "Aa";
 
 function formatSpeed(value: number): string {
   return `${value.toFixed(2)}×`;
@@ -159,7 +160,7 @@ export function SettingsDevGlassRouteScreen() {
         >
           <View className="items-center gap-2">
             <Text textRole="display" className="font-t3-bold text-foreground">
-              Aa
+              {PREVIEW_SPECIMEN}
             </Text>
             <Text textRole="footnote" className="font-t3-medium text-foreground">
               {gt("Live glass preview")}
@@ -202,12 +203,22 @@ export function SettingsDevGlassRouteScreen() {
                     dark={isDark}
                     onValueChange={(event) => {
                       previewGlassSettings(
-                        withGlassParameter(glassSettings, group, parameter, event.nativeEvent.value),
+                        withGlassParameter(
+                          glassSettings,
+                          group,
+                          parameter,
+                          event.nativeEvent.value,
+                        ),
                       );
                     }}
                     onValueChangeFinished={(event) => {
                       saveGlassSettings(
-                        withGlassParameter(glassSettings, group, parameter, event.nativeEvent.value),
+                        withGlassParameter(
+                          glassSettings,
+                          group,
+                          parameter,
+                          event.nativeEvent.value,
+                        ),
                       );
                     }}
                     style={{ width: "100%", height: 48 }}

@@ -82,9 +82,7 @@ export function SettingsScreen(
     <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
       <ScreenScrollViewMaxWidth value={detailMaxWidth}>
         <ScreenScrollViewSurface value={surfaceClassName}>
-          <SettingsScreenContent>
-            {props.children}
-          </SettingsScreenContent>
+          <SettingsScreenContent>{props.children}</SettingsScreenContent>
         </ScreenScrollViewSurface>
       </ScreenScrollViewMaxWidth>
     </ScreenScrollViewBottomInset>
