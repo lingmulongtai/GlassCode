@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.21"
+            VERSION="2.4.22"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -166,6 +166,9 @@ jobs:
             src/lib/mobileTheme.test.ts \
             src/lib/rootNavigation.test.ts \
             src/components/ui/OverlayPortal.test.tsx \
+            src/components/ui/WorkspaceAppBar.android.test.tsx \
+            src/components/ui/AppBar.android.test.tsx \
+            src/features/liquid-glass/AsciiAnimalsBackdrop.test.tsx \
             src/features/github/githubDashboardModel.test.ts \
             src/features/layout/workspace/navigation-tab-order.test.ts \
             src/features/updates/github-apk-updates.test.ts \
@@ -341,9 +344,9 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **Android Tablet Split-View & Startup Navigation Crash Fix**: Wrapped \`AppContent\` in a safe \`NavigationContainerRefContext\` fallback backed by \`rootNavigationRef\` so root-level portals, dialogs, and coordinators never throw \`Couldn't find a navigation object. Is your component inside NavigationContainer?\` before or outside container attachment, and forwarded \`NavigationContainerRefContext\` + \`NavigationHelpersContext\` through \`<OverlayPortal>\` so Android tablet \`presentationEnvelope\` split-view panes (such as Galaxy Tab S11 Ultra) retain full navigation context inside portaled menus and overlays.
-          - **Android 14–16 / One UI Foreground APK Updater Fix**: Checked \`InstallSourceInfo\` installer-of-record ownership in \`GlassCodeApkUpdater\` and launched the foreground system package installer directly via \`FileProvider\` whenever user confirmation is required, plus routed \`STATUS_PENDING_USER_ACTION\` confirmation intents through the active foreground \`Activity\` first so Android 14+ background-activity restrictions cannot silently drop update prompts.
-          - **Startup Diagnostics**: Included the active app version in \`LaunchErrorBoundary\` (\`GlassCode startup error (vX.Y.Z)\`) for clearer crash triage.
+          - **CodexBar Strong-Refraction Header & Tab Bar**: Restored \`CodexBar-android\`'s unblurred, clear-bottom strong-refraction \`GlassPageHeader\` (\`blurRadius: 0\`, \`refraction: 0.55\`, \`bendReachScale: 4\`, top-black-to-clear vertical scrim) and smoked \`3dp\` \`GlassNavigationBar\` (\`refraction: 0.56\`, \`bendReachScale: 1.6\`), with \`bend * reach\` displacement restored in \`GlassLens\`.
+          - **Live Tab Bar Backdrop Across All Tabs**: Fixed the issue where the floating tab bar turned into a frozen still image on **GitHub**, **Usage**, and **Settings** after leaving **Chats** by replacing weak-referenced backdrop listeners that ART GC dropped on tab allocation, hosting a stationary \`T3GlassBackdropScopeView\` across \`WorkspaceTabPanes\` / \`AndroidSettingsStackStage\` with multi-scope spatial compositing, descendant invalidation hooks, and \`Choreographer\` transition frame pulses.
+          - **ASCII Animals Optimization (Zero Visual Compromise)**: Removed flat per-card \`RenderEffect\` shaders and idle pre-draw walks in \`T3GlassSurfaceView\` while keeping translucent gradient glass + specular rims intact, enabled low-latency \`desynchronized\` \`#world\` rendering, \`0.35x\` \`#bokeh\` canvas buffering, hidden-timer suppression, and tap-only WebView IPC.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
