@@ -130,6 +130,7 @@ class T3LiquidGlassModule : Module() {
       Prop("dark") { view: T3GlassWallpaperView, value: Boolean -> view.dark = value }
       Prop("wallpaperEnabled") { view: T3GlassWallpaperView, value: Boolean -> view.wallpaperEnabled = value }
       Prop("imageUri") { view: T3GlassWallpaperView, value: String? -> view.imageUri = value }
+      Prop("liveChildren") { view: T3GlassWallpaperView, value: Boolean -> view.liveChildren = value }
     }
 
     View(T3GlassBackdropScopeView::class) {
