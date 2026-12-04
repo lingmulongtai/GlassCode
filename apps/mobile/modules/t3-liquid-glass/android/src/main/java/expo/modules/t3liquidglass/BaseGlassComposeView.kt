@@ -28,6 +28,12 @@ abstract class BaseGlassComposeView(
   appContext: AppContext,
 ) : ExpoView(context, appContext) {
   override val shouldUseAndroidLayout: Boolean = true
+
+  init {
+    // Lifted thumbs and lenses grow past the control bounds, as in CodexBar-android.
+    clipChildren = false
+    clipToPadding = false
+  }
   private var composeHostView: ComposeView? = null
   private var boundLifecycleOwner: LifecycleOwner? = null
   private var needsLayoutOnAttach = false

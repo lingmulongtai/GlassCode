@@ -12,8 +12,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -320,50 +321,38 @@ private fun GlassSliderComposable(
       return range.start + span * directed
     }
 
+    fun moveTo(x: Float) {
+      val nextRaw = xToRaw(x)
+      rawValue = nextRaw
+      val selected = glassSliderValue(nextRaw, range, steps)
+      if (selected != latestValue) latestOnValueChange(selected)
+    }
+
+    // Like the Material slider CodexBar wraps: the thumb jumps under the finger on press, then follows it.
     val gestureModifier = Modifier
       .fillMaxSize()
       .pointerInput(enabled, range, steps, rtl, maxWidthPx) {
         if (!enabled) return@pointerInput
-        detectTapGestures(
-          onPress = {
-            pressed = true
-            tryAwaitRelease()
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false)
+          pressed = true
+          try {
+            moveTo(down.position.x)
+            val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+            if (drag != null) {
+              dragged = true
+              moveTo(drag.position.x)
+              horizontalDrag(drag.id) { change ->
+                change.consume()
+                moveTo(change.position.x)
+              }
+            }
+          } finally {
             pressed = false
-          },
-          onTap = { offset ->
-            val tapped = xToRaw(offset.x)
-            rawValue = tapped
-            val selected = glassSliderValue(tapped, range, steps)
-            if (selected != latestValue) latestOnValueChange(selected)
-            latestOnFinished(selected)
-          },
-        )
-      }
-      .pointerInput(enabled, range, steps, rtl, maxWidthPx) {
-        if (!enabled) return@pointerInput
-        detectHorizontalDragGestures(
-          onDragStart = { offset ->
-            dragged = true
-            val nextRaw = xToRaw(offset.x)
-            rawValue = nextRaw
-            val selected = glassSliderValue(nextRaw, range, steps)
-            if (selected != latestValue) latestOnValueChange(selected)
-          },
-          onHorizontalDrag = { change, _ ->
-            change.consume()
-            val nextRaw = xToRaw(change.position.x)
-            rawValue = nextRaw
-            val selected = glassSliderValue(nextRaw, range, steps)
-            if (selected != latestValue) latestOnValueChange(selected)
-          },
-          onDragEnd = {
             dragged = false
             latestOnFinished(glassSliderValue(rawValue, range, steps))
-          },
-          onDragCancel = {
-            dragged = false
-          },
-        )
+          }
+        }
       }
 
     val activeLens = lift > 0.01f
