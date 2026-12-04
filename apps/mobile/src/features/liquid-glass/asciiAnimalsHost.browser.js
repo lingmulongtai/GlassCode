@@ -36,6 +36,125 @@
     },
   });
 
+  var BOKEH_SCALE = 0.35;
+  var bokehCanvas = null;
+  var bokehEnabled = !settings || settings.bokeh !== false;
+  var bokehHasPixels = false;
+  var bokehLogicalW = 0;
+  var bokehLogicalH = 0;
+  var bokehBackingW = 0;
+  var bokehBackingH = 0;
+
+  function syncBokehDisplay() {
+    if (!bokehCanvas && typeof document !== "undefined") {
+      bokehCanvas = document.getElementById("bokeh");
+    }
+    if (!bokehCanvas || !bokehCanvas.style) return;
+    bokehCanvas.style.display = bokehEnabled ? "" : "none";
+  }
+
+  function installBokehScaling(canvas) {
+    if (!canvas || canvas.__t3BokehScaled) return;
+    canvas.__t3BokehScaled = true;
+    bokehCanvas = canvas;
+    var proto = Object.getPrototypeOf(canvas);
+    var widthDesc = proto ? Object.getOwnPropertyDescriptor(proto, "width") : null;
+    var heightDesc = proto ? Object.getOwnPropertyDescriptor(proto, "height") : null;
+    if (
+      widthDesc &&
+      widthDesc.get &&
+      widthDesc.set &&
+      heightDesc &&
+      heightDesc.get &&
+      heightDesc.set
+    ) {
+      Object.defineProperty(canvas, "width", {
+        configurable: true,
+        get: function () {
+          return bokehLogicalW || widthDesc.get.call(this);
+        },
+        set: function (val) {
+          bokehLogicalW = Math.max(0, Number(val) || 0);
+          var scaled = bokehLogicalW > 0 ? Math.max(1, Math.round(bokehLogicalW * BOKEH_SCALE)) : 0;
+          bokehBackingW = scaled;
+          widthDesc.set.call(this, scaled);
+          bokehHasPixels = false;
+        },
+      });
+      Object.defineProperty(canvas, "height", {
+        configurable: true,
+        get: function () {
+          return bokehLogicalH || heightDesc.get.call(this);
+        },
+        set: function (val) {
+          bokehLogicalH = Math.max(0, Number(val) || 0);
+          var scaled = bokehLogicalH > 0 ? Math.max(1, Math.round(bokehLogicalH * BOKEH_SCALE)) : 0;
+          bokehBackingH = scaled;
+          heightDesc.set.call(this, scaled);
+          bokehHasPixels = false;
+        },
+      });
+    }
+    syncBokehDisplay();
+  }
+
+  var canvasProto = typeof HTMLCanvasElement !== "undefined" ? HTMLCanvasElement.prototype : null;
+  var nativeGetContext = canvasProto && canvasProto.getContext;
+  if (nativeGetContext) {
+    canvasProto.getContext = function (type, attrs) {
+      if (this && this.id === "world" && type === "2d") {
+        var worldAttrs = Object.assign({}, attrs, { alpha: false, desynchronized: true });
+        return (
+          nativeGetContext.call(this, type, worldAttrs) || nativeGetContext.call(this, type, attrs)
+        );
+      }
+      if (this && this.id === "bokeh" && type === "2d") {
+        installBokehScaling(this);
+        var ctx = nativeGetContext.call(this, type, attrs);
+        if (ctx && !ctx.__t3BokehWrapped) {
+          ctx.__t3BokehWrapped = true;
+          var nativeClearRect = ctx.clearRect.bind(ctx);
+          var nativeDrawImage = ctx.drawImage.bind(ctx);
+          var targetCanvas = this;
+          ctx.clearRect = function () {
+            if (!bokehHasPixels) return;
+            bokehHasPixels = false;
+            var cw = bokehBackingW || targetCanvas.width;
+            var ch = bokehBackingH || targetCanvas.height;
+            nativeClearRect(0, 0, cw, ch);
+          };
+          ctx.drawImage = function (img, dx, dy, dw, dh) {
+            if (!bokehEnabled) return;
+            syncBokehDisplay();
+            var sx =
+              bokehLogicalW > 0 && bokehBackingW > 0 ? bokehBackingW / bokehLogicalW : BOKEH_SCALE;
+            var sy =
+              bokehLogicalH > 0 && bokehBackingH > 0 ? bokehBackingH / bokehLogicalH : BOKEH_SCALE;
+            bokehHasPixels = true;
+            if (arguments.length === 5) {
+              nativeDrawImage(img, dx * sx, dy * sy, dw * sx, dh * sy);
+            } else {
+              nativeDrawImage.apply(ctx, arguments);
+            }
+          };
+        }
+        return ctx;
+      }
+      return nativeGetContext.apply(this, arguments);
+    };
+  }
+
+  var nativeSetInterval =
+    typeof window.setInterval === "function" ? window.setInterval.bind(window) : null;
+  if (nativeSetInterval) {
+    window.setInterval = function (fn, delay) {
+      if (typeof fn === "function" && fn.name === "updateClock" && delay === 1000) {
+        return 0;
+      }
+      return nativeSetInterval.apply(window, arguments);
+    };
+  }
+
   var nativeRaf = window.requestAnimationFrame.bind(window);
   var minFrameMs = 0;
   var lastFrame = 0;
@@ -76,10 +195,15 @@
   }
 
   applyHost(init.host);
+  syncBokehDisplay();
 
   window.__asciiAnimalsApply = function (next) {
     if (next.host) applyHost(next.host);
     if (!next.settings) return;
+    if (typeof next.settings.bokeh === "boolean") {
+      bokehEnabled = next.settings.bokeh;
+      syncBokehDisplay();
+    }
     var previous = settings;
     settings = next.settings;
     var changes = {};

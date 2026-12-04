@@ -371,6 +371,12 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+  const asciiTapStartRef = useRef<{
+    readonly x: number;
+    readonly y: number;
+    readonly t: number;
+  } | null>(null);
+  const lastAsciiTapMsRef = useRef(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -390,10 +396,31 @@ function AppContent() {
         className="flex-1"
         onTouchStartCapture={(event) => {
           perfProbe?.touchStart();
-          forwardAsciiAnimalsTap(event.nativeEvent.pageX, event.nativeEvent.pageY);
+          const touch = event.nativeEvent;
+          asciiTapStartRef.current = { x: touch.pageX, y: touch.pageY, t: Date.now() };
         }}
-        onTouchEndCapture={perfProbe?.touchEnd}
-        onTouchCancelCapture={perfProbe?.touchEnd}
+        onTouchEndCapture={(event) => {
+          perfProbe?.touchEnd();
+          const start = asciiTapStartRef.current;
+          asciiTapStartRef.current = null;
+          if (!start) return;
+          const touch = event.nativeEvent;
+          const dx = touch.pageX - start.x;
+          const dy = touch.pageY - start.y;
+          const now = Date.now();
+          if (
+            Math.hypot(dx, dy) <= 12 &&
+            now - start.t <= 450 &&
+            now - lastAsciiTapMsRef.current >= 60
+          ) {
+            lastAsciiTapMsRef.current = now;
+            forwardAsciiAnimalsTap(touch.pageX, touch.pageY);
+          }
+        }}
+        onTouchCancelCapture={() => {
+          asciiTapStartRef.current = null;
+          perfProbe?.touchEnd();
+        }}
       >
         <KeyboardProvider statusBarTranslucent>
           <SafeAreaProvider>

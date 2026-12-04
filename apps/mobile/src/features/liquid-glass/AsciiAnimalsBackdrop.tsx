@@ -97,6 +97,12 @@ export function AsciiAnimalsWebView(props: { readonly settings: AsciiAnimalsSett
         scrollEnabled={false}
         overScrollMode="never"
         setSupportMultipleWindows={false}
+        cacheEnabled={false}
+        domStorageEnabled={false}
+        javaScriptCanOpenWindowsAutomatically={false}
+        textZoom={100}
+        showsHorizontalScrollIndicator={false}
+        showsVerticalScrollIndicator={false}
         androidLayerType="hardware"
         renderLoading={renderAsciiLoading}
         onLoadEnd={() =>

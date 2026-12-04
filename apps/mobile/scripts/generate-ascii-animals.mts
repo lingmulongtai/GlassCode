@@ -26,9 +26,9 @@ export async function generateAsciiAnimalsHtml() {
       `url("data:font/woff2;base64,${bytes.toString("base64")}")`,
     );
   }
-  // The app supplies its own chrome, so the page's search bar, picker and Tweaks stay hidden.
+  // The app supplies its own chrome, so the page's search bar, picker, filter SVG, and Tweaks stay hidden.
   const hostCss =
-    ".top-bar,.stage,.hint,.tweaks{display:none!important}html,body{touch-action:none}";
+    ".top-bar,.stage,.hint,.tweaks,svg{display:none!important}html,body{touch-action:none}#world,#bokeh{contain:strict}";
   const page = html
     .replace(
       '<link rel="stylesheet" href="newtab.css" />',

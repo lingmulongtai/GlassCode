@@ -1,3 +1,6 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeVM from "node:vm";
 import { act, useImperativeHandle, type ReactElement, type ReactNode, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -224,5 +227,125 @@ describe("AsciiAnimalsBackdrop", () => {
 
     forwardAsciiAnimalsTap(120, 320);
     expect(testState.injectJavaScript).not.toHaveBeenCalled();
+  });
+
+  it("configures world desynchronized swapchain, scaled bokeh buffer, and skips hidden clock interval", () => {
+    const mobileRelative = NodePath.resolve(
+      process.cwd(),
+      "src/features/liquid-glass/asciiAnimalsHost.browser.js",
+    );
+    const hostPath = NodeFS.existsSync(mobileRelative)
+      ? mobileRelative
+      : NodePath.resolve(
+          process.cwd(),
+          "apps/mobile/src/features/liquid-glass/asciiAnimalsHost.browser.js",
+        );
+    const hostSource = NodeFS.readFileSync(hostPath, "utf8");
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origSetInterval = window.setInterval;
+    const origRaf = window.requestAnimationFrame;
+    const origDprDesc = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+
+    const world = document.createElement("canvas");
+    world.id = "world";
+    const bokeh = document.createElement("canvas");
+    bokeh.id = "bokeh";
+    document.body.append(world, bokeh);
+
+    const worldCalls: Array<{ type: string; attrs: unknown }> = [];
+    const bokehClearCalls: number[] = [];
+    const bokehDrawCalls: number[][] = [];
+    const scheduledIntervals: Array<string> = [];
+
+    HTMLCanvasElement.prototype.getContext = function mockGetContext(
+      this: HTMLCanvasElement,
+      type: string,
+      attrs?: unknown,
+    ) {
+      if (this.id === "world") {
+        worldCalls.push({ type, attrs });
+        return { canvas: this } as unknown as RenderingContext;
+      }
+      if (this.id === "bokeh") {
+        return {
+          canvas: this,
+          clearRect: (_x: number, _y: number, w: number, h: number) => {
+            bokehClearCalls.push(w * h);
+          },
+          drawImage: (_img: unknown, dx: number, dy: number, dw: number, dh: number) => {
+            bokehDrawCalls.push([dx, dy, dw, dh]);
+          },
+        } as unknown as RenderingContext;
+      }
+      return origGetContext.call(this, type as "2d");
+    } as typeof HTMLCanvasElement.prototype.getContext;
+    window.setInterval = ((fn: TimerHandler) => {
+      scheduledIntervals.push(typeof fn === "function" ? fn.name : "string");
+      return 42;
+    }) as typeof window.setInterval;
+    window.requestAnimationFrame = vi.fn(() => 1);
+    (window as unknown as { __ASCII_ANIMALS_INIT__?: unknown }).__ASCII_ANIMALS_INIT__ = {
+      settings: { bokeh: true },
+      host: { maxFps: 30, renderScale: 0.75, paused: false },
+    };
+
+    try {
+      // Execute the host shim in the active jsdom window.
+      NodeVM.runInNewContext(hostSource, {
+        window,
+        document,
+        HTMLCanvasElement,
+        Event,
+        Object,
+        Math,
+      });
+
+      const worldCtx = world.getContext("2d", { alpha: false });
+      expect(worldCtx).not.toBeNull();
+      expect(worldCalls[0]).toEqual({
+        type: "2d",
+        attrs: { alpha: false, desynchronized: true },
+      });
+
+      const bctx = bokeh.getContext("2d")!;
+      bokeh.width = 1000;
+      bokeh.height = 2000;
+      expect(bokeh.width).toBe(1000);
+      expect(bokeh.height).toBe(2000);
+      const rawWDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "width")!;
+      const rawHDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "height")!;
+      expect(rawWDesc.get!.call(bokeh)).toBe(350);
+      expect(rawHDesc.get!.call(bokeh)).toBe(700);
+
+      // Empty bokeh layer skips initial clearRect, then draws & clears using scaled backing coordinates.
+      bctx.clearRect(0, 0, 1000, 2000);
+      expect(bokehClearCalls).toHaveLength(0);
+      bctx.drawImage(world, 0, 0, 1000, 2000);
+      expect(bokehDrawCalls[0]).toEqual([0, 0, 350, 700]);
+      bctx.clearRect(0, 0, 1000, 2000);
+      expect(bokehClearCalls).toEqual([350 * 700]);
+
+      // Toggling bokeh off hides the blurred canvas layer; toggling back on restores it.
+      const apply = (window as unknown as { __asciiAnimalsApply: (v: unknown) => void })
+        .__asciiAnimalsApply;
+      apply({ settings: { bokeh: false } });
+      expect(bokeh.style.display).toBe("none");
+      apply({ settings: { bokeh: true } });
+      expect(bokeh.style.display).toBe("");
+
+      // Suppresses hidden updateClock 1s DOM timer.
+      function updateClock() {}
+      expect(window.setInterval(updateClock, 1000)).toBe(0);
+      expect(scheduledIntervals).toEqual([]);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      window.setInterval = origSetInterval;
+      window.requestAnimationFrame = origRaf;
+      if (origDprDesc) Object.defineProperty(window, "devicePixelRatio", origDprDesc);
+      delete (window as unknown as { __ASCII_ANIMALS_INIT__?: unknown }).__ASCII_ANIMALS_INIT__;
+      delete (window as unknown as { __asciiAnimalsApply?: unknown }).__asciiAnimalsApply;
+      delete (window as unknown as { __asciiAnimalsTap?: unknown }).__asciiAnimalsTap;
+      delete (window as unknown as { chrome?: unknown }).chrome;
+    }
   });
 });
