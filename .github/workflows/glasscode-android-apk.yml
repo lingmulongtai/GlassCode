@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.20"
+            VERSION="2.4.21"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -164,6 +164,8 @@ jobs:
             app.config.test.ts \
             src/lib/liquidGlass.test.ts \
             src/lib/mobileTheme.test.ts \
+            src/lib/rootNavigation.test.ts \
+            src/components/ui/OverlayPortal.test.tsx \
             src/features/github/githubDashboardModel.test.ts \
             src/features/layout/workspace/navigation-tab-order.test.ts \
             src/features/updates/github-apk-updates.test.ts \
@@ -339,9 +341,9 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **SegmentedControl & Live Content Refraction Fixes**: Fixed resting \`SegmentedControl\` selection pills occluding selected labels on Usage bars, added active-scope ownership and live scroll/translation tracking in \`T3GlassBackdropScopeView\` / \`T3GlassBackdropRegistry\` so headers and bottom bars refract scrolling content across Chats, Usage, Settings, and Thread without freezing, and upgraded frame scheduling to \`Choreographer\`.
-          - **Liquid Glass Depth & Pinned Interactive Tuning**: Wired \`reach\` and premultiplied-alpha specular \`rimShine\` into \`GlassLens.kt\`, preserved AGSL glass edge highlights and slider responsiveness while ASCII Animals is active, softened header scrims and restored translucent depth across buttons, chips, search fields, header buttons, navigation bar, and composer, and added a pinned live calibration stage in **Dev glass tuning** (\`Cards\`, \`Header\`, \`Tab bar\`, \`Controls\`).
-          - **OAP16 System Monitor Fix & Desktop/Web System Tab**: Replaced the 13 KB single-line \`-EncodedCommand\` with short stdin bootstrap chunks via \`powershell -Command -\`, added reactive CWD resolution and connected-host selection in \`useSystemMonitor\`, and added the live **System** tab to Web/Desktop **Usage**.
+          - **Android Tablet Split-View & Startup Navigation Crash Fix**: Wrapped \`AppContent\` in a safe \`NavigationContainerRefContext\` fallback backed by \`rootNavigationRef\` so root-level portals, dialogs, and coordinators never throw \`Couldn't find a navigation object. Is your component inside NavigationContainer?\` before or outside container attachment, and forwarded \`NavigationContainerRefContext\` + \`NavigationHelpersContext\` through \`<OverlayPortal>\` so Android tablet \`presentationEnvelope\` split-view panes (such as Galaxy Tab S11 Ultra) retain full navigation context inside portaled menus and overlays.
+          - **Android 14–16 / One UI Foreground APK Updater Fix**: Checked \`InstallSourceInfo\` installer-of-record ownership in \`GlassCodeApkUpdater\` and launched the foreground system package installer directly via \`FileProvider\` whenever user confirmation is required, plus routed \`STATUS_PENDING_USER_ACTION\` confirmation intents through the active foreground \`Activity\` first so Android 14+ background-activity restrictions cannot silently drop update prompts.
+          - **Startup Diagnostics**: Included the active app version in \`LaunchErrorBoundary\` (\`GlassCode startup error (vX.Y.Z)\`) for clearer crash triage.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
