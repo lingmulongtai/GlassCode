@@ -32,8 +32,6 @@ export function SettingsScreen(
   > & {
     readonly children: ReactNode;
     readonly workspaceRoot?: boolean;
-    readonly floatingSubheader?: ReactNode;
-    readonly floatingSubheaderBackdrop?: ReactNode;
   },
 ) {
   const route = useRoute();
@@ -85,14 +83,6 @@ export function SettingsScreen(
       <ScreenScrollViewMaxWidth value={detailMaxWidth}>
         <ScreenScrollViewSurface value={surfaceClassName}>
           <SettingsScreenContent>
-            {Platform.OS === "android" && !hostedOverlay && props.floatingSubheaderBackdrop ? (
-              <View
-                pointerEvents="none"
-                style={{ position: "absolute", top: appBarInset, left: 0, right: 0 }}
-              >
-                {props.floatingSubheaderBackdrop}
-              </View>
-            ) : null}
             {props.children}
           </SettingsScreenContent>
         </ScreenScrollViewSurface>
@@ -124,7 +114,6 @@ export function SettingsScreen(
               >
                 {appBar}
               </View>
-              {props.floatingSubheader}
             </View>
           </View>
         </GlassHeaderTopInsetContext>
