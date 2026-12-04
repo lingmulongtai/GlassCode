@@ -181,4 +181,41 @@ class LivePcmCaptureTest {
       }
     }
   }
+  @Test fun briefZeroReadsKeepRecordingButAStalledMicrophoneFails() = runTest {
+    for (stalled in listOf(false, true)) {
+      var gaps = if (stalled) Int.MAX_VALUE else 5
+      var pending = ByteArray(3200) { (it % 251).toByte() }
+      val source = object : PcmCaptureSource {
+        override val capacityBytes = 32000
+        override fun start() = Unit
+        override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
+          if (blocking && gaps-- > 0) return 0
+          val chunk = pending
+          pending = ByteArray(0)
+          chunk.copyInto(buffer)
+          return chunk.size
+        }
+        override fun stop() = Unit
+        override fun release() = Unit
+      }
+      val output = Output()
+      val file = File.createTempFile("live-capture-test-", ".pcm")
+      val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+      try {
+        val finished = CompletableDeferred<Throwable?>()
+        capture.start(this, 0.1) { finished.complete(it) }
+        val error = finished.await()
+        if (stalled) {
+          assertEquals("The microphone stopped supplying audio.", error?.message)
+        } else {
+          assertEquals(null, error)
+          capture.awaitFinished()
+          assertEquals(3200L, file.length())
+        }
+      } finally {
+        capture.cancel()
+        file.delete()
+      }
+    }
+  }
 }

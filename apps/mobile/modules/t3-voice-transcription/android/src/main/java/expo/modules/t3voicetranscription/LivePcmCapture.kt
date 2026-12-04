@@ -3,6 +3,9 @@ package expo.modules.t3voicetranscription
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.log10
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -18,6 +21,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+
+private val MIC_STALL_LIMIT = 3.seconds
+private val MIC_STALL_RETRY = 20.milliseconds
 
 internal interface PcmCaptureSource {
   val capacityBytes: Int
@@ -116,6 +122,7 @@ internal class LivePcmCapture(
   private suspend fun captureChunks(seconds: Double, chunks: Channel<ByteArray>) {
     val buffer = ByteArray(3200)
     var drained = 0
+    var starvedSince: TimeMark? = null
     file.outputStream().use { stream ->
       while (true) {
         currentCoroutineContext().ensureActive()
@@ -125,9 +132,16 @@ internal class LivePcmCapture(
           "The microphone returned incomplete audio."
         }
         if (count == 0) {
-          requireCompleteAudio(draining) { "The microphone stopped supplying audio." }
-          break
+          if (draining) break
+          // A blocking read returns 0 while Android re-routes or briefly interrupts the input.
+          val since = starvedSince ?: clock.markNow().also { starvedSince = it }
+          requireCompleteAudio(since.elapsedNow() < MIC_STALL_LIMIT) {
+            "The microphone stopped supplying audio."
+          }
+          delay(MIC_STALL_RETRY)
+          continue
         }
+        starvedSince = null
         if (draining) {
           drained += count
           requireCompleteAudio(drained <= source.capacityBytes + buffer.size) {
