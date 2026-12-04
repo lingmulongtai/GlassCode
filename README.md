@@ -5,7 +5,7 @@
     An unofficial Android fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a> featuring a Jetpack Compose Liquid Glass UI, an integrated GitHub dashboard, Android tablet split-view improvements, and automated signed APK releases.
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.26)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.27)</a>
     ·
     <a href="#original-t3-code-vs-glasscode-dark-liquid-glass">UI Comparison</a>
     ·
@@ -159,6 +159,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **System Monitor & Glass Over ASCII (`v2.4.27`)**: Usage > System streams live stats from the connected Windows PC again, and cards and the tab bar keep real Liquid Glass refraction over the animated ASCII Animals background.
 - **Working Glass Refraction & Header Radius (`v2.4.26`)**: The Liquid Glass lens shader compiles again with CodexBar-android's exact AGSL lens, so every Dev glass tuning slider now visibly changes the glass, headers use CodexBar's header material, and Appearance > Liquid Glass adds a Header corner radius slider.
 - **CodexBar Dev Settings & Glass Defaults (`v2.4.25`)**: Dev glass tuning now follows CodexBar-android's Dev settings layout with group chips and a live glass preview, cards ship CodexBar's tuned glass defaults again, vertical scrolls that start on a glass slider no longer change its value, and the GitHub sign-in sits in a CodexBar-style card.
 - **Dictation, Voice Pill & Slider Fixes (`v2.4.24`)**: Android dictation now rides out brief zero-sample microphone reads instead of failing with `The microphone stopped supplying audio.`, the recording pill floats above the New thread button with floating tabs, and lifted glass slider thumbs are no longer clipped at either end while pressing the track jumps the thumb under the finger like CodexBar-android.
@@ -183,7 +184,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.26.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.27.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally

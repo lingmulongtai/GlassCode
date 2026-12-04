@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.26"
+            VERSION="2.4.27"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -344,9 +344,8 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **Real AGSL Refraction Is Back**: The Liquid Glass lens shader failed to compile (it used half-precision literals AGSL rejects), so every glass surface silently fell back to plain blur. It now uses CodexBar-android's exact lens, so Bend, Dispersion, Bend reach, Edge shine and Saturation in Dev glass tuning visibly change cards, the header, the tab bar and controls.
-          - **CodexBar Header Glass**: Headers use CodexBar's ThemedTopBar material (refraction 0.45, dispersion 0.40, no edge shine, neutral saturation, 13% rim).
-          - **Header Corner Radius Setting**: Appearance > Liquid Glass has a new Header corner radius slider (0-40 dp, default 24 dp).
+          - **System Monitor Works**: Usage > System now shows live CPU, memory, GPU, disk and network stats from the connected Windows PC. Sampler frames were wider than the terminal, and ConPTY repainted one character at every wrap, corrupting each frame; frames are now sent in short lines.
+          - **Liquid Glass Over ASCII Animals**: With the ASCII Animals background on, cards and the tab bar keep refracting the live animated scene instead of falling back to a flat fill.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
