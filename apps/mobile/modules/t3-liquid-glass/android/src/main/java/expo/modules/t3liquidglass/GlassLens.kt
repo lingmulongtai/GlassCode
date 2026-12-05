@@ -168,13 +168,16 @@ class GlassLens {
           float r = min(corner, min(halfSize.x, halfSize.y));
           float2 q = abs(p) - halfSize + r;
           float distance = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-          float2 normal;
-          if (q.x > 0.0 && q.y > 0.0) {
-              normal = normalize(q) * sign(p);
-          } else {
-              normal = q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y));
-          }
           float band = max(1.0, min(halfSize.x, halfSize.y) * 0.5);
+          // Round the normal's corner to at least the refraction band, or the horizontal/vertical
+          // switch at q.x == q.y shows as a 45-degree crease running in from each corner.
+          float2 qn = abs(p) - halfSize + max(r, band);
+          float2 normal;
+          if (qn.x > 0.0 && qn.y > 0.0) {
+              normal = normalize(qn) * sign(p);
+          } else {
+              normal = qn.x > qn.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y));
+          }
           float edge = 1.0 - smoothstep(0.0, band, max(0.0, -distance));
           float2 shift = -normal * edge * edge * band * bend;
           half4 middle = backdrop.eval(bounded(coord + shift));
