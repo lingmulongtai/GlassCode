@@ -50,8 +50,9 @@ import { ComposerInlineControl } from "../../components/ComposerToolbar";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentsStillUploading,
-  composerAttachmentUploadsAtom,
+  useComposerAttachmentUploadPhases,
 } from "../../state/composer-attachment-uploads";
+import { hasPreparingComposerAttachments } from "../../state/composer-preparing-attachments";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -259,7 +260,7 @@ export function NewTaskDraftScreen(props: {
       navigation.dispatch(StackActions.replace("Home"));
     }
   };
-  const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
+  const uploadStates = useComposerAttachmentUploadPhases();
   const attachmentBlockReason = selectedProject
     ? composerAttachmentUploadBlockReason(
         {
@@ -628,7 +629,11 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
     const draft = getComposerDraftSnapshot(draftKey);
-    if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
+    if (
+      appAtomRegistry.get(composerContextImportsAtom)[draftKey] ||
+      hasPreparingComposerAttachments(draftKey)
+    )
+      return null;
     const modelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,

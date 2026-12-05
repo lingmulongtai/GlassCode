@@ -31,6 +31,7 @@ const reactTests = [
   "src/features/diffs/nativeReviewDiffSurface.test.tsx",
   "src/features/pull-requests/usePullRequestDiff.test.tsx",
   "src/components/ProjectFavicon.test.tsx",
+  "src/components/ComposerAttachmentStrip.test.tsx",
   "src/components/ui/Dialog.android.test.tsx",
   "src/components/ui/GlassSkeleton.test.tsx",
   "src/features/liquid-glass/AsciiAnimalsBackdrop.test.tsx",

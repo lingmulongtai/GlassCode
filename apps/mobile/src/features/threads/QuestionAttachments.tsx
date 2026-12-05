@@ -30,6 +30,10 @@ import {
   pickQuestionAttachments,
   startQuestionImagePreparation,
 } from "../../state/question-attachment-preparation";
+import {
+  cancelPreparingComposerAttachment,
+  usePreparingComposerAttachments,
+} from "../../state/composer-preparing-attachments";
 
 export function QuestionAttachments(props: {
   requestId: string;
@@ -129,16 +133,19 @@ export function QuestionAttachments(props: {
       )
       .finally(preparation.finish);
   });
-  if (!selectedThread || props.question.allowCustomAnswer === false) return null;
+  const key = selectedThread
+    ? questionAttachmentDraftKey(
+        selectedThread.environmentId,
+        selectedThread.id,
+        props.requestId,
+        props.question.id,
+      )
+    : null;
+  const preparingAttachments = usePreparingComposerAttachments(key);
+  if (!selectedThread || !key || props.question.allowCustomAnswer === false) return null;
   const { environmentId, id: threadId } = selectedThread;
   const capabilities = configs.get(environmentId)?.environment.capabilities;
   const canAttach = capabilities !== undefined;
-  const key = questionAttachmentDraftKey(
-    environmentId,
-    threadId,
-    props.requestId,
-    props.question.id,
-  );
   const attachments = drafts[key]?.attachments ?? [];
   const pick = async (kind: "media" | "files") => {
     const scope = pickerScope.current;
@@ -171,6 +178,10 @@ export function QuestionAttachments(props: {
       <ComposerAttachmentStrip
         environmentId={environmentId}
         attachments={attachments}
+        preparingAttachments={preparingAttachments}
+        onCancelPreparing={
+          props.disabled ? undefined : (id) => cancelPreparingComposerAttachment(key, id)
+        }
         onRemove={(id) => {
           if (!props.disabled) removeComposerDraftAttachment(key, id);
         }}
