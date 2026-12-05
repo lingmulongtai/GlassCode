@@ -1064,16 +1064,25 @@ class AgentLocalMonitorServiceTest : AgentNotificationsFixture() {
 
     AgentLocalMonitorService.resetForTest(context)
 
-    // ACTION_STOP or null intent on a cold-started service also satisfies startForeground before stopSelf.
-    for (coldStopIntent in listOf(
-      Intent(context, AgentLocalMonitorService::class.java)
-        .setAction(AgentLocalMonitorService.ACTION_STOP),
-      null,
-    )) {
-      val service = Robolectric.buildService(AgentLocalMonitorService::class.java, coldStopIntent)
+    // ACTION_STOP, an actionless intent, or null intent on a cold-started service also satisfies startForeground before stopSelf.
+    val stopIntent = Intent(context, AgentLocalMonitorService::class.java)
+      .setAction(AgentLocalMonitorService.ACTION_STOP)
+    val actionlessIntent = Intent(context, AgentLocalMonitorService::class.java)
+    val coldStopServices = listOf(
+      Robolectric.buildService(AgentLocalMonitorService::class.java, stopIntent)
         .create()
         .startCommand(0, 0)
+        .get(),
+      Robolectric.buildService(AgentLocalMonitorService::class.java, actionlessIntent)
+        .create()
+        .startCommand(0, 0)
+        .get(),
+      Robolectric.buildService(AgentLocalMonitorService::class.java)
+        .create()
         .get()
+        .also { it.onStartCommand(null, 0, 0) },
+    )
+    for (service in coldStopServices) {
       assertEquals(
         AgentLocalMonitorService.LOCAL_MONITOR_ID,
         shadowOf(service).lastForegroundNotificationId,

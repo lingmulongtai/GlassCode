@@ -142,7 +142,7 @@ class AgentLocalMonitorService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent == null || intent.action == ACTION_STOP || dismissedUntilIdle) {
+    if (intent == null || intent.action != ACTION_UPDATE || dismissedUntilIdle) {
       if (!isInForeground) {
         promoteMinimalForeground()
       }
