@@ -37,7 +37,8 @@ export function FitSheet({
         bottomRightRadius={0}
         blurRadius={24}
         refraction={0.24}
-        tintColor={isDark ? "rgba(16, 22, 36, 0.62)" : "rgba(248, 250, 255, 0.80)"}
+        // The lens samples the undimmed wallpaper; stay darker than the page behind the sheet.
+        tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
         className="shrink grow-0 flex-col-reverse"
       >
         <ScreenContent fitToContents>

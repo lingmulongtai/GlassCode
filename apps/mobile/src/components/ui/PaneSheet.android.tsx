@@ -32,7 +32,7 @@ export function PaneSheet({ children, ...props }: PaneSheetProps) {
           bottomRightRadius={0}
           blurRadius={24}
           refraction={0.24}
-          tintColor={isDark ? "rgba(16, 22, 36, 0.62)" : "rgba(248, 250, 255, 0.80)"}
+          tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
           className="pt-3"
           style={StyleSheet.absoluteFill}
         >
