@@ -121,7 +121,11 @@ export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
     sheetAllowedDetents:
       Platform.OS === "android" && options.androidFit ? "fitToContents" : sheetDetents(options),
     ...(Platform.OS === "android"
-      ? { sheetCornerRadius: HEADER_CORNER_RADIUS.default }
+      ? {
+          sheetCornerRadius: HEADER_CORNER_RADIUS.default,
+          // FitSheet drives expand/collapse height on the UI thread; disable the competing native resize animator.
+          ...(options.androidFit ? { sheetResizeAnimationEnabled: false } : undefined),
+        }
       : undefined),
     ...(options.spansRail ? { nativeContentInsetHorizontally: false } : undefined),
   } as AppScreenOptions;
