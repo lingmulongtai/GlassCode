@@ -15,7 +15,7 @@ it("removes Japanese hesitations and corrects names without removing demonstrati
   expect(
     formatVoiceTranscript("えーと、しんりゅうさいです。", { ...options, removeFillers: false }),
   ).toBe("えーと、新龍祭です。");
-  expect(formatVoiceTranscript("えっと、", options)).toBe("");
+  expect(formatVoiceTranscript("えっと、あの、えーと", options)).toBe("");
 });
 
 it("does not replace a short Latin alias inside a word", () => {
@@ -23,7 +23,7 @@ it("does not replace a short Latin alias inside a word", () => {
     formatVoiceTranscript("UM, Redis using red and redwood.", {
       ...options,
       locale: "en-US",
-      words: [{ term: "RED", aliases: ["red alias", "red"] }],
+      words: [{ term: "Red Tool", aliases: ["red alias", "red"] }],
     }),
-  ).toBe("Redis using RED and redwood.");
+  ).toBe("Redis using Red Tool and redwood.");
 });

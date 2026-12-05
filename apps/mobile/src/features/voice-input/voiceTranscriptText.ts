@@ -2,7 +2,7 @@ import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
 import type { SpeechCustomWords } from "@t3tools/contracts";
 
 const japaneseFillers =
-  /(^|[\s、。！？,.!?])(?:えー+と|ええと|えっと|あのー+|あの(?=[、,]))(?:[、,]|[ \t]+)?/gu;
+  /(^|[\s、。！？,.!?])(?:(?:えー+と|ええと|えっと|あのー+|あの(?=[、,]))[、, \t]*)+/gu;
 const englishFillers = /(^|[\s,.;!?])(?:uh+|um+|uhm|hmm+)(?=$|[\s,.;!?])[,]?/giu;
 const japaneseText = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const latinWord = /[\p{Script=Latin}\p{N}_]/u;
