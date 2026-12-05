@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
@@ -959,5 +960,128 @@ class AgentLocalMonitorServiceTest : AgentNotificationsFixture() {
         dismissLabel = "Dismiss",
       ),
     )
+  }
+
+  @Test
+  fun warmUpdatesUseStartServiceInsteadOfStartForegroundService() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    var startServiceCalls = 0
+    var startForegroundServiceCalls = 0
+    val spyContext = object : ContextWrapper(context) {
+      override fun startService(service: Intent?): ComponentName? {
+        startServiceCalls += 1
+        return super.startService(service)
+      }
+
+      override fun startForegroundService(service: Intent?): ComponentName? {
+        startForegroundServiceCalls += 1
+        return super.startForegroundService(service)
+      }
+    }
+
+    assertTrue(
+      AgentLocalMonitorService.update(
+        spyContext,
+        activeCount = 1,
+        title = "1 active agent",
+        body = "Thread",
+        path = "/threads/env/thread",
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
+    val startIntent = shadowOf(context).nextStartedService
+    assertNotNull(startIntent)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      assertEquals(1, startForegroundServiceCalls)
+      assertEquals(0, startServiceCalls)
+    } else {
+      assertEquals(0, startForegroundServiceCalls)
+      assertEquals(1, startServiceCalls)
+    }
+
+    val service = Robolectric.buildService(AgentLocalMonitorService::class.java, startIntent)
+      .create()
+      .startCommand(0, 0)
+      .get()
+    assertTrue(AgentLocalMonitorService.isRunning)
+
+    startServiceCalls = 0
+    startForegroundServiceCalls = 0
+    lifecycle.currentState = Lifecycle.State.CREATED
+    assertTrue(
+      AgentLocalMonitorService.update(
+        spyContext,
+        activeCount = 2,
+        title = "2 active agents",
+        body = "Thread, Other",
+        path = "/threads/env/thread",
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
+    assertEquals(0, startForegroundServiceCalls)
+    assertEquals(1, startServiceCalls)
+
+    service.onDestroy()
+  }
+
+  @Test
+  fun coldStartRacesPromoteMinimalForegroundBeforeStopping() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    assertTrue(
+      AgentLocalMonitorService.update(
+        context,
+        activeCount = 1,
+        title = "1 active agent",
+        body = "Thread",
+        path = "/threads/env/thread",
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
+    val queuedIntent = shadowOf(context).nextStartedService
+    assertNotNull(queuedIntent)
+
+    // Dismiss races ahead of onStartCommand() on a cold-started foreground service.
+    AgentLocalMonitorDismissReceiver().onReceive(context, Intent())
+    assertTrue(AgentLocalMonitorService.dismissedUntilIdle)
+
+    val dismissedService = Robolectric.buildService(AgentLocalMonitorService::class.java, queuedIntent)
+      .create()
+      .startCommand(0, 0)
+      .get()
+    assertEquals(
+      AgentLocalMonitorService.LOCAL_MONITOR_ID,
+      shadowOf(dismissedService).lastForegroundNotificationId,
+    )
+    assertNotNull(shadowOf(dismissedService).lastForegroundNotification)
+    assertTrue(shadowOf(dismissedService).isForegroundStopped)
+    assertTrue(shadowOf(dismissedService).isStoppedBySelf)
+    assertFalse(AgentLocalMonitorService.isRunning)
+    dismissedService.onDestroy()
+
+    AgentLocalMonitorService.resetForTest(context)
+
+    // ACTION_STOP or null intent on a cold-started service also satisfies startForeground before stopSelf.
+    for (coldStopIntent in listOf(
+      Intent(context, AgentLocalMonitorService::class.java)
+        .setAction(AgentLocalMonitorService.ACTION_STOP),
+      null,
+    )) {
+      val service = Robolectric.buildService(AgentLocalMonitorService::class.java, coldStopIntent)
+        .create()
+        .startCommand(0, 0)
+        .get()
+      assertEquals(
+        AgentLocalMonitorService.LOCAL_MONITOR_ID,
+        shadowOf(service).lastForegroundNotificationId,
+      )
+      assertNotNull(shadowOf(service).lastForegroundNotification)
+      assertTrue(shadowOf(service).isForegroundStopped)
+      assertTrue(shadowOf(service).isStoppedBySelf)
+      assertFalse(AgentLocalMonitorService.isRunning)
+      service.onDestroy()
+    }
   }
 }
