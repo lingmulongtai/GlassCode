@@ -29,6 +29,14 @@ In **Settings → Voice → Transcription**, filter by language, download a mode
 - **Silence filtering & filler removal**: Skip silence (on by default) and strip hesitation words.
 - **Transcript cleanup** (off by default): Sends the finished transcript and surrounding draft text (never audio) to your [text generation model](./text-generation.md) (or a dedicated **Cleanup model**) to fix punctuation, numbers, and spoken self-corrections (optionally using a custom **Correction cue** like "scratch that"). Press **Skip** during cleanup to insert raw text.
 
+On mobile, **Settings → Voice → Improve dictation** has its own personal dictionary and filler removal. Put each preferred spelling on a separate line. Add alternatives on the same line separated by a vertical bar, as in the example below. Device speech applies the alternatives to the finished text. Environment models use preferred spellings as recognition hints where supported.
+
+```text
+新龍祭 | 新竜祭 | しんりゅうさい
+```
+
+With a paired environment selected, you can also toggle **Silence filtering** where the transcription service supports it. **Transcript cleanup** is a separate opt-in for that selection and sends only the finished transcript to the environment's configured text generation model. If cleanup fails, the transcript is still inserted.
+
 ## Microphones and testing
 
 - **Microphone priority**: Rank built-in, wired, Bluetooth, and CarPlay (iOS) devices in **Settings → Voice**—T3 Code uses the first connected device in the list.
