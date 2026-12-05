@@ -99,7 +99,7 @@ export async function sendThreadComposerDraft(input: {
     queuedMessagesByThreadKey,
     outcomes: appAtomRegistry.get(pendingThreadCreationOutcomesAtom),
   });
-  if (creation.creation !== null) {
+  if (creation.pendingCreation !== null) {
     return { ok: false, reason: resolve(msg("Starting the task…")) };
   }
 

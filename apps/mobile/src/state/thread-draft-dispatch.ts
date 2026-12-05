@@ -7,7 +7,6 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
-  type ComposerContextSnapshot,
   type EnvironmentId,
   type ModelSelection,
   type RuntimeMode,
@@ -22,7 +21,7 @@ import type { DraftComposerAttachment } from "../lib/composerImages";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { appAtomRegistry } from "./atom-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
-import { enqueueThreadOutboxMessage } from "./thread-outbox";
+import { enqueueThreadOutboxMessage, type QueuedThreadMessage } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
   clearComposerDraftContent,
@@ -70,7 +69,7 @@ export function dispatchThreadDraftToOutbox(input: {
   readonly threadId: ThreadId;
   readonly text: string;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
-  readonly context: ComposerContextSnapshot | undefined;
+  readonly context: QueuedThreadMessage["context"];
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly followUpDispatchMode: "queue" | "steer" | "restart" | null;

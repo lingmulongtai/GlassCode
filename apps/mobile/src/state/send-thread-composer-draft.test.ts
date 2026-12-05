@@ -89,7 +89,7 @@ vi.mock("./pending-thread-creation", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     pendingThreadCreationOutcomesAtom: Atom.make({}),
-    selectThreadCreationDetail: () => ({ creation: null, detailRef: null }),
+    selectThreadCreationDetail: () => ({ pendingCreation: null, detailRef: null }),
   };
 });
 
