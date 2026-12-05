@@ -1132,19 +1132,26 @@ function ThreadSettingsOptionsItem(props: {
         ?.providers.find((provider) => provider.instanceId === session.providerInstanceId) ?? null)
     : null;
 
+  // Android native ComposeViews inside SwitchRow crash if trapped inside Reanimated exiting/layout transitions.
+  const optionsLayoutTransition = isAndroid ? undefined : THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION;
+  const optionEnterTransition =
+    !isAndroid && props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined;
+  const optionExitTransition =
+    !isAndroid && props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined;
+
   const optionsRows = (
     <Animated.View
       className={isAndroid ? "overflow-hidden" : "mx-4 overflow-hidden rounded-2xl bg-grouped-card"}
-      layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+      layout={optionsLayoutTransition}
     >
       {session.displayedDescriptors.map((descriptor) => {
         if (descriptor.type === "select") {
           return (
             <Animated.View
               key={descriptor.id}
-              entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
-              exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-              layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+              entering={optionEnterTransition}
+              exiting={optionExitTransition}
+              layout={optionsLayoutTransition}
             >
               <DisclosureRow
                 label={descriptor.label}
@@ -1166,9 +1173,9 @@ function ThreadSettingsOptionsItem(props: {
         return (
           <Animated.View
             key={descriptor.id}
-            entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
-            exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-            layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+            entering={optionEnterTransition}
+            exiting={optionExitTransition}
+            layout={optionsLayoutTransition}
           >
             <SwitchRow
               label={descriptor.label}
@@ -1178,7 +1185,7 @@ function ThreadSettingsOptionsItem(props: {
           </Animated.View>
         );
       })}
-      <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+      <Animated.View layout={optionsLayoutTransition}>
         <DisclosureRow
           isLast
           label={gt("Runtime", { $context: "agent permission mode setting" })}
@@ -1323,7 +1330,7 @@ function ThreadSettingsMainContent(props: {
   // Android can drop the first frame of a reduced-motion fade, leaving rows invisible.
   const reducedMotion = useReducedMotion();
   const reduceMotionEnabled = useReduceMotionEnabled();
-  const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
+  const animationsReady = !isAndroid && listLoaded && !reducedMotion && !reduceMotionEnabled;
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
   const hasActiveCatalogFilter =
     session.favoritesOnly ||
@@ -1447,7 +1454,7 @@ function ThreadSettingsMainContent(props: {
             ? "favoriteModelGroup"
             : item.kind
       }
-      itemLayoutAnimation={THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
+      itemLayoutAnimation={isAndroid ? undefined : THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
       keyExtractor={(item) => item.key}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
