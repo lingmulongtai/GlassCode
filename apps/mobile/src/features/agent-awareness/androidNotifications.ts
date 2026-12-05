@@ -3,11 +3,21 @@ import { requireOptionalNativeModule } from "expo";
 import { Linking, Platform } from "react-native";
 
 interface AndroidAgentNotifications {
+  isPushConfigured?(): boolean;
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
   openLiveUpdateSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
+  updateLocalMonitor?(
+    activeCount: number,
+    title: string,
+    body: string,
+    path: string | null,
+    scheme: string,
+    dismissLabel: string,
+  ): boolean;
+  stopLocalMonitor?(): void;
 }
 
 const native =
@@ -16,7 +26,11 @@ const native =
     : null;
 
 export function supportsAndroidAgentNotifications(): boolean {
-  return typeof native?.configure === "function" && typeof native?.clear === "function";
+  return (
+    typeof native?.configure === "function" &&
+    typeof native?.clear === "function" &&
+    (native.isPushConfigured?.() ?? true)
+  );
 }
 
 function appScheme(): string {
@@ -54,4 +68,27 @@ export async function openAndroidLiveUpdateSettings(): Promise<void> {
   if (!native?.openLiveUpdateSettings?.()) {
     await Linking.openSettings();
   }
+}
+
+export function updateAndroidLocalBackgroundMonitor(input: {
+  readonly activeCount: number;
+  readonly title: string;
+  readonly body: string;
+  readonly path: string | null;
+  readonly dismissLabel: string;
+}): boolean {
+  if (Platform.OS !== "android" || !native?.updateLocalMonitor) return false;
+  return native.updateLocalMonitor(
+    input.activeCount,
+    input.title,
+    input.body,
+    input.path,
+    appScheme(),
+    input.dismissLabel,
+  );
+}
+
+export function stopAndroidLocalBackgroundMonitor(): void {
+  if (Platform.OS !== "android") return;
+  native?.stopLocalMonitor?.();
 }

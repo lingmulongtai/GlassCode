@@ -44,7 +44,7 @@ class AgentActivityExpiryReceiver : BroadcastReceiver() {
 /** Handles data pushes natively so delivery does not depend on a running JS bridge. */
 object AgentNotifications {
   private const val STORE = "t3-agent-notifications"
-  private const val ACTIVITY_CHANNEL = "agent-activity"
+  internal const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
   private const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
@@ -83,6 +83,7 @@ object AgentNotifications {
 
   @Synchronized
   fun clear(context: Context) {
+    AgentLocalMonitorService.stop(context, resetDismissed = true)
     cancelActivity(context)
     context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
     val manager = manager(context)
@@ -389,7 +390,7 @@ object AgentNotifications {
 
   private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 
-  private fun channels(context: Context) {
+  internal fun channels(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
       manager(context).createNotificationChannels(
         listOf(
@@ -420,7 +421,7 @@ object AgentNotifications {
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setShowWhen(false)
 
-  private fun contentIntent(
+  internal fun contentIntent(
     context: Context,
     scheme: String,
     path: String?,

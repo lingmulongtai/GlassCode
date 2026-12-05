@@ -4,12 +4,38 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import com.google.firebase.FirebaseApp
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class T3AgentNotificationsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3AgentNotifications")
+
+    Function("isPushConfigured") {
+      runCatching {
+        appContext.reactContext?.let { context ->
+          FirebaseApp.getApps(context).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
+        } ?: false
+      }.getOrDefault(false)
+    }
+
+    Function("updateLocalMonitor") {
+        activeCount: Int,
+        title: String,
+        body: String,
+        path: String?,
+        scheme: String,
+        dismissLabel: String
+      ->
+      appContext.reactContext?.let {
+        AgentLocalMonitorService.update(it, activeCount, title, body, path, scheme, dismissLabel)
+      } ?: false
+    }
+
+    Function("stopLocalMonitor") {
+      appContext.reactContext?.let { AgentLocalMonitorService.stop(it, resetDismissed = true) }
+    }
 
     Function("configure") {
         deviceId: String,

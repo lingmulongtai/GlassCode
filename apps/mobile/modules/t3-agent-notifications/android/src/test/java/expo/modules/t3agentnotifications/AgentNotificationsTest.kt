@@ -14,12 +14,16 @@ import androidx.core.app.NotificationCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ProcessLifecycleOwner
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -837,5 +841,123 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     shadowOf(manager).setNotificationsEnabled(false)
     AgentNotifications.receive(context, update("revoked-permission", true))
     assertEquals(1, manager.activeNotifications.size)
+  }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [24, 26, 33, 36], manifest = Config.NONE)
+class AgentLocalMonitorServiceTest : AgentNotificationsFixture() {
+  @After
+  fun tearDownMonitor() {
+    AgentLocalMonitorService.resetForTest(context)
+  }
+
+  @Test
+  fun refusesBackgroundColdStartAndStartsInForegroundUntilIdle() {
+    lifecycle.currentState = Lifecycle.State.CREATED
+    assertFalse(
+      AgentLocalMonitorService.update(
+        context,
+        activeCount = 1,
+        title = "1 active agent",
+        body = "Thread",
+        path = "/threads/env/thread",
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
+    assertNull(shadowOf(context).nextStartedService)
+
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    assertTrue(
+      AgentLocalMonitorService.update(
+        context,
+        activeCount = 1,
+        title = "1 active agent",
+        body = "Thread",
+        path = "/threads/env/thread",
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
+    val startIntent = shadowOf(context).nextStartedService
+    assertNotNull(startIntent)
+    val service = Robolectric.buildService(AgentLocalMonitorService::class.java, startIntent)
+      .create()
+      .startCommand(0, 0)
+      .get()
+    assertTrue(AgentLocalMonitorService.isRunning)
+
+    // Subsequent updates stay allowed even if the app moves to the background.
+    lifecycle.currentState = Lifecycle.State.CREATED
+    assertTrue(
+      AgentLocalMonitorService.update(
+        context,
+        activeCount = 2,
+        title = "2 active agents",
+        body = "Thread, Other",
+        path = "/threads/env/thread",
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
+
+    assertFalse(
+      AgentLocalMonitorService.update(
+        context,
+        activeCount = 0,
+        title = "",
+        body = "",
+        path = null,
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
+    assertFalse(AgentLocalMonitorService.isRunning)
+    service.onDestroy()
+  }
+
+  @Test
+  fun dismissSuppressesRestartsUntilThreadsBecomeIdleAndClearResetsMonitor() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    assertTrue(
+      AgentLocalMonitorService.update(
+        context,
+        activeCount = 1,
+        title = "1 active agent",
+        body = "Thread",
+        path = "/threads/env/thread",
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
+    AgentLocalMonitorDismissReceiver().onReceive(context, Intent())
+    assertTrue(AgentLocalMonitorService.dismissedUntilIdle)
+    assertFalse(
+      AgentLocalMonitorService.update(
+        context,
+        activeCount = 1,
+        title = "1 active agent",
+        body = "Thread",
+        path = "/threads/env/thread",
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
+
+    // Going idle (or signing out / clearing) clears dismissal so the next run can start.
+    AgentNotifications.clear(context)
+    assertFalse(AgentLocalMonitorService.dismissedUntilIdle)
+    assertTrue(
+      AgentLocalMonitorService.update(
+        context,
+        activeCount = 1,
+        title = "1 active agent",
+        body = "Thread",
+        path = "/threads/env/thread",
+        scheme = "glasscode",
+        dismissLabel = "Dismiss",
+      ),
+    )
   }
 }

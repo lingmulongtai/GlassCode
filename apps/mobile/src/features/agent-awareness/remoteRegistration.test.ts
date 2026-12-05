@@ -380,6 +380,27 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     });
   });
 
+  it("sends per-type notification preferences and respects the device master switch", () => {
+    const request = (deviceNotificationsEnabled: boolean) =>
+      makeRelayDeviceRegistrationRequest({
+        deviceId: "device-1",
+        label: "Test device",
+        iosMajorVersion: 18,
+        notificationsEnabled: true,
+        preferences: { deviceNotificationsEnabled, notificationKinds: { completion: false } },
+      }).preferences;
+    expect(request(true)).toMatchObject({
+      notificationsEnabled: true,
+      notifyOnCompletion: false,
+      notifyOnFailure: true,
+    });
+    expect(request(false)).toMatchObject({
+      notificationsEnabled: false,
+      notifyOnCompletion: false,
+      notifyOnFailure: false,
+    });
+  });
+
   it.effect("registers one push-token listener per Live Activity across wrappers", () => {
     const addPushTokenListener = vi.fn();
     // getInstances() returns a new wrapper for the same native activity each call.
