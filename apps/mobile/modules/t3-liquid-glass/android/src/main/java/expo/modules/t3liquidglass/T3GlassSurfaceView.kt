@@ -480,6 +480,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           consumerWindowY = windowLocation[1],
           consumerWidth = width,
           consumerHeight = height,
+          consumerWindowToken = windowToken,
         )
     if (!hasWallpaper && !hasContent) {
       return false
@@ -581,6 +582,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               consumerWindowY = sampleWindowY,
               consumerWidth = width,
               consumerHeight = sliceH,
+              consumerWindowToken = windowToken,
             ) || anyDrawn
           }
           anyDrawn

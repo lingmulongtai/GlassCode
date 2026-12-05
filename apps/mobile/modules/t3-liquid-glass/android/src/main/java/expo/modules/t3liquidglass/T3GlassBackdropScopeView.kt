@@ -201,8 +201,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     consumerWindowY: Int,
     consumerWidth: Int,
     consumerHeight: Int,
+    consumerWindowToken: Any?,
   ): Boolean {
     if (!isAttachedToWindow || !active || !isShown || localRecording || hostsWebView) return false
+    if (!T3GlassBackdropRegistry.isSameWindow(windowToken, consumerWindowToken)) return false
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     val node = contentNode ?: return false
     if (!hasRecordedDisplayList || !node.hasDisplayList()) return false
@@ -224,8 +226,17 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     consumerWindowY: Int,
     consumerWidth: Int,
     consumerHeight: Int,
+    consumerWindowToken: Any?,
   ): Boolean {
-    if (!canDrawIntoBackdrop(consumerWindowX, consumerWindowY, consumerWidth, consumerHeight)) {
+    if (
+      !canDrawIntoBackdrop(
+        consumerWindowX,
+        consumerWindowY,
+        consumerWidth,
+        consumerHeight,
+        consumerWindowToken,
+      )
+    ) {
       return false
     }
     val node = contentNode ?: return false
