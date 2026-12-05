@@ -36,7 +36,7 @@ export {
   type MacosNetTotals,
 };
 
-export const SYSTEM_MONITOR_SCRIPT_VERSION = "4";
+export const SYSTEM_MONITOR_SCRIPT_VERSION = "5";
 const SYSTEM_MONITOR_DEFAULT_INTERVAL_MS = 2_000;
 const SYSTEM_MONITOR_DEFAULT_HISTORY = 90;
 const SYSTEM_MONITOR_INSTALL_MARKER = "@@SM-INSTALL@@";
@@ -74,7 +74,13 @@ export interface SystemMonitorSample {
   };
   readonly uptime: number;
   readonly processes: number;
-  readonly cpu: { readonly total: number; readonly cores: readonly number[]; readonly mhz: number };
+  readonly cpu: {
+    readonly total: number;
+    readonly cores: readonly number[];
+    readonly mhz: number;
+    /** °C; absent in frames from recorders before script version 5. */
+    readonly temp?: number | null;
+  };
   readonly mem: { readonly used: number; readonly total: number };
   readonly disk: {
     readonly read: number;
@@ -341,6 +347,13 @@ return new object[]{cnt,res};
     # New-Object arrays are PSObject-wrapped and ConvertTo-Json 5.1 emits them as {value,Count}.
     $cores = [int[]]@($cm.Values)
     $cs = 0; foreach ($v in $cores) { $cs += $v }
+    # ACPI thermal zones need no admin rights (MSAcpi_ThermalZoneTemperature does); the hottest tracks the CPU.
+    $tz = $null
+    foreach ($z in @(Get-CimInstance -CimSession $cim Win32_PerfFormattedData_Counters_ThermalZoneInformation -Property Temperature,HighPrecisionTemperature)) {
+      $k = if ($z.HighPrecisionTemperature -gt 0) { $z.HighPrecisionTemperature / 10 } else { [double]$z.Temperature }
+      $c = [math]::Round($k - 273.15, 1)
+      if ($c -gt 0 -and $c -lt 150 -and ($null -eq $tz -or $c -gt $tz)) { $tz = $c }
+    }
     $dk = @(Get-CimInstance -CimSession $cim Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'" -Property DiskReadBytesPersec,DiskWriteBytesPersec,PercentIdleTime)[0]
 
     $now = $clk.ElapsedMilliseconds
@@ -370,7 +383,7 @@ return new object[]{cnt,res};
     $ts = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $b64 = Encode-B64 ([ordered]@{
       v = 2; t = $ts; static = $st; uptime = $upSec; processes = $pCnt
-      cpu = [ordered]@{ total = $cTot; cores = $cores; mhz = $mhz }
+      cpu = [ordered]@{ total = $cTot; cores = $cores; mhz = $mhz; temp = $tz }
       mem = [ordered]@{ used = $st.memTotal - [int64]$comp.AvailablePhysicalMemory; total = $st.memTotal }
       disk = [ordered]@{
         read = if ($dk) { [int64]$dk.DiskReadBytesPersec } else { 0 }
