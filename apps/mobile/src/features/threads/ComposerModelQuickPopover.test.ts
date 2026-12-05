@@ -1,0 +1,427 @@
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  type ModelSelection,
+  type ProviderOptionDescriptor,
+  type ServerConfig,
+} from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+vi.mock("react-native", () => ({
+  Platform: { OS: "android" },
+  Pressable: () => null,
+  ScrollView: () => null,
+  StyleSheet: { hairlineWidth: 1, absoluteFill: {}, flatten: (value: unknown) => value },
+  View: () => null,
+}));
+vi.mock("react-native-gesture-handler", () => ({
+  Gesture: { Pan: () => ({}), Tap: () => ({}), Race: () => ({}) },
+  GestureDetector: () => null,
+}));
+vi.mock("react-native-keyboard-controller", () => ({
+  useKeyboardState: () => false,
+}));
+vi.mock("react-native-reanimated", () => ({
+  runOnJS:
+    <Args extends unknown[]>(fn: (...args: Args) => void) =>
+    (...args: Args) =>
+      fn(...args),
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+vi.mock("expo-haptics", () => ({
+  selectionAsync: vi.fn(),
+}));
+vi.mock("../../components/ProviderIcon", () => ({
+  ProviderIcon: () => null,
+  ProviderInstanceIcon: () => null,
+}));
+vi.mock("../../components/ui/AndroidAnchoredMenuMotion.android", () => ({
+  AndroidAnchoredMenuContent: () => null,
+  AndroidAnchoredMenuSurface: () => null,
+}));
+vi.mock("../../components/ui/AppSymbol", () => ({
+  SymbolView: () => null,
+}));
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: () => null,
+}));
+vi.mock("../../components/ui/GlassSurface", () => ({
+  GlassSurface: () => null,
+}));
+vi.mock("../../components/ui/OverlayPortal", () => ({
+  OverlayPortal: () => null,
+}));
+vi.mock("../../components/ui/useAndroidControlSizing", () => ({
+  useAndroidControlSizing: () => ({ scale: 1, menuWidth: 220, menuItemHeight: 48 }),
+}));
+vi.mock("../../lib/appState", () => ({
+  useReduceMotionEnabled: () => false,
+}));
+vi.mock("../../lib/backHandler", () => ({
+  useHardwareBack: () => undefined,
+}));
+vi.mock("../../native/window-hinge-context", () => ({
+  WindowHingeContext: {},
+}));
+vi.mock("../../state/preferences", () => ({
+  mobilePreferencesAtom: {},
+}));
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "dark", themeVariables: {} }),
+}));
+
+import {
+  resolveEffortBarStopIndex,
+  resolveQuickOptionChange,
+  resolveQuickPopoverModels,
+} from "./ComposerModelQuickPopover";
+import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
+
+function makeServerConfig(options?: {
+  readonly favorites?: ReadonlyArray<{
+    readonly provider: ProviderInstanceId;
+    readonly model: string;
+  }> | null;
+  readonly hiddenClaudeModels?: ReadonlyArray<string>;
+}): ServerConfig {
+  return {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [ProviderInstanceId.make("antigravity")]: {
+          driver: "antigravity",
+          enabled: true,
+        },
+      },
+      favorites: options?.favorites === undefined ? null : options.favorites,
+      providerModelPreferences: options?.hiddenClaudeModels
+        ? {
+            [ProviderInstanceId.make("claudeAgent")]: {
+              hiddenModels: [...options.hiddenClaudeModels],
+            },
+          }
+        : {},
+    },
+    providers: [
+      {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: "claudeAgent",
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [
+          {
+            slug: "claude-sonnet-4-6",
+            name: "Claude Sonnet 4.6",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+          {
+            slug: "claude-opus-4-6",
+            name: "Claude Opus 4.6",
+            isCustom: false,
+            capabilities: null,
+          },
+          {
+            slug: "claude-haiku-4-5",
+            name: "Claude Haiku 4.5",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      },
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [
+          {
+            slug: "gpt-5.4",
+            name: "GPT-5.4",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+          {
+            slug: "gpt-5.4-mini",
+            name: "GPT-5.4 Mini",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      },
+      {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        driver: "antigravity",
+        displayName: "Antigravity",
+        enabled: true,
+        installed: true,
+        availability: "available",
+        auth: { status: "authenticated" },
+        models: [
+          {
+            slug: "gemini-4-neon",
+            name: "Gemini 4 Neon",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+          {
+            slug: "gemini-3-legacy",
+            name: "Gemini 3 Legacy",
+            isLegacy: true,
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      },
+    ],
+  } as unknown as ServerConfig;
+}
+
+describe("resolveQuickPopoverModels", () => {
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const codex = ProviderInstanceId.make("codex");
+  const antigravity = ProviderInstanceId.make("antigravity");
+
+  it("lists available favorites in user order and prepends the active model when not favorited", () => {
+    const config = makeServerConfig({
+      favorites: [
+        { provider: antigravity, model: "gemini-4-neon" },
+        { provider: codex, model: "gpt-5.4" },
+      ],
+    });
+    const current: ModelSelection = { instanceId: claude, model: "claude-opus-4-6" };
+
+    const result = resolveQuickPopoverModels({
+      serverConfig: config,
+      cwd: null,
+      currentModelSelection: current,
+      projectId: null,
+    });
+
+    expect(result.hasFavorites).toBe(true);
+    expect(result.models.map((option) => option.key)).toEqual([
+      "claudeAgent:claude-opus-4-6",
+      "antigravity:gemini-4-neon",
+      "codex:gpt-5.4",
+    ]);
+  });
+
+  it("does not duplicate the active model when it is already a favorite", () => {
+    const config = makeServerConfig({
+      favorites: [
+        { provider: codex, model: "gpt-5.4" },
+        { provider: claude, model: "claude-opus-4-6" },
+      ],
+    });
+    const current: ModelSelection = { instanceId: claude, model: "claude-opus-4-6" };
+
+    const result = resolveQuickPopoverModels({
+      serverConfig: config,
+      cwd: null,
+      currentModelSelection: current,
+      projectId: null,
+    });
+
+    expect(result.hasFavorites).toBe(true);
+    expect(result.models.map((option) => option.key)).toEqual([
+      "codex:gpt-5.4",
+      "claudeAgent:claude-opus-4-6",
+    ]);
+  });
+
+  it("skips hidden favorites and respects lockedProviderInstanceId", () => {
+    const config = makeServerConfig({
+      favorites: [
+        { provider: codex, model: "gpt-5.4" },
+        { provider: claude, model: "claude-haiku-4-5" },
+        { provider: claude, model: "claude-opus-4-6" },
+      ],
+      hiddenClaudeModels: ["claude-haiku-4-5"],
+    });
+    const current: ModelSelection = { instanceId: claude, model: "claude-sonnet-4-6" };
+
+    const result = resolveQuickPopoverModels({
+      serverConfig: config,
+      cwd: null,
+      currentModelSelection: current,
+      lockedProviderInstanceId: claude,
+      projectId: null,
+    });
+
+    expect(result.hasFavorites).toBe(true);
+    expect(result.models.map((option) => option.key)).toEqual([
+      "claudeAgent:claude-sonnet-4-6",
+      "claudeAgent:claude-opus-4-6",
+    ]);
+  });
+
+  it("falls back to legacy favorites when server favorites have not been migrated", () => {
+    const config = makeServerConfig({ favorites: null });
+    const current: ModelSelection = { instanceId: claude, model: "claude-sonnet-4-6" };
+
+    const result = resolveQuickPopoverModels({
+      serverConfig: config,
+      cwd: null,
+      currentModelSelection: current,
+      projectId: null,
+      legacyFavorites: [{ provider: codex, model: "gpt-5.4-mini" }],
+    });
+
+    expect(result.hasFavorites).toBe(true);
+    expect(result.models.map((option) => option.key)).toEqual([
+      "claudeAgent:claude-sonnet-4-6",
+      "codex:gpt-5.4-mini",
+    ]);
+  });
+
+  it("falls back to active + default models per provider (up to 6) when no favorites exist", () => {
+    const config = makeServerConfig({ favorites: [] });
+    const current: ModelSelection = { instanceId: claude, model: "claude-opus-4-6" };
+
+    const result = resolveQuickPopoverModels({
+      serverConfig: config,
+      cwd: null,
+      currentModelSelection: current,
+      projectId: null,
+    });
+
+    expect(result.hasFavorites).toBe(false);
+    expect(result.models.length).toBeLessThanOrEqual(6);
+    expect(result.models.slice(0, 4).map((option) => option.key)).toEqual([
+      "claudeAgent:claude-opus-4-6",
+      "claudeAgent:claude-sonnet-4-6",
+      "codex:gpt-5.4",
+      "antigravity:gemini-4-neon",
+    ]);
+    expect(result.models.some((option) => option.key === "antigravity:gemini-3-legacy")).toBe(
+      false,
+    );
+  });
+});
+
+describe("resolveEffortBarStopIndex", () => {
+  it("maps touch positions across stops and clamps out-of-range coordinates", () => {
+    expect(resolveEffortBarStopIndex(-20, 240, 4)).toBe(0);
+    expect(resolveEffortBarStopIndex(0, 240, 4)).toBe(0);
+    expect(resolveEffortBarStopIndex(79, 240, 4)).toBe(1);
+    expect(resolveEffortBarStopIndex(160, 240, 4)).toBe(2);
+    expect(resolveEffortBarStopIndex(240, 240, 4)).toBe(3);
+    expect(resolveEffortBarStopIndex(500, 240, 4)).toBe(3);
+  });
+
+  it("handles 6 stops and degenerate inputs safely", () => {
+    expect(resolveEffortBarStopIndex(100, 250, 6)).toBe(2);
+    expect(resolveEffortBarStopIndex(250, 250, 6)).toBe(5);
+    expect(resolveEffortBarStopIndex(50, 0, 4)).toBe(0);
+    expect(resolveEffortBarStopIndex(50, 200, 1)).toBe(0);
+    expect(resolveEffortBarStopIndex(Number.NaN, 200, 4)).toBe(0);
+  });
+});
+
+describe("resolveQuickOptionChange", () => {
+  const descriptors: ReadonlyArray<ProviderOptionDescriptor> = resolveProviderOptionDescriptors({
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "effort",
+          label: "Effort",
+          type: "select",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium", isDefault: true },
+            { id: "high", label: "High" },
+            { id: "ultrathink", label: "Ultrathink" },
+          ],
+          currentValue: "medium",
+          promptInjectedValues: ["ultrathink"],
+        },
+        {
+          id: "fastMode",
+          label: "Fast",
+          type: "boolean",
+          currentValue: false,
+        },
+        {
+          id: "ultracode",
+          label: "Ultracode",
+          type: "boolean",
+          currentValue: false,
+        },
+      ],
+    },
+    selections: [{ id: "effort", value: "medium" }],
+  });
+
+  it("updates select effort and strips an Ultrathink prompt prefix", () => {
+    const result = resolveQuickOptionChange({
+      descriptors,
+      prompt: "Ultrathink:\nrefactor auth",
+      id: "effort",
+      value: "high",
+    });
+
+    expect(result).toEqual({
+      options: [
+        { id: "effort", value: "high" },
+        { id: "fastMode", value: false },
+        { id: "ultracode", value: false },
+      ],
+      nextPrompt: "refactor auth",
+    });
+  });
+
+  it("keeps body-controlled Ultrathink locked", () => {
+    const result = resolveQuickOptionChange({
+      descriptors,
+      prompt: "please ultrathink about this bug",
+      id: "effort",
+      value: "low",
+    });
+
+    expect(result).toBeNull();
+  });
+
+  it("toggles boolean Fast and Ultracode options while preserving effort", () => {
+    const fastOn = resolveQuickOptionChange({
+      descriptors,
+      prompt: "ship it",
+      id: "fastMode",
+      value: true,
+    });
+
+    expect(fastOn).toEqual({
+      options: [
+        { id: "effort", value: "medium" },
+        { id: "fastMode", value: true },
+        { id: "ultracode", value: false },
+      ],
+      nextPrompt: null,
+    });
+
+    const ultracodeOn = resolveQuickOptionChange({
+      descriptors,
+      prompt: "ship it",
+      id: "ultracode",
+      value: true,
+    });
+
+    expect(ultracodeOn).toEqual({
+      options: [
+        { id: "effort", value: "medium" },
+        { id: "fastMode", value: false },
+        { id: "ultracode", value: true },
+      ],
+      nextPrompt: null,
+    });
+  });
+});
