@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import {
   ScrollView,
+  StyleSheet,
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
@@ -30,6 +31,7 @@ import {
 import { fitSheetBottomInset, type FitSheetProps } from "./FitSheet.types";
 import { GlassSurface } from "./GlassSurface";
 import { ScreenContent } from "./ScreenContent";
+import { resolveAndroidSheetGlassScrimColor } from "./sheetGlassScrim";
 import { useHeaderCornerRadius } from "./splitHeaderCorners";
 export type { FitSheetProps } from "./FitSheet.types";
 
@@ -58,6 +60,7 @@ export function FitSheet({
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const radius = useHeaderCornerRadius();
+  const scrimColor = resolveAndroidSheetGlassScrimColor(isDark);
 
   const [phase, setPhase] = useState<FitSheetPhase>("fit");
   const [measuredFitHeight, setMeasuredFitHeight] = useState(0);
@@ -225,6 +228,19 @@ export function FitSheet({
             tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
             className={isSized ? "flex-1 flex-col-reverse" : "shrink grow-0 flex-col-reverse"}
           >
+            {scrimColor ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    backgroundColor: scrimColor,
+                    borderTopLeftRadius: radius,
+                    borderTopRightRadius: radius,
+                  },
+                ]}
+              />
+            ) : null}
             <GestureDetector gesture={bodyPanGesture}>
               <View collapsable={false} className={isSized ? "flex-1" : "shrink grow-0"}>
                 <ScreenContent fitToContents={!isSized}>
