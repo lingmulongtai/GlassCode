@@ -7,6 +7,7 @@ import { Platform, TurboModuleRegistry, View, type TurboModule } from "react-nat
 
 import { mobilePreferencesAtom } from "../state/preferences";
 import { FormattingLocaleContext } from "./formattingLocale";
+import { ensurePluralRulesLocaleData } from "./plural-rules-locale-data";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 import { setActiveLocale } from "./messages";
 
@@ -29,7 +30,10 @@ const CATALOGS: Readonly<Record<string, () => unknown>> = {
 initializeGT({
   defaultLocale: DEFAULT_LOCALE,
   locales: [...SUPPORTED_LOCALES],
-  loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},
+  loadTranslations: async (locale: string) => {
+    ensurePluralRulesLocaleData(locale);
+    return CATALOGS[locale]?.() ?? {};
+  },
   // Loaded catalogs never go stale; GT's default 60 s expiry would only reload the same file.
   cacheExpiryTime: null,
 });
@@ -70,6 +74,7 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
   const selection = useDeferredValue(
     useMemo(() => ({ catalogLocale, formattingLocale }), [catalogLocale, formattingLocale]),
   );
+  ensurePluralRulesLocaleData(selection.catalogLocale);
   return (
     <GTProvider locale={selection.catalogLocale} fallback={<View className="flex-1 bg-screen" />}>
       <ActiveLocale />

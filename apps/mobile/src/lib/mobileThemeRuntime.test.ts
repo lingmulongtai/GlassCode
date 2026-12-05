@@ -4,6 +4,8 @@ vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 import {
   createMobileThemeRuntimeOperations,
+  getActiveMobileUniwindThemeNames,
+  getDeferredMobileUniwindThemeNames,
   type MobileThemeRuntimeState,
 } from "./mobileThemeRuntime";
 
@@ -16,6 +18,34 @@ const initialState: MobileThemeRuntimeState = {
 };
 
 describe("mobileThemeRuntime", () => {
+  it("only updates the active theme pair immediately and defers remaining themes", () => {
+    const operations = createMobileThemeRuntimeOperations(null, initialState);
+    const textUpdates = operations.filter(
+      (operation) => operation.kind === "update-text-variables",
+    );
+
+    expect(textUpdates.map((operation) => operation.themeName)).toEqual(["light", "dark"]);
+    const deferred = getDeferredMobileUniwindThemeNames(
+      getActiveMobileUniwindThemeNames(initialState),
+    );
+    expect(deferred.length).toBeGreaterThan(0);
+    expect(deferred).not.toContain("light");
+    expect(deferred).not.toContain("dark");
+  });
+
+  it("updates only a newly selected theme when switching theme ids without text changes", () => {
+    const operations = createMobileThemeRuntimeOperations(initialState, {
+      ...initialState,
+      darkThemeId: "ocean",
+    });
+
+    expect(operations).toHaveLength(1);
+    expect(operations[0]).toMatchObject({
+      kind: "update-text-variables",
+      themeName: "ocean-dark",
+    });
+  });
+
   it("lets system appearance changes flow through the root ScopedTheme only", () => {
     const operations = createMobileThemeRuntimeOperations(initialState, {
       ...initialState,

@@ -52,6 +52,26 @@ export function createLaunchSplashHomeRows() {
 
 const homeRows = createLaunchSplashHomeRows();
 
+let splashHidden = false;
+const splashHiddenListeners = new Set<() => void>();
+
+export function markLaunchSplashHidden(): void {
+  if (splashHidden) return;
+  splashHidden = true;
+  for (const listener of splashHiddenListeners) listener();
+}
+
+export function isLaunchSplashHidden(): boolean {
+  return splashHidden;
+}
+
+export function subscribeLaunchSplashHidden(listener: () => void): () => void {
+  splashHiddenListeners.add(listener);
+  return () => {
+    splashHiddenListeners.delete(listener);
+  };
+}
+
 export const holdLaunchSplashForHomeRows = homeRows.hold;
 export const settleLaunchSplashHomeRows = homeRows.settle;
 export const launchSplashHomeRowsPending = homeRows.pending;

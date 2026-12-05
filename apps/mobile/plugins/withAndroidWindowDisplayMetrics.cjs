@@ -9,13 +9,16 @@ const DISPLAY_METRICS_METHODS = `
   override fun setContentView(view: View?) {
     super.setContentView(view)
     bindWindowDisplayMetrics()
-    // After a rotation, ReactRootView's global layout listener resets metrics to the
-    // display's. Pre-draw runs after every global layout listener in that traversal.
-    window.decorView.viewTreeObserver.addOnPreDrawListener {
+    scheduleWindowDisplayMetricsRebind()
+  }
+
+  // After attach or rotation, ReactRootView's global layout listener resets metrics to the
+  // display's. A one-shot pre-draw runs after that traversal without a permanent per-frame hook.
+  private fun scheduleWindowDisplayMetricsRebind() {
+    window.decorView.doOnPreDraw {
       if (DisplayMetricsHolder.getScreenDisplayMetrics().densityDpi != resources.displayMetrics.densityDpi) {
         bindWindowDisplayMetrics()
       }
-      true
     }
   }
 
@@ -73,6 +76,7 @@ module.exports = function withAndroidWindowDisplayMetrics(config) {
 
     contents = addImport(contents, "import android.util.DisplayMetrics");
     contents = addImport(contents, "import android.view.View");
+    contents = addImport(contents, "import androidx.core.view.doOnPreDraw");
     contents = addImport(contents, "import com.facebook.react.uimanager.DisplayMetricsHolder");
     contents = insertAfter(
       contents,
@@ -90,7 +94,7 @@ module.exports = function withAndroidWindowDisplayMetrics(config) {
         insertAfter(
           contents.slice(overrideStart),
           "super.onConfigurationChanged(newConfig)",
-          "\n    bindWindowDisplayMetrics()",
+          "\n    bindWindowDisplayMetrics()\n    scheduleWindowDisplayMetricsRebind()",
           "the super call in the onConfigurationChanged override",
         );
     } else {
@@ -102,6 +106,7 @@ module.exports = function withAndroidWindowDisplayMetrics(config) {
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     bindWindowDisplayMetrics()
+    scheduleWindowDisplayMetricsRebind()
   }
 `,
         "the MainActivity class declaration",

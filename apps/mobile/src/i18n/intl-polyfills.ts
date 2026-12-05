@@ -7,17 +7,25 @@ import "@formatjs/intl-displaynames/polyfill";
 import "@formatjs/intl-displaynames/locale-data/en";
 import "@formatjs/intl-pluralrules/polyfill";
 import "@formatjs/intl-pluralrules/locale-data/en";
-import "@formatjs/intl-pluralrules/locale-data/de";
-import "@formatjs/intl-pluralrules/locale-data/es";
-import "@formatjs/intl-pluralrules/locale-data/fr";
-import "@formatjs/intl-pluralrules/locale-data/ja";
-import "@formatjs/intl-pluralrules/locale-data/ko";
-import "@formatjs/intl-pluralrules/locale-data/pl";
-import "@formatjs/intl-pluralrules/locale-data/pt";
-import "@formatjs/intl-pluralrules/locale-data/ru";
-import "@formatjs/intl-pluralrules/locale-data/sv";
-import "@formatjs/intl-pluralrules/locale-data/zh";
-import { Platform } from "react-native";
+import { Platform, TurboModuleRegistry, type TurboModule } from "react-native";
+
+import { ensurePluralRulesLocaleData } from "./plural-rules-locale-data";
+
+export { ensurePluralRulesLocaleData };
+
+// Preload only the device's primary locale when available so system-locale users avoid a later miss.
+try {
+  const locales =
+    TurboModuleRegistry?.get<{ getNativeLocales(): string[] } & TurboModule>(
+      "GtReactNative",
+    )?.getNativeLocales() ?? [];
+  const primary = Platform.OS === "ios" ? locales[1] : locales[0];
+  if (typeof primary === "string" && primary.length > 0) {
+    ensurePluralRulesLocaleData(primary);
+  }
+} catch {
+  // Native module unavailable in tests or early startup; English fallback stays loaded.
+}
 
 // Hermes on Android builds a fresh collator across JNI for every localeCompare, so sorting a few
 // hundred labels took a quarter second; one shared collator compares the same way ~17x faster.

@@ -1,5 +1,6 @@
 import { decodeOptions, getReactI18nCache, gtFallback, type useMessages } from "gt-react-native";
 
+import { ensurePluralRulesLocaleData } from "./plural-rules-locale-data";
 import { DEFAULT_LOCALE } from "./locales";
 
 export type MessageResolver = ReturnType<typeof useMessages>;
@@ -8,6 +9,7 @@ let activeLocale = DEFAULT_LOCALE;
 
 /** I18nProvider calls this once the locale's catalog is in GT's cache. */
 export function setActiveLocale(locale: string): void {
+  ensurePluralRulesLocaleData(locale);
   activeLocale = locale;
 }
 

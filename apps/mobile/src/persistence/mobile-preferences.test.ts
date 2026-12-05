@@ -90,4 +90,59 @@ describe("mobile voice preferences persistence", () => {
       expect(yield* store.load).toEqual({ baseFontSize: 16 });
     }),
   );
+
+  it.effect("skips SecureStore reads on load when SQLite already has preferences data", () =>
+    Effect.gen(function* () {
+      const getItem = vi.fn(() => Effect.succeed(null));
+      const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+        loadPreferencesJson: Effect.succeedSome({
+          payload: JSON.stringify({ baseFontSize: 18 }),
+          updatedAt: 42,
+        }),
+        savePreferencesJson: () => Effect.void,
+      });
+      const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
+        getItem,
+        setItem: () => Effect.void,
+        removeItem: () => Effect.void,
+      });
+      const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
+        Effect.provide(
+          MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
+        ),
+      );
+      expect(yield* store.load).toEqual({ baseFontSize: 18 });
+      expect(getItem).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("falls back to SecureStore when SQLite returns no preferences row", () =>
+    Effect.gen(function* () {
+      const fallback = JSON.stringify({
+        payload: JSON.stringify({ baseFontSize: 20 }),
+        updatedAt: 99,
+      });
+      const getItem = vi.fn((key: string) =>
+        Effect.succeed(key === "t3code.preferences.fallback" ? fallback : null),
+      );
+      const savePreferencesJson = vi.fn(() => Effect.void);
+      const databaseLayer = Layer.mock(MobileDatabase.MobileDatabase)({
+        loadPreferencesJson: Effect.succeedNone,
+        savePreferencesJson,
+      });
+      const secureLayer = Layer.mock(MobileSecureStorage.MobileSecureStorage)({
+        getItem,
+        setItem: () => Effect.void,
+        removeItem: () => Effect.void,
+      });
+      const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
+        Effect.provide(
+          MobilePreferences.layer.pipe(Layer.provide(databaseLayer), Layer.provide(secureLayer)),
+        ),
+      );
+      expect(yield* store.load).toEqual({ baseFontSize: 20 });
+      expect(getItem).toHaveBeenCalledWith("t3code.preferences.fallback");
+      expect(savePreferencesJson).toHaveBeenCalledTimes(1);
+    }),
+  );
 });
