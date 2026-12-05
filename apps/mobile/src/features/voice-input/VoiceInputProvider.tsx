@@ -1,11 +1,14 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { Effect } from "effect";
+import * as Option from "effect/Option";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { makeMutable } from "react-native-reanimated";
 
@@ -19,6 +22,7 @@ import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import type { Preferences } from "../../persistence/mobile-preferences";
+import { environmentShell } from "../../state/shell";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
@@ -28,9 +32,13 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
-import { VoiceInputSession } from "./voiceInputSession";
+import { VoiceInputSession, type VoiceInputSnapshot } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
-import { voiceRouteAtom } from "./voiceDestination";
+import {
+  deviceVoiceCleanupAtom,
+  voiceRouteAtom,
+  type VoiceProjectContext,
+} from "./voiceDestination";
 import { withVoiceTranscriptFormatting } from "./voiceTranscriptText";
 import {
   DEFAULT_VOICE_AUTO_STOP_MINUTES,
@@ -81,7 +89,7 @@ export const voiceAutoStopMinutesAtom = Atom.make((get): VoiceAutoStopMinutes =>
     : DEFAULT_VOICE_AUTO_STOP_MINUTES;
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input:auto-stop-minutes"));
 
-/** "checking" until the first availability probe settles; re-probed on foreground or language change. */
+/** "checking" until the first availability probe settles; deferred past cold-start interactions. */
 export const localVoiceTranscriberAtom = Atom.writable<
   VoiceTranscriber | null | "checking",
   VoiceTranscriber | null | "checking"
@@ -89,22 +97,84 @@ export const localVoiceTranscriberAtom = Atom.writable<
   (get) => {
     const speechLanguage = get(voiceSpeechLanguageAtom);
     let latest = 0;
+    let disposed = false;
     const refresh = () => {
+      if (disposed) return;
       const read = ++latest;
       void getLocalVoiceTranscriber(speechLanguage)
         .catch(() => null)
         .then((status) => {
-          if (read === latest) get.setSelf(status);
+          if (!disposed && read === latest) get.setSelf(status);
         });
     };
-    refresh();
-    get.addFinalizer(subscribeAppActive(refresh));
+    const runInitialProbe = () => {
+      if (disposed) return;
+      if (get.registry.get(localVoiceTranscriberAtom) !== "checking") return;
+      refresh();
+    };
+    let cancelDeferred: (() => void) | null = null;
+    if (typeof requestAnimationFrame === "function") {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const frame = requestAnimationFrame(() => {
+        timer = setTimeout(runInitialProbe, 0);
+      });
+      cancelDeferred = () => {
+        cancelAnimationFrame(frame);
+        if (timer !== null) clearTimeout(timer);
+      };
+    } else {
+      const timer = setTimeout(runInitialProbe, 0);
+      cancelDeferred = () => clearTimeout(timer);
+    }
+    const unsubscribeActive = subscribeAppActive(refresh);
+    get.addFinalizer(() => {
+      disposed = true;
+      cancelDeferred?.();
+      unsubscribeActive();
+    });
     return "checking";
   },
   (ctx, status) => ctx.setSelf(status),
 ).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input:transcriber"));
 
-const voiceInputAvailableAtom = Atom.make((get) => {
+function resolveActiveProjectContext(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  ownerKey: string | null,
+): VoiceProjectContext | undefined {
+  try {
+    const shell = registry.get(environmentShell.stateValueAtom(environmentId));
+    const snapshot = shell?.snapshot ? Option.getOrNull(shell.snapshot) : null;
+    if (!snapshot) return undefined;
+    let projectId: ProjectId | null = null;
+    if (ownerKey) {
+      const scoped = parseScopedThreadKey(ownerKey);
+      if (scoped && scoped.environmentId === environmentId) {
+        projectId =
+          snapshot.threads.find((thread) => thread.id === scoped.threadId)?.projectId ?? null;
+      }
+    }
+    if (!projectId) {
+      const preferences = AsyncResult.getOrElse(
+        registry.get(mobilePreferencesAtom),
+        (): Preferences => ({}),
+      );
+      if (preferences.lastThreadProject?.environmentId === environmentId) {
+        projectId = ProjectId.make(preferences.lastThreadProject.projectId);
+      }
+    }
+    if (!projectId) return undefined;
+    const project = snapshot.projects.find((entry) => entry.id === projectId);
+    return {
+      projectId,
+      projectName: project?.title ?? null,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export const voiceInputAvailableAtom = Atom.make((get) => {
   const route = get(voiceRouteAtom);
   if (route) return route.transcriber !== null;
   const transcriber = get(localVoiceTranscriberAtom);
@@ -161,8 +231,21 @@ export const voiceInputAtom = Atom.make((get) => {
     recorder,
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
-      cleanup = route?.captureCleanup() ?? undefined;
-      if (route) return route.transcriber;
+      if (route) {
+        const projectContext =
+          "environmentId" in route && route.environmentId
+            ? resolveActiveProjectContext(registry, route.environmentId, session.ownerKey)
+            : undefined;
+        cleanup = route.captureCleanup(projectContext) ?? undefined;
+        return "transcriberFor" in route && typeof route.transcriberFor === "function"
+          ? route.transcriberFor(projectContext)
+          : route.transcriber;
+      }
+      const deviceCleanup = deviceVoiceCleanupAtom ? registry.get(deviceVoiceCleanupAtom) : null;
+      const cleanupContext = deviceCleanup
+        ? resolveActiveProjectContext(registry, deviceCleanup.environmentId, session.ownerKey)
+        : undefined;
+      cleanup = deviceCleanup?.captureCleanup(cleanupContext) ?? undefined;
       const transcriber = registry.get(localVoiceTranscriberAtom);
       if (!transcriber || transcriber === "checking") return null;
       const preferences = AsyncResult.getOrElse(
@@ -230,6 +313,55 @@ export const voiceInputAtom = Atom.make((get) => {
   return { session, audioLevels };
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input"));
 
+export function useVoiceInputSession() {
+  return useAtomValue(voiceInputAtom);
+}
+
+export function useVoiceInputAvailability(): boolean {
+  const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  return isTranscriberAvailable || getNativeShowcaseScene() !== null;
+}
+
+function createSnapshotSelector<T>(
+  getSnapshot: () => VoiceInputSnapshot,
+  selector: (snapshot: VoiceInputSnapshot) => T,
+  isEqual: (left: T, right: T) => boolean,
+): () => T {
+  let hasValue = false;
+  let value!: T;
+  return () => {
+    const next = selector(getSnapshot());
+    if (hasValue && isEqual(value, next)) {
+      return value;
+    }
+    hasValue = true;
+    value = next;
+    return next;
+  };
+}
+
+export function useVoiceInputSnapshotSelector<T>(
+  selector: (snapshot: VoiceInputSnapshot) => T,
+  isEqual: (left: T, right: T) => boolean = Object.is,
+): T {
+  const { session } = useAtomValue(voiceInputAtom);
+  const getSelected = useMemo(
+    () => createSnapshotSelector(session.getSnapshot, selector, isEqual),
+    [session, selector, isEqual],
+  );
+  return useSyncExternalStore(session.subscribe, getSelected);
+}
+
+export function useVoiceElapsedSeconds(): number {
+  const { session } = useAtomValue(voiceInputAtom);
+  return useSyncExternalStore(session.subscribe, () => session.getSnapshot().elapsedSeconds);
+}
+
+export function useVoicePartialTranscript(): string {
+  const { session } = useAtomValue(voiceInputAtom);
+  return useSyncExternalStore(session.subscribe, () => session.getSnapshot().partialTranscript);
+}
+
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
@@ -247,6 +379,7 @@ export function useGlobalVoiceInput() {
     session,
     stop: () => session.stop(),
     stopAndSend: () => session.stopAndSend(),
+    skipPostProcessing: () => session.controller.skipPostProcessing(),
     sendResult: (ownerKey?: string) => session.sendResult(ownerKey),
     resumeFromResult: (ownerKey?: string) => session.resumeFromResult(ownerKey),
     dismissResult: (ownerKey?: string) => session.dismissResult(ownerKey),

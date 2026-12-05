@@ -910,4 +910,36 @@ describe("VoiceInputController", () => {
     expect(harness.recorder.record).not.toHaveBeenCalled();
     expect(harness.controller.currentState.error).toContain("background");
   });
+
+  it("parallelizes transcriber preparation with audio configuration and recorder setup", async () => {
+    const preparation = deferred<PreparedVoiceTranscription>();
+    const recorderReady = deferred<void>();
+    const configureEntered = deferred<void>();
+    const recorderPrepareEntered = deferred<void>();
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: () => preparation.promise,
+      }),
+      configureRecording: async () => {
+        configureEntered.resolve();
+      },
+    });
+    harness.recorder.prepareToRecordAsync.mockImplementationOnce(async () => {
+      recorderPrepareEntered.resolve();
+      await recorderReady.promise;
+    });
+
+    const starting = harness.controller.start();
+    // Both configureRecording and recorder.prepareToRecordAsync start before transcriber.prepare settles.
+    await configureEntered.promise;
+    await recorderPrepareEntered.promise;
+    expect(harness.recorder.record).not.toHaveBeenCalled();
+
+    preparation.resolve(preparedTranscription());
+    recorderReady.resolve();
+    await starting;
+    expect(harness.controller.currentState.phase).toBe("recording");
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    await harness.controller.interruptRecording();
+  });
 });

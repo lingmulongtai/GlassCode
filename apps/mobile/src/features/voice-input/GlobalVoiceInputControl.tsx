@@ -1,6 +1,7 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import { useGT, useMessages } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Linking, Platform, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
   Easing,
@@ -28,9 +29,80 @@ import {
 } from "../settings/appearance/AppearancePreferencesProvider";
 import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationControl";
 import { LiveTranscriptTicker } from "./LiveTranscriptTicker";
-import { useGlobalVoiceInput } from "./VoiceInputProvider";
+import {
+  useVoiceElapsedSeconds,
+  useVoiceInputAvailability,
+  useVoiceInputSession,
+  useVoiceInputSnapshotSelector,
+  useVoicePartialTranscript,
+} from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
-import type { VoiceDictationResult } from "./voiceInputSession";
+import type {
+  VoiceAutoStopNotice,
+  VoiceDictationResult,
+  VoiceInputSnapshot,
+} from "./voiceInputSession";
+
+function selectOverlayCoarseState(snapshot: VoiceInputSnapshot) {
+  const ownerFocused = Boolean(snapshot.ownerKey && snapshot.focusedOwners.has(snapshot.ownerKey));
+  const hasLiveTicker =
+    snapshot.state.phase === "recording" && snapshot.partialTranscript.length > 0;
+  const isCleaningUp = snapshot.state.phase === "post-processing";
+  const hasStatus = snapshot.state.phase !== "idle";
+  const pillVisible = (hasStatus && !ownerFocused) || hasLiveTicker || isCleaningUp;
+  const activeResult =
+    snapshot.activeResultOwnerKey !== null
+      ? (snapshot.resultsByOwner.get(snapshot.activeResultOwnerKey) ?? null)
+      : null;
+  const visibleResult =
+    !pillVisible && activeResult !== null && !snapshot.focusedOwners.has(activeResult.ownerKey)
+      ? activeResult
+      : null;
+  const warningVisible =
+    snapshot.state.phase === "recording" && snapshot.autoStopWarningSeconds !== null;
+  const notice =
+    !voiceInputBlocksSubmission(snapshot.state) && snapshot.autoStopNotice !== null
+      ? snapshot.autoStopNotice
+      : null;
+  return { pillVisible, visibleResult, warningVisible, notice };
+}
+
+type OverlayCoarseState = ReturnType<typeof selectOverlayCoarseState>;
+
+function areOverlayCoarseStatesEqual(left: OverlayCoarseState, right: OverlayCoarseState) {
+  return (
+    left.pillVisible === right.pillVisible &&
+    left.visibleResult === right.visibleResult &&
+    left.warningVisible === right.warningVisible &&
+    left.notice === right.notice
+  );
+}
+
+function selectAutoStopWarningSeconds(snapshot: VoiceInputSnapshot) {
+  return snapshot.autoStopWarningSeconds;
+}
+
+function selectEdgePillState(snapshot: VoiceInputSnapshot) {
+  return {
+    state: snapshot.state,
+    label: snapshot.label,
+    canSend: snapshot.canSend,
+    finishAction: snapshot.finishAction,
+    hasTicker: snapshot.state.phase === "recording" && snapshot.partialTranscript.length > 0,
+  };
+}
+
+type EdgePillState = ReturnType<typeof selectEdgePillState>;
+
+function areEdgePillStatesEqual(left: EdgePillState, right: EdgePillState) {
+  return (
+    left.state === right.state &&
+    left.label === right.label &&
+    left.canSend === right.canSend &&
+    left.finishAction === right.finishAction &&
+    left.hasTicker === right.hasTicker
+  );
+}
 
 const PILL_HEIGHT = 44;
 const RESULT_PILL_MIN_HEIGHT = 52;
@@ -46,55 +118,60 @@ const MORPH_TIMING = {
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 
 export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
-  const voice = useGlobalVoiceInput();
-  const [expanded, setExpanded] = useState(false);
-  const resolveMessage = useMessages();
-  const presentation = resolveVoiceComposerPresentation(
-    voice.state,
-    voice.elapsedSeconds,
-    resolveMessage,
-  );
-  const ownerFocused = Boolean(voice.ownerKey && voice.focusedOwners.has(voice.ownerKey));
-  const hasLiveTicker = voice.state.phase === "recording" && voice.partialTranscript.length > 0;
-  const pillVisible = (presentation.statusLabel !== null && !ownerFocused) || hasLiveTicker;
-  const activeResult =
-    voice.activeResult !== null && !voice.focusedOwners.has(voice.activeResult.ownerKey)
-      ? voice.activeResult
-      : null;
-  const resultVisible = !pillVisible && activeResult !== null;
-  const warningVisible = voice.state.phase === "recording" && voice.autoStopWarningSeconds !== null;
-  const noticeVisible = !voice.isBusy && voice.autoStopNotice !== null;
-  // A pill that reappears starts collapsed.
-  if (!pillVisible && expanded) setExpanded(false);
-  const hasOverlay = pillVisible || resultVisible || warningVisible || noticeVisible;
-  const overlay = hasOverlay ? (
-    <VoiceFloatingOverlay
-      pillVisible={pillVisible}
-      result={resultVisible ? activeResult : null}
-      expanded={expanded}
-      onExpandedChange={setExpanded}
-      warningVisible={warningVisible}
-      noticeVisible={noticeVisible}
-    />
-  ) : null;
+  const collapseOverlayRef = useRef<(() => void) | null>(null);
   return (
     <>
       <View
         className="flex-1"
         onStartShouldSetResponderCapture={() => {
-          if (expanded) setExpanded(false);
+          collapseOverlayRef.current?.();
           return false;
         }}
       >
         {props.children}
       </View>
-      {overlay && Platform.OS === "ios" ? (
-        <FullWindowOverlay>{overlay}</FullWindowOverlay>
-      ) : (
-        overlay
-      )}
+      <GlobalVoiceOverlayHost collapseOverlayRef={collapseOverlayRef} />
     </>
   );
+}
+
+function GlobalVoiceOverlayHost(props: {
+  readonly collapseOverlayRef: RefObject<(() => void) | null>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const coarse = useVoiceInputSnapshotSelector(
+    selectOverlayCoarseState,
+    areOverlayCoarseStatesEqual,
+  );
+  // A pill that reappears starts collapsed.
+  if (!coarse.pillVisible && expanded) setExpanded(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs tap-outside collapse callback with the parent responder without re-rendering app children
+  useEffect(() => {
+    const ref = props.collapseOverlayRef;
+    ref.current = expanded ? () => setExpanded(false) : null;
+    return () => {
+      ref.current = null;
+    };
+  }, [expanded, props.collapseOverlayRef]);
+
+  const hasOverlay =
+    coarse.pillVisible ||
+    coarse.visibleResult !== null ||
+    coarse.warningVisible ||
+    coarse.notice !== null;
+  if (!hasOverlay) return null;
+
+  const overlay = (
+    <VoiceFloatingOverlay
+      pillVisible={coarse.pillVisible}
+      result={coarse.visibleResult}
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      warningVisible={coarse.warningVisible}
+      notice={coarse.notice}
+    />
+  );
+  return Platform.OS === "ios" ? <FullWindowOverlay>{overlay}</FullWindowOverlay> : overlay;
 }
 
 function VoiceFloatingOverlay(props: {
@@ -103,9 +180,10 @@ function VoiceFloatingOverlay(props: {
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
   readonly warningVisible: boolean;
-  readonly noticeVisible: boolean;
+  readonly notice: VoiceAutoStopNotice | null;
 }) {
-  const voice = useGlobalVoiceInput();
+  const { session } = useVoiceInputSession();
+  const isVoiceAvailable = useVoiceInputAvailability();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { fabSize, scale } = useAndroidControlSizing();
@@ -128,21 +206,20 @@ function VoiceFloatingOverlay(props: {
 
   return (
     <View pointerEvents="box-none" className="absolute inset-0">
-      {props.warningVisible && voice.autoStopWarningSeconds !== null ? (
-        <AutoStopWarningPrompt
+      {props.warningVisible ? (
+        <AutoStopWarningHost
           bottom={bottom + (props.pillVisible ? PILL_HEIGHT + 10 : 0)}
-          secondsRemaining={voice.autoStopWarningSeconds}
           isDark={isDark}
-          onExtend={voice.extendAutoStop}
+          onExtend={() => session.extendAutoStop()}
         />
       ) : null}
-      {props.noticeVisible && voice.autoStopNotice !== null ? (
+      {props.notice !== null ? (
         <AutoStopNoticeBanner
           bottom={bottom + (props.result !== null ? RESULT_PILL_MIN_HEIGHT + 10 : 0)}
-          minutes={voice.autoStopNotice.minutes}
+          minutes={props.notice.minutes}
           isDark={isDark}
-          onContinue={() => void voice.continueAfterAutoStop()}
-          onDismiss={voice.dismissAutoStopNotice}
+          onContinue={() => void session.continueAfterAutoStop()}
+          onDismiss={() => session.dismissAutoStopNotice()}
         />
       ) : null}
       {props.pillVisible ? (
@@ -158,14 +235,41 @@ function VoiceFloatingOverlay(props: {
           bottom={bottom}
           result={props.result}
           isDark={isDark}
-          isVoiceAvailable={voice.isAvailable}
-          onSend={() => void voice.sendResult(props.result!.ownerKey)}
-          onResume={() => void voice.resumeFromResult(props.result!.ownerKey)}
-          onDismiss={() => voice.dismissResult(props.result!.ownerKey)}
+          isVoiceAvailable={isVoiceAvailable}
+          onSend={() => void session.sendResult(props.result!.ownerKey)}
+          onResume={() => void session.resumeFromResult(props.result!.ownerKey)}
+          onDismiss={() => session.dismissResult(props.result!.ownerKey)}
         />
       ) : null}
     </View>
   );
+}
+
+function AutoStopWarningHost(props: {
+  readonly bottom: number;
+  readonly isDark: boolean;
+  readonly onExtend: () => void;
+}) {
+  const secondsRemaining = useVoiceInputSnapshotSelector(selectAutoStopWarningSeconds);
+  if (secondsRemaining === null) return null;
+  return (
+    <AutoStopWarningPrompt
+      bottom={props.bottom}
+      secondsRemaining={secondsRemaining}
+      isDark={props.isDark}
+      onExtend={props.onExtend}
+    />
+  );
+}
+
+function LiveDictationElapsedTime(props: { readonly className?: string }) {
+  const seconds = useVoiceElapsedSeconds();
+  return <DictationElapsedTime className={props.className} seconds={seconds} />;
+}
+
+function LiveDictationTranscriptTicker() {
+  const text = useVoicePartialTranscript();
+  return <LiveTranscriptTicker text={text} />;
 }
 
 function AutoStopWarningPrompt(props: {
@@ -459,17 +563,20 @@ function EdgeDictationPill(props: {
   readonly isDark: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
 }) {
-  const voice = useGlobalVoiceInput();
+  const { session, audioLevels } = useVoiceInputSession();
+  const isAvailable = useVoiceInputAvailability();
+  const pill = useVoiceInputSnapshotSelector(selectEdgePillState, areEdgePillStatesEqual);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { expanded, isDark, onExpandedChange: setExpanded } = props;
-  const phase = voice.state.phase;
-  const hasTicker = phase === "recording" && voice.partialTranscript.length > 0;
-  const isWide = expanded || hasTicker;
+  const phase = pill.state.phase;
+  const hasTicker = pill.hasTicker;
+  const isCleaningUp = phase === "post-processing";
+  const isWide = expanded || hasTicker || isCleaningUp;
   const progress = useDerivedValue(() => withTiming(isWide ? 1 : 0, MORPH_TIMING));
 
   const expandedWidth = Math.min(width - insets.left - insets.right - 24, EXPANDED_MAX_WIDTH);
-  const showCompactWaveform = !expanded || !voice.canSend || expandedWidth >= 310;
+  const showCompactWaveform = !expanded || !pill.canSend || expandedWidth >= 310;
   const pillStyle = useAnimatedStyle(() => ({
     width: interpolate(progress.value, [0, 1], [COLLAPSED_WIDTH, expandedWidth]),
   }));
@@ -482,15 +589,15 @@ function EdgeDictationPill(props: {
 
   const gt = useGT();
   const resolveMessage = useMessages();
-  const presentation = resolveVoiceComposerPresentation(
-    voice.state,
-    voice.elapsedSeconds,
-    resolveMessage,
-  );
+  const presentation = resolveVoiceComposerPresentation(pill.state, 0, resolveMessage);
   const isError = phase === "error";
-  const displayStatus = isError || phase === "post-processing";
-  const openSettings = isError && voice.state.errorAction === "settings";
-  const label = voice.label ?? gt("Draft", { $context: "noun, the draft being dictated into" });
+  const displayStatus = isError || isCleaningUp;
+  const openSettings = isError && pill.state.errorAction === "settings";
+  const label = pill.label ?? gt("Draft", { $context: "noun, the draft being dictated into" });
+  const cancel = () => {
+    session.dismissAutoStopNotice();
+    session.cancel();
+  };
 
   return (
     <Animated.View
@@ -549,7 +656,7 @@ function EdgeDictationPill(props: {
             ) : phase === "recording" ? (
               <>
                 <View className="size-2 rounded-full bg-danger-foreground" />
-                <DictationElapsedTime className="text-foreground" seconds={voice.elapsedSeconds} />
+                <LiveDictationElapsedTime className="text-foreground" />
               </>
             ) : (
               <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
@@ -571,7 +678,7 @@ function EdgeDictationPill(props: {
               }
               accessibilityRole="button"
               className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
-              onPress={voice.cancel}
+              onPress={cancel}
             >
               <SymbolView
                 name="xmark"
@@ -580,6 +687,10 @@ function EdgeDictationPill(props: {
                 type="monochrome"
               />
             </Pressable>
+          ) : isCleaningUp ? (
+            <View className="ml-2 mr-1 shrink-0 items-center justify-center">
+              <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+            </View>
           ) : (
             <View className="ml-2 mr-1 size-2 shrink-0 rounded-full bg-danger-foreground" />
           )}
@@ -593,7 +704,7 @@ function EdgeDictationPill(props: {
             onPress={() => setExpanded(!expanded)}
           >
             {hasTicker ? (
-              <LiveTranscriptTicker text={voice.partialTranscript} />
+              <LiveDictationTranscriptTicker />
             ) : (
               <Text
                 className={cn(
@@ -610,25 +721,22 @@ function EdgeDictationPill(props: {
             <>
               {showCompactWaveform ? (
                 <View className="mx-1 shrink-0">
-                  <CompactVoiceWaveform audioLevels={voice.audioLevels} />
+                  <CompactVoiceWaveform audioLevels={audioLevels} />
                 </View>
               ) : null}
-              <DictationElapsedTime
-                className="mx-1 shrink-0 text-foreground-muted"
-                seconds={voice.elapsedSeconds}
-              />
+              <LiveDictationElapsedTime className="mx-1 shrink-0 text-foreground-muted" />
               {expanded ? (
                 <View className="shrink-0 flex-row items-center">
                   <Pressable
                     accessibilityLabel={gt("Finish dictation")}
                     accessibilityRole="button"
                     className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
-                    onPress={() => void voice.stop()}
+                    onPress={() => void session.stop()}
                   >
                     <View
                       className={cn(
                         "size-[28px] items-center justify-center rounded-full",
-                        voice.canSend ? "bg-subtle" : "bg-primary",
+                        pill.canSend ? "bg-subtle" : "bg-primary",
                       )}
                     >
                       <SymbolView
@@ -636,18 +744,18 @@ function EdgeDictationPill(props: {
                         size={13}
                         weight="semibold"
                         tintColorClassName={
-                          voice.canSend ? "accent-foreground" : "accent-primary-foreground"
+                          pill.canSend ? "accent-foreground" : "accent-primary-foreground"
                         }
                         type="monochrome"
                       />
                     </View>
                   </Pressable>
-                  {voice.canSend ? (
+                  {pill.canSend ? (
                     <Pressable
                       accessibilityLabel={gt("Finish and send")}
                       accessibilityRole="button"
                       className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
-                      onPress={() => void voice.stopAndSend()}
+                      onPress={() => void session.stopAndSend()}
                     >
                       <View className="size-[28px] items-center justify-center rounded-full bg-primary">
                         <SymbolView
@@ -662,8 +770,25 @@ function EdgeDictationPill(props: {
                 </View>
               ) : null}
             </>
+          ) : isCleaningUp ? (
+            <View className="shrink-0 flex-row items-center gap-1 pr-1">
+              {expanded ? (
+                <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("Skip transcript cleanup")}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                className="min-h-[32px] justify-center rounded-full bg-subtle px-3 py-1 active:opacity-70"
+                onPress={() => session.controller.skipPostProcessing()}
+              >
+                <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
+                  {gt("Skip")}
+                </Text>
+              </Pressable>
+            </View>
           ) : isError ? (
-            voice.isAvailable ? (
+            isAvailable ? (
               <Pressable
                 accessibilityLabel={
                   openSettings ? gt("Open microphone settings") : gt("Retry dictation")
@@ -672,10 +797,10 @@ function EdgeDictationPill(props: {
                 className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
                 onPress={() => {
                   if (!openSettings) {
-                    void voice.session.retry();
+                    void session.retry();
                     return;
                   }
-                  voice.cancel();
+                  cancel();
                   void Linking.openSettings();
                 }}
               >
@@ -685,7 +810,7 @@ function EdgeDictationPill(props: {
           ) : (
             <View
               accessibilityLabel={
-                voice.finishAction === "send"
+                pill.finishAction === "send"
                   ? gt("Transcribing and sending")
                   : (presentation.statusLabel ?? undefined)
               }

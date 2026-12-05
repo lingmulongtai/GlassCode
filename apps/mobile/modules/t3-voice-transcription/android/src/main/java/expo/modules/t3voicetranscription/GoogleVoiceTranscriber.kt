@@ -62,12 +62,32 @@ internal suspend fun isGoogleVoiceTranscriptionSupported(
   return false
 }
 
+internal data class PreparedGoogleSpeechClient<T : GoogleSpeechClient>(
+  val mode: Int,
+  val client: T
+)
+
 internal suspend fun prepareGoogleVoiceTranscription(
   createClient: (Int) -> GoogleSpeechClient
 ): Int {
+  val prepared = prepareGoogleVoiceTranscriptionClient(createClient)
+  prepared.client.close()
+  return prepared.mode
+}
+
+internal suspend fun <T : GoogleSpeechClient> prepareGoogleVoiceTranscriptionClient(
+  createClient: (Int) -> T
+): PreparedGoogleSpeechClient<T> {
   for (mode in recognitionModes) {
-    createClient(mode).use { client ->
-      if (prepareModel(client)) return mode
+    val client = createClient(mode)
+    var keepOpen = false
+    try {
+      if (prepareModel(client)) {
+        keepOpen = true
+        return PreparedGoogleSpeechClient(mode, client)
+      }
+    } finally {
+      if (!keepOpen) client.close()
     }
   }
   throw VoiceTranscriptionException(
@@ -77,23 +97,25 @@ internal suspend fun prepareGoogleVoiceTranscription(
 }
 
 private suspend fun prepareModel(client: GoogleSpeechClient): Boolean = try {
-  val status = client.checkStatus()
-  if (status == FeatureStatus.UNAVAILABLE) {
-    false
-  } else {
-    if (status == FeatureStatus.DOWNLOADABLE ||
-      status == FeatureStatus.DOWNLOADING
-    ) {
+  when (client.checkStatus()) {
+    FeatureStatus.AVAILABLE -> true
+    FeatureStatus.UNAVAILABLE -> false
+    FeatureStatus.DOWNLOADABLE,
+    FeatureStatus.DOWNLOADING -> {
       client.download()
+      when (client.checkStatus()) {
+        FeatureStatus.UNAVAILABLE -> false
+        FeatureStatus.AVAILABLE -> true
+        else -> throw VoiceTranscriptionException(
+          "preparation-failed",
+          "Voice transcription could not prepare this language."
+        )
+      }
     }
-    when (client.checkStatus()) {
-      FeatureStatus.UNAVAILABLE -> false
-      FeatureStatus.AVAILABLE -> true
-      else -> throw VoiceTranscriptionException(
-        "preparation-failed",
-        "Voice transcription could not prepare this language."
-      )
-    }
+    else -> throw VoiceTranscriptionException(
+      "preparation-failed",
+      "Voice transcription could not prepare this language."
+    )
   }
 } catch (error: GenAiException) {
   if (!isModelUnavailable(error)) throw error
@@ -107,13 +129,15 @@ private suspend fun checkModelSupport(client: GoogleSpeechClient): Int = try {
   FeatureStatus.UNAVAILABLE
 }
 
-private fun isModelUnavailable(error: GenAiException): Boolean = when (error.errorCode) {
+internal fun isGoogleModelUnavailable(error: GenAiException): Boolean = when (error.errorCode) {
   GenAiException.ErrorCode.NOT_AVAILABLE,
   GenAiException.ErrorCode.NOT_SUPPORTED,
   GenAiException.ErrorCode.AICORE_INCOMPATIBLE,
   GenAiException.ErrorCode.NEEDS_SYSTEM_UPDATE -> true
   else -> false
 }
+
+private fun isModelUnavailable(error: GenAiException): Boolean = isGoogleModelUnavailable(error)
 
 internal suspend fun collectGoogleVoiceTranscript(
   responses: Flow<SpeechRecognizerResponse>,

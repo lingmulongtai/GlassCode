@@ -1,3 +1,5 @@
+import { containsJapaneseSpeech, removeJapaneseSpeechFillerWords } from "@t3tools/shared/speech";
+
 const UNIVERSAL_FILLER_WORDS = [
   "uh",
   "uhm",
@@ -37,7 +39,13 @@ export function removeSpeechFillerWords(
     `(?<![\\p{L}\\p{N}_])(?:(${cuePattern || "(?!)"})(?![\\p{L}\\p{N}_])|(?:${words.map(escapeRegex).join("|")})(?![\\p{L}\\p{N}_])[,.]?)`,
     "giu",
   );
-  const filtered = text.replace(pattern, (_match, cue: string | undefined) => cue ?? "");
+  let filtered = text.replace(pattern, (_match, cue: string | undefined) => cue ?? "");
+  if (
+    baseLanguage === "ja" ||
+    ((!baseLanguage || baseLanguage === "auto") && containsJapaneseSpeech(filtered))
+  ) {
+    filtered = removeJapaneseSpeechFillerWords(filtered, correctionCue);
+  }
   return filtered
     .replace(/[^\S\r\n]{2,}/g, " ")
     .replace(/[^\S\r\n]*([\r\n])[^\S\r\n]*/g, "$1")

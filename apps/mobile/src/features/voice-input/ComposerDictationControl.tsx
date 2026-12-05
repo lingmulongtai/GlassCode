@@ -5,9 +5,11 @@ import { Linking, Pressable, Text as SystemText, View, type LayoutChangeEvent } 
 import Animated, {
   Easing,
   ReduceMotion,
+  useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
   useReducedMotion,
+  useSharedValue,
   withTiming,
   type EntryExitAnimationFunction,
   type SharedValue,
@@ -146,23 +148,42 @@ export function ComposerDictationToolbar(props: {
   );
 }
 
+function useSmoothedWaveformProgress(audioLevels: SharedValue<ReadonlyArray<number>>) {
+  const previousLevels = useSharedValue<ReadonlyArray<number>>(
+    Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0),
+  );
+  const progress = useSharedValue(1);
+  useAnimatedReaction(
+    () => audioLevels.value,
+    (next, prev) => {
+      if (prev && prev !== next) {
+        previousLevels.value = prev;
+        progress.value = 0;
+        progress.value = withTiming(1, WAVEFORM_TIMING);
+      }
+    },
+  );
+  return { previousLevels, progress };
+}
+
 const WaveformBar = memo(function WaveformBar(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+  readonly previousLevels: SharedValue<ReadonlyArray<number>>;
+  readonly progress: SharedValue<number>;
   readonly sampleIndex: number;
   readonly height?: number;
 }) {
-  const { audioLevels, sampleIndex } = props;
+  const { audioLevels, previousLevels, progress, sampleIndex } = props;
   const height = props.height ?? WAVEFORM_BAR_HEIGHT;
   const animatedStyle = useAnimatedStyle(() => {
-    const level = audioLevels.value[sampleIndex] ?? 0;
+    const from = previousLevels.value[sampleIndex] ?? 0;
+    const to = audioLevels.value[sampleIndex] ?? 0;
+    const level = from + (to - from) * progress.value;
     return {
-      opacity: withTiming(0.22 + level * 0.78, WAVEFORM_TIMING),
+      opacity: 0.22 + level * 0.78,
       transform: [
         {
-          scaleY: withTiming(
-            (WAVEFORM_MIN_BAR_HEIGHT + level * (height - WAVEFORM_MIN_BAR_HEIGHT)) / height,
-            WAVEFORM_TIMING,
-          ),
+          scaleY: (WAVEFORM_MIN_BAR_HEIGHT + level * (height - WAVEFORM_MIN_BAR_HEIGHT)) / height,
         },
       ],
     };
@@ -182,6 +203,7 @@ const COMPACT_WAVEFORM_BAR_HEIGHT = 14;
 export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
 }) {
+  const { previousLevels, progress } = useSmoothedWaveformProgress(props.audioLevels);
   return (
     <View
       accessibilityElementsHidden
@@ -193,6 +215,8 @@ export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
         <WaveformBar
           key={index}
           audioLevels={props.audioLevels}
+          previousLevels={previousLevels}
+          progress={progress}
           height={COMPACT_WAVEFORM_BAR_HEIGHT}
           sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - COMPACT_WAVEFORM_BAR_COUNT + index}
         />
@@ -205,6 +229,7 @@ const VoiceWaveform = memo(function VoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
 }) {
   const [barCount, setBarCount] = useState(0);
+  const { previousLevels, progress } = useSmoothedWaveformProgress(props.audioLevels);
   const handleLayout = (event: LayoutChangeEvent) => {
     setBarCount(
       Math.max(
@@ -229,6 +254,8 @@ const VoiceWaveform = memo(function VoiceWaveform(props: {
         <WaveformBar
           key={index}
           audioLevels={props.audioLevels}
+          previousLevels={previousLevels}
+          progress={progress}
           sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - barCount + index}
         />
       ))}

@@ -1,6 +1,6 @@
 import { MaskedView } from "@expo/ui/community/masked-view";
-import { useId, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { type ComponentRef, useId, useRef, useState } from "react";
+import { Platform, ScrollView, View } from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
@@ -13,6 +13,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AppText as Text } from "../../components/ui/AppText";
 
 const MAX_TICKER_CHARS = 160;
+const ANDROID_FADING_EDGE_LENGTH = 28;
 const TICKER_TIMING = {
   duration: 180,
   easing: Easing.out(Easing.cubic),
@@ -35,11 +36,91 @@ export function sliceLiveTranscriptTail(
 
 /**
  * Single-line live transcript ticker: newest words anchor to the right edge while older text
- * slides smoothly off to the left behind a fade mask. Animates only when measured text changes.
+ * slides smoothly off to the left behind a fade mask. Uses native HWUI fadingEdgeLength on Android
+ * to avoid MaskedView + SVG software bitmap compositing.
  */
 export function LiveTranscriptTicker(props: { readonly text: string }) {
-  const gradientId = useId();
   const { displayText, trimmed } = sliceLiveTranscriptTail(props.text);
+  if (Platform.OS === "android") {
+    return <AndroidLiveTranscriptTicker displayText={displayText} trimmed={trimmed} />;
+  }
+  return <IosLiveTranscriptTicker displayText={displayText} trimmed={trimmed} />;
+}
+
+function AndroidLiveTranscriptTicker(props: {
+  readonly displayText: string;
+  readonly trimmed: boolean;
+}) {
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [overflows, setOverflows] = useState(false);
+  const metricsRef = useRef({
+    viewportWidth: 0,
+    textWidth: 0,
+    initialized: false,
+    wasTrimmed: false,
+  });
+
+  const syncScroll = (nextViewportWidth: number, nextTextWidth: number) => {
+    if (nextViewportWidth <= 0 || nextTextWidth <= 0) return;
+    const prev = metricsRef.current;
+    const nextOverflows = nextTextWidth > nextViewportWidth;
+    setOverflows(nextOverflows);
+    const delta = nextTextWidth - prev.textWidth;
+    const scrollX = Math.max(0, nextTextWidth - nextViewportWidth);
+    const jumpWithoutAnimation =
+      !prev.initialized || (props.trimmed && (prev.wasTrimmed || delta < 0));
+    if (nextTextWidth !== prev.textWidth || nextViewportWidth !== prev.viewportWidth) {
+      scrollRef.current?.scrollTo({ x: scrollX, animated: !jumpWithoutAnimation });
+    }
+    metricsRef.current = {
+      viewportWidth: nextViewportWidth,
+      textWidth: nextTextWidth,
+      initialized: true,
+      wasTrimmed: props.trimmed,
+    };
+  };
+
+  return (
+    <View
+      accessibilityLiveRegion="none"
+      className="h-full min-w-0 flex-1 overflow-hidden"
+      onLayout={(event) => {
+        syncScroll(event.nativeEvent.layout.width, metricsRef.current.textWidth);
+      }}
+    >
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        scrollEnabled={false}
+        showsHorizontalScrollIndicator={false}
+        fadingEdgeLength={overflows ? ANDROID_FADING_EDGE_LENGTH : 0}
+        pointerEvents="none"
+        className="flex-1"
+        contentContainerStyle={{
+          alignItems: "center",
+          minWidth: "100%",
+          justifyContent: "flex-end",
+        }}
+      >
+        <Text
+          numberOfLines={1}
+          className="text-xs font-t3-medium text-foreground"
+          onLayout={(event) => {
+            syncScroll(metricsRef.current.viewportWidth, event.nativeEvent.layout.width);
+          }}
+        >
+          {props.displayText}
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
+
+function IosLiveTranscriptTicker(props: {
+  readonly displayText: string;
+  readonly trimmed: boolean;
+}) {
+  const gradientId = useId();
   const [overflows, setOverflows] = useState(false);
   const translateX = useSharedValue(0);
   const metricsRef = useRef({
@@ -62,13 +143,13 @@ export function LiveTranscriptTicker(props: { readonly text: string }) {
         viewportWidth: nextViewportWidth,
         textWidth: nextTextWidth,
         initialized: true,
-        wasTrimmed: trimmed,
+        wasTrimmed: props.trimmed,
       };
       return;
     }
 
     const delta = nextTextWidth - prev.textWidth;
-    if (trimmed && (prev.wasTrimmed || delta < 0)) {
+    if (props.trimmed && (prev.wasTrimmed || delta < 0)) {
       translateX.set(targetX);
     } else if (delta > 0) {
       // Hold previous words at their current X and glide the newly appended suffix in from the right.
@@ -82,7 +163,7 @@ export function LiveTranscriptTicker(props: { readonly text: string }) {
       viewportWidth: nextViewportWidth,
       textWidth: nextTextWidth,
       initialized: true,
-      wasTrimmed: trimmed,
+      wasTrimmed: props.trimmed,
     };
   };
 
@@ -130,7 +211,7 @@ export function LiveTranscriptTicker(props: { readonly text: string }) {
                 syncPosition(metricsRef.current.viewportWidth, event.nativeEvent.layout.width);
               }}
             >
-              {displayText}
+              {props.displayText}
             </Text>
           </Animated.View>
         </ScrollView>

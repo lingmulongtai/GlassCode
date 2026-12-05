@@ -3,10 +3,17 @@ import { expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   state: "active",
   listeners: new Set<(state: string) => void>(),
+  get: vi.fn<() => Promise<{ granted: boolean; canAskAgain: boolean }>>(async () => ({
+    granted: false,
+    canAskAgain: true,
+  })),
   request: vi.fn<() => Promise<{ granted: boolean; canAskAgain: boolean }>>(),
 }));
 
-vi.mock("expo-audio", () => ({ requestRecordingPermissionsAsync: mocks.request }));
+vi.mock("expo-audio", () => ({
+  getRecordingPermissionsAsync: mocks.get,
+  requestRecordingPermissionsAsync: mocks.request,
+}));
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },
   AppState: {
@@ -49,4 +56,16 @@ it("keeps dictation alive while Android's permission activity backgrounds the ap
   changeAppState("background");
   expect(interrupted).toHaveBeenCalledOnce();
   recording.dispose();
+});
+
+it("fast-paths already-granted microphone permission without invoking the OS request", async () => {
+  mocks.request.mockClear();
+  mocks.get.mockResolvedValueOnce({ granted: true, canAskAgain: true });
+  const recording = createVoiceRecordingPermission(vi.fn());
+  try {
+    expect(await recording.requestPermission()).toEqual({ granted: true, canAskAgain: true });
+    expect(mocks.request).not.toHaveBeenCalled();
+  } finally {
+    recording.dispose();
+  }
 });

@@ -5,17 +5,21 @@ import { useNavigation } from "@react-navigation/native";
 import {
   cancelEnvironmentSpeechModelDownload,
   installEnvironmentSpeechModel,
+  removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
+  updateEnvironmentSpeechAcceleration,
 } from "@t3tools/client-runtime/voice-input";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
   type EnvironmentSpeechModel,
+  type SpeechAcceleration,
+  type SpeechBenchmarkTier,
 } from "@t3tools/contracts";
-import { speechModelDownloadPercent } from "@t3tools/shared/speech";
+import { speechModelDownloadPercent, type SpeechRecommendationRole } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
-import { Platform, Text as NativeText, View } from "react-native";
+import { Platform, Pressable, Text as NativeText, View } from "react-native";
 import { m } from "../../i18n/messages";
 
 import { cn } from "../../lib/cn";
@@ -117,6 +121,32 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
         runSpeech(cancelEnvironmentSpeechModelDownload(connection, model.id)),
       );
     },
+    remove: (model: EnvironmentSpeechModel) => {
+      if (!ready) return;
+      Dialog.confirm({
+        title: gt("Delete {model}?", { model: model.name }),
+        message: gt(
+          "Remove {model} ({size}) from {environment}. You can download it again later.",
+          {
+            model: model.name,
+            size: formatBytes(model.size),
+            environment: label,
+          },
+        ),
+        confirmText: gt("Delete", { $context: "verb" }),
+        destructive: true,
+        onConfirm: () =>
+          void run(gt("Could not delete the model"), () =>
+            runSpeech(removeEnvironmentSpeechModel(connection, model.id)),
+          ),
+      });
+    },
+    setAcceleration: (acceleration: SpeechAcceleration) => {
+      if (!ready) return;
+      void run(gt("Could not change transcription hardware"), () =>
+        runSpeech(updateEnvironmentSpeechAcceleration(connection, acceleration)),
+      );
+    },
   };
 }
 
@@ -131,8 +161,53 @@ function languageLabel(code: string, locale: string) {
   return names.of(code) ?? code.toUpperCase();
 }
 
-function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly language: string }) {
-  const { model, language } = props;
+function RecommendationBadge(props: { readonly role: SpeechRecommendationRole }) {
+  const gt = useGT();
+  const label =
+    props.role === "recommended"
+      ? gt("Recommended")
+      : props.role === "faster"
+        ? gt("Faster")
+        : gt("More accurate");
+  return (
+    <View className="self-start">
+      <View
+        className={cn(
+          "rounded-full px-2 py-0.5",
+          props.role === "recommended" ? "bg-primary/15" : "bg-subtle",
+        )}
+      >
+        <Text
+          textRole="caption"
+          className={cn(
+            "font-t3-medium",
+            props.role === "recommended" ? "text-primary-text" : "text-foreground-muted",
+          )}
+        >
+          {label}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+export function resolveModelSpeedSeconds(
+  model: EnvironmentSpeechModel,
+  benchmarkTier: SpeechBenchmarkTier | undefined,
+): number | null {
+  const speeds = model.benchmark?.secondsPer30s;
+  if (!speeds) return null;
+  if (benchmarkTier === "cpu") return speeds.cpu ?? null;
+  if (benchmarkTier === "accelerated") return speeds.accelerated;
+  return speeds.accelerated ?? speeds.cpu ?? null;
+}
+
+function ModelStats(props: {
+  readonly model: EnvironmentSpeechModel;
+  readonly language: string;
+  readonly benchmarkTier: SpeechBenchmarkTier | undefined;
+}) {
+  const { model, language, benchmarkTier } = props;
   const locale = useLocale();
   const data = model.benchmark;
   const code = !data
@@ -141,6 +216,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
       ? language
       : (model.languages.find((candidate) => data.accuracy[candidate]) ?? model.languages[0]);
   const score = code ? data?.accuracy[code] : undefined;
+  const speedSeconds = resolveModelSpeedSeconds(model, benchmarkTier);
   const parts: ReadonlyArray<readonly [string, ReactNode]> = [
     ...(code && score
       ? ([
@@ -156,13 +232,13 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
           ],
         ] as const)
       : []),
-    ...(data && data.secondsPer30s.accelerated !== null
+    ...(speedSeconds !== null
       ? ([
           [
             "speed",
             <>
               <Text className="font-t3-medium text-foreground">
-                {Number(data.secondsPer30s.accelerated.toFixed(2))} s
+                {Number(speedSeconds.toFixed(2))} s
               </Text>{" "}
               / 30 s
             </>,
@@ -233,22 +309,61 @@ export function VoiceModelRow(props: {
   readonly separated: boolean;
   /** The language whose benchmark score to show, when the model has one. */
   readonly language: string;
+  readonly benchmarkTier?: SpeechBenchmarkTier | undefined;
+  readonly recommendation?: SpeechRecommendationRole | undefined;
 }) {
   const gt = useGT();
   const { model, voice, separated } = props;
-  const meta = <ModelStats model={model} language={props.language} />;
+  const benchmarkTier =
+    props.benchmarkTier ?? (voice.status?.supported ? voice.status.benchmarkTier : undefined);
+  const meta = (
+    <View className="gap-1">
+      {props.recommendation ? <RecommendationBadge role={props.recommendation} /> : null}
+      <ModelStats model={model} language={props.language} benchmarkTier={benchmarkTier} />
+    </View>
+  );
   if (model.state === "installed")
     return (
-      <ListChoiceRow
-        leading={<DownloadedGlyph />}
-        label={model.name}
-        description={model.description}
-        meta={meta}
-        selected={model.active}
-        separated={separated}
-        disabled={!voice.canManage || voice.busy || voice.downloading}
-        onPress={() => voice.select(model)}
-      />
+      <View
+        className={cn(
+          "flex-row items-center",
+          Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
+          separated && "border-t border-border-subtle",
+        )}
+      >
+        <View className="min-w-0 flex-1">
+          <ListChoiceRow
+            leading={<DownloadedGlyph />}
+            label={model.name}
+            description={model.description}
+            meta={meta}
+            selected={model.active}
+            disabled={!voice.canManage || voice.busy || voice.downloading}
+            onPress={() => voice.select(model)}
+          />
+        </View>
+        {voice.canManage ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Delete {model}", { model: model.name })}
+            accessibilityState={{ disabled: voice.busy || voice.downloading }}
+            disabled={voice.busy || voice.downloading}
+            className={cn(
+              "size-[44px] shrink-0 items-center justify-center pr-2 active:opacity-70",
+              (voice.busy || voice.downloading) && "opacity-45",
+            )}
+            onPress={() => voice.remove(model)}
+          >
+            <SymbolView
+              name="trash"
+              size={18}
+              tintColorClassName="accent-danger-foreground"
+              type="monochrome"
+              weight="regular"
+            />
+          </Pressable>
+        ) : null}
+      </View>
     );
   const percent =
     model.downloaded === undefined

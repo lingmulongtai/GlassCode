@@ -23,12 +23,21 @@ class LivePcmCaptureTest {
     val chunks = Channel<ByteArray>(Channel.UNLIMITED)
     val reading = Channel<Unit>(Channel.UNLIMITED)
     var released = false
+    private var remainder = ByteArray(0)
     override fun start() = Unit
     override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
       reading.send(Unit)
-      val chunk = if (blocking) chunks.receive() else chunks.tryReceive().getOrNull() ?: return 0
-      chunk.copyInto(buffer)
-      return chunk.size
+      val chunk = if (remainder.isNotEmpty()) {
+        remainder.also { remainder = ByteArray(0) }
+      } else if (blocking) {
+        chunks.receive()
+      } else {
+        chunks.tryReceive().getOrNull() ?: return 0
+      }
+      val count = minOf(chunk.size, buffer.size)
+      chunk.copyInto(buffer, endIndex = count)
+      if (count < chunk.size) remainder = chunk.copyOfRange(count, chunk.size)
+      return count
     }
     override fun stop() = Unit
     override fun release() {
@@ -59,7 +68,7 @@ class LivePcmCaptureTest {
     val source = Source()
     val output = Output()
     val file = File.createTempFile("live-capture-test-", ".pcm")
-    val first = ByteArray(3200) { (it % 251).toByte() }
+    val first = ByteArray(1600) { (it % 251).toByte() }
     val tail = byteArrayOf(1, 2, 3, 4, 5, 6)
     val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
     try {
@@ -223,10 +232,10 @@ class LivePcmCaptureTest {
         override fun start() = Unit
         override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
           if (blocking && gaps-- > 0) return 0
-          val chunk = pending
-          pending = ByteArray(0)
-          chunk.copyInto(buffer)
-          return chunk.size
+          val count = minOf(pending.size, buffer.size)
+          pending.copyInto(buffer, endIndex = count)
+          pending = if (count < pending.size) pending.copyOfRange(count, pending.size) else ByteArray(0)
+          return count
         }
         override fun stop() = Unit
         override fun release() = Unit

@@ -6,6 +6,8 @@ import {
   type CloudSpeechModelId,
   type CloudSpeechProvider,
   type EnvironmentId,
+  type ProjectId,
+  type SpeechCustomWords,
   type SpeechTranscriptionOptions,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   type VoiceTranscriptionDestination,
@@ -20,11 +22,17 @@ import {
   postProcessEnvironmentTranscript,
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
+  type VoiceDraftSnapshot,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  cloudSpeechLanguages,
+  effectiveSpeechLanguage,
+  resolveSpeechVocabulary,
+} from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
@@ -116,8 +124,54 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
       return Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(id)));
     }),
   );
+const DEVICE_CLEANUP_GRANT_PREFIX = "device:";
+
+export function deviceCleanupGrantId(environmentId: EnvironmentId): string {
+  return `${DEVICE_CLEANUP_GRANT_PREFIX}${environmentId}`;
+}
+
+export function parseDeviceCleanupEnvironmentId(
+  grantId: string | null | undefined,
+): EnvironmentId | null {
+  if (!grantId || !grantId.startsWith(DEVICE_CLEANUP_GRANT_PREFIX)) return null;
+  const id = grantId.slice(DEVICE_CLEANUP_GRANT_PREFIX.length);
+  return id.length > 0 ? (id as EnvironmentId) : null;
+}
+
+export type VoiceProjectContext = {
+  readonly projectId?: ProjectId | null;
+  readonly projectName?: string | null;
+};
+
+type CleanupDraftInput = Pick<VoiceDraftSnapshot, "text" | "selection">;
+
+export function buildVoiceCleanupDraftContext(draft?: CleanupDraftInput): CleanupDraftInput {
+  if (!draft) return { text: "", selection: { start: 0, end: 0 } };
+  const limit = 1_024;
+  const start = Math.max(0, Math.min(draft.selection.start, draft.text.length));
+  const end = Math.max(start, Math.min(draft.selection.end, draft.text.length));
+  const before = draft.text.slice(Math.max(0, start - limit), start);
+  const selected = draft.text.slice(start, Math.min(end, start + limit));
+  return {
+    text: before + selected + draft.text.slice(end, end + limit),
+    selection: { start: before.length, end: before.length + selected.length },
+  };
+}
+
 export const voiceConnectionAtom = voiceConnections("voiceTranscription");
 export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
+/** Text-only transcript cleanup connection: needs only a connected operable environment, never audio capture. */
+export const voiceCleanupConnectionAtom = Atom.family((id: EnvironmentId) =>
+  Atom.make((get) => {
+    const environment = get(environmentPresentations.presentationAtom(id));
+    if (
+      environment?.connection.phase !== "connected" ||
+      !sessionHasScope(get(environmentSession.sessionStateAtom(id)), AuthOrchestrationOperateScope)
+    )
+      return null;
+    return Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(id)));
+  }),
+);
 
 // React Native's XMLHttpRequest fetch follows redirects. Expo's native transport honors redirect: "error".
 export function runSpeech<A, E>(
@@ -149,6 +203,30 @@ function readSpeechPreferences(registry: AtomRegistry.AtomRegistry) {
   return AsyncResult.getOrElse(result, (): Preferences => ({}));
 }
 
+function resolveEnvironmentVocabulary(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  personal: SpeechCustomWords,
+  projectContext?: VoiceProjectContext,
+) {
+  const environment = registry.get(environmentPresentations.presentationAtom(environmentId));
+  const settings = environment?.serverConfig?.settings;
+  const project = settings
+    ? resolveProjectSettings(settings, projectContext?.projectId ?? null).settings
+        .speechProjectCustomWords
+    : [];
+  const hints = projectContext?.projectName ? [projectContext.projectName] : [];
+  return resolveSpeechVocabulary({ personal, project, hints });
+}
+
+function deviceSpeechLocaleLanguage(): string | undefined {
+  try {
+    return new Intl.DateTimeFormat().resolvedOptions().locale.split(/[-_]/, 1)[0]?.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
 function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
@@ -157,6 +235,7 @@ function environmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  let uploadOptions = options;
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
@@ -177,15 +256,21 @@ function environmentTranscriber(
             ),
           ),
         });
-      return status.languages
+      const resolvedLanguage = status.languages
         ? effectiveSpeechLanguage(
             {
               languages: status.languages,
               supportsLanguageDetection: status.supportsLanguageDetection ?? false,
             },
             language,
+            deviceSpeechLocaleLanguage(),
           )
         : language;
+      uploadOptions =
+        language === "auto" && resolvedLanguage !== "auto"
+          ? { ...options, speechLanguage: resolvedLanguage }
+          : options;
+      return resolvedLanguage;
     },
     decode: (uri) => {
       if (!native?.decodeRecording)
@@ -199,8 +284,8 @@ function environmentTranscriber(
       return (
         await runSpeech(
           provider
-            ? transcribeCloudPcm(prepared, provider, pcm, options, canSend, model)
-            : transcribeEnvironmentPcm(prepared, pcm, options, canSend),
+            ? transcribeCloudPcm(prepared, provider, pcm, uploadOptions, canSend, model)
+            : transcribeEnvironmentPcm(prepared, pcm, uploadOptions, canSend),
           signal,
           canSend,
         )
@@ -261,8 +346,16 @@ export const voiceRouteAtom = Atom.make((get) => {
     registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection;
   const canCleanUp = () =>
     canSend() && readSpeechPreferences(registry).speechCleanupGrantId === grant.id;
-  const getOptions = () => {
+  const getOptions = (projectContext?: VoiceProjectContext): SpeechTranscriptionOptions => {
     const preferences = readSpeechPreferences(registry);
+    const personal =
+      preferences.speechCustomWords ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechCustomWords;
+    const { speechCustomWords, speechHints } = resolveEnvironmentVocabulary(
+      registry,
+      grant.destination.environmentId,
+      personal,
+      projectContext,
+    );
     return {
       speechLanguage:
         preferences.speechLanguage ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechLanguage,
@@ -272,43 +365,102 @@ export const voiceRouteAtom = Atom.make((get) => {
       speechRemoveFillerWords:
         preferences.speechRemoveFillerWords ??
         DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechRemoveFillerWords,
-      speechCustomWords:
-        preferences.speechCustomWords ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechCustomWords,
+      speechCustomWords,
+      ...(speechHints.length > 0 ? { speechHints } : {}),
       speechTranslateToEnglish: false,
     };
   };
-  const transcriber: VoiceTranscriber | null = connection && {
-    prepare(input) {
-      const options = getOptions();
-      return withVoiceTranscriptFormatting(
-        environmentTranscriber(connection, canSend, options, cloud),
-        {
-          onDevice: false,
-          words: options.speechCustomWords,
-          removeFillers: options.speechRemoveFillerWords,
-        },
-      ).prepare(input);
-    },
-  };
+  const makeTranscriber = (projectContext?: VoiceProjectContext): VoiceTranscriber | null =>
+    connection && {
+      prepare(input) {
+        const options = getOptions(projectContext);
+        return withVoiceTranscriptFormatting(
+          environmentTranscriber(connection, canSend, options, cloud),
+          {
+            onDevice: false,
+            words: options.speechCustomWords,
+            removeFillers: options.speechRemoveFillerWords,
+          },
+        ).prepare(input);
+      },
+    };
+  const transcriber = makeTranscriber();
   return {
+    environmentId: grant.destination.environmentId,
     transcriber,
-    captureCleanup() {
+    transcriberFor: makeTranscriber,
+    captureCleanup(projectContext?: VoiceProjectContext) {
       if (!connection || !canCleanUp()) return null;
-      const { speechCustomWords } = getOptions();
-      return (transcript: string, { signal }: { readonly signal: AbortSignal }) =>
+      const { speechCustomWords } = getOptions(projectContext);
+      return (
+        transcript: string,
+        options: { readonly signal: AbortSignal; readonly draft?: CleanupDraftInput },
+      ) =>
         canCleanUp()
           ? runSpeech(
               postProcessEnvironmentTranscript(
                 connection,
                 transcript,
-                { text: "", selection: { start: 0, end: 0 } },
+                buildVoiceCleanupDraftContext(options.draft),
                 {
                   speechCustomWords,
                   speechPostProcessingPrompt: { mode: "default", customInstructions: "" },
                 },
                 canCleanUp,
               ),
-              signal,
+              options.signal,
+              canCleanUp,
+            ).then((result) => result.text)
+          : null;
+    },
+  };
+});
+
+/** Text-only transcript cleanup on a paired environment when dictating on this device. */
+export const deviceVoiceCleanupAtom = Atom.make((get) => {
+  if (get(voiceGrantAtom) !== null) return null;
+  const preferences = AsyncResult.getOrElse(get(mobilePreferencesAtom), (): Preferences => ({}));
+  const grantId = preferences.speechCleanupGrantId;
+  const environmentId = parseDeviceCleanupEnvironmentId(grantId);
+  if (!environmentId || !grantId) return null;
+  const connectionAtom = voiceCleanupConnectionAtom(environmentId);
+  const connection = get(connectionAtom);
+  if (!connection) return null;
+  const registry = get.registry;
+  const canCleanUp = () =>
+    registry.get(voiceGrantAtom) === null &&
+    readSpeechPreferences(registry).speechCleanupGrantId === grantId &&
+    registry.get(connectionAtom) === connection;
+  return {
+    environmentId,
+    captureCleanup(projectContext?: VoiceProjectContext) {
+      if (!canCleanUp()) return null;
+      const personal =
+        readSpeechPreferences(registry).speechCustomWords ??
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS.speechCustomWords;
+      const { speechCustomWords } = resolveEnvironmentVocabulary(
+        registry,
+        environmentId,
+        personal,
+        projectContext,
+      );
+      return (
+        transcript: string,
+        options: { readonly signal: AbortSignal; readonly draft?: CleanupDraftInput },
+      ) =>
+        canCleanUp()
+          ? runSpeech(
+              postProcessEnvironmentTranscript(
+                connection,
+                transcript,
+                buildVoiceCleanupDraftContext(options.draft),
+                {
+                  speechCustomWords,
+                  speechPostProcessingPrompt: { mode: "default", customInstructions: "" },
+                },
+                canCleanUp,
+              ),
+              options.signal,
               canCleanUp,
             ).then((result) => result.text)
           : null;

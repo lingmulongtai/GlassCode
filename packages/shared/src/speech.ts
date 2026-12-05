@@ -106,14 +106,26 @@ export const cloudSpeechLanguages = {
     ),
 };
 
+function normalizeBaseSpeechLanguage(language: string | undefined): string | undefined {
+  const base = language?.trim().split(/[-_]/, 1)[0]?.toLowerCase();
+  return base && base !== "auto" ? base : undefined;
+}
+
 /** Resolve the language the model can produce from the requested language. */
 export function effectiveSpeechLanguage(
   model: { readonly languages: readonly string[]; readonly supportsLanguageDetection: boolean },
   intent: string,
+  fallbackLanguage?: string | readonly string[],
 ): string {
   if (model.languages.length === 1) return model.languages[0]!;
   if (intent !== "auto" && model.languages.includes(intent)) return intent;
   if (model.supportsLanguageDetection) return "auto";
+  const fallbacks =
+    typeof fallbackLanguage === "string" ? [fallbackLanguage] : (fallbackLanguage ?? []);
+  for (const candidate of fallbacks) {
+    const base = normalizeBaseSpeechLanguage(candidate);
+    if (base && model.languages.includes(base)) return base;
+  }
   return model.languages.find((language) => language === "en") ?? model.languages[0] ?? "auto";
 }
 
@@ -211,6 +223,41 @@ export function encodeSpeechPcmRequest(
   body.set(metadata, 4);
   body.set(pcm, 4 + metadata.byteLength);
   return body;
+}
+
+const JAPANESE_TEXT_PATTERN = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const JAPANESE_FILLER_UNIT =
+  "(?:えー+っ?と|ええっ?と|えっと|あのー+|そのー+|うー+ん(?:と)?|(?:あの|えー+|あー+|まあ)(?=[、,]))";
+
+const escapeSpeechRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function containsJapaneseSpeech(text: string): boolean {
+  return JAPANESE_TEXT_PATTERN.test(text);
+}
+
+/**
+ * Remove Japanese hesitation fillers at clause/utterance boundaries while preserving
+ * demonstratives (e.g. "あの会場", "その機能") and any configured correction cue.
+ */
+export function removeJapaneseSpeechFillerWords(text: string, correctionCue?: string): string {
+  const cue = correctionCue?.trim();
+  const cuePattern = cue ? cue.split(/\s+/).map(escapeSpeechRegex).join("\\s+") : "";
+  const cueBoundary = cue && !/[\s、。！？,.!?]$/.test(cue) ? "(?=$|[\\s、。！？,.!?])" : "";
+  const pattern = new RegExp(
+    `(^|[\\s、。！？,.!?])(?:(${cuePattern || "(?!)"})${cueBoundary}|${JAPANESE_FILLER_UNIT}[、, \\t]*)`,
+    "gu",
+  );
+  let current = text;
+  for (let pass = 0; pass < 32; pass++) {
+    const next = current.replace(
+      pattern,
+      (_match, boundary: string, preservedCue: string | undefined) =>
+        preservedCue ? `${boundary}${preservedCue}` : boundary,
+    );
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
 export function decodeSpeechPcmRequest(body: Uint8Array) {

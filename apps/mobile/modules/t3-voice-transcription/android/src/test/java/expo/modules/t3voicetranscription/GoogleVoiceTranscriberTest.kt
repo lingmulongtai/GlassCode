@@ -102,8 +102,10 @@ class GoogleVoiceTranscriberTest {
   ) : GoogleSpeechClient {
     var closed = false
     var downloads = 0
+    var statusChecks = 0
 
     override suspend fun checkStatus(): Int {
+      statusChecks += 1
       onStatus()
       return status
     }
@@ -249,5 +251,31 @@ class GoogleVoiceTranscriberTest {
     job.cancelAndJoin()
     assertTrue(client.closed)
     assertEquals(FeatureStatus.DOWNLOADABLE, client.status)
+  }
+
+  @Test
+  fun avoidsRedundantStatusCheckAndKeepsPreparedClientOpenForReuse() = runBlocking {
+    val available = Client(FeatureStatus.AVAILABLE)
+    val prepared = prepareGoogleVoiceTranscriptionClient {
+      assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, it)
+      available
+    }
+    assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, prepared.mode)
+    assertEquals(1, available.statusChecks)
+    assertEquals(0, available.downloads)
+    assertEquals(false, available.closed)
+    prepared.client.close()
+    assertTrue(available.closed)
+
+    val unavailable = Client(FeatureStatus.UNAVAILABLE)
+    val basic = Client(FeatureStatus.AVAILABLE)
+    val fallback = prepareGoogleVoiceTranscriptionClient {
+      if (it == SpeechRecognizerOptions.Mode.MODE_ADVANCED) unavailable else basic
+    }
+    assertEquals(SpeechRecognizerOptions.Mode.MODE_BASIC, fallback.mode)
+    assertTrue(unavailable.closed)
+    assertEquals(false, basic.closed)
+    assertEquals(1, basic.statusChecks)
+    fallback.client.close()
   }
 }

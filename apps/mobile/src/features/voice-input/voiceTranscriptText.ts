@@ -1,10 +1,8 @@
 import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
 import type { SpeechCustomWords } from "@t3tools/contracts";
+import { containsJapaneseSpeech, removeJapaneseSpeechFillerWords } from "@t3tools/shared/speech";
 
-const japaneseFillers =
-  /(^|[\s、。！？,.!?])(?:(?:えー+と|ええと|えっと|あのー+|あの(?=[、,]))[、, \t]*)+/gu;
 const englishFillers = /(^|[\s,.;!?])(?:uh+|um+|uhm|hmm+)(?=$|[\s,.;!?])[,]?/giu;
-const japaneseText = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const latinWord = /[\p{Script=Latin}\p{N}_]/u;
 
 function applyAliases(text: string, words: SpeechCustomWords): string {
@@ -36,13 +34,14 @@ export function formatVoiceTranscript(
     readonly removeFillers: boolean;
     readonly words: SpeechCustomWords;
     readonly onDevice: boolean;
+    readonly correctionCue?: string;
   },
 ): string {
   const language = options.locale.split(/[-_]/, 1)[0]?.toLowerCase();
   let result = text;
   if (options.removeFillers) {
-    if (language === "ja" || (language === "auto" && japaneseText.test(result))) {
-      result = result.replace(japaneseFillers, "$1").trim();
+    if (language === "ja" || (language === "auto" && containsJapaneseSpeech(result))) {
+      result = removeJapaneseSpeechFillerWords(result, options.correctionCue).trim();
     } else if (options.onDevice && (language === "en" || language === "auto")) {
       result = result
         .replace(englishFillers, "$1")
