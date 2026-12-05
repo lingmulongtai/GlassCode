@@ -20,7 +20,10 @@ export function useVoiceInputController(input: {
   readonly hidden?: boolean;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
-  readonly sendDraft?: () => Promise<VoiceSendDraftResult>;
+  readonly sendDraft?: (context: {
+    readonly mounted: boolean;
+    readonly focused: boolean;
+  }) => Promise<VoiceSendDraftResult>;
 }) {
   const global = useGlobalVoiceInput();
   const { session } = global;
@@ -50,14 +53,13 @@ export function useVoiceInputController(input: {
     if (!captured.ownerKey || captured.disabled) return;
     const sendDraft = captured.sendDraft
       ? () => {
-          if (
-            mounted.current &&
-            latestInput.current.ownerKey === captured.ownerKey &&
-            latestInput.current.sendDraft
-          ) {
-            return latestInput.current.sendDraft();
+          const isMounted =
+            mounted.current && latestInput.current.ownerKey === captured.ownerKey;
+          const isFocused = session.getSnapshot().focusedOwners.has(captured.ownerKey!);
+          if (isMounted && latestInput.current.sendDraft) {
+            return latestInput.current.sendDraft({ mounted: true, focused: isFocused });
           }
-          return captured.sendDraft!();
+          return captured.sendDraft!({ mounted: false, focused: false });
         }
       : undefined;
     void session.start({

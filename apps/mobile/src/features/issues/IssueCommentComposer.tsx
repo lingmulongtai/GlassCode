@@ -1,8 +1,10 @@
 import type { IssueCommentAudience } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { msg, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import Animated from "react-native-reanimated";
+
+import { m } from "../../i18n/messages";
 
 import {
   ComposerEditor,
@@ -84,6 +86,24 @@ export function IssueCommentComposer(props: {
     bodyText.lineHeight * 2,
     Math.min(bodyText.lineHeight * 4, draft.length === 0 ? 0 : contentHeight),
   );
+  const sending = useRef(false);
+  const flushAndSubmit = async () => {
+    await editorRef.current?.flushPendingInput();
+    const submitted = latestDraft.current;
+    if (submitted.trim().length === 0) return false;
+    const sent = await props.onSubmit(submitted, props.audiences ? audience : undefined);
+    if (sent) setAudience("internal");
+    if (sent && latestDraft.current === submitted) changeDraft("");
+    return sent;
+  };
+  const submitCurrentDraft = () => {
+    if (sending.current) return Promise.resolve(false);
+    sending.current = true;
+    // `finally` on the promise: the React Compiler does not compile a `try` without a `catch`.
+    return flushAndSubmit().finally(() => {
+      sending.current = false;
+    });
+  };
   const voiceInput = useVoiceInputController({
     ownerKey: props.ownerKey,
     label: props.label,
@@ -93,6 +113,22 @@ export function IssueCommentComposer(props: {
     hidden: props.blocked !== null,
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
+    sendDraft: async ({ mounted }) => {
+      if (!mounted) {
+        return { ok: false, reason: m(msg("Return to the issue to post this comment.")) };
+      }
+      if (props.blocked !== null) {
+        return { ok: false, reason: props.blocked };
+      }
+      if (props.posting || sending.current) {
+        return { ok: false, reason: m(msg("Posting comment")) };
+      }
+      if (latestDraft.current.trim().length === 0) {
+        return { ok: false, reason: m(msg("Nothing to send.")) };
+      }
+      const sent = await submitCurrentDraft();
+      return sent ? { ok: true } : { ok: false, reason: m(msg("Could not post comment.")) };
+    },
   });
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
@@ -102,22 +138,9 @@ export function IssueCommentComposer(props: {
   const locked = props.posting || voiceInput.blocksSubmission;
   const canSend = props.blocked === null && !locked && draft.trim().length > 0;
 
-  const sending = useRef(false);
-  const flushAndSubmit = async () => {
-    await editorRef.current?.flushPendingInput();
-    const submitted = latestDraft.current;
-    if (submitted.trim().length === 0) return;
-    const sent = await props.onSubmit(submitted, props.audiences ? audience : undefined);
-    if (sent) setAudience("internal");
-    if (sent && latestDraft.current === submitted) changeDraft("");
-  };
   const send = () => {
-    if (!canSend || sending.current) return Promise.resolve();
-    sending.current = true;
-    // `finally` on the promise: the React Compiler does not compile a `try` without a `catch`.
-    return flushAndSubmit().finally(() => {
-      sending.current = false;
-    });
+    if (!canSend) return Promise.resolve();
+    return submitCurrentDraft().then(() => undefined);
   };
   const sendButton = (
     <ComposerActionButton
@@ -263,7 +286,7 @@ export function IssueCommentComposer(props: {
           ) : (
             <>
               <ComposerDictationError
-                error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
+                error={voiceInput.errorMessage}
                 onDismiss={voiceInput.cancel}
               />
               {props.audiences ? (
@@ -352,8 +375,11 @@ export function IssueCommentComposer(props: {
                         presentation={voicePresentation}
                         isAvailable={voiceInput.isAvailable}
                         disabled={locked}
+                        finishAction={voiceInput.finishAction}
                         onStart={voiceInput.start}
                         onConfirm={voiceInput.stop}
+                        onConfirmAndSend={() => void voiceInput.stopAndSend()}
+                        sendDisabled={props.blocked !== null || props.posting}
                         onCancel={voiceInput.cancel}
                       />
                       {voicePresentation.showsSend ? sendButton : null}
