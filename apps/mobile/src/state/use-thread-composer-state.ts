@@ -109,7 +109,6 @@ import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/co
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
-  resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { Atom } from "effect/reactivity";
@@ -131,13 +130,18 @@ import {
 import { msg, useLocale, useMessages } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
-import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import {
   useSelectedThreadProjection,
   useSelectedThreadVisibleTurnItems,
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
+import {
+  dispatchThreadDraftToOutbox,
+  fullHistoryThreadKeysAtom,
+  resolveThreadFollowUpDispatchMode,
+  setKeepFullHistory,
+} from "./thread-draft-dispatch";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
@@ -145,16 +149,6 @@ import { useAtomCommand } from "./use-atom-command";
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
 );
-// Threads whose next send keeps the full history instead of compacting first.
-const fullHistoryThreadKeysAtom = Atom.make<Readonly<Record<string, true>>>({}).pipe(
-  Atom.keepAlive,
-);
-
-function setKeepFullHistory(threadKey: string, keep: boolean) {
-  const { [threadKey]: kept, ...rest } = appAtomRegistry.get(fullHistoryThreadKeysAtom);
-  if ((kept === true) === keep) return;
-  appAtomRegistry.set(fullHistoryThreadKeysAtom, keep ? { ...rest, [threadKey]: true } : rest);
-}
 
 const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
 
@@ -872,20 +866,15 @@ export function useThreadComposerState(input: {
 
     // Resolve at send time because outbox delivery may be delayed.
     // An approval redirect must steer the waiting turn instead of queueing behind it.
-    const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
-    const followUpAction = resolveComposerDispatchMode({
-      running: activeThreadBusy && canSteerActiveTurn,
-      alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
-      activeTurnDefault,
+    const followUpDispatchMode = resolveThreadFollowUpDispatchMode({
+      activeThreadBusy,
+      canSteerActiveTurn,
+      followUpBehavior,
+      ...(followUpOverride !== undefined ? { followUpOverride } : {}),
+      redirectsApproval: beforeDispatch !== undefined,
+      activityRunStatus: selectedThreadActivityRun?.status,
+      runtimeStatus: selectedThreadRuntime?.status,
     });
-    const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
-      (status) => status === "preparing" || status === "starting",
-    );
-    const followUpDispatchMode = setupRunning
-      ? "queue"
-      : followUpAction === "auto"
-        ? null
-        : followUpAction;
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
@@ -898,50 +887,23 @@ export function useThreadComposerState(input: {
       followUpDispatchMode === null &&
       appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
-    const messageId = MessageId.make(metadata.messageId);
-    onWillEnqueue?.();
-    clearThreadComposerError(threadKey);
-    const enqueuePromise = enqueueThreadOutboxMessage({
+    const { messageId } = dispatchThreadDraftToOutbox({
+      threadKey,
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
-      messageId,
-      commandId: CommandId.make(metadata.commandId),
       text,
       attachments,
       context: draft.context,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-      ...(compactBeforeSend
-        ? { compactBeforeSend, dispatchMode: "queue" as const }
-        : followUpDispatchMode === null
-          ? {}
-          : { dispatchMode: followUpDispatchMode }),
-      ...(freshContext ? { freshContext: true } : {}),
+      followUpDispatchMode,
+      freshContext,
+      compactBeforeSend,
+      messageId: MessageId.make(metadata.messageId),
+      commandId: CommandId.make(metadata.commandId),
       createdAt: metadata.createdAt,
+      ...(onWillEnqueue !== undefined ? { onWillEnqueue } : {}),
     });
-    clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
-    if (freshContext) setFreshSessionPending(threadKey, false);
-    enqueuePromise.then(
-      () => {
-        setKeepFullHistory(threadKey, false);
-        scheduleUnusedComposerAttachmentCleanup(attachments);
-      },
-      (error: unknown) => {
-        // Restore with uncapped append; capped merge could drop attachments added during the failed write.
-        void mergeComposerDraftContent(threadKey, {
-          text,
-          context: draft.context,
-          attachments: [],
-        });
-        appendComposerDraftAttachments(threadKey, attachments, { restore: true });
-        if (freshContext) setFreshSessionPending(threadKey, true);
-        setThreadComposerError(
-          threadKey,
-          errorDisplayMessage(error, m) ?? m(msg("Failed to save the queued message.")),
-        );
-      },
-    );
     return messageId;
   };
 
