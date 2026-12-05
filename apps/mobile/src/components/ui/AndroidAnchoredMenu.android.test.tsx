@@ -594,3 +594,64 @@ it("falls back to a short opacity fade without spring scaling when reduce-motion
   act(() => closeCall?.callback?.(true));
   expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
 });
+
+it("drills into nested submenus and preserves inline section groups while filtering hidden items", () => {
+  const onPressAction = vi.fn();
+  let triggerOpen: (() => void) | null = null;
+  const { container } = mountMenu(
+    <AndroidAnchoredMenu
+      actions={[
+        {
+          id: "section:lifecycle",
+          title: "",
+          displayInline: true,
+          subactions: [
+            { id: "hidden-item", title: "Hidden", attributes: { hidden: true } },
+            {
+              id: "snooze",
+              title: "Snooze",
+              subactions: [{ id: "snooze:1h", title: "In 1 hour" }],
+            },
+          ],
+        },
+        {
+          id: "disabled-item",
+          title: "Disabled",
+          attributes: { disabled: true },
+        },
+      ]}
+      onPressAction={onPressAction}
+    >
+      {(open) => {
+        triggerOpen = open;
+        return <button type="button">Trigger</button>;
+      }}
+    </AndroidAnchoredMenu>,
+  );
+
+  act(() => triggerOpen?.());
+  const initialPopup = harness.lastMenuPopupProps!;
+  expect(initialPopup.parent).toBeNull();
+  expect(initialPopup.actions).toHaveLength(2);
+  const inlineGroup = initialPopup.actions[0]!;
+  expect(inlineGroup.displayInline).toBe(true);
+  expect(inlineGroup.subactions?.map((action) => action.id)).toEqual(["snooze"]);
+
+  const disabledItem = initialPopup.actions[1]!;
+  act(() => initialPopup.onPress(disabledItem));
+  expect(onPressAction).not.toHaveBeenCalled();
+
+  act(() => initialPopup.onPress(inlineGroup.subactions![0]!));
+  const submenuPopup = harness.lastMenuPopupProps!;
+  expect(submenuPopup.parent?.id).toBe("snooze");
+  expect(submenuPopup.actions.map((action) => action.id)).toEqual(["snooze:1h"]);
+
+  const closeCallBeforePress = harness.timingCalls.length;
+  act(() => submenuPopup.onPress(submenuPopup.actions[0]!));
+  expect(onPressAction).toHaveBeenCalledWith({ nativeEvent: { event: "snooze:1h" } });
+  const closeCall = harness.timingCalls
+    .slice(closeCallBeforePress)
+    .find((call) => call.callback !== undefined);
+  act(() => closeCall?.callback?.(true));
+  expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
+});

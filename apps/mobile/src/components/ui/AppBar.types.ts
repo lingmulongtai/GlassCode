@@ -17,6 +17,8 @@ export interface AppBarAction {
   readonly iconScale?: number;
   /** Android: always in the overflow menu, never a toolbar button. */
   readonly overflowOnly?: boolean;
+  /** Android: shown inline on wide layouts and collapsed into overflow on compact phone widths. */
+  readonly wideOnly?: boolean;
   /** iOS: false shares one glass capsule with neighbouring items. Defaults to true. */
   readonly separateBackground?: boolean;
 }
@@ -39,14 +41,22 @@ export type AppBarMenuItem =
       readonly title?: string;
       readonly icon?: string;
       readonly inline?: boolean;
+      readonly disabled?: boolean;
       readonly items: ReadonlyArray<AppBarMenuItem>;
     };
 
 export interface AppBarMenu {
   readonly title: string;
+  readonly subtitle?: string;
   readonly icon: AppSymbolName;
   readonly status?: string;
   readonly separateBackground?: boolean;
+  /** Android: always in the overflow menu, never a separate toolbar button. */
+  readonly overflowOnly?: boolean;
+  /** Android: shown inline on wide layouts and collapsed into overflow on compact phone widths. */
+  readonly wideOnly?: boolean;
+  /** Android: when placed in overflow, inline its items as sections instead of adding a submenu level. */
+  readonly inlineInOverflow?: boolean;
   readonly items: ReadonlyArray<AppBarMenuItem>;
 }
 

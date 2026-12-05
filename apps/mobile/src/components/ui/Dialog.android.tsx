@@ -145,6 +145,7 @@ export function Host() {
         presented.kind === "text-input" ? presented.request.initialValue : undefined
       }
       inputPlaceholder={presented.kind === "text-input" ? presented.request.placeholder : undefined}
+      inputCanConfirm={presented.kind === "text-input" ? presented.request.canConfirm : undefined}
       onCancel={handleCancel}
       onConfirm={handleConfirm}
     />
@@ -168,15 +169,21 @@ function DialogPresentation(props: DialogPresentationProps) {
     return true;
   });
 
+  const confirmDisabled =
+    props.inputInitialValue !== undefined &&
+    props.inputCanConfirm !== undefined &&
+    !props.inputCanConfirm(inputValue);
   const confirmAction = () => {
+    if (confirmDisabled) return;
     const value = props.inputInitialValue === undefined ? undefined : inputValue;
     props.onConfirm(value);
   };
-  const actions = props.alertActions ?? [
+  const actions: ReadonlyArray<DialogActionButton> = props.alertActions ?? [
     { text: props.request.cancelText ?? gt("Cancel"), onPress: props.onCancel },
     {
       text: props.request.confirmText,
       style: props.request.destructive ? ("destructive" as const) : ("default" as const),
+      disabled: confirmDisabled,
       onPress: confirmAction,
     },
   ];
@@ -184,12 +191,16 @@ function DialogPresentation(props: DialogPresentationProps) {
   // Error text colors can be pastel in dark themes. Filled actions need a white-label contrast pair.
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
 
-  const renderAction = (action: AlertButton, index: number) => {
+  const renderAction = (action: DialogActionButton, index: number) => {
     const isDestructive = action.style === "destructive";
     const isPrimary = isDestructive || index === actions.length - 1;
+    const isDisabled = action.disabled === true;
     const label = action.text ?? "";
-    const handlePress = () =>
-      props.alertActions ? props.onAlertAction?.(action) : action.onPress?.();
+    const handlePress = () => {
+      if (isDisabled) return;
+      if (props.alertActions) props.onAlertAction?.(action);
+      else action.onPress?.();
+    };
 
     const fillColor = isDestructive
       ? destructiveFill
@@ -215,8 +226,10 @@ function DialogPresentation(props: DialogPresentationProps) {
         key={index}
         accessibilityRole="button"
         accessibilityLabel={label}
+        accessibilityState={{ disabled: isDisabled }}
+        disabled={isDisabled}
         onPress={handlePress}
-        className="active:opacity-80"
+        className={isDisabled ? "opacity-45" : "active:opacity-80"}
       >
         <GlassSurface
           tuningGroup="controls"
@@ -362,6 +375,8 @@ function DialogPresentation(props: DialogPresentationProps) {
   );
 }
 
+type DialogActionButton = AlertButton & { readonly disabled?: boolean };
+
 interface DialogPresentationProps {
   readonly alertActions?: readonly AlertButton[];
   readonly onAlertAction?: (action: AlertButton) => void;
@@ -372,6 +387,7 @@ interface DialogPresentationProps {
   >;
   readonly inputInitialValue?: string;
   readonly inputPlaceholder?: string;
+  readonly inputCanConfirm?: (value: string) => boolean;
   readonly onCancel: () => void;
   readonly onConfirm: (inputValue?: string) => void;
 }

@@ -30,7 +30,7 @@ import {
   GlassHeaderTopInsetContext,
 } from "./GlassHeaderOverlayContext";
 import { GlassSurface } from "./GlassSurface";
-import { splitAndroidHeaderActions } from "./headerMenu.android";
+import { buildAndroidOverflowMenu, splitAndroidHeaderActions } from "./headerMenu.android";
 import { usePaneRole } from "./Pane";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
@@ -270,6 +270,8 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
     props.actions ?? [],
     headerWidth >= 600,
   );
+  const overflowMenu =
+    overflowActions.length > 0 ? buildAndroidOverflowMenu(overflowActions) : null;
   const hasLeading = Boolean(props.onBack || props.leading);
 
   const filterMenu = filter ? (
@@ -302,6 +304,24 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           >
             <AppActivityIndicator colorClassName="accent-header-foreground" />
           </View>
+        ) : action.menu ? (
+          <AndroidAnchoredMenu
+            key={action.accessibilityLabel}
+            actions={action.menu.items}
+            title={action.menu.title}
+            onPressAction={({ nativeEvent }) => action.menu?.onSelect(nativeEvent.event)}
+          >
+            {(open) => (
+              <AndroidHeaderIconButton
+                accessibilityLabel={action.accessibilityLabel}
+                disabled={action.disabled}
+                selected={action.selected}
+                icon={action.icon}
+                iconScale={action.iconScale}
+                onPress={open}
+              />
+            )}
+          </AndroidAnchoredMenu>
         ) : (
           <AndroidHeaderIconButton
             key={action.accessibilityLabel}
@@ -314,19 +334,10 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           />
         ),
       )}
-      {overflowActions.length > 0 ? (
+      {overflowMenu ? (
         <AndroidAnchoredMenu
-          actions={overflowActions.map((action, index) => ({
-            id: String(index),
-            title: action.accessibilityLabel,
-            subtitle: action.subtitle,
-            state: action.selected ? "on" : undefined,
-            attributes: {
-              disabled: Boolean(action.disabled),
-              destructive: action.destructive,
-            },
-          }))}
-          onPressAction={({ nativeEvent }) => overflowActions[Number(nativeEvent.event)]?.onPress()}
+          actions={overflowMenu.actions}
+          onPressAction={({ nativeEvent }) => overflowMenu.onSelect(nativeEvent.event)}
         >
           {(open) => (
             <AndroidHeaderIconButton

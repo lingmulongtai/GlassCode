@@ -271,9 +271,16 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
   });
 
   const parent = path[path.length - 1] ?? null;
-  const levelActions = (parent?.subactions ?? props.actions).filter(
-    (action) => !(action.attributes?.hidden ?? false),
-  );
+  const levelActions = (parent?.subactions ?? props.actions).flatMap((action): MenuAction[] => {
+    if (action.attributes?.hidden ?? false) return [];
+    if (action.displayInline && action.subactions) {
+      const visibleChildren = action.subactions.filter(
+        (child) => !(child.attributes?.hidden ?? false),
+      );
+      return visibleChildren.length > 0 ? [{ ...action, subactions: visibleChildren }] : [];
+    }
+    return [action];
+  });
 
   const local =
     anchor === null || overlay === null
@@ -324,7 +331,8 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
 
   const onPressItem = (action: MenuAction) => {
     if (menu.phase !== "open") return;
-    if ((action.subactions?.length ?? 0) > 0) {
+    if (action.attributes?.disabled) return;
+    if (!action.displayInline && (action.subactions?.length ?? 0) > 0) {
       setMenu((current) =>
         current.phase === "open" ? { ...current, path: [...current.path, action] } : current,
       );

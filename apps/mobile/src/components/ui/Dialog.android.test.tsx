@@ -13,22 +13,34 @@ vi.mock("react-native", () => ({
   TextInput: (props: {
     readonly value?: string;
     readonly onChangeText?: (value: string) => void;
+    readonly onSubmitEditing?: () => void;
     readonly placeholder?: string;
+    readonly selectTextOnFocus?: boolean;
   }) => (
     <input
       value={props.value ?? ""}
       placeholder={props.placeholder}
+      data-select-on-focus={props.selectTextOnFocus ? "true" : undefined}
       onChange={(event) => props.onChangeText?.(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") props.onSubmitEditing?.();
+      }}
     />
   ),
   Pressable: (props: {
     readonly children?: ReactNode;
     readonly onPress?: () => void;
+    readonly disabled?: boolean;
     readonly accessibilityLabel?: string;
   }) => {
     if (props.onPress && props.accessibilityLabel) renderedClicks.push(props.onPress);
     return (
-      <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
+      <button
+        type="button"
+        disabled={props.disabled}
+        aria-label={props.accessibilityLabel}
+        onClick={props.disabled ? undefined : props.onPress}
+      >
         {props.children}
       </button>
     );
@@ -212,4 +224,44 @@ it("renders dialogs inside a Liquid Glass surface and submits prompt text", () =
   const saveClick = renderedClicks.at(-1)!;
   act(() => saveClick());
   expect(onConfirm).toHaveBeenCalledWith("Before");
+});
+
+it("disables prompt confirmation and blocks submit when canConfirm returns false", () => {
+  const { container } = mountHost();
+  const onConfirm = vi.fn();
+  act(() =>
+    Dialog.prompt({
+      title: "Rename thread",
+      initialValue: "Current",
+      confirmText: "Save",
+      canConfirm: (value) => value.trim().length > 0 && value.trim() !== "Current",
+      onConfirm,
+    }),
+  );
+
+  const input = container.querySelector("input") as HTMLInputElement;
+  const saveButton = container.querySelector('button[aria-label="Save"]') as HTMLButtonElement;
+  expect(input.getAttribute("data-select-on-focus")).toBe("true");
+  expect(saveButton.disabled).toBe(true);
+
+  act(() => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(onConfirm).not.toHaveBeenCalled();
+
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  act(() => {
+    setValue.call(input, "   ");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(saveButton.disabled).toBe(true);
+
+  act(() => {
+    setValue.call(input, "Renamed");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(saveButton.disabled).toBe(false);
+
+  act(() => saveButton.click());
+  expect(onConfirm).toHaveBeenCalledWith("Renamed");
 });

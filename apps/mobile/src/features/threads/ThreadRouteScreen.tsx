@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -7,6 +8,17 @@ import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTu
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarMenu } from "../../components/ui/AppBar.types";
+import { appBarMenuItemsFromActions } from "../../components/ui/menuActionItems";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  resolveSnoozePresets,
+} from "@t3tools/client-runtime/state/thread-settled";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import {
   StackActions,
   useNavigation,
@@ -122,6 +134,12 @@ import {
   threadRouteOpensDraft,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import type { ThreadGitControlsProps } from "./ThreadGitControls";
+import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { useThreadActionMenu } from "./useThreadActionMenu";
+import { useThreadListNow } from "./use-thread-list-now";
+import { useThreadListActions } from "../home/useThreadListActions";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -1072,7 +1090,9 @@ function ThreadRouteContent(
       <ThreadScreenBinding
         header={
           props.inspectorPresentation ? null : (
-            <ThreadHeader
+            <LiveThreadHeader
+              thread={selectedThread}
+              project={selectedThreadProject}
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
               gitControls={threadGitControlProps}
@@ -1191,6 +1211,136 @@ export function FullscreenThreadRouteScreen(
         inspectorPresentation={{ onClose: () => navigation.goBack() }}
       />
     </InspectorContentScope>
+  );
+}
+
+/** Owns thread menu actions and snooze clock so minute ticks do not re-render the chat body. */
+function LiveThreadHeader(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly project: EnvironmentProject | null;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly gitControls: ThreadGitControlsProps;
+  readonly hasThreadCwd: boolean;
+  readonly inspectorMode: ThreadInspectorMode | null;
+  readonly onOpenFilesInspector: () => void;
+  readonly onReturnToThread?: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const goBack = useWorkspaceBackNavigation();
+  const selectDetail = useSelectWorkspaceDetail();
+  const { thread } = props;
+  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const {
+    archiveThread,
+    confirmDeleteThread,
+    settleThread,
+    snoozeThread,
+    unsnoozeThread,
+    unsettleThread,
+    pinThread,
+    unpinThread,
+    setThreadAutoSettle,
+    renameThread,
+    regenerateThreadTitle,
+  } = useThreadListActions({
+    onActionCompleted: (action, target) => {
+      if (
+        (action === "archive" || action === "delete") &&
+        target.id === thread.id &&
+        target.environmentId === thread.environmentId
+      ) {
+        goBack();
+      }
+    },
+  });
+  const now = useThreadListNow([thread]);
+  const snoozeSupported = listEnvironments.snoozeEnvironmentIds.has(thread.environmentId);
+  const snoozePresetSettings = listEnvironments.snoozePresetsByEnvironmentId.get(
+    thread.environmentId,
+  );
+  const isSnoozed = snoozeSupported && effectiveSnoozed(thread, { now });
+  const isSettled = thread.settledOverride === "settled";
+  const canSnoozeNow = snoozeSupported && canSnooze(thread, { now });
+  const snoozePresets =
+    snoozeSupported && !isSnoozed
+      ? resolveSnoozePresets(
+          new Date(now),
+          snoozePresetSettings ? { presets: snoozePresetSettings } : {},
+          m,
+        )
+      : [];
+  const handleNewThreadOnBranch = (target: EnvironmentThreadShell) => {
+    selectDetail({
+      name: "Thread",
+      params: {
+        draft: {
+          requestId: uuidv4(),
+          environmentId: String(target.environmentId),
+          projectId: String(target.projectId),
+          branch: target.branch,
+          worktreePath: target.worktreePath,
+        },
+      },
+    });
+  };
+  const { menuActions, selectAction, customSnoozeOpen, closeCustomSnooze, handleCustomSnooze } =
+    useThreadActionMenu({
+      thread,
+      project: props.project,
+      layout: "grouped",
+      isSettled,
+      isSnoozed,
+      canSnoozeNow,
+      snoozePresets,
+      snoozePresetSettings,
+      supports: {
+        settlement: listEnvironments.settlementEnvironmentIds.has(thread.environmentId),
+        snooze: snoozeSupported,
+        pinning: listEnvironments.pinningEnvironmentIds.has(thread.environmentId),
+        autoSettleOptOut: listEnvironments.autoSettleOptOutEnvironmentIds.has(thread.environmentId),
+        titleRegeneration: listEnvironments.titleRegenerationEnvironmentIds.has(
+          thread.environmentId,
+        ),
+      },
+      onNewThreadOnBranch: handleNewThreadOnBranch,
+      onPinThread: pinThread,
+      onUnpinThread: unpinThread,
+      onSettleThread: settleThread,
+      onUnsettleThread: unsettleThread,
+      onSnoozeThread: snoozeThread,
+      onUnsnoozeThread: unsnoozeThread,
+      onRenameThread: renameThread,
+      onRegenerateThreadTitle: regenerateThreadTitle,
+      onSetThreadAutoSettle: setThreadAutoSettle,
+      onArchiveThread: archiveThread,
+      onDeleteThread: confirmDeleteThread,
+    });
+  const threadMenu: AppBarMenu = {
+    title: gt("More actions"),
+    icon: "ellipsis",
+    overflowOnly: true,
+    inlineInOverflow: true,
+    items: appBarMenuItemsFromActions(menuActions, selectAction),
+  };
+
+  return (
+    <>
+      <ThreadHeader
+        title={props.title}
+        subtitle={props.subtitle}
+        gitControls={props.gitControls}
+        threadMenu={threadMenu}
+        hasThreadCwd={props.hasThreadCwd}
+        inspectorMode={props.inspectorMode}
+        onOpenFilesInspector={props.onOpenFilesInspector}
+        onReturnToThread={props.onReturnToThread}
+      />
+      {customSnoozeOpen ? (
+        <CustomSnoozeSheet onClose={closeCustomSnooze} onSnooze={handleCustomSnooze} />
+      ) : null}
+    </>
   );
 }
 

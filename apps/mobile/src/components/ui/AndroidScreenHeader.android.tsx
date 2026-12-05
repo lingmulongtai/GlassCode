@@ -1,3 +1,4 @@
+import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -12,7 +13,7 @@ import { AppText } from "./AppText";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassSurface } from "./GlassSurface";
-import { splitAndroidHeaderActions } from "./headerMenu.android";
+import { buildAndroidOverflowMenu, splitAndroidHeaderActions } from "./headerMenu.android";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
@@ -20,7 +21,7 @@ import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 export interface AndroidHeaderAction {
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
-  readonly onPress: () => void;
+  readonly onPress?: () => void;
   readonly disabled?: boolean;
   readonly loading?: boolean;
   readonly selected?: boolean;
@@ -28,6 +29,13 @@ export interface AndroidHeaderAction {
   readonly destructive?: boolean;
   readonly iconScale?: number;
   readonly overflowOnly?: boolean;
+  readonly wideOnly?: boolean;
+  readonly menu?: {
+    readonly title?: string;
+    readonly items: ReadonlyArray<MenuAction>;
+    readonly onSelect: (id: string) => void;
+    readonly inlineInOverflow?: boolean;
+  };
 }
 
 /**
@@ -159,6 +167,8 @@ export function AndroidScreenHeader(props: {
     props.actions ?? [],
     headerWidth >= 600,
   );
+  const overflowMenu =
+    overflowActions.length > 0 ? buildAndroidOverflowMenu(overflowActions) : null;
   const hasLeading = Boolean(props.onBack || props.leading);
   const topInset = compactTop ? 12 : Math.max(insets.top, 12) + 12;
   const headerHeight = topInset + (compactTop ? 56 : 72);
@@ -235,6 +245,24 @@ export function AndroidScreenHeader(props: {
                 >
                   <AppActivityIndicator colorClassName="accent-header-foreground" />
                 </View>
+              ) : action.menu ? (
+                <AndroidAnchoredMenu
+                  key={action.accessibilityLabel}
+                  actions={action.menu.items}
+                  title={action.menu.title}
+                  onPressAction={({ nativeEvent }) => action.menu?.onSelect(nativeEvent.event)}
+                >
+                  {(open) => (
+                    <AndroidHeaderIconButton
+                      accessibilityLabel={action.accessibilityLabel}
+                      disabled={action.disabled}
+                      selected={action.selected}
+                      icon={action.icon}
+                      iconScale={action.iconScale}
+                      onPress={open}
+                    />
+                  )}
+                </AndroidAnchoredMenu>
               ) : (
                 <AndroidHeaderIconButton
                   key={action.accessibilityLabel}
@@ -247,21 +275,10 @@ export function AndroidScreenHeader(props: {
                 />
               ),
             )}
-            {overflowActions.length > 0 ? (
+            {overflowMenu ? (
               <AndroidAnchoredMenu
-                actions={overflowActions.map((action, index) => ({
-                  id: String(index),
-                  title: action.accessibilityLabel,
-                  subtitle: action.subtitle,
-                  state: action.selected ? "on" : undefined,
-                  attributes: {
-                    disabled: Boolean(action.disabled),
-                    destructive: action.destructive,
-                  },
-                }))}
-                onPressAction={({ nativeEvent }) =>
-                  overflowActions[Number(nativeEvent.event)]?.onPress()
-                }
+                actions={overflowMenu.actions}
+                onPressAction={({ nativeEvent }) => overflowMenu.onSelect(nativeEvent.event)}
               >
                 {(open) => (
                   <AndroidHeaderIconButton

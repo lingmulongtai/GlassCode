@@ -18,6 +18,7 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly gitControls: ThreadGitControlsProps;
+  readonly threadMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
   readonly hasThreadCwd: boolean;
@@ -32,6 +33,7 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
+  const collapseWorkspaceControls = props.threadMenu != null;
   const actions: AppBarAction[] = props.hasThreadCwd
     ? [
         {
@@ -40,11 +42,16 @@ export function ThreadHeader(props: {
           selected: filesVisible,
           disabled: !props.gitControls.canOpenFiles,
           separateBackground: false,
+          ...(collapseWorkspaceControls ? { wideOnly: true } : {}),
           onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
         },
       ]
     : [];
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const menus = [
+    gitMenu && collapseWorkspaceControls ? { ...gitMenu, wideOnly: true } : gitMenu,
+    terminalMenu && collapseWorkspaceControls ? { ...terminalMenu, wideOnly: true } : terminalMenu,
+    props.threadMenu ?? null,
+  ].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (
     <AppBar
