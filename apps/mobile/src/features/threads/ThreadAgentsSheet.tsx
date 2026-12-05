@@ -18,9 +18,9 @@ import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";
-import { Pressable, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, View } from "react-native";
 
+import { FitSheet } from "../../components/ui/FitSheet";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
 import { environmentThreadDetails } from "../../state/threads";
@@ -28,7 +28,6 @@ import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
-import { ScreenContent } from "../../components/ui/ScreenContent";
 import { subagentThreadTarget, type SubagentThreadTarget } from "./threadAgentsPresentation";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 
@@ -54,7 +53,6 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
   const openLinkedRead = useOpenLinkedThreadRead();
-  const insets = useSafeAreaInsets();
   const gt = useGT();
   const messages = useMessages();
   const turn = useThreadTurnSubagents(target);
@@ -94,14 +92,10 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
     );
   };
 
-  const content = (
-    <ScrollView
-      nestedScrollEnabled
-      className="flex-1"
-      // UIKit must inset content beneath the floating translucent iOS header.
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="px-5 pb-6"
-      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
+  return (
+    <FitSheet
+      header={<SheetHeader title={gt("Agents")} onClose={() => navigation.goBack()} />}
+      contentContainerClassName="px-5"
     >
       {subagents.length === 0 ? (
         <Text className="pt-6 text-center text-sm text-foreground-muted">
@@ -132,14 +126,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
           );
         })
       )}
-    </ScrollView>
-  );
-
-  return (
-    <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Agents")} onClose={() => navigation.goBack()} />
-      <ScreenContent>{content}</ScreenContent>
-    </View>
+    </FitSheet>
   );
 }
 

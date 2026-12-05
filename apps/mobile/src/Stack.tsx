@@ -835,7 +835,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadAgents: createNativeStackScreen({
       screen: ThreadAgentsSheet,
-      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
+      options: sheetRoute({ detent: 0.5, androidFit: true }),
     }),
     LinkedThread: createNativeStackScreen({
       screen: LinkedThreadSheet,
