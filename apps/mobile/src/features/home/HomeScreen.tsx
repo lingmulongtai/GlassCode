@@ -412,11 +412,17 @@ export function HomeScreen(props: HomeScreenProps) {
     return map;
   })();
 
+  const pickableScopes = pickableProjectGroups(projectScopes);
   const v2ProjectScopeKey = props.selectedProjectKey;
   // An archived project's filter reads as all projects, matching the filter menu.
-  const v2ScopedProjectGroup = findHomeProjectScope(
-    pickableProjectGroups(projectScopes),
-    v2ProjectScopeKey,
+  const v2ScopedProjectGroup = findHomeProjectScope(pickableScopes, v2ProjectScopeKey);
+  const v2FilterScopeByProjectKey = new Map(
+    pickableScopes.flatMap((scope) =>
+      scope.projectRefs.map(
+        (projectRef) =>
+          [scopedProjectKey(projectRef.environmentId, projectRef.projectId), scope] as const,
+      ),
+    ),
   );
   const threadSearch = useThreadSearch(
     searchEnvironmentIds,
@@ -626,6 +632,8 @@ export function HomeScreen(props: HomeScreenProps) {
       );
     }
     const thread = item.item.thread;
+    const threadProjectKey = scopedProjectKey(thread.environmentId, thread.projectId);
+    const projectFilterScope = v2FilterScopeByProjectKey.get(threadProjectKey) ?? null;
     return (
       <ThreadListV2Row
         rowLayout={rowLayout}
@@ -648,7 +656,13 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
         showTrailingDivider={item.showTrailingDivider}
-        project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
+        project={projectByKey.get(threadProjectKey) ?? null}
+        projectFilterKey={projectFilterScope?.key ?? null}
+        projectFilterLabel={projectFilterScope?.title ?? null}
+        projectFilterActive={
+          projectFilterScope !== null && v2ScopedProjectGroup?.key === projectFilterScope.key
+        }
+        onProjectFilterChange={props.onProjectChange}
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
@@ -710,6 +724,7 @@ export function HomeScreen(props: HomeScreenProps) {
     activeNewTask,
     projectByKey,
     projectTitleByProjectKey: v2ProjectTitleByProjectKey,
+    selectedProjectScopeKey: v2ScopedProjectGroup?.key ?? null,
     listEnvironments,
     savedConnectionsById: props.savedConnectionsById,
     searchQuery: props.searchQuery,

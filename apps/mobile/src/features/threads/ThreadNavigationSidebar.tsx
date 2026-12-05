@@ -221,6 +221,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
   );
+  const pickableScopes = useMemo(() => pickableProjectGroups(projectScopes), [projectScopes]);
+  const projectFilterScopeByProjectKey = useMemo(
+    () =>
+      new Map(
+        pickableScopes.flatMap((scope) =>
+          scope.projectRefs.map(
+            (projectRef) =>
+              [scopedProjectKey(projectRef.environmentId, projectRef.projectId), scope] as const,
+          ),
+        ),
+      ),
+    [pickableScopes],
+  );
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
@@ -452,6 +465,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozeMenuLocale,
     activeNewTask,
     selectedThreadKey: selectedThreadKey ?? "",
+    selectedProjectKey: selectedProjectKey ?? "",
     projectByKey,
     projectTitleByProjectKey,
     savedConnectionsById,
@@ -509,6 +523,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       case "v2-thread": {
         const thread = item.item.thread;
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
+        const projectFilterScope = projectFilterScopeByProjectKey.get(scopeKey) ?? null;
         return (
           <ThreadListV2Row
             rowLayout={rowLayout}
@@ -528,6 +543,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             snoozeWakeLabelText={item.snoozeWakeLabelText}
             timeLabel={item.timeLabel}
             project={projectByKey.get(scopeKey) ?? null}
+            projectFilterKey={projectFilterScope?.key ?? null}
+            projectFilterLabel={projectFilterScope?.title ?? null}
+            projectFilterActive={
+              projectFilterScope !== null && selectedProjectKey === projectFilterScope.key
+            }
+            onProjectFilterChange={setSelectedProjectKey}
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={
