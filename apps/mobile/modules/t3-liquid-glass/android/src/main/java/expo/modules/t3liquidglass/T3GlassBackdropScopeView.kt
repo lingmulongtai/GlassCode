@@ -227,20 +227,21 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   @Volatile
   private var hostsWebView = false
 
-  private val webViewAttachListener = object : View.OnAttachStateChangeListener {
-    override fun onViewAttachedToWindow(v: View) {
-      refreshHostsWebView()
+  private val webViewAttachListener: View.OnAttachStateChangeListener =
+    object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(v: View) {
+        refreshHostsWebView()
+      }
+
+      override fun onViewDetachedFromWindow(v: View) {
+        v.removeOnAttachStateChangeListener(this)
+        webViewTracker.onWebViewDetached(v)
+        syncGlobalLayoutObserver()
+        refreshHostsWebView()
+      }
     }
 
-    override fun onViewDetachedFromWindow(v: View) {
-      v.removeOnAttachStateChangeListener(this)
-      webViewTracker.onWebViewDetached(v)
-      syncGlobalLayoutObserver()
-      refreshHostsWebView()
-    }
-  }
-
-  private val webViewTracker = GlassWebViewTracker<View>(
+  private val webViewTracker: GlassWebViewTracker<View> = GlassWebViewTracker(
     isWebView = { it is WebView },
     isVisibleAndAttached = { it.isAttachedToWindow && it.isShown },
     isStillInScope = { isViewInsideScope(it) },

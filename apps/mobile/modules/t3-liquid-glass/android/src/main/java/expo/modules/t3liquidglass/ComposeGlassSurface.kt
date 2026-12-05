@@ -408,9 +408,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       !canSampleLocal && hasWallpaper && !hasContent && radius > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var usedPreBlurredWallpaper = false
 
-    if (canSampleLocal && localBackdrop != null) {
-      val localGen = localBackdrop.generation
-      val offset = position.value - localBackdrop.originInRoot
+    val activeLocalBackdrop = if (canSampleLocal) localBackdrop else null
+    if (activeLocalBackdrop != null) {
+      val localGen = activeLocalBackdrop.generation
+      val offset = position.value - activeLocalBackdrop.originInRoot
       val cacheKey = ComposeBlurLayerCacheKey(
         isLocal = true,
         wallpaperVersion = -1L,
@@ -425,7 +426,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         localOffsetYBits = offset.y.toRawBits(),
       )
       if (drawCache.shouldRecordBlurLayer(cacheKey)) {
-        blurLayer.record { translate(-offset.x, -offset.y) { drawLayer(localBackdrop.layer) } }
+        blurLayer.record { translate(-offset.x, -offset.y) { drawLayer(activeLocalBackdrop.layer) } }
         drawCache.markBlurLayerRecorded(cacheKey, usedPreBlurredWallpaper = false)
       }
     } else if (canSampleNative) {
