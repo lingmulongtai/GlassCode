@@ -255,9 +255,9 @@ describe("getLocalVoiceTranscriber", () => {
     expect(mocks.transcribe).toHaveBeenCalledWith("file:///voice.m4a", "ja-JP");
 
     mocks.prepare.mockResolvedValueOnce(null);
-    const unsupported = await transcriber.prepare({ signal }).then((p) =>
-      p.transcribe("file:///voice.m4a", { signal }).catch((error: unknown) => error),
-    );
+    const unsupported = await transcriber
+      .prepare({ signal })
+      .then((p) => p.transcribe("file:///voice.m4a", { signal }).catch((error: unknown) => error));
     expect(unsupported).toMatchObject({ code: "unsupported-locale" });
     expect(mocks.prepare).toHaveBeenCalledTimes(2);
   });

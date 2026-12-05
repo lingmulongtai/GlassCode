@@ -19,7 +19,10 @@ const TICKER_TIMING = {
   reduceMotion: ReduceMotion.System,
 } as const;
 
-export function sliceLiveTranscriptTail(text: string, maxChars = MAX_TICKER_CHARS): {
+export function sliceLiveTranscriptTail(
+  text: string,
+  maxChars = MAX_TICKER_CHARS,
+): {
   readonly displayText: string;
   readonly trimmed: boolean;
 } {
@@ -71,10 +74,7 @@ export function LiveTranscriptTicker(props: { readonly text: string }) {
       // Hold previous words at their current X and glide the newly appended suffix in from the right.
       translateX.set(targetX + delta);
       translateX.set(withTiming(targetX, TICKER_TIMING));
-    } else if (
-      nextTextWidth !== prev.textWidth ||
-      nextViewportWidth !== prev.viewportWidth
-    ) {
+    } else if (nextTextWidth !== prev.textWidth || nextViewportWidth !== prev.viewportWidth) {
       translateX.set(withTiming(targetX, TICKER_TIMING));
     }
 

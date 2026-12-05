@@ -2,7 +2,8 @@ import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   checkAvailability: vi.fn<(language: string | null) => Promise<boolean>>(),
-  prepare: vi.fn<(id: number, language: string | null) => Promise<{ locale: string; mode: number }>>(),
+  prepare:
+    vi.fn<(id: number, language: string | null) => Promise<{ locale: string; mode: number }>>(),
   transcribe: vi.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
   startLive: vi.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
   cancel: vi.fn<(id: number) => Promise<void>>(),

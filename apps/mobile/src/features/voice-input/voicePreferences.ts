@@ -3,9 +3,7 @@ export type VoiceSpeechLanguage = (typeof VOICE_SPEECH_LANGUAGES)[number];
 export const DEFAULT_VOICE_SPEECH_LANGUAGE: VoiceSpeechLanguage = "auto";
 
 export function isVoiceSpeechLanguage(value: unknown): value is VoiceSpeechLanguage {
-  return (
-    typeof value === "string" && (VOICE_SPEECH_LANGUAGES as readonly string[]).includes(value)
-  );
+  return typeof value === "string" && (VOICE_SPEECH_LANGUAGES as readonly string[]).includes(value);
 }
 
 export function voiceSpeechLanguageToBcp47(language: VoiceSpeechLanguage): string | null {

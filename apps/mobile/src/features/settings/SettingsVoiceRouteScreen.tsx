@@ -5,7 +5,13 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { useState } from "react";
-import { Linking, Platform, ScrollView as SheetScrollView, useWindowDimensions, View } from "react-native";
+import {
+  Linking,
+  Platform,
+  ScrollView as SheetScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -370,7 +376,9 @@ export function SettingsVoiceRouteScreen() {
           <ListRow
             icon="globe"
             label={gt("Language")}
-            description={Platform.OS === "android" ? speechLanguageLabel(speechLanguage) : undefined}
+            description={
+              Platform.OS === "android" ? speechLanguageLabel(speechLanguage) : undefined
+            }
             detail={Platform.OS === "android" ? undefined : speechLanguageLabel(speechLanguage)}
             disabled={!ready}
             onPress={() => setPickerSheet("language")}

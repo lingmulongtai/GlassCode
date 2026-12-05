@@ -496,9 +496,7 @@ describe("global voice input", () => {
         }
       });
 
-      await session.start(
-        createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
-      );
+      await session.start(createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }));
       expect(emitPartial).toBeTypeOf("function");
 
       // Burst of updates within 150ms -> leading publish immediately, intermediate values coalesced.

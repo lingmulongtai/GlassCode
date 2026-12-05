@@ -53,10 +53,8 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   );
   const ownerFocused = Boolean(voice.ownerKey && voice.focusedOwners.has(voice.ownerKey));
   const hasLiveTicker = voice.state.phase === "recording" && voice.partialTranscript.length > 0;
-  const pillVisible =
-    (presentation.statusLabel !== null && !ownerFocused) || hasLiveTicker;
-  const warningVisible =
-    voice.state.phase === "recording" && voice.autoStopWarningSeconds !== null;
+  const pillVisible = (presentation.statusLabel !== null && !ownerFocused) || hasLiveTicker;
+  const warningVisible = voice.state.phase === "recording" && voice.autoStopWarningSeconds !== null;
   const noticeVisible = !voice.isBusy && voice.autoStopNotice !== null;
   // A pill that reappears starts collapsed.
   if (!pillVisible && expanded) setExpanded(false);
@@ -81,7 +79,11 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
       >
         {props.children}
       </View>
-      {overlay && Platform.OS === "ios" ? <FullWindowOverlay>{overlay}</FullWindowOverlay> : overlay}
+      {overlay && Platform.OS === "ios" ? (
+        <FullWindowOverlay>{overlay}</FullWindowOverlay>
+      ) : (
+        overlay
+      )}
     </>
   );
 }
@@ -245,12 +247,7 @@ function AutoStopNoticeBanner(props: {
             <View />
           </GlassSurface>
         ) : null}
-        <SymbolView
-          name="mic"
-          size={16}
-          tintColorClassName="accent-icon"
-          type="monochrome"
-        />
+        <SymbolView name="mic" size={16} tintColorClassName="accent-icon" type="monochrome" />
         <Text
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
@@ -382,10 +379,7 @@ function EdgeDictationPill(props: {
             ) : phase === "recording" ? (
               <>
                 <View className="size-2 rounded-full bg-danger-foreground" />
-                <DictationElapsedTime
-                  className="text-foreground"
-                  seconds={voice.elapsedSeconds}
-                />
+                <DictationElapsedTime className="text-foreground" seconds={voice.elapsedSeconds} />
               </>
             ) : (
               <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />

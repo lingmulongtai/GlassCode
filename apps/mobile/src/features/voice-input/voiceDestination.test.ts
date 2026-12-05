@@ -299,7 +299,9 @@ it("sends the configured speechLanguage to environment and cloud transcription e
       )
       .mockResolvedValueOnce(Response.json({ text: "こんにちは" }));
     const localPrepared = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
-    await expect(localPrepared.transcribe("file:///voice.m4a", options)).resolves.toBe("こんにちは");
+    await expect(localPrepared.transcribe("file:///voice.m4a", options)).resolves.toBe(
+      "こんにちは",
+    );
     expect(localPrepared.locale).toBe("ja");
     const localBody = new Uint8Array(mocks.fetch.mock.lastCall![1]!.body as Uint8Array);
     expect(decodeSpeechPcmRequest(localBody).options.speechLanguage).toBe("ja");
