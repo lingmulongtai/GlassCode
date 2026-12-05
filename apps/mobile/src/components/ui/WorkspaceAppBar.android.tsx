@@ -85,6 +85,7 @@ function areMenuActionsEqual(
       a.state !== b.state ||
       a.image !== b.image ||
       a.imageColor !== b.imageColor ||
+      a.displayInline !== b.displayInline ||
       a.attributes?.disabled !== b.attributes?.disabled ||
       a.attributes?.destructive !== b.attributes?.destructive ||
       a.attributes?.hidden !== b.attributes?.hidden
@@ -100,6 +101,15 @@ function areMenuActionsEqual(
   return true;
 }
 
+function areHeaderIconsEqual(
+  left: AndroidHeaderAction["icon"],
+  right: AndroidHeaderAction["icon"],
+): boolean {
+  if (left === right) return true;
+  if (typeof left === "string" || typeof right === "string") return false;
+  return left.ios === right.ios && left.android === right.android;
+}
+
 function areHeaderActionsEqual(
   left: ReadonlyArray<AndroidHeaderAction> | undefined,
   right: ReadonlyArray<AndroidHeaderAction> | undefined,
@@ -111,15 +121,29 @@ function areHeaderActionsEqual(
     const b = right[index]!;
     if (
       a.accessibilityLabel !== b.accessibilityLabel ||
-      a.icon !== b.icon ||
+      !areHeaderIconsEqual(a.icon, b.icon) ||
       a.iconScale !== b.iconScale ||
+      Boolean(a.onPress) !== Boolean(b.onPress) ||
       a.disabled !== b.disabled ||
       a.loading !== b.loading ||
       a.selected !== b.selected ||
       a.destructive !== b.destructive ||
-      a.subtitle !== b.subtitle
+      a.subtitle !== b.subtitle ||
+      a.overflowOnly !== b.overflowOnly ||
+      a.wideOnly !== b.wideOnly
     ) {
       return false;
+    }
+    if (a.menu !== b.menu) {
+      if (
+        !a.menu ||
+        !b.menu ||
+        a.menu.title !== b.menu.title ||
+        a.menu.inlineInOverflow !== b.menu.inlineInOverflow ||
+        !areMenuActionsEqual(a.menu.items, b.menu.items)
+      ) {
+        return false;
+      }
     }
   }
   return true;
@@ -186,7 +210,17 @@ function bindPublishedAppBarProps(
       ? {
           actions: props.actions.map((action, index) => ({
             ...action,
-            onPress: () => latest().actions?.[index]?.onPress(),
+            ...(action.onPress
+              ? { onPress: () => latest().actions?.[index]?.onPress?.() }
+              : undefined),
+            ...(action.menu
+              ? {
+                  menu: {
+                    ...action.menu,
+                    onSelect: (id: string) => latest().actions?.[index]?.menu?.onSelect(id),
+                  },
+                }
+              : undefined),
           })),
         }
       : undefined),

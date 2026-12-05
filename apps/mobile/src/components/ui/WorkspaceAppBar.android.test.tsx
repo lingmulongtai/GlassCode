@@ -1,3 +1,4 @@
+import type { MenuAction } from "@react-native-menu/menu";
 import { act, memo, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -36,17 +37,35 @@ vi.mock("../../lib/backHandler", () => ({
   useHardwareBack: () => {},
 }));
 
+const latestAnchoredMenuProps = vi.hoisted(() => ({
+  current: null as {
+    readonly actions: ReadonlyArray<MenuAction>;
+    readonly onPressAction: (event: { readonly nativeEvent: { readonly event: string } }) => void;
+    readonly title?: string;
+  } | null,
+}));
+
 vi.mock("./AndroidAnchoredMenu.android", () => ({
   AndroidAnchoredMenu: (props: {
+    readonly actions: ReadonlyArray<MenuAction>;
+    readonly onPressAction: (event: { readonly nativeEvent: { readonly event: string } }) => void;
+    readonly title?: string;
     readonly children?: ReactNode | ((open: () => void) => ReactNode);
-  }) => (typeof props.children === "function" ? props.children(() => {}) : props.children),
+  }) => {
+    latestAnchoredMenuProps.current = {
+      actions: props.actions,
+      onPressAction: props.onPressAction,
+      title: props.title,
+    };
+    return typeof props.children === "function" ? props.children(() => {}) : props.children;
+  },
 }));
 
 vi.mock("./AndroidScreenHeader.android", () => ({
   AndroidHeaderIconButton: (props: {
     readonly accessibilityLabel: string;
     readonly icon: string;
-    readonly onPress: () => void;
+    readonly onPress?: () => void;
   }) => (
     <button
       type="button"
@@ -202,6 +221,7 @@ const roots: Root[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   document.body.innerHTML = "";
+  latestAnchoredMenuProps.current = null;
   vi.unstubAllGlobals();
 });
 
@@ -420,4 +440,70 @@ it("does not re-render the glass header on unchanged commits while keeping callb
   act(() => backButton!.click());
   expect(firstBack).not.toHaveBeenCalled();
   expect(secondBack).toHaveBeenCalledTimes(1);
+});
+
+it("keeps menu-only action callbacks fresh without re-rendering GlassSurface and updates on menu item changes", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const firstSelect = vi.fn();
+  const secondSelect = vi.fn();
+  const initialItems: MenuAction[] = [{ id: "rename", title: "Rename thread" }];
+  const updatedItems: MenuAction[] = [
+    { id: "rename", title: "Rename thread" },
+    { id: "archive", title: "Archive thread" },
+  ];
+
+  function MenuActionScreen(props: {
+    readonly items: ReadonlyArray<MenuAction>;
+    readonly onSelect: (id: string) => void;
+    readonly tick: number;
+  }) {
+    return (
+      <WorkspaceAppBarScope enabled>
+        <NavigationRouteContext value={{ key: "thread-menu", name: "Thread" }}>
+          <WorkspaceAppBar
+            title="Thread actions"
+            actions={[
+              {
+                accessibilityLabel: "Thread menu",
+                icon: "ellipsis",
+                menu: {
+                  title: "Actions",
+                  items: props.items,
+                  onSelect: props.onSelect,
+                },
+              },
+            ]}
+          />
+        </NavigationRouteContext>
+        <span>{props.tick}</span>
+      </WorkspaceAppBarScope>
+    );
+  }
+
+  glassSurfaceRenderSpy.mockClear();
+  act(() => root.render(<MenuActionScreen items={initialItems} onSelect={firstSelect} tick={1} />));
+  const rendersAfterMount = glassSurfaceRenderSpy.mock.calls.length;
+
+  act(() =>
+    root.render(<MenuActionScreen items={initialItems} onSelect={secondSelect} tick={2} />),
+  );
+  expect(glassSurfaceRenderSpy).toHaveBeenCalledTimes(rendersAfterMount);
+  expect(latestAnchoredMenuProps.current?.actions).toEqual(initialItems);
+
+  act(() => {
+    latestAnchoredMenuProps.current?.onPressAction({ nativeEvent: { event: "rename" } });
+  });
+  expect(firstSelect).not.toHaveBeenCalled();
+  expect(secondSelect).toHaveBeenCalledWith("rename");
+
+  act(() =>
+    root.render(<MenuActionScreen items={updatedItems} onSelect={secondSelect} tick={3} />),
+  );
+  expect(glassSurfaceRenderSpy.mock.calls.length).toBeGreaterThan(rendersAfterMount);
+  expect(latestAnchoredMenuProps.current?.actions).toEqual(updatedItems);
 });
