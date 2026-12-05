@@ -14,6 +14,17 @@ export interface ComposerAttachmentUploadRequest {
 
 export type ComposerAttachmentUploadState = AttachmentUploadStatus;
 
+/** Coarse upload status without numeric progress, so composer chrome ignores progress ticks. */
+export type ComposerAttachmentUploadPhase =
+  | { readonly status: "queued"; readonly retrying?: true }
+  | { readonly status: "uploading"; readonly retrying?: true }
+  | { readonly status: "ready" }
+  | { readonly status: "failed"; readonly reason: string };
+
+export type ComposerAttachmentUploadStatusMap = Readonly<
+  Record<string, ComposerAttachmentUploadPhase | ComposerAttachmentUploadState>
+>;
+
 export function composerAttachmentUploadKey(
   environmentId: EnvironmentId,
   attachmentId: string,
@@ -83,7 +94,7 @@ export function composerAttachmentUploadBlockReason(
     readonly attachments: ReadonlyArray<DraftComposerAttachment>;
     readonly connected: boolean;
     readonly serverConfig: UploadServerConfig | null;
-    readonly states: Readonly<Record<string, ComposerAttachmentUploadState>>;
+    readonly states: ComposerAttachmentUploadStatusMap;
   },
   resolve: MessageResolver = m,
 ): string | null {
@@ -100,7 +111,7 @@ export function composerAttachmentsStillUploading(input: {
   readonly environmentId: EnvironmentId;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly serverConfig: UploadServerConfig | null;
-  readonly states: Readonly<Record<string, ComposerAttachmentUploadState>>;
+  readonly states: ComposerAttachmentUploadStatusMap;
 }): boolean {
   return input.attachments.some((attachment) => {
     if (!canUploadComposerAttachment(attachment, input.serverConfig)) return false;

@@ -195,6 +195,7 @@ import type { DraftComposerAttachment } from "../lib/composerImages";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "./atom-registry";
 import {
+  composerAttachmentUploadPhasesAtom,
   composerAttachmentUploadRequests,
   composerAttachmentUploadsAtom,
   createComposerAttachmentUploadWorker,
@@ -437,4 +438,85 @@ it("does not upload a disconnected colon environment's draft to its connected pr
     serverConfigs: new Map([[connected, config]]),
   });
   expect(requests).toEqual([]);
+});
+
+it("keeps composerAttachmentUploadPhasesAtom silent during progress ticks and tracks queued -> uploading -> ready", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(1_000);
+    const gates = new Map<
+      string,
+      {
+        readonly done: ReturnType<typeof Promise.withResolvers<{ status: number }>>;
+        readonly onProgress?: (progress: { bytesSent: number; totalBytes: number }) => void;
+      }
+    >();
+    const makeImage = (id: string): DraftComposerAttachment => ({ ...image, id });
+    const four = [makeImage("img-1"), makeImage("img-2"), makeImage("img-3"), makeImage("img-4")];
+    appAtomRegistry.set(drafts.composerDraftsAtom, {
+      [draftKey]: { text: "", attachments: four },
+    });
+
+    const threeStarted = Promise.withResolvers<void>();
+    const fourthStarted = Promise.withResolvers<void>();
+    native.transfer.mockImplementation(async (_uri, url, options) => {
+      const id = url.split("/").at(-1)!;
+      const done = Promise.withResolvers<{ status: number }>();
+      gates.set(id, { done, onProgress: options.onProgress });
+      if (gates.size === 3) threeStarted.resolve();
+      if (gates.size === 4) fourthStarted.resolve();
+      return done.promise;
+    });
+
+    let phaseNotifications = 0;
+    const unsubscribe = appAtomRegistry.subscribe(composerAttachmentUploadPhasesAtom, () => {
+      phaseNotifications += 1;
+    });
+    const queue = worker();
+    try {
+      await threeStarted.promise;
+      expect(
+        appAtomRegistry.get(composerAttachmentUploadPhasesAtom)[
+          composerAttachmentUploadKey(environmentId, "img-4")
+        ],
+      ).toEqual({ status: "queued" });
+
+      const notificationsBeforeProgress = phaseNotifications;
+      const firstGate = gates.get("pending-1")!;
+      firstGate.onProgress?.({ bytesSent: 25, totalBytes: 100 });
+      vi.advanceTimersByTime(100);
+      firstGate.onProgress?.({ bytesSent: 50, totalBytes: 100 });
+      vi.advanceTimersByTime(100);
+      firstGate.onProgress?.({ bytesSent: 75, totalBytes: 100 });
+
+      expect(
+        appAtomRegistry.get(composerAttachmentUploadsAtom)[
+          composerAttachmentUploadKey(environmentId, "img-1")
+        ],
+      ).toEqual({ status: "uploading", progress: 0.75 });
+      expect(phaseNotifications).toBe(notificationsBeforeProgress);
+
+      firstGate.done.resolve({ status: 204 });
+      await fourthStarted.promise;
+      expect(
+        appAtomRegistry.get(composerAttachmentUploadPhasesAtom)[
+          composerAttachmentUploadKey(environmentId, "img-4")
+        ],
+      ).toEqual({ status: "uploading" });
+
+      for (const [id, gate] of gates) {
+        if (id !== "pending-1") gate.done.resolve({ status: 204 });
+      }
+      await queue.settled();
+      expect(
+        appAtomRegistry.get(composerAttachmentUploadPhasesAtom)[
+          composerAttachmentUploadKey(environmentId, "img-4")
+        ],
+      ).toEqual({ status: "ready" });
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
