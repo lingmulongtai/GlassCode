@@ -13,8 +13,123 @@ import android.webkit.WebView
 import androidx.annotation.RequiresApi
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
+
+internal class GlassWebViewTracker<TNode : Any>(
+  private val isWebView: (TNode) -> Boolean,
+  private val isVisibleAndAttached: (TNode) -> Boolean,
+  private val isStillInScope: (TNode) -> Boolean = { true },
+  private val parentOf: (TNode) -> TNode?,
+  private val childCountOf: (TNode) -> Int,
+  private val childAt: (TNode, Int) -> TNode?,
+  private val onWebViewDiscovered: (TNode) -> Unit = {},
+) {
+  private val trackedChildCounts = WeakHashMap<TNode, Int>()
+  private val trackedWebViews = Collections.newSetFromMap(WeakHashMap<TNode, Boolean>())
+
+  var subtreeScanCount: Int = 0
+    private set
+
+  fun hasTrackedWebViews(): Boolean = trackedWebViews.isNotEmpty()
+
+  fun resetAndScan(root: TNode) {
+    trackedChildCounts.clear()
+    trackedWebViews.clear()
+    scanSubtree(root, forceFull = true)
+  }
+
+  fun onViewAdded(child: TNode) {
+    scanSubtree(child, forceFull = false)
+  }
+
+  fun onWebViewDetached(webView: TNode) {
+    trackedWebViews.remove(webView)
+  }
+
+  fun onDescendantInvalidated(root: TNode, target: TNode) {
+    var current: TNode? = target
+    while (current != null && current !== root) {
+      if (isWebView(current)) {
+        registerWebView(current)
+      }
+      val count = childCountOf(current)
+      if (count >= 0) {
+        val prevCount = trackedChildCounts[current]
+        if (prevCount == null || prevCount != count) {
+          scanSubtree(current, forceFull = false)
+        }
+      }
+      current = parentOf(current)
+    }
+    val rootCount = childCountOf(root)
+    if (rootCount >= 0) {
+      val prevRootCount = trackedChildCounts[root]
+      if (prevRootCount == null || prevRootCount != rootCount) {
+        scanSubtree(root, forceFull = false)
+      }
+    }
+  }
+
+  fun hasVisibleWebView(): Boolean {
+    if (trackedWebViews.isEmpty()) return false
+    val iterator = trackedWebViews.iterator()
+    var anyVisible = false
+    while (iterator.hasNext()) {
+      val webView = iterator.next()
+      if (!isStillInScope(webView)) {
+        iterator.remove()
+        continue
+      }
+      if (isVisibleAndAttached(webView)) {
+        anyVisible = true
+      }
+    }
+    return anyVisible
+  }
+
+  fun clear() {
+    trackedChildCounts.clear()
+    trackedWebViews.clear()
+  }
+
+  private fun registerWebView(node: TNode) {
+    if (trackedWebViews.add(node)) {
+      onWebViewDiscovered(node)
+    }
+  }
+
+  private fun scanSubtree(node: TNode, forceFull: Boolean) {
+    subtreeScanCount += 1
+    if (isWebView(node)) {
+      registerWebView(node)
+      return
+    }
+    val count = childCountOf(node)
+    if (count < 0) return
+    val prevCount = trackedChildCounts[node]
+    if (!forceFull && prevCount != null && prevCount == count) {
+      return
+    }
+    trackedChildCounts[node] = count
+    for (i in 0 until count) {
+      val child = childAt(node, i) ?: continue
+      if (isWebView(child)) {
+        registerWebView(child)
+        continue
+      }
+      val childSubCount = childCountOf(child)
+      if (childSubCount >= 0) {
+        val prevChildSubCount = trackedChildCounts[child]
+        if (forceFull || prevChildSubCount == null || prevChildSubCount != childSubCount) {
+          scanSubtree(child, forceFull)
+        }
+      }
+    }
+  }
+}
 
 internal data class ScopeTransitionState(
   val windowX: Int = Int.MIN_VALUE,
@@ -103,6 +218,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private var publishedState = ScopeTransitionState()
 
   private var observersRegistered = false
+  private var globalLayoutRegistered = false
   private var descendantInvalidatePending = false
   private val scopeInvalidator: () -> Unit = { postInvalidate() }
 
@@ -111,14 +227,79 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   @Volatile
   private var hostsWebView = false
 
+  private val webViewAttachListener = object : View.OnAttachStateChangeListener {
+    override fun onViewAttachedToWindow(v: View) {
+      refreshHostsWebView()
+    }
+
+    override fun onViewDetachedFromWindow(v: View) {
+      v.removeOnAttachStateChangeListener(this)
+      webViewTracker.onWebViewDetached(v)
+      syncGlobalLayoutObserver()
+      refreshHostsWebView()
+    }
+  }
+
+  private val webViewTracker = GlassWebViewTracker<View>(
+    isWebView = { it is WebView },
+    isVisibleAndAttached = { it.isAttachedToWindow && it.isShown },
+    isStillInScope = { isViewInsideScope(it) },
+    parentOf = { it.parent as? View },
+    childCountOf = { if (it is ViewGroup) it.childCount else -1 },
+    childAt = { node, index -> (node as? ViewGroup)?.getChildAt(index) },
+    onWebViewDiscovered = { webView ->
+      webView.removeOnAttachStateChangeListener(webViewAttachListener)
+      webView.addOnAttachStateChangeListener(webViewAttachListener)
+      syncGlobalLayoutObserver()
+    },
+  )
+
   private val globalLayoutListener = ViewTreeObserver.OnGlobalLayoutListener {
-    val next = containsVisibleWebView(this)
-    if (next == hostsWebView) return@OnGlobalLayoutListener
+    refreshHostsWebView()
+  }
+
+  private fun isViewInsideScope(view: View): Boolean {
+    var current = view.parent
+    while (current != null) {
+      if (current === this) return true
+      current = current.parent
+    }
+    return false
+  }
+
+  private fun refreshHostsWebView(): Boolean {
+    val next = webViewTracker.hasVisibleWebView()
+    if (!webViewTracker.hasTrackedWebViews()) {
+      syncGlobalLayoutObserver()
+    }
+    if (next == hostsWebView) return next
     hostsWebView = next
+    if (next && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      contentNode?.discardDisplayList()
+      hasRecordedDisplayList = false
+    }
     invalidate()
     T3GlassBackdropRegistry.content.bumpVersion()
     if (T3GlassBackdropRegistry.content.hasVisibleListeners()) {
       T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+    }
+    return next
+  }
+
+  private fun syncGlobalLayoutObserver() {
+    val shouldObserve = observersRegistered && webViewTracker.hasTrackedWebViews()
+    if (shouldObserve && !globalLayoutRegistered) {
+      val observer = viewTreeObserver
+      if (observer.isAlive) {
+        observer.addOnGlobalLayoutListener(globalLayoutListener)
+        globalLayoutRegistered = true
+      }
+    } else if (!shouldObserve && globalLayoutRegistered) {
+      val observer = viewTreeObserver
+      if (observer.isAlive) {
+        observer.removeOnGlobalLayoutListener(globalLayoutListener)
+      }
+      globalLayoutRegistered = false
     }
   }
 
@@ -137,6 +318,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   }
 
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+    if (webViewTracker.hasTrackedWebViews()) {
+      refreshHostsWebView()
+    }
     val slot = T3GlassBackdropRegistry.content
     if (
       isAttachedToWindow &&
@@ -293,9 +477,31 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     return true
   }
 
+  override fun onViewAdded(child: View) {
+    super.onViewAdded(child)
+    if (isAttachedToWindow && active) {
+      webViewTracker.onViewAdded(child)
+      syncGlobalLayoutObserver()
+      refreshHostsWebView()
+    }
+  }
+
+  override fun onViewRemoved(child: View) {
+    super.onViewRemoved(child)
+    if (webViewTracker.hasTrackedWebViews()) {
+      refreshHostsWebView()
+    }
+  }
+
   @RequiresApi(Build.VERSION_CODES.O)
   override fun onDescendantInvalidated(child: View, target: View) {
     super.onDescendantInvalidated(child, target)
+    if (isAttachedToWindow && active) {
+      webViewTracker.onDescendantInvalidated(this, target)
+      if (webViewTracker.hasTrackedWebViews()) {
+        refreshHostsWebView()
+      }
+    }
     if (
       !isAttachedToWindow ||
       !active ||
@@ -445,16 +651,17 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private fun syncScopeRegistration() {
     val shouldObserve = isAttachedToWindow && active
     if (shouldObserve) {
-      hostsWebView = containsVisibleWebView(this)
+      webViewTracker.resetAndScan(this)
+      hostsWebView = webViewTracker.hasVisibleWebView()
       if (!observersRegistered) {
         val observer = viewTreeObserver
         if (observer.isAlive) {
           observer.addOnScrollChangedListener(scrollChangedListener)
           observer.addOnPreDrawListener(preDrawListener)
-          observer.addOnGlobalLayoutListener(globalLayoutListener)
           observersRegistered = true
         }
       }
+      syncGlobalLayoutObserver()
       val slot = T3GlassBackdropRegistry.content
       slot.activeInvalidator = scopeInvalidator
       if (Color.alpha(veilColor) > 0) {
@@ -463,34 +670,33 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       T3GlassBackdropRegistry.registerContentScope(this)
     } else {
       unregisterTreeObservers()
+      webViewTracker.clear()
+      hostsWebView = false
       descendantInvalidatePending = false
       T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode)
     }
   }
 
   private fun unregisterTreeObservers() {
-    if (!observersRegistered) return
+    if (!observersRegistered && !globalLayoutRegistered) return
     val observer = viewTreeObserver
     if (observer.isAlive) {
-      observer.removeOnScrollChangedListener(scrollChangedListener)
-      observer.removeOnPreDrawListener(preDrawListener)
-      observer.removeOnGlobalLayoutListener(globalLayoutListener)
+      if (observersRegistered) {
+        observer.removeOnScrollChangedListener(scrollChangedListener)
+        observer.removeOnPreDrawListener(preDrawListener)
+      }
+      if (globalLayoutRegistered) {
+        observer.removeOnGlobalLayoutListener(globalLayoutListener)
+      }
     }
     observersRegistered = false
-  }
-
-  private fun containsVisibleWebView(group: ViewGroup): Boolean {
-    for (i in 0 until group.childCount) {
-      val child = group.getChildAt(i)
-      if (child.visibility != View.VISIBLE) continue
-      if (child is WebView) return true
-      if (child is ViewGroup && containsVisibleWebView(child)) return true
-    }
-    return false
+    globalLayoutRegistered = false
   }
 
   override fun onDetachedFromWindow() {
     unregisterTreeObservers()
+    webViewTracker.clear()
+    hostsWebView = false
     descendantInvalidatePending = false
     hasRecordedDisplayList = false
     publishedState = ScopeTransitionState()
@@ -506,6 +712,16 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     descendantInvalidatePending = false
     val node = contentNode
     val slot = T3GlassBackdropRegistry.content
+    if (webViewTracker.hasTrackedWebViews()) {
+      val nextHosts = webViewTracker.hasVisibleWebView()
+      if (nextHosts != hostsWebView) {
+        hostsWebView = nextHosts
+        slot.bumpVersion()
+        if (slot.hasVisibleListeners()) {
+          T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+        }
+      }
+    }
     if (hostsWebView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && node.hasDisplayList()) {
       // Lenses keep referencing this node until they re-record; empty it so none draws the WebView.
       node.discardDisplayList()
