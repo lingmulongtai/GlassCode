@@ -39,7 +39,7 @@ function resolveOptionalNavigationContext(): Context<
 
 const OPTIONAL_NAVIGATION_CONTEXT = resolveOptionalNavigationContext();
 
-function useOptionalScreenFocused(): boolean {
+export function useOptionalScreenFocused(): boolean {
   const navigation = use(OPTIONAL_NAVIGATION_CONTEXT);
   return useSyncExternalStore(
     (onStoreChange) => {

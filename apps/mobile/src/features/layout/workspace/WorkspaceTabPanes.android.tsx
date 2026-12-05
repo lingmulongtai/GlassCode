@@ -24,6 +24,7 @@ import {
   GlassBackdropScopeHostedContext,
   useHasHostedGlassBackdropScope,
 } from "../../../components/ui/GlassHeaderOverlayContext";
+import { useOptionalScreenFocused } from "../../../components/ui/ScreenContent";
 import { runAfterInteractions, type ScheduledIdleTask } from "../../../lib/afterInteractions";
 import { scaleAnimationDuration } from "../../../lib/liquidGlass";
 import {
@@ -96,6 +97,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const finishProgrammaticTransition = useEffectEvent(endTransition);
 
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
+  const isScreenFocused = useOptionalScreenFocused();
   const [viewportWidth, setViewportWidth] = useState(0);
   const widthSv = useSharedValue(0);
   const progressSv = useSharedValue(selectedIndex);
@@ -292,7 +294,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       content
     ) : (
       <GlassBackdropScopeHostedContext value={true}>
-        <T3GlassBackdropScopeView active style={{ flex: 1 }}>
+        <T3GlassBackdropScopeView active={isScreenFocused} style={{ flex: 1 }}>
           {content}
         </T3GlassBackdropScopeView>
       </GlassBackdropScopeHostedContext>

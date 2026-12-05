@@ -18,6 +18,7 @@ import {
   GlassBackdropScopeHostedContext,
   useHasHostedGlassBackdropScope,
 } from "../../components/ui/GlassHeaderOverlayContext";
+import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { PaneContext } from "../../components/ui/Pane";
 import { SplitHeaderAdjacentSidebarContext } from "../../components/ui/splitHeaderCorners";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -128,6 +129,7 @@ function AndroidSettingsStackStage(props: {
   const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
   const isRtl = I18nManager.isRTL;
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
+  const isScreenFocused = useOptionalScreenFocused();
 
   const [snapshot, setSnapshot] = useState<{
     readonly entries: readonly AndroidSettingsStackEntry[];
@@ -311,7 +313,7 @@ function AndroidSettingsStackStage(props: {
     stage
   ) : (
     <GlassBackdropScopeHostedContext value={true}>
-      <T3GlassBackdropScopeView active style={{ flex: 1 }}>
+      <T3GlassBackdropScopeView active={isScreenFocused} style={{ flex: 1 }}>
         {stage}
       </T3GlassBackdropScopeView>
     </GlassBackdropScopeHostedContext>
