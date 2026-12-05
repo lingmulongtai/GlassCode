@@ -257,6 +257,17 @@ class GlassLogicTest {
   }
 
   @Test
+  fun backdropWindowTokenIsolationRejectsCrossWindowSampling() {
+    val activityWindow = Any()
+    val sheetDialogWindow = Any()
+    assertTrue(T3GlassBackdropRegistry.isSameWindow(activityWindow, activityWindow))
+    assertFalse(T3GlassBackdropRegistry.isSameWindow(activityWindow, sheetDialogWindow))
+    assertFalse(T3GlassBackdropRegistry.isSameWindow(activityWindow, null))
+    assertFalse(T3GlassBackdropRegistry.isSameWindow(null, sheetDialogWindow))
+    assertFalse(T3GlassBackdropRegistry.isSameWindow(null, null))
+  }
+
+  @Test
   fun backdropSlotRetainsListenerUntilDisposed() {
     val slot = T3GlassBackdropRegistry.Slot(GlassBackdropChannel.CONTENT)
     var notifications = 0

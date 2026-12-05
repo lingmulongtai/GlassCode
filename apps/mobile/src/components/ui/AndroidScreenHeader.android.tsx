@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
@@ -10,6 +10,7 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText } from "./AppText";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
+import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassSurface } from "./GlassSurface";
 import { splitAndroidHeaderActions } from "./headerMenu.android";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
@@ -149,8 +150,10 @@ export function AndroidScreenHeader(props: {
   const isDark = themeAppearance === "dark";
   const ink = isDark ? "#FFFFFF" : "#000000";
   const inFormSheet = use(RoutedFormSheetContext);
+  const inBottomSheet = use(BottomSheetContext);
+  const inSheet = Boolean(props.embedded || inFormSheet || inBottomSheet);
   const corners = useAndroidSplitHeaderRadii({ isolatedSurface: inFormSheet });
-  const compactTop = Boolean(props.embedded || inFormSheet);
+  const compactTop = inSheet;
   const [headerWidth, setHeaderWidth] = useState(0);
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(
     props.actions ?? [],
@@ -158,36 +161,10 @@ export function AndroidScreenHeader(props: {
   );
   const hasLeading = Boolean(props.onBack || props.leading);
   const topInset = compactTop ? 12 : Math.max(insets.top, 12) + 12;
+  const headerHeight = topInset + (compactTop ? 56 : 72);
 
-  return (
-    <GlassSurface
-      tuningGroup="header"
-      backdropChannel="content"
-      headerScrim={isDark}
-      allowAsymmetricCorners
-      {...corners}
-      tintColor={isDark ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.52)"}
-      fallbackColor="rgba(0, 0, 0, 0)"
-      rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
-      blurRadius={0}
-      refraction={0.45}
-      dispersion={0.4}
-      bendReachScale={4}
-      saturation={1}
-      forceNested={false}
-      onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
-      style={{
-        paddingTop: topInset,
-        paddingBottom: compactTop ? 10 : 16,
-        paddingLeft: hasLeading ? 12 : 20,
-        paddingRight: 12,
-        height: topInset + (compactTop ? 56 : 72),
-        minHeight: topInset + (compactTop ? 56 : 72),
-        maxHeight: topInset + (compactTop ? 56 : 72),
-        justifyContent: "center",
-        zIndex: 10,
-      }}
-    >
+  const headerContent = (
+    <>
       {inFormSheet ? (
         <View
           pointerEvents="none"
@@ -299,6 +276,72 @@ export function AndroidScreenHeader(props: {
           </View>
         ) : null}
       </View>
+    </>
+  );
+
+  // Sheet headers sit directly on the sheet's own glass surface rather than sampling the page behind.
+  if (inSheet) {
+    return (
+      <BottomSheetContext value>
+        <View
+          collapsable={false}
+          onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
+          style={{
+            paddingTop: topInset,
+            paddingBottom: 10,
+            paddingLeft: hasLeading ? 12 : 20,
+            paddingRight: 12,
+            height: headerHeight,
+            minHeight: headerHeight,
+            maxHeight: headerHeight,
+            justifyContent: "center",
+            zIndex: 10,
+            ...(props.hideBottomBorder
+              ? undefined
+              : {
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: isDark
+                    ? "rgba(255, 255, 255, 0.12)"
+                    : "rgba(17, 17, 20, 0.10)",
+                }),
+          }}
+        >
+          {headerContent}
+        </View>
+      </BottomSheetContext>
+    );
+  }
+
+  return (
+    <GlassSurface
+      tuningGroup="header"
+      backdropChannel="content"
+      headerScrim={isDark}
+      allowAsymmetricCorners
+      {...corners}
+      tintColor={isDark ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.52)"}
+      fallbackColor="rgba(0, 0, 0, 0)"
+      rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
+      blurRadius={0}
+      refraction={0.45}
+      dispersion={0.4}
+      bendReachScale={4}
+      saturation={1}
+      forceNested={false}
+      onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
+      style={{
+        paddingTop: topInset,
+        paddingBottom: compactTop ? 10 : 16,
+        paddingLeft: hasLeading ? 12 : 20,
+        paddingRight: 12,
+        height: headerHeight,
+        minHeight: headerHeight,
+        maxHeight: headerHeight,
+        justifyContent: "center",
+        zIndex: 10,
+      }}
+    >
+      {headerContent}
     </GlassSurface>
   );
 }

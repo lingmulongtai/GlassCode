@@ -249,6 +249,9 @@ object T3GlassBackdropRegistry {
     return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by
   }
 
+  internal fun isSameWindow(scopeWindowToken: Any?, consumerWindowToken: Any?): Boolean =
+    scopeWindowToken != null && consumerWindowToken != null && scopeWindowToken == consumerWindowToken
+
   fun scheduleNotifyContentPublished() {
     if (contentFrameCallbackScheduled) return
     contentFrameCallbackScheduled = true
@@ -306,10 +309,19 @@ object T3GlassBackdropRegistry {
     consumerWindowY: Int,
     consumerWidth: Int,
     consumerHeight: Int,
+    consumerWindowToken: Any?,
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     for (scope in activeContentScopes) {
-      if (scope.canDrawIntoBackdrop(consumerWindowX, consumerWindowY, consumerWidth, consumerHeight)) {
+      if (
+        scope.canDrawIntoBackdrop(
+          consumerWindowX,
+          consumerWindowY,
+          consumerWidth,
+          consumerHeight,
+          consumerWindowToken,
+        )
+      ) {
         return true
       }
     }
@@ -322,11 +334,21 @@ object T3GlassBackdropRegistry {
     consumerWindowY: Int,
     consumerWidth: Int,
     consumerHeight: Int,
+    consumerWindowToken: Any?,
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     var anyDrawn = false
     for (scope in activeContentScopes) {
-      if (scope.drawSnapshotInto(canvas, consumerWindowX, consumerWindowY, consumerWidth, consumerHeight)) {
+      if (
+        scope.drawSnapshotInto(
+          canvas,
+          consumerWindowX,
+          consumerWindowY,
+          consumerWidth,
+          consumerHeight,
+          consumerWindowToken,
+        )
+      ) {
         anyDrawn = true
       }
     }

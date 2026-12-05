@@ -92,6 +92,14 @@ export function SettingsScreen(
   );
 
   if (Platform.OS === "android" && !hostedOverlay) {
+    if (inFormSheet) {
+      return (
+        <SheetGlassRoot>
+          {appBar}
+          {body}
+        </SheetGlassRoot>
+      );
+    }
     const headerInset = measuredHeaderHeight > 0 ? measuredHeaderHeight : appBarInset;
     const overlayContent = (
       <>
@@ -119,13 +127,9 @@ export function SettingsScreen(
     return (
       <GlassHeaderOverlayHostedContext value={true}>
         <GlassHeaderTopInsetContext value={headerInset}>
-          {inFormSheet ? (
-            <SheetGlassRoot>{overlayContent}</SheetGlassRoot>
-          ) : (
-            <View collapsable={false} className="flex-1 bg-transparent">
-              {overlayContent}
-            </View>
-          )}
+          <View collapsable={false} className="flex-1 bg-transparent">
+            {overlayContent}
+          </View>
         </GlassHeaderTopInsetContext>
       </GlassHeaderOverlayHostedContext>
     );

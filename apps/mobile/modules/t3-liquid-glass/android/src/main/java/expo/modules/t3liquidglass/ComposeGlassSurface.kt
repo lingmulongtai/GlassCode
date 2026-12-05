@@ -282,7 +282,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
     hostView.getLocationInWindow(hostLoc)
     consumerX = hostLoc[0] + position.value.x.toInt()
     consumerY = hostLoc[1] + position.value.y.toInt()
-    T3GlassBackdropRegistry.hasDrawableContent(consumerX, consumerY, consumerW, consumerH)
+    T3GlassBackdropRegistry.hasDrawableContent(
+      consumerX,
+      consumerY,
+      consumerW,
+      consumerH,
+      hostView.windowToken,
+    )
   } else {
     false
   }
@@ -358,6 +364,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
                 consumerWindowY = consumerY,
                 consumerWidth = consumerW,
                 consumerHeight = consumerH,
+                consumerWindowToken = hostView.windowToken,
               ) || anyDrawn
             }
             recorded = anyDrawn

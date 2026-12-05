@@ -13,7 +13,9 @@ import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-works
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { nativeArgbColor, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { BottomSheetContext } from "./BottomSheetContext";
 import { useHasHostedGlassBackdropScope } from "./GlassHeaderOverlayContext";
+import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 const NOOP_SUBSCRIBE = () => () => {};
 const FALLBACK_NAVIGATION_CONTEXT =
@@ -82,6 +84,7 @@ export function ScreenContent({
   const isScreenFocused = useOptionalScreenFocused();
   const isTabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
+  const inSheet = use(BottomSheetContext) || use(RoutedFormSheetContext);
 
   if (Platform.OS !== "android") {
     return onLayout ? (
@@ -125,7 +128,7 @@ export function ScreenContent({
     </View>
   );
 
-  if (fitToContents || hostedBackdropScope) {
+  if (fitToContents || hostedBackdropScope || inSheet) {
     return content;
   }
 
