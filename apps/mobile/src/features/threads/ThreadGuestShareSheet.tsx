@@ -18,6 +18,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -256,10 +257,10 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   }
 
   return (
-    <View collapsable={false} className="flex-1 bg-header">
+    <SheetGlassRoot>
       <NativeStackScreenOptions options={{ sheetCornerRadius: 28 }} />
       <AppBar sheet title={m(TITLE)} hideBottomBorder onBack={close} />
       <ScreenContent>{content}</ScreenContent>
-    </View>
+    </SheetGlassRoot>
   );
 }

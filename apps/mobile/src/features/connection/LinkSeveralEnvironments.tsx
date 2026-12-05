@@ -18,7 +18,7 @@ import {
 import * as Result from "effect/Result";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -160,7 +160,7 @@ function LinkSeveralSheet(props: {
     >
       <ScrollView
         nestedScrollEnabled
-        className="flex-1 bg-sheet-solid"
+        className={Platform.OS === "android" ? "flex-1" : "flex-1 bg-sheet-solid"}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 p-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}

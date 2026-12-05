@@ -11,6 +11,7 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -101,10 +102,10 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     </ScrollView>
   );
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <SheetGlassRoot>
       <SheetHeader title={gt("Background work")} onClose={() => navigation.goBack()} />
       <ScreenContent>{content}</ScreenContent>
-    </View>
+    </SheetGlassRoot>
   );
 }
 

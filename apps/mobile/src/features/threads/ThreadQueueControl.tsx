@@ -17,17 +17,19 @@ import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
+import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -297,10 +299,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           controls.displayText ||
           (attachments.length > 0 ? gt("Attachments") : gt("Queued message"));
         return (
-          <View key={run.id} className="flex-row items-center border-b border-border bg-sheet">
+          <View
+            key={run.id}
+            className={
+              Platform.OS === "android"
+                ? "flex-row items-center border-b border-border"
+                : "flex-row items-center border-b border-border bg-sheet"
+            }
+          >
             <QueueRowSwipeable
               enabled={busyRunId === null && controls.canDismiss}
-              background={theme["--color-sheet"]}
+              background={Platform.OS === "android" ? "transparent" : theme["--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
               <View className="flex-row items-center">
@@ -416,16 +425,45 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <View collapsable={false} className="flex-1 bg-sheet">
+      <SheetGlassRoot>
         <SheetHeader
           title={gt("Queued", { $context: "title of the queued messages sheet" })}
           onClose={() => navigation.goBack()}
         />
         <ScreenContent>{content}</ScreenContent>
-      </View>
+      </SheetGlassRoot>
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
     </GestureHandlerRootView>
   );
+}
+
+function QueueRowRemoveAction(props: {
+  readonly enabled: boolean;
+  readonly progress: SharedValue<number>;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const revealStyle = useAnimatedStyle(() => ({
+    opacity: props.progress.value > 0.01 ? 1 : 0,
+  }));
+  const action = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={m(REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL)}
+      disabled={!props.enabled}
+      onPress={props.onPress}
+      className="flex-1 items-center justify-center bg-danger active:opacity-70 disabled:opacity-40"
+      style={{ width: REMOVE_ACTION_WIDTH }}
+    >
+      <SymbolView name="trash" size={16} tintColorClassName="accent-danger-foreground" />
+      <Text className="pt-1 text-2xs font-t3-medium text-danger-foreground">
+        {gt("Remove", { $context: "verb, menu action" })}
+      </Text>
+    </Pressable>
+  );
+  if (Platform.OS !== "android") return action;
+  return <Animated.View style={[{ height: "100%" }, revealStyle]}>{action}</Animated.View>;
 }
 
 function QueueRowSwipeable(props: {
@@ -435,8 +473,6 @@ function QueueRowSwipeable(props: {
   readonly children: React.ReactNode;
 }) {
   const swipeableRef = useRef<SwipeableMethods | null>(null);
-  const gt = useGT();
-  const m = useMessages();
   return (
     <ReanimatedSwipeable
       ref={swipeableRef}
@@ -453,23 +489,15 @@ function QueueRowSwipeable(props: {
         swipeableRef.current?.close();
         props.onRemove();
       }}
-      renderRightActions={() => (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={m(REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL)}
-          disabled={!props.enabled}
+      renderRightActions={(progress) => (
+        <QueueRowRemoveAction
+          enabled={props.enabled}
+          progress={progress}
           onPress={() => {
             swipeableRef.current?.close();
             props.onRemove();
           }}
-          className="items-center justify-center bg-danger active:opacity-70 disabled:opacity-40"
-          style={{ width: REMOVE_ACTION_WIDTH }}
-        >
-          <SymbolView name="trash" size={16} tintColorClassName="accent-danger-foreground" />
-          <Text className="pt-1 text-2xs font-t3-medium text-danger-foreground">
-            {gt("Remove", { $context: "verb, menu action" })}
-          </Text>
-        </Pressable>
+        />
       )}
     >
       {props.children}

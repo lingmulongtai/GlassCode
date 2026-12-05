@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -65,7 +66,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
   const openRun = (runId: string) =>
     navigation.dispatch(StackActions.replace("WorkflowRun", { environmentId, runId }));
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <SheetGlassRoot>
       <SheetHeader
         title={
           quickSteps.length > 1
@@ -119,6 +120,6 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
           )}
         </ScrollView>
       </ScreenContent>
-    </View>
+    </SheetGlassRoot>
   );
 }

@@ -19,13 +19,14 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
-import { AppState, Pressable, ScrollView, View } from "react-native";
+import { AppState, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useEnvironments } from "../../state/environments";
 import {
@@ -323,8 +324,8 @@ export function LinkedThreadView(props: {
       navigation.dispatch(StackActions.replace("ConnectionsNew", { linked: target.environmentId }));
     }
   };
-  return (
-    <View collapsable={false} className={inInspector ? "flex-1 bg-screen" : "flex-1 bg-sheet"}>
+  const body = (
+    <>
       <ThreadInspectorHeader
         {...presentation}
         title={projection?.thread.title || target.title || gt("Thread on {label}", { label })}
@@ -456,8 +457,19 @@ export function LinkedThreadView(props: {
           />
         </View>
       </ScreenContent>
-    </View>
+    </>
   );
+  if (inInspector) {
+    return (
+      <View
+        collapsable={false}
+        className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-screen"}
+      >
+        {body}
+      </View>
+    );
+  }
+  return <SheetGlassRoot>{body}</SheetGlassRoot>;
 }
 
 /** The read-only view as its own screen: a sheet, or the whole screen when maximized from the inspector. */

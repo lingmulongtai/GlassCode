@@ -28,6 +28,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useContentTopInset, useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -222,7 +223,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
     : undefined;
   const searchToolbarInset = useSearchToolbarInset(reviewerSearch);
   return (
-    <View className="flex-1 bg-sheet">
+    <SheetGlassRoot>
       <AppBar
         title={gt("Request review")}
         subtitle={`#${route.params.number} · ${route.params.repository}`}
@@ -398,6 +399,6 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
           )}
         </ScrollView>
       )}
-    </View>
+    </SheetGlassRoot>
   );
 }
