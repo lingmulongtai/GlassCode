@@ -40,6 +40,9 @@ import { useEnvironments, type EnvironmentPresentation } from "../../state/envir
 import {
   chooseVoiceDestination,
   cloudVoiceConnectionAtom,
+  deviceCleanupGrantId,
+  parseDeviceCleanupEnvironmentId,
+  voiceCleanupConnectionAtom,
   voiceConnectionAtom,
   voiceGrantAtom,
   hasEnvironmentVoiceCapture,
@@ -239,6 +242,37 @@ function EnvironmentMethodSection({
   );
 }
 
+function DeviceTranscriptCleanupToggle({
+  environment,
+  grantId,
+  disabled,
+  onToggle,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly grantId: string | null | undefined;
+  readonly disabled: boolean;
+  readonly onToggle: (nextGrantId: string | null) => void;
+}) {
+  const gt = useGT();
+  const connection = useAtomValue(voiceCleanupConnectionAtom(environment.environmentId));
+  if (!connection) return null;
+  const enabled = parseDeviceCleanupEnvironmentId(grantId) === environment.environmentId;
+  return (
+    <ListToggleRow
+      label={gt("Transcript cleanup")}
+      description={gt(
+        "Audio stays on this device. Send only finished text to {environment}’s text generation model to fix punctuation and spoken corrections.",
+        { environment: environment.label },
+      )}
+      value={enabled}
+      disabled={disabled}
+      onValueChange={(value) =>
+        onToggle(value ? deviceCleanupGrantId(environment.environmentId) : null)
+      }
+    />
+  );
+}
+
 export function SettingsVoiceRouteScreen() {
   const gt = useGT();
   const m = useMessages();
@@ -270,6 +304,14 @@ export function SettingsVoiceRouteScreen() {
     ? (preferencesResult.value.voiceAutoStopMinutes ?? DEFAULT_VOICE_AUTO_STOP_MINUTES)
     : DEFAULT_VOICE_AUTO_STOP_MINUTES;
   const preferences = AsyncResult.getOrElse(preferencesResult, (): Preferences => ({}));
+  const connectedEnvironments = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const savedDeviceCleanupId = parseDeviceCleanupEnvironmentId(preferences.speechCleanupGrantId);
+  const deviceCleanupEnvironment =
+    connectedEnvironments.find(
+      (environment) => environment.environmentId === savedDeviceCleanupId,
+    ) ?? connectedEnvironments[0];
   const [pickerSheet, setPickerSheet] = useState<"language" | "autoStop" | "dictionary" | null>(
     null,
   );
@@ -433,6 +475,13 @@ export function SettingsVoiceRouteScreen() {
               onValueChange={(value) =>
                 void savePreferences({ speechCleanupGrantId: value ? grant.id : null })
               }
+            />
+          ) : !grant && deviceCleanupEnvironment ? (
+            <DeviceTranscriptCleanupToggle
+              environment={deviceCleanupEnvironment}
+              grantId={preferences.speechCleanupGrantId}
+              disabled={!ready}
+              onToggle={(speechCleanupGrantId) => void savePreferences({ speechCleanupGrantId })}
             />
           ) : null}
         </SettingsSection>

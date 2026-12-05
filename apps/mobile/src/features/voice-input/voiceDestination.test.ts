@@ -1,11 +1,14 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import {
+  buildVoiceCleanupDraftContext,
   chooseVoiceDestination,
+  deviceCleanupGrantId,
+  deviceVoiceCleanupAtom,
   pendingCloudVoiceChoice,
   voiceGrantAtom,
   voiceRouteAtom,
@@ -62,6 +65,14 @@ vi.mock("../../state/presentation", () => ({
         serverConfig: {
           environment: {
             capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
+          },
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            projectSettingsOverrides: {
+              [ProjectId.make("proj-ja")]: {
+                speechProjectCustomWords: [{ term: "新龍祭", aliases: ["しんりゅうさい"] }],
+              },
+            },
           },
         },
       });
@@ -350,6 +361,121 @@ it("sends the configured speech options to environment and cloud transcription e
     expect(decodeSpeechPcmRequest(cloudBody).options.speechLanguage).toBe("en");
   } finally {
     unmount();
+    appAtomRegistry.set(preferences, AsyncResult.initial());
+    appAtomRegistry.reset();
+    mocks.fetch.mockReset();
+  }
+});
+
+it("resolves non-detecting model locale fallback, project vocabulary, windowed draft context, and on-device cleanup", async () => {
+  type SpeechPreferences = Pick<
+    import("../../persistence/mobile-preferences").Preferences,
+    "speechLanguage" | "speechCustomWords" | "speechCleanupGrantId"
+  >;
+  const preferences = mobilePreferencesAtom as Atom.Writable<
+    AsyncResult.AsyncResult<SpeechPreferences>,
+    AsyncResult.AsyncResult<SpeechPreferences>
+  >;
+  const unmountRoute = appAtomRegistry.mount(voiceRouteAtom);
+  const unmountCleanup = appAtomRegistry.mount(deviceVoiceCleanupAtom);
+  const host = EnvironmentId.make("my-server");
+  const options = { signal: new AbortController().signal };
+  const dateTimeSpy = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function () {
+    return {
+      resolvedOptions: () => ({ locale: "ja-JP" }),
+    } as Intl.DateTimeFormat;
+  } as unknown as typeof Intl.DateTimeFormat);
+  try {
+    appAtomRegistry.set(
+      preferences,
+      AsyncResult.success({
+        speechLanguage: "auto",
+        speechCustomWords: [{ term: "T3 Code", aliases: ["ティー3コード"] }],
+      }),
+    );
+    chooseVoiceDestination(host);
+    mocks.fetch
+      .mockResolvedValueOnce(
+        Response.json({
+          supported: true,
+          state: "ready",
+          modelId: "handy-computer/fun-asr-nano-multilingual-gguf",
+          model: "Fun-ASR Nano Multilingual",
+          size: 1,
+          supportsStreaming: false,
+          supportsTranslation: false,
+          languages: ["en", "ja", "zh"],
+          supportsLanguageDetection: false,
+          acceleration: "auto",
+          modelUnloadTimeout: "never",
+          gpuDevices: [],
+          benchmarkTier: "accelerated",
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ text: "新龍祭" }));
+    const route = appAtomRegistry.get(voiceRouteAtom)!;
+    const prepared = await route
+      .transcriberFor({ projectId: ProjectId.make("proj-ja"), projectName: "FestivalApp" })!
+      .prepare(options);
+    await expect(prepared.transcribe("file:///voice.m4a", options)).resolves.toBe("新龍祭");
+    expect(prepared.locale).toBe("ja");
+    const uploadBody = new Uint8Array(mocks.fetch.mock.lastCall![1]!.body as Uint8Array);
+    expect(decodeSpeechPcmRequest(uploadBody).options).toMatchObject({
+      speechLanguage: "ja",
+      speechHints: ["FestivalApp"],
+      speechCustomWords: [
+        { term: "新龍祭", aliases: ["しんりゅうさい"] },
+        { term: "T3 Code", aliases: ["ティー3コード"] },
+      ],
+    });
+
+    // Windowed draft context truncates cleanly around selection to 1024 chars per side.
+    const longBefore = "a".repeat(1_200);
+    const longAfter = "b".repeat(1_200);
+    const windowed = buildVoiceCleanupDraftContext({
+      text: `${longBefore}SEL${longAfter}`,
+      selection: { start: 1_200, end: 1_203 },
+    });
+    expect(windowed.text.length).toBe(1_024 + 3 + 1_024);
+    expect(windowed.selection).toEqual({ start: 1_024, end: 1_027 });
+
+    // On-device text-only cleanup works when Transcribe on = This device.
+    chooseVoiceDestination(null);
+    appAtomRegistry.set(
+      preferences,
+      AsyncResult.success({
+        speechLanguage: "ja",
+        speechCustomWords: [{ term: "T3 Code", aliases: [] }],
+        speechCleanupGrantId: deviceCleanupGrantId(host),
+      }),
+    );
+    const deviceCleanup = appAtomRegistry.get(deviceVoiceCleanupAtom)!;
+    expect(deviceCleanup).not.toBeNull();
+    const runCleanup = deviceCleanup.captureCleanup({
+      projectId: ProjectId.make("proj-ja"),
+      projectName: "FestivalApp",
+    })!;
+    mocks.fetch.mockResolvedValueOnce(Response.json({ text: "修正済みテキスト。" }));
+    await expect(
+      runCleanup("修正前", {
+        ...options,
+        draft: { text: "前の文章 ", selection: { start: 5, end: 5 } },
+      }),
+    ).resolves.toBe("修正済みテキスト。");
+    expect(JSON.parse(String(mocks.fetch.mock.lastCall![1]!.body))).toMatchObject({
+      transcript: "修正前",
+      draft: { text: "前の文章 ", selection: { start: 5, end: 5 } },
+      options: {
+        speechCustomWords: [
+          { term: "新龍祭", aliases: ["しんりゅうさい"] },
+          { term: "T3 Code", aliases: [] },
+        ],
+      },
+    });
+  } finally {
+    dateTimeSpy.mockRestore();
+    unmountRoute();
+    unmountCleanup();
     appAtomRegistry.set(preferences, AsyncResult.initial());
     appAtomRegistry.reset();
     mocks.fetch.mockReset();
