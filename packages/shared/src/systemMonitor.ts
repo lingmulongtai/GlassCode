@@ -517,7 +517,7 @@ export function buildSystemMonitorInstallChunks(
       `[IO.File]::WriteAllBytes("$p.$PID.tmp",[Convert]::FromBase64String($__sm));try{[IO.File]::Replace("$p.$PID.tmp",$p,$null,$true)}catch{[IO.File]::Delete($p);[IO.File]::Move("$p.$PID.tmp",$p)}\r`,
     );
     chunks.push(
-      `[IO.File]::WriteAllText((Join-Path $d 'version'),'${SYSTEM_MONITOR_SCRIPT_VERSION}',(New-Object Text.UTF8Encoding($false)));& $p -Mode view\r`,
+      `[IO.File]::WriteAllText((Join-Path $d 'version'),'${SYSTEM_MONITOR_SCRIPT_VERSION}',(New-Object Text.UTF8Encoding($false)));powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$p" -Mode view\r`,
     );
     return chunks;
   }
