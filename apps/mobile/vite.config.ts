@@ -41,6 +41,7 @@ const reactTests = [
   "src/components/ui/AppBar.android.test.tsx",
   "src/components/ui/WorkspaceAppBar.android.test.tsx",
   "src/components/ui/AndroidAnchoredMenu.android.test.tsx",
+  "src/components/ui/Menu.android.test.tsx",
   "src/components/ui/OverlayPortal.test.tsx",
   "src/features/files/ZipArchiveView.test.tsx",
   "src/features/pull-requests/guide/useReviewGuide.test.tsx",

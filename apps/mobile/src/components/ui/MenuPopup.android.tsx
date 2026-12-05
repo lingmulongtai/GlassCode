@@ -1,5 +1,6 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { Platform, Pressable, View } from "react-native";
+import { Fragment } from "react";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { resolveScaledTextRole } from "../../lib/appearancePreferences";
@@ -167,7 +168,68 @@ function GlassMenuRows(
   const pressedFill = isDark ? "rgba(3, 6, 14, 0.48)" : "rgba(0, 0, 0, 0.06)";
   const primaryColor = colors?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
   const selectedFill = themeColorWithAlpha(primaryColor, isDark ? 0.22 : 0.14);
+  const dividerColor = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.10)";
   const rowMinHeight = Math.max(44, Math.round(menuItemHeight * 0.92));
+
+  const renderRow = (action: MenuAction, key: string) => {
+    const disabled = action.attributes?.disabled === true;
+    const destructive = action.attributes?.destructive === true;
+    const selected = action.state === "on";
+    const hasSubmenu = !action.displayInline && (action.subactions?.length ?? 0) > 0;
+    const itemColor = disabled ? muted : destructive ? danger : foreground;
+    const iconTint =
+      typeof action.imageColor === "string" && !disabled ? action.imageColor : itemColor;
+
+    return (
+      <Pressable
+        key={key}
+        accessibilityRole="menuitem"
+        accessibilityLabel={[action.title, action.subtitle].filter(Boolean).join(", ")}
+        accessibilityState={{ disabled, selected }}
+        disabled={disabled}
+        onPress={() => props.onPress(action)}
+        style={({ pressed }) => ({
+          minHeight: rowMinHeight,
+          borderRadius: 14,
+          borderCurve: "continuous",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12 * scale,
+          paddingHorizontal: 12 * scale,
+          paddingVertical: 8 * scale,
+          opacity: disabled ? 0.45 : 1,
+          backgroundColor: pressed ? pressedFill : selected ? selectedFill : "transparent",
+        })}
+      >
+        {action.image && isAppSymbolName(action.image) ? (
+          <SymbolView name={action.image} size={iconSize} tintColor={iconTint} type="monochrome" />
+        ) : null}
+        <View className="min-w-0 flex-1 gap-0.5">
+          <AppText style={[body, { color: itemColor, fontWeight: selected ? "600" : "500" }]}>
+            {action.title}
+          </AppText>
+          {action.subtitle ? (
+            <AppText style={[caption, { color: muted, opacity: 0.76 }]}>{action.subtitle}</AppText>
+          ) : null}
+        </View>
+        {hasSubmenu ? (
+          <SymbolView
+            name="chevron.right"
+            size={Math.round(iconSize * 0.85)}
+            tintColor={muted}
+            type="monochrome"
+          />
+        ) : selected ? (
+          <SymbolView
+            name="checkmark"
+            size={Math.round(iconSize * 0.9)}
+            tintColor={colors["--color-primary-text"]}
+            type="monochrome"
+          />
+        ) : null}
+      </Pressable>
+    );
+  };
 
   return (
     <View
@@ -205,69 +267,56 @@ function GlassMenuRows(
         </View>
       ) : null}
       {props.actions.map((action, index) => {
-        const disabled = action.attributes?.disabled === true;
-        const destructive = action.attributes?.destructive === true;
-        const selected = action.state === "on";
-        const hasSubmenu = (action.subactions?.length ?? 0) > 0;
-        const itemColor = disabled ? muted : destructive ? danger : foreground;
-        const iconTint =
-          typeof action.imageColor === "string" && !disabled ? action.imageColor : itemColor;
-
-        return (
-          <Pressable
-            key={action.id ?? `${index}-${action.title}`}
-            accessibilityRole="menuitem"
-            accessibilityLabel={[action.title, action.subtitle].filter(Boolean).join(", ")}
-            accessibilityState={{ disabled, selected }}
-            disabled={disabled}
-            onPress={() => props.onPress(action)}
-            style={({ pressed }) => ({
-              minHeight: rowMinHeight,
-              borderRadius: 14,
-              borderCurve: "continuous",
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 12 * scale,
-              paddingHorizontal: 12 * scale,
-              paddingVertical: 8 * scale,
-              opacity: disabled ? 0.45 : 1,
-              backgroundColor: pressed ? pressedFill : selected ? selectedFill : "transparent",
-            })}
-          >
-            {action.image && isAppSymbolName(action.image) ? (
-              <SymbolView
-                name={action.image}
-                size={iconSize}
-                tintColor={iconTint}
-                type="monochrome"
-              />
-            ) : null}
-            <View className="min-w-0 flex-1 gap-0.5">
-              <AppText style={[body, { color: itemColor, fontWeight: selected ? "600" : "500" }]}>
-                {action.title}
-              </AppText>
-              {action.subtitle ? (
-                <AppText style={[caption, { color: muted, opacity: 0.76 }]}>
-                  {action.subtitle}
-                </AppText>
+        const previous = index > 0 ? props.actions[index - 1] : undefined;
+        const showDivider =
+          index > 0 && (action.displayInline === true || previous?.displayInline === true);
+        if (action.displayInline && action.subactions?.length) {
+          const groupKey = action.id ?? `group-${index}`;
+          return (
+            <Fragment key={groupKey}>
+              {showDivider ? (
+                <View
+                  style={{
+                    height: StyleSheet.hairlineWidth,
+                    backgroundColor: dividerColor,
+                    marginVertical: 4 * scale,
+                    marginHorizontal: 10 * scale,
+                  }}
+                />
               ) : null}
-            </View>
-            {hasSubmenu ? (
-              <SymbolView
-                name="chevron.right"
-                size={Math.round(iconSize * 0.85)}
-                tintColor={muted}
-                type="monochrome"
-              />
-            ) : selected ? (
-              <SymbolView
-                name="checkmark"
-                size={Math.round(iconSize * 0.9)}
-                tintColor={colors["--color-primary-text"]}
-                type="monochrome"
+              {action.title ? (
+                <View
+                  style={{
+                    paddingHorizontal: 12 * scale,
+                    paddingTop: 4 * scale,
+                    paddingBottom: 2 * scale,
+                  }}
+                >
+                  <AppText style={[caption, { color: muted, opacity: 0.72, fontWeight: "600" }]}>
+                    {action.title}
+                  </AppText>
+                </View>
+              ) : null}
+              {action.subactions.map((child, childIndex) =>
+                renderRow(child, child.id ?? `${groupKey}-${childIndex}-${child.title}`),
+              )}
+            </Fragment>
+          );
+        }
+        return (
+          <Fragment key={action.id ?? `${index}-${action.title}`}>
+            {showDivider ? (
+              <View
+                style={{
+                  height: StyleSheet.hairlineWidth,
+                  backgroundColor: dividerColor,
+                  marginVertical: 4 * scale,
+                  marginHorizontal: 10 * scale,
+                }}
               />
             ) : null}
-          </Pressable>
+            {renderRow(action, action.id ?? `${index}-${action.title}`)}
+          </Fragment>
         );
       })}
     </View>
