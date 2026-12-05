@@ -340,7 +340,11 @@ function VoiceResultPill(props: {
       className="absolute items-end"
     >
       <View
-        style={{ maxWidth: RESULT_MAX_WIDTH, borderRadius: cornerRadius, minHeight: RESULT_PILL_MIN_HEIGHT }}
+        style={{
+          maxWidth: RESULT_MAX_WIDTH,
+          borderRadius: cornerRadius,
+          minHeight: RESULT_PILL_MIN_HEIGHT,
+        }}
         className={cn(
           "w-full shadow-md shadow-black/10",
           Platform.OS !== "android" && "border border-border bg-card",
@@ -422,9 +426,7 @@ function VoiceResultPill(props: {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                result.sending
-                  ? gt("Sending")
-                  : gt("Send", { $context: "verb, sends the message" })
+                result.sending ? gt("Sending") : gt("Send", { $context: "verb, sends the message" })
               }
               accessibilityState={{ busy: result.sending, disabled: result.sending }}
               disabled={result.sending}

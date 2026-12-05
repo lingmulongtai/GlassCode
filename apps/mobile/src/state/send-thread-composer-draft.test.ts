@@ -122,7 +122,9 @@ vi.mock("./use-composer-drafts", async () => {
 vi.mock("./preferences", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   return {
-    mobilePreferencesAtom: Atom.make(AsyncResult.success({ followUpBehavior: "queue" as "queue" | "steer" })),
+    mobilePreferencesAtom: Atom.make(
+      AsyncResult.success({ followUpBehavior: "queue" as "queue" | "steer" }),
+    ),
   };
 });
 
@@ -168,7 +170,9 @@ describe("sendThreadComposerDraft", () => {
     state.attachmentBlockReason = null;
     state.followUpBehavior = "queue";
     appAtomRegistry.set(
-      mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<{ followUpBehavior: "queue" | "steer" }>>,
+      mobilePreferencesAtom as Atom.Writable<
+        AsyncResult.AsyncResult<{ followUpBehavior: "queue" | "steer" }>
+      >,
       AsyncResult.success({ followUpBehavior: "queue" }),
     );
     state.draft = {
@@ -240,7 +244,9 @@ describe("sendThreadComposerDraft", () => {
     state.queueWorkflow = { canPromoteToSteer: true };
     state.followUpBehavior = "steer";
     appAtomRegistry.set(
-      mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<{ followUpBehavior: "queue" | "steer" }>>,
+      mobilePreferencesAtom as Atom.Writable<
+        AsyncResult.AsyncResult<{ followUpBehavior: "queue" | "steer" }>
+      >,
       AsyncResult.success({ followUpBehavior: "steer" }),
     );
     const result = await sendThreadComposerDraft({
@@ -248,9 +254,7 @@ describe("sendThreadComposerDraft", () => {
       threadId: THREAD_ID,
     });
     expect(result).toEqual({ ok: true, messageId: "msg-1" });
-    expect(state.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({ dispatchMode: "steer" }),
-    );
+    expect(state.enqueue).toHaveBeenCalledWith(expect.objectContaining({ dispatchMode: "steer" }));
   });
 
   it("blocks connected read-only threads with an explicit reason", async () => {

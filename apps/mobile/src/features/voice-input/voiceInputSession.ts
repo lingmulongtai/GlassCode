@@ -219,12 +219,7 @@ export class VoiceInputSession {
           this.committedThisRun = {
             ownerKey: this.target.ownerKey,
             label: this.target.label ?? null,
-            insertedText: extractInsertedText(
-              this.startText,
-              this.startSelection,
-              text,
-              selection,
-            ),
+            insertedText: extractInsertedText(this.startText, this.startSelection, text, selection),
             draftText: text,
             selection,
             target: this.target,

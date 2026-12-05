@@ -53,8 +53,7 @@ export function useVoiceInputController(input: {
     if (!captured.ownerKey || captured.disabled) return;
     const sendDraft = captured.sendDraft
       ? () => {
-          const isMounted =
-            mounted.current && latestInput.current.ownerKey === captured.ownerKey;
+          const isMounted = mounted.current && latestInput.current.ownerKey === captured.ownerKey;
           const isFocused = session.getSnapshot().focusedOwners.has(captured.ownerKey!);
           if (isMounted && latestInput.current.sendDraft) {
             return latestInput.current.sendDraft({ mounted: true, focused: isFocused });

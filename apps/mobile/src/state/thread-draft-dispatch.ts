@@ -83,7 +83,8 @@ export function dispatchThreadDraftToOutbox(input: {
 }): {
   readonly messageId: MessageId;
   readonly settled: Promise<
-    { readonly ok: true; readonly messageId: MessageId } | { readonly ok: false; readonly reason: string }
+    | { readonly ok: true; readonly messageId: MessageId }
+    | { readonly ok: false; readonly reason: string }
   >;
 } {
   const resolve = input.resolve ?? m;

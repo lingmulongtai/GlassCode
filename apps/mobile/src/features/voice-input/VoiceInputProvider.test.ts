@@ -150,7 +150,8 @@ it("clears a pending dictation result when its composer draft is cleared", async
       ...createVoiceInputTarget(
         "env:thread-1",
         () => registry.get(draftsAtom)["env:thread-1"]?.text ?? "",
-        (text) => registry.set(draftsAtom, { ...registry.get(draftsAtom), "env:thread-1": { text } }),
+        (text) =>
+          registry.set(draftsAtom, { ...registry.get(draftsAtom), "env:thread-1": { text } }),
         { start: 0, end: 0 },
       ),
       label: "Thread 1",

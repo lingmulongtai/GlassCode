@@ -518,8 +518,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     }
     if (sent.value === null) {
       const afterDraft = getComposerDraftSnapshot(composerDraftKey);
-      const consumed =
-        afterDraft.text.trim().length === 0 && afterDraft.attachments.length === 0;
+      const consumed = afterDraft.text.trim().length === 0 && afterDraft.attachments.length === 0;
       return consumed
         ? { ok: true }
         : { ok: false, reason: sendBlockedReason ?? m(msg("Could not send the message.")) };
@@ -927,10 +926,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             paddingVertical: surfacePaddingVertical,
           }}
         >
-          <ComposerDictationError
-            error={voiceInput.errorMessage}
-            onDismiss={voiceInput.cancel}
-          />
+          <ComposerDictationError error={voiceInput.errorMessage} onDismiss={voiceInput.cancel} />
           {isExpanded || (isVoiceInputPresented && hasEditingAttachments)
             ? editingAttachments
             : null}

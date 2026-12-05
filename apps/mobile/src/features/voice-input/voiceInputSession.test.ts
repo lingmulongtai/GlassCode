@@ -545,7 +545,13 @@ describe("global voice input", () => {
     }));
 
     await session.start({
-      ...createVoiceInputTarget("thread-1", () => draftText, commit, { start: 6, end: 6 }, sendDraft),
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draftText,
+        commit,
+        { start: 6, end: 6 },
+        sendDraft,
+      ),
       label: "Build logs",
     });
 
@@ -595,7 +601,13 @@ describe("global voice input", () => {
     const { session } = createSession();
 
     await session.start({
-      ...createVoiceInputTarget("thread-1", () => draftText, commit, { start: 0, end: 0 }, sendDraft),
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draftText,
+        commit,
+        { start: 0, end: 0 },
+        sendDraft,
+      ),
       label: "Deploy thread",
     });
     await session.stop();
@@ -637,7 +649,13 @@ describe("global voice input", () => {
       transcribe: async () => "   ",
     });
     await session.start({
-      ...createVoiceInputTarget("thread-1", () => draftText, commit, { start: 6, end: 6 }, sendDraft),
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draftText,
+        commit,
+        { start: 6, end: 6 },
+        sendDraft,
+      ),
       label: "Thread 1",
     });
     const emptyOutcome = await session.stopAndSend();
@@ -648,7 +666,13 @@ describe("global voice input", () => {
 
     // Successful stopAndSend inserts and sends immediately without leaving a result pill.
     await session.start({
-      ...createVoiceInputTarget("thread-1", () => draftText, commit, { start: 6, end: 6 }, sendDraft),
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draftText,
+        commit,
+        { start: 6, end: 6 },
+        sendDraft,
+      ),
       label: "Thread 1",
     });
     const sentOutcome = await session.stopAndSend();
