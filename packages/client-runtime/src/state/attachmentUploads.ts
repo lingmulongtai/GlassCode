@@ -96,7 +96,10 @@ export function createAttachmentUploadRegistry<Request>(options: {
   readonly progressThrottleMs?: number;
   readonly now?: () => number;
 }) {
-  const progressThrottleMs = Math.max(0, options.progressThrottleMs ?? DEFAULT_PROGRESS_THROTTLE_MS);
+  const progressThrottleMs = Math.max(
+    0,
+    options.progressThrottleMs ?? DEFAULT_PROGRESS_THROTTLE_MS,
+  );
   const now = options.now ?? Date.now;
   let statuses: Readonly<Record<string, AttachmentUploadStatus>> = {};
   function setStatus(key: string, status: AttachmentUploadStatus | undefined) {
@@ -142,13 +145,13 @@ export function createAttachmentUploadRegistry<Request>(options: {
       let lastEmitAt = Number.NEGATIVE_INFINITY;
       let lastEmitted = 0;
       let pendingProgress: number | null = null;
-      let throttleTimer: ReturnType<typeof setTimeout> | null = null;
+      let throttleFiber: Fiber.Fiber<void, never> | null = null;
       let active = true;
 
       const clearThrottleTimer = () => {
-        if (throttleTimer !== null) {
-          clearTimeout(throttleTimer);
-          throttleTimer = null;
+        if (throttleFiber !== null) {
+          Effect.runFork(Fiber.interrupt(throttleFiber));
+          throttleFiber = null;
         }
       };
 
@@ -177,13 +180,16 @@ export function createAttachmentUploadRegistry<Request>(options: {
         }
         pendingProgress =
           pendingProgress === null ? normalized : Math.max(pendingProgress, normalized);
-        if (throttleTimer === null) {
-          throttleTimer = setTimeout(
-            () => {
-              throttleTimer = null;
-              if (pendingProgress !== null) emitProgress(pendingProgress);
-            },
-            Math.max(0, progressThrottleMs - elapsed),
+        if (throttleFiber === null) {
+          throttleFiber = Effect.runFork(
+            Effect.sleep(Math.max(0, progressThrottleMs - elapsed)).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  throttleFiber = null;
+                  if (pendingProgress !== null) emitProgress(pendingProgress);
+                }),
+              ),
+            ),
           );
         }
       };

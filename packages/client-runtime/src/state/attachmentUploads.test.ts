@@ -413,20 +413,20 @@ describe("attachment upload registry", () => {
 
       // First progress emits immediately; rapid updates within 100ms coalesce into one trailing emit.
       reportProgress!(0.1);
-      vi.advanceTimersByTime(20);
+      await vi.advanceTimersByTimeAsync(20);
       reportProgress!(0.15);
-      vi.advanceTimersByTime(20);
+      await vi.advanceTimersByTimeAsync(20);
       reportProgress!(0.29);
       expect(reported).toEqual([0, 0.1]);
 
-      vi.advanceTimersByTime(60);
+      await vi.advanceTimersByTimeAsync(60);
       expect(reported).toEqual([0, 0.1, 0.29]);
 
       // Another burst before 100% is flushed immediately when 1.0 arrives.
-      vi.advanceTimersByTime(30);
+      await vi.advanceTimersByTimeAsync(30);
       reportProgress!(0.55);
       expect(reported).toEqual([0, 0.1, 0.29]);
-      vi.advanceTimersByTime(10);
+      await vi.advanceTimersByTimeAsync(10);
       reportProgress!(1);
       expect(reported).toEqual([0, 0.1, 0.29, 1]);
 
@@ -444,11 +444,11 @@ describe("attachment upload registry", () => {
       queue.sync([request("large"), second]);
       await Promise.resolve();
       reportSecond!(0.2);
-      vi.advanceTimersByTime(10);
+      await vi.advanceTimersByTimeAsync(10);
       reportSecond!(0.4);
       cancelledRemoved = true;
       queue.sync([request("large")]);
-      vi.advanceTimersByTime(200);
+      await vi.advanceTimersByTimeAsync(200);
       expect(queue.status(uploadKey(environmentId, "cancelled"))).toBeUndefined();
       expect(cancelledAfterRemoval).toEqual([]);
 
