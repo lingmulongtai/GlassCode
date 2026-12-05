@@ -601,7 +601,16 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     consumerHeight: Int,
     consumerWindowToken: Any?,
   ): Boolean {
-    if (!isAttachedToWindow || !active || !isShown || localRecording || hostsWebView) return false
+    if (
+      !isAttachedToWindow ||
+      !active ||
+      !isShown ||
+      localRecording ||
+      T3GlassBackdropRegistry.isAnyContentScopeRecording() ||
+      hostsWebView
+    ) {
+      return false
+    }
     if (!T3GlassBackdropRegistry.isSameWindow(windowToken, consumerWindowToken)) return false
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     val node = contentNode ?: return false
@@ -731,6 +740,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (!active ||
       hostsWebView ||
       localRecording ||
+      T3GlassBackdropRegistry.isAnyContentScopeRecording() ||
       windowVisibility != View.VISIBLE ||
       !slot.hasVisibleListeners() ||
       Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
@@ -742,6 +752,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       if (windowVisibility != View.VISIBLE || !slot.hasVisibleListeners()) {
         hasRecordedDisplayList = false
       }
+      super.dispatchDraw(canvas)
+      return
+    }
+    if (!T3GlassBackdropRegistry.beginContentRecording()) {
       super.dispatchDraw(canvas)
       return
     }
@@ -772,10 +786,11 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           T3GlassBackdropRegistry.scheduleNotifyContentPublished()
         }
       }
-    } catch (_: Throwable) {
+    } catch (_: Exception) {
       recorded = false
     } finally {
       localRecording = false
+      T3GlassBackdropRegistry.endContentRecording()
     }
     if (!recorded) {
       super.dispatchDraw(canvas)

@@ -2,6 +2,7 @@ package expo.modules.t3liquidglass
 
 import android.os.Build
 import android.view.View
+import android.view.ViewParent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
@@ -251,17 +252,25 @@ fun ComposeGlassSurface(
   val hostVisible = LocalGlassHostVisible.current
   val contentConsumerHolder = remember { ComposeContentConsumerHolder() }
   val nativeSlot = T3GlassBackdropRegistry.slotFor(nativeChannel)
-  val insideBackdropScope = remember(hostView) {
-    var current = hostView.parent
-    var found = false
-    while (current != null) {
-      if (current is T3GlassBackdropScopeView) {
-        found = true
-        break
+  var insideBackdropScope by remember(hostView) {
+    mutableStateOf(hasBackdropScopeAncestor(hostView))
+  }
+  DisposableEffect(hostView, hostVisible) {
+    insideBackdropScope = hasBackdropScopeAncestor(hostView)
+    val listener =
+      object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+          insideBackdropScope = hasBackdropScopeAncestor(v)
+        }
+
+        override fun onViewDetachedFromWindow(v: View) {
+          insideBackdropScope = hasBackdropScopeAncestor(v)
+        }
       }
-      current = current.parent
+    hostView.addOnAttachStateChangeListener(listener)
+    onDispose {
+      hostView.removeOnAttachStateChangeListener(listener)
     }
-    found
   }
   var backdropTick by remember { mutableIntStateOf(0) }
   DisposableEffect(nativeChannel, insideBackdropScope, hostVisible) {
@@ -375,6 +384,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
       consumerW,
       consumerH,
       hostView.windowToken,
+      consumerView = hostView,
     )
   } else {
     false
@@ -474,6 +484,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
                   consumerWidth = consumerW,
                   consumerHeight = consumerH,
                   consumerWindowToken = hostView.windowToken,
+                  consumerView = hostView,
                 ) || anyDrawn
               }
               recorded = anyDrawn
@@ -532,4 +543,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
     }
     true
   }.getOrDefault(false)
+}
+
+private fun hasBackdropScopeAncestor(view: View): Boolean {
+  var current: ViewParent? = view.parent
+  while (current != null) {
+    if (current is T3GlassBackdropScopeView) return true
+    current = current.parent
+  }
+  return false
 }

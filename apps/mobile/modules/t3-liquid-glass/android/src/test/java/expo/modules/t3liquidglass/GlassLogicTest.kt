@@ -608,4 +608,29 @@ class GlassLogicTest {
     assertFalse(tracker.hasTrackedWebViews())
     assertFalse(tracker.hasVisibleWebView())
   }
+
+  @Test
+  fun contentRecordingGuardBlocksNestedEntryAndRestoresOnExit() {
+    val guard = ContentRecordingGuard()
+    assertFalse(guard.isRecording)
+    assertTrue(guard.enterIfIdle())
+    assertTrue(guard.isRecording)
+    assertFalse(guard.enterIfIdle())
+    guard.exit()
+    assertFalse(guard.isRecording)
+    assertTrue(guard.enterIfIdle())
+  }
+
+  @Test
+  fun ancestorCheckRejectsCycleCandidatesWhileAllowingSiblings() {
+    val scope = FakeNode()
+    val container = scope.add(FakeNode())
+    val descendant = container.add(FakeNode(isGroup = false))
+    val sibling = FakeNode()
+
+    assertTrue(hasAncestorNode(descendant, scope) { it.parent })
+    assertFalse(hasAncestorNode(scope, scope) { it.parent })
+    assertFalse(hasAncestorNode(sibling, scope) { it.parent })
+    assertFalse(hasAncestorNode<FakeNode>(null, scope) { it.parent })
+  }
 }

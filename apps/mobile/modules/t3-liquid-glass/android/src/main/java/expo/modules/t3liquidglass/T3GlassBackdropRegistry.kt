@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
+import android.view.View
+import android.view.ViewParent
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -158,6 +160,36 @@ object T3GlassRuntimeState {
       entry.callback()
     }
   }
+}
+
+internal class ContentRecordingGuard {
+  private var depth: Int = 0
+
+  val isRecording: Boolean
+    get() = depth > 0
+
+  fun enterIfIdle(): Boolean {
+    if (depth > 0) return false
+    depth = 1
+    return true
+  }
+
+  fun exit() {
+    if (depth > 0) depth -= 1
+  }
+}
+
+internal inline fun <TNode : Any> hasAncestorNode(
+  candidate: TNode?,
+  ancestor: TNode,
+  parentOf: (TNode) -> TNode?,
+): Boolean {
+  var current = candidate?.let(parentOf)
+  while (current != null) {
+    if (current === ancestor) return true
+    current = parentOf(current)
+  }
+  return false
 }
 
 /**
@@ -485,6 +517,7 @@ object T3GlassBackdropRegistry {
   val content = Slot(GlassBackdropChannel.CONTENT)
 
   private val activeContentScopes = CopyOnWriteArrayList<T3GlassBackdropScopeView>()
+  private val contentRecordingGuard = ContentRecordingGuard()
   private val mainHandler by lazy {
     Handler(Looper.getMainLooper())
   }
@@ -608,15 +641,36 @@ object T3GlassBackdropRegistry {
     }
   }
 
+  internal fun isAnyContentScopeRecording(): Boolean = contentRecordingGuard.isRecording
+
+  internal fun beginContentRecording(): Boolean = contentRecordingGuard.enterIfIdle()
+
+  internal fun endContentRecording() {
+    contentRecordingGuard.exit()
+  }
+
+  internal fun isDescendantOf(candidate: View?, ancestor: View): Boolean =
+    hasAncestorNode<Any>(candidate, ancestor) { node ->
+      when (node) {
+        is View -> node.parent
+        is ViewParent -> node.parent
+        else -> null
+      }
+    }
+
   fun hasDrawableContent(
     consumerWindowX: Int,
     consumerWindowY: Int,
     consumerWidth: Int,
     consumerHeight: Int,
     consumerWindowToken: Any?,
+    consumerView: View? = null,
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     for (scope in activeContentScopes) {
+      if (consumerView != null && isDescendantOf(consumerView, scope)) {
+        continue
+      }
       if (
         scope.canDrawIntoBackdrop(
           consumerWindowX,
@@ -639,10 +693,14 @@ object T3GlassBackdropRegistry {
     consumerWidth: Int,
     consumerHeight: Int,
     consumerWindowToken: Any?,
+    consumerView: View? = null,
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     var anyDrawn = false
     for (scope in activeContentScopes) {
+      if (consumerView != null && isDescendantOf(consumerView, scope)) {
+        continue
+      }
       if (
         scope.drawSnapshotInto(
           canvas,

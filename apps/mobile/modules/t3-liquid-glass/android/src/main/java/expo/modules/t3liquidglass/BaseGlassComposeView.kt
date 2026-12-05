@@ -100,11 +100,17 @@ abstract class BaseGlassComposeView(
 
   fun disposeHostedComposition() {
     boundLifecycleOwner = null
+    hostBackdropVisible = false
+    removeCallbacks(postSyncRunnable)
+    postSyncScheduled = false
+    pendingForceSync = false
+    if (frameSyncScheduled) {
+      Choreographer.getInstance().removeFrameCallback(frameSyncCallback)
+      frameSyncScheduled = false
+    }
     composeHostView?.let { host ->
       host.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-      if (!host.isAttachedToWindow) {
-        host.disposeComposition()
-      }
+      host.disposeComposition()
     }
   }
 
