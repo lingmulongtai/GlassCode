@@ -31,6 +31,8 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
+import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { GlassUsageSkeleton } from "../../components/ui/GlassSkeleton";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
@@ -117,6 +119,7 @@ function UsageScreen(props: {
   }));
   const insets = useSafeAreaInsets();
   const glassHeaderTopInset = useGlassHeaderTopInset();
+  const workspaceControls = useWorkspaceTabControls();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
@@ -293,7 +296,12 @@ function UsageScreen(props: {
           showsVerticalScrollIndicator={false}
           className="flex-1"
           contentContainerClassName="px-5 pt-4"
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+          contentContainerStyle={{
+            paddingBottom: Math.max(
+              Math.max(insets.bottom, 18) + 18,
+              workspaceControls?.bottomClearance ?? 0,
+            ),
+          }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
             !showingSystem && (showingLimits || canReadDiagnostics) ? (
@@ -518,6 +526,7 @@ function UsageScreen(props: {
         </ScrollView>
       )}
     </SettingsScreen>
+          <WallpaperAttributionFooter />
   );
 }
 
