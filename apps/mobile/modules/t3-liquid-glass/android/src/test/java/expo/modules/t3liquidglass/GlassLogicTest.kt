@@ -269,4 +269,13 @@ class GlassLogicTest {
     slot.notifyPublished()
     assertEquals(1, notifications)
   }
+
+  @Test
+  fun unitGlassScaleUsesTightToleranceAroundOne() {
+    assertTrue(isUnitGlassScale(1f, 1f))
+    assertTrue(isUnitGlassScale(1.0002f, 0.9998f))
+    assertFalse(isUnitGlassScale(0.76f, 0.76f))
+    assertFalse(isUnitGlassScale(1.02f, 1.02f))
+    assertFalse(isUnitGlassScale(1f, 0.98f))
+  }
 }
