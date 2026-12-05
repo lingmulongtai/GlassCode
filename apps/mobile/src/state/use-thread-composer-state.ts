@@ -89,6 +89,7 @@ import {
   composerAttachmentUploadsAtom,
   uploadComposerAttachmentShared,
 } from "./composer-attachment-uploads";
+import { hasPreparingComposerAttachments } from "./composer-preparing-attachments";
 import {
   appendComposerDraftAttachments,
   insertComposerDraftContext,
@@ -644,7 +645,11 @@ export function useThreadComposerState(input: {
     if (startingSideChatRef.current) return null;
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     const draft = getComposerDraftSnapshot(threadKey);
-    if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
+    if (
+      appAtomRegistry.get(composerContextImportsAtom)[threadKey] ||
+      hasPreparingComposerAttachments(threadKey)
+    )
+      return null;
     const thread = selectedThreadShell;
     const text = draft.text.trim();
     const attachments = draft.attachments;

@@ -11,6 +11,7 @@ import { Image, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
+import { AttachmentProgressRing } from "./AttachmentProgressRing";
 import { MaterializedPreviewKey, materializedPreviewAtom } from "../lib/composerImagePreview";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import {
@@ -29,13 +30,17 @@ import { isPdfFile } from "../lib/filePreview";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   retryComposerAttachmentUpload,
+  useComposerAttachmentHasActiveUpload,
   useComposerAttachmentUploadState,
 } from "../state/composer-attachment-uploads";
+import type { PreparingComposerAttachment } from "../state/composer-preparing-attachments";
 
 export interface ComposerAttachmentStripProps {
   readonly environmentId?: EnvironmentId;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  readonly preparingAttachments?: ReadonlyArray<PreparingComposerAttachment>;
   readonly onRemove: (imageId: string) => void;
+  readonly onCancelPreparing?: (preparingId: string) => void;
   readonly onPressPreview?: (source: FilePreviewSource) => void;
   readonly onPressVideo?: (
     attachment: DraftComposerFileAttachment,
@@ -63,51 +68,188 @@ type ComposerAttachmentThumbnailProps = {
   readonly onPressDocument?: (attachment: DraftComposerFileAttachment) => void;
 };
 
-export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
+function uploadPercent(progress: number): number {
+  if (!Number.isFinite(progress)) return 0;
+  const clamped = Math.max(0, Math.min(1, progress));
+  const floored = Math.floor(clamped * 100);
+  return (floored + 1) / 100 <= clamped ? floored + 1 : floored;
+}
+
+/** Isolated subscriber so progress ticks only re-render this overlay, never the thumbnail or composer. */
+function ComposerAttachmentUploadOverlay(props: {
+  readonly environmentId?: EnvironmentId;
+  readonly attachmentId: string;
+  readonly attachmentName: string;
+  readonly size: number;
+  readonly borderRadius: number;
+  readonly compact?: boolean;
+}) {
   const gt = useGT();
-  const upload = useComposerAttachmentUploadState(props.environmentId, props.attachment.id);
-  return (
-    <View style={{ width: props.size, height: props.size }}>
-      <ComposerAttachmentContent {...props} />
-      {upload?.status === "failed" ? (
+  const upload = useComposerAttachmentUploadState(props.environmentId, props.attachmentId);
+  if (!upload || upload.status === "ready") {
+    return null;
+  }
+
+  if (upload.status === "failed") {
+    return (
+      <>
         <View
           pointerEvents="none"
           className="absolute inset-0 border-2 border-danger-foreground"
           style={{ borderRadius: props.borderRadius }}
         />
-      ) : null}
-      {upload && upload.status !== "ready" ? (
         <Pressable
-          accessibilityRole={upload.status === "failed" ? "button" : "text"}
-          accessibilityLabel={
-            upload.status === "failed"
-              ? gt("Retry uploading {name}", { name: props.attachment.name })
-              : gt("Uploading {name}, {percent}%", {
-                  name: props.attachment.name,
-                  percent: Math.floor(upload.progress * 100),
-                })
-          }
-          accessibilityHint={upload.status === "failed" ? upload.reason : undefined}
-          disabled={upload.status !== "failed"}
+          accessibilityRole="button"
+          accessibilityLabel={gt("Retry uploading {name}", { name: props.attachmentName })}
+          accessibilityHint={upload.reason}
           onPress={() =>
             props.environmentId &&
-            retryComposerAttachmentUpload(props.environmentId, props.attachment.id)
+            retryComposerAttachmentUpload(props.environmentId, props.attachmentId)
           }
-          className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
+          className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/75 px-1.5 py-0.5"
         >
           <SymbolView
-            name={upload.status === "failed" ? "arrow.clockwise" : "arrow.up"}
+            name="arrow.clockwise"
             size={props.compact ? 8 : 10}
             tintColor="#ffffff"
             type="monochrome"
           />
+          {!props.compact ? <Text className="text-2xs text-white">{gt("Retry")}</Text> : null}
+        </Pressable>
+      </>
+    );
+  }
+
+  if (upload.status === "queued") {
+    return (
+      <View
+        pointerEvents="none"
+        accessible
+        accessibilityRole="text"
+        accessibilityLabel={gt("Queued for upload: {name}", { name: props.attachmentName })}
+        className="absolute inset-0 bg-black/30"
+        style={{ borderRadius: props.borderRadius }}
+      >
+        {props.compact ? (
+          <View className="flex-1 items-center justify-center">
+            <View className="size-[20px] items-center justify-center rounded-full bg-black/65">
+              <SymbolView name="clock" size={10} tintColor="#ffffff" type="monochrome" />
+            </View>
+          </View>
+        ) : (
+          <View className="absolute bottom-1 left-1 flex-row items-center gap-1 rounded-full bg-black/75 px-1.5 py-0.5">
+            <SymbolView name="clock" size={10} tintColor="#ffffff" type="monochrome" />
+            <Text className="text-2xs text-white">{gt("Queued")}</Text>
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  const percent = uploadPercent(upload.progress);
+  const discSize = props.compact ? 22 : Math.min(44, Math.max(36, Math.round(props.size * 0.6)));
+  const ringSize = discSize - 4;
+  return (
+    <View
+      pointerEvents="none"
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={gt("Uploading {name}, {percent}%", {
+        name: props.attachmentName,
+        percent,
+      })}
+      accessibilityValue={{ min: 0, max: 100, now: percent }}
+      className="absolute inset-0 items-center justify-center bg-black/35"
+      style={{ borderRadius: props.borderRadius }}
+    >
+      <View
+        className="items-center justify-center rounded-full bg-black/65"
+        style={{ width: discSize, height: discSize }}
+      >
+        <AttachmentProgressRing
+          progress={upload.progress}
+          size={ringSize}
+          strokeWidth={props.compact ? 2 : 2.5}
+        />
+        {!props.compact ? (
+          <View className="absolute inset-0 items-center justify-center">
+            <Text className="text-2xs font-t3-medium text-white tabular-nums">{percent}%</Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+export function PreparingAttachmentThumbnail(props: {
+  readonly attachment: PreparingComposerAttachment;
+  readonly size: number;
+  readonly borderRadius: number;
+  readonly compact?: boolean;
+}) {
+  const gt = useGT();
+  const { attachment } = props;
+  const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
+  return (
+    <View
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={gt("Preparing {name}", { name: attachment.name })}
+      accessibilityState={{ busy: true }}
+      style={{ width: props.size, height: props.size }}
+    >
+      {attachment.kind === "image" && attachment.previewUri ? (
+        <Image
+          source={{ uri: attachment.previewUri }}
+          style={style}
+          className="bg-subtle"
+          resizeMode="cover"
+        />
+      ) : (
+        <View
+          className={
+            props.compact
+              ? "items-center justify-center bg-subtle"
+              : "items-center justify-center gap-1 bg-subtle px-2 pb-4"
+          }
+          style={style}
+        >
+          <PierreEntryIcon path={attachment.name} kind="file" size={props.compact ? 15 : 22} />
           {!props.compact ? (
-            <Text className="text-2xs text-white">
-              {upload.status === "failed" ? gt("Retry") : `${Math.floor(upload.progress * 100)}%`}
+            <Text className="w-full text-center text-2xs text-foreground" numberOfLines={1}>
+              {attachment.name}
             </Text>
           ) : null}
-        </Pressable>
-      ) : null}
+        </View>
+      )}
+      <View
+        pointerEvents="none"
+        className="absolute inset-0 items-center justify-center bg-black/35"
+        style={{ borderRadius: props.borderRadius }}
+      >
+        <AppActivityIndicator size="small" color="#ffffff" />
+        {!props.compact ? (
+          <View className="absolute bottom-1 left-1 rounded-full bg-black/75 px-1.5 py-0.5">
+            <Text className="text-2xs text-white">{gt("Preparing")}</Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
+  return (
+    <View style={{ width: props.size, height: props.size }}>
+      <ComposerAttachmentContent {...props} />
+      <ComposerAttachmentUploadOverlay
+        environmentId={props.environmentId}
+        attachmentId={props.attachment.id}
+        attachmentName={props.attachment.name}
+        size={props.size}
+        borderRadius={props.borderRadius}
+        compact={props.compact}
+      />
     </View>
   );
 }
@@ -225,8 +367,7 @@ function ComposerFileAttachment(
   const canPreview = isPdfFile(attachment) && props.onPressPreview !== undefined;
   const sourceIdentifier = `draft-file:${attachment.id}`;
   const onPressDocument = props.onPressDocument;
-  const upload = useComposerAttachmentUploadState(props.environmentId, attachment.id);
-  const showsUploadBadge = upload !== undefined && upload.status !== "ready";
+  const showsUploadBadge = useComposerAttachmentHasActiveUpload(props.environmentId, attachment.id);
   return (
     <>
       <PresentationSource identifier={sourceIdentifier}>
@@ -304,8 +445,13 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const removeButtonPlacement = props.removeButtonPlacement ?? "overlay";
   const removeButtonGutter = removeButtonPlacement === "gutter" ? 10 : 0;
 
+  const preparingAttachments = props.preparingAttachments ?? [];
   const pendingImageCount = props.pendingImageCount ?? 0;
-  if (props.attachments.length === 0 && pendingImageCount === 0) {
+  if (
+    props.attachments.length === 0 &&
+    preparingAttachments.length === 0 &&
+    pendingImageCount === 0
+  ) {
     return null;
   }
 
@@ -355,6 +501,43 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
                   weight="bold"
                 />
               </Pressable>
+            </View>
+          ))}
+          {preparingAttachments.map((preparing) => (
+            <View
+              key={preparing.id}
+              className="relative"
+              style={{
+                paddingTop: removeButtonGutter,
+                paddingRight: removeButtonGutter,
+              }}
+            >
+              <PreparingAttachmentThumbnail
+                attachment={preparing}
+                size={size}
+                borderRadius={radius}
+              />
+              {props.onCancelPreparing ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Cancel {name}", { name: preparing.name })}
+                  className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
+                  style={{
+                    top: removeButtonPlacement === "gutter" ? 0 : 4,
+                    right: removeButtonPlacement === "gutter" ? 0 : 4,
+                  }}
+                  hitSlop={6}
+                  onPress={() => props.onCancelPreparing?.(preparing.id)}
+                >
+                  <SymbolView
+                    name="xmark"
+                    size={9}
+                    tintColor="#ffffff"
+                    type="monochrome"
+                    weight="bold"
+                  />
+                </Pressable>
+              ) : null}
             </View>
           ))}
           {Array.from({ length: pendingImageCount }, (_, index) => (

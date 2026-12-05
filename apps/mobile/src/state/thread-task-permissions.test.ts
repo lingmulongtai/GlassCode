@@ -196,6 +196,8 @@ vi.mock("./composer-attachment-uploads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     composerAttachmentUploadsAtom: Atom.make({}),
+    composerAttachmentUploadPhasesAtom: Atom.make({}),
+    useComposerAttachmentUploadPhases: () => ({}),
     composerAttachmentUploadBlockReason: () => null,
     composerAttachmentsStillUploading: () => false,
     uploadComposerAttachmentShared: vi.fn(),

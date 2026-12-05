@@ -32,6 +32,7 @@ const state = vi.hoisted(() => ({
   pendingRequests: { approvals: [] as unknown[], userInputs: [] as unknown[] },
   queuedEdit: null as Record<string, unknown> | null,
   attachmentBlockReason: null as string | null,
+  preparingAttachments: false,
   draft: {
     text: "Dictated prompt",
     attachments: [] as Array<Record<string, unknown>>,
@@ -105,6 +106,10 @@ vi.mock("./composer-attachment-uploads", async () => {
   };
 });
 
+vi.mock("./composer-preparing-attachments", () => ({
+  hasPreparingComposerAttachments: () => state.preparingAttachments,
+}));
+
 vi.mock("./use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -168,6 +173,7 @@ describe("sendThreadComposerDraft", () => {
     state.pendingRequests = { approvals: [], userInputs: [] };
     state.queuedEdit = null;
     state.attachmentBlockReason = null;
+    state.preparingAttachments = false;
     state.followUpBehavior = "queue";
     appAtomRegistry.set(
       mobilePreferencesAtom as Atom.Writable<
@@ -213,13 +219,17 @@ describe("sendThreadComposerDraft", () => {
     expect(state.enqueue).not.toHaveBeenCalled();
   });
 
-  it("blocks and explains when attachments are still uploading", async () => {
-    state.attachmentBlockReason = "Uploading attachment…";
+  it.each([
+    { preparing: true, reason: "Preparing attachments…" },
+    { preparing: false, reason: "Uploading attachment…" },
+  ])("blocks and explains unfinished attachments: $reason", async ({ preparing, reason }) => {
+    state.preparingAttachments = preparing;
+    if (!preparing) state.attachmentBlockReason = reason;
     const result = await sendThreadComposerDraft({
       environmentId: ENV_ID,
       threadId: THREAD_ID,
     });
-    expect(result).toEqual({ ok: false, reason: "Uploading attachment…" });
+    expect(result).toEqual({ ok: false, reason });
     expect(state.enqueue).not.toHaveBeenCalled();
   });
 

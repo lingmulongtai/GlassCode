@@ -343,22 +343,26 @@ describe("composerStripAttachments", () => {
     fileUri: "file:///notes.txt",
   };
 
-  it("keeps media beside a document rather than dropping the whole strip", async () => {
+  it("keeps media beside a ready or offline document rather than dropping the whole strip", async () => {
     const { composerStripAttachments } = await import("./composerImages");
     expect(
-      composerStripAttachments([doc, image, video] as never, () => ({
-        status: "uploading",
-        progress: 0.5,
-      })).map((a) => a.id),
+      composerStripAttachments([doc, image, video] as never, () => ({ status: "ready" })).map(
+        (a) => a.id,
+      ),
+    ).toEqual(["img-1", "vid-1"]);
+    expect(
+      composerStripAttachments([doc, image, video] as never, () => undefined).map((a) => a.id),
     ).toEqual(["img-1", "vid-1"]);
   });
 
-  it("shows a document whose upload failed until its retry finishes", async () => {
+  it("shows a document in the strip while queued, uploading, or failed until it is ready", async () => {
     const { composerStripAttachments } = await import("./composerImages");
     const strip = (upload: ComposerAttachmentUploadState) =>
       composerStripAttachments([doc, image] as never, (a) =>
         a.id === "doc-1" ? upload : undefined,
       ).map((a) => a.id);
+    expect(strip({ status: "queued" })).toEqual(["doc-1", "img-1"]);
+    expect(strip({ status: "uploading", progress: 0.5 })).toEqual(["doc-1", "img-1"]);
     expect(strip({ status: "failed", reason: "Service unavailable" })).toEqual(["doc-1", "img-1"]);
     expect(strip({ status: "uploading", progress: 0.4, retrying: true })).toEqual([
       "doc-1",

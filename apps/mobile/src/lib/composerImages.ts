@@ -16,7 +16,6 @@ import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attac
 import type { DocumentPickerResult } from "expo-document-picker";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
-import { estimateBase64ByteSize } from "./base64";
 import {
   COMPOSER_ATTACHMENT_DIRECTORY,
   isComposerAttachmentFileRetained,
@@ -85,12 +84,14 @@ export type DraftComposerAttachment = DraftComposerImageAttachment | DraftCompos
 
 /**
  * Non-media attachments require chip references; missing references mean lost draft files.
- * A chip cannot retry an upload or show its progress, so a document whose upload failed joins
- * the strip until its retry finishes.
+ * A chip cannot retry an upload or show its progress, so a document joins the strip while
+ * queued, uploading, or failed, and leaves once its upload finishes.
  */
 export function composerStripAttachments(
   attachments: ReadonlyArray<DraftComposerAttachment>,
-  uploadStatus: (attachment: DraftComposerAttachment) => AttachmentUploadStatus | undefined,
+  uploadStatus: (
+    attachment: DraftComposerAttachment,
+  ) => Pick<AttachmentUploadStatus, "status"> | undefined,
 ): ReadonlyArray<DraftComposerAttachment> {
   return attachments.filter((attachment) => {
     if (
@@ -100,10 +101,8 @@ export function composerStripAttachments(
     ) {
       return true;
     }
-    const upload = uploadStatus(attachment);
-    return (
-      upload?.status === "failed" || (upload?.status === "uploading" && upload.retrying === true)
-    );
+    const status = uploadStatus(attachment)?.status;
+    return status === "queued" || status === "uploading" || status === "failed";
   });
 }
 
@@ -136,6 +135,133 @@ export function composerAttachmentInlineUri(
 
 const OWNED_PASTED_IMAGE_DIRECTORY = "t3-composer-paste";
 const ATTACHMENT_COPY_CHUNK_BYTES = 64 * 1024;
+const ATTACHMENT_PREPARATION_CONCURRENCY = 2;
+
+export interface PickedComposerAssetPlaceholder {
+  readonly id: string;
+  readonly kind: "image" | "video" | "file";
+  readonly name: string;
+  readonly previewUri?: string;
+}
+
+export interface ComposerPickCallbacks {
+  readonly onAssetsSelected?: (assets: ReadonlyArray<PickedComposerAssetPlaceholder>) => void;
+  readonly onAssetPrepared?: (
+    placeholderId: string,
+    attachment: DraftComposerAttachment,
+  ) => void | Promise<void>;
+  readonly onAssetSettled?: (placeholderId: string) => void;
+  readonly isAssetCancelled?: (placeholderId: string) => boolean;
+  readonly concurrency?: number;
+}
+
+async function runPickedAssetPreparation<Asset>(input: {
+  readonly assets: ReadonlyArray<Asset>;
+  readonly remainingSlots: number;
+  readonly placeholderFor: (asset: Asset, index: number) => PickedComposerAssetPlaceholder;
+  readonly prepare: (
+    asset: Asset,
+    placeholder: PickedComposerAssetPlaceholder,
+  ) => Promise<
+    | { readonly ok: true; readonly attachment: DraftComposerAttachment }
+    | { readonly ok: false; readonly error: string | null }
+  >;
+  readonly callbacks: ComposerPickCallbacks;
+}): Promise<{
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  readonly error: string | null;
+  readonly exceededAttachmentLimit: boolean;
+}> {
+  const placeholders = input.assets.map(input.placeholderFor);
+  const hasOverflow = input.assets.length > input.remainingSlots;
+  const initialPlaceholderCount = Math.min(placeholders.length, input.remainingSlots);
+  if (initialPlaceholderCount > 0) {
+    input.callbacks.onAssetsSelected?.(placeholders.slice(0, initialPlaceholderCount));
+  }
+
+  const preparedByIndex: Array<DraftComposerAttachment | undefined> = Array.from({
+    length: input.assets.length,
+  });
+  const errorsByIndex: Array<string | null> = Array.from(
+    { length: input.assets.length },
+    () => null,
+  );
+  let acceptedCount = 0;
+  let exceededAttachmentLimit = false;
+  let nextIndex = 0;
+  // Serialize only at the 100-attachment cap so an earlier failure can yield its slot cleanly.
+  const concurrency = hasOverflow
+    ? 1
+    : Math.max(
+        1,
+        Math.min(
+          input.callbacks.concurrency ?? ATTACHMENT_PREPARATION_CONCURRENCY,
+          input.assets.length,
+        ),
+      );
+
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (nextIndex < input.assets.length) {
+        if (acceptedCount >= input.remainingSlots) {
+          exceededAttachmentLimit = true;
+          break;
+        }
+        const index = nextIndex;
+        nextIndex += 1;
+        const asset = input.assets[index]!;
+        const placeholder = placeholders[index]!;
+        if (index >= initialPlaceholderCount) {
+          input.callbacks.onAssetsSelected?.([placeholder]);
+        }
+        try {
+          if (input.callbacks.isAssetCancelled?.(placeholder.id)) {
+            continue;
+          }
+          const outcome = await input.prepare(asset, placeholder);
+          if (!outcome.ok) {
+            errorsByIndex[index] = outcome.error;
+            continue;
+          }
+          if (input.callbacks.isAssetCancelled?.(placeholder.id)) {
+            if (isFileBackedComposerAttachment(outcome.attachment)) {
+              await removePersistedComposerAttachmentFile(outcome.attachment.fileUri);
+            }
+            continue;
+          }
+          acceptedCount += 1;
+          preparedByIndex[index] = outcome.attachment;
+          await input.callbacks.onAssetPrepared?.(placeholder.id, outcome.attachment);
+        } finally {
+          input.callbacks.onAssetSettled?.(placeholder.id);
+        }
+      }
+    }),
+  );
+
+  // Settle any initially-announced placeholders that were never visited after hitting the cap.
+  for (let index = nextIndex; index < initialPlaceholderCount; index += 1) {
+    input.callbacks.onAssetSettled?.(placeholders[index]!.id);
+  }
+
+  const attachments = preparedByIndex.filter(
+    (attachment): attachment is DraftComposerAttachment => attachment !== undefined,
+  );
+  const error = errorsByIndex.findLast((item) => item !== null) ?? null;
+  return { attachments, error, exceededAttachmentLimit };
+}
+
+async function deleteTemporaryFileQuietly(uri: string): Promise<void> {
+  try {
+    const { File } = await import("expo-file-system");
+    const file = new File(uri);
+    if (file.exists) {
+      file.delete();
+    }
+  } catch (error) {
+    console.warn("[composer-attachments] could not remove temporary file", error);
+  }
+}
 
 // Android's java.net.URI rejects characters expo-file-system leaves unencoded, such as `[` and `]`.
 function safeComposerAttachmentName(name: string): string {
@@ -309,11 +435,13 @@ export async function createComposerFileAttachment(input: {
   }
 }
 
-export async function pickComposerFiles(input: {
-  readonly existingCount: number;
-  readonly maxBytes?: number;
-  readonly acceptSelection?: () => boolean;
-}): Promise<{
+export async function pickComposerFiles(
+  input: {
+    readonly existingCount: number;
+    readonly maxBytes?: number;
+    readonly acceptSelection?: () => boolean;
+  } & ComposerPickCallbacks,
+): Promise<{
   readonly files: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
 }> {
@@ -350,65 +478,86 @@ export async function pickComposerFiles(input: {
   const maxBytes = clampFileAttachmentUploadBytes(
     input.maxBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
-  const attachments: DraftComposerAttachment[] = [];
-  let error: string | null = null;
-  let exceededAttachmentLimit = false;
-  for (const file of result.assets) {
-    if (attachments.length >= remainingSlots) {
-      exceededAttachmentLimit = true;
-      break;
-    }
-    // SAF can return blank display names, but the wire contract rejects them; fill before persisting.
-    const name = file.name.trim().length > 0 ? file.name : "file";
-    try {
-      const mimeType = imageMimeType({ name, mimeType: file.mimeType ?? "" });
-      const attachment = await createComposerFileAttachment({
-        uri: file.uri,
+  const prepared = await runPickedAssetPreparation({
+    assets: result.assets,
+    remainingSlots,
+    callbacks: input,
+    placeholderFor: (file, index) => {
+      // SAF can return blank display names, but the wire contract rejects them; fill before persisting.
+      const name = file.name.trim().length > 0 ? file.name : "file";
+      const isImage = imageMimeType({ name, mimeType: file.mimeType ?? "" }) !== null;
+      const isVideo = !isImage && videoMimeType({ name, mimeType: file.mimeType ?? "" }) !== null;
+      return {
+        id: `preparing-file-${index}-${uuidv4()}`,
+        kind: isImage ? "image" : isVideo ? "video" : "file",
         name,
-        mimeType: file.mimeType || "application/octet-stream",
-        sizeBytes: file.size ?? null,
-        maxBytes:
-          mimeType === null ? maxBytes : Math.max(maxBytes, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES),
-      });
-      if (mimeType === null || attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-        attachments.push(attachment);
-        continue;
-      }
-      const { File } = await import("expo-file-system");
-      let fileUri = attachment.fileUri;
+        ...(isImage ? { previewUri: file.uri } : {}),
+      };
+    },
+    prepare: async (file, placeholder) => {
+      const name = placeholder.name;
       try {
-        const original = await new File(fileUri).base64();
-        const candidate = await fitComposerImage({ uri: fileUri, mimeType, base64: original });
-        const fitted =
-          candidate !== null &&
-          estimateBase64ByteSize(candidate.base64) <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-            ? candidate
-            : null;
-        if (fitted !== null) {
-          fileUri = await persistComposerAttachmentFile(
-            fitted.uri,
-            name,
-            PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-          );
+        const mimeType = imageMimeType({ name, mimeType: file.mimeType ?? "" });
+        const attachment = await createComposerFileAttachment({
+          uri: file.uri,
+          name,
+          mimeType: file.mimeType || "application/octet-stream",
+          sizeBytes: file.size ?? null,
+          maxBytes:
+            mimeType === null ? maxBytes : Math.max(maxBytes, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES),
+        });
+        if (input.isAssetCancelled?.(placeholder.id)) {
           await removePersistedComposerAttachmentFile(attachment.fileUri);
+          return { ok: false, error: null };
         }
+        if (mimeType === null || attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+          return { ok: true, attachment };
+        }
+        let fileUri = attachment.fileUri;
+        let fittedUri: string | null = null;
+        try {
+          const candidate = await fitComposerImage({ uri: fileUri, mimeType });
+          fittedUri = candidate?.uri ?? null;
+          const fitted =
+            candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+              ? candidate
+              : null;
+          if (fitted !== null) {
+            fileUri = await persistComposerAttachmentFile(
+              fitted.uri,
+              name,
+              PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+            );
+            await removePersistedComposerAttachmentFile(attachment.fileUri);
+          }
+        } catch (cause) {
+          await removePersistedComposerAttachmentFile(attachment.fileUri);
+          throw cause;
+        } finally {
+          if (fittedUri !== null) {
+            await deleteTemporaryFileQuietly(fittedUri);
+          }
+        }
+        return {
+          ok: true,
+          attachment: await ownedComposerImageAttachment({ fileUri, name, mimeType }),
+        };
       } catch (cause) {
-        await removePersistedComposerAttachmentFile(attachment.fileUri);
-        throw cause;
+        return {
+          ok: false,
+          error: errorDisplayMessage(cause, m) ?? m(msg("Could not read ''{name}''.", { name })),
+        };
       }
-      attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
-    } catch (cause) {
-      error = errorDisplayMessage(cause, m) ?? m(msg("Could not read ''{name}''.", { name }));
-    }
-  }
-  if (exceededAttachmentLimit) {
-    error = m(
-      msg("You can attach up to {max} files per message.", {
-        max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-      }),
-    );
-  }
-  return { files: attachments, error };
+    },
+  });
+  const error = prepared.exceededAttachmentLimit
+    ? m(
+        msg("You can attach up to {max} files per message.", {
+          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        }),
+      )
+    : prepared.error;
+  return { files: prepared.attachments, error };
 }
 
 async function loadImagePicker() {
@@ -419,7 +568,9 @@ async function loadImagePicker() {
   }
 }
 
-export async function pickComposerImages(input: { readonly existingCount: number }): Promise<{
+export async function pickComposerImages(
+  input: { readonly existingCount: number } & ComposerPickCallbacks,
+): Promise<{
   readonly images: ReadonlyArray<DraftComposerImageAttachment>;
   readonly error: string | null;
 }> {
@@ -430,11 +581,13 @@ export async function pickComposerImages(input: { readonly existingCount: number
   };
 }
 
-export async function pickComposerMedia(input: {
-  readonly existingCount: number;
-  readonly maxVideoBytes?: number;
-  readonly acceptSelection?: () => boolean;
-}): Promise<{
+export async function pickComposerMedia(
+  input: {
+    readonly existingCount: number;
+    readonly maxVideoBytes?: number;
+    readonly acceptSelection?: () => boolean;
+  } & ComposerPickCallbacks,
+): Promise<{
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
 }> {
@@ -489,119 +642,158 @@ export async function pickComposerMedia(input: {
     };
   }
 
-  const attachments: DraftComposerAttachment[] = [];
-  let error: string | null = null;
-
-  for (const asset of result.assets) {
-    if (attachments.length >= remainingSlots) {
-      error = m(
-        msg("You can attach up to {max} attachments per message.", {
-          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-        }),
-      );
-      break;
-    }
-    const mimeType = asset.mimeType?.toLowerCase();
-    if (asset.type === "video" || mimeType?.startsWith("video/")) {
-      if (input.maxVideoBytes === undefined) {
-        error = m(msg("Video attachments are unavailable here."));
-        continue;
-      }
-      try {
-        const { File } = await import("expo-file-system");
-        const file = new File(asset.uri);
-        attachments.push(
-          await createComposerFileAttachment({
+  const prepared = await runPickedAssetPreparation({
+    assets: result.assets,
+    remainingSlots,
+    callbacks: input,
+    placeholderFor: (asset, index) => {
+      const mimeType = asset.mimeType?.toLowerCase();
+      const isVideo = asset.type === "video" || Boolean(mimeType?.startsWith("video/"));
+      const isImage =
+        !isVideo && (asset.type === "image" || Boolean(mimeType?.startsWith("image/")));
+      const name = asset.fileName?.trim() || (isVideo ? "video" : "image");
+      return {
+        id: `preparing-media-${index}-${uuidv4()}`,
+        kind: isVideo ? "video" : isImage ? "image" : "file",
+        name,
+        ...(isImage ? { previewUri: asset.uri } : {}),
+      };
+    },
+    prepare: async (asset, placeholder) => {
+      const mimeType = asset.mimeType?.toLowerCase();
+      if (asset.type === "video" || mimeType?.startsWith("video/")) {
+        if (input.maxVideoBytes === undefined) {
+          return { ok: false, error: m(msg("Video attachments are unavailable here.")) };
+        }
+        try {
+          const { File } = await import("expo-file-system");
+          const file = new File(asset.uri);
+          const attachment = await createComposerFileAttachment({
             uri: asset.uri,
             name: asset.fileName?.trim() || file.name || "video",
             mimeType: mimeType || file.type || "application/octet-stream",
             sizeBytes: asset.fileSize ?? null,
             maxBytes: clampFileAttachmentUploadBytes(input.maxVideoBytes),
-          }),
-        );
-      } catch (cause) {
-        error =
-          errorDisplayMessage(cause, m) ??
-          m(msg("Could not read ''{name}''.", { name: asset.fileName ?? "video" }));
+          });
+          return { ok: true, attachment };
+        } catch (cause) {
+          return {
+            ok: false,
+            error:
+              errorDisplayMessage(cause, m) ??
+              m(msg("Could not read ''{name}''.", { name: asset.fileName ?? "video" })),
+          };
+        }
       }
-      continue;
-    }
-    if (asset.type !== "image" && !mimeType?.startsWith("image/")) {
-      error = m(msg("Unsupported file type for ''{name}''.", { name: asset.fileName ?? "image" }));
-      continue;
-    }
+      if (asset.type !== "image" && !mimeType?.startsWith("image/")) {
+        return {
+          ok: false,
+          error: m(
+            msg("Unsupported file type for ''{name}''.", { name: asset.fileName ?? "image" }),
+          ),
+        };
+      }
 
-    const name = asset.fileName?.trim() || "image";
-    // Android content streams can exceed their reported size; measure the file before loading bytes into JS.
-    let sourceBytes: number | null = null;
-    try {
-      const { File } = await import("expo-file-system");
-      sourceBytes = new File(asset.uri).size;
-    } catch {
-      sourceBytes = null;
-    }
-    // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
-    const originalMimeType =
-      mimeType !== undefined &&
-      isProviderSendTurnSupportedImageMimeType(mimeType) &&
-      sourceBytes !== null &&
-      sourceBytes > 0 &&
-      sourceBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-        ? mimeType
-        : null;
-
-    let image: { base64: string; mimeType: string; name: string; uri: string };
-    try {
-      if (originalMimeType !== null) {
+      const name = asset.fileName?.trim() || "image";
+      // Android content streams can exceed their reported size; measure the file before copying.
+      let sourceBytes: number | null = null;
+      try {
         const { File } = await import("expo-file-system");
-        const base64 = await new File(asset.uri).base64();
-        const fitted = await fitComposerImage({
-          uri: asset.uri,
-          mimeType: originalMimeType,
-          base64,
-        });
-        image = {
-          base64: fitted?.base64 ?? base64,
-          mimeType: originalMimeType,
-          name,
-          uri: fitted?.uri ?? asset.uri,
-        };
-      } else {
-        const rendered = await renderPhoto(asset.uri);
-        image = {
-          base64: rendered.base64,
-          mimeType: "image/jpeg",
-          name: /\.jpe?g$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.jpg`,
-          uri: rendered.uri,
-        };
+        sourceBytes = new File(asset.uri).size;
+      } catch {
+        sourceBytes = null;
       }
-    } catch {
-      error = m(msg("Failed to read ''{name}''.", { name }));
-      continue;
-    }
+      // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
+      const originalMimeType =
+        mimeType !== undefined &&
+        isProviderSendTurnSupportedImageMimeType(mimeType) &&
+        sourceBytes !== null &&
+        sourceBytes > 0 &&
+        sourceBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+          ? mimeType
+          : null;
 
-    const sizeBytes = estimateBase64ByteSize(image.base64);
-    if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-      error = m(msg("''{name}'' exceeds the 10 MB attachment limit.", { name }));
-      continue;
-    }
+      let image: { sizeBytes: number; mimeType: string; name: string; uri: string };
+      let temporaryUri: string | null = null;
+      try {
+        if (originalMimeType !== null) {
+          const fitted = await fitComposerImage({
+            uri: asset.uri,
+            mimeType: originalMimeType,
+            dimensions:
+              asset.width > 0 && asset.height > 0
+                ? { width: asset.width, height: asset.height }
+                : null,
+          });
+          temporaryUri = fitted?.uri ?? null;
+          image = {
+            sizeBytes: fitted?.sizeBytes ?? sourceBytes!,
+            mimeType: originalMimeType,
+            name,
+            uri: fitted?.uri ?? asset.uri,
+          };
+        } else {
+          const rendered = await renderPhoto(asset.uri);
+          temporaryUri = rendered.uri;
+          image = {
+            sizeBytes: rendered.sizeBytes,
+            mimeType: "image/jpeg",
+            name: /\.jpe?g$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.jpg`,
+            uri: rendered.uri,
+          };
+        }
+      } catch {
+        if (temporaryUri !== null) {
+          await deleteTemporaryFileQuietly(temporaryUri);
+        }
+        return { ok: false, error: m(msg("Failed to read ''{name}''.", { name })) };
+      }
 
-    try {
-      const fileUri = await persistComposerAttachmentFile(
-        image.uri,
-        image.name,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-      );
-      attachments.push(
-        await ownedComposerImageAttachment({ fileUri, name: image.name, mimeType: image.mimeType }),
-      );
-    } catch (cause) {
-      error = errorDisplayMessage(cause, m) ?? m(msg("Failed to read ''{name}''.", { name }));
-    }
-  }
+      try {
+        if (image.sizeBytes <= 0 || image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+          return {
+            ok: false,
+            error: m(msg("''{name}'' exceeds the 10 MB attachment limit.", { name })),
+          };
+        }
+        if (input.isAssetCancelled?.(placeholder.id)) {
+          return { ok: false, error: null };
+        }
+        const fileUri = await persistComposerAttachmentFile(
+          image.uri,
+          image.name,
+          PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+        );
+        return {
+          ok: true,
+          attachment: await ownedComposerImageAttachment({
+            fileUri,
+            name: image.name,
+            mimeType: image.mimeType,
+          }),
+        };
+      } catch (cause) {
+        return {
+          ok: false,
+          error: errorDisplayMessage(cause, m) ?? m(msg("Failed to read ''{name}''.", { name })),
+        };
+      } finally {
+        if (temporaryUri !== null) {
+          await deleteTemporaryFileQuietly(temporaryUri);
+        }
+      }
+    },
+  });
 
+  const error = prepared.exceededAttachmentLimit
+    ? m(
+        msg("You can attach up to {max} attachments per message.", {
+          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        }),
+      )
+    : prepared.error;
   return {
-    attachments,
+    attachments: prepared.attachments,
     error,
   };
 }
@@ -669,24 +861,19 @@ export async function convertPastedImagesToAttachments(input: {
         ? sourceMimeType
         : "image/jpeg";
       const rendered = mimeType === sourceMimeType ? null : await renderPhoto(uri);
-      const pastedBase64 = rendered?.base64 ?? (await file.base64());
-      const fitted = rendered ?? (await fitComposerImage({ uri, mimeType, base64: pastedBase64 }));
+      const fitted = rendered ?? (await fitComposerImage({ uri, mimeType }));
       if (fitted !== null) {
         temporaryUris.push(fitted.uri);
       }
-      let base64 = fitted?.base64 ?? pastedBase64;
       let sourceUri = fitted?.uri ?? uri;
-      if (
-        rendered === null &&
-        estimateBase64ByteSize(base64) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-      ) {
+      let sizeBytes = fitted?.sizeBytes ?? file.size ?? 0;
+      if (rendered === null && sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         const jpeg = await renderPhoto(uri);
         temporaryUris.push(jpeg.uri);
         mimeType = "image/jpeg";
-        base64 = jpeg.base64;
+        sizeBytes = jpeg.sizeBytes;
         sourceUri = jpeg.uri;
       }
-      const sizeBytes = estimateBase64ByteSize(base64);
       if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         error =
           sizeBytes > 0
@@ -695,13 +882,22 @@ export async function convertPastedImagesToAttachments(input: {
         continue;
       }
       const name = `pasted-image.${mimeType.split("/")[1] ?? "png"}`;
-      const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
-      const contentDigest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, base64);
       const fileUri = await persistComposerAttachmentFile(
         sourceUri,
         name,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       );
+      const persistedFile = new File(fileUri);
+      let contentDigest: string;
+      if (typeof persistedFile.digest === "function") {
+        contentDigest = await persistedFile.digest("SHA-256");
+      } else {
+        const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
+        contentDigest = await digestStringAsync(
+          CryptoDigestAlgorithm.SHA256,
+          await persistedFile.base64(),
+        );
+      }
       attachments.push(
         await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest }),
       );

@@ -18,7 +18,7 @@ import {
   questionAttachmentDraftsAtom,
 } from "./use-composer-drafts";
 import {
-  composerAttachmentUploadsAtom,
+  useComposerAttachmentUploadPhases,
   composerAttachmentUploadBlockReason,
   composerAttachmentsStillUploading,
 } from "./composer-attachment-uploads";
@@ -230,7 +230,7 @@ export function useSelectedThreadRequests() {
     ),
   );
   const preparationCounts = useAtomValue(questionAttachmentPreparationAtom);
-  const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
+  const uploadStates = useComposerAttachmentUploadPhases();
   // Suggested answers are shown until the user edits them; only edits are stored.
   const activePendingUserInputAnswerDrafts =
     activePendingUserInput && selectedThreadShell

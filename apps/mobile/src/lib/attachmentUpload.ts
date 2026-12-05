@@ -243,7 +243,8 @@ async function uploadFileBytes(
         ? {
             // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
             onProgress: ({ bytesSent, totalBytes }) => {
-              const total = Number(totalBytes);
+              const reportedTotal = Number(totalBytes);
+              const total = reportedTotal > 0 ? reportedTotal : attachment.sizeBytes;
               if (total > 0) onProgress(Number(bytesSent) / total);
             },
           }

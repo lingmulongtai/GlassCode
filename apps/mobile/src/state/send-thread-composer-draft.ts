@@ -37,6 +37,7 @@ import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
 } from "./composer-attachment-uploads";
+import { hasPreparingComposerAttachments } from "./composer-preparing-attachments";
 import {
   pendingThreadCreationOutcomesAtom,
   selectThreadCreationDetail,
@@ -124,6 +125,10 @@ export async function sendThreadComposerDraft(input: {
 
   if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) {
     return { ok: false, reason: resolve(msg("Finishing context import…")) };
+  }
+
+  if (hasPreparingComposerAttachments(threadKey)) {
+    return { ok: false, reason: resolve(msg("Preparing attachments…")) };
   }
 
   const draft = getComposerDraftSnapshot(threadKey);

@@ -38,8 +38,12 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentsStillUploading,
-  composerAttachmentUploadsAtom,
+  useComposerAttachmentUploadPhases,
 } from "../../state/composer-attachment-uploads";
+import {
+  cancelPreparingComposerAttachment,
+  usePreparingComposerAttachments,
+} from "../../state/composer-preparing-attachments";
 import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
@@ -65,6 +69,7 @@ import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
+  PreparingAttachmentThumbnail,
 } from "../../components/ComposerAttachmentStrip";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
@@ -331,7 +336,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
+  const uploadStates = useComposerAttachmentUploadPhases();
+  const preparingAttachments = usePreparingComposerAttachments(composerDraftKey);
   const stripAttachments = composerStripAttachments(
     draftAttachments,
     (attachment) => uploadStates[composerAttachmentUploadKey(props.environmentId, attachment.id)],
@@ -474,6 +480,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const sendBlockedReason =
     (queuedEdit?.saving === true ? gt("Saving…") : null) ??
     props.sendBlockedReason ??
+    (preparingAttachments.length > 0 ? gt("Preparing attachments…") : null) ??
     (pendingPastedTextAttachmentCount > 0 ? gt("Attaching pasted text") : null) ??
     attachmentBlockReason;
   const dispatchMountedSend = async (
@@ -623,6 +630,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const hasEditingAttachments =
     (queuedEdit !== null && queuedEdit.existingAttachments.length > 0) ||
     stripAttachments.length > 0 ||
+    preparingAttachments.length > 0 ||
     pendingNativeImageCount > 0;
   const canSendAfterDictation =
     (props.canOperateThread || props.connectionState !== "connected") &&
@@ -755,7 +763,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         </Animated.View>
       ) : null}
-      {stripAttachments.length > 0 || pendingNativeImageCount > 0 ? (
+      {stripAttachments.length > 0 ||
+      preparingAttachments.length > 0 ||
+      pendingNativeImageCount > 0 ? (
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
           entering={COMPOSER_ATTACHMENT_ENTERING}
@@ -764,8 +774,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           <ComposerAttachmentStrip
             environmentId={props.environmentId}
             attachments={stripAttachments}
+            preparingAttachments={preparingAttachments}
             pendingImageCount={pendingNativeImageCount}
             onRemove={isSubmissionLocked ? () => undefined : props.onRemoveDraftImage}
+            onCancelPreparing={
+              isSubmissionLocked
+                ? undefined
+                : (id) => cancelPreparingComposerAttachment(composerDraftKey, id)
+            }
             onPressPreview={isSubmissionLocked ? undefined : onPressPreview}
             onPressVideo={isSubmissionLocked ? undefined : onPressVideo}
             onPressDocument={
@@ -985,6 +1001,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     minWidth:
                       compactEditor.isExpanded ||
                       stripAttachments.length > 0 ||
+                      preparingAttachments.length > 0 ||
                       compactControl !== null
                         ? 0
                         : INLINE_EDITOR_MIN_WIDTH,
@@ -1139,7 +1156,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   }}
                 />
               </Animated.View>
-              {!isExpanded && stripAttachments.length > 0 ? (
+              {!isExpanded && (stripAttachments.length > 0 || preparingAttachments.length > 0) ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
                   {stripAttachments.slice(0, compactAttachmentLimit).map((attachment) => (
                     <ComposerAttachmentThumbnail
@@ -1153,10 +1170,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       onPressVideo={isSubmissionLocked ? undefined : onPressVideo}
                     />
                   ))}
-                  {stripAttachments.length > compactAttachmentLimit ? (
+                  {preparingAttachments
+                    .slice(0, Math.max(0, compactAttachmentLimit - stripAttachments.length))
+                    .map((preparing) => (
+                      <PreparingAttachmentThumbnail
+                        key={preparing.id}
+                        attachment={preparing}
+                        size={30}
+                        borderRadius={8}
+                        compact
+                      />
+                    ))}
+                  {stripAttachments.length + preparingAttachments.length >
+                  compactAttachmentLimit ? (
                     <View className="size-[30px] items-center justify-center rounded-lg bg-subtle-strong">
                       <Text className="text-foreground-muted text-2xs font-t3-bold">
-                        +{stripAttachments.length - compactAttachmentLimit}
+                        +
+                        {stripAttachments.length +
+                          preparingAttachments.length -
+                          compactAttachmentLimit}
                       </Text>
                     </View>
                   ) : null}

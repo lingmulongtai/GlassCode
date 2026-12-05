@@ -1,8 +1,14 @@
 import {
   pickComposerFiles,
   pickComposerMedia,
+  type ComposerPickCallbacks,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
+import {
+  addPreparingComposerAttachments,
+  isPreparingComposerAttachmentCancelled,
+  removePreparingComposerAttachment,
+} from "./composer-preparing-attachments";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
@@ -88,6 +94,29 @@ export async function pickQuestionAttachments(
   },
 ): Promise<{ error: string | null; rejected: number }> {
   const preparation = startQuestionImagePreparation(input.key, true);
+  const activePlaceholderIds = new Set<string>();
+  let streamedCount = 0;
+  let rejectedCount = 0;
+  const callbacks: ComposerPickCallbacks = {
+    onAssetsSelected: (placeholders) => {
+      for (const placeholder of placeholders) {
+        activePlaceholderIds.add(placeholder.id);
+      }
+      addPreparingComposerAttachments(input.key, placeholders);
+    },
+    onAssetPrepared: async (placeholderId, attachment) => {
+      streamedCount += 1;
+      activePlaceholderIds.delete(placeholderId);
+      removePreparingComposerAttachment(input.key, placeholderId);
+      const outcome = await preparation.complete({ attachments: [attachment], error: null }, input);
+      rejectedCount += outcome.rejected;
+    },
+    onAssetSettled: (placeholderId) => {
+      activePlaceholderIds.delete(placeholderId);
+      removePreparingComposerAttachment(input.key, placeholderId);
+    },
+    isAssetCancelled: (placeholderId) => isPreparingComposerAttachmentCancelled(placeholderId),
+  };
   try {
     const existingCount = getComposerDraftSnapshot(input.key).attachments.length;
     const acceptSelection = () => input.isActive() && preparation.acceptSelection();
@@ -97,15 +126,23 @@ export async function pickQuestionAttachments(
             existingCount,
             maxBytes: input.maxUploadBytes,
             acceptSelection,
+            ...callbacks,
           })
         : await pickComposerMedia({
             existingCount,
             maxVideoBytes: input.maxUploadBytes,
             acceptSelection,
+            ...callbacks,
           });
     const attachments = "files" in result ? result.files : result.attachments;
+    if (streamedCount > 0) {
+      return { error: result.error, rejected: rejectedCount };
+    }
     return await preparation.complete({ attachments, error: result.error }, input);
   } finally {
+    for (const id of activePlaceholderIds) {
+      removePreparingComposerAttachment(input.key, id);
+    }
     preparation.finish();
   }
 }

@@ -127,6 +127,19 @@ describe("composer file attachments", () => {
     mocks.manipulate.mockReset();
     imageFiles.clear();
     sizeOtherFilesAs(42);
+    mocks.open.mockImplementation((uri: string) => {
+      const encoded = imageFiles.get(uri);
+      const bytes = encoded === undefined ? new Uint8Array(0) : Buffer.from(encoded, "base64");
+      let offset = 0;
+      return {
+        readBytes: async (length: number) => {
+          const chunk = bytes.subarray(offset, offset + length);
+          offset += chunk.byteLength;
+          return chunk;
+        },
+        close: () => {},
+      };
+    });
   });
 
   describe("photo library image conversion", () => {
@@ -212,31 +225,41 @@ describe("composer file attachments", () => {
       { extension: "png", mimeType: "image/png", base64: "iVBORw0KGgo=" },
       { extension: "gif", mimeType: "image/gif", base64: "R0lGODlh" },
       { extension: "webp", mimeType: "image/webp", base64: "UklGRgQAAABXRUJQ" },
-    ])("keeps original $extension bytes from the picker file", async (original) => {
-      const name = `photo.${original.extension}`;
-      mocks.pickMedia.mockResolvedValue({
-        canceled: false,
-        assets: [{ ...photo, fileName: name, mimeType: original.mimeType }],
-      });
-      mocks.readBase64.mockResolvedValue(original.base64);
-      imageFiles.set(photo.uri, original.base64);
+    ])(
+      "keeps original $extension bytes from the picker file without base64 reads",
+      async (original) => {
+        const name = `photo.${original.extension}`;
+        mocks.pickMedia.mockResolvedValue({
+          canceled: false,
+          assets: [
+            {
+              ...photo,
+              fileName: name,
+              mimeType: original.mimeType,
+              width: 800,
+              height: 600,
+            },
+          ],
+        });
+        imageFiles.set(photo.uri, original.base64);
 
-      const result = await pickComposerImages({ existingCount: 0 });
+        const result = await pickComposerImages({ existingCount: 0 });
 
-      expect(mocks.manipulate).not.toHaveBeenCalled();
-      expect(mocks.readBase64).toHaveBeenCalledWith(photo.uri);
-      expect(result.error).toBeNull();
-      expect(result.images).toEqual([
-        expect.objectContaining({
-          name,
-          mimeType: original.mimeType,
-          fileUri: `${STORED}-${name}`,
-          sizeBytes: Buffer.from(original.base64, "base64").byteLength,
-        }),
-      ]);
-      expect(result.images[0]).not.toHaveProperty("dataUrl");
-      expect(imageFiles.get(`${STORED}-${name}`)).toBe(original.base64);
-    });
+        expect(mocks.manipulate).not.toHaveBeenCalled();
+        expect(mocks.readBase64).not.toHaveBeenCalled();
+        expect(result.error).toBeNull();
+        expect(result.images).toEqual([
+          expect.objectContaining({
+            name,
+            mimeType: original.mimeType,
+            fileUri: `${STORED}-${name}`,
+            sizeBytes: Buffer.from(original.base64, "base64").byteLength,
+          }),
+        ]);
+        expect(result.images[0]).not.toHaveProperty("dataUrl");
+        expect(imageFiles.get(`${STORED}-${name}`)).toBe(original.base64);
+      },
+    );
 
     it("shrinks a fitted PNG further when re-encoding it exceeds the image limit", async () => {
       const header = Buffer.alloc(24);
@@ -327,14 +350,24 @@ describe("composer file attachments", () => {
     it("retains a rendered photo when another original cannot be read", async () => {
       mocks.pickMedia.mockResolvedValue({
         canceled: false,
-        assets: [{ ...photo, fileName: "missing.gif", mimeType: "image/gif" }, photo],
+        assets: [
+          {
+            ...photo,
+            uri: "file:///picker/missing.gif",
+            fileName: "missing.gif",
+            mimeType: "image/gif",
+          },
+          photo,
+        ],
       });
-      mocks.readBase64.mockRejectedValue(new Error("missing file"));
+      mocks.copy.mockImplementationOnce((uri: string) => {
+        if (uri.endsWith("missing.gif")) throw new Error("missing file");
+      });
 
       const result = await pickComposerImages({ existingCount: 0 });
 
       expect(result.images).toEqual([expect.objectContaining({ name: "photo.jpg" })]);
-      expect(result.error).toBe("Failed to read 'missing.gif'.");
+      expect(result.error).toBe("missing file");
     });
 
     // regression: #11440 render photo library picks to a bounded JPEG off the JS thread
@@ -597,9 +630,8 @@ describe("composer file attachments", () => {
         expect(isComposerImageAttachment(result.files[0]!)).toBe(
           size <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
         );
-        expect(mocks.readBase64).toHaveBeenCalledTimes(
-          size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ? 0 : 1,
-        );
+        expect(mocks.readBase64).not.toHaveBeenCalled();
+        expect(mocks.open).toHaveBeenCalledTimes(size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ? 0 : 1);
       },
     );
 
@@ -657,12 +689,35 @@ describe("composer file attachments", () => {
       expect(imageFiles.get(`${STORED}-photo.png`)).toBe(oversized ? original : "YWJj");
     });
 
-    it("releases the owned copy when reading an image fails", async () => {
+    it("releases the owned copy when persisting a resized image fails", async () => {
+      const header = Buffer.alloc(24);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
+      header.write("IHDR", 12);
+      header.writeUInt32BE(4000, 16);
+      header.writeUInt32BE(3000, 20);
+      imageFiles.set("file:///picker/photo.png", header.toString("base64"));
+      mocks.manipulate.mockImplementation(() => {
+        const context = {
+          resize: () => context,
+          renderAsync: async () => ({
+            width: 4000,
+            height: 3000,
+            release: vi.fn(),
+            saveAsync: async () => {
+              imageFiles.set("file:///cache/fitted.png", "YWJj");
+              return { uri: "file:///cache/fitted.png" };
+            },
+          }),
+        };
+        return context;
+      });
+      mocks.copy.mockImplementation((uri: string) => {
+        if (uri === "file:///cache/fitted.png") throw new Error("unreadable image");
+      });
       mocks.pickFile.mockResolvedValue({
         canceled: false,
         assets: [{ uri: "file:///picker/photo.png", name: "photo.png", mimeType: "image/png" }],
       });
-      mocks.readBase64.mockRejectedValue(new Error("unreadable image"));
 
       expect(await pickComposerFiles({ existingCount: 0 })).toEqual({
         files: [],
@@ -671,6 +726,65 @@ describe("composer file attachments", () => {
       expect(mocks.delete).toHaveBeenCalledWith(
         "file:///documents/t3-composer-attachments/attachment-id-photo.png",
       );
+      expect(mocks.delete).toHaveBeenCalledWith("file:///cache/fitted.png");
+    });
+
+    it("announces placeholders immediately, prepares incrementally, and respects cancellation", async () => {
+      const selected = Promise.withResolvers<void>();
+      const firstPrepared = Promise.withResolvers<void>();
+      const firstCopy = Promise.withResolvers<void>();
+      const secondCopy = Promise.withResolvers<void>();
+      const thirdCopy = Promise.withResolvers<void>();
+      const events: string[] = [];
+      let announcedIds: string[] = [];
+      const cancelled = new Set<string>();
+
+      mocks.pickFile.mockResolvedValue({
+        canceled: false,
+        assets: [
+          { uri: "file:///downloads/a.pdf", name: "a.pdf", mimeType: "application/pdf", size: 10 },
+          { uri: "file:///downloads/b.pdf", name: "b.pdf", mimeType: "application/pdf", size: 20 },
+          { uri: "file:///downloads/c.pdf", name: "c.pdf", mimeType: "application/pdf", size: 30 },
+        ],
+      });
+      mocks.copy.mockImplementation((uri: string) => {
+        if (uri.endsWith("a.pdf")) return firstCopy.promise;
+        if (uri.endsWith("b.pdf")) return secondCopy.promise;
+        return thirdCopy.promise;
+      });
+
+      const picking = pickComposerFiles({
+        existingCount: 0,
+        concurrency: 2,
+        onAssetsSelected: (placeholders) => {
+          announcedIds = placeholders.map((item) => item.id);
+          events.push(`selected:${placeholders.map((item) => item.name).join(",")}`);
+          selected.resolve();
+        },
+        onAssetPrepared: (_id, attachment) => {
+          events.push(`prepared:${attachment.name}`);
+          if (attachment.name === "a.pdf") firstPrepared.resolve();
+        },
+        onAssetSettled: (id) => {
+          events.push(`settled:${announcedIds.indexOf(id)}`);
+        },
+        isAssetCancelled: (id) => cancelled.has(id),
+      });
+
+      await selected.promise;
+      expect(events).toEqual(["selected:a.pdf,b.pdf,c.pdf"]);
+      // Cancel the third item before it starts preparing.
+      cancelled.add(announcedIds[2]!);
+
+      firstCopy.resolve();
+      await firstPrepared.promise;
+      expect(events).toContain("prepared:a.pdf");
+
+      secondCopy.resolve();
+      thirdCopy.resolve();
+      const result = await picking;
+      expect(result.files.map((file) => file.name)).toEqual(["a.pdf", "b.pdf"]);
+      expect(result.error).toBeNull();
     });
   });
 

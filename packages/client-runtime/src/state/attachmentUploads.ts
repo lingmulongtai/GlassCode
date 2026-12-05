@@ -29,13 +29,29 @@ export function attachmentUploadError(cause: unknown): AttachmentUploadError {
 }
 
 export type AttachmentUploadStatus =
+  /** Waiting for a per-environment concurrency permit before transferring bytes. */
+  | { readonly status: "queued"; readonly retrying?: true }
   /** `retrying` marks an upload started again after it failed. */
   | { readonly status: "uploading"; readonly progress: number; readonly retrying?: true }
   | { readonly status: "ready" }
   | { readonly status: "failed"; readonly reason: string };
 
+const DEFAULT_PROGRESS_THROTTLE_MS = 100;
+
+const queued = (retry: boolean): AttachmentUploadStatus =>
+  retry ? { status: "queued", retrying: true } : { status: "queued" };
+
 const uploading = (progress: number, retry: boolean): AttachmentUploadStatus =>
   retry ? { status: "uploading", progress, retrying: true } : { status: "uploading", progress };
+
+function normalizeUploadProgress(progress: number): number {
+  if (!Number.isFinite(progress)) return 0;
+  const clamped = Math.max(0, Math.min(1, progress));
+  const floored = Math.floor(clamped * 100);
+  // 0.29 * 100 is 28.999...; compare in fraction space so exact percents are not floored down.
+  const percent = (floored + 1) / 100 <= clamped ? floored + 1 : floored;
+  return percent / 100;
+}
 
 /** Equal by id; the request and retry flag only matter when starting a transfer. */
 class UploadKey<Request> implements Equal.Equal {
@@ -76,12 +92,23 @@ export function createAttachmentUploadRegistry<Request>(options: {
     uploadedId: string,
   ) => Effect.Effect<void, AttachmentUploadError>;
   readonly onChange?: (statuses: Readonly<Record<string, AttachmentUploadStatus>>) => void;
+  /** Minimum interval between progress notifications per file; defaults to 100ms (~10 Hz). */
+  readonly progressThrottleMs?: number;
+  readonly now?: () => number;
 }) {
+  const progressThrottleMs = Math.max(
+    0,
+    options.progressThrottleMs ?? DEFAULT_PROGRESS_THROTTLE_MS,
+  );
+  const now = options.now ?? Date.now;
   let statuses: Readonly<Record<string, AttachmentUploadStatus>> = {};
   function setStatus(key: string, status: AttachmentUploadStatus | undefined) {
     const previous = statuses[key];
     if (
       previous === status ||
+      (previous?.status === "queued" &&
+        status?.status === "queued" &&
+        previous.retrying === status.retrying) ||
       (previous?.status === "uploading" &&
         status?.status === "uploading" &&
         previous.progress === status.progress &&
@@ -115,14 +142,66 @@ export function createAttachmentUploadRegistry<Request>(options: {
   const transfer = (key: UploadKey<Request>, owner: object) => {
     const request = key.request!;
     return Effect.suspend(() => {
-      if (statuses[key.id]?.status !== "uploading") {
-        setOwnStatus(owner, key.id, uploading(0, key.retry));
-      }
-      return options.upload(request, (progress) =>
-        setOwnStatus(
-          owner,
-          key.id,
-          uploading(Math.floor(Math.max(0, Math.min(1, progress)) * 20) / 20, key.retry),
+      let lastEmitAt = Number.NEGATIVE_INFINITY;
+      let lastEmitted = 0;
+      let pendingProgress: number | null = null;
+      let throttleFiber: Fiber.Fiber<void, never> | null = null;
+      let active = true;
+
+      const clearThrottleTimer = () => {
+        if (throttleFiber !== null) {
+          Effect.runFork(Fiber.interrupt(throttleFiber));
+          throttleFiber = null;
+        }
+      };
+
+      const emitProgress = (value: number) => {
+        if (!active || disposed) return;
+        lastEmitted = Math.max(lastEmitted, value);
+        lastEmitAt = now();
+        pendingProgress = null;
+        setOwnStatus(owner, key.id, uploading(lastEmitted, key.retry));
+      };
+
+      const reportProgress = (rawProgress: number) => {
+        if (!active || disposed) return;
+        const normalized = Math.max(lastEmitted, normalizeUploadProgress(rawProgress));
+        if (normalized === lastEmitted && pendingProgress === null) return;
+        if (normalized >= 1 || progressThrottleMs === 0) {
+          clearThrottleTimer();
+          emitProgress(normalized);
+          return;
+        }
+        const elapsed = now() - lastEmitAt;
+        if (elapsed >= progressThrottleMs) {
+          clearThrottleTimer();
+          emitProgress(normalized);
+          return;
+        }
+        pendingProgress =
+          pendingProgress === null ? normalized : Math.max(pendingProgress, normalized);
+        if (throttleFiber === null) {
+          throttleFiber = Effect.runFork(
+            Effect.sleep(Math.max(0, progressThrottleMs - elapsed)).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  throttleFiber = null;
+                  if (pendingProgress !== null) emitProgress(pendingProgress);
+                }),
+              ),
+            ),
+          );
+        }
+      };
+
+      setOwnStatus(owner, key.id, uploading(0, key.retry));
+      return options.upload(request, reportProgress).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            active = false;
+            pendingProgress = null;
+            clearThrottleTimer();
+          }),
         ),
       );
     }).pipe(
@@ -142,7 +221,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
         lookup: Effect.fn("AttachmentUploads.lookup")(function* (key: UploadKey<Request>) {
           const owner = {};
           owners.set(key.id, owner);
-          setStatus(key.id, uploading(0, key.retry));
+          setStatus(key.id, queued(key.retry));
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               setOwnStatus(owner, key.id, undefined);

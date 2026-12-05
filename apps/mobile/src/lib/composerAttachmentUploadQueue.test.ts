@@ -112,6 +112,12 @@ describe("draft upload scope and offline submission", () => {
     expect(composerAttachmentUploadBlockReason(input)).toBeNull();
     expect(composerAttachmentsStillUploading(input)).toBe(true);
     expect(
+      composerAttachmentUploadBlockReason({ ...input, states: { [key]: { status: "queued" } } }),
+    ).toBeNull();
+    expect(
+      composerAttachmentsStillUploading({ ...input, states: { [key]: { status: "queued" } } }),
+    ).toBe(true);
+    expect(
       composerAttachmentsStillUploading({
         ...input,
         states: { [key]: { status: "uploading", progress: 0.6 } },

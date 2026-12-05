@@ -13,8 +13,15 @@ import {
   pickComposerFiles,
   pickComposerMedia,
   removePersistedComposerAttachmentFile,
+  type ComposerPickCallbacks,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
+import {
+  addPreparingComposerAttachments,
+  cancelPreparingComposerAttachment,
+  isPreparingComposerAttachmentCancelled,
+  removePreparingComposerAttachment,
+} from "./composer-preparing-attachments";
 import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
@@ -35,7 +42,7 @@ export function useComposerAttachmentActions(props: {
     key: string,
     signal: AbortSignal,
     attachments: ReadonlyArray<DraftComposerAttachment>,
-    insertion: ComposerDraftInsertion,
+    insertion?: ComposerDraftInsertion,
   ) => {
     if (signal.aborted) {
       await Promise.all(
@@ -51,6 +58,62 @@ export function useComposerAttachmentActions(props: {
   const withDraftOperation = async <T>(key: string, work: (signal: AbortSignal) => Promise<T>) => {
     const operation = startComposerDraftOperation(key);
     return work(operation.signal).finally(operation.finish);
+  };
+  const runStreamingPick = async (
+    key: string,
+    signal: AbortSignal,
+    insertion: ComposerDraftInsertion,
+    title: string,
+    pick: (callbacks: ComposerPickCallbacks) => Promise<{
+      readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+      readonly error: string | null;
+    }>,
+  ) => {
+    const activePlaceholderIds = new Set<string>();
+    let streamedCount = 0;
+    let rejectedCount = 0;
+    let usedInitialInsertion = false;
+    const onAbort = () => {
+      for (const id of activePlaceholderIds) {
+        cancelPreparingComposerAttachment(key, id);
+      }
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    return pick({
+      onAssetsSelected: (placeholders) => {
+        if (signal.aborted) return;
+        for (const placeholder of placeholders) {
+          activePlaceholderIds.add(placeholder.id);
+        }
+        addPreparingComposerAttachments(key, placeholders);
+      },
+      onAssetPrepared: async (placeholderId, attachment) => {
+        streamedCount += 1;
+        activePlaceholderIds.delete(placeholderId);
+        removePreparingComposerAttachment(key, placeholderId);
+        const nextInsertion = usedInitialInsertion ? undefined : insertion;
+        usedInitialInsertion = true;
+        rejectedCount += await append(key, signal, [attachment], nextInsertion);
+      },
+      onAssetSettled: (placeholderId) => {
+        activePlaceholderIds.delete(placeholderId);
+        removePreparingComposerAttachment(key, placeholderId);
+      },
+      isAssetCancelled: (placeholderId) =>
+        signal.aborted || isPreparingComposerAttachmentCancelled(placeholderId),
+    })
+      .then(async (result) => {
+        if (streamedCount === 0 && result.attachments.length > 0) {
+          rejectedCount += await append(key, signal, result.attachments, insertion);
+        }
+        report(title, result.error, rejectedCount);
+      })
+      .finally(() => {
+        signal.removeEventListener("abort", onAbort);
+        for (const id of activePlaceholderIds) {
+          removePreparingComposerAttachment(key, id);
+        }
+      });
   };
   const report = (title: string, error: string | null | undefined, rejected: number) => {
     const problems = [
@@ -72,14 +135,17 @@ export function useComposerAttachmentActions(props: {
     if (!key || props.locked) return;
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
-      const result = await pickComposerMedia({
-        existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
-        maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
-      });
-      report(
+      await runStreamingPick(
+        key,
+        signal,
+        insertion,
         m(msg("Could not attach photo or video")),
-        result.error,
-        await append(key, signal, result.attachments, insertion),
+        (callbacks) =>
+          pickComposerMedia({
+            existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
+            maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+            ...callbacks,
+          }),
       );
     });
   };
@@ -96,14 +162,19 @@ export function useComposerAttachmentActions(props: {
     }
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
-      const result = await pickComposerFiles({
-        existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
-        maxBytes,
-      });
-      report(
+      await runStreamingPick(
+        key,
+        signal,
+        insertion,
         m(msg("Could not attach file")),
-        result.error,
-        await append(key, signal, result.files, insertion),
+        async (callbacks) => {
+          const result = await pickComposerFiles({
+            existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
+            maxBytes,
+            ...callbacks,
+          });
+          return { attachments: result.files, error: result.error };
+        },
       );
     });
   };

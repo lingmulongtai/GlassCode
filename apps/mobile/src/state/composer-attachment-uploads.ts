@@ -19,6 +19,7 @@ import {
   composerAttachmentUploadKey,
   composerDraftEnvironmentId,
   canUploadComposerAttachment,
+  type ComposerAttachmentUploadPhase,
   type ComposerAttachmentUploadState,
 } from "../lib/composerAttachmentUploadQueue";
 import { appAtomRegistry } from "./atom-registry";
@@ -53,10 +54,97 @@ export {
 export const composerAttachmentUploadsAtom = Atom.make<
   Readonly<Record<string, ComposerAttachmentUploadState>>
 >({}).pipe(Atom.keepAlive);
+
+function toUploadPhase(state: ComposerAttachmentUploadState): ComposerAttachmentUploadPhase {
+  switch (state.status) {
+    case "queued":
+      return state.retrying ? { status: "queued", retrying: true } : { status: "queued" };
+    case "uploading":
+      return state.retrying ? { status: "uploading", retrying: true } : { status: "uploading" };
+    case "ready":
+      return state;
+    case "failed":
+      return state;
+  }
+}
+
+function sameUploadPhase(
+  a: ComposerAttachmentUploadPhase | undefined,
+  b: ComposerAttachmentUploadPhase | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.status !== b.status) return false;
+  if (
+    (a.status === "queued" || a.status === "uploading") &&
+    (b.status === "queued" || b.status === "uploading")
+  ) {
+    return a.retrying === b.retrying;
+  }
+  if (a.status === "failed" && b.status === "failed") {
+    return a.reason === b.reason;
+  }
+  return true;
+}
+
+function sameUploadPhases(
+  a: Readonly<Record<string, ComposerAttachmentUploadPhase>>,
+  b: Readonly<Record<string, ComposerAttachmentUploadPhase>>,
+): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const key of keys) {
+    if (!sameUploadPhase(a[key], b[key])) return false;
+  }
+  return true;
+}
+
+function sameUploadState(
+  a: ComposerAttachmentUploadState | undefined,
+  b: ComposerAttachmentUploadState | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.status !== b.status) return false;
+  if (a.status === "uploading" && b.status === "uploading") {
+    return a.progress === b.progress && a.retrying === b.retrying;
+  }
+  if (a.status === "queued" && b.status === "queued") {
+    return a.retrying === b.retrying;
+  }
+  if (a.status === "failed" && b.status === "failed") {
+    return a.reason === b.reason;
+  }
+  return true;
+}
+
+/**
+ * Coarse phase map without numeric progress, so composer chrome and the text input do not
+ * re-render on upload progress ticks.
+ */
+export const composerAttachmentUploadPhasesAtom = Atom.make((get) => {
+  const states = get(composerAttachmentUploadsAtom);
+  const phases: Record<string, ComposerAttachmentUploadPhase> = {};
+  for (const [key, state] of Object.entries(states)) {
+    phases[key] = toUploadPhase(state);
+  }
+  return phases as Readonly<Record<string, ComposerAttachmentUploadPhase>>;
+}).pipe(Atom.withEquality(sameUploadPhases));
+
 const uploadStateAtom = Atom.family((key: string) =>
-  Atom.map(composerAttachmentUploadsAtom, (states) => states[key]),
+  Atom.map(composerAttachmentUploadsAtom, (states) => states[key]).pipe(
+    Atom.withEquality(sameUploadState),
+  ),
+);
+const hasActiveUploadAtom = Atom.family((key: string) =>
+  Atom.map(composerAttachmentUploadPhasesAtom, (phases) => {
+    const phase = phases[key];
+    return phase !== undefined && phase.status !== "ready";
+  }),
 );
 let uploadQueue: ReturnType<typeof createComposerUploadRegistry> | null = null;
+
+export function useComposerAttachmentUploadPhases() {
+  return useAtomValue(composerAttachmentUploadPhasesAtom);
+}
 
 export function useComposerAttachmentUploadState(
   environmentId: EnvironmentId | undefined,
@@ -64,6 +152,17 @@ export function useComposerAttachmentUploadState(
 ) {
   return useAtomValue(
     uploadStateAtom(environmentId ? composerAttachmentUploadKey(environmentId, attachmentId) : ""),
+  );
+}
+
+export function useComposerAttachmentHasActiveUpload(
+  environmentId: EnvironmentId | undefined,
+  attachmentId: string,
+): boolean {
+  return useAtomValue(
+    hasActiveUploadAtom(
+      environmentId ? composerAttachmentUploadKey(environmentId, attachmentId) : "",
+    ),
   );
 }
 

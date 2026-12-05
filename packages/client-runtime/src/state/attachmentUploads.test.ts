@@ -36,11 +36,17 @@ function createQueue(options: {
   ) => Effect.Effect<void, AttachmentUploadError>;
   readonly onChange: (statuses: Readonly<Record<string, AttachmentUploadStatus>>) => void;
   readonly concurrencyPerEnvironment?: number;
+  readonly progressThrottleMs?: number;
+  readonly now?: () => number;
 }) {
   return createAttachmentUploadRegistry<UploadRequest>({
     key: (candidate) => uploadKey(candidate.environmentId, candidate.attachment.id),
     environmentId: (candidate) => candidate.environmentId,
     concurrencyPerEnvironment: options.concurrencyPerEnvironment ?? 3,
+    ...(options.progressThrottleMs !== undefined
+      ? { progressThrottleMs: options.progressThrottleMs }
+      : {}),
+    ...(options.now ? { now: options.now } : {}),
     upload: (candidate, report) =>
       Effect.tryPromise({
         try: (signal) => options.upload(candidate, signal, report),
@@ -209,7 +215,7 @@ describe("attachment upload registry", () => {
       status: "failed",
       reason: "Server unavailable",
     });
-    expect(progress).toEqual([0, 0.1, 1]);
+    expect(progress).toEqual([0, 0.12, 1]);
     upload.mockImplementationOnce(async (_request, _signal, report) => {
       report(0.5);
       return "uploaded";
@@ -312,4 +318,145 @@ describe("attachment upload registry", () => {
       queue.dispose();
     }),
   );
+
+  it("marks excess uploads as queued until a concurrency slot frees up, and cancels queued removals", async () => {
+    const gates = new Map<string, ReturnType<typeof Promise.withResolvers<string>>>();
+    const firstTwoStarted = Promise.withResolvers<void>();
+    const thirdStarted = Promise.withResolvers<void>();
+    let statuses: Readonly<Record<string, AttachmentUploadStatus>> = {};
+    const upload = vi.fn(async (input: UploadRequest) => {
+      const gate = Promise.withResolvers<string>();
+      gates.set(input.attachment.id, gate);
+      if (gates.size === 2) firstTwoStarted.resolve();
+      if (gates.size === 3) thirdStarted.resolve();
+      return gate.promise;
+    });
+    const queue = createQueue({
+      upload,
+      concurrencyPerEnvironment: 2,
+      onChange: (next) => {
+        statuses = next;
+      },
+    });
+    const r1 = request("one");
+    const r2 = request("two");
+    const r3 = request("three");
+    const r4 = request("four");
+    queue.sync([r1, r2, r3, r4]);
+    await firstTwoStarted.promise;
+
+    expect(statuses[uploadKey(environmentId, "one")]).toEqual({ status: "uploading", progress: 0 });
+    expect(statuses[uploadKey(environmentId, "two")]).toEqual({ status: "uploading", progress: 0 });
+    expect(statuses[uploadKey(environmentId, "three")]).toEqual({ status: "queued" });
+    expect(statuses[uploadKey(environmentId, "four")]).toEqual({ status: "queued" });
+
+    // Removing a queued upload drops it without ever invoking its transport.
+    queue.sync([r1, r2, r3]);
+    expect(statuses[uploadKey(environmentId, "four")]).toBeUndefined();
+
+    gates.get("one")!.resolve("uploaded-1");
+    await thirdStarted.promise;
+    expect(statuses[uploadKey(environmentId, "three")]).toEqual({
+      status: "uploading",
+      progress: 0,
+    });
+
+    gates.get("two")!.resolve("uploaded-2");
+    gates.get("three")!.resolve("uploaded-3");
+    await queue.settled();
+
+    expect(upload).toHaveBeenCalledTimes(3);
+    expect(statuses[uploadKey(environmentId, "three")]).toEqual({ status: "ready" });
+    queue.dispose();
+  });
+
+  it("throttles per-file progress updates, flushes the trailing value and 100%, and cleans up on cancel", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000);
+      const gate = Promise.withResolvers<string>();
+      let reportProgress: ((progress: number) => void) | undefined;
+      const reported: number[] = [];
+      const cancelledAfterRemoval: AttachmentUploadStatus[] = [];
+      let cancelledRemoved = false;
+      let latestStatus: AttachmentUploadStatus | undefined;
+
+      const upload = vi.fn(
+        async (
+          _request: UploadRequest,
+          signal: AbortSignal,
+          report: (progress: number) => void,
+        ) => {
+          reportProgress = report;
+          signal.addEventListener("abort", () => gate.reject(new Error("aborted")), { once: true });
+          return gate.promise;
+        },
+      );
+      const queue = createQueue({
+        upload,
+        progressThrottleMs: 100,
+        onChange: (next) => {
+          latestStatus = next[uploadKey(environmentId, "large")];
+          if (latestStatus?.status === "uploading") {
+            reported.push(latestStatus.progress);
+          }
+          const cancelled = next[uploadKey(environmentId, "cancelled")];
+          if (cancelledRemoved && cancelled) {
+            cancelledAfterRemoval.push(cancelled);
+          }
+        },
+      });
+
+      queue.sync([request("large")]);
+      await Promise.resolve();
+      expect(reported).toEqual([0]);
+
+      // First progress emits immediately; rapid updates within 100ms coalesce into one trailing emit.
+      reportProgress!(0.1);
+      await vi.advanceTimersByTimeAsync(20);
+      reportProgress!(0.15);
+      await vi.advanceTimersByTimeAsync(20);
+      reportProgress!(0.29);
+      expect(reported).toEqual([0, 0.1]);
+
+      await vi.advanceTimersByTimeAsync(60);
+      expect(reported).toEqual([0, 0.1, 0.29]);
+
+      // Another burst before 100% is flushed immediately when 1.0 arrives.
+      await vi.advanceTimersByTimeAsync(30);
+      reportProgress!(0.55);
+      expect(reported).toEqual([0, 0.1, 0.29]);
+      await vi.advanceTimersByTimeAsync(10);
+      reportProgress!(1);
+      expect(reported).toEqual([0, 0.1, 0.29, 1]);
+
+      // Cancelling while a trailing timer is armed must not emit after removal.
+      const cancelGate = Promise.withResolvers<string>();
+      let reportSecond: ((progress: number) => void) | undefined;
+      upload.mockImplementationOnce(async (_request, signal, report) => {
+        reportSecond = report;
+        signal.addEventListener("abort", () => cancelGate.reject(new Error("aborted")), {
+          once: true,
+        });
+        return cancelGate.promise;
+      });
+      const second = request("cancelled");
+      queue.sync([request("large"), second]);
+      await Promise.resolve();
+      reportSecond!(0.2);
+      await vi.advanceTimersByTimeAsync(10);
+      reportSecond!(0.4);
+      cancelledRemoved = true;
+      queue.sync([request("large")]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(queue.status(uploadKey(environmentId, "cancelled"))).toBeUndefined();
+      expect(cancelledAfterRemoval).toEqual([]);
+
+      gate.resolve("uploaded");
+      await queue.settled();
+      queue.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
