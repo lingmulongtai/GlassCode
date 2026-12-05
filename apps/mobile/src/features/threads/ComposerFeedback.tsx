@@ -4,10 +4,11 @@ import {
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
 import { useGT, useMessages } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 
 export function ComposerFeedback({
@@ -21,45 +22,61 @@ export function ComposerFeedback({
   const m = useMessages();
   const notice = codexFeedbackNotice(submission, m);
   if (!notice) return null;
-  return (
-    <View className="px-4 pb-3">
-      <View className="gap-2 rounded-[20px] border-continuous bg-card p-4">
-        <View className="flex-row items-center gap-3">
-          <Text accessibilityLiveRegion="polite" className="min-w-0 flex-1 text-sm text-foreground">
-            {notice.title}
-          </Text>
-          {submission.status !== "uploading" ? (
-            <Pressable
-              accessibilityLabel={gt("Dismiss feedback notice")}
-              accessibilityRole="button"
-              hitSlop={12}
-              onPress={onDismiss}
-              className="p-1 active:opacity-60"
-            >
-              <SymbolView
-                name="xmark"
-                size={14}
-                tintColorClassName="accent-icon-muted"
-                type="monochrome"
-              />
-            </Pressable>
-          ) : null}
-        </View>
-        {notice.description ? (
-          <Text selectable className="text-xs text-foreground-muted">
-            {notice.description}
-          </Text>
-        ) : null}
-        {submission.status === "sent" ? (
-          <Button
-            label={gt("Copy ID")}
-            tone="text"
-            onPress={() =>
-              copyTextWithHaptic(submission.feedbackId, { target: "Codex feedback thread ID" })
-            }
-          />
+  const content = (
+    <>
+      <View className="flex-row items-center gap-3">
+        <Text accessibilityLiveRegion="polite" className="min-w-0 flex-1 text-sm text-foreground">
+          {notice.title}
+        </Text>
+        {submission.status !== "uploading" ? (
+          <Pressable
+            accessibilityLabel={gt("Dismiss feedback notice")}
+            accessibilityRole="button"
+            hitSlop={12}
+            onPress={onDismiss}
+            className="p-1 active:opacity-60"
+          >
+            <SymbolView
+              name="xmark"
+              size={14}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+          </Pressable>
         ) : null}
       </View>
+      {notice.description ? (
+        <Text selectable className="text-xs text-foreground-muted">
+          {notice.description}
+        </Text>
+      ) : null}
+      {submission.status === "sent" ? (
+        <Button
+          label={gt("Copy ID")}
+          tone="text"
+          onPress={() =>
+            copyTextWithHaptic(submission.feedbackId, { target: "Codex feedback thread ID" })
+          }
+        />
+      ) : null}
+    </>
+  );
+  return (
+    <View className="px-4 pb-3">
+      {Platform.OS === "android" ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={20}
+          blurRadius={16}
+          refraction={0.18}
+          className="gap-2 p-4"
+        >
+          {content}
+        </GlassSurface>
+      ) : (
+        <View className="gap-2 rounded-[20px] border-continuous bg-card p-4">{content}</View>
+      )}
     </View>
   );
 }

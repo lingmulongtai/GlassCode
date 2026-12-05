@@ -2,9 +2,10 @@ import { Button } from "../../components/ui/Button";
 import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { cn } from "../../lib/cn";
 import { AppText as Text } from "../../components/ui/AppText";
 
@@ -19,8 +20,8 @@ export function ProjectCloneBanner(props: {
   const { clone } = props;
   const name = projectCloneDisplayName(clone);
   if (clone.phase === "running") {
-    return (
-      <View className="flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-3">
+    const runningContent = (
+      <>
         <AppActivityIndicator size="small" />
         <View className="min-w-0 flex-1">
           <Text className="font-t3-medium text-sm" numberOfLines={1}>
@@ -33,6 +34,25 @@ export function ProjectCloneBanner(props: {
           </Text>
         </View>
         <BannerAction label={gt("Cancel")} onPress={props.onCancel} />
+      </>
+    );
+    if (Platform.OS === "android") {
+      return (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={16}
+          blurRadius={16}
+          refraction={0.18}
+          className="flex-row items-center gap-3 border border-border px-3.5 py-3"
+        >
+          {runningContent}
+        </GlassSurface>
+      );
+    }
+    return (
+      <View className="flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-3">
+        {runningContent}
       </View>
     );
   }

@@ -14,9 +14,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import type { PendingApproval } from "../../lib/threadActivity";
 
 export interface PendingApprovalCardProps {
@@ -48,8 +49,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
-  return (
-    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
+  const content = (
+    <>
       <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
         <T>Approval needed</T>
       </Text>
@@ -144,7 +145,24 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           <T>This connection cannot respond to approvals.</T>
         </Text>
       ) : null}
-    </View>
+    </>
+  );
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={20}
+        blurRadius={16}
+        refraction={0.18}
+        className="gap-2.5 border border-border p-4"
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+  return (
+    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">{content}</View>
   );
 }
 

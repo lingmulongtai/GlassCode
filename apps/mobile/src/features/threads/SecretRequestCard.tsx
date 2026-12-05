@@ -25,7 +25,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { View, type ColorValue } from "react-native";
+import { Platform, View, type ColorValue } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -37,6 +37,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -148,8 +149,8 @@ function PendingSecretRequestForm(props: {
       : reference.trim().length > 0;
   const link = secretRequestLink(item);
 
-  return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+  const content = (
+    <>
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">{item.label}</Text>
         {item.reason.trim() ? (
@@ -293,6 +294,25 @@ function PendingSecretRequestForm(props: {
           onPress={() => void send({ type: "decline" })}
         />
       </View>
+    </>
+  );
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={20}
+        blurRadius={16}
+        refraction={0.18}
+        className="mb-3 gap-3 border border-border p-4"
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+  return (
+    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+      {content}
     </View>
   );
 }

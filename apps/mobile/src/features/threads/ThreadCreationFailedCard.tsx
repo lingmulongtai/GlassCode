@@ -1,16 +1,17 @@
 import { T, useGT } from "gt-react-native";
-import { Button } from "../../components/ui/Button";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 
 export function ThreadCreationFailedCard(props: {
   readonly reason: string;
   readonly onEditTask: () => void;
 }) {
   const gt = useGT();
-  return (
-    <View className="gap-2.5 rounded-[20px] border border-border-subtle bg-card-alt p-4">
+  const content = (
+    <>
       <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-danger-foreground">
         <T>Could not start task</T>
       </Text>
@@ -23,6 +24,25 @@ export function ThreadCreationFailedCard(props: {
       <View className="flex-row">
         <Button label={gt("Edit task")} tone="primary" onPress={props.onEditTask} />
       </View>
+    </>
+  );
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={20}
+        blurRadius={16}
+        refraction={0.18}
+        className="gap-2.5 border border-border-subtle p-4"
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+  return (
+    <View className="gap-2.5 rounded-[20px] border border-border-subtle bg-card-alt p-4">
+      {content}
     </View>
   );
 }
