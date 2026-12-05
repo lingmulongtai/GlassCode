@@ -5180,6 +5180,8 @@
   "548123cb74c4abcf": "Användningsgränser är inte tillgängliga",
   "b0eadfef07c14ecb": "Leverantören rapporterar för närvarande inga gränser.",
   "da39f97188187260": "Bifogar inklistrad text",
+  "7b741e0d30d21f02": "Behåll · {tokens}",
+  "49966a2758c09cb5": "Komprimera · {tokens}",
   "ec69e0a9202da9d3": "Nästa sändning behåller alla {tokens} token historik",
   "e5911cda35b05b57": "Nästa sändning komprimerar först {tokens} token historik",
   "ad83e67ab7244b26": "Komprimerar först",

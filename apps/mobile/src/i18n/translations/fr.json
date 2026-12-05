@@ -5174,6 +5174,8 @@
   "548123cb74c4abcf": "Limites d’utilisation indisponibles",
   "b0eadfef07c14ecb": "Ce fournisseur ne signale pas de limites actuellement.",
   "da39f97188187260": "Ajout du texte collé",
+  "7b741e0d30d21f02": "Conserver · {tokens}",
+  "49966a2758c09cb5": "Compacter · {tokens}",
   "ec69e0a9202da9d3": "Le prochain envoi conserve les {tokens} tokens d’historique",
   "e5911cda35b05b57": "Le prochain envoi compacte d’abord {tokens} tokens d’historique",
   "ad83e67ab7244b26": "Compacte d’abord",

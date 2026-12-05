@@ -5173,6 +5173,8 @@
   "548123cb74c4abcf": "Límites de uso no disponibles",
   "b0eadfef07c14ecb": "Este proveedor no informa de límites actualmente.",
   "da39f97188187260": "Adjuntando texto pegado",
+  "7b741e0d30d21f02": "Conservar · {tokens}",
+  "49966a2758c09cb5": "Compactar · {tokens}",
   "ec69e0a9202da9d3": "El próximo envío conserva los {tokens} tokens del historial",
   "e5911cda35b05b57": "El próximo envío compacta primero {tokens} tokens del historial",
   "ad83e67ab7244b26": "Compacta primero",

@@ -5182,6 +5182,8 @@
   "548123cb74c4abcf": "Limity użycia niedostępne",
   "b0eadfef07c14ecb": "Ten dostawca obecnie nie zgłasza limitów.",
   "da39f97188187260": "Załączanie wklejonego tekstu",
+  "7b741e0d30d21f02": "Zachowaj · {tokens}",
+  "49966a2758c09cb5": "Kompaktuj · {tokens}",
   "ec69e0a9202da9d3": "Następne wysłanie zachowuje wszystkie {tokens} tokenów historii",
   "e5911cda35b05b57": "Następne wysłanie zaczyna od skompaktowania {tokens} tokenów historii",
   "ad83e67ab7244b26": "Najpierw kompaktuje",

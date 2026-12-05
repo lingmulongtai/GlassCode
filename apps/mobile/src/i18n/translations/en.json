@@ -5182,6 +5182,8 @@
   "548123cb74c4abcf": "Usage limits unavailable",
   "b0eadfef07c14ecb": "This provider does not currently report limits.",
   "da39f97188187260": "Attaching pasted text",
+  "7b741e0d30d21f02": "Keep · {tokens}",
+  "49966a2758c09cb5": "Compact · {tokens}",
   "ec69e0a9202da9d3": "Next send keeps all {tokens} tokens of history",
   "e5911cda35b05b57": "Next send compacts {tokens} tokens of history first",
   "ad83e67ab7244b26": "Compacts first",

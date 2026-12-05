@@ -5174,6 +5174,8 @@
   "548123cb74c4abcf": "Limites de uso indisponíveis",
   "b0eadfef07c14ecb": "Este provedor não informa limites no momento.",
   "da39f97188187260": "Anexando texto colado",
+  "7b741e0d30d21f02": "Manter · {tokens}",
+  "49966a2758c09cb5": "Compactar · {tokens}",
   "ec69e0a9202da9d3": "O próximo envio mantém todos os {tokens} tokens do histórico",
   "e5911cda35b05b57": "O próximo envio compacta {tokens} tokens do histórico primeiro",
   "ad83e67ab7244b26": "Compacta primeiro",
