@@ -16,7 +16,7 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
 +    for (index in 0 until group.childCount) {
 +      val child = group.getChildAt(index)
 +      if (child.isNestedScrollingEnabled) return true
-+      if (child is ViewGroup && hasNestedScrollingDescendant(child)) return true
++      if (child is ViewGroup && child !is TouchDispatchingRootViewGroup && hasNestedScrollingDescendant(child)) return true
 +    }
 +    return false
 +  }

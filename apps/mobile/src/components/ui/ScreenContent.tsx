@@ -14,7 +14,10 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { nativeArgbColor, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { BottomSheetContext } from "./BottomSheetContext";
-import { useHasHostedGlassBackdropScope } from "./GlassHeaderOverlayContext";
+import {
+  GlassBackdropScopeHostedContext,
+  useHasHostedGlassBackdropScope,
+} from "./GlassHeaderOverlayContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 const NOOP_SUBSCRIBE = () => () => {};
@@ -138,7 +141,7 @@ export function ScreenContent({
       veilColor={nativeArgbColor(androidSurfaceBackground)}
       style={{ flex: 1 }}
     >
-      {content}
+      <GlassBackdropScopeHostedContext value={true}>{content}</GlassBackdropScopeHostedContext>
     </T3GlassBackdropScopeView>
   );
 }

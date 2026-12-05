@@ -1,6 +1,6 @@
 import type { MenuAction, MenuComponentProps } from "@react-native-menu/menu";
 import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
-import { use, useCallback, useRef, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import type {
   AccessibilityProps,
   PressableProps,
@@ -199,7 +199,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
 
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
-  const close = () => {
+  const close = useCallback(() => {
     const nextSessionId = allocateMenuSessionId();
     setMenu((current) => {
       if (current.phase === "closed" || current.phase === "closing") return current;
@@ -208,7 +208,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
       }
       return { ...current, phase: "closing", sessionId: nextSessionId };
     });
-  };
+  }, []);
   const finishClose = useCallback((closingSessionId: number) => {
     setMenu((current) =>
       current.phase === "closing" && current.sessionId === closingSessionId
@@ -216,10 +216,21 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
         : current,
     );
   }, []);
-  // The in-window menu is pinned to the trigger's spot above the keyboard, which is stale once it hides.
-  if (menu.phase === "open" && menu.anchor.keyboardWasVisible && !keyboardVisible) {
-    close();
-  }
+  const shouldCloseForKeyboardDismiss =
+    menu.phase === "open" && menu.anchor.keyboardWasVisible && !keyboardVisible;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses an open menu pinned above the keyboard once the OS hides the soft keyboard
+  useEffect(() => {
+    if (!shouldCloseForKeyboardDismiss) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        close();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [close, shouldCloseForKeyboardDismiss]);
 
   const open = () => {
     if (anchorNode === null) return;

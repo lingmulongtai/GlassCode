@@ -78,7 +78,11 @@ class AgentLocalMonitorService : Service() {
         .putExtra(EXTRA_SCHEME, scheme)
         .putExtra(EXTRA_DISMISS_LABEL, dismissLabel.ifBlank { "Dismiss" }.take(40))
       return runCatching {
-        ContextCompat.startForegroundService(context, intent)
+        if (isRunning) {
+          context.startService(intent)
+        } else {
+          ContextCompat.startForegroundService(context, intent)
+        }
         true
       }.getOrDefault(false)
     }
@@ -106,11 +110,43 @@ class AgentLocalMonitorService : Service() {
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private val autoStopRunnable = Runnable { stopSelf() }
+  private var isInForeground = false
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  private fun foregroundServiceType(): Int =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+    } else {
+      0
+    }
+
+  private fun promoteMinimalForeground() {
+    AgentNotifications.channels(this)
+    val notification = NotificationCompat.Builder(this, AgentNotifications.ACTIVITY_CHANNEL)
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .setOnlyAlertOnce(true)
+      .setSilent(true)
+      .setSmallIcon(R.drawable.agent_activity_mark)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setShowWhen(false)
+      .build()
+    val started = runCatching {
+      ServiceCompat.startForeground(this, LOCAL_MONITOR_ID, notification, foregroundServiceType())
+    }.isSuccess
+    if (started) {
+      isInForeground = true
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      isInForeground = false
+    }
+  }
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent == null || intent.action == ACTION_STOP || dismissedUntilIdle) {
+      if (!isInForeground) {
+        promoteMinimalForeground()
+      }
+      isRunning = false
       stopSelf()
       return START_NOT_STICKY
     }
@@ -145,19 +181,15 @@ class AgentLocalMonitorService : Service() {
       builder.setContentText(body)
     }
 
-    val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
-    } else {
-      0
-    }
     val started = runCatching {
-      ServiceCompat.startForeground(this, LOCAL_MONITOR_ID, builder.build(), fgsType)
+      ServiceCompat.startForeground(this, LOCAL_MONITOR_ID, builder.build(), foregroundServiceType())
     }.isSuccess
     if (!started) {
       stopSelf()
       return START_NOT_STICKY
     }
 
+    isInForeground = true
     isRunning = true
     mainHandler.removeCallbacks(autoStopRunnable)
     mainHandler.postDelayed(autoStopRunnable, AUTO_STOP_MS)
@@ -167,6 +199,7 @@ class AgentLocalMonitorService : Service() {
   override fun onDestroy() {
     mainHandler.removeCallbacks(autoStopRunnable)
     isRunning = false
+    isInForeground = false
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     super.onDestroy()
   }

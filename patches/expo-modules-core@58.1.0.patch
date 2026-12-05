@@ -10,16 +10,17 @@ index c732ab419395526d42a51df664e63afe88a79302..2e3f40e1f966167584ceb853faad8f84
  import androidx.annotation.UiThread
  import com.facebook.react.uimanager.BackgroundStyleApplicator
  import com.facebook.react.uimanager.StateWrapper
-@@ -47,12 +48,27 @@ abstract class ExpoView(
+@@ -47,12 +48,33 @@ abstract class ExpoView(
      layout(left, top, right, bottom)
    }
  
 +  private var isLayoutScheduled = false
++  private var isRunningLayout = false
 +
    override fun requestLayout() {
      super.requestLayout()
 -    if (shouldUseAndroidLayout) {
-+    if (shouldUseAndroidLayout && !isLayoutScheduled) {
++    if (shouldUseAndroidLayout && !isLayoutScheduled && !isRunningLayout) {
        // We need to force measure and layout, because React Native doesn't do it for us.
 -      post { measureAndLayout() }
 +      // A posted layout runs after the frame being prepared is drawn, so a view that changes in a
@@ -32,11 +33,16 @@ index c732ab419395526d42a51df664e63afe88a79302..2e3f40e1f966167584ceb853faad8f84
 +  }
 +
 +  private fun runScheduledLayout() {
-+    if (!isLayoutScheduled) {
++    if (!isLayoutScheduled || isRunningLayout) {
 +      return
      }
 +    isLayoutScheduled = false
-+    measureAndLayout()
++    isRunningLayout = true
++    try {
++      measureAndLayout()
++    } finally {
++      isRunningLayout = false
++    }
    }
  
    override fun forceLayout() {
