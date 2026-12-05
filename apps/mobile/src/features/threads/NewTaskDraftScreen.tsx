@@ -1102,6 +1102,8 @@ export function NewTaskDraftScreen(props: {
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
+          onSelectModel: (option) => flow.setSelectedModelKey(option.key, option.selection.options),
+          onUpdateModelOptions: flow.setSelectedModelOptions,
         }}
         canOperateThread={canOperate}
         selectedThread={thread}

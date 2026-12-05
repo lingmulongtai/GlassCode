@@ -54,12 +54,14 @@ import {
 import type {
   EnvironmentId,
   MessageId,
+  ProviderOptionSelection,
   RuntimeRequestId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
   UsageLimitsReport,
   RunId,
 } from "@t3tools/contracts";
+import type { ModelOption } from "../../lib/modelOptions";
 import {
   appendCodexArtifactTemplateUsePrompt,
   type CodexArtifactTemplate,
@@ -246,6 +248,10 @@ export interface ThreadDetailScreenProps {
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
+    readonly onSelectModel?: (option: ModelOption) => void;
+    readonly onUpdateModelOptions?: (
+      options: ReadonlyArray<ProviderOptionSelection> | undefined,
+    ) => void;
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly canOperateThread: boolean;
@@ -2047,6 +2053,12 @@ function ThreadDetailBody(
                         onResumeQueue={props.onResumeQueue}
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
+                        {...(props.draftMode?.onSelectModel
+                          ? { onSelectModel: props.draftMode.onSelectModel }
+                          : {})}
+                        {...(props.draftMode?.onUpdateModelOptions
+                          ? { onUpdateModelOptions: props.draftMode.onUpdateModelOptions }
+                          : {})}
                         canSwitchProvider={props.canSwitchThreadProvider}
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}

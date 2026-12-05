@@ -19,6 +19,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
+  type ProviderOptionSelection,
   type ServerConfig as T3ServerConfig,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
@@ -98,7 +99,14 @@ import {
   buildModelOptions,
   isModelSelectionUnavailable,
   serverConfigForCwd,
+  withStoredThreadModelOptions,
+  type ModelOption,
 } from "../../lib/modelOptions";
+import { selectThreadModel } from "../../state/thread-model-selection";
+import {
+  rememberModelOptions,
+  withRememberedModelOptions,
+} from "../../state/use-model-option-memory";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
@@ -113,6 +121,7 @@ import {
 } from "./composerSendPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
+import { ComposerModelQuickPopover } from "./ComposerModelQuickPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
@@ -200,6 +209,10 @@ export interface ThreadComposerProps {
     stillSendable?: () => boolean,
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
+  readonly onSelectModel?: (option: ModelOption) => void;
+  readonly onUpdateModelOptions?: (
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => void;
   readonly canSwitchProvider: boolean;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
@@ -725,6 +738,50 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const openSettings = () => {
     settingsSheetPresentation.open();
   };
+  const handleQuickSelectModel = (option: ModelOption) => {
+    if (props.onSelectModel) {
+      props.onSelectModel(option);
+      return;
+    }
+    if (props.isDraft) {
+      return;
+    }
+    selectThreadModel(
+      {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        draftKey: composerDraftKey,
+      },
+      withStoredThreadModelOptions(
+        withRememberedModelOptions(option.selection),
+        props.selectedThread.modelSelection,
+      ),
+    );
+  };
+  const handleQuickUpdateModelOptions = (
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => {
+    if (props.onUpdateModelOptions) {
+      props.onUpdateModelOptions(options);
+      return;
+    }
+    if (props.isDraft) {
+      return;
+    }
+    rememberModelOptions(
+      currentModelSelection.instanceId,
+      currentModelSelection.model,
+      options ?? [],
+    );
+    selectThreadModel(
+      {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        draftKey: composerDraftKey,
+      },
+      { ...currentModelSelection, options },
+    );
+  };
 
   useFocusEffect(() => {
     if (!settingsRoutePresentedRef.current) {
@@ -803,19 +860,34 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
-    <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
-      <ComposerModelControl
-        size={usesLargeControls ? "large" : "regular"}
-        modelOption={currentModelOption}
-        selection={currentModelSelection}
-        provider={selectedProviderStatus?.driver}
-        reportedSelection={props.reportedModelSelection}
-        prompt={draftMessage}
-        surfaceColor={composerPanel}
-        iconOnly={!compactEditor.isExpanded}
-        onPress={openSettings}
-      />
-    </View>
+    <ComposerModelQuickPopover
+      className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}
+      serverConfig={props.serverConfig}
+      cwd={props.projectCwd}
+      projectId={props.selectedThread.projectId}
+      currentModelSelection={currentModelSelection}
+      reportedModelSelection={props.reportedModelSelection}
+      lockedProviderInstanceId={lockedProviderInstanceId}
+      prompt={draftMessage}
+      onChangePrompt={props.onChangeDraftMessage}
+      onSelectModel={handleQuickSelectModel}
+      onUpdateModelOptions={handleQuickUpdateModelOptions}
+      onOpenFullSettings={openSettings}
+    >
+      {(openQuickPopover) => (
+        <ComposerModelControl
+          size={usesLargeControls ? "large" : "regular"}
+          modelOption={currentModelOption}
+          selection={currentModelSelection}
+          provider={selectedProviderStatus?.driver}
+          reportedSelection={props.reportedModelSelection}
+          prompt={draftMessage}
+          surfaceColor={composerPanel}
+          iconOnly={!compactEditor.isExpanded}
+          onPress={openQuickPopover}
+        />
+      )}
+    </ComposerModelQuickPopover>
   );
 
   const compactBeforeSend =
