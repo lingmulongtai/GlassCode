@@ -88,9 +88,7 @@ vi.mock("../../native/T3LiquidGlass", () => ({
   T3GlassWallpaperView: (props: Record<string, unknown>) => {
     testState.wallpaperProps.push(props);
     return (
-      <div data-testid="glass-wallpaper" data-wallpaper-enabled={String(props.wallpaperEnabled)}>
-        {props.children as ReactNode}
-      </div>
+      <div data-testid="glass-wallpaper" data-wallpaper-enabled={String(props.wallpaperEnabled)} />
     );
   },
 }));
@@ -188,13 +186,11 @@ describe("AsciiAnimalsBackdrop", () => {
     );
   });
 
-  it("records the ASCII Animals WebView as the live wallpaper and restores the photo when disabled", () => {
+  it("unmounts T3GlassWallpaperView when ASCII Animals is active and restores it when disabled", () => {
     const { container, render } = createMountedRoot();
     render(<AndroidGlassWallpaperBackdrop />);
-    expect(
-      container.querySelector('[data-testid="glass-wallpaper"] [data-testid="ascii-webview"]'),
-    ).not.toBeNull();
-    expect(testState.wallpaperProps.at(-1)?.liveChildren).toBe(true);
+    expect(container.querySelector('[data-testid="ascii-webview"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="glass-wallpaper"]')).toBeNull();
 
     testState.asciiHook = {
       isReady: true,
@@ -205,7 +201,6 @@ describe("AsciiAnimalsBackdrop", () => {
     expect(container.querySelector('[data-testid="ascii-webview"]')).toBeNull();
     expect(container.querySelector('[data-testid="glass-wallpaper"]')).not.toBeNull();
     expect(testState.wallpaperProps.at(-1)?.wallpaperEnabled).toBe(true);
-    expect(testState.wallpaperProps.at(-1)?.liveChildren).toBe(false);
   });
 
   it("forwards tap coordinates only when tapInteraction is enabled", () => {

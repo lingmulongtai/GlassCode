@@ -40,7 +40,6 @@ export interface NativeGlassWallpaperProps extends ViewProps {
   readonly dark: boolean;
   readonly wallpaperEnabled: boolean;
   readonly imageUri?: string | null;
-  readonly liveChildren?: boolean;
 }
 
 export interface NativeGlassBackdropScopeProps extends ViewProps {

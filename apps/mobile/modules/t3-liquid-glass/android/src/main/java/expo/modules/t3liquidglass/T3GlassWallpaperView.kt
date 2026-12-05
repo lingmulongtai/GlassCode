@@ -11,7 +11,6 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
-import android.view.View
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import java.io.File
@@ -42,14 +41,6 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
       if (field == value) return
       field = value
       loadBitmapAsync(value)
-    }
-
-  /** Publishes React children (the ASCII Animals WebView) instead of the photo wallpaper. */
-  var liveChildren: Boolean = false
-    set(value) {
-      if (field == value) return
-      field = value
-      markBackdropDirty()
     }
 
   private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -127,51 +118,8 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     T3GlassBackdropRegistry.wallpaper.notifyPublished()
   }
 
-  override fun onDescendantInvalidated(child: View, target: View) {
-    super.onDescendantInvalidated(child, target)
-    // The child redraws its own RenderNode, which the slot node references; consumers only need
-    // to re-record their lens so the new WebView frame reaches their blur/AGSL layers.
-    if (liveChildren && backdropNode?.hasDisplayList() == true) {
-      T3GlassBackdropRegistry.wallpaper.bumpVersion()
-      scheduleNotifyPublished()
-    }
-  }
-
-  override fun dispatchDraw(canvas: Canvas) {
-    val node = backdropNode
-    if (!liveChildren || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || node == null ||
-      !canvas.isHardwareAccelerated || width <= 0 || height <= 0
-    ) {
-      super.dispatchDraw(canvas)
-      return
-    }
-    val recordedOk = runCatching {
-      T3GlassBackdropRegistry.wallpaper.isRecording = true
-      try {
-        node.setPosition(0, 0, width, height)
-        val recording = node.beginRecording(width, height)
-        try {
-          super.dispatchDraw(recording)
-        } finally {
-          node.endRecording()
-        }
-      } finally {
-        T3GlassBackdropRegistry.wallpaper.isRecording = false
-      }
-      getLocationInWindow(windowLocation)
-      T3GlassBackdropRegistry.wallpaper.updateSnapshot(node, windowLocation[0], windowLocation[1], width, height)
-      node.hasDisplayList()
-    }.getOrDefault(false)
-    if (recordedOk) {
-      canvas.drawRenderNode(node)
-      scheduleNotifyPublished()
-    } else {
-      super.dispatchDraw(canvas)
-    }
-  }
-
   override fun onDraw(canvas: Canvas) {
-    if (width <= 0 || height <= 0 || liveChildren) return
+    if (width <= 0 || height <= 0) return
     val node = backdropNode
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && canvas.isHardwareAccelerated) {
       val needsRecord = dirty || lastW != width || lastH != height || !node.hasDisplayList()

@@ -12,7 +12,9 @@ export function AndroidGlassWallpaperBackdrop() {
   const { wallpaper } = useLiquidGlass();
   const ascii = useAsciiAnimalsSettings();
 
-  const asciiEnabled = ascii.isReady && ascii.settings.enabled;
+  if (ascii.isReady && ascii.settings.enabled) {
+    return <AsciiAnimalsWebView settings={ascii.settings} />;
+  }
 
   return (
     <T3GlassWallpaperView
@@ -21,17 +23,14 @@ export function AndroidGlassWallpaperBackdrop() {
       dark={themeAppearance === "dark"}
       wallpaperEnabled={wallpaper.enabled}
       imageUri={wallpaper.fileUri}
-      liveChildren={asciiEnabled}
       style={[StyleSheet.absoluteFill, { zIndex: 0 }]}
-    >
-      {asciiEnabled ? <AsciiAnimalsWebView settings={ascii.settings} /> : null}
-    </T3GlassWallpaperView>
+    />
   );
 }
 
 /**
  * Full-screen root daily Unsplash wallpaper + scrim publishing the WALLPAPER RenderNode.
- * With ASCII Animals on, the same view records the live WebView instead so glass keeps refracting it.
+ * With ASCII Animals on, unmount the static wallpaper so glass cards stay translucent over it.
  */
 export function GlassWallpaperBackdrop() {
   if (Platform.OS !== "android") return null;
