@@ -10,6 +10,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
+import { ExternalUsageCard } from "./UsageLimitsPooled";
 
 export function ChatGptUsageSummary({
   selectedEnvironmentIds,
@@ -30,7 +31,7 @@ export function ChatGptUsageSummary({
   );
   if (!usage) return null;
   return (
-    <View className="gap-1">
+    <ExternalUsageCard>
       <View className="flex-row items-center justify-between gap-3">
         <View className="flex-row items-center gap-2">
           <ProviderIcon provider="codex" size={16} />
@@ -53,6 +54,6 @@ export function ChatGptUsageSummary({
           <Var>{usage.accounts.join(", ")}</Var>. Open ChatGPT with the account you connected.
         </T>
       </Text>
-    </View>
+    </ExternalUsageCard>
   );
 }

@@ -655,7 +655,7 @@ export function UsageLimitsSection({
         );
       })}
       {externalLinks.map((link) => (
-        <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
+        <ExternalUsageCard key={link.url}>
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
           <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
           {link.message ? (
@@ -670,7 +670,7 @@ export function UsageLimitsSection({
               <T>Manage usage</T>
             </Text>
           </Pressable>
-        </View>
+        </ExternalUsageCard>
       ))}
       {notices.length > 0 || failedLabels.length > 0 ? (
         <View
@@ -846,5 +846,23 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
         )}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+/** Over the wallpaper a bare outline is unreadable, so Android gives the card the same glass. */
+export function ExternalUsageCard(props: { readonly children: ReactNode }) {
+  return Platform.OS === "android" ? (
+    <GlassSurface
+      tuningGroup="containers"
+      backdropChannel="wallpaper"
+      cornerRadius={24}
+      blurRadius={16}
+      refraction={0.18}
+      className="gap-3 p-4"
+    >
+      {props.children}
+    </GlassSurface>
+  ) : (
+    <View className="gap-3 rounded-xl border border-border-subtle p-4">{props.children}</View>
   );
 }
