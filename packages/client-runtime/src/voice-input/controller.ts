@@ -400,21 +400,42 @@ export class VoiceInputController {
         return;
       }
 
-      try {
-        this.transcription = await runTranscriptionOperation(() =>
-          transcriber.prepare({ signal: abortController.signal }),
-        );
-      } catch (error) {
+      let prepareFailed = false;
+      const prepareTask = runTranscriptionOperation(() =>
+        transcriber.prepare({ signal: abortController.signal }).catch((error: unknown) => {
+          prepareFailed = true;
+          throw error;
+        }),
+      ).then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => {
+          prepareFailed = true;
+          return { ok: false as const, error };
+        },
+      );
+      const audioSetupTask = (async () => {
+        // Yield microtasks so immediate consent/availability rejections skip microphone setup.
+        await Promise.resolve();
+        await Promise.resolve();
+        if (prepareFailed || !this.isCurrent(operationToken)) return { ok: true as const };
+        try {
+          await this.dependencies.configureRecording();
+          this.recordingConfigured = true;
+          if (prepareFailed || !this.isCurrent(operationToken)) return { ok: true as const };
+          await this.dependencies.recorder.prepareToRecordAsync(abortController.signal);
+          return { ok: true as const };
+        } catch (error) {
+          return { ok: false as const, error };
+        }
+      })();
+      const [prepareOutcome, audioOutcome] = await Promise.all([prepareTask, audioSetupTask]);
+      if (!prepareOutcome.ok) {
         if (this.isCurrent(operationToken))
-          this.setFailure(preparationFailure(error, this.resolve), "retry");
+          this.setFailure(preparationFailure(prepareOutcome.error, this.resolve), "retry");
         return;
       }
-      if (!this.isCurrent(operationToken)) return;
-
-      await this.dependencies.configureRecording();
-      this.recordingConfigured = true;
-      if (!this.isCurrent(operationToken)) return;
-      await this.dependencies.recorder.prepareToRecordAsync(abortController.signal);
+      this.transcription = prepareOutcome.value;
+      if (!audioOutcome.ok) throw audioOutcome.error;
       if (!this.isCurrent(operationToken)) return;
       this.recordingUri = this.dependencies.recorder.uri;
       this.rememberRecordingUri(this.recordingUri);
