@@ -46,6 +46,12 @@ import {
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
+import {
+  isVoiceAutoStopMinutes,
+  isVoiceSpeechLanguage,
+  type VoiceAutoStopMinutes,
+  type VoiceSpeechLanguage,
+} from "../features/voice-input/voicePreferences";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
@@ -222,6 +228,8 @@ export interface Preferences {
   readonly followUpBehavior?: FollowUpBehavior;
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
+  readonly speechLanguage?: VoiceSpeechLanguage;
+  readonly voiceAutoStopMinutes?: VoiceAutoStopMinutes;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
@@ -340,6 +348,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
     language?: string;
+    speechLanguage?: VoiceSpeechLanguage;
+    voiceAutoStopMinutes?: VoiceAutoStopMinutes;
     microphones?: ReadonlyArray<MicrophoneEntry>;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
@@ -561,6 +571,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.followUpBehavior = parsed.followUpBehavior;
   }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
+  if (isVoiceSpeechLanguage(parsed.speechLanguage)) {
+    preferences.speechLanguage = parsed.speechLanguage;
+  }
+  if (isVoiceAutoStopMinutes(parsed.voiceAutoStopMinutes)) {
+    preferences.voiceAutoStopMinutes = parsed.voiceAutoStopMinutes;
+  }
   if (Array.isArray(parsed.microphones)) {
     preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
       if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];
