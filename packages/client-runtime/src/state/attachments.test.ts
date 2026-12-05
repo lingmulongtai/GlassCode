@@ -11,6 +11,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
 import {
+  attachmentUploadPayloadTooLargeMessage,
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
   runAttachmentUploadCycle,
@@ -173,5 +174,13 @@ describe("fileAttachmentTooLargeMessage", () => {
     [2 * 1024 ** 3, "'clip.mov' exceeds the 2 GB attachment limit."],
   ])("formats limit %d bytes as %s", (maxUploadBytes, message) => {
     expect(fileAttachmentTooLargeMessage("clip.mov", maxUploadBytes)).toBe(message);
+  });
+});
+
+describe("attachmentUploadPayloadTooLargeMessage", () => {
+  it("explains the relay/tunnel 413 limit and direct connection alternative", () => {
+    expect(attachmentUploadPayloadTooLargeMessage()).toContain("413");
+    expect(attachmentUploadPayloadTooLargeMessage()).toContain("100 MB");
+    expect(attachmentUploadPayloadTooLargeMessage()).toContain("Tailscale");
   });
 });

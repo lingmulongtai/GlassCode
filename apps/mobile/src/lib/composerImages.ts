@@ -268,10 +268,33 @@ function safeComposerAttachmentName(name: string): string {
   return name.replace(/[^\w. -]/g, "-") || "file";
 }
 
+function isTemporaryPickerCacheUri(uri: string, cacheDirUri: string | undefined): boolean {
+  try {
+    const url = new URL(uri);
+    if (url.protocol !== "file:") {
+      return false;
+    }
+    if (cacheDirUri !== undefined) {
+      const cacheUrl = new URL(cacheDirUri);
+      const normalizedCachePath = cacheUrl.pathname.endsWith("/")
+        ? cacheUrl.pathname
+        : `${cacheUrl.pathname}/`;
+      if (url.pathname.startsWith(normalizedCachePath)) {
+        return true;
+      }
+    }
+    const segments = url.pathname.split("/").filter(Boolean);
+    return segments.includes("DocumentPicker");
+  } catch {
+    return false;
+  }
+}
+
 export async function persistComposerAttachmentFile(
   uri: string,
   name: string,
   maxBytes?: number,
+  options?: { readonly moveSource?: boolean },
 ): Promise<string> {
   const { Directory, File, FileMode, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
@@ -327,18 +350,32 @@ export async function persistComposerAttachmentFile(
   if (maxBytes !== undefined && sourceSize !== null && sourceSize > maxBytes) {
     throw new Error(fileAttachmentTooLargeMessage(name, maxBytes, m));
   }
-  try {
-    await source.copy(destination);
-  } catch (error) {
-    // Failed copies may leave untracked partial files; delete before surfacing failure.
+  let moved = false;
+  if (options?.moveSource && uri.startsWith("file:") && typeof source.move === "function") {
     try {
-      if (destination.exists) {
-        destination.delete();
-      }
-    } catch (cleanupError) {
-      console.warn("[composer-attachments] could not remove a partial copy", cleanupError);
+      await source.move(destination);
+      moved = true;
+    } catch {
+      // Fall back to copy + temporary cache cleanup when rename/move is unavailable across filesystems.
     }
-    throw error;
+  }
+  if (!moved) {
+    try {
+      await source.copy(destination);
+    } catch (error) {
+      // Failed copies may leave untracked partial files; delete before surfacing failure.
+      try {
+        if (destination.exists) {
+          destination.delete();
+        }
+      } catch (cleanupError) {
+        console.warn("[composer-attachments] could not remove a partial copy", cleanupError);
+      }
+      throw error;
+    }
+    if (options?.moveSource) {
+      await deleteTemporaryFileQuietly(uri);
+    }
   }
   // Android content streams may exceed reported size; validate the persisted copy.
   const copiedSize = destination.size;
@@ -407,12 +444,18 @@ export async function createComposerFileAttachment(input: {
   readonly mimeType: string;
   readonly sizeBytes: number | null;
   readonly maxBytes: number;
+  readonly moveSource?: boolean;
 }): Promise<DraftComposerFileAttachment> {
   if (input.sizeBytes !== null && input.sizeBytes > input.maxBytes) {
     throw new Error(fileAttachmentTooLargeMessage(input.name, input.maxBytes, m));
   }
   const { File } = await import("expo-file-system");
-  const fileUri = await persistComposerAttachmentFile(input.uri, input.name, input.maxBytes);
+  const fileUri = await persistComposerAttachmentFile(
+    input.uri,
+    input.name,
+    input.maxBytes,
+    input.moveSource ? { moveSource: true } : undefined,
+  );
   try {
     const sizeBytes = new File(fileUri).size ?? input.sizeBytes ?? 0;
     if (sizeBytes <= 0) {
@@ -471,7 +514,16 @@ export async function pickComposerFiles(
   } finally {
     endHandoff();
   }
+  const { Paths } = await import("expo-file-system");
+  const cacheDirUri = Paths.cache?.uri;
   if (result.canceled || input.acceptSelection?.() === false) {
+    if (!result.canceled) {
+      for (const asset of result.assets) {
+        if (isTemporaryPickerCacheUri(asset.uri, cacheDirUri)) {
+          await deleteTemporaryFileQuietly(asset.uri);
+        }
+      }
+    }
     return { files: [], error: null };
   }
 
@@ -496,6 +548,8 @@ export async function pickComposerFiles(
     },
     prepare: async (file, placeholder) => {
       const name = placeholder.name;
+      const isPickerCacheCopy = isTemporaryPickerCacheUri(file.uri, cacheDirUri);
+      let stagedFromCache = false;
       try {
         const mimeType = imageMimeType({ name, mimeType: file.mimeType ?? "" });
         const attachment = await createComposerFileAttachment({
@@ -505,7 +559,9 @@ export async function pickComposerFiles(
           sizeBytes: file.size ?? null,
           maxBytes:
             mimeType === null ? maxBytes : Math.max(maxBytes, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES),
+          moveSource: isPickerCacheCopy,
         });
+        stagedFromCache = isPickerCacheCopy;
         if (input.isAssetCancelled?.(placeholder.id)) {
           await removePersistedComposerAttachmentFile(attachment.fileUri);
           return { ok: false, error: null };
@@ -543,6 +599,9 @@ export async function pickComposerFiles(
           attachment: await ownedComposerImageAttachment({ fileUri, name, mimeType }),
         };
       } catch (cause) {
+        if (isPickerCacheCopy && !stagedFromCache) {
+          await deleteTemporaryFileQuietly(file.uri);
+        }
         return {
           ok: false,
           error: errorDisplayMessage(cause, m) ?? m(msg("Could not read ''{name}''.", { name })),

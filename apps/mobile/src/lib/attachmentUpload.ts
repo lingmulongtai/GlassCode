@@ -1,5 +1,6 @@
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
+  attachmentUploadPayloadTooLargeMessage,
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
@@ -250,6 +251,9 @@ async function uploadFileBytes(
           }
         : {}),
     });
+    if (result.status === 413) {
+      throw new Error(attachmentUploadPayloadTooLargeMessage(m));
+    }
     if (result.status < 200 || result.status >= 300) {
       throw new Error(
         m(

@@ -245,3 +245,11 @@ export function fileAttachmentTooLargeMessage(
               );
   return resolve(msg("''{name}'' exceeds the {size} attachment limit.", { name, size }));
 }
+
+export function attachmentUploadPayloadTooLargeMessage(resolve: MFunctionType = mFallback): string {
+  return resolve(
+    msg(
+      "Upload rejected (413): remote relay or tunnel proxies limit single-request uploads to about 100 MB. Connect directly over local network or Tailscale for larger files.",
+    ),
+  );
+}
