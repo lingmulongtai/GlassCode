@@ -289,4 +289,323 @@ class GlassLogicTest {
     assertFalse(isUnitGlassScale(1.02f, 1.02f))
     assertFalse(isUnitGlassScale(1f, 0.98f))
   }
+
+  @Test
+  fun dirtyRegionGatingRespectsExpandedConsumerBoundsVisibilityAndWindowToken() {
+    val slot = T3GlassBackdropRegistry.Slot(GlassBackdropChannel.CONTENT)
+    val mainWindow = Any()
+    val dialogWindow = Any()
+    var headerNotifications = 0
+    var navNotifications = 0
+
+    val header = slot.registerConsumer(visible = true) { headerNotifications += 1 }
+    val navBar = slot.registerConsumer(visible = true) { navNotifications += 1 }
+    // Before bounds are reported, visible consumers conservatively match any valid dirty rect.
+    assertTrue(slot.intersectsVisibleConsumer(100, 900, 500, 1000, mainWindow))
+
+    header.updateBounds(
+      windowX = 0,
+      windowY = 0,
+      width = 1080,
+      height = 220,
+      bleedPx = 40,
+      visible = true,
+      windowToken = mainWindow,
+    )
+    navBar.updateBounds(
+      windowX = 32,
+      windowY = 2180,
+      width = 1016,
+      height = 148,
+      bleedPx = 40,
+      visible = true,
+      windowToken = mainWindow,
+    )
+
+    // Mid-screen typing/cursor invalidation does not intersect either consumer.
+    assertFalse(slot.intersectsVisibleConsumer(80, 900, 1000, 1020, mainWindow))
+    // Bleed margin just below header (220..260) still intersects.
+    assertTrue(slot.intersectsVisibleConsumer(100, 240, 400, 300, mainWindow))
+    // Bleed margin just above bottom nav bar (2140..2180) still intersects.
+    assertTrue(slot.intersectsVisibleConsumer(100, 2100, 400, 2150, mainWindow))
+    // Different window token is isolated.
+    assertFalse(slot.intersectsVisibleConsumer(0, 0, 1080, 220, dialogWindow))
+
+    // Pausing visibility disables both intersection and publish callbacks.
+    header.setVisible(false)
+    assertTrue(slot.hasVisibleListeners())
+    assertFalse(slot.intersectsVisibleConsumer(0, 0, 1080, 220, mainWindow))
+    slot.notifyPublished()
+    assertEquals(0, headerNotifications)
+    assertEquals(1, navNotifications)
+
+    navBar.setVisible(false)
+    assertFalse(slot.hasVisibleListeners())
+    assertFalse(slot.intersectsVisibleConsumer(32, 2180, 1048, 2328, mainWindow))
+
+    header.setVisible(true)
+    assertTrue(slot.hasVisibleListeners())
+    assertTrue(slot.intersectsVisibleConsumer(0, 0, 1080, 220, mainWindow))
+
+    header.dispose()
+    navBar.dispose()
+    assertFalse(slot.hasListeners())
+  }
+
+  @Test
+  fun preBlurredWallpaperCacheInvalidatesOnBlurRadiusVersionSizeAndLru() {
+    val evicted = mutableListOf<String>()
+    val cache = BlurredWallpaperCache<String>(maxEntries = 2, onEvict = { evicted.add(it) })
+    var createdCount = 0
+
+    fun fetch(version: Long, blurPx: Float, w: Int = 1080, h: Int = 2400): String? =
+      cache.getOrCreate(BlurredWallpaperKey.from(version, blurPx, w, h)) {
+        createdCount += 1
+        "node-$createdCount-v$version-b$blurPx-${w}x$h"
+      }
+
+    // 20 cards sharing the same wallpaper version and blur radius reuse 1 entry.
+    val first = fetch(version = 1L, blurPx = 24f)
+    repeat(19) {
+      assertEquals(first, fetch(version = 1L, blurPx = 24f))
+    }
+    assertEquals(1, createdCount)
+    assertEquals(1, cache.size)
+
+    // Changing blurRadiusPx (Dev tuning FROST slider) misses and creates a distinct entry.
+    val second = fetch(version = 1L, blurPx = 32f)
+    assertEquals(2, createdCount)
+    assertEquals(2, cache.size)
+    assertTrue(evicted.isEmpty())
+
+    // Third distinct blur radius evicts LRU entry (first).
+    val third = fetch(version = 1L, blurPx = 40f)
+    assertEquals(3, createdCount)
+    assertEquals(2, cache.size)
+    assertEquals(listOf(first), evicted)
+
+    // Changing wallpaperVersion clears all previous entries for the old wallpaper.
+    val nextVersion = fetch(version = 2L, blurPx = 40f)
+    assertEquals(4, createdCount)
+    assertEquals(1, cache.size)
+    assertEquals(listOf(first, second, third), evicted)
+
+    // Changing viewport dimensions misses cleanly.
+    fetch(version = 2L, blurPx = 40f, w = 2400, h = 1080)
+    assertEquals(5, createdCount)
+    assertEquals(2, cache.size)
+    assertTrue(nextVersion != null)
+  }
+
+  @Test
+  fun composeBlurLayerCacheReusesMatchingBackdropAndInvalidatesOnChange() {
+    val cache = ComposeSurfaceDrawCache()
+    val base = ComposeBlurLayerCacheKey(
+      isLocal = false,
+      wallpaperVersion = 3L,
+      contentVersion = 10L,
+      localGeneration = -1,
+      windowX = 32,
+      windowY = 2180,
+      width = 1016,
+      height = 148,
+      settingsRevision = 1L,
+      blurRadiusCentiPx = 900,
+    )
+
+    assertTrue(cache.shouldRecordBlurLayer(base))
+    cache.markBlurLayerRecorded(base, usedPreBlurredWallpaper = true)
+    // Identical key during Compose tab pill slide / icon tint animation hits cache.
+    assertFalse(cache.shouldRecordBlurLayer(base.copy()))
+    assertTrue(cache.lastUsedPreBlurredWallpaper)
+
+    // Any backdrop version, geometry, settings revision, blur radius, or mode change misses.
+    assertTrue(cache.shouldRecordBlurLayer(base.copy(wallpaperVersion = 4L)))
+    assertTrue(cache.shouldRecordBlurLayer(base.copy(contentVersion = 11L)))
+    assertTrue(cache.shouldRecordBlurLayer(base.copy(windowY = 2181)))
+    assertTrue(cache.shouldRecordBlurLayer(base.copy(width = 1020)))
+    assertTrue(cache.shouldRecordBlurLayer(base.copy(settingsRevision = 2L)))
+    assertTrue(cache.shouldRecordBlurLayer(base.copy(blurRadiusCentiPx = 1200)))
+    assertTrue(cache.shouldRecordBlurLayer(base.copy(isLocal = true, localGeneration = 1)))
+
+    cache.invalidateBlurLayer()
+    assertTrue(cache.shouldRecordBlurLayer(base))
+    assertFalse(cache.lastUsedPreBlurredWallpaper)
+  }
+
+  @Test
+  fun quantizedViewportSliceHysteresisAvoidsPerPixelRebuildsForTallCards() {
+    // Short card stays unsliced.
+    val shortSlice = computeQuantizedViewportSlice(
+      viewWindowY = 200,
+      viewHeight = 1200,
+      screenHeight = 2400,
+      bleedPx = 150,
+    )
+    assertFalse(shortSlice.isSliced)
+    assertEquals(0, shortSlice.sliceTop)
+    assertEquals(1200, shortSlice.sliceHeight)
+
+    // Tall card slices to 128px-quantized bounds with hysteresis cushion.
+    val initial = computeQuantizedViewportSlice(
+      viewWindowY = -500,
+      viewHeight = 5000,
+      screenHeight = 2400,
+      bleedPx = 150,
+      quantumPx = 128,
+    )
+    assertTrue(initial.isSliced)
+    assertEquals(0, initial.sliceTop % 128)
+    assertTrue(initial.sliceTop <= 350)
+    assertTrue(initial.sliceTop + initial.sliceHeight >= 3050)
+
+    // Small scroll deltas (up and down within the 128px cushion) reuse the exact same slice.
+    val scrolledDown = computeQuantizedViewportSlice(
+      viewWindowY = -560,
+      viewHeight = 5000,
+      screenHeight = 2400,
+      bleedPx = 150,
+      previousSliceTop = initial.sliceTop,
+      previousSliceHeight = initial.sliceHeight,
+      quantumPx = 128,
+    )
+    assertEquals(initial, scrolledDown)
+
+    val scrolledUp = computeQuantizedViewportSlice(
+      viewWindowY = -440,
+      viewHeight = 5000,
+      screenHeight = 2400,
+      bleedPx = 150,
+      previousSliceTop = initial.sliceTop,
+      previousSliceHeight = initial.sliceHeight,
+      quantumPx = 128,
+    )
+    assertEquals(initial, scrolledUp)
+
+    // Scrolling past the hysteresis cushion advances to a new slice covering the visible range.
+    val scrolledFar = computeQuantizedViewportSlice(
+      viewWindowY = -900,
+      viewHeight = 5000,
+      screenHeight = 2400,
+      bleedPx = 150,
+      previousSliceTop = initial.sliceTop,
+      previousSliceHeight = initial.sliceHeight,
+      quantumPx = 128,
+    )
+    assertTrue(scrolledFar.sliceTop > initial.sliceTop)
+    assertTrue(scrolledFar.sliceTop <= 750)
+    assertTrue(scrolledFar.sliceTop + scrolledFar.sliceHeight >= 3450)
+  }
+
+  @Test
+  fun transitionStateDistinguishesNoOpMoveAndReRecordChanges() {
+    val resting = ScopeTransitionState(windowX = 0, windowY = 0, width = 1080, height = 2400)
+    assertFalse(resting.hasGeometryOrTransformChanged(resting.copy()))
+
+    val slidHorizontally = resting.copy(windowX = -320)
+    assertTrue(resting.hasGeometryOrTransformChanged(slidHorizontally))
+    assertFalse(resting.requiresReRecord(slidHorizontally))
+
+    val resized = resting.copy(height = 2000)
+    assertTrue(resting.hasGeometryOrTransformChanged(resized))
+    assertTrue(resting.requiresReRecord(resized))
+
+    val scaled = resting.copy(scaleX = 0.96f)
+    assertTrue(resting.hasGeometryOrTransformChanged(scaled))
+    assertTrue(resting.requiresReRecord(scaled))
+  }
+
+  private class FakeNode(
+    val isWebView: Boolean = false,
+    var visible: Boolean = true,
+    var attached: Boolean = true,
+    val isGroup: Boolean = true,
+  ) {
+    var parent: FakeNode? = null
+    val children = mutableListOf<FakeNode>()
+
+    fun add(child: FakeNode): FakeNode {
+      child.parent = this
+      children.add(child)
+      return child
+    }
+
+    fun remove(child: FakeNode) {
+      children.remove(child)
+      child.parent = null
+      child.attached = false
+    }
+  }
+
+  @Test
+  fun incrementalWebViewTrackerAvoidsFullTreeDfsAndMaintainsSafety() {
+    val root = FakeNode()
+    val list = root.add(FakeNode())
+    val existingMessages = List(50) {
+      val row = list.add(FakeNode())
+      row.add(FakeNode(isGroup = false))
+      row
+    }
+    val textCursor = existingMessages[10].children[0]
+
+    var discoveredCount = 0
+    val tracker = GlassWebViewTracker<FakeNode>(
+      isWebView = { it.isWebView },
+      isVisibleAndAttached = { it.attached && it.visible },
+      isStillInScope = { node ->
+        var cur = node.parent
+        var inside = false
+        while (cur != null) {
+          if (cur === root) {
+            inside = true
+            break
+          }
+          cur = cur.parent
+        }
+        inside
+      },
+      parentOf = { it.parent },
+      childCountOf = { if (it.isGroup) it.children.size else -1 },
+      childAt = { node, idx -> node.children.getOrNull(idx) },
+      onWebViewDiscovered = { discoveredCount += 1 },
+    )
+
+    tracker.resetAndScan(root)
+    assertFalse(tracker.hasTrackedWebViews())
+    assertFalse(tracker.hasVisibleWebView())
+    val scansAfterInit = tracker.subtreeScanCount
+
+    // Typing / cursor invalidations on unchanged hierarchy trigger zero subtree scans.
+    repeat(20) {
+      tracker.onDescendantInvalidated(root, textCursor)
+    }
+    assertEquals(scansAfterInit, tracker.subtreeScanCount)
+
+    // Adding 1 new message scans only the list header + new row, not the 50 existing rows.
+    val newMessage = list.add(FakeNode())
+    newMessage.add(FakeNode(isGroup = false))
+    tracker.onDescendantInvalidated(root, list)
+    assertTrue(tracker.subtreeScanCount - scansAfterInit <= 3)
+    assertFalse(tracker.hasVisibleWebView())
+
+    // Adding a hidden WebView deep inside a newly mounted wrapper is tracked immediately.
+    val wrapper = newMessage.add(FakeNode())
+    val webView = wrapper.add(FakeNode(isWebView = true, visible = false, isGroup = false))
+    tracker.onDescendantInvalidated(root, newMessage)
+    assertEquals(1, discoveredCount)
+    assertTrue(tracker.hasTrackedWebViews())
+    assertFalse(tracker.hasVisibleWebView())
+
+    // Flipping visibility on the tracked WebView reports visible in O(1) without rescanning tree.
+    val scansBeforeVisibility = tracker.subtreeScanCount
+    webView.visible = true
+    assertTrue(tracker.hasVisibleWebView())
+    assertEquals(scansBeforeVisibility, tracker.subtreeScanCount)
+
+    // Detaching / removing the WebView clears tracking and restores safe publishing.
+    wrapper.remove(webView)
+    tracker.onWebViewDetached(webView)
+    assertFalse(tracker.hasTrackedWebViews())
+    assertFalse(tracker.hasVisibleWebView())
+  }
 }
