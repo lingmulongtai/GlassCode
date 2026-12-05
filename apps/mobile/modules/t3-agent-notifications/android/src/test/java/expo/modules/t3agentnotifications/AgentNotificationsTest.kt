@@ -1055,7 +1055,8 @@ class AgentLocalMonitorServiceTest : AgentNotificationsFixture() {
       AgentLocalMonitorService.LOCAL_MONITOR_ID,
       shadowOf(dismissedService).lastForegroundNotificationId,
     )
-    assertNotNull(shadowOf(dismissedService).lastForegroundNotification)
+    assertNull(shadowOf(dismissedService).lastForegroundNotification)
+    assertTrue(shadowOf(dismissedService).notificationShouldRemoved)
     assertTrue(shadowOf(dismissedService).isForegroundStopped)
     assertTrue(shadowOf(dismissedService).isStoppedBySelf)
     assertFalse(AgentLocalMonitorService.isRunning)
@@ -1077,7 +1078,8 @@ class AgentLocalMonitorServiceTest : AgentNotificationsFixture() {
         AgentLocalMonitorService.LOCAL_MONITOR_ID,
         shadowOf(service).lastForegroundNotificationId,
       )
-      assertNotNull(shadowOf(service).lastForegroundNotification)
+      assertNull(shadowOf(service).lastForegroundNotification)
+      assertTrue(shadowOf(service).notificationShouldRemoved)
       assertTrue(shadowOf(service).isForegroundStopped)
       assertTrue(shadowOf(service).isStoppedBySelf)
       assertFalse(AgentLocalMonitorService.isRunning)
