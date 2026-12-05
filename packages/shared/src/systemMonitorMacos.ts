@@ -153,7 +153,7 @@ function parseDfVolumes(text) {
   for (const row of rows) {
     if (!row.mount.startsWith("/Volumes/")) continue;
     const base = row.mount.slice("/Volumes/".length);
-    if (!base || base.includes("/")) continue;
+    if (!base || base.includes("/") || base === "Recovery") continue;
     const name = seenNames.has(base) ? row.mount : base;
     seenNames.add(name);
     volumes.push({ name, label: "", size: row.size, free: row.free });
@@ -462,7 +462,7 @@ function collectSample(staticInfo, prev) {
   const cpu = computeCpuUsage(prev.cpus, nowCpus);
   const memUsed = parseVmStat(runCmd("vm_stat", []), staticInfo.memTotal);
   const volumes = parseDfVolumes(runCmd("df", ["-kl"]));
-  const gpu = parseIoregGpu(runCmd("ioreg", ["-r", "-d", "1", "-c", "IOAccelerator"]));
+  const gpu = parseIoregGpu(runCmd("ioreg", ["-r", "-d", "1", "-c", "IOAccelerator", "-w0"]));
   const battery = parsePmsetBattery(runCmd("pmset", ["-g", "batt"]));
   const ps = parsePsTop(runCmd("ps", ["-Aco", "pcpu=,rss=,comm="]), staticInfo.threads);
 

@@ -465,7 +465,7 @@ export function buildSystemMonitorProbeCommand(os: SystemMonitorOs): string | nu
   if (os === "darwin") {
     // Works in zsh and bash. Falls back from `node` in PATH to the server's Electron binary via PPID walk.
     const findNode =
-      `__sd="$HOME/.glasscode/system-monitor";__sn=$(command -v node 2>/dev/null);` +
+      `unset HISTFILE;__sd="$HOME/.glasscode/system-monitor";__sn=$(command -v node 2>/dev/null);` +
       `if [ -z "$__sn" ];then __p=$PPID;__i=0;while [ $__i -lt 8 ]&&[ "\${__p:-0}" -gt 1 ];do ` +
       `__c=$(ps -o comm= -p "$__p" 2>/dev/null|sed 's/^ *//');` +
       `case "$__c" in */node|*.app/*|*[Ee]lectron*)if [ -x "$__c" ];then __sn="$__c";break;fi;;esac;` +

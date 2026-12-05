@@ -220,6 +220,7 @@ describe("systemMonitor macOS parsers", () => {
       "/dev/disk3s5       482797652 251234568 210345678    55% 1234567 2103456780    0%   /System/Volumes/Data",
       "map auto_home              0         0         0   100%       0         0     -   /System/Volumes/Data/home",
       "/dev/disk4s1      1000000000 400000000 600000000    40%  123456 999999999    0%   /Volumes/External SSD",
+      "/dev/disk3s3      482797652   1483968 210345678     1%      69 2103456780    0%   /Volumes/Recovery",
     ].join("\n");
     expect(parseDfVolumes(fixture)).toEqual([
       {
