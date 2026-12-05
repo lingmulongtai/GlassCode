@@ -36,7 +36,7 @@ export {
   type MacosNetTotals,
 };
 
-export const SYSTEM_MONITOR_SCRIPT_VERSION = "3";
+export const SYSTEM_MONITOR_SCRIPT_VERSION = "4";
 const SYSTEM_MONITOR_DEFAULT_INTERVAL_MS = 2_000;
 const SYSTEM_MONITOR_DEFAULT_HISTORY = 90;
 const SYSTEM_MONITOR_INSTALL_MARKER = "@@SM-INSTALL@@";
@@ -338,9 +338,9 @@ return new object[]{cnt,res};
       if ($x.Name -eq '_Total') { $tot = $x }
       elseif ($x.Name -match '^(\d+),(\d+)$') { $cm[([int]$Matches[1] * 10000) + [int]$Matches[2]] = [int]$x.PercentProcessorTime }
     }
-    $cores = New-Object int[] $cm.Count
-    $ci = 0; $cs = 0
-    foreach ($v in $cm.Values) { $cores[$ci] = $v; $cs += $v; $ci++ }
+    # New-Object arrays are PSObject-wrapped and ConvertTo-Json 5.1 emits them as {value,Count}.
+    $cores = [int[]]@($cm.Values)
+    $cs = 0; foreach ($v in $cores) { $cs += $v }
     $dk = @(Get-CimInstance -CimSession $cim Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'" -Property DiskReadBytesPersec,DiskWriteBytesPersec,PercentIdleTime)[0]
 
     $now = $clk.ElapsedMilliseconds
@@ -582,7 +582,16 @@ export function extractSystemMonitorSamples(text: string): {
     consumed = match.index + match[0].length;
     try {
       const parsed = JSON.parse(atob(match[1]!.replace(NOISE_RE, ""))) as SystemMonitorSample;
-      if (parsed && typeof parsed === "object" && parsed.cpu && parsed.mem) samples.push(parsed);
+      // The UI maps over these arrays, so a malformed frame must not reach it.
+      if (
+        parsed?.cpu &&
+        parsed.mem &&
+        Array.isArray(parsed.cpu.cores) &&
+        Array.isArray(parsed.top) &&
+        Array.isArray(parsed.disk?.volumes)
+      ) {
+        samples.push(parsed);
+      }
     } catch {
       // A frame cut by a terminal reset is dropped; the next one arrives in a couple of seconds.
     }

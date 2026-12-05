@@ -25,7 +25,13 @@ import {
 } from "./systemMonitor.ts";
 
 const frame = (value: object) => `@@SM:${btoa(JSON.stringify(value))}:MS@@`;
-const sample = { t: 1, cpu: { total: 12, cores: [10, 14], mhz: 3400 }, mem: { used: 1, total: 2 } };
+const sample = {
+  t: 1,
+  cpu: { total: 12, cores: [10, 14], mhz: 3400 },
+  mem: { used: 1, total: 2 },
+  disk: { read: 0, write: 0, active: 0, volumes: [] },
+  top: [],
+};
 
 describe("systemMonitor", () => {
   it("reports only windows and darwin as supported OSes", () => {
@@ -114,6 +120,11 @@ describe("systemMonitor", () => {
     }
     expect(script).toContain("$intervalMs = 2000");
     expect(script).toBe(buildWindowsSystemMonitorScript(2_000));
+  });
+
+  it("drops frames whose arrays PowerShell serialized as objects", () => {
+    const wrapped = { ...sample, cpu: { ...sample.cpu, cores: { value: [10, 14], Count: 2 } } };
+    expect(extractSystemMonitorSamples(frame(wrapped) + frame(sample)).samples).toEqual([sample]);
   });
 
   it("decodes wrapped and noisy ConPTY sample frames", () => {

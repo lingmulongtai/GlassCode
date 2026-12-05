@@ -3,7 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildSystemMonitorCommand, extractSystemMonitorSamples } from "./systemMonitor";
 
 const frame = (value: object) => `@@SM:${btoa(JSON.stringify(value))}:MS@@`;
-const sample = { t: 1, cpu: { total: 12, cores: [10, 14], mhz: 3400 }, mem: { used: 1, total: 2 } };
+const sample = {
+  t: 1,
+  cpu: { total: 12, cores: [10, 14], mhz: 3400 },
+  mem: { used: 1, total: 2 },
+  disk: { read: 0, write: 0, active: 0, volumes: [] },
+  top: [],
+};
 
 describe("buildSystemMonitorCommand", () => {
   it("encodes the sampler as UTF-16LE for -EncodedCommand with the interval filled in", () => {
