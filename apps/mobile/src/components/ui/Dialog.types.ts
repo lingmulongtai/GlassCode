@@ -15,6 +15,7 @@ export type TextInputDialogRequest = {
   readonly initialValue: string;
   readonly cancelText?: string;
   readonly confirmText: string;
+  readonly canConfirm?: (value: string) => boolean;
   readonly onConfirm: (value: string) => void;
   readonly onCancel?: () => void;
 };

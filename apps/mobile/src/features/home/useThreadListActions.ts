@@ -245,7 +245,12 @@ function confirmThreadDeletion(
   });
 }
 
-export function useThreadListActions(): {
+export function useThreadListActions(options?: {
+  readonly onActionCompleted?: (
+    action: Exclude<ThreadListAction, "unarchive">,
+    thread: EnvironmentThreadShell,
+  ) => void;
+}): {
   readonly archiveThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly settleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -265,7 +270,13 @@ export function useThreadListActions(): {
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
 } {
-  const executeAction = useThreadActionExecutor();
+  const executeAction = useThreadActionExecutor(
+    options?.onActionCompleted
+      ? (action, thread) => {
+          if (action !== "unarchive") options.onActionCompleted?.(action, thread);
+        }
+      : undefined,
+  );
   const snoozeMutation = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
   const unsnoozeMutation = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
@@ -586,6 +597,9 @@ export function useThreadListActions(): {
     return true;
   };
   const setThreadAutoSettle = async (thread: EnvironmentThreadShell, enabled: boolean) => {
+    if (!checkThreadOperationPermission(thread, m(msg("Could not update auto-settle")))) {
+      return false;
+    }
     if (!environmentSupportsAutoSettleOptOut(thread.environmentId)) {
       Dialog.alert(
         m(msg("Could not update auto-settle")),
@@ -662,8 +676,11 @@ export function useThreadListActions(): {
     return succeeded;
   };
   const renameThread = (thread: EnvironmentThreadShell) => {
+    if (!checkThreadOperationPermission(thread, m(msg("Could not rename thread")))) return;
     const commit = (title: string) => {
-      const resolution = resolveThreadTitleRename({ title, originalTitle: thread.title });
+      const current = liveThread(thread);
+      if (!checkThreadOperationPermission(current, m(msg("Could not rename thread")))) return;
+      const resolution = resolveThreadTitleRename({ title, originalTitle: current.title });
       if (resolution.action === "reject-empty") {
         Dialog.alert(m(msg("Could not rename thread")), m(msg("Thread title cannot be empty.")));
         return;
@@ -671,8 +688,8 @@ export function useThreadListActions(): {
       if (resolution.action === "noop") return;
       selectionHaptic();
       void updateThreadMetadata({
-        environmentId: thread.environmentId,
-        input: { threadId: thread.id, title: resolution.title },
+        environmentId: current.environmentId,
+        input: { threadId: current.id, title: resolution.title },
       }).then((result) => {
         if (result._tag === "Success") return;
         const error = Cause.squash(result.cause);
@@ -687,8 +704,11 @@ export function useThreadListActions(): {
 
     Dialog.prompt({
       title: m(msg("Rename thread")),
+      placeholder: m(msg("Thread title")),
       initialValue: thread.title,
-      confirmText: m(msg("Rename", { $context: "verb, confirms renaming a thread" })),
+      confirmText: m(msg("Save", { $context: "verb, confirm button" })),
+      canConfirm: (value) =>
+        resolveThreadTitleRename({ title: value, originalTitle: thread.title }).action === "rename",
       onConfirm: commit,
     });
   };

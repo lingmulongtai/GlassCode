@@ -30,6 +30,13 @@ const state = vi.hoisted(() => ({
     input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
   }[],
   dialogs: [] as { onConfirm: () => void }[],
+  prompts: [] as {
+    title: string;
+    initialValue: string;
+    confirmText: string;
+    canConfirm?: (value: string) => boolean;
+    onConfirm: (value: string) => void;
+  }[],
   alerts: [] as {
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
@@ -60,6 +67,13 @@ vi.mock("../../components/ui/Dialog", () => ({
   alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
     state.alerts.push({ title, buttons }),
   confirm: (dialog: { onConfirm: () => void }) => state.dialogs.push(dialog),
+  prompt: (dialog: {
+    title: string;
+    initialValue: string;
+    confirmText: string;
+    canConfirm?: (value: string) => boolean;
+    onConfirm: (value: string) => void;
+  }) => state.prompts.push(dialog),
 }));
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
   refreshArchivedThreadsForEnvironment: (environmentId: string) => {
@@ -241,6 +255,7 @@ beforeEach(() => {
   state.requests = [];
   state.shells = [];
   state.dialogs = [];
+  state.prompts = [];
   state.alerts = [];
   state.afterRequest = undefined;
   state.unsettleValue = undefined;
@@ -698,5 +713,54 @@ describe("thread archive guard", () => {
     state.shells = [thread];
     expect(await useThreadListActions().archiveThread(makeThread())).toBe(false);
     expect(state.requests).toEqual([]);
+  });
+});
+
+describe("renameThread", () => {
+  it("prompts with current title, validates empty/unchanged names, and updates metadata", async () => {
+    const thread = makeThread({ title: "Old title" });
+    const actions = useThreadListActions();
+
+    actions.renameThread(thread);
+    expect(state.prompts).toHaveLength(1);
+    const prompt = state.prompts[0]!;
+    expect(prompt.title).toBe("Rename thread");
+    expect(prompt.initialValue).toBe("Old title");
+    expect(prompt.confirmText).toBe("Save");
+    expect(prompt.canConfirm?.("")).toBe(false);
+    expect(prompt.canConfirm?.("   ")).toBe(false);
+    expect(prompt.canConfirm?.("Old title")).toBe(false);
+    expect(prompt.canConfirm?.("  Old title  ")).toBe(false);
+    expect(prompt.canConfirm?.("New title")).toBe(true);
+
+    prompt.onConfirm("   ");
+    expect(state.requests).toEqual([]);
+    expect(state.alerts.at(-1)?.title).toBe("Could not rename thread");
+
+    prompt.onConfirm("Old title");
+    expect(state.requests).toEqual([]);
+
+    prompt.onConfirm("  New title  ");
+    await Promise.resolve();
+    expect(state.requests).toEqual([
+      expect.objectContaining({
+        action: "updateMetadata",
+        environmentId: primaryEnvironmentId,
+        input: { threadId: thread.id, title: "New title" },
+      }),
+    ]);
+  });
+
+  it("rejects renaming when the environment lacks operate permission", () => {
+    useThreadListActions().renameThread(makeThread({ environmentId: otherEnvironmentId }));
+    expect(state.prompts).toEqual([]);
+    expect(state.alerts.at(-1)?.title).toBe("Could not rename thread");
+  });
+
+  it("notifies onActionCompleted after archive succeeds", async () => {
+    const onActionCompleted = vi.fn();
+    const thread = makeThread();
+    expect(await useThreadListActions({ onActionCompleted }).archiveThread(thread)).toBe(true);
+    expect(onActionCompleted).toHaveBeenCalledWith("archive", thread);
   });
 });
