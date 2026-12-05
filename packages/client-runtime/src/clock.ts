@@ -11,20 +11,28 @@ export interface ClockStore<A> {
   readonly getSnapshot: () => A;
 }
 
+export interface PausableClockStore<A> extends ClockStore<A> {
+  /** Pauses timer scheduling while backgrounded, refreshing subscribers upon resume. */
+  readonly setPaused: (paused: boolean) => void;
+}
+
 // setTimeout fires immediately for delays beyond a signed 32-bit int.
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
-function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
+function makeTickStore<A>(read: () => A, periodMs: number): PausableClockStore<A> {
   let value = read();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let paused = false;
   const listeners = new Set<() => void>();
 
   // Each tick lands on a wall-clock boundary so every subscriber updates in
   // the same frame instead of each drifting on its own phase.
   const schedule = () => {
+    if (paused || listeners.size === 0 || timer !== undefined) return;
     timer = setTimeout(
       () => {
         timer = undefined;
+        if (paused) return;
         const next = read();
         if (next !== value) {
           value = next;
@@ -32,7 +40,7 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
         }
         // Listeners may unsubscribe (stopping the clock) or resubscribe (arming
         // a fresh timer) while notified; only continue a clock nobody re-armed.
-        if (listeners.size > 0 && timer === undefined) schedule();
+        if (!paused && listeners.size > 0 && timer === undefined) schedule();
       },
       periodMs - (Date.now() % periodMs),
     );
@@ -42,9 +50,9 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
     subscribe: (listener) => {
       if (listeners.size === 0) {
         value = read();
-        schedule();
       }
       listeners.add(listener);
+      schedule();
       return () => {
         listeners.delete(listener);
         if (listeners.size === 0) {
@@ -54,20 +62,36 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
       };
     },
     getSnapshot: () => {
-      if (timer === undefined) value = read();
+      if (timer === undefined && (!paused || listeners.size === 0)) value = read();
       return value;
+    },
+    setPaused: (nextPaused) => {
+      if (paused === nextPaused) return;
+      paused = nextPaused;
+      if (paused) {
+        clearTimeout(timer);
+        timer = undefined;
+        return;
+      }
+      if (listeners.size === 0) return;
+      const next = read();
+      if (next !== value) {
+        value = next;
+        for (const listener of listeners) listener();
+      }
+      schedule();
     },
   };
 }
 
 /** Epoch ms floored to the second, advancing on each wall-clock second. */
-export const secondTick: ClockStore<number> = makeTickStore(
+export const secondTick: PausableClockStore<number> = makeTickStore(
   () => Math.floor(Date.now() / 1000) * 1000,
   1000,
 );
 
 /** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`). */
-export const minuteTick: ClockStore<string> = makeTickStore(
+export const minuteTick: PausableClockStore<string> = makeTickStore(
   () => new Date().toISOString().slice(0, 16),
   60_000,
 );

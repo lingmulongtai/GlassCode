@@ -8,10 +8,12 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AppState } from "react-native";
@@ -59,6 +61,8 @@ export const layerReporter = Layer.effectDiscard(
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
     let appState = AppState.currentState;
+    let foregroundEntered = Deferred.makeUnsafe<void>();
+    let foregroundLeft = Deferred.makeUnsafe<void>();
 
     const report = Effect.gen(function* () {
       const observedAtMs = yield* Clock.currentTimeMillis;
@@ -98,9 +102,19 @@ export const layerReporter = Layer.effectDiscard(
       Effect.sync(() => {
         const removeScopeListener = onRetainedMobileBackgroundScopesChange(requestReport);
         const subscription = AppState.addEventListener("change", (nextState) => {
-          const changed = isForeground(appState) !== isForeground(nextState);
+          const nextForeground = isForeground(nextState);
+          const changed = isForeground(appState) !== nextForeground;
           appState = nextState;
-          if (changed) requestReport();
+          if (changed) {
+            if (nextForeground) {
+              foregroundLeft = Deferred.makeUnsafe<void>();
+              Deferred.doneUnsafe(foregroundEntered, Exit.void);
+            } else {
+              foregroundEntered = Deferred.makeUnsafe<void>();
+              Deferred.doneUnsafe(foregroundLeft, Exit.void);
+            }
+            requestReport();
+          }
         });
         return { removeScopeListener, subscription };
       }),
@@ -119,8 +133,21 @@ export const layerReporter = Layer.effectDiscard(
       Stream.runForEach(() => report),
       Effect.forkScoped,
     );
-    yield* Effect.sync(() => {
+    // Gate the periodic heartbeat on foreground state so zero timers wake while backgrounded.
+    yield* Effect.gen(function* () {
       if (isForeground(appState)) requestReport();
-    }).pipe(Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)), Effect.forkScoped);
+      for (;;) {
+        if (!isForeground(appState)) {
+          yield* Deferred.await(foregroundEntered);
+          continue;
+        }
+        const leftForeground = yield* Deferred.await(foregroundLeft).pipe(
+          Effect.timeoutOption(`${REPORT_INTERVAL_MS} millis`),
+        );
+        if (Option.isNone(leftForeground) && isForeground(appState)) {
+          requestReport();
+        }
+      }
+    }).pipe(Effect.forkScoped);
   }),
 );

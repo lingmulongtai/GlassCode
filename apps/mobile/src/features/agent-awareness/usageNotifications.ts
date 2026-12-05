@@ -39,6 +39,29 @@ type ResetNotification = {
   readonly body: string;
 };
 
+function areUsageWindowsSnapshotsEqual(
+  left: { readonly windows: ReadonlyArray<UsageWindow>; readonly ready: boolean },
+  right: { readonly windows: ReadonlyArray<UsageWindow>; readonly ready: boolean },
+): boolean {
+  if (left === right) return true;
+  if (left.ready !== right.ready || left.windows.length !== right.windows.length) return false;
+  for (let index = 0; index < left.windows.length; index += 1) {
+    const a = left.windows[index]!;
+    const b = right.windows[index]!;
+    if (
+      a.key !== b.key ||
+      a.provider !== b.provider ||
+      a.window !== b.window ||
+      a.checkedAt !== b.checkedAt ||
+      a.usedPercent !== b.usedPercent ||
+      a.resetsAt !== b.resetsAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const usageWindowsAtom = Atom.make((get) => {
   const presentations = get(environmentPresentations.presentationsWithProvidersAtom);
   const windows: UsageWindow[] = collectLimitAccounts(presentations).flatMap((account) => {
@@ -67,7 +90,7 @@ const usageWindowsAtom = Atom.make((get) => {
       get(environmentCatalog.catalogValueAtom).isReady &&
       [...presentations.values()].every((presentation) => presentation.serverConfig !== null),
   };
-}).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
+}).pipe(Atom.withEquality(areUsageWindowsSnapshotsEqual));
 
 function usageLabel(window: UsageWindow): string {
   return m(msg("{provider} · {window}", { provider: window.provider, window: window.window }));

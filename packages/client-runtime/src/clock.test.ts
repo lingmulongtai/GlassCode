@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   deadlineStore,
+  minuteTick,
   observeServerTime,
   recordServerClock,
   secondTick,
@@ -142,6 +143,28 @@ describe("secondTick", () => {
     vi.advanceTimersByTime(1_000);
     expect(vi.getTimerCount()).toBe(1);
     unsubscribeNext();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("pauses minuteTick timers while backgrounded and catches up on resume", () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 9, 26, 2, 14, 30) });
+    const listener = vi.fn();
+    const unsubscribe = minuteTick.subscribe(listener);
+    expect(minuteTick.getSnapshot()).toBe("2026-10-26T02:14");
+    expect(vi.getTimerCount()).toBe(1);
+
+    minuteTick.setPaused(true);
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(180_000);
+    expect(listener).not.toHaveBeenCalled();
+
+    minuteTick.setPaused(false);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(minuteTick.getSnapshot()).toBe("2026-10-26T02:17");
+    expect(vi.getTimerCount()).toBe(1);
+
+    unsubscribe();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

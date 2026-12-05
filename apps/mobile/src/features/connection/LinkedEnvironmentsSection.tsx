@@ -9,6 +9,7 @@ import { useCallback, useContext, useState } from "react";
 import { AppState, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useAppActive } from "../../lib/appState";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -43,22 +44,19 @@ export function LinkedEnvironmentsSection(props: {
       return () => subscription.remove();
     }, [listAtom, registry]),
   );
+  const appActive = useAppActive();
   const [nowMs, setNowMs] = useState(Date.now);
   const hasLinks = supported && (links.data?.links.length ?? 0) > 0;
   useFocusEffect(
     useCallback(() => {
-      if (!hasLinks) return;
+      if (!hasLinks || !appActive) return;
       const updateNow = () => setNowMs(Date.now());
       updateNow();
       const timer = setInterval(updateNow, 60_000);
-      const subscription = AppState.addEventListener("change", (state) => {
-        if (state === "active") updateNow();
-      });
       return () => {
         clearInterval(timer);
-        subscription.remove();
       };
-    }, [hasLinks]),
+    }, [appActive, hasLinks]),
   );
   if (!supported || links.error || !links.data || links.data.links.length === 0) return null;
   const now = DateTime.makeUnsafe(nowMs);
