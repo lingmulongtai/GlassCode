@@ -23,16 +23,17 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import { formatUsageContractMismatch } from "@t3tools/shared/usageFormatCopy";
+import { usageSourceMessages } from "@t3tools/shared/usageFormat";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { memo, use, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
+
 import { EmptyState } from "../../components/ui/EmptyState";
 import { GlassUsageSkeleton } from "../../components/ui/GlassSkeleton";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
@@ -118,8 +119,8 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
-  const glassHeaderTopInset = useGlassHeaderTopInset();
   const workspaceControls = useWorkspaceTabControls();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
@@ -157,10 +158,12 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
   );
+  // Skipped records mostly come from agents rewriting their own logs (Codex compaction); the
+  // warning is noise the user cannot act on, so only real read failures are shown.
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-    m,
-  );
+    () => "",
+  ).filter(Boolean);
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -523,10 +526,10 @@ function UsageScreen(props: {
               )}
             </Animated.View>
           </View>
+          <WallpaperAttributionFooter />
         </ScrollView>
       )}
     </SettingsScreen>
-          <WallpaperAttributionFooter />
   );
 }
 
