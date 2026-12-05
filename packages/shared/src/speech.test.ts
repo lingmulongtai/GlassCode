@@ -8,6 +8,7 @@ import { Schema } from "effect";
 
 import {
   chooseSetupSpeechModel,
+  effectiveSpeechLanguage,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
   encodeSpeechPcmRequest,
@@ -365,5 +366,36 @@ describe("recommendSpeechModels", () => {
         "accelerated",
       ),
     ]).toEqual([["zero", "recommended"]]);
+  });
+});
+
+describe("effectiveSpeechLanguage", () => {
+  const funAsr = {
+    languages: ["en", "ja", "zh", "ko"],
+    supportsLanguageDetection: false,
+  };
+  const senseVoice = {
+    languages: ["en", "ja", "zh", "ko", "yue"],
+    supportsLanguageDetection: true,
+  };
+
+  it("uses the preferred locale fallback for non-detecting multilingual models when intent is auto", () => {
+    expect(effectiveSpeechLanguage(funAsr, "auto", "ja-JP")).toBe("ja");
+    expect(effectiveSpeechLanguage(funAsr, "auto", ["fr-FR", "ja_JP"])).toBe("ja");
+    expect(effectiveSpeechLanguage(funAsr, "auto", "fr-FR")).toBe("en");
+    expect(effectiveSpeechLanguage(funAsr, "auto")).toBe("en");
+    expect(effectiveSpeechLanguage(funAsr, "ja", "en-US")).toBe("ja");
+  });
+
+  it("keeps auto detection for models that support it and single-language models fixed", () => {
+    expect(effectiveSpeechLanguage(senseVoice, "auto", "ja-JP")).toBe("auto");
+    expect(effectiveSpeechLanguage(senseVoice, "ja", "en-US")).toBe("ja");
+    expect(
+      effectiveSpeechLanguage(
+        { languages: ["ja"], supportsLanguageDetection: false },
+        "auto",
+        "en-US",
+      ),
+    ).toBe("ja");
   });
 });

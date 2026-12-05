@@ -34,10 +34,15 @@ export function SpeechLanguageSelect({
   const locale = useLocale();
   const preference = useClientSettings((settings) => settings.speechLanguage);
   const languages = model?.languages ?? [];
+  const preferredLocales = [
+    locale,
+    ...(typeof navigator !== "undefined" ? navigator.languages : []),
+  ];
   const resolved = model
     ? effectiveSpeechLanguage(
         { languages, supportsLanguageDetection: model.supportsLanguageDetection ?? false },
         preference,
+        preference === "auto" ? preferredLocales : undefined,
       )
     : preference;
   const effectiveLabel =

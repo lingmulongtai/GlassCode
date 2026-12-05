@@ -47,43 +47,44 @@ export function createBrowserVoiceInputPlatform(input: {
     const onStatus = input.getStatusListener?.();
     const recordingOptions = input.getTranscriptionOptions();
     const streamingEnabled = input.getStreamingEnabled();
-    const transcribeRecording = async (
-      uri: string,
-      { signal: transcriptionSignal }: VoiceTranscriptionOptions,
-    ) => {
-      try {
-        const response = await fetch(uri, { signal: transcriptionSignal });
-        const pcm = new Uint8Array(await response.arrayBuffer());
-        const result = await runEnvironmentSpeech(
-          input.cloudProvider
-            ? transcribeCloudPcm(
-                input.prepared,
-                input.cloudProvider,
-                pcm,
-                recordingOptions,
-                input.hasAudioConsent,
-                input.cloudModel,
-              )
-            : transcribeEnvironmentPcm(
-                input.prepared,
-                pcm,
-                recordingOptions,
-                input.hasAudioConsent,
-              ),
-          { signal: transcriptionSignal },
-        );
-        throwIfVoiceTranscriptionAborted(transcriptionSignal);
-        return result.text;
-      } catch (cause) {
-        throwIfVoiceTranscriptionAborted(transcriptionSignal);
-        if (isVoiceTranscriptionError(cause)) throw cause;
-        throw new VoiceTranscriptionError({
-          code: "transcription-failed",
-          message: m(msg("Voice transcription failed. Check the destination in Settings → Voice.")),
-          cause,
-        });
-      }
-    };
+    const transcribeWithOptions =
+      (effectiveOptions: SpeechTranscriptionOptions) =>
+      async (uri: string, { signal: transcriptionSignal }: VoiceTranscriptionOptions) => {
+        try {
+          const response = await fetch(uri, { signal: transcriptionSignal });
+          const pcm = new Uint8Array(await response.arrayBuffer());
+          const result = await runEnvironmentSpeech(
+            input.cloudProvider
+              ? transcribeCloudPcm(
+                  input.prepared,
+                  input.cloudProvider,
+                  pcm,
+                  effectiveOptions,
+                  input.hasAudioConsent,
+                  input.cloudModel,
+                )
+              : transcribeEnvironmentPcm(
+                  input.prepared,
+                  pcm,
+                  effectiveOptions,
+                  input.hasAudioConsent,
+                ),
+            { signal: transcriptionSignal },
+          );
+          throwIfVoiceTranscriptionAborted(transcriptionSignal);
+          return result.text;
+        } catch (cause) {
+          throwIfVoiceTranscriptionAborted(transcriptionSignal);
+          if (isVoiceTranscriptionError(cause)) throw cause;
+          throw new VoiceTranscriptionError({
+            code: "transcription-failed",
+            message: m(
+              msg("Voice transcription failed. Check the destination in Settings → Voice."),
+            ),
+            cause,
+          });
+        }
+      };
     if (input.cloudProvider) {
       if (input.cloudProvider === "openrouter" && !input.cloudModel)
         throw new VoiceTranscriptionError({
@@ -97,7 +98,7 @@ export function createBrowserVoiceInputPlatform(input: {
       throwIfVoiceTranscriptionAborted(options.signal);
       return {
         locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
-        transcribe: transcribeRecording,
+        transcribe: transcribeWithOptions(recordingOptions),
       };
     }
     const status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
@@ -111,6 +112,7 @@ export function createBrowserVoiceInputPlatform(input: {
         code: "unavailable",
         message: m(msg("Could not start voice input")),
       });
+    const preferredLocales = typeof navigator !== "undefined" ? navigator.languages : undefined;
     const language = status.languages
       ? effectiveSpeechLanguage(
           {
@@ -118,12 +120,18 @@ export function createBrowserVoiceInputPlatform(input: {
             supportsLanguageDetection: status.supportsLanguageDetection ?? false,
           },
           recordingOptions.speechLanguage,
+          preferredLocales,
         )
       : "auto";
+    const resolvedOptions =
+      recordingOptions.speechLanguage === "auto" && language !== "auto"
+        ? { ...recordingOptions, speechLanguage: language }
+        : recordingOptions;
+    const transcribeResolved = transcribeWithOptions(resolvedOptions);
     const nativeStreaming = status.supportsStreaming && streamingEnabled;
     const batchLocale =
-      status.supportsTranslation && recordingOptions.speechTranslateToEnglish ? "en" : language;
-    const batch = { locale: batchLocale, transcribe: transcribeRecording };
+      status.supportsTranslation && resolvedOptions.speechTranslateToEnglish ? "en" : language;
+    const batch = { locale: batchLocale, transcribe: transcribeResolved };
     if (
       !canStream() ||
       (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
@@ -134,11 +142,11 @@ export function createBrowserVoiceInputPlatform(input: {
     if (!canStream()) return batch;
     return {
       locale: nativeStreaming ? language : batchLocale,
-      transcribe: transcribeRecording,
+      transcribe: transcribeResolved,
       streaming: openSpeechStream({
         url,
         canSend: input.hasAudioConsent,
-        options: recordingOptions,
+        options: resolvedOptions,
         signal: options.signal,
         onText: input.onText,
         onError: (error) => input.onError(error.message),

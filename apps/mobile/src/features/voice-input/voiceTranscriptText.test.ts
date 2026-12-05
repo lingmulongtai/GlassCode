@@ -13,9 +13,18 @@ it("removes Japanese hesitations and corrects names without removing demonstrati
     "あの会場で、新龍祭を開きます。",
   );
   expect(
+    formatVoiceTranscript(
+      "えーと、えーっと、うーん、うーんと、えー、あー、そのー、まあ、その機能を確認します。",
+      options,
+    ),
+  ).toBe("その機能を確認します。");
+  expect(
     formatVoiceTranscript("えーと、しんりゅうさいです。", { ...options, removeFillers: false }),
   ).toBe("えーと、新龍祭です。");
   expect(formatVoiceTranscript("えっと、あの、えーと", options)).toBe("");
+  expect(
+    formatVoiceTranscript("えーと、えっと、新竜祭です。", { ...options, correctionCue: "えっと" }),
+  ).toBe("えっと、新龍祭です。");
 });
 
 it("does not replace a short Latin alias inside a word", () => {
