@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t3tools/contracts";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
@@ -493,10 +496,10 @@ describe("composer file attachments", () => {
       },
       {
         reason: "server advertises more than the contract limit",
-        reported: 51 * 1024 * 1024,
+        reported: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1,
         stored: 42,
-        limit: 80 * 1024 * 1024,
-        error: "'clip.mov' exceeds the 50 MB attachment limit.",
+        limit: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1024 * 1024 * 1024,
+        error: "'clip.mov' exceeds the 2 GB attachment limit.",
       },
     ])(
       "rejects a video when $reason while retaining the selected photo",

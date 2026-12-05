@@ -32,6 +32,13 @@ it.effect("rejects malformed known attachment types instead of tolerating them",
       name: "report.pdf",
       mimeType: "application/pdf",
     };
+    assert.strictEqual(PROVIDER_SEND_TURN_MAX_FILE_BYTES, 2 * 1024 * 1024 * 1024);
+    const maxFile = yield* decodeAttachment({
+      ...base,
+      type: "file",
+      sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    });
+    assert.strictEqual(maxFile.sizeBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
     const oversizedFile = yield* Effect.exit(
       decodeAttachment({ ...base, type: "file", sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1 }),
     );
