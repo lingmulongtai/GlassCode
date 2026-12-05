@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -76,6 +77,17 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
         if (request.isForMainFrame) {
           fail(error.description.toString(), request.url.toString(), listener?.lastFailure)
         }
+      }
+
+      // Unhandled, a dead renderer kills the whole app and Android blames the WebView update.
+      override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        val environmentId = this@T3TunnelWebView.environmentId
+        if (view === this@T3TunnelWebView.webView && environmentId != null) {
+          pendingUrl = view.url ?: pendingUrl
+          this@T3TunnelWebView.environmentId = null
+          setEnvironment(environmentId)
+        }
+        return true
       }
     }
     webView.webChromeClient = object : WebChromeClient() {
