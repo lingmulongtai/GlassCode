@@ -308,7 +308,6 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           refraction={0.45}
           dispersion={0.4}
           bendReachScale={4}
-          shaderRimShine={0}
           saturation={1}
           forceNested={false}
           style={{
