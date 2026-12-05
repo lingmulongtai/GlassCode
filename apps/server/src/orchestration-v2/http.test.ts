@@ -13,7 +13,6 @@ import {
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadTranscript,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -253,7 +252,8 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
         (size, row) => size + Buffer.byteLength(`${JSON.stringify(row)}\n`, "utf8"),
         0,
       );
-    const boundaryOutput = "界" + "x".repeat(PROVIDER_SEND_TURN_MAX_FILE_BYTES - baseSize - 3);
+    const boundaryOutput =
+      "界" + "x".repeat(ThreadManagementService.THREAD_TRANSCRIPT_MAX_BYTES - baseSize - 3);
     for (const [suffix, expectedStatus] of [
       ["", 200],
       ["x", 400],
@@ -295,7 +295,7 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
     // only what the export keeps can reject it.
     yield* setCommandPayload(sql`json_set(
       payload_json, '$.output', 'x',
-      '$.droppedLegacyField', ${fill(PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1)}
+      '$.droppedLegacyField', ${fill(ThreadManagementService.THREAD_TRANSCRIPT_MAX_BYTES + 1)}
     )`);
     expect((yield* read(thread.id)).status).toBe(200);
     const deepField = sql`'"droppedDeepField":' || printf('%.*c', 1001, '[') || printf('%.*c', 1001, ']') || ','`;
@@ -312,7 +312,7 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
     yield* setCommandPayload(sql`json_set(
       replace(payload_json, ${deepField}, ''), '$.type', 'dynamic_tool', '$.toolName', NULL,
       '$.output',
-      json_array(json_object('type', 'text', 'text', ${fill(PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1)}))
+      json_array(json_object('type', 'text', 'text', ${fill(ThreadManagementService.THREAD_TRANSCRIPT_MAX_BYTES + 1)}))
     )`);
     const reads: Array<string> = [];
     expect(

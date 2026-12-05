@@ -4,7 +4,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   PreviewTabId,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   ThreadId,
   type PreviewAutomationRequest,
@@ -26,6 +25,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import { PREVIEW_RECORDING_MAX_BYTES } from "../../../preview/ServerBrowserPage.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
 
@@ -140,7 +140,7 @@ it.effect("preview_recording_start reports the recording size limit", () =>
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(results.at(-1)?.result).toEqual({
       ...status,
-      maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      maxSizeBytes: PREVIEW_RECORDING_MAX_BYTES,
     });
   }).pipe(withPreviewScope),
 );

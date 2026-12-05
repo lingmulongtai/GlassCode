@@ -35,7 +35,6 @@ import {
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
   ProjectId,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
@@ -79,6 +78,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+
+export const THREAD_TRANSCRIPT_MAX_BYTES = 50 * 1024 * 1024;
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -754,9 +755,9 @@ const make = Effect.gen(function* () {
       yield* ensureProjectionTranscript(threadId);
       const byteFloor = yield* orchestrator.getTranscriptByteFloor(
         threadId,
-        PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+        THREAD_TRANSCRIPT_MAX_BYTES,
       );
-      if (byteFloor > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+      if (byteFloor > THREAD_TRANSCRIPT_MAX_BYTES) {
         return yield* new ThreadTranscriptTooLargeError({ threadId });
       }
       const { projection } = yield* orchestrator.getThreadSnapshot(threadId);
@@ -771,12 +772,12 @@ const make = Effect.gen(function* () {
         threadTranscriptHeader(yield* environment.getEnvironmentId, transcript),
         "utf8",
       );
-      if (sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+      if (sizeBytes > THREAD_TRANSCRIPT_MAX_BYTES) {
         return yield* new ThreadTranscriptTooLargeError({ threadId });
       }
       for (const row of transcript.items) {
         sizeBytes += projectedRowEncodedBytes(row) + 1;
-        if (sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+        if (sizeBytes > THREAD_TRANSCRIPT_MAX_BYTES) {
           return yield* new ThreadTranscriptTooLargeError({ threadId });
         }
       }
