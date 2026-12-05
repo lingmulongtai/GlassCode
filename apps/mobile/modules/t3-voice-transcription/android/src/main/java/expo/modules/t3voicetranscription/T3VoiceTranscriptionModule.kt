@@ -2,6 +2,7 @@ package expo.modules.t3voicetranscription
 
 import android.content.res.Resources
 import android.os.Build
+import com.google.mlkit.genai.common.GenAiException
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
@@ -24,7 +25,44 @@ class T3VoiceTranscriptionModule : Module() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val lock = Any()
   private var operation: Pair<Int, Job>? = null
+  private val validatedModes = ConcurrentHashMap<String, Int>()
+  private var preparedClient: Triple<String, Int, MlKitSpeechClient>? = null
   private val recorders = ConcurrentHashMap<String, LiveVoiceRecorder>()
+
+  private fun stashPreparedClient(localeTag: String, mode: Int, client: MlKitSpeechClient) {
+    val previous = synchronized(lock) {
+      val old = preparedClient
+      preparedClient = Triple(localeTag, mode, client)
+      old
+    }
+    previous?.third?.close()
+  }
+
+  private fun takePreparedClient(
+    localeTag: String,
+    mode: Int,
+    create: () -> MlKitSpeechClient
+  ): MlKitSpeechClient {
+    val reused = synchronized(lock) {
+      val current = preparedClient
+      if (current != null && current.first == localeTag && current.second == mode) {
+        preparedClient = null
+        current.third
+      } else {
+        null
+      }
+    }
+    return reused ?: create()
+  }
+
+  private fun clearPreparedClient() {
+    val stale = synchronized(lock) {
+      val old = preparedClient
+      preparedClient = null
+      old
+    }
+    stale?.third?.close()
+  }
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
@@ -55,8 +93,25 @@ class T3VoiceTranscriptionModule : Module() {
         }
         val context = requireNotNull(appContext.reactContext)
         val locale = resolveSpeechLocale(language, Resources.getSystem().configuration.locales[0])
-        val mode = prepareGoogleVoiceTranscription { MlKitSpeechClient(context, locale, it) }
-        mapOf("locale" to locale.toLanguageTag(), "mode" to mode)
+        val localeTag = locale.toLanguageTag()
+        val cachedMode = validatedModes[localeTag]
+        val mode = if (cachedMode != null) {
+          val alreadyPrepared = synchronized(lock) {
+            preparedClient?.let { it.first == localeTag && it.second == cachedMode } == true
+          }
+          if (!alreadyPrepared) {
+            stashPreparedClient(localeTag, cachedMode, MlKitSpeechClient(context, locale, cachedMode))
+          }
+          cachedMode
+        } else {
+          val prepared = prepareGoogleVoiceTranscriptionClient {
+            MlKitSpeechClient(context, locale, it)
+          }
+          validatedModes[localeTag] = prepared.mode
+          stashPreparedClient(localeTag, prepared.mode, prepared.client)
+          prepared.mode
+        }
+        mapOf("locale" to localeTag, "mode" to mode)
       }
     }
 
@@ -69,7 +124,15 @@ class T3VoiceTranscriptionModule : Module() {
       ->
       runOperation(id, promise, "transcription-failed") {
         val context = requireNotNull(appContext.reactContext)
-        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use { it.transcribe(uri) }
+        val client = takePreparedClient(language, mode) {
+          MlKitSpeechClient(context, Locale.forLanguageTag(language), mode)
+        }
+        try {
+          client.use { it.transcribe(uri) }
+        } catch (error: GenAiException) {
+          if (isGoogleModelUnavailable(error)) validatedModes.remove(language)
+          throw error
+        }
       }
     }
 
@@ -84,10 +147,18 @@ class T3VoiceTranscriptionModule : Module() {
         val recorder = recorders.values.firstOrNull { it.uri == uri }
           ?: error("The voice recording is no longer available.")
         val context = requireNotNull(appContext.reactContext)
-        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use {
-          recorder.transcribe(uri, it) { partial ->
-            sendEvent("onPartialTranscript", mapOf("id" to id, "text" to partial))
+        val client = takePreparedClient(language, mode) {
+          MlKitSpeechClient(context, Locale.forLanguageTag(language), mode)
+        }
+        try {
+          client.use {
+            recorder.transcribe(uri, it) { partial ->
+              sendEvent("onPartialTranscript", mapOf("id" to id, "text" to partial))
+            }
           }
+        } catch (error: GenAiException) {
+          if (isGoogleModelUnavailable(error)) validatedModes.remove(language)
+          throw error
         }
       }
     }
@@ -105,6 +176,7 @@ class T3VoiceTranscriptionModule : Module() {
     }
 
     OnDestroy {
+      clearPreparedClient()
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
       scope.cancel()
     }

@@ -94,19 +94,11 @@ internal class LivePcmCapture(
     seconds: Double,
     onFinished: (Throwable?) -> Unit
   ) = coroutineScope {
-    val started = clock.markNow()
-    val chunks = Channel<ByteArray>(100)
+    val chunks = Channel<ByteArray>(200)
     var sent = 0L
     val sender = launch {
-      var deadline = 0L
       for (chunk in chunks) {
-        deadline = maxOf(
-          deadline + (chunk.size * 1000L + 31999) / 32000,
-          started.elapsedNow().inWholeMilliseconds
-        )
-        delay((deadline - started.elapsedNow().inWholeMilliseconds).coerceAtLeast(0))
         output.write(chunk, chunk.size)
-        deadline = started.elapsedNow().inWholeMilliseconds
         sent += chunk.size
       }
     }
@@ -120,7 +112,8 @@ internal class LivePcmCapture(
   }
 
   private suspend fun captureChunks(seconds: Double, chunks: Channel<ByteArray>) {
-    val buffer = ByteArray(3200)
+    // 50ms chunks at 16kHz 16-bit mono (1600 bytes); hardware AudioRecord.read already paces audio.
+    val buffer = ByteArray(1600)
     var drained = 0
     var starvedSince: TimeMark? = null
     file.outputStream().use { stream ->

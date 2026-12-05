@@ -30,12 +30,21 @@ class LiveVoiceRecorderTest {
     override val capacityBytes = 32000
     val chunks = Channel<ByteArray>(Channel.UNLIMITED)
     val reading = Channel<Unit>(Channel.UNLIMITED)
+    private var remainder = ByteArray(0)
     override fun start() = Unit
     override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
       reading.send(Unit)
-      val chunk = if (blocking) chunks.receive() else chunks.tryReceive().getOrNull() ?: return 0
-      chunk.copyInto(buffer)
-      return chunk.size
+      val chunk = if (remainder.isNotEmpty()) {
+        remainder.also { remainder = ByteArray(0) }
+      } else if (blocking) {
+        chunks.receive()
+      } else {
+        chunks.tryReceive().getOrNull() ?: return 0
+      }
+      val count = minOf(chunk.size, buffer.size)
+      chunk.copyInto(buffer, endIndex = count)
+      if (count < chunk.size) remainder = chunk.copyOfRange(count, chunk.size)
+      return count
     }
     override fun stop() {
       check(!failStop) { "The microphone could not stop." }
@@ -78,8 +87,9 @@ class LiveVoiceRecorderTest {
           if (started) {
             capture.start(this, 300.0) {}
             source.reading.receive()
-            source.chunks.send(ByteArray(3200))
+            source.chunks.send(ByteArray(1600))
             source.reading.receive()
+            assertEquals(1600L, recorder.status()["fileSize"])
             val stopped = async(start = CoroutineStart.UNDISPATCHED) {
               if (phase == "draining") capture.stop() else recorder.stop()
             }

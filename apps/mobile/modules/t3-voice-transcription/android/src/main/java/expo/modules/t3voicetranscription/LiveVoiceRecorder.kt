@@ -142,7 +142,7 @@ internal class LiveVoiceRecorder(
     "canRecord" to (capture != null),
     "isRecording" to (capture?.isRecording == true),
     "durationMillis" to (capture?.bytes?.div(32) ?: 0),
-    "fileSize" to (capture?.file?.length() ?: 0),
+    "fileSize" to (capture?.bytes ?: 0L),
     "metering" to (capture?.metering ?: -160.0),
     "mediaServicesDidReset" to false,
     "url" to uri
