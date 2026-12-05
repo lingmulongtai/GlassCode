@@ -33,7 +33,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { clearAndroidAgentNotifications } from "../agent-awareness/androidNotifications";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
 import {
   openAndroidLiveUpdateSettings,
@@ -44,7 +44,10 @@ import {
   setLiveActivityUpdatesEnabled,
 } from "../agent-awareness/liveActivityPreferences";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
+import { sendTestNotification } from "../agent-awareness/localNotificationDelivery";
+import type { NotificationKind } from "../agent-awareness/notificationPreferences";
 import {
+  agentAwarenessNotificationsReady,
   getAgentAwarenessRegistrationStatus,
   refreshAgentAwarenessRegistration,
   subscribeAgentAwarenessRegistrationStatus,
@@ -174,13 +177,15 @@ function liveActivityStatusFrom(
   return preferencesResult.value.liveActivitiesEnabled === false ? "disabled" : "enabled";
 }
 
-function useDeviceRegistered(): boolean {
-  const status = useSyncExternalStore(
+function useDeviceRegistrationStatus() {
+  return useSyncExternalStore(
     subscribeAgentAwarenessRegistrationStatus,
-    getAgentAwarenessRegistrationStatus,
+    () =>
+      agentAwarenessNotificationsReady()
+        ? ("push-ready" as const)
+        : getAgentAwarenessRegistrationStatus(),
     () => "unknown" as const,
   );
-  return status === "registered";
 }
 
 export function SettingsNotificationsRouteScreen() {
@@ -215,7 +220,9 @@ function SettingsNotificationsContent({
   const agentAwarenessPlatform = resolveAgentAwarenessPlatformPresentation(Platform.OS, m);
   const agentAwarenessSubtitle =
     Platform.OS === "android" && !agentAwarenessPushAvailable
-      ? gt("Install a newer app build to enable notifications")
+      ? gt(
+          "This Android build has no Firebase configuration for background push. Alerts use live host connections and scheduled reset timers.",
+        )
       : agentAwarenessPlatform.subtitle;
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
@@ -239,9 +246,13 @@ function SettingsNotificationsContent({
   const setLiveActivityStatus = (status: LiveActivityStatus) =>
     setLiveActivityOverride({ status, basis: liveActivityBasis });
   const liveActivityWriteInFlight = useRef(false);
-  const deviceRegistered = useDeviceRegistered();
+  const registrationStatus = useDeviceRegistrationStatus();
+  const devicePushReady = registrationStatus === "push-ready";
   const deviceNotificationsEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.deviceNotificationsEnabled !== false
+    : true;
+  const backgroundNotificationMonitorEnabled = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.backgroundNotificationMonitorEnabled !== false
     : true;
   const liveActivitiesPreferenceEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.liveActivitiesEnabled !== false
@@ -252,6 +263,22 @@ function SettingsNotificationsContent({
 
   const connections = Object.values(savedConnectionsById);
   const environmentCount = connections.length;
+  const kinds = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.notificationKinds
+    : undefined;
+  const refreshPushPreferences = async () => {
+    if (cloud && isSignedIn && agentAwarenessPushAvailable) {
+      await runtime.runPromise(refreshAgentAwarenessRegistration());
+    }
+  };
+  const setNotificationKind = async (kind: NotificationKind, enabled: boolean) => {
+    const saved = await savePreferences({
+      transform: (current) => ({
+        notificationKinds: { ...current.notificationKinds, [kind]: enabled },
+      }),
+    });
+    if (AsyncResult.isSuccess(saved)) await refreshPushPreferences();
+  };
 
   const requestNotifications = async () => {
     const result = await settleAsyncResult(() =>
@@ -285,7 +312,7 @@ function SettingsNotificationsContent({
         agentAwarenessPushAvailable &&
         shouldAlertIncompleteNotificationRegistration({
           isSignedIn,
-          registrationStatus: getAgentAwarenessRegistrationStatus(),
+          registrationStatus: agentAwarenessNotificationsReady() ? "registered" : "failed",
         })
       ) {
         Dialog.alert(
@@ -458,17 +485,19 @@ function SettingsNotificationsContent({
     }
   };
 
-  const handleDeviceNotificationsChange = (enabled: boolean) => {
+  const handleDeviceNotificationsChange = async (enabled: boolean) => {
+    const saved = await savePreferences({ deviceNotificationsEnabled: enabled });
+    if (!AsyncResult.isSuccess(saved)) return;
     if (enabled) {
-      void savePreferences({ deviceNotificationsEnabled: true });
-      void requestNotifications();
+      await requestNotifications();
       return;
     }
 
-    void savePreferences({ deviceNotificationsEnabled: false });
-    if (Platform.OS === "android") {
-      clearAndroidAgentNotifications();
-    }
+    await refreshPushPreferences();
+  };
+
+  const handleBackgroundMonitorChange = async (enabled: boolean) => {
+    await savePreferences({ backgroundNotificationMonitorEnabled: enabled });
   };
 
   async function disableLiveActivities() {
@@ -565,8 +594,30 @@ function SettingsNotificationsContent({
       : notificationStatus === "disabled"
         ? gt("System notification permission is off. Turn on to allow alerts.")
         : deviceNotificationsEnabled
-          ? gt("Show local alerts when an agent needs input or finishes.")
+          ? gt("Show alerts for the notification types enabled below.")
           : gt("Paused on this device.");
+  const backgroundPushStatus = !agentAwarenessPushAvailable
+    ? agentAwarenessSubtitle
+    : !cloud
+      ? gt("T3 Connect is unavailable in this build.")
+      : !isSignedIn
+        ? gt("Sign in to T3 Connect for background push.")
+        : devicePushReady
+          ? gt("Device registered. Enable Publish agent activity on each host.")
+          : gt("This device has not registered for background push.");
+  const threadAlerts = [
+    ["completion", gt("Thread finished")],
+    ["failure", gt("Thread failed")],
+    ["approval", gt("Agent needs approval")],
+    ["input", gt("Agent needs input")],
+  ] as const;
+  const usageAlerts = [
+    ["limitNear", gt("Usage reaches 90%")],
+    ["limitReached", gt("Usage limit reached")],
+    ["resetReminderHour", gt("1 hour before reset")],
+    ["resetReminder", gt("30 minutes before reset")],
+    ["resetDue", gt("Scheduled limit reset time")],
+  ] as const;
 
   return (
     <SettingsScreen title={gt("Notifications")}>
@@ -593,13 +644,75 @@ function SettingsNotificationsContent({
               notificationStatus,
               deviceNotificationsEnabled,
             })}
-            onValueChange={handleDeviceNotificationsChange}
+            onValueChange={(enabled) => void handleDeviceNotificationsChange(enabled)}
           />
           <SettingsRow
             icon="gearshape"
             label={gt("System notification settings")}
             onPress={() => void Linking.openSettings()}
           />
+          <SettingsRow
+            icon="bell.badge"
+            label={gt("Test notification")}
+            value={gt("Check that this device can show a local notification.")}
+            valuePosition="below"
+            disabled={!deviceNotificationsEnabled || notificationStatus !== "enabled"}
+            onPress={() => {
+              void sendTestNotification()
+                .then((delivered) => {
+                  if (!delivered)
+                    Dialog.alert(
+                      gt("Notifications disabled"),
+                      gt("Check the Agent alerts channel in system notification settings."),
+                    );
+                })
+                .catch(() =>
+                  Dialog.alert(
+                    gt("Notifications unavailable"),
+                    gt("Could not show the test notification."),
+                  ),
+                );
+            }}
+          />
+          <ListRowLayout
+            icon="bolt.circle"
+            label={gt("Background push")}
+            description={backgroundPushStatus}
+          />
+          {Platform.OS === "android" && !agentAwarenessPushAvailable ? (
+            <SettingsSwitchRow
+              icon="bolt.circle"
+              label={gt("Keep connection active while agents run")}
+              subtitle={gt(
+                "Shows a quiet status notification while a thread is running so completion and limit alerts arrive even with the screen off.",
+              )}
+              value={backgroundNotificationMonitorEnabled}
+              disabled={!deviceNotificationsEnabled || notificationStatus !== "enabled"}
+              onValueChange={(enabled) => void handleBackgroundMonitorChange(enabled)}
+            />
+          ) : null}
+        </SettingsSection>
+        <SettingsSection title={gt("Thread notifications")}>
+          {threadAlerts.map(([kind, label]) => (
+            <SettingsSwitchRow
+              key={kind}
+              label={label}
+              value={kinds?.[kind] !== false}
+              disabled={!deviceNotificationsEnabled || notificationStatus !== "enabled"}
+              onValueChange={(enabled) => void setNotificationKind(kind, enabled)}
+            />
+          ))}
+        </SettingsSection>
+        <SettingsSection title={gt("Usage limit notifications")}>
+          {usageAlerts.map(([kind, label]) => (
+            <SettingsSwitchRow
+              key={kind}
+              label={label}
+              value={kinds?.[kind] !== false}
+              disabled={!deviceNotificationsEnabled || notificationStatus !== "enabled"}
+              onValueChange={(enabled) => void setNotificationKind(kind, enabled)}
+            />
+          ))}
         </SettingsSection>
         {cloud ? (
           <SettingsSection title={gt("Agent activity")}>
@@ -623,7 +736,9 @@ function SettingsNotificationsContent({
               value={
                 agentAwarenessPushAvailable &&
                 (liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
-                deviceRegistered
+                (Platform.OS === "android"
+                  ? devicePushReady
+                  : devicePushReady || registrationStatus === "registered")
               }
               onValueChange={(enabled) => void handleLiveActivitiesChange(enabled)}
             />

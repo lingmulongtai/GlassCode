@@ -27,6 +27,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg("alerts", { $context: "settings search keyword" }),
     msg("live activity", { $context: "settings search keyword" }),
     msg("agent activity", { $context: "settings search keyword" }),
+    msg("Thread notifications"),
+    msg("Usage limit notifications"),
+    msg("Background push"),
+    msg("Keep connection active while agents run"),
   ],
   SettingsAppearance: [
     msg("theme", { $context: "settings search keyword" }),
