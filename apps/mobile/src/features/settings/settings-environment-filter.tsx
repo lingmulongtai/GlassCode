@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { useLocale, useMessages } from "gt-react-native";
 import {
@@ -96,13 +97,17 @@ export function SettingsEnvironmentFilterProvider(props: {
 }) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId> | null>(null);
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
+  const [wasOpen, setWasOpen] = useState(props.open);
   // Written only by selectProject, so it can keep a key that the close reset below cleared.
   // Its one reader, a project removal that finishes after Settings closed, then clears an
   // already empty selection, which is harmless.
   const currentProjectKey = useRef<string | null>(null);
-  if (!props.open && (selectedIds !== null || selectedProjectKey !== null)) {
-    setSelectedIds(null);
-    setSelectedProjectKey(null);
+  if (wasOpen !== props.open) {
+    setWasOpen(props.open);
+    if (wasOpen && !props.open && (selectedIds !== null || selectedProjectKey !== null)) {
+      setSelectedIds(null);
+      setSelectedProjectKey(null);
+    }
   }
   const selectProject = (projectKey: string | null) => {
     currentProjectKey.current = projectKey;
@@ -181,4 +186,27 @@ export function useSettingsEnvironmentFilter() {
       getSelectedProjectKey,
     ],
   );
+}
+
+/** Pre-selects a project's Settings group before navigating to `SettingsProjectOverview`. */
+export function useOpenProjectSettings(): (project: EnvironmentProject) => void {
+  const selection = useContext(SettingsEnvironmentSelectionContext);
+  const projects = useProjects();
+  const groupingSettings = useMobileProjectGroupingSettings();
+  const groupingMode = groupingSettings.sidebarProjectGroupingMode;
+  const messages = useMessages();
+  const locale = useLocale();
+  const projectGroups = settingsProjectGroups(projects, groupingMode, messages, locale);
+  return (project: EnvironmentProject) => {
+    if (selection === null) return;
+    const match = projectGroups.find((group) =>
+      group.members.some(
+        (member) =>
+          member.project.environmentId === project.environmentId &&
+          member.project.id === project.id,
+      ),
+    );
+    selection.setSelectedIds(null);
+    selection.selectProject(match?.key ?? null);
+  };
 }
