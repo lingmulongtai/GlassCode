@@ -59,12 +59,17 @@ describe("withAndroidWindowDisplayMetrics", () => {
   it("rebinds the generated activity after root installation and configuration changes, preserving orientation", async () => {
     const result = await prebuildMainActivity(template);
 
-    // ReactRootView's global layout listener resets metrics after a rotation; pre-draw follows it.
+    // ReactRootView's global layout listener resets metrics after attach or rotation; a one-shot
+    // doOnPreDraw rebinds without leaving a permanent per-frame listener on the decorView.
     expect(methodBody(result, "setContentView")).toMatch(
-      /^super\.setContentView\(view\)\s+bindWindowDisplayMetrics\(\)\s+\/\/ After a rotation, ReactRootView's global layout listener resets metrics to the\s+\/\/ display's\. Pre-draw runs after every global layout listener in that traversal\.\s+window\.decorView\.viewTreeObserver\.addOnPreDrawListener \{\s+if \(DisplayMetricsHolder\.getScreenDisplayMetrics\(\)\.densityDpi != resources\.displayMetrics\.densityDpi\) \{\s+bindWindowDisplayMetrics\(\)\s+\}\s+true\s+\}$/,
+      /^super\.setContentView\(view\)\s+bindWindowDisplayMetrics\(\)\s+scheduleWindowDisplayMetricsRebind\(\)$/,
     );
+    expect(methodBody(result, "scheduleWindowDisplayMetricsRebind")).toMatch(
+      /^window\.decorView\.doOnPreDraw \{\s+if \(DisplayMetricsHolder\.getScreenDisplayMetrics\(\)\.densityDpi != resources\.displayMetrics\.densityDpi\) \{\s+bindWindowDisplayMetrics\(\)\s+\}\s+\}$/,
+    );
+    expect(result).not.toContain("addOnPreDrawListener");
     expect(methodBody(result, "onConfigurationChanged")).toMatch(
-      /^super\.onConfigurationChanged\(newConfig\)\s+bindWindowDisplayMetrics\(\)\s+applyTabletOrientation\(\)$/,
+      /^super\.onConfigurationChanged\(newConfig\)\s+bindWindowDisplayMetrics\(\)\s+scheduleWindowDisplayMetricsRebind\(\)\s+applyTabletOrientation\(\)$/,
     );
     const onCreate = methodBody(result, "onCreate");
     expect(onCreate).toContain("applyTabletOrientation()");
@@ -82,6 +87,7 @@ describe("withAndroidWindowDisplayMetrics", () => {
 
     expect(result).toContain("import android.util.DisplayMetrics");
     expect(result).toContain("import android.view.View");
+    expect(result).toContain("import androidx.core.view.doOnPreDraw");
     expect(result).toContain("import com.facebook.react.uimanager.DisplayMetricsHolder");
     expect(result.match(/^import android\.content\.res\.Configuration$/gm)).toHaveLength(1);
   });

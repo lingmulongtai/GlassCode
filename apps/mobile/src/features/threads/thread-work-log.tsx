@@ -25,6 +25,7 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import {
+  use,
   useEffect,
   useId,
   useLayoutEffect,
@@ -122,6 +123,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { startShimmerSteps } from "./work-shimmer-steps";
 
 const SHIMMER_WIDTH = 72;
@@ -289,6 +291,8 @@ export function ShimmeringWorkContent(props: {
   const appIsActive = useAppActive();
   const reducedMotion = useReduceMotionEnabled();
   const screenIsFocused = useIsFocused();
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const visible = screenIsFocused && tabActive && appIsActive;
   // Native from creation, so each setValue updates the view without a React render.
   const progress = useAnimatedValue(0, { useNativeDriver: true });
   const gradientId = `work-shimmer-${useId().replaceAll(":", "")}`;
@@ -303,9 +307,9 @@ export function ShimmeringWorkContent(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- steps the native shimmer value on timers while visible and active, and stops them on cleanup
   useEffect(() => {
     progress.setValue(0);
-    if (contentWidth <= 0 || reducedMotion || !appIsActive || !screenIsFocused) return;
+    if (contentWidth <= 0 || reducedMotion || !visible) return;
     return startShimmerSteps(progress);
-  }, [appIsActive, contentWidth, progress, reducedMotion, screenIsFocused]);
+  }, [contentWidth, progress, reducedMotion, visible]);
 
   // The React Compiler memoizes these, so re-renders don't rebuild the native
   // animation nodes.
@@ -337,7 +341,7 @@ export function ShimmeringWorkContent(props: {
         toolIcon={props.toolIcon}
         onTextLayout={(event) => setTextWidth(event.nativeEvent.lines[0]?.width ?? 0)}
       />
-      {!reducedMotion && appIsActive && screenIsFocused && contentWidth > 0 ? (
+      {!reducedMotion && visible && contentWidth > 0 ? (
         <NativeAnimated.View
           pointerEvents="none"
           accessible={false}

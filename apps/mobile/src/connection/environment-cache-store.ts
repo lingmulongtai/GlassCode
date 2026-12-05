@@ -117,10 +117,11 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
               )
             : Option.none(),
       }).pipe(
-        Effect.zipWith(
-          Effect.promise(() => projectFaviconDatabaseCache.hydrate()),
-          (snapshot) => snapshot,
-          { concurrent: true },
+        Effect.tap(() =>
+          Effect.sync(() => {
+            // Hydrate project favicons in the background so SQLite icon reads never block shell load or splash hide.
+            void projectFaviconDatabaseCache.hydrate().catch(() => undefined);
+          }),
         ),
       ),
     ),

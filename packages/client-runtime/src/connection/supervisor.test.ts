@@ -200,6 +200,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly preflight?: (route: ConnectionRoute) => Effect.Effect<ConnectionDriver.RoutePreflight>;
   readonly inboundFrames?: Effect.Effect<number>;
   readonly awaitingReply?: (attempt: number) => Effect.Effect<boolean>;
+  readonly waitForAwaitingReply?: (attempt: number) => Effect.Effect<void>;
 }) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
     options?.networkStatus ?? "online",
@@ -263,6 +264,9 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
         probe: options?.probe?.(attempt) ?? Effect.void,
         inboundFrames: options?.inboundFrames ?? Effect.succeed(0),
         awaitingReply: options?.awaitingReply?.(attempt) ?? Effect.succeed(false),
+        ...(options?.waitForAwaitingReply
+          ? { waitForAwaitingReply: options.waitForAwaitingReply(attempt) }
+          : {}),
         closed: Deferred.await(closed),
       } satisfies RpcSession.RpcSession),
       () =>
@@ -1407,6 +1411,46 @@ describe("EnvironmentSupervisor", () => {
         yield* TestClock.adjust("10 seconds");
 
         expect(yield* Ref.get(harness.hostChecks)).toContain("BearerConnectionTarget");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "does not poll inboundFrames while idle when waitForAwaitingReply is provided, then detects unanswered requests on signal",
+    () =>
+      Effect.gen(function* () {
+        const frameReads = yield* Ref.make(0);
+        const awaitingRef = yield* Ref.make(false);
+        const awaitingSignal = yield* Deferred.make<void>();
+        const hostChecks = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+          inboundFrames: Ref.updateAndGet(frameReads, (count) => count + 1).pipe(Effect.as(0)),
+          awaitingReply: (attempt) =>
+            attempt === 1 ? Ref.get(awaitingRef) : Effect.succeed(false),
+          waitForAwaitingReply: (attempt) =>
+            attempt === 1 ? Deferred.await(awaitingSignal) : Effect.never,
+          checkHost: () =>
+            Ref.update(hostChecks, (count) => count + 1).pipe(Effect.as("answered" as const)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        // Advance 30 seconds on an idle socket: zero polling reads of inboundFrames.
+        yield* TestClock.adjust("30 seconds");
+        expect(yield* Ref.get(frameReads)).toBe(0);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+        // Once a request goes out and stays unanswered, the signal wakes the check immediately.
+        yield* Ref.set(awaitingRef, true);
+        yield* Deferred.succeed(awaitingSignal, undefined);
+        yield* TestClock.adjust("2 seconds");
+
+        expect(yield* Ref.get(hostChecks)).toBeGreaterThanOrEqual(1);
         expect(yield* Ref.get(harness.sessionCount)).toBe(2);
       }).pipe(Effect.provide(TestClock.layer())),
   );

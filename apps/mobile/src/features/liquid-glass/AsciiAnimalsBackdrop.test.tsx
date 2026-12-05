@@ -111,6 +111,7 @@ import {
   AsciiAnimalsBackdrop,
   AsciiAnimalsWebView,
   forwardAsciiAnimalsTap,
+  setAsciiAnimalsRouteOccluded,
 } from "./AsciiAnimalsBackdrop";
 import { AndroidGlassWallpaperBackdrop, GlassWallpaperBackdrop } from "./GlassWallpaperBackdrop";
 
@@ -142,6 +143,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setAsciiAnimalsRouteOccluded(false);
   for (const root of roots.splice(0)) act(() => root.unmount());
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
@@ -347,5 +349,115 @@ describe("AsciiAnimalsBackdrop", () => {
       delete (window as unknown as { __asciiAnimalsTap?: unknown }).__asciiAnimalsTap;
       delete (window as unknown as { chrome?: unknown }).chrome;
     }
+  });
+
+  it("sleeps with setTimeout instead of busy-spinning nativeRaf at high refresh rates", () => {
+    const mobileRelative = NodePath.resolve(
+      process.cwd(),
+      "src/features/liquid-glass/asciiAnimalsHost.browser.js",
+    );
+    const hostPath = NodeFS.existsSync(mobileRelative)
+      ? mobileRelative
+      : NodePath.resolve(
+          process.cwd(),
+          "apps/mobile/src/features/liquid-glass/asciiAnimalsHost.browser.js",
+        );
+    const hostSource = NodeFS.readFileSync(hostPath, "utf8");
+    const origRaf = window.requestAnimationFrame;
+    const origSetTimeout = window.setTimeout;
+    const origClearTimeout = window.clearTimeout;
+    const origDprDesc = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+
+    const rafQueue: Array<FrameRequestCallback> = [];
+    const timeouts: Array<{ id: number; fn: () => void; delay: number }> = [];
+    let nextTimeoutId = 1;
+    const clearedTimeouts: number[] = [];
+
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    window.setTimeout = ((fn: () => void, delay?: number) => {
+      const id = nextTimeoutId++;
+      timeouts.push({ id, fn, delay: delay ?? 0 });
+      return id;
+    }) as unknown as typeof window.setTimeout;
+    window.clearTimeout = ((id: number) => {
+      clearedTimeouts.push(id);
+    }) as unknown as typeof window.clearTimeout;
+    (window as unknown as { __ASCII_ANIMALS_INIT__?: unknown }).__ASCII_ANIMALS_INIT__ = {
+      settings: { bokeh: false },
+      host: { maxFps: 30, renderScale: 0.75, paused: false },
+    };
+
+    try {
+      NodeVM.runInNewContext(hostSource, {
+        window,
+        document,
+        HTMLCanvasElement,
+        Event,
+        Object,
+        Math,
+      });
+
+      const draw = vi.fn();
+      window.requestAnimationFrame(draw);
+      // First frame draws immediately at t=100.
+      rafQueue.shift()!(100);
+      expect(draw).toHaveBeenCalledTimes(1);
+
+      // Next 120Hz vsync arrives 8ms later (remaining ~25.33ms > 4ms): schedules setTimeout instead of spinning nativeRaf.
+      window.requestAnimationFrame(draw);
+      expect(rafQueue).toHaveLength(1);
+      rafQueue.shift()!(108);
+      expect(draw).toHaveBeenCalledTimes(1);
+      expect(rafQueue).toHaveLength(0);
+      expect(timeouts).toHaveLength(1);
+      expect(timeouts[0]!.delay).toBeCloseTo(1000 / 30 - 8 - 4, 2);
+
+      // When sleep timer fires, it re-aligns via nativeRaf and draws at the target frame boundary.
+      timeouts.shift()!.fn();
+      expect(rafQueue).toHaveLength(1);
+      rafQueue.shift()!(134);
+      expect(draw).toHaveBeenCalledTimes(2);
+
+      // Pausing while sleeping clears the timer and resumes cleanly on unpause.
+      window.requestAnimationFrame(draw);
+      rafQueue.shift()!(142);
+      expect(timeouts).toHaveLength(1);
+      const pendingId = timeouts[0]!.id;
+      const apply = (window as unknown as { __asciiAnimalsApply: (v: unknown) => void })
+        .__asciiAnimalsApply;
+      apply({ host: { maxFps: 30, renderScale: 0.75, paused: true } });
+      expect(clearedTimeouts).toContain(pendingId);
+      apply({ host: { maxFps: 30, renderScale: 0.75, paused: false } });
+      expect(rafQueue).toHaveLength(1);
+      rafQueue.shift()!(200);
+      expect(draw).toHaveBeenCalledTimes(3);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.setTimeout = origSetTimeout;
+      window.clearTimeout = origClearTimeout;
+      if (origDprDesc) Object.defineProperty(window, "devicePixelRatio", origDprDesc);
+      delete (window as unknown as { __ASCII_ANIMALS_INIT__?: unknown }).__ASCII_ANIMALS_INIT__;
+      delete (window as unknown as { __asciiAnimalsApply?: unknown }).__asciiAnimalsApply;
+      delete (window as unknown as { __asciiAnimalsTap?: unknown }).__asciiAnimalsTap;
+      delete (window as unknown as { chrome?: unknown }).chrome;
+    }
+  });
+
+  it("pauses the WebView when covered by an opaque full-screen route and resumes when uncovered", () => {
+    const { render } = createMountedRoot();
+    render(<AsciiAnimalsWebView settings={{ ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true }} />);
+    testState.injectJavaScript.mockClear();
+
+    act(() => setAsciiAnimalsRouteOccluded(true));
+    expect(testState.injectJavaScript).toHaveBeenCalledTimes(1);
+    expect(testState.injectJavaScript.mock.calls[0]![0]).toContain('"paused":true');
+
+    testState.injectJavaScript.mockClear();
+    act(() => setAsciiAnimalsRouteOccluded(false));
+    expect(testState.injectJavaScript).toHaveBeenCalledTimes(1);
+    expect(testState.injectJavaScript.mock.calls[0]![0]).toContain('"paused":false');
   });
 });

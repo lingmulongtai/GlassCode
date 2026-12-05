@@ -65,22 +65,167 @@ export interface WorkspaceAppBarProps {
 }
 
 interface WorkspaceAppBarEntry {
-  readonly priority: number;
-  readonly props: WorkspaceAppBarProps;
+  priority: number;
+  props: WorkspaceAppBarProps;
+}
+
+function areMenuActionsEqual(
+  left: ReadonlyArray<MenuAction>,
+  right: ReadonlyArray<MenuAction>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (
+      a.id !== b.id ||
+      a.title !== b.title ||
+      a.subtitle !== b.subtitle ||
+      a.state !== b.state ||
+      a.image !== b.image ||
+      a.imageColor !== b.imageColor ||
+      a.attributes?.disabled !== b.attributes?.disabled ||
+      a.attributes?.destructive !== b.attributes?.destructive ||
+      a.attributes?.hidden !== b.attributes?.hidden
+    ) {
+      return false;
+    }
+    if (a.subactions || b.subactions) {
+      if (!a.subactions || !b.subactions || !areMenuActionsEqual(a.subactions, b.subactions)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function areHeaderActionsEqual(
+  left: ReadonlyArray<AndroidHeaderAction> | undefined,
+  right: ReadonlyArray<AndroidHeaderAction> | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (
+      a.accessibilityLabel !== b.accessibilityLabel ||
+      a.icon !== b.icon ||
+      a.iconScale !== b.iconScale ||
+      a.disabled !== b.disabled ||
+      a.loading !== b.loading ||
+      a.selected !== b.selected ||
+      a.destructive !== b.destructive ||
+      a.subtitle !== b.subtitle
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areWorkspaceAppBarPropsEqual(
+  left: WorkspaceAppBarProps,
+  right: WorkspaceAppBarProps,
+): boolean {
+  if (left === right) return true;
+  if (
+    left.title !== right.title ||
+    left.subtitle !== right.subtitle ||
+    left.guardBack !== right.guardBack ||
+    Boolean(left.onBack) !== Boolean(right.onBack) ||
+    !Object.is(left.titleContent, right.titleContent) ||
+    !Object.is(left.leading, right.leading) ||
+    !Object.is(left.trailing, right.trailing) ||
+    !areHeaderActionsEqual(left.actions, right.actions)
+  ) {
+    return false;
+  }
+  if (left.search !== right.search) {
+    if (
+      !left.search ||
+      !right.search ||
+      left.search.accessibilityLabel !== right.search.accessibilityLabel ||
+      left.search.placeholder !== right.search.placeholder ||
+      left.search.inline !== right.search.inline ||
+      left.search.active !== right.search.active ||
+      !Object.is(left.search.field, right.search.field)
+    ) {
+      return false;
+    }
+  }
+  if (left.filter !== right.filter) {
+    if (
+      !left.filter ||
+      !right.filter ||
+      left.filter.accessibilityLabel !== right.filter.accessibilityLabel ||
+      left.filter.customized !== right.filter.customized ||
+      !areMenuActionsEqual(left.filter.actions, right.filter.actions)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Wraps callbacks to read the owner's latest entry so skipping a store emit on callback-only
+ * churn never invokes a stale closure.
+ */
+function bindPublishedAppBarProps(
+  owner: object,
+  entries: ReadonlyMap<object, WorkspaceAppBarEntry>,
+  props: WorkspaceAppBarProps,
+): WorkspaceAppBarProps {
+  const latest = () => entries.get(owner)?.props ?? props;
+  return {
+    ...props,
+    ...(props.onBack ? { onBack: () => latest().onBack?.() } : undefined),
+    ...(props.actions
+      ? {
+          actions: props.actions.map((action, index) => ({
+            ...action,
+            onPress: () => latest().actions?.[index]?.onPress(),
+          })),
+        }
+      : undefined),
+    ...(props.search
+      ? {
+          search: {
+            ...props.search,
+            onOpen: () => latest().search?.onOpen(),
+            onClose: () => latest().search?.onClose(),
+          },
+        }
+      : undefined),
+    ...(props.filter
+      ? {
+          filter: {
+            ...props.filter,
+            onSelect: (id: string) => latest().filter?.onSelect(id),
+          },
+        }
+      : undefined),
+  };
 }
 
 function createWorkspaceAppBarStore() {
   const entries = new Map<object, WorkspaceAppBarEntry>();
+  let activeOwner: object | null = null;
   let lastProps: WorkspaceAppBarProps | null = null;
   const listeners = new Set<() => void>();
-  const resolveCurrent = (): WorkspaceAppBarProps | null => {
-    let best: WorkspaceAppBarEntry | null = null;
-    for (const entry of entries.values()) {
-      if (best === null || entry.priority >= best.priority) {
-        best = entry;
+  const resolveBest = (): {
+    readonly owner: object;
+    readonly entry: WorkspaceAppBarEntry;
+  } | null => {
+    let best: { readonly owner: object; readonly entry: WorkspaceAppBarEntry } | null = null;
+    for (const [owner, entry] of entries) {
+      if (best === null || entry.priority >= best.entry.priority) {
+        best = { owner, entry };
       }
     }
-    return best?.props ?? null;
+    return best;
   };
   const emit = () => {
     for (const listener of listeners) listener();
@@ -92,18 +237,42 @@ function createWorkspaceAppBarStore() {
         listeners.delete(listener);
       };
     },
-    get: () => resolveCurrent() ?? lastProps,
+    get: () => lastProps,
     set: (owner: object, props: WorkspaceAppBarProps, priority = 0) => {
+      const existing = entries.get(owner);
+      if (
+        existing !== undefined &&
+        owner === activeOwner &&
+        existing.priority === priority &&
+        areWorkspaceAppBarPropsEqual(existing.props, props)
+      ) {
+        existing.props = props;
+        return;
+      }
       entries.delete(owner);
       entries.set(owner, { priority, props });
-      const next = resolveCurrent();
-      if (next !== null) lastProps = next;
+      const best = resolveBest();
+      if (best === null) return;
+      if (
+        best.owner === activeOwner &&
+        lastProps !== null &&
+        areWorkspaceAppBarPropsEqual(lastProps, best.entry.props)
+      ) {
+        return;
+      }
+      activeOwner = best.owner;
+      lastProps = bindPublishedAppBarProps(best.owner, entries, best.entry.props);
       emit();
     },
     clear: (owner: object) => {
       if (!entries.delete(owner)) return;
-      const next = resolveCurrent();
-      if (next !== null) lastProps = next;
+      const best = resolveBest();
+      if (best !== null) {
+        activeOwner = best.owner;
+        lastProps = bindPublishedAppBarProps(best.owner, entries, best.entry.props);
+      } else {
+        activeOwner = null;
+      }
       emit();
     },
   };

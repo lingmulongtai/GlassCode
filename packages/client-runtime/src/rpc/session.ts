@@ -65,6 +65,8 @@ export interface RpcSession {
   readonly inboundFrames: Effect.Effect<number>;
   /** Whether a request went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
+  /** Resolves once a request is awaiting a reply, avoiding idle polling. */
+  readonly waitForAwaitingReply?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -253,11 +255,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     let inboundFrames = 0;
     let awaitingReply = false;
+    let awaitingReplyDeferred = Deferred.makeUnsafe<void>();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
-        awaitingReply = false;
+        if (awaitingReply) {
+          awaitingReply = false;
+          awaitingReplyDeferred = Deferred.makeUnsafe<void>();
+        }
       });
       return socket;
     };
@@ -294,7 +300,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           send: (clientId, request, transferables) =>
             request._tag === "Request"
               ? Effect.sync(() => {
-                  awaitingReply = true;
+                  if (!awaitingReply) {
+                    awaitingReply = true;
+                    Deferred.doneUnsafe(awaitingReplyDeferred, Exit.void);
+                  }
                 }).pipe(Effect.andThen(protocol.send(clientId, request, transferables)))
               : Deferred.isDoneUnsafe(disconnected)
                 ? Effect.void
@@ -562,6 +571,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply),
+      waitForAwaitingReply: Effect.suspend(() =>
+        awaitingReply ? Effect.void : Deferred.await(awaitingReplyDeferred),
+      ),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

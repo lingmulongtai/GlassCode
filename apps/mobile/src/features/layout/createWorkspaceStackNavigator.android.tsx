@@ -73,10 +73,23 @@ function WorkspaceStackView(props: ViewProps) {
   const visibleDescriptor = props.descriptors[visibleRoute.key]!;
   // Home is the sidebar beside the pages, and under them the page shown when none is selected.
   const home = workspaceRoutes.find((route) => route.name === "Home");
+  const topOverlay = projection.overlays.at(-1);
+  const topOverlayPresentation = topOverlay
+    ? (props.descriptors[topOverlay.key] ?? props.describe(topOverlay, true)).options.presentation
+    : undefined;
+  // Compact single-pane routes fully covered by an opaque overlay can freeze; split-pane and
+  // partial/translucent sheets keep the underlying workspace visible and must stay unfrozen.
+  const keepWorkspaceUnfrozen =
+    layout.usesSplitView ||
+    topOverlayPresentation === "formSheet" ||
+    topOverlayPresentation === "transparentModal" ||
+    topOverlayPresentation === "containedTransparentModal";
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
   const baseDescriptor: Descriptor = {
     ...visibleDescriptor,
-    options: { headerShown: false, freezeOnBlur: false },
+    options: keepWorkspaceUnfrozen
+      ? { headerShown: false, freezeOnBlur: false }
+      : { headerShown: false },
     render: () => (
       <WorkspaceVisibleRouteContext value={visibleRoute.key}>
         <AndroidSettingsStackContext

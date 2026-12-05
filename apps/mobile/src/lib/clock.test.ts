@@ -1,4 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+vi.mock("./appState", () => ({
+  isAppActive: () => true,
+  subscribeAppState: () => () => undefined,
+  useAppActive: () => true,
+}));
 
 import { minuteTickToEpochMs } from "./clock";
 

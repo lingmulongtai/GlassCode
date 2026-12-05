@@ -6,6 +6,7 @@ import {
   resolveAndroidNavigationStyle,
   type AndroidNavigationStyle,
 } from "../../../lib/androidNavigationStyle";
+import { runAfterInteractions, type ScheduledIdleTask } from "../../../lib/afterInteractions";
 
 import { useAtomValue } from "@effect/atom-react";
 import { Atom, AsyncResult } from "effect/reactivity";
@@ -51,8 +52,12 @@ import {
 } from "../../../lib/mobileTheme";
 import {
   createMobileThemeRuntimeOperations,
+  createMobileThemeTextVariables,
+  getActiveMobileUniwindThemeNames,
+  getDeferredMobileUniwindThemeNames,
   getMobileUniwindThemeName,
   type MobileThemeRuntimeState,
+  type MobileUniwindThemeName,
 } from "../../../lib/mobileThemeRuntime";
 
 interface AppearancePreferencesContextValue {
@@ -154,25 +159,35 @@ export function resolveThemeAppearance(stored: Preferences | null): MobileThemeA
 }
 
 function runtimeStateFor(stored: Preferences | null): MobileThemeRuntimeState {
+  const themeIds = resolveMobileThemeIds(stored ?? {});
   return {
     baseFontSize: resolveAppearancePreferences(stored).baseFontSize,
     fontId: resolveMobileFontId(stored?.fontId),
     monoFontId: resolveMobileMonoFontId(stored?.monoFontId),
     themeMode: normalizeMobileThemeMode(stored?.themeMode),
     themeAppearance: resolveThemeAppearance(stored),
+    lightThemeId: themeIds.light,
+    darkThemeId: themeIds.dark,
   };
 }
 
-const themeRuntimeStateAtom = Atom.make((get) =>
-  runtimeStateFor(storedPreferencesOf(get(mobilePreferencesAtom))),
-).pipe(
+const themeRuntimeStateAtom = Atom.make((get): MobileThemeRuntimeState | null => {
+  const result = get(mobilePreferencesAtom);
+  if (AsyncResult.isInitial(result)) return null;
+  return runtimeStateFor(storedPreferencesOf(result));
+}).pipe(
   Atom.withEquality(
-    (left: MobileThemeRuntimeState, right: MobileThemeRuntimeState) =>
-      left.baseFontSize === right.baseFontSize &&
-      left.fontId === right.fontId &&
-      left.monoFontId === right.monoFontId &&
-      left.themeMode === right.themeMode &&
-      left.themeAppearance === right.themeAppearance,
+    (left: MobileThemeRuntimeState | null, right: MobileThemeRuntimeState | null) =>
+      left === right ||
+      (left !== null &&
+        right !== null &&
+        left.baseFontSize === right.baseFontSize &&
+        left.fontId === right.fontId &&
+        left.monoFontId === right.monoFontId &&
+        left.themeMode === right.themeMode &&
+        left.themeAppearance === right.themeAppearance &&
+        left.lightThemeId === right.lightThemeId &&
+        left.darkThemeId === right.darkThemeId),
   ),
 );
 
@@ -181,11 +196,46 @@ const themeRuntimeStateAtom = Atom.make((get) =>
 // first frame after a change already uses it; the atom subscription then sees
 // no difference.
 let appliedRuntimeState: MobileThemeRuntimeState | null = null;
+const appliedTextKeyByTheme = new Map<MobileUniwindThemeName, string>();
+let deferredThemeUpdateHandle: ScheduledIdleTask | null = null;
 
-function applyThemeRuntime(next: MobileThemeRuntimeState) {
+function textVariablesKey(state: MobileThemeRuntimeState): string {
+  return `${state.baseFontSize}:${state.fontId}:${state.monoFontId}`;
+}
+
+function scheduleDeferredThemeVariableSync(state: MobileThemeRuntimeState) {
+  deferredThemeUpdateHandle?.cancel();
+  const key = textVariablesKey(state);
+  const deferredThemes = getDeferredMobileUniwindThemeNames(
+    getActiveMobileUniwindThemeNames(state),
+  ).filter((themeName) => appliedTextKeyByTheme.get(themeName) !== key);
+  if (deferredThemes.length === 0) {
+    deferredThemeUpdateHandle = null;
+    return;
+  }
+  deferredThemeUpdateHandle = runAfterInteractions(() => {
+    deferredThemeUpdateHandle = null;
+    if (appliedRuntimeState === null || textVariablesKey(appliedRuntimeState) !== key) return;
+    const variables = createMobileThemeTextVariables(state);
+    for (const themeName of deferredThemes) {
+      if (appliedTextKeyByTheme.get(themeName) === key) continue;
+      Uniwind.updateCSSVariables(themeName, variables);
+      appliedTextKeyByTheme.set(themeName, key);
+    }
+  });
+}
+
+function applyThemeRuntime(next: MobileThemeRuntimeState | null) {
+  if (next === null) return;
+  const key = textVariablesKey(next);
+  let syncedText = false;
   for (const operation of createMobileThemeRuntimeOperations(appliedRuntimeState, next)) {
     if (operation.kind === "update-text-variables") {
-      Uniwind.updateCSSVariables(operation.themeName, operation.variables);
+      if (appliedTextKeyByTheme.get(operation.themeName) !== key) {
+        Uniwind.updateCSSVariables(operation.themeName, operation.variables);
+        appliedTextKeyByTheme.set(operation.themeName, key);
+      }
+      syncedText = true;
       continue;
     }
     if (operation.kind === "set-appearance-mode") {
@@ -195,10 +245,13 @@ function applyThemeRuntime(next: MobileThemeRuntimeState) {
     }
   }
   appliedRuntimeState = next;
+  if (syncedText) {
+    scheduleDeferredThemeVariableSync(next);
+  }
 }
 
-function currentRuntimeState() {
-  return appliedRuntimeState ?? appAtomRegistry.get(themeRuntimeStateAtom);
+function currentRuntimeState(): MobileThemeRuntimeState {
+  return appliedRuntimeState ?? appAtomRegistry.get(themeRuntimeStateAtom) ?? runtimeStateFor(null);
 }
 
 /**
@@ -212,6 +265,8 @@ export function installAppearanceRuntime(): () => void {
   });
   const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
   return () => {
+    deferredThemeUpdateHandle?.cancel();
+    deferredThemeUpdateHandle = null;
     unsubscribeRuntime();
     releasePalettes();
   };

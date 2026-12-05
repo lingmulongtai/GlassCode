@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Freeze } from "react-freeze";
 import { I18nManager, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -16,6 +24,7 @@ import {
   GlassBackdropScopeHostedContext,
   useHasHostedGlassBackdropScope,
 } from "../../../components/ui/GlassHeaderOverlayContext";
+import { runAfterInteractions, type ScheduledIdleTask } from "../../../lib/afterInteractions";
 import { scaleAnimationDuration } from "../../../lib/liquidGlass";
 import {
   pulseNativeGlassBackdrop,
@@ -23,7 +32,16 @@ import {
   T3GlassBackdropScopeView,
 } from "../../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
+import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../../home/home-launch-splash";
 import { useOptionalLiquidGlass } from "../../liquid-glass/LiquidGlassProvider";
+
+const PRELOAD_FALLBACK_MS = 2_000;
+
+const styles = StyleSheet.create({
+  hiddenPane: {
+    display: "none",
+  },
+});
 
 function createPanGesture() {
   return Gesture.Pan();
@@ -61,6 +79,21 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     setVisited([...visited, props.selected]);
   }
   const [preloadAdjacent, setPreloadAdjacent] = useState(false);
+  const [transitioningState, setTransitioningState] = useState<{
+    readonly selected: Tab;
+    readonly active: boolean;
+  }>(() => ({ selected: props.selected, active: false }));
+  if (transitioningState.selected !== props.selected) {
+    setTransitioningState({ selected: props.selected, active: true });
+  }
+  const isTransitioning = transitioningState.active;
+  const beginTransition = () => {
+    setTransitioningState((current) => (current.active ? current : { ...current, active: true }));
+  };
+  const endTransition = () => {
+    setTransitioningState((current) => (current.active ? { ...current, active: false } : current));
+  };
+  const finishProgrammaticTransition = useEffectEvent(endTransition);
 
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -97,15 +130,27 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     }
     pendingSwipeTargetSv.set(-1);
     const distance = Math.abs(progressSv.get() - selectedIndex);
+    if (distance === 0) {
+      const timer = setTimeout(() => finishProgrammaticTransition(), 0);
+      return () => clearTimeout(timer);
+    }
     const baseMs = Math.min(460, Math.max(220, Math.round(distance * 210)));
     const duration = scaleAnimationDuration(baseMs, animationSpeed);
     pulseNativeGlassBackdrop(duration + 140);
     progressSv.set(
-      withTiming(selectedIndex, {
-        duration,
-        easing: Easing.out(Easing.cubic),
-        reduceMotion: ReduceMotion.System,
-      }),
+      withTiming(
+        selectedIndex,
+        {
+          duration,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        },
+        (finished) => {
+          if (finished) {
+            runOnJS(finishProgrammaticTransition)();
+          }
+        },
+      ),
     );
   }, [animationSpeed, pendingSwipeTargetSv, progressSv, selectedIndex]);
 
@@ -136,13 +181,35 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const canSwipe = Boolean(
     props.swipeEnabled && props.onSelectTab && hasBarSync && baseTrackTabs.length > 1,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers mounting adjacent swipe tabs until after initial cold-start paint
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers mounting adjacent swipe tabs until post-splash idle
   useEffect(() => {
     if (!canSwipe || preloadAdjacent) return;
-    const timer = setTimeout(() => {
-      setPreloadAdjacent(true);
-    }, 650);
-    return () => clearTimeout(timer);
+    let interactionHandle: ScheduledIdleTask | null = null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleAfterInteractions = () => {
+      if (interactionHandle !== null) return;
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      interactionHandle = runAfterInteractions(() => {
+        interactionHandle = null;
+        setPreloadAdjacent(true);
+      });
+    };
+    if (isLaunchSplashHidden()) {
+      scheduleAfterInteractions();
+      return () => {
+        interactionHandle?.cancel();
+      };
+    }
+    const unsubscribe = subscribeLaunchSplashHidden(scheduleAfterInteractions);
+    fallbackTimer = setTimeout(scheduleAfterInteractions, PRELOAD_FALLBACK_MS);
+    return () => {
+      unsubscribe();
+      if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+      interactionHandle?.cancel();
+    };
   }, [canSwipe, preloadAdjacent]);
 
   const enableAdjacentPreload = () => {
@@ -164,6 +231,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       dragStartProgress.set(progressSv.get());
       pendingSwipeTargetSv.set(-1);
       isSwipingSv.set(true);
+      runOnJS(beginTransition)();
     })
     .onUpdate((event) => {
       const width = widthSv.get();
@@ -195,6 +263,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
             if (finished) {
               isSwipingSv.set(false);
               runOnJS(publishPosition)(-1);
+              runOnJS(endTransition)();
             }
           },
         ),
@@ -206,6 +275,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       if (!success && isSwipingSv.get()) {
         isSwipingSv.set(false);
         runOnJS(publishPosition)(-1);
+        runOnJS(endTransition)();
       }
     });
 
@@ -239,10 +309,20 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
           return (
             <View
               key={tab}
-              style={[StyleSheet.absoluteFill, { opacity: active ? 1 : 0, zIndex: active ? 1 : 0 }]}
+              style={[
+                StyleSheet.absoluteFill,
+                { opacity: active ? 1 : 0, zIndex: active ? 1 : 0 },
+                active ? null : styles.hiddenPane,
+              ]}
               pointerEvents={active ? "auto" : "none"}
             >
-              <WorkspaceTabPane tab={tab} active={active} renderTab={props.renderTab} />
+              <WorkspaceTabPane
+                tab={tab}
+                active={active}
+                frozen={!active}
+                hidden={!active}
+                renderTab={props.renderTab}
+              />
             </View>
           );
         })}
@@ -250,7 +330,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     );
   }
 
-  // Mount neighboring swipe tabs after initial paint (or immediately on gesture begin) so cold start only renders the active tab.
+  // Mount neighboring swipe tabs after post-splash idle (or immediately on gesture begin) so cold start only renders the active tab.
   const visibleTrackIndices = new Set<number>(
     canSwipe && preloadAdjacent
       ? [
@@ -285,6 +365,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
         >
           {trackTabs.map((tab, index) => {
             const mounted = visited.includes(tab) || visibleTrackIndices.has(index);
+            const isActive = tab === props.selected;
+            const isRestingHidden = !isActive && !isTransitioning;
             return (
               <View
                 key={tab}
@@ -297,7 +379,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
                 {mounted ? (
                   <WorkspaceTabPane
                     tab={tab}
-                    active={tab === props.selected}
+                    active={isActive}
+                    frozen={isRestingHidden}
+                    hidden={isRestingHidden}
                     renderTab={props.renderTab}
                   />
                 ) : null}
@@ -313,6 +397,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
 function WorkspaceTabPane<Tab extends string>(props: {
   readonly tab: Tab;
   readonly active: boolean;
+  readonly frozen: boolean;
+  readonly hidden: boolean;
   readonly renderTab: (tab: Tab) => ReactNode;
 }) {
   const activeRef = useRef(props.active);
@@ -324,12 +410,12 @@ function WorkspaceTabPane<Tab extends string>(props: {
   return (
     <NativeWorkspaceTabActivityContext value={activity}>
       <View
-        style={StyleSheet.absoluteFill}
+        style={[StyleSheet.absoluteFill, props.hidden ? styles.hiddenPane : null]}
         pointerEvents={props.active ? "auto" : "none"}
         importantForAccessibility={props.active ? "auto" : "no-hide-descendants"}
         accessibilityElementsHidden={!props.active}
       >
-        {props.renderTab(props.tab)}
+        <Freeze freeze={props.frozen}>{props.renderTab(props.tab)}</Freeze>
       </View>
     </NativeWorkspaceTabActivityContext>
   );

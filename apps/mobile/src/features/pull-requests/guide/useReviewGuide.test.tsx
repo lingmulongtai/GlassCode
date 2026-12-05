@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
+  appActive: true,
   enabled: true,
   generate: vi.fn(),
   query: {
@@ -58,6 +59,9 @@ vi.mock("../usePullRequestConnected", () => ({ usePullRequestConnected: () => tr
 vi.mock("../usePullRequestDiff", () => ({
   pullRequestTarget: (params: unknown) => params,
 }));
+vi.mock("../../../lib/appState", () => ({
+  useAppActive: () => mocks.appActive,
+}));
 
 import { useReviewGuide } from "./useReviewGuide";
 
@@ -83,6 +87,7 @@ function createNavigation() {
 
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  mocks.appActive = true;
   mocks.enabled = true;
   mocks.generate = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
   mocks.query = { data: null, isPending: false, error: null, refresh: vi.fn() };
@@ -316,4 +321,25 @@ it("stops treating a cached running guide as running once its read fails", () =>
   act(() => vi.advanceTimersByTime(10_000));
   expect(mocks.query.refresh).toHaveBeenCalledTimes(calls);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("pauses running guide polling when the app moves to the background", () => {
+  vi.useFakeTimers();
+  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+  using screen = setup();
+  mocks.query.data = { run: { _tag: "Running" } };
+  screen.render();
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
+
+  mocks.appActive = false;
+  screen.render();
+  act(() => vi.advanceTimersByTime(30_000));
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+
+  mocks.appActive = true;
+  screen.render();
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(2);
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(3);
 });

@@ -1,6 +1,8 @@
 import { deadlineStore, minuteTick } from "@t3tools/client-runtime/clock";
 import { useState, useSyncExternalStore } from "react";
 
+import { isAppActive, subscribeAppState, useAppActive } from "./appState";
+
 /** Re-renders once when `deadlineMs` (epoch ms) is reached; `null` never passes. */
 export function useDeadlinePassed(deadlineMs: number | null): boolean {
   const store = deadlineStore(deadlineMs);
@@ -32,13 +34,25 @@ export function minuteTickToEpochMs(minute: string): number {
 
 const holdMinute = () => () => undefined;
 
-/** Epoch ms floored to the minute, advancing each wall-clock minute while `live`. */
+/** Epoch ms floored to the minute, advancing each wall-clock minute while `live` and app active. */
 export function useNowMinuteMs(live = true): number {
+  const active = useAppActive();
   return minuteTickToEpochMs(
     useSyncExternalStore(
-      live ? minuteTick.subscribe : holdMinute,
+      live && active ? minuteTick.subscribe : holdMinute,
       minuteTick.getSnapshot,
       minuteTick.getSnapshot,
     ),
   );
+}
+
+/** Pauses the shared minute clock whenever the mobile app leaves the active foreground state. */
+export function installMinuteTickAppStatePause(): () => void {
+  const sync = () => minuteTick.setPaused(!isAppActive());
+  sync();
+  const unsubscribe = subscribeAppState(sync);
+  return () => {
+    unsubscribe();
+    minuteTick.setPaused(false);
+  };
 }

@@ -12,6 +12,7 @@ import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "../usePullRequestDiff";
 import { m } from "../../../i18n/messages";
+import { useAppActive } from "../../../lib/appState";
 
 export function useReviewGuidesEnabled(params: PullRequestParams) {
   const settings = useAtomValue(
@@ -21,6 +22,7 @@ export function useReviewGuidesEnabled(params: PullRequestParams) {
 }
 
 export function useReviewGuide(params: PullRequestParams, visible = true) {
+  const appActive = useAppActive();
   const target = pullRequestTarget(params);
   const enabled = useReviewGuidesEnabled(params);
   const query = useEnvironmentQuery(enabled ? composerPullRequests.reviewGuide(target) : null);
@@ -39,7 +41,7 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const running = starting || (!query.error && query.data?.run?._tag === "Running");
   const refresh = query.refresh;
   useFocusEffect(() => {
-    if (!enabled || !visible) return;
+    if (!enabled || !visible || !appActive) return;
     refresh();
     if (!running) return;
     const timer = setInterval(refresh, 5_000);

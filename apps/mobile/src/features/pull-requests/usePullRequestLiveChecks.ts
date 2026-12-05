@@ -4,6 +4,7 @@ import {
   resolvePullRequestDetailChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
 import type { PullRequestDetail } from "@t3tools/contracts";
+import { useAppActive } from "../../lib/appState";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -18,6 +19,7 @@ export function usePullRequestLiveChecks(
   params: PullRequestParams,
   detail: PullRequestDetail | null,
 ): PullRequestDetail | null {
+  const appActive = useAppActive();
   const target = pullRequestTarget(params);
   const connected = usePullRequestConnected(target.environmentId);
   const supported =
@@ -30,7 +32,11 @@ export function usePullRequestLiveChecks(
   const live = resolvePullRequestDetailChecks(detail, checks.data, true);
   // A failed read keeps polling; only a host that answers "no checks" (null) stops it.
   const enabled =
-    connected && supported && live?.state === "open" && !(checks.isSuccess && checks.data === null);
+    appActive &&
+    connected &&
+    supported &&
+    live?.state === "open" &&
+    !(checks.isSuccess && checks.data === null);
   const intervalMs = pullRequestChecksRefreshIntervalMs(live?.checks ?? []);
   const { refresh } = checks;
   useFocusEffect(() => {

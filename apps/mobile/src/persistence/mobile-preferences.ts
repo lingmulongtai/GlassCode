@@ -866,46 +866,30 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
     }
 
+    const storedPreferences = Option.isSome(storedJson)
+      ? parsePayload(storedJson.value.payload)
+      : null;
+
+    if (storedPreferences !== null && Option.isSome(storedJson)) {
+      yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
+      return sanitizePreferences(storedPreferences);
+    }
+
+    // Only touch SecureStore (Android Keystore/Tink init) when SQLite has no preferences row.
     const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
     let fallbackJson: string | null = null;
     if (fallbackResult._tag === "Success") {
       fallbackJson = fallbackResult.success;
-    } else if (Option.isNone(storedJson)) {
-      return yield* fallbackResult.failure;
     } else {
-      yield* Effect.logWarning("Could not inspect the mobile preferences fallback.").pipe(
-        Effect.annotateLogs({ error: fallbackResult.failure }),
-      );
+      return yield* fallbackResult.failure;
     }
 
     const fallback = parseFallback(fallbackJson);
-    const storedPreferences = Option.isSome(storedJson)
-      ? parsePayload(storedJson.value.payload)
-      : null;
-    const fallbackIsNewer =
-      fallback !== null &&
-      (storedPreferences === null ||
-        (Option.isSome(storedJson) && fallback.updatedAt > storedJson.value.updatedAt));
-
     let parsed: Preferences | null = null;
-    if (fallbackIsNewer) {
+    if (fallback !== null) {
       parsed = fallback.preferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, fallback.updatedAt));
       if (databaseAvailable) yield* saveJson(fallback.payload, fallback.updatedAt);
-    } else if (storedPreferences !== null && Option.isSome(storedJson)) {
-      parsed = storedPreferences;
-      yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
-      if (fallbackJson !== null) {
-        yield* secureStorage
-          .removeItem(PREFERENCES_FALLBACK_KEY)
-          .pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Could not remove a stale mobile preferences fallback.").pipe(
-                Effect.annotateLogs({ error }),
-              ),
-            ),
-          );
-      }
     }
 
     if (parsed === null) {
