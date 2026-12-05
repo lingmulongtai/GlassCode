@@ -6,6 +6,7 @@ import {
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
+  type ImageDimensions,
 } from "@t3tools/shared/imageDimensions";
 import { estimateBase64ByteSize } from "./base64";
 
@@ -26,11 +27,47 @@ function shrinkToByteLimit(
   return next.width < size.width || next.height < size.height ? next : null;
 }
 
+/** Reads only the header prefix needed for image dimensions, keeping full files out of JS memory. */
+async function readImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
+  const { File, FileMode } = await import("expo-file-system");
+  const file = new File(uri);
+  if (typeof file.open !== "function") return null;
+  try {
+    const reader = file.open(FileMode.ReadOnly);
+    try {
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (total < IMAGE_DIMENSIONS_HEADER_BYTES) {
+        const chunk = await reader.readBytes(IMAGE_DIMENSIONS_HEADER_BYTES - total);
+        if (chunk.byteLength === 0) break;
+        chunks.push(chunk);
+        total += chunk.byteLength;
+      }
+      if (chunks.length === 0) return null;
+      if (chunks.length === 1) return chunks[0]!;
+      const combined = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return combined;
+    } finally {
+      reader.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 export async function renderPhoto(
   uri: string,
   format: "jpeg" | "png" = "jpeg",
-): Promise<{ base64: string; uri: string }> {
-  const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
+): Promise<{ readonly uri: string; readonly sizeBytes: number }> {
+  const [{ ImageManipulator, SaveFormat }, { File }] = await Promise.all([
+    import("expo-image-manipulator"),
+    import("expo-file-system"),
+  ]);
   let image = await ImageManipulator.manipulate(uri).renderAsync();
   try {
     let size = fitImageAttachmentSize(image);
@@ -43,19 +80,22 @@ export async function renderPhoto(
       const saved = await image.saveAsync({
         format: format === "png" ? SaveFormat.PNG : SaveFormat.JPEG,
         compress: PHOTO_JPEG_QUALITY,
-        base64: true,
+        base64: false,
       });
-      if (!saved.base64) {
+      const fileSize = new File(saved.uri).size;
+      const sizeBytes =
+        fileSize !== null && fileSize > 0
+          ? fileSize
+          : saved.base64
+            ? estimateBase64ByteSize(saved.base64)
+            : 0;
+      if (sizeBytes <= 0) {
         throw new Error("The rendered photo has no bytes.");
       }
       // PNG ignores compress, so a resampled PNG can encode larger than its original.
-      size =
-        shrinks < MAX_BYTE_LIMIT_SHRINKS
-          ? shrinkToByteLimit(image, estimateBase64ByteSize(saved.base64))
-          : null;
-      if (size === null) return { base64: saved.base64, uri: saved.uri };
+      size = shrinks < MAX_BYTE_LIMIT_SHRINKS ? shrinkToByteLimit(image, sizeBytes) : null;
+      if (size === null) return { uri: saved.uri, sizeBytes };
       try {
-        const { File } = await import("expo-file-system");
         const discarded = new File(saved.uri);
         if (discarded.exists) discarded.delete();
       } catch (error) {
@@ -71,15 +111,14 @@ export async function renderPhoto(
 export async function fitComposerImage(image: {
   readonly uri: string;
   readonly mimeType: string;
-  readonly base64: string;
-}): Promise<{ base64: string; uri: string } | null> {
+  readonly dimensions?: ImageDimensions | null;
+}): Promise<{ readonly uri: string; readonly sizeBytes: number } | null> {
   const mimeType = downscalableImageMimeType(image.mimeType);
   if (mimeType === null) return null;
   try {
-    const header = atob(image.base64.slice(0, Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 4));
-    const bytes = new Uint8Array(header.length);
-    for (let index = 0; index < header.length; index += 1) bytes[index] = header.charCodeAt(index);
-    const dimensions = readImageDimensions(bytes);
+    const header = await readImageHeaderBytes(image.uri);
+    const dimensions =
+      (header !== null ? readImageDimensions(header) : null) ?? image.dimensions ?? null;
     if (dimensions === null || fitImageAttachmentSize(dimensions) === null) return null;
     return await renderPhoto(image.uri, mimeType === "image/png" ? "png" : "jpeg");
   } catch (error) {
