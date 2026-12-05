@@ -37,10 +37,10 @@ export {
 };
 
 export const SYSTEM_MONITOR_SCRIPT_VERSION = "2";
-export const SYSTEM_MONITOR_DEFAULT_INTERVAL_MS = 2_000;
-export const SYSTEM_MONITOR_DEFAULT_HISTORY = 90;
-export const SYSTEM_MONITOR_INSTALL_MARKER = "@@SM-INSTALL@@";
-export const SYSTEM_MONITOR_UNSUPPORTED_MARKER = "@@SM-UNSUPPORTED@@";
+const SYSTEM_MONITOR_DEFAULT_INTERVAL_MS = 2_000;
+const SYSTEM_MONITOR_DEFAULT_HISTORY = 90;
+const SYSTEM_MONITOR_INSTALL_MARKER = "@@SM-INSTALL@@";
+const SYSTEM_MONITOR_UNSUPPORTED_MARKER = "@@SM-UNSUPPORTED@@";
 
 export type SystemMonitorOs = "windows" | "darwin" | "linux" | "unknown";
 
@@ -323,7 +323,8 @@ try {
       if ($item.Name -eq '_Total') {
         $total = $item
       } elseif ($item.Name -match '^(\d+),(\d+)$') {
-        $coreList.Add(@([int]$Matches[1] * 10000 + [int]$Matches[2], [int]$item.PercentProcessorTime))
+        $ck = ([int]$Matches[1] * 10000) + [int]$Matches[2]
+        $coreList.Add(@($ck, [int]$item.PercentProcessorTime))
       }
     }
     $cores = @($coreList | Sort-Object { $_[0] } | ForEach-Object { $_[1] })
