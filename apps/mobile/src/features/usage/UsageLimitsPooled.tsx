@@ -157,7 +157,7 @@ function AccountSegment({
         <Svg width={size.width} height={size.height} accessible={false}>
           <Defs>
             <Pattern id={patternId} width={6} height={6} patternUnits="userSpaceOnUse">
-              <Path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" stroke={color} strokeWidth={1} opacity={0.22} />
+              <Path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" stroke={color} strokeWidth={1} opacity={0.5} />
             </Pattern>
           </Defs>
           {refillPercent > 0 ? (
@@ -168,7 +168,7 @@ function AccountSegment({
               fill={`url(#${patternId})`}
             />
           ) : null}
-          <Rect width={`${remaining}%`} height="100%" fill={color} opacity={0.35} />
+          <Rect width={`${remaining}%`} height="100%" fill={color} />
         </Svg>
       ) : null}
     </View>
@@ -201,6 +201,8 @@ function PoolWindowCard({
   const inlineLabels = wide && segmentWidth >= 96;
   const inlineReset = wide && segmentWidth >= 150;
   const inlineName = wide && segmentWidth >= 220;
+  // Numbers only map segments to legend rows, so a single account needs none.
+  const numbered = pool.columns.length > 1;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
@@ -335,7 +337,7 @@ function PoolWindowCard({
                   </View>
                 ) : null}
               </View>
-            ) : (
+            ) : numbered ? (
               <View
                 pointerEvents="none"
                 className="absolute inset-0 items-center justify-center overflow-hidden rounded-md"
@@ -347,7 +349,7 @@ function PoolWindowCard({
                   {index + 1}
                 </Text>
               </View>
-            )}
+            ) : null}
           </Pressable>
         );
       })}
@@ -408,11 +410,13 @@ function PoolWindowCard({
               <View
                 pointerEvents="none"
                 className="absolute inset-0"
-                style={{ backgroundColor: segmentColor, opacity: 0.35 }}
+                style={{ backgroundColor: segmentColor }}
               />
-              <Text className="text-xs font-t3-medium tabular-nums text-foreground">
-                {index + 1}
-              </Text>
+              {numbered ? (
+                <Text className="text-xs font-t3-medium tabular-nums text-foreground">
+                  {index + 1}
+                </Text>
+              ) : null}
             </View>
             <Text
               numberOfLines={1}
