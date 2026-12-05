@@ -79,40 +79,41 @@ export function useComposerAttachmentActions(props: {
       }
     };
     signal.addEventListener("abort", onAbort, { once: true });
-    try {
-      const result = await pick({
-        onAssetsSelected: (placeholders) => {
-          if (signal.aborted) return;
-          for (const placeholder of placeholders) {
-            activePlaceholderIds.add(placeholder.id);
-          }
-          addPreparingComposerAttachments(key, placeholders);
-        },
-        onAssetPrepared: async (placeholderId, attachment) => {
-          streamedCount += 1;
-          activePlaceholderIds.delete(placeholderId);
-          removePreparingComposerAttachment(key, placeholderId);
-          const nextInsertion = usedInitialInsertion ? undefined : insertion;
-          usedInitialInsertion = true;
-          rejectedCount += await append(key, signal, [attachment], nextInsertion);
-        },
-        onAssetSettled: (placeholderId) => {
-          activePlaceholderIds.delete(placeholderId);
-          removePreparingComposerAttachment(key, placeholderId);
-        },
-        isAssetCancelled: (placeholderId) =>
-          signal.aborted || isPreparingComposerAttachmentCancelled(placeholderId),
+    return pick({
+      onAssetsSelected: (placeholders) => {
+        if (signal.aborted) return;
+        for (const placeholder of placeholders) {
+          activePlaceholderIds.add(placeholder.id);
+        }
+        addPreparingComposerAttachments(key, placeholders);
+      },
+      onAssetPrepared: async (placeholderId, attachment) => {
+        streamedCount += 1;
+        activePlaceholderIds.delete(placeholderId);
+        removePreparingComposerAttachment(key, placeholderId);
+        const nextInsertion = usedInitialInsertion ? undefined : insertion;
+        usedInitialInsertion = true;
+        rejectedCount += await append(key, signal, [attachment], nextInsertion);
+      },
+      onAssetSettled: (placeholderId) => {
+        activePlaceholderIds.delete(placeholderId);
+        removePreparingComposerAttachment(key, placeholderId);
+      },
+      isAssetCancelled: (placeholderId) =>
+        signal.aborted || isPreparingComposerAttachmentCancelled(placeholderId),
+    })
+      .then(async (result) => {
+        if (streamedCount === 0 && result.attachments.length > 0) {
+          rejectedCount += await append(key, signal, result.attachments, insertion);
+        }
+        report(title, result.error, rejectedCount);
+      })
+      .finally(() => {
+        signal.removeEventListener("abort", onAbort);
+        for (const id of activePlaceholderIds) {
+          removePreparingComposerAttachment(key, id);
+        }
       });
-      if (streamedCount === 0 && result.attachments.length > 0) {
-        rejectedCount += await append(key, signal, result.attachments, insertion);
-      }
-      report(title, result.error, rejectedCount);
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-      for (const id of activePlaceholderIds) {
-        removePreparingComposerAttachment(key, id);
-      }
-    }
   };
   const report = (title: string, error: string | null | undefined, rejected: number) => {
     const problems = [
@@ -161,14 +162,20 @@ export function useComposerAttachmentActions(props: {
     }
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
-      await runStreamingPick(key, signal, insertion, m(msg("Could not attach file")), async (callbacks) => {
-        const result = await pickComposerFiles({
-          existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
-          maxBytes,
-          ...callbacks,
-        });
-        return { attachments: result.files, error: result.error };
-      });
+      await runStreamingPick(
+        key,
+        signal,
+        insertion,
+        m(msg("Could not attach file")),
+        async (callbacks) => {
+          const result = await pickComposerFiles({
+            existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
+            maxBytes,
+            ...callbacks,
+          });
+          return { attachments: result.files, error: result.error };
+        },
+      );
     });
   };
   const onNativePasteImages = async (uris: ReadonlyArray<string>) => {

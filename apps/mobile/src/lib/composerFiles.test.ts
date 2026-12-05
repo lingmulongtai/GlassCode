@@ -225,38 +225,41 @@ describe("composer file attachments", () => {
       { extension: "png", mimeType: "image/png", base64: "iVBORw0KGgo=" },
       { extension: "gif", mimeType: "image/gif", base64: "R0lGODlh" },
       { extension: "webp", mimeType: "image/webp", base64: "UklGRgQAAABXRUJQ" },
-    ])("keeps original $extension bytes from the picker file without base64 reads", async (original) => {
-      const name = `photo.${original.extension}`;
-      mocks.pickMedia.mockResolvedValue({
-        canceled: false,
-        assets: [
-          {
-            ...photo,
-            fileName: name,
+    ])(
+      "keeps original $extension bytes from the picker file without base64 reads",
+      async (original) => {
+        const name = `photo.${original.extension}`;
+        mocks.pickMedia.mockResolvedValue({
+          canceled: false,
+          assets: [
+            {
+              ...photo,
+              fileName: name,
+              mimeType: original.mimeType,
+              width: 800,
+              height: 600,
+            },
+          ],
+        });
+        imageFiles.set(photo.uri, original.base64);
+
+        const result = await pickComposerImages({ existingCount: 0 });
+
+        expect(mocks.manipulate).not.toHaveBeenCalled();
+        expect(mocks.readBase64).not.toHaveBeenCalled();
+        expect(result.error).toBeNull();
+        expect(result.images).toEqual([
+          expect.objectContaining({
+            name,
             mimeType: original.mimeType,
-            width: 800,
-            height: 600,
-          },
-        ],
-      });
-      imageFiles.set(photo.uri, original.base64);
-
-      const result = await pickComposerImages({ existingCount: 0 });
-
-      expect(mocks.manipulate).not.toHaveBeenCalled();
-      expect(mocks.readBase64).not.toHaveBeenCalled();
-      expect(result.error).toBeNull();
-      expect(result.images).toEqual([
-        expect.objectContaining({
-          name,
-          mimeType: original.mimeType,
-          fileUri: `${STORED}-${name}`,
-          sizeBytes: Buffer.from(original.base64, "base64").byteLength,
-        }),
-      ]);
-      expect(result.images[0]).not.toHaveProperty("dataUrl");
-      expect(imageFiles.get(`${STORED}-${name}`)).toBe(original.base64);
-    });
+            fileUri: `${STORED}-${name}`,
+            sizeBytes: Buffer.from(original.base64, "base64").byteLength,
+          }),
+        ]);
+        expect(result.images[0]).not.toHaveProperty("dataUrl");
+        expect(imageFiles.get(`${STORED}-${name}`)).toBe(original.base64);
+      },
+    );
 
     it("shrinks a fitted PNG further when re-encoding it exceeds the image limit", async () => {
       const header = Buffer.alloc(24);
@@ -348,7 +351,12 @@ describe("composer file attachments", () => {
       mocks.pickMedia.mockResolvedValue({
         canceled: false,
         assets: [
-          { ...photo, uri: "file:///picker/missing.gif", fileName: "missing.gif", mimeType: "image/gif" },
+          {
+            ...photo,
+            uri: "file:///picker/missing.gif",
+            fileName: "missing.gif",
+            mimeType: "image/gif",
+          },
           photo,
         ],
       });

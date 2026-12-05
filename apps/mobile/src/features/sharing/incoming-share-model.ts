@@ -451,8 +451,7 @@ export async function buildIncomingShareDraft(input: {
         mimeType,
         base64: sharedBase64,
       });
-      const base64 = fitted?.base64 ?? sharedBase64;
-      const decodedSize = estimateBase64ByteSize(base64);
+      const decodedSize = fitted?.sizeBytes ?? estimateBase64ByteSize(sharedBase64);
       if (decodedSize <= 0 || decodedSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         warnings.push(m(msg("''{name}'' exceeds the 10 MB attachment limit.", { name })));
         continue;
@@ -480,6 +479,7 @@ export async function buildIncomingShareDraft(input: {
         retainedImageUri = persistedImageUri;
         continue;
       }
+      const base64 = fitted ? await input.fileReader.readBase64(fitted.uri) : sharedBase64;
       const dataUrl = `data:${mimeType};base64,${base64}`;
       attachments.push({
         id: `${input.id}-image-${index}`,

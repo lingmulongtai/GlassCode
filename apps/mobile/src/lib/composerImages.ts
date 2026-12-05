@@ -182,7 +182,10 @@ async function runPickedAssetPreparation<Asset>(input: {
   const preparedByIndex: Array<DraftComposerAttachment | undefined> = Array.from({
     length: input.assets.length,
   });
-  const errorsByIndex: Array<string | null> = Array.from({ length: input.assets.length }, () => null);
+  const errorsByIndex: Array<string | null> = Array.from(
+    { length: input.assets.length },
+    () => null,
+  );
   let acceptedCount = 0;
   let exceededAttachmentLimit = false;
   let nextIndex = 0;
@@ -646,7 +649,8 @@ export async function pickComposerMedia(
     placeholderFor: (asset, index) => {
       const mimeType = asset.mimeType?.toLowerCase();
       const isVideo = asset.type === "video" || Boolean(mimeType?.startsWith("video/"));
-      const isImage = !isVideo && (asset.type === "image" || Boolean(mimeType?.startsWith("image/")));
+      const isImage =
+        !isVideo && (asset.type === "image" || Boolean(mimeType?.startsWith("image/")));
       const name = asset.fileName?.trim() || (isVideo ? "video" : "image");
       return {
         id: `preparing-media-${index}-${uuidv4()}`,
@@ -684,7 +688,9 @@ export async function pickComposerMedia(
       if (asset.type !== "image" && !mimeType?.startsWith("image/")) {
         return {
           ok: false,
-          error: m(msg("Unsupported file type for ''{name}''.", { name: asset.fileName ?? "image" })),
+          error: m(
+            msg("Unsupported file type for ''{name}''.", { name: asset.fileName ?? "image" }),
+          ),
         };
       }
 

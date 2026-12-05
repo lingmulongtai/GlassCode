@@ -27,13 +27,23 @@ function shrinkToByteLimit(
   return next.width < size.width || next.height < size.height ? next : null;
 }
 
+async function loadFileSystem() {
+  try {
+    return await import("expo-file-system");
+  } catch {
+    return null;
+  }
+}
+
 /** Reads only the header prefix needed for image dimensions, keeping full files out of JS memory. */
 async function readImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
-  const { File, FileMode } = await import("expo-file-system");
-  const file = new File(uri);
+  if (uri.startsWith("data:")) return null;
+  const fs = await loadFileSystem();
+  if (!fs) return null;
+  const file = new fs.File(uri);
   if (typeof file.open !== "function") return null;
   try {
-    const reader = file.open(FileMode.ReadOnly);
+    const reader = file.open(fs.FileMode.ReadOnly);
     try {
       const chunks: Uint8Array[] = [];
       let total = 0;
@@ -64,9 +74,9 @@ export async function renderPhoto(
   uri: string,
   format: "jpeg" | "png" = "jpeg",
 ): Promise<{ readonly uri: string; readonly sizeBytes: number }> {
-  const [{ ImageManipulator, SaveFormat }, { File }] = await Promise.all([
+  const [{ ImageManipulator, SaveFormat }, fs] = await Promise.all([
     import("expo-image-manipulator"),
-    import("expo-file-system"),
+    loadFileSystem(),
   ]);
   let image = await ImageManipulator.manipulate(uri).renderAsync();
   try {
@@ -82,7 +92,7 @@ export async function renderPhoto(
         compress: PHOTO_JPEG_QUALITY,
         base64: false,
       });
-      const fileSize = new File(saved.uri).size;
+      const fileSize = fs ? new fs.File(saved.uri).size : null;
       const sizeBytes =
         fileSize !== null && fileSize > 0
           ? fileSize
@@ -95,11 +105,13 @@ export async function renderPhoto(
       // PNG ignores compress, so a resampled PNG can encode larger than its original.
       size = shrinks < MAX_BYTE_LIMIT_SHRINKS ? shrinkToByteLimit(image, sizeBytes) : null;
       if (size === null) return { uri: saved.uri, sizeBytes };
-      try {
-        const discarded = new File(saved.uri);
-        if (discarded.exists) discarded.delete();
-      } catch (error) {
-        console.warn("[composer-images] could not remove discarded render", error);
+      if (fs) {
+        try {
+          const discarded = new fs.File(saved.uri);
+          if (discarded.exists) discarded.delete();
+        } catch (error) {
+          console.warn("[composer-images] could not remove discarded render", error);
+        }
       }
     }
   } finally {
@@ -107,16 +119,27 @@ export async function renderPhoto(
   }
 }
 
+function decodeBase64HeaderBytes(base64: string): Uint8Array {
+  const header = atob(base64.slice(0, Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 4));
+  const bytes = new Uint8Array(header.length);
+  for (let index = 0; index < header.length; index += 1) bytes[index] = header.charCodeAt(index);
+  return bytes;
+}
+
 /** Returns null to keep original bytes if they fit, use another format, or native rendering fails. */
 export async function fitComposerImage(image: {
   readonly uri: string;
   readonly mimeType: string;
   readonly dimensions?: ImageDimensions | null;
+  /** Optional fallback when `uri` is a data URL or non-readable provider URI. */
+  readonly base64?: string;
 }): Promise<{ readonly uri: string; readonly sizeBytes: number } | null> {
   const mimeType = downscalableImageMimeType(image.mimeType);
   if (mimeType === null) return null;
   try {
-    const header = await readImageHeaderBytes(image.uri);
+    const header =
+      (await readImageHeaderBytes(image.uri)) ??
+      (image.base64 !== undefined ? decodeBase64HeaderBytes(image.base64) : null);
     const dimensions =
       (header !== null ? readImageDimensions(header) : null) ?? image.dimensions ?? null;
     if (dimensions === null || fitImageAttachmentSize(dimensions) === null) return null;
