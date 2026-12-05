@@ -258,7 +258,7 @@ const config: ExpoConfig = {
   slug: "glasscode",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: repoEnv.GLASSCODE_MOBILE_VERSION ?? repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.30",
+  version: repoEnv.GLASSCODE_MOBILE_VERSION ?? repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.31",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
