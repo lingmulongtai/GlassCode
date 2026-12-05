@@ -11,8 +11,12 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import {
-  buildSystemMonitorBootstrapChunks,
+  buildSystemMonitorInstallChunks,
+  buildSystemMonitorProbeCommand,
+  detectSystemMonitorMarker,
   extractSystemMonitorSamples,
+  isSystemMonitorSupportedOs,
+  type SystemMonitorOs,
   type SystemMonitorSample,
 } from "@t3tools/shared/systemMonitor";
 import * as Effect from "effect/Effect";
@@ -486,7 +490,12 @@ const SYSTEM_MONITOR_THREAD_ID = ThreadId.make("__glasscode_system_monitor__");
 export const SYSTEM_MONITOR_INTERVAL_MS = 2_000;
 /** Three minutes of history at the sample interval. */
 export const SYSTEM_MONITOR_HISTORY = 90;
+export const SYSTEM_MONITOR_LINGER_MS = 60_000;
+export const SYSTEM_MONITOR_CACHE_MAX_AGE_MS = 10 * 60_000;
+export const SYSTEM_MONITOR_WATCHDOG_MS = 15_000;
 const FIRST_SAMPLE_TIMEOUT_MS = 25_000;
+const PROBE_RETRY_MS = 5_000;
+const RECONNECT_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const;
 const SHELL_READY_FALLBACK_MS = 650;
 const SUBSHELL_SETTLE_MS = 250;
 const CHUNK_BATCH_SIZE = 3;
@@ -494,13 +503,55 @@ const CHUNK_PACING_MS = 20;
 let systemMonitorSessionSeq = 0;
 
 export type SystemMonitorStatus = "idle" | "starting" | "live" | "unsupported" | "error";
+export type SystemMonitorPhase = "opening" | "installing" | "attaching" | "live" | "reconnecting";
 
 export interface SystemMonitorState {
   readonly status: SystemMonitorStatus;
+  readonly phase: SystemMonitorPhase;
+  readonly progress: number | null;
   readonly samples: readonly SystemMonitorSample[];
 }
 
-export const IDLE_SYSTEM_MONITOR_STATE: SystemMonitorState = { status: "idle", samples: [] };
+export const IDLE_SYSTEM_MONITOR_STATE: SystemMonitorState = {
+  status: "idle",
+  phase: "opening",
+  progress: null,
+  samples: [],
+};
+
+export function mergeSystemMonitorSamples(
+  existing: readonly SystemMonitorSample[],
+  incoming: readonly SystemMonitorSample[],
+  historyLimit = SYSTEM_MONITOR_HISTORY,
+): SystemMonitorSample[] {
+  if (incoming.length === 0) return existing.slice(-historyLimit);
+  const byTimestamp = new Map<number, SystemMonitorSample>();
+  for (const sample of existing) byTimestamp.set(sample.t, sample);
+  for (const sample of incoming) {
+    const prev = byTimestamp.get(sample.t);
+    // Keep a richer cached sample if a compacted backfill frame arrives with the same timestamp.
+    if (
+      prev &&
+      sample.top.length === 0 &&
+      prev.top.length > 0 &&
+      sample.disk.volumes.length === 0 &&
+      prev.disk.volumes.length > 0
+    ) {
+      continue;
+    }
+    byTimestamp.set(sample.t, sample);
+  }
+  const merged = Array.from(byTimestamp.values()).sort((a, b) => a.t - b.t);
+  return merged.slice(-historyLimit);
+}
+
+export function pruneSystemMonitorCache(
+  samples: readonly SystemMonitorSample[],
+  nowMs: number,
+  maxAgeMs = SYSTEM_MONITOR_CACHE_MAX_AGE_MS,
+): SystemMonitorSample[] {
+  return samples.filter((sample) => nowMs - sample.t <= maxAgeMs);
+}
 
 export function resolveSystemMonitorCwd(input: {
   readonly scratchWorkspaceRoot?: string | null | undefined;
@@ -524,45 +575,221 @@ const monitorDelay = (ms: number) =>
     setTimeout(resolve, ms);
   });
 
-export function startSystemMonitorSession<R, E>(input: {
+export type SystemMonitorTerminalAtoms = Pick<
+  TerminalSessionAtoms,
+  "open" | "observe" | "write" | "close"
+>;
+
+export interface StartSystemMonitorSessionInput {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
-  readonly terminalAtoms: Pick<
-    ReturnType<typeof createTerminalEnvironmentAtoms<R, E>>,
-    "open" | "observe" | "write" | "close"
-  >;
+  readonly os: SystemMonitorOs;
+  readonly terminalAtoms: SystemMonitorTerminalAtoms;
   readonly intervalMs?: number;
   readonly historyLimit?: number;
+  readonly reconnecting?: boolean;
   readonly onUpdate: (updater: (current: SystemMonitorState) => SystemMonitorState) => void;
-}): () => void {
+}
+
+export function startSystemMonitorSession(input: StartSystemMonitorSessionInput): () => void {
+  if (!isSystemMonitorSupportedOs(input.os)) {
+    input.onUpdate((current) => ({
+      ...current,
+      status: "unsupported",
+      phase: "opening",
+      progress: null,
+    }));
+    return () => {};
+  }
+
+  const os = input.os;
   const intervalMs = input.intervalMs ?? SYSTEM_MONITOR_INTERVAL_MS;
   const historyLimit = input.historyLimit ?? SYSTEM_MONITOR_HISTORY;
-  const target = {
-    threadId: SYSTEM_MONITOR_THREAD_ID,
-    terminalId: `system-monitor-${(++systemMonitorSessionSeq).toString(36)}`,
-  };
   let disposed = false;
-  let receivedSample = false;
-  let unsubscribe: (() => void) | null = null;
-  let cursor = INITIAL_TERMINAL_OUTPUT_CURSOR;
-  let pending = "";
-  let resolveShellReady: (() => void) | null = null;
-  const shellReadyPromise = new Promise<void>((resolve) => {
-    resolveShellReady = resolve;
-  });
-  // @effect-diagnostics-next-line globalTimers:off - React hook cleanup owns and clears this fallback timer.
-  const shellFallbackTimer = setTimeout(() => resolveShellReady?.(), SHELL_READY_FALLBACK_MS);
-  // @effect-diagnostics-next-line globalTimers:off - React hook cleanup owns and clears this sample deadline timer.
-  const firstSampleTimer = setTimeout(() => {
-    if (!disposed) {
-      input.onUpdate((current) =>
-        current.status === "idle" ? { ...current, status: "unsupported" } : current,
-      );
-    }
-  }, FIRST_SAMPLE_TIMEOUT_MS);
+  let everLive = Boolean(input.reconnecting);
+  let reconnectFailures = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposeActiveAttempt: (() => void) | null = null;
 
-  void (async () => {
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const scheduleReconnect = (immediate: boolean) => {
+    if (disposed) return;
+    disposeActiveAttempt?.();
+    disposeActiveAttempt = null;
+    clearRetryTimer();
+    input.onUpdate((current) => ({
+      ...current,
+      phase: "reconnecting",
+      progress: null,
+    }));
+    if (immediate) {
+      void runAttempt(true);
+      return;
+    }
+    const delayMs =
+      RECONNECT_BACKOFF_MS[Math.min(reconnectFailures, RECONNECT_BACKOFF_MS.length - 1)]!;
+    reconnectFailures += 1;
+    // @effect-diagnostics-next-line globalTimers:off - Session cleanup owns and clears this reconnect backoff timer.
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!disposed) void runAttempt(true);
+    }, delayMs);
+  };
+
+  const runAttempt = async (isReconnect: boolean): Promise<void> => {
+    if (disposed) return;
+    const target = {
+      threadId: SYSTEM_MONITOR_THREAD_ID,
+      terminalId: `system-monitor-${(++systemMonitorSessionSeq).toString(36)}`,
+    };
+    let attemptDisposed = false;
+    let attemptReceivedSample = false;
+    let installStarted = false;
+    let openedTerminal = false;
+    let unsubscribe: (() => void) | null = null;
+    let cursor = INITIAL_TERMINAL_OUTPUT_CURSOR;
+    let pending = "";
+    let markerTail = "";
+    let shellFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let probeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+    let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+    let resolveShellReady: (() => void) | null = null;
+    const shellReadyPromise = new Promise<void>((resolve) => {
+      resolveShellReady = resolve;
+    });
+
+    const clearAttemptTimers = () => {
+      if (shellFallbackTimer !== null) {
+        clearTimeout(shellFallbackTimer);
+        shellFallbackTimer = null;
+      }
+      if (probeRetryTimer !== null) {
+        clearTimeout(probeRetryTimer);
+        probeRetryTimer = null;
+      }
+      if (deadlineTimer !== null) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+      if (watchdogTimer !== null) {
+        clearTimeout(watchdogTimer);
+        watchdogTimer = null;
+      }
+    };
+
+    const cleanupAttempt = (closeTerminal: boolean) => {
+      if (attemptDisposed) return;
+      attemptDisposed = true;
+      resolveShellReady?.();
+      clearAttemptTimers();
+      unsubscribe?.();
+      unsubscribe = null;
+      if (closeTerminal && openedTerminal) {
+        openedTerminal = false;
+        void runAtomCommand(
+          input.registry,
+          input.terminalAtoms.close,
+          { environmentId: input.environmentId, input: { ...target, deleteHistory: true } },
+          { reportFailure: false },
+        );
+      }
+    };
+
+    disposeActiveAttempt = () => cleanupAttempt(true);
+
+    const resetWatchdog = () => {
+      if (watchdogTimer !== null) clearTimeout(watchdogTimer);
+      // @effect-diagnostics-next-line globalTimers:off - Attempt cleanup owns and clears this watchdog timer.
+      watchdogTimer = setTimeout(() => {
+        watchdogTimer = null;
+        if (disposed || attemptDisposed) return;
+        reconnectFailures = 0;
+        scheduleReconnect(true);
+      }, SYSTEM_MONITOR_WATCHDOG_MS);
+    };
+
+    const resetDeadline = (ms: number) => {
+      if (deadlineTimer !== null) clearTimeout(deadlineTimer);
+      // @effect-diagnostics-next-line globalTimers:off - Attempt cleanup owns and clears this sample deadline timer.
+      deadlineTimer = setTimeout(() => {
+        deadlineTimer = null;
+        if (disposed || attemptDisposed || attemptReceivedSample) return;
+        if (everLive) {
+          scheduleReconnect(false);
+          return;
+        }
+        cleanupAttempt(true);
+        input.onUpdate((current) =>
+          current.samples.length === 0
+            ? { ...current, status: "unsupported", phase: "opening", progress: null }
+            : current,
+        );
+      }, ms);
+    };
+
+    const streamInstall = async () => {
+      const chunks = buildSystemMonitorInstallChunks(os, intervalMs, historyLimit);
+      if (!chunks || chunks.length === 0) return;
+      input.onUpdate((current) => ({
+        ...current,
+        phase: "installing",
+        progress: 0,
+      }));
+      let lines = chunks;
+      if (os === "windows") {
+        const [launchCmd, ...rest] = chunks;
+        if (!launchCmd) return;
+        const launchWrite = await runAtomCommand(
+          input.registry,
+          input.terminalAtoms.write,
+          { environmentId: input.environmentId, input: { ...target, data: launchCmd } },
+          { reportFailure: false },
+        );
+        if (launchWrite._tag !== "Success" || disposed || attemptDisposed) return;
+        await monitorDelay(SUBSHELL_SETTLE_MS);
+        lines = rest;
+      }
+      const totalLines = Math.max(1, lines.length);
+      for (let index = 0; index < lines.length; index += CHUNK_BATCH_SIZE) {
+        if (disposed || attemptDisposed || attemptReceivedSample) return;
+        const batch = lines.slice(index, index + CHUNK_BATCH_SIZE).join("");
+        const written = await runAtomCommand(
+          input.registry,
+          input.terminalAtoms.write,
+          { environmentId: input.environmentId, input: { ...target, data: batch } },
+          { reportFailure: false },
+        );
+        if (written._tag !== "Success" || disposed || attemptDisposed) return;
+        const sent = Math.min(lines.length, index + CHUNK_BATCH_SIZE);
+        input.onUpdate((current) =>
+          current.phase === "installing" ? { ...current, progress: sent / totalLines } : current,
+        );
+        await monitorDelay(CHUNK_PACING_MS);
+      }
+      if (!disposed && !attemptDisposed && !attemptReceivedSample) {
+        input.onUpdate((current) => ({
+          ...current,
+          phase: isReconnect ? "reconnecting" : "attaching",
+          progress: null,
+        }));
+      }
+    };
+
+    input.onUpdate((current) => ({
+      ...current,
+      status: current.samples.length > 0 ? current.status : "starting",
+      phase: isReconnect ? "reconnecting" : "opening",
+      progress: null,
+    }));
+
     const opened = await runAtomCommand(
       input.registry,
       input.terminalAtoms.open,
@@ -572,91 +799,324 @@ export function startSystemMonitorSession<R, E>(input: {
       },
       { reportFailure: false },
     );
-    if (opened._tag === "Success" && disposed) {
-      void runAtomCommand(
-        input.registry,
-        input.terminalAtoms.close,
-        { environmentId: input.environmentId, input: { ...target, deleteHistory: true } },
-        { reportFailure: false },
-      );
+    if (opened._tag === "Success") {
+      openedTerminal = true;
+    }
+    if (disposed || attemptDisposed) {
+      cleanupAttempt(true);
       return;
     }
-    if (disposed) return;
     if (opened._tag !== "Success") {
-      input.onUpdate(() => ({ status: "error", samples: [] }));
+      if (everLive) {
+        scheduleReconnect(false);
+        return;
+      }
+      input.onUpdate((current) => ({
+        ...current,
+        status: "error",
+        phase: "opening",
+        progress: null,
+      }));
       return;
     }
+
+    // @effect-diagnostics-next-line globalTimers:off - Attempt cleanup owns and clears this shell readiness timer.
+    shellFallbackTimer = setTimeout(() => resolveShellReady?.(), SHELL_READY_FALLBACK_MS);
+
     const observeAtom = input.terminalAtoms.observe({
       environmentId: input.environmentId,
       input: target,
     });
     unsubscribe = input.registry.subscribe(observeAtom, (result) => {
-      if (!AsyncResult.isSuccess(result)) return;
+      if (disposed || attemptDisposed || !AsyncResult.isSuccess(result)) return;
       const update = readTerminalOutputUpdate(result.value.output, cursor);
       cursor = update.cursor;
       if (update.type === "none") return;
       resolveShellReady?.();
+
       const { samples, rest } = extractSystemMonitorSamples(
         update.type === "reset" ? update.data : pending + update.data,
       );
       pending = rest;
+
+      markerTail = (update.type === "reset" ? update.data : markerTail + update.data).slice(-256);
+      const marker = detectSystemMonitorMarker(markerTail);
+      if (marker === "unsupported" && !attemptReceivedSample) {
+        cleanupAttempt(true);
+        input.onUpdate((current) => ({
+          ...current,
+          status: "unsupported",
+          phase: "opening",
+          progress: null,
+        }));
+        return;
+      }
+      if (marker === "install" && !installStarted && !attemptReceivedSample) {
+        installStarted = true;
+        if (probeRetryTimer !== null) {
+          clearTimeout(probeRetryTimer);
+          probeRetryTimer = null;
+        }
+        resetDeadline(FIRST_SAMPLE_TIMEOUT_MS);
+        void streamInstall();
+      }
+
       if (samples.length === 0) return;
-      receivedSample = true;
+      attemptReceivedSample = true;
+      everLive = true;
+      reconnectFailures = 0;
+      if (probeRetryTimer !== null) {
+        clearTimeout(probeRetryTimer);
+        probeRetryTimer = null;
+      }
+      if (deadlineTimer !== null) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+      resetWatchdog();
       input.onUpdate((current) => ({
         status: "live",
-        samples: [...current.samples, ...samples].slice(-historyLimit),
+        phase: "live",
+        progress: null,
+        samples: mergeSystemMonitorSamples(current.samples, samples, historyLimit),
       }));
     });
 
     await shellReadyPromise;
-    if (disposed) return;
+    if (disposed || attemptDisposed) return;
 
-    const sendBootstrap = async (): Promise<boolean> => {
-      const [launchCmd, ...scriptLines] = buildSystemMonitorBootstrapChunks(intervalMs);
-      if (!launchCmd) return false;
-      const launchWrite = await runAtomCommand(
+    const probe = buildSystemMonitorProbeCommand(os);
+    if (!probe) return;
+    if (!attemptReceivedSample) {
+      input.onUpdate((current) => ({
+        ...current,
+        phase: isReconnect ? "reconnecting" : "attaching",
+        progress: null,
+      }));
+    }
+    const probeWrite = await runAtomCommand(
+      input.registry,
+      input.terminalAtoms.write,
+      { environmentId: input.environmentId, input: { ...target, data: probe } },
+      { reportFailure: false },
+    );
+    if (disposed || attemptDisposed) return;
+    if (probeWrite._tag !== "Success") {
+      if (everLive) {
+        scheduleReconnect(false);
+      } else {
+        cleanupAttempt(true);
+        input.onUpdate((current) => ({
+          ...current,
+          status: "error",
+          phase: "opening",
+          progress: null,
+        }));
+      }
+      return;
+    }
+
+    resetDeadline(FIRST_SAMPLE_TIMEOUT_MS);
+    // @effect-diagnostics-next-line globalTimers:off - Attempt cleanup owns and clears this probe retry timer.
+    probeRetryTimer = setTimeout(() => {
+      probeRetryTimer = null;
+      if (disposed || attemptDisposed || attemptReceivedSample || installStarted) return;
+      void runAtomCommand(
         input.registry,
         input.terminalAtoms.write,
-        { environmentId: input.environmentId, input: { ...target, data: launchCmd } },
+        { environmentId: input.environmentId, input: { ...target, data: probe } },
         { reportFailure: false },
       );
-      if (launchWrite._tag !== "Success" || disposed) return false;
-      await monitorDelay(SUBSHELL_SETTLE_MS);
-      for (let index = 0; index < scriptLines.length; index += CHUNK_BATCH_SIZE) {
-        if (disposed || receivedSample) return true;
-        const batch = scriptLines.slice(index, index + CHUNK_BATCH_SIZE).join("");
-        const written = await runAtomCommand(
-          input.registry,
-          input.terminalAtoms.write,
-          { environmentId: input.environmentId, input: { ...target, data: batch } },
-          { reportFailure: false },
-        );
-        if (written._tag !== "Success" || disposed) return false;
-        await monitorDelay(CHUNK_PACING_MS);
-      }
-      return true;
-    };
+    }, PROBE_RETRY_MS);
+  };
 
-    const sent = await sendBootstrap();
-    if (!sent || disposed) return;
-    await monitorDelay(7_000);
-    if (!disposed && !receivedSample) {
-      await sendBootstrap();
-    }
-  })();
+  void runAttempt(Boolean(input.reconnecting));
 
   return () => {
     disposed = true;
-    resolveShellReady?.();
-    clearTimeout(shellFallbackTimer);
-    clearTimeout(firstSampleTimer);
-    unsubscribe?.();
-    void runAtomCommand(
-      input.registry,
-      input.terminalAtoms.close,
-      { environmentId: input.environmentId, input: { ...target, deleteHistory: true } },
-      { reportFailure: false },
-    );
-    input.onUpdate(() => IDLE_SYSTEM_MONITOR_STATE);
+    clearRetryTimer();
+    disposeActiveAttempt?.();
+    disposeActiveAttempt = null;
   };
+}
+
+export interface SubscribeSystemMonitorInput {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly os: SystemMonitorOs;
+  readonly terminalAtoms: SystemMonitorTerminalAtoms;
+  readonly intervalMs?: number;
+  readonly historyLimit?: number;
+  readonly onState: (state: SystemMonitorState) => void;
+}
+
+interface SystemMonitorRegistryEntry {
+  state: SystemMonitorState;
+  readonly subscribers: Set<(state: SystemMonitorState) => void>;
+  disposeSession: (() => void) | null;
+  lingerTimer: ReturnType<typeof setTimeout> | null;
+  cachedSamples: SystemMonitorSample[];
+  sessionKey: string | null;
+}
+
+export interface SystemMonitorSessionRegistry {
+  readonly subscribe: (input: SubscribeSystemMonitorInput) => () => void;
+  readonly disposeAll: () => void;
+}
+
+/**
+ * Shared sticky session registry keyed by `environmentId`. Keeps the remote monitor terminal
+ * open for `lingerMs` after the last subscriber leaves, and caches recent samples in memory
+ * (up to `cacheMaxAgeMs`) so reopening shows the previous graph immediately while reconnecting.
+ */
+export function createSystemMonitorRegistry(options?: {
+  readonly lingerMs?: number;
+  readonly cacheMaxAgeMs?: number;
+  readonly now?: () => number;
+}): SystemMonitorSessionRegistry {
+  const lingerMs = options?.lingerMs ?? SYSTEM_MONITOR_LINGER_MS;
+  const cacheMaxAgeMs = options?.cacheMaxAgeMs ?? SYSTEM_MONITOR_CACHE_MAX_AGE_MS;
+  const getNow =
+    options?.now ??
+    (() => {
+      // @effect-diagnostics-next-line globalDate:off - Imperative registry cache pruning runs outside an Effect runtime.
+      return Date.now();
+    });
+  const entries = new Map<EnvironmentId, SystemMonitorRegistryEntry>();
+
+  const notify = (entry: SystemMonitorRegistryEntry) => {
+    for (const listener of entry.subscribers) listener(entry.state);
+  };
+
+  const stopSession = (entry: SystemMonitorRegistryEntry) => {
+    if (entry.lingerTimer !== null) {
+      clearTimeout(entry.lingerTimer);
+      entry.lingerTimer = null;
+    }
+    entry.cachedSamples = pruneSystemMonitorCache(entry.state.samples, getNow(), cacheMaxAgeMs);
+    const dispose = entry.disposeSession;
+    entry.disposeSession = null;
+    entry.sessionKey = null;
+    dispose?.();
+    entry.state = {
+      status: "idle",
+      phase: "opening",
+      progress: null,
+      samples: entry.cachedSamples,
+    };
+  };
+
+  return {
+    subscribe: (input) => {
+      let entry = entries.get(input.environmentId);
+      if (!entry) {
+        entry = {
+          state: IDLE_SYSTEM_MONITOR_STATE,
+          subscribers: new Set(),
+          disposeSession: null,
+          lingerTimer: null,
+          cachedSamples: [],
+          sessionKey: null,
+        };
+        entries.set(input.environmentId, entry);
+      }
+
+      if (entry.lingerTimer !== null) {
+        clearTimeout(entry.lingerTimer);
+        entry.lingerTimer = null;
+      }
+
+      entry.subscribers.add(input.onState);
+      const nextKey = `${input.cwd}\0${input.os}`;
+
+      if (!isSystemMonitorSupportedOs(input.os)) {
+        if (entry.disposeSession) stopSession(entry);
+        entry.state = {
+          status: "unsupported",
+          phase: "opening",
+          progress: null,
+          samples: [],
+        };
+        input.onState(entry.state);
+      } else if (
+        entry.disposeSession !== null &&
+        entry.sessionKey === nextKey &&
+        entry.state.status !== "error"
+      ) {
+        input.onState(entry.state);
+      } else {
+        if (entry.disposeSession !== null) stopSession(entry);
+        const cached = pruneSystemMonitorCache(entry.cachedSamples, getNow(), cacheMaxAgeMs);
+        entry.cachedSamples = cached;
+        const hasCached = cached.length > 0;
+        entry.state = {
+          status: hasCached ? "live" : "starting",
+          phase: hasCached ? "reconnecting" : "opening",
+          progress: null,
+          samples: cached,
+        };
+        entry.sessionKey = nextKey;
+        input.onState(entry.state);
+        const activeEntry = entry;
+        activeEntry.disposeSession = startSystemMonitorSession({
+          registry: input.registry,
+          environmentId: input.environmentId,
+          cwd: input.cwd,
+          os: input.os,
+          terminalAtoms: input.terminalAtoms,
+          ...(input.intervalMs !== undefined ? { intervalMs: input.intervalMs } : {}),
+          ...(input.historyLimit !== undefined ? { historyLimit: input.historyLimit } : {}),
+          reconnecting: hasCached,
+          onUpdate: (updater) => {
+            const next = updater(activeEntry.state);
+            activeEntry.state = next;
+            if (next.samples.length > 0) {
+              activeEntry.cachedSamples = pruneSystemMonitorCache(
+                next.samples,
+                getNow(),
+                cacheMaxAgeMs,
+              );
+            }
+            notify(activeEntry);
+          },
+        });
+      }
+
+      let unsubscribed = false;
+      return () => {
+        if (unsubscribed) return;
+        unsubscribed = true;
+        const current = entries.get(input.environmentId);
+        if (!current) return;
+        current.subscribers.delete(input.onState);
+        if (current.subscribers.size > 0) return;
+        if (current.disposeSession === null) return;
+        if (current.state.status === "error" || current.state.status === "unsupported") {
+          stopSession(current);
+          return;
+        }
+        // @effect-diagnostics-next-line globalTimers:off - Sticky session linger timer is cleared on re-subscribe or disposeAll.
+        current.lingerTimer = setTimeout(() => {
+          current.lingerTimer = null;
+          if (current.subscribers.size === 0) {
+            stopSession(current);
+          }
+        }, lingerMs);
+      };
+    },
+    disposeAll: () => {
+      for (const entry of entries.values()) {
+        stopSession(entry);
+        entry.subscribers.clear();
+      }
+      entries.clear();
+    },
+  };
+}
+
+const defaultSystemMonitorRegistry = createSystemMonitorRegistry();
+
+export function subscribeSystemMonitor(input: SubscribeSystemMonitorInput): () => void {
+  return defaultSystemMonitorRegistry.subscribe(input);
 }

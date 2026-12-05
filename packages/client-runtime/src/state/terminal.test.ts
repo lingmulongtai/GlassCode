@@ -6,14 +6,23 @@ import {
   type TerminalWriteInput,
   type TerminalCloseInput,
 } from "@t3tools/contracts";
+import type { SystemMonitorSample } from "@t3tools/shared/systemMonitor";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  createSystemMonitorRegistry,
   createTerminalSession,
   INITIAL_TERMINAL_LIFECYCLE,
+  mergeSystemMonitorSamples,
+  pruneSystemMonitorCache,
+  startSystemMonitorSession,
+  SYSTEM_MONITOR_CACHE_MAX_AGE_MS,
+  SYSTEM_MONITOR_LINGER_MS,
+  SYSTEM_MONITOR_WATCHDOG_MS,
   transitionTerminalLifecycle,
+  type SystemMonitorState,
   type TerminalLifecycleEvent,
   type TerminalSessionMode,
 } from "./terminal.ts";
@@ -432,4 +441,390 @@ it("keeps one attached driver, so a remount before release keeps its state", () 
   emit({ status: "exited", version: 2 });
   expect(of("close")).toHaveLength(1);
   expect(exits).toHaveLength(1);
+});
+
+const BASE_SAMPLE_TIME = 1_700_000_000_000;
+
+function makeMonitorSample(
+  t: number,
+  options?: { readonly cpuTotal?: number; readonly compact?: boolean },
+): SystemMonitorSample {
+  return {
+    v: 2,
+    t,
+    static: {
+      host: "test-pc",
+      os: "Windows 11",
+      cpuName: "Test CPU",
+      cores: 8,
+      threads: 16,
+      memTotal: 32 * 1024 ** 3,
+    },
+    uptime: 3600,
+    processes: 100,
+    cpu: { total: options?.cpuTotal ?? 25, cores: [25, 25], mhz: 3600 },
+    mem: { used: 16 * 1024 ** 3, total: 32 * 1024 ** 3 },
+    disk: {
+      read: 0,
+      write: 0,
+      active: 2,
+      volumes: options?.compact
+        ? []
+        : [{ name: "C:", label: "OS", size: 500 * 1024 ** 3, free: 200 * 1024 ** 3 }],
+    },
+    net: { down: 1000, up: 500 },
+    gpu: null,
+    battery: null,
+    top: options?.compact ? [] : [{ name: "node", cpu: 3.2, mem: 100 * 1024 ** 2 }],
+    sampleMs: 120,
+  };
+}
+
+function encodeSampleFrame(sample: SystemMonitorSample): string {
+  return `@@SM:\r\n${btoa(JSON.stringify(sample))}\r\n:MS@@\r\n`;
+}
+
+function setupMonitorHarness(options?: { readonly shouldFailOpen?: (attempt: number) => boolean }) {
+  const registry = AtomRegistry.make();
+  const observations = new Map<
+    string,
+    {
+      readonly atom: Atom.Writable<AsyncResult.AsyncResult<TerminalBufferState, unknown>>;
+      buffer: TerminalBufferState["output"];
+    }
+  >();
+  const opens: Array<TerminalOpenInput> = [];
+  const writes: Array<TerminalWriteInput> = [];
+  const closes: Array<TerminalCloseInput> = [];
+  let openAttempts = 0;
+
+  const ensureObservation = (terminalId: string) => {
+    let entry = observations.get(terminalId);
+    if (!entry) {
+      const buffer = { ...EMPTY_TERMINAL_BUFFER_STATE.output, generation: 1 };
+      entry = {
+        atom: Atom.make<AsyncResult.AsyncResult<TerminalBufferState, unknown>>(
+          AsyncResult.success({ ...EMPTY_TERMINAL_BUFFER_STATE, output: buffer }),
+        ),
+        buffer,
+      };
+      observations.set(terminalId, entry);
+    }
+    return entry;
+  };
+
+  const terminalAtoms = {
+    observe: (target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly threadId: ThreadId; readonly terminalId: string };
+    }) => ensureObservation(target.input.terminalId).atom,
+    open: {
+      label: "open",
+      run: (_registry: AtomRegistry.AtomRegistry, value: { readonly input: TerminalOpenInput }) => {
+        openAttempts += 1;
+        opens.push(value.input);
+        if (options?.shouldFailOpen?.(openAttempts)) {
+          return Effect.fail("open failed");
+        }
+        ensureObservation(value.input.terminalId);
+        return Effect.void;
+      },
+    },
+    write: {
+      label: "write",
+      run: (
+        _registry: AtomRegistry.AtomRegistry,
+        value: { readonly input: TerminalWriteInput },
+      ) => {
+        writes.push(value.input);
+        return Effect.void;
+      },
+    },
+    close: {
+      label: "close",
+      run: (
+        _registry: AtomRegistry.AtomRegistry,
+        value: { readonly input: TerminalCloseInput },
+      ) => {
+        closes.push(value.input);
+        return Effect.void;
+      },
+    },
+  };
+
+  const emitOutput = (terminalId: string, data: string) => {
+    const entry = ensureObservation(terminalId);
+    const nextBuffer: TerminalBufferState["output"] = {
+      ...entry.buffer,
+      chunks: [
+        ...entry.buffer.chunks,
+        { startOffset: entry.buffer.nextOffset, data, byteLength: data.length },
+      ],
+      nextOffset: entry.buffer.nextOffset + data.length,
+      retainedBytes: entry.buffer.retainedBytes + data.length,
+    };
+    entry.buffer = nextBuffer;
+    registry.set(
+      entry.atom,
+      AsyncResult.success({
+        ...EMPTY_TERMINAL_BUFFER_STATE,
+        status: "running",
+        output: nextBuffer,
+      }),
+    );
+  };
+
+  const latestTerminalId = () => opens.at(-1)?.terminalId ?? "";
+
+  return { registry, terminalAtoms, opens, writes, closes, emitOutput, latestTerminalId };
+}
+
+describe("system monitor session", () => {
+  it("merges incoming samples by t, dedupes, preserves richer cached frames, and trims to historyLimit", () => {
+    const s1 = makeMonitorSample(1000, { cpuTotal: 10 });
+    const s2Full = makeMonitorSample(2000, { cpuTotal: 20 });
+    const s2Compact = makeMonitorSample(2000, { cpuTotal: 20, compact: true });
+    const s3 = makeMonitorSample(3000, { cpuTotal: 30 });
+    const s4 = makeMonitorSample(4000, { cpuTotal: 40 });
+
+    const merged = mergeSystemMonitorSamples([s3, s2Full], [s1, s2Compact, s4], 3);
+    expect(merged.map((s) => s.t)).toEqual([2000, 3000, 4000]);
+    expect(merged[0]!.top).toHaveLength(1);
+    expect(merged[0]!.disk.volumes).toHaveLength(1);
+
+    const pruned = pruneSystemMonitorCache(
+      [
+        makeMonitorSample(BASE_SAMPLE_TIME - SYSTEM_MONITOR_CACHE_MAX_AGE_MS - 1),
+        makeMonitorSample(BASE_SAMPLE_TIME),
+      ],
+      BASE_SAMPLE_TIME,
+    );
+    expect(pruned.map((s) => s.t)).toEqual([BASE_SAMPLE_TIME]);
+  });
+
+  it("resolves unsupported OSes immediately without opening a terminal", () => {
+    const { registry, terminalAtoms, opens } = setupMonitorHarness();
+    const states: SystemMonitorState[] = [];
+    const sessionRegistry = createSystemMonitorRegistry();
+
+    const unsubLinux = sessionRegistry.subscribe({
+      registry,
+      environmentId,
+      cwd: "/repo",
+      os: "linux",
+      terminalAtoms,
+      onState: (state) => states.push(state),
+    });
+    expect(states.at(-1)?.status).toBe("unsupported");
+    expect(opens).toHaveLength(0);
+    unsubLinux();
+
+    const unsubUnknown = sessionRegistry.subscribe({
+      registry,
+      environmentId,
+      cwd: "/repo",
+      os: "unknown",
+      terminalAtoms,
+      onState: (state) => states.push(state),
+    });
+    expect(states.at(-1)?.status).toBe("unsupported");
+    expect(opens).toHaveLength(0);
+    unsubUnknown();
+    sessionRegistry.disposeAll();
+  });
+
+  it("streams install chunks with progress when probe emits the install marker", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(BASE_SAMPLE_TIME);
+      const { registry, terminalAtoms, writes, emitOutput, latestTerminalId } =
+        setupMonitorHarness();
+      const states: SystemMonitorState[] = [];
+      let current: SystemMonitorState = {
+        status: "idle",
+        phase: "opening",
+        progress: null,
+        samples: [],
+      };
+      const dispose = startSystemMonitorSession({
+        registry,
+        environmentId,
+        cwd: "C:\\repo",
+        os: "windows",
+        terminalAtoms,
+        onUpdate: (updater) => {
+          current = updater(current);
+          states.push(current);
+        },
+      });
+
+      await vi.advanceTimersByTimeAsync(700);
+      expect(writes).toHaveLength(1);
+      expect(states.some((s) => s.phase === "attaching")).toBe(true);
+
+      emitOutput(latestTerminalId(), "@@SM-INSTALL@@\r\n");
+      await vi.advanceTimersByTimeAsync(5_000);
+      const installStates = states.filter((s) => s.phase === "installing");
+      expect(installStates.length).toBeGreaterThan(1);
+      expect(installStates[0]?.progress).toBe(0);
+      expect(installStates.at(-1)?.progress).toBe(1);
+      expect(states.at(-1)?.phase).toBe("attaching");
+
+      emitOutput(latestTerminalId(), encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME)));
+      expect(states.at(-1)?.status).toBe("live");
+      expect(states.at(-1)?.phase).toBe("live");
+      expect(states.at(-1)?.samples).toHaveLength(1);
+      dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the terminal open during the 60 s linger window and closes it afterwards with cached samples", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(BASE_SAMPLE_TIME);
+      const { registry, terminalAtoms, opens, closes, emitOutput, latestTerminalId } =
+        setupMonitorHarness();
+      const sessionRegistry = createSystemMonitorRegistry();
+      const firstStates: SystemMonitorState[] = [];
+
+      const unsub1 = sessionRegistry.subscribe({
+        registry,
+        environmentId,
+        cwd: "C:\\repo",
+        os: "windows",
+        terminalAtoms,
+        onState: (state) => firstStates.push(state),
+      });
+      await vi.advanceTimersByTimeAsync(700);
+      expect(opens).toHaveLength(1);
+      emitOutput(latestTerminalId(), encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME)));
+      expect(firstStates.at(-1)?.status).toBe("live");
+
+      // Leave and return within 60 s while samples continue -> reuses the same terminal instantly.
+      unsub1();
+      for (let step = 1; step <= 3; step += 1) {
+        await vi.advanceTimersByTimeAsync(10_000);
+        emitOutput(
+          latestTerminalId(),
+          encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + step * 10_000)),
+        );
+      }
+      expect(closes).toHaveLength(0);
+
+      const secondStates: SystemMonitorState[] = [];
+      const unsub2 = sessionRegistry.subscribe({
+        registry,
+        environmentId,
+        cwd: "C:\\repo",
+        os: "windows",
+        terminalAtoms,
+        onState: (state) => secondStates.push(state),
+      });
+      expect(opens).toHaveLength(1);
+      expect(secondStates.at(-1)?.status).toBe("live");
+      expect(secondStates.at(-1)?.samples).toHaveLength(4);
+
+      // Leave and wait the full 60 s linger -> terminal closes, cache stays in memory.
+      unsub2();
+      for (let step = 4; step <= 8; step += 1) {
+        await vi.advanceTimersByTimeAsync(10_000);
+        emitOutput(
+          latestTerminalId(),
+          encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + step * 10_000)),
+        );
+      }
+      await vi.advanceTimersByTimeAsync(SYSTEM_MONITOR_LINGER_MS - 50_000);
+      expect(closes).toHaveLength(1);
+
+      // Return after close (still under 10 min) -> shows cached samples while reconnecting, then merges backfill.
+      const thirdStates: SystemMonitorState[] = [];
+      const unsub3 = sessionRegistry.subscribe({
+        registry,
+        environmentId,
+        cwd: "C:\\repo",
+        os: "windows",
+        terminalAtoms,
+        onState: (state) => thirdStates.push(state),
+      });
+      expect(thirdStates[0]?.phase).toBe("reconnecting");
+      expect(thirdStates[0]?.samples).toHaveLength(9);
+      await vi.advanceTimersByTimeAsync(700);
+      expect(opens).toHaveLength(2);
+      emitOutput(
+        latestTerminalId(),
+        encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + 80_000)) +
+          encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + 95_000)),
+      );
+      expect(thirdStates.at(-1)?.phase).toBe("live");
+      expect(thirdStates.at(-1)?.samples).toHaveLength(10);
+      expect(thirdStates.at(-1)?.samples.at(-1)?.t).toBe(BASE_SAMPLE_TIME + 95_000);
+
+      unsub3();
+      sessionRegistry.disposeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reconnects on 15 s watchdog silence with backoff while preserving samples", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(BASE_SAMPLE_TIME);
+      let failAttempts = new Set<number>([2, 3]);
+      const { registry, terminalAtoms, opens, closes, emitOutput, latestTerminalId } =
+        setupMonitorHarness({ shouldFailOpen: (attempt) => failAttempts.has(attempt) });
+      const states: SystemMonitorState[] = [];
+      let current: SystemMonitorState = {
+        status: "idle",
+        phase: "opening",
+        progress: null,
+        samples: [],
+      };
+
+      const dispose = startSystemMonitorSession({
+        registry,
+        environmentId,
+        cwd: "C:\\repo",
+        os: "windows",
+        terminalAtoms,
+        onUpdate: (updater) => {
+          current = updater(current);
+          states.push(current);
+        },
+      });
+      await vi.advanceTimersByTimeAsync(700);
+      expect(opens).toHaveLength(1);
+      emitOutput(latestTerminalId(), encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME)));
+      expect(current.phase).toBe("live");
+
+      // 15 s silence triggers watchdog -> closes terminal, attempts immediate reconnect (#2, fails),
+      // then backs off 2 s (#3, fails), then 5 s (#4, succeeds).
+      await vi.advanceTimersByTimeAsync(SYSTEM_MONITOR_WATCHDOG_MS);
+      expect(closes).toHaveLength(1);
+      expect(opens).toHaveLength(2);
+      expect(current.phase).toBe("reconnecting");
+      expect(current.status).not.toBe("error");
+      expect(current.samples).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(opens).toHaveLength(3);
+      expect(current.phase).toBe("reconnecting");
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(opens).toHaveLength(4);
+      await vi.advanceTimersByTimeAsync(700);
+      emitOutput(
+        latestTerminalId(),
+        encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + 25_000)),
+      );
+      expect(current.phase).toBe("live");
+      expect(current.samples).toHaveLength(2);
+
+      dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
