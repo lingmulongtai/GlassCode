@@ -52,7 +52,10 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
 
   @Volatile
   private var decodedBitmap: Bitmap? = null
+
+  @Volatile
   private var loadGeneration: Int = 0
+  private var loadingUri: String? = null
   private var dirty: Boolean = true
   private var lastW: Int = 0
   private var lastH: Int = 0
@@ -73,6 +76,17 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
     invalidate()
   }
 
+  private fun releaseDecodedBitmap(discardDisplayList: Boolean) {
+    decodedBitmap = null
+    if (
+      discardDisplayList &&
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+      !T3GlassBackdropRegistry.wallpaper.isRecording
+    ) {
+      backdropNode?.discardDisplayList()
+    }
+  }
+
   private fun scheduleNotifyPublished() {
     if (notifyPosted) return
     notifyPosted = true
@@ -82,16 +96,33 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   private fun loadBitmapAsync(uri: String?) {
     val targetGeneration = ++loadGeneration
     if (uri.isNullOrBlank()) {
-      decodedBitmap = null
+      loadingUri = null
+      releaseDecodedBitmap(discardDisplayList = true)
+      T3GlassBackdropRegistry.wallpaper.bumpVersion()
       markBackdropDirty()
       return
     }
+    loadingUri = uri
     decodeExecutor.execute {
       val bitmap = decodeWallpaperBitmap(uri)
-      post {
-        if (targetGeneration != loadGeneration) return@post
+      if (targetGeneration != loadGeneration) {
+        if (bitmap != null && !bitmap.isRecycled) {
+          bitmap.recycle()
+        }
+        return@execute
+      }
+      val posted = post {
+        if (targetGeneration != loadGeneration) {
+          if (bitmap != null && !bitmap.isRecycled) {
+            bitmap.recycle()
+          }
+          return@post
+        }
         decodedBitmap = bitmap
         markBackdropDirty()
+      }
+      if (!posted && bitmap != null && !bitmap.isRecycled) {
+        bitmap.recycle()
       }
     }
   }
@@ -99,7 +130,12 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     T3GlassBackdropRegistry.wallpaper.activeInvalidator = backdropInvalidator
-    markBackdropDirty()
+    val uri = imageUri
+    if (decodedBitmap == null && !uri.isNullOrBlank() && loadingUri != uri) {
+      loadBitmapAsync(uri)
+    } else {
+      markBackdropDirty()
+    }
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -108,11 +144,14 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   override fun onDetachedFromWindow() {
+    ++loadGeneration
+    loadingUri = null
     removeCallbacks(notifyRunnable)
     notifyPosted = false
     if (T3GlassBackdropRegistry.wallpaper.activeInvalidator === backdropInvalidator) {
       T3GlassBackdropRegistry.wallpaper.activeInvalidator = null
     }
+    releaseDecodedBitmap(discardDisplayList = true)
     super.onDetachedFromWindow()
     T3GlassBackdropRegistry.wallpaper.clear(backdropNode)
     T3GlassBackdropRegistry.wallpaper.notifyPublished()
