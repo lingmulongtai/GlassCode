@@ -7,7 +7,7 @@ import {
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
-import { createVoiceInputTarget } from "./voiceInputSession";
+import { createVoiceInputTarget, type VoiceSendDraftResult } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
@@ -20,6 +20,7 @@ export function useVoiceInputController(input: {
   readonly hidden?: boolean;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
+  readonly sendDraft?: () => Promise<VoiceSendDraftResult>;
 }) {
   const global = useGlobalVoiceInput();
   const { session } = global;
@@ -47,6 +48,18 @@ export function useVoiceInputController(input: {
   const start = useCallback(() => {
     const captured = latestInput.current;
     if (!captured.ownerKey || captured.disabled) return;
+    const sendDraft = captured.sendDraft
+      ? () => {
+          if (
+            mounted.current &&
+            latestInput.current.ownerKey === captured.ownerKey &&
+            latestInput.current.sendDraft
+          ) {
+            return latestInput.current.sendDraft();
+          }
+          return captured.sendDraft!();
+        }
+      : undefined;
     void session.start({
       ...createVoiceInputTarget(
         captured.ownerKey,
@@ -58,15 +71,29 @@ export function useVoiceInputController(input: {
           }
         },
         captured.selection,
+        sendDraft,
       ),
       label: captured.label,
     });
   }, [session]);
+  const cancel = useCallback(() => {
+    const ownerKey = latestInput.current.ownerKey;
+    if (ownerKey) session.clearFocusedSendError(ownerKey);
+    global.cancel();
+  }, [global, session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
+  const finishAction = global.ownerKey === input.ownerKey ? global.finishAction : null;
+  const errorMessage =
+    (state.phase === "error" ? state.error : null) ??
+    (input.ownerKey !== null && global.focusedSendError?.ownerKey === input.ownerKey
+      ? global.focusedSendError.reason
+      : null);
   return {
     isAvailable: global.isAvailable && (!global.isBusy || global.ownerKey === input.ownerKey),
     state,
+    errorMessage,
+    finishAction,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
     isBusy,
@@ -74,6 +101,7 @@ export function useVoiceInputController(input: {
     blocksSubmission: isBusy,
     start,
     stop: global.stop,
-    cancel: global.cancel,
+    stopAndSend: global.stopAndSend,
+    cancel,
   };
 }

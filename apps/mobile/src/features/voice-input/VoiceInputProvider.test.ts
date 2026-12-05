@@ -29,6 +29,10 @@ vi.mock("../../state/preferences", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return { mobilePreferencesAtom: Atom.make(AsyncResult.initial()) };
 });
+vi.mock("../../state/use-composer-drafts", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { composerDraftsAtom: Atom.make<Record<string, { text: string }>>({}) };
+});
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
   return { voiceRouteAtom: Atom.make(null) };
@@ -38,6 +42,7 @@ import { setAudioModeAsync } from "expo-audio";
 import type { MicrophoneEntry } from "../../lib/microphonePriority";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom } from "../../state/preferences";
+import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { localVoiceTranscriberAtom, voiceInputAtom } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
@@ -103,6 +108,61 @@ it("uses the loaded microphone order when recording starts before preferences hy
     expect(setInput).toHaveBeenCalledWith("iphone");
   } finally {
     await session.controller.cancel();
+    registry.dispose();
+  }
+});
+
+it("clears a pending dictation result when its composer draft is cleared", async () => {
+  const registry = AtomRegistry.make();
+  const draftsAtom = composerDraftsAtom as Atom.Writable<
+    Record<string, { text: string }>,
+    Record<string, { text: string }>
+  >;
+  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+    uri: "file:///voice.m4a",
+    prepareToRecordAsync: async () => {},
+    record() {},
+    stop: async () => {},
+    getStatus: () => ({
+      canRecord: true,
+      isRecording: false,
+      durationMillis: 0,
+      fileSize: 0,
+      mediaServicesDidReset: false,
+      url: null,
+    }),
+    addListener: () => ({ remove() {} }),
+    getAvailableInputs: () => [],
+    setInput: vi.fn(),
+    release() {},
+  });
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<Record<string, unknown>>>,
+    AsyncResult.success({}),
+  );
+  registry.set(localVoiceTranscriberAtom, {
+    prepare: async () => ({ locale: "en-US", transcribe: async () => "hello world" }),
+  });
+  registry.set(draftsAtom, { "env:thread-1": { text: "" } });
+  const { session } = registry.get(voiceInputAtom);
+  try {
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-1",
+        () => registry.get(draftsAtom)["env:thread-1"]?.text ?? "",
+        (text) => registry.set(draftsAtom, { ...registry.get(draftsAtom), "env:thread-1": { text } }),
+        { start: 0, end: 0 },
+      ),
+      label: "Thread 1",
+    });
+    await session.stop();
+    expect(session.getSnapshot().resultsByOwner.has("env:thread-1")).toBe(true);
+
+    // Clearing the draft via composerDraftsAtom automatically removes the result.
+    registry.set(draftsAtom, {});
+    expect(session.getSnapshot().resultsByOwner.has("env:thread-1")).toBe(false);
+  } finally {
+    session.cancel();
     registry.dispose();
   }
 });
