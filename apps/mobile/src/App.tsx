@@ -50,7 +50,11 @@ import {
   installAppearanceRuntime,
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
-import { forwardAsciiAnimalsTap } from "./features/liquid-glass/AsciiAnimalsBackdrop";
+import {
+  forwardAsciiAnimalsTap,
+  isAsciiAnimalsOccludingRoute,
+  setAsciiAnimalsRouteOccluded,
+} from "./features/liquid-glass/AsciiAnimalsBackdrop";
 import { GlassWallpaperBackdrop } from "./features/liquid-glass/GlassWallpaperBackdrop";
 import { LiquidGlassProvider } from "./features/liquid-glass/LiquidGlassProvider";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
@@ -81,7 +85,9 @@ import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
+import { runAfterInteractions, type ScheduledIdleTask } from "./lib/afterInteractions";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
+import { installMinuteTickAppStatePause } from "./lib/clock";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
@@ -91,6 +97,7 @@ import { installUsageNotifications } from "./features/agent-awareness/usageNotif
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
   launchSplashHomeRowsPending,
+  markLaunchSplashHidden,
   settleLaunchSplashHomeRows,
   splashCanHide,
   useLaunchSplashHomeRowsPending,
@@ -194,9 +201,14 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   presentPendingIncomingShare();
   resolvePendingNewTaskPromptLink(state);
   resolvePendingThreadPromptLink(state);
-  if (!state) return;
+  if (!state) {
+    setAsciiAnimalsRouteOccluded(false);
+    return;
+  }
+  const activeRouteName = state.routes[state.index]?.name;
+  setAsciiAnimalsRouteOccluded(isAsciiAnimalsOccludingRoute(activeRouteName));
   // A launch that opens another route has no Home rows for the splash to wait for.
-  if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
+  if (activeRouteName !== "Home") settleLaunchSplashHomeRows();
   setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
   recordAppShortcutNavigationState(state);
   pruneNewTaskFlowStates(state);
@@ -211,8 +223,29 @@ function handleNavigationReady(): void {
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
+let deferredServicesStarted = false;
+let appServicesDisposed = false;
+let deferredServicesHandle: ScheduledIdleTask | null = null;
+const deferredServiceDisposers: Array<() => void> = [];
+
+function scheduleDeferredAppServices(): void {
+  if (deferredServicesStarted || appServicesDisposed) return;
+  deferredServicesStarted = true;
+  deferredServicesHandle = runAfterInteractions(() => {
+    deferredServicesHandle = null;
+    if (appServicesDisposed) return;
+    deferredServiceDisposers.push(
+      installSubscriptionUsageRefresh(),
+      installUsageNotifications(),
+      installAppShortcuts(linkToAppPath),
+      installAppUpdateChecks(),
+    );
+  });
+}
+
 const appServiceDisposers = [
   installUiRuntimeMemoryWarningGc(),
+  installMinuteTickAppStatePause(),
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,
     threadShellAtom: environmentThreadShells.threadShellAtom,
@@ -221,18 +254,20 @@ const appServiceDisposers = [
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   }),
   installAppearanceRuntime(),
-  installSubscriptionUsageRefresh(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
   installLocalThreadNotifications(),
-  installUsageNotifications(),
-  installAppShortcuts(linkToAppPath),
-  installAppUpdateChecks(),
   installGlassCodeAutoUpdater(),
   installShowcaseCapture(rootPathnameFromState),
+  () => {
+    appServicesDisposed = true;
+    deferredServicesHandle?.cancel();
+    deferredServicesHandle = null;
+    for (const dispose of deferredServiceDisposers.splice(0)) dispose();
+  },
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
@@ -335,7 +370,9 @@ function SplashScreenCoordinator() {
     if (!canHide || hidden.current) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
+    markLaunchSplashHidden();
     void SplashScreen.hide();
+    scheduleDeferredAppServices();
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded, failsafeEnded]);
 
   return null;
@@ -373,7 +410,7 @@ export default function App() {
 }
 
 function AppContent() {
-  const { themeAppearance } = useAppearancePreferences();
+  const { asciiAnimalsEnabled, themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
   const asciiTapStartRef = useRef<{
     readonly x: number;
@@ -381,6 +418,7 @@ function AppContent() {
     readonly t: number;
   } | null>(null);
   const lastAsciiTapMsRef = useRef(0);
+  const captureTouches = Boolean(asciiAnimalsEnabled || perfProbe);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -390,21 +428,21 @@ function AppContent() {
     ).setNavigationBarStyle(themeAppearance === "light");
   }, [themeAppearance]);
 
-  return (
-    <NavigationContainerRefContext value={rootNavigationContainerFallback}>
-      <SplashScreenCoordinator />
-      <QuickActionsLanguage />
-      <SubscriptionUsageCoordinator />
-      <ConnectDeviceApprovalCoordinator />
-      <GestureHandlerRootView
-        className="flex-1"
-        onTouchStartCapture={(event) => {
+  const touchCaptureProps = captureTouches
+    ? {
+        onTouchStartCapture: (event: {
+          readonly nativeEvent: { readonly pageX: number; readonly pageY: number };
+        }) => {
           perfProbe?.touchStart();
+          if (!asciiAnimalsEnabled) return;
           const touch = event.nativeEvent;
           asciiTapStartRef.current = { x: touch.pageX, y: touch.pageY, t: Date.now() };
-        }}
-        onTouchEndCapture={(event) => {
+        },
+        onTouchEndCapture: (event: {
+          readonly nativeEvent: { readonly pageX: number; readonly pageY: number };
+        }) => {
           perfProbe?.touchEnd();
+          if (!asciiAnimalsEnabled) return;
           const start = asciiTapStartRef.current;
           asciiTapStartRef.current = null;
           if (!start) return;
@@ -420,12 +458,21 @@ function AppContent() {
             lastAsciiTapMsRef.current = now;
             forwardAsciiAnimalsTap(touch.pageX, touch.pageY);
           }
-        }}
-        onTouchCancelCapture={() => {
+        },
+        onTouchCancelCapture: () => {
           asciiTapStartRef.current = null;
           perfProbe?.touchEnd();
-        }}
-      >
+        },
+      }
+    : undefined;
+
+  return (
+    <NavigationContainerRefContext value={rootNavigationContainerFallback}>
+      <SplashScreenCoordinator />
+      <QuickActionsLanguage />
+      <SubscriptionUsageCoordinator />
+      <ConnectDeviceApprovalCoordinator />
+      <GestureHandlerRootView className="flex-1" {...touchCaptureProps}>
         <KeyboardProvider statusBarTranslucent>
           <SafeAreaProvider>
             <GlassWallpaperBackdrop />
