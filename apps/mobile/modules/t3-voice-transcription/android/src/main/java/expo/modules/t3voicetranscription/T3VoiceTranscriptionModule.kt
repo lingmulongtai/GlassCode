@@ -29,21 +29,23 @@ class T3VoiceTranscriptionModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
 
+    Events("onPartialTranscript")
+
     defineDecodeRecording()
 
-    AsyncFunction("checkAvailability").Coroutine<Boolean> {
+    AsyncFunction("checkAvailability").Coroutine { language: String? ->
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
         false
       } else {
         withContext(Dispatchers.IO) {
           val context = requireNotNull(appContext.reactContext)
-          val locale = speechLocale(Resources.getSystem().configuration.locales[0])
+          val locale = resolveSpeechLocale(language, Resources.getSystem().configuration.locales[0])
           isGoogleVoiceTranscriptionSupported { MlKitSpeechClient(context, locale, it) }
         }
       }
     }
 
-    AsyncFunction("prepare") { id: Int, promise: Promise ->
+    AsyncFunction("prepare") { id: Int, language: String?, promise: Promise ->
       runOperation(id, promise, "preparation-failed") {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
           throw VoiceTranscriptionException(
@@ -52,7 +54,7 @@ class T3VoiceTranscriptionModule : Module() {
           )
         }
         val context = requireNotNull(appContext.reactContext)
-        val locale = speechLocale(Resources.getSystem().configuration.locales[0])
+        val locale = resolveSpeechLocale(language, Resources.getSystem().configuration.locales[0])
         val mode = prepareGoogleVoiceTranscription { MlKitSpeechClient(context, locale, it) }
         mapOf("locale" to locale.toLanguageTag(), "mode" to mode)
       }
@@ -83,7 +85,9 @@ class T3VoiceTranscriptionModule : Module() {
           ?: error("The voice recording is no longer available.")
         val context = requireNotNull(appContext.reactContext)
         MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use {
-          recorder.transcribe(uri, it)
+          recorder.transcribe(uri, it) { partial ->
+            sendEvent("onPartialTranscript", mapOf("id" to id, "text" to partial))
+          }
         }
       }
     }
@@ -112,8 +116,8 @@ class T3VoiceTranscriptionModule : Module() {
       withContext(Dispatchers.IO) {
         require(android.net.Uri.parse(uri).scheme == "file") { "Expected a local recording." }
         withRecordedPcm(context, uri) { pcm ->
-          requireCompleteAudio(pcm.length() <= 16000L * 2 * 301) {
-            "Recording exceeds five minutes."
+          requireCompleteAudio(pcm.length() <= 16000L * 2 * 3601) {
+            "Recording exceeds sixty minutes."
           }
           pcm.readBytes()
         }

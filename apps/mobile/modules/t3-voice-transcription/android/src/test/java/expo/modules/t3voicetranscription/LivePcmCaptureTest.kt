@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
@@ -93,6 +94,38 @@ class LivePcmCaptureTest {
       assertEquals("Opening. Repeat. Repeat. 中間。 End.", text)
       assertArrayEquals(first + tail, output.bytes.toByteArray())
       assertArrayEquals(first + tail, file.readBytes())
+    } finally {
+      capture.cancel()
+      file.delete()
+    }
+  }
+
+  @Test fun allowsLiveSessionsLongerThanFiveMinutesWithoutPrematureTimeout() = runTest {
+    val source = Source()
+    val output = Output()
+    val file = File.createTempFile("live-capture-long-", ".pcm")
+    val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+    try {
+      capture.start(this, 1800.0) {}
+      val transcript = async {
+        collectGoogleVoiceTranscript(
+          livePcmResponses(capture, output) {
+            flow {
+              output.ended.await()
+              emit(SpeechRecognizerResponse.FinalTextResponse("Long dictation.", emptyList()))
+              emit(SpeechRecognizerResponse.CompletedResponse)
+            }
+          }
+        )
+      }
+      source.chunks.send(ByteArray(3200))
+      output.first.await()
+      // Advance virtual time beyond the previous 330s hard timeout while capture is still active.
+      delay(600_000L)
+      val stopping = async(start = CoroutineStart.UNDISPATCHED) { capture.stop() }
+      source.chunks.send(ByteArray(3200))
+      stopping.await()
+      assertEquals("Long dictation.", transcript.await())
     } finally {
       capture.cancel()
       file.delete()
