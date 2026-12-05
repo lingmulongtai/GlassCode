@@ -106,316 +106,306 @@ $history = __HISTORY__
 $scriptVersion = '__VERSION__'
 $dir = [IO.Path]::Combine($env:USERPROFILE, '.glasscode', 'system-monitor')
 [IO.Directory]::CreateDirectory($dir) | Out-Null
-$recorderPath = [IO.Path]::Combine($dir, 'recorder.ps1')
-$versionFile = [IO.Path]::Combine($dir, 'version')
-$framesFile = [IO.Path]::Combine($dir, 'frames.log')
+$recPath = [IO.Path]::Combine($dir, 'recorder.ps1')
+$verFile = [IO.Path]::Combine($dir, 'version')
+$frmFile = [IO.Path]::Combine($dir, 'frames.log')
 $pidFile = [IO.Path]::Combine($dir, 'recorder.pid')
 $hbFile = [IO.Path]::Combine($dir, 'viewer.heartbeat')
-$utf8NoBom = New-Object Text.UTF8Encoding($false)
+$utf8 = New-Object Text.UTF8Encoding($false)
 
-function Write-AtomicText($path, $text) {
-  $tmp = "$path.$PID.tmp"
-  [IO.File]::WriteAllText($tmp, $text, $utf8NoBom)
+function Write-Atomic($p, $t) {
+  $tmp = "$p.$PID.tmp"
+  [IO.File]::WriteAllText($tmp, $t, $utf8)
   for ($i = 0; $i -lt 4; $i++) {
     try {
-      if ([IO.File]::Exists($path)) { [IO.File]::Replace($tmp, $path, $null, $true) } else { [IO.File]::Move($tmp, $path) }
+      if ([IO.File]::Exists($p)) { [IO.File]::Replace($tmp, $p, $null, $true) } else { [IO.File]::Move($tmp, $p) }
       return
     } catch { Start-Sleep -Milliseconds 25 }
   }
-  try { [IO.File]::Delete($path) } catch {}
-  try { [IO.File]::Move($tmp, $path) } catch {}
+  try { [IO.File]::Delete($p) } catch {}
+  try { [IO.File]::Move($tmp, $p) } catch {}
 }
 
-function Read-SharedText($p) {
+function Read-Text($p) {
   if (-not [IO.File]::Exists($p)) { return '' }
   try {
     $fs = [IO.File]::Open($p, 3, 1, 7)
-    try { (New-Object IO.StreamReader($fs, $utf8NoBom)).ReadToEnd() } finally { $fs.Dispose() }
+    try { (New-Object IO.StreamReader($fs, $utf8)).ReadToEnd() } finally { $fs.Dispose() }
   } catch { '' }
 }
 
-function Read-SharedLines($p) {
+function Read-Lines($p) {
   $list = New-Object Collections.Generic.List[string]
   if (-not [IO.File]::Exists($p)) { return ,$list }
   try {
     $fs = [IO.File]::Open($p, 3, 1, 7)
     try {
-      $sr = New-Object IO.StreamReader($fs, $utf8NoBom)
-      while ($null -ne ($line = $sr.ReadLine())) { $list.Add($line) }
+      $sr = New-Object IO.StreamReader($fs, $utf8)
+      while ($null -ne ($l = $sr.ReadLine())) { $list.Add($l) }
     } finally { $fs.Dispose() }
   } catch {}
   return ,$list
 }
 
-function Touch-Heartbeat {
-  Write-AtomicText $hbFile ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString())
-}
+function Touch-Hb { Write-Atomic $hbFile ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()) }
 
-function Parse-FrameLines($lines) {
-  $entries = New-Object Collections.Generic.List[object]
-  foreach ($line in $lines) {
-    $idx = $line.IndexOf(' ')
-    if ($idx -le 0) { continue }
+function Parse-Frames($lines) {
+  $out = New-Object Collections.Generic.List[object]
+  foreach ($l in $lines) {
+    $i = $l.IndexOf(' ')
+    if ($i -le 0) { continue }
     $t = [int64]0
-    if (-not [int64]::TryParse($line.Substring(0, $idx), [ref]$t)) { continue }
-    $b64 = $line.Substring($idx + 1).Trim()
-    if ($b64.Length -lt 16 -or $b64 -notmatch '^[A-Za-z0-9+/=]+$') { continue }
-    $entries.Add(@($t, $b64))
+    if (-not [int64]::TryParse($l.Substring(0, $i), [ref]$t)) { continue }
+    $b = $l.Substring($i + 1).Trim()
+    if ($b.Length -lt 16 -or $b -notmatch '^[A-Za-z0-9+/=]+$') { continue }
+    $out.Add(@($t, $b))
   }
-  return ,$entries
+  return ,$out
 }
 
-function Encode-FrameBase64($frame) {
-  $json = $frame | ConvertTo-Json -Compress -Depth 5
-  $ascii = [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
-  return [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($ascii))
+function Encode-B64($f) {
+  $j = $f | ConvertTo-Json -Compress -Depth 5
+  $a = [regex]::Replace($j, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+  return [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($a))
 }
 
-function Write-EncodedFrame($b64) {
-  # ConPTY repaints the last column when it wraps a long line, duplicating a character, so keep lines short.
-  $wrapped = [regex]::Replace($b64, '.{200}', '$0' + [Environment]::NewLine)
-  [Console]::Out.WriteLine('@@SM:' + [Environment]::NewLine + $wrapped + [Environment]::NewLine + ':MS@@')
+function Write-Frame($b64) {
+  $w = [regex]::Replace($b64, '.{200}', '$0' + [Environment]::NewLine)
+  [Console]::Out.WriteLine('@@SM:' + [Environment]::NewLine + $w + [Environment]::NewLine + ':MS@@')
   [Console]::Out.Flush()
 }
 
-function Compact-FrameBase64($b64) {
+function Compact-Frame($b64) {
   try {
-    $raw = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
-    $obj = $raw | ConvertFrom-Json
-    $obj.top = @()
-    if ($obj.disk) { $obj.disk.volumes = @() }
-    if ($obj.cpu -and $obj.cpu.cores -isnot [Array]) { $obj.cpu.cores = @($obj.cpu.cores) }
-    return Encode-FrameBase64 $obj
-  } catch {
-    return $b64
-  }
+    $o = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))) | ConvertFrom-Json
+    $o.top = @()
+    if ($o.disk) { $o.disk.volumes = @() }
+    if ($o.cpu -and $o.cpu.cores -isnot [Array]) { $o.cpu.cores = @($o.cpu.cores) }
+    return Encode-B64 $o
+  } catch { return $b64 }
 }
 
-function Test-RecorderRunning {
-  $raw = Read-SharedText $pidFile
+function Test-Rec {
+  $raw = Read-Text $pidFile
   if (-not $raw) { return $false }
   try { $info = $raw | ConvertFrom-Json } catch { return $false }
   if (-not $info -or "$($info.version)" -ne $scriptVersion -or -not $info.pid) { return $false }
   try {
-    $proc = [Diagnostics.Process]::GetProcessById([int]$info.pid)
-    try { return -not $proc.HasExited } finally { $proc.Dispose() }
-  } catch {
-    return $false
-  }
+    $pr = [Diagnostics.Process]::GetProcessById([int]$info.pid)
+    try { return -not $pr.HasExited } finally { $pr.Dispose() }
+  } catch { return $false }
 }
 
-function Start-DetachedRecorder {
+function Start-Rec {
   $su = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
-  $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $recorderPath + '"'
+  $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $recPath + '"'
   Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; ProcessStartupInformation = $su } | Out-Null
 }
 
 if ($Mode -eq 'view') {
-  Touch-Heartbeat
-  if (-not (Test-RecorderRunning)) { Start-DetachedRecorder }
+  Touch-Hb
+  if (-not (Test-Rec)) { Start-Rec }
   $lastT = [int64]0
-  $initial = Parse-FrameLines (Read-SharedLines $framesFile)
-  if ($initial.Count -gt 0) {
-    $totalBytes = 0
-    foreach ($e in $initial) { $totalBytes += $e[1].Length }
-    $compact = $totalBytes -gt 240000 -and $initial.Count -gt 1
-    for ($i = 0; $i -lt $initial.Count; $i++) {
-      $b64 = if ($compact -and $i -lt ($initial.Count - 1)) { Compact-FrameBase64 $initial[$i][1] } else { $initial[$i][1] }
-      Write-EncodedFrame $b64
-      if ($initial[$i][0] -gt $lastT) { $lastT = $initial[$i][0] }
+  $init = Parse-Frames (Read-Lines $frmFile)
+  if ($init.Count -gt 0) {
+    $tot = 0; foreach ($e in $init) { $tot += $e[1].Length }
+    $cmp = $tot -gt 240000 -and $init.Count -gt 1
+    for ($i = 0; $i -lt $init.Count; $i++) {
+      Write-Frame ($(if ($cmp -and $i -lt ($init.Count - 1)) { Compact-Frame $init[$i][1] } else { $init[$i][1] }))
+      if ($init[$i][0] -gt $lastT) { $lastT = $init[$i][0] }
     }
   }
   $vc = [Diagnostics.Stopwatch]::StartNew()
-  $lastHb = $vc.ElapsedMilliseconds
-  $lastFrameAt = $vc.ElapsedMilliseconds
+  $lhb = $vc.ElapsedMilliseconds; $lf = $vc.ElapsedMilliseconds
   while ($true) {
     Start-Sleep -Milliseconds ($(if ($lastT -eq 0) { 350 } else { 1000 }))
-    $nowMs = $vc.ElapsedMilliseconds
-    if (($nowMs - $lastHb) -ge 4000) { Touch-Heartbeat; $lastHb = $nowMs }
-    foreach ($e in (Parse-FrameLines (Read-SharedLines $framesFile))) {
-      if ($e[0] -gt $lastT) { Write-EncodedFrame $e[1]; $lastT = $e[0]; $lastFrameAt = $nowMs }
+    $nm = $vc.ElapsedMilliseconds
+    if (($nm - $lhb) -ge 4000) { Touch-Hb; $lhb = $nm }
+    foreach ($e in (Parse-Frames (Read-Lines $frmFile))) {
+      if ($e[0] -gt $lastT) { Write-Frame $e[1]; $lastT = $e[0]; $lf = $nm }
     }
-    if (($nowMs - $lastFrameAt) -ge 10000 -and -not (Test-RecorderRunning)) { Start-DetachedRecorder; $lastFrameAt = $nowMs }
+    if (($nm - $lf) -ge 10000 -and -not (Test-Rec)) { Start-Rec; $lf = $nm }
   }
   exit 0
 }
 
-$createdNew = $false
-$mutex = New-Object Threading.Mutex($true, 'Local\GlassCodeSystemMonitor', [ref]$createdNew)
-$acquired = $createdNew
-if (-not $acquired) {
-  try { $acquired = $mutex.WaitOne(5000) } catch [Threading.AbandonedMutexException] { $acquired = $true }
-}
-if (-not $acquired) {
-  $mutex.Dispose()
-  exit 0
-}
+$cn = $false
+$mx = New-Object Threading.Mutex($true, 'Local\GlassCodeSystemMonitor', [ref]$cn)
+$aq = $cn
+if (-not $aq) { try { $aq = $mx.WaitOne(5000) } catch [Threading.AbandonedMutexException] { $aq = $true } }
+if (-not $aq) { $mx.Dispose(); exit 0 }
 
 try {
-  Write-AtomicText $pidFile (([ordered]@{ pid = $PID; version = $scriptVersion }) | ConvertTo-Json -Compress)
-  if (-not [IO.File]::Exists($hbFile)) { Touch-Heartbeat }
+  Write-Atomic $pidFile (([ordered]@{ pid = $PID; version = $scriptVersion }) | ConvertTo-Json -Compress)
+  if (-not [IO.File]::Exists($hbFile)) { Touch-Hb }
 
   $ring = New-Object Collections.Generic.List[string]
-  foreach ($entry in (Parse-FrameLines (Read-SharedLines $framesFile))) {
-    $ring.Add("$($entry[0]) $($entry[1])")
-  }
+  foreach ($e in (Parse-Frames (Read-Lines $frmFile))) { $ring.Add("$($e[0]) $($e[1])") }
   while ($ring.Count -gt $history) { $ring.RemoveAt(0) }
 
   Add-Type -AssemblyName Microsoft.VisualBasic, System.Windows.Forms
-  $computer = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+  Add-Type -TypeDefinition @'
+using System;using System.Collections.Generic;using System.Runtime.InteropServices;
+public static class SmProc{
+[DllImport("ntdll.dll")]static extern int NtQuerySystemInformation(int c,IntPtr b,int l,out int r);
+static Dictionary<long,Tuple<string,long>> prev=new Dictionary<long,Tuple<string,long>>();
+static IntPtr buf=IntPtr.Zero;static int bl=524288;
+public static object[] Sample(double ems,int th){
+if(IntPtr.Size!=8)return new object[]{0,new object[0]};
+if(buf==IntPtr.Zero)buf=Marshal.AllocHGlobal(bl);
+int ret;
+while(true){
+int st=NtQuerySystemInformation(5,buf,bl,out ret);
+if(st==0)break;
+if((uint)st==0xC0000004){Marshal.FreeHGlobal(buf);bl=Math.Max(bl*2,ret+65536);buf=Marshal.AllocHGlobal(bl);}
+else return new object[]{0,new object[0]};
+}
+var next=new Dictionary<long,Tuple<string,long>>(512);
+var top=new List<Tuple<string,double,long>>(512);
+int cnt=0;long off=0;
+while(true){
+IntPtr p=new IntPtr(buf.ToInt64()+off);
+int nxt=Marshal.ReadInt32(p,0);
+long cpu=Marshal.ReadInt64(p,40)+Marshal.ReadInt64(p,48);
+short nl=Marshal.ReadInt16(p,56);IntPtr np=Marshal.ReadIntPtr(p,64);
+long pid=Marshal.ReadIntPtr(p,80).ToInt64();long ws=Marshal.ReadIntPtr(p,144).ToInt64();
+string nm=(nl>0&&np!=IntPtr.Zero)?Marshal.PtrToStringUni(np,nl/2):"Idle";
+if(nm.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))nm=nm.Substring(0,nm.Length-4);
+cnt++;next[pid]=Tuple.Create(nm,cpu);
+if(pid!=0&&nm!="Idle"){
+Tuple<string,long> o;
+double ms=(prev.TryGetValue(pid,out o)&&o.Item1==nm&&cpu>=o.Item2)?(cpu-o.Item2)/10000.0:0.0;
+top.Add(Tuple.Create(nm,ms,ws));
+}
+if(nxt==0)break;off+=nxt;
+}
+prev=next;
+top.Sort((a,b)=>{int d=b.Item2.CompareTo(a.Item2);return d!=0?d:b.Item3.CompareTo(a.Item3);});
+int n=Math.Min(8,top.Count);var res=new object[n];
+for(int i=0;i<n;i++){
+var m=new Dictionary<string,object>(3);
+m["name"]=top[i].Item1;m["cpu"]=Math.Round(100.0*top[i].Item2/ems/th,1);m["mem"]=top[i].Item3;
+res[i]=m;
+}
+return new object[]{cnt,res};
+}}
+'@
+  $comp = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
   $cim = New-CimSession
-  $cpuInfo = @(Get-CimInstance -CimSession $cim Win32_Processor)[0]
-  $threads = [math]::Max(1, [int]$cpuInfo.NumberOfLogicalProcessors)
-  $bootTime = (Get-CimInstance -CimSession $cim Win32_OperatingSystem).LastBootUpTime
-  $clock = [Diagnostics.Stopwatch]::StartNew()
-  $static = [ordered]@{
+  $ci0 = @(Get-CimInstance -CimSession $cim Win32_Processor)[0]
+  $th = [math]::Max(1, [int]$ci0.NumberOfLogicalProcessors)
+  $boot = (Get-CimInstance -CimSession $cim Win32_OperatingSystem).LastBootUpTime
+  $clk = [Diagnostics.Stopwatch]::StartNew()
+  $st = [ordered]@{
     host = $env:COMPUTERNAME
-    os = "$($computer.OSFullName) $([Environment]::OSVersion.Version)".Trim()
-    cpuName = "$($cpuInfo.Name)".Trim()
-    cores = [int]$cpuInfo.NumberOfCores
-    threads = $threads
-    memTotal = [int64]$computer.TotalPhysicalMemory
+    os = "$($comp.OSFullName) $([Environment]::OSVersion.Version)".Trim()
+    cpuName = "$($ci0.Name)".Trim()
+    cores = [int]$ci0.NumberOfCores
+    threads = $th
+    memTotal = [int64]$comp.TotalPhysicalMemory
   }
   $smi = (Get-Command nvidia-smi -ErrorAction SilentlyContinue).Source
-  $invariant = [Globalization.CultureInfo]::InvariantCulture
-  function ConvertTo-Number($value) {
-    $d = 0.0
-    if ([double]::TryParse("$value", [Globalization.NumberStyles]::Float, $invariant, [ref]$d)) { $d } else { $null }
-  }
-  function Get-NetTotals {
-    $down = [int64]0; $up = [int64]0
-    foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
-      if ($nic.OperationalStatus -ne 'Up' -or $nic.NetworkInterfaceType -eq 'Loopback') { continue }
-      $stats = $nic.GetIPStatistics()
-      $down += $stats.BytesReceived; $up += $stats.BytesSent
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  function To-Num($v) { $d = 0.0; if ([double]::TryParse("$v", 167, $inv, [ref]$d)) { $d } else { $null } }
+  function Get-Net {
+    $dn = [int64]0; $up = [int64]0
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+      if ($n.OperationalStatus -ne 'Up' -or $n.NetworkInterfaceType -eq 'Loopback') { continue }
+      $s = $n.GetIPStatistics(); $dn += $s.BytesReceived; $up += $s.BytesSent
     }
-    @($down, $up)
+    @($dn, $up)
   }
-  function Get-ProcessTimes {
-    $map = @{}
-    foreach ($p in [Diagnostics.Process]::GetProcesses()) {
-      try {
-        $cm = 0.0; try { $cm = $p.TotalProcessorTime.TotalMilliseconds } catch {}
-        $map[$p.Id] = @($p.ProcessName, $cm, $p.WorkingSet64)
-      } catch {} finally { $p.Dispose() }
+  function Get-Vols {
+    $vs = New-Object Collections.Generic.List[object]
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+      if ($d.DriveType -eq 'Fixed' -and $d.IsReady) {
+        $vs.Add([ordered]@{ name = $d.Name.TrimEnd('\'); label = "$($d.VolumeLabel)"; size = [int64]$d.TotalSize; free = [int64]$d.TotalFreeSpace })
+      }
     }
-    $map
+    ,$vs
   }
 
-  $lastNet = Get-NetTotals
-  $lastProcs = Get-ProcessTimes
-  $lastTick = $clock.ElapsedMilliseconds
+  $lNet = Get-Net; $lTick = $clk.ElapsedMilliseconds; $lPTick = $lTick
+  [SmProc]::Sample(1, $th) | Out-Null
+  $vols = Get-Vols; $pCnt = 0; $top = @(); $ti = 0
   Start-Sleep -Milliseconds ([math]::Min(400, $intervalMs))
 
   while ($true) {
-    $installedVersion = (Read-SharedText $versionFile).Trim()
-    if ($installedVersion -and $installedVersion -ne $scriptVersion) { break }
-    if ([IO.File]::Exists($hbFile)) {
-      $hbAgeHours = ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($hbFile)).TotalHours
-      if ($hbAgeHours -gt 24) { break }
-    }
+    $iv = (Read-Text $verFile).Trim()
+    if ($iv -and $iv -ne $scriptVersion) { break }
+    if ([IO.File]::Exists($hbFile) -and (([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($hbFile)).TotalHours -gt 24)) { break }
 
-    $started = $clock.ElapsedMilliseconds
+    $t0 = $clk.ElapsedMilliseconds
     $info = @(Get-CimInstance -CimSession $cim Win32_PerfFormattedData_Counters_ProcessorInformation)
-    $total = $null
-    $coreList = New-Object Collections.Generic.List[object]
-    foreach ($item in $info) {
-      if ($item.Name -eq '_Total') {
-        $total = $item
-      } elseif ($item.Name -match '^(\d+),(\d+)$') {
-        $ck = ([int]$Matches[1] * 10000) + [int]$Matches[2]
-        $coreList.Add(@($ck, [int]$item.PercentProcessorTime))
-      }
+    $tot = $null
+    $cm = New-Object 'Collections.Generic.SortedDictionary[int,int]'
+    foreach ($x in $info) {
+      if ($x.Name -eq '_Total') { $tot = $x }
+      elseif ($x.Name -match '^(\d+),(\d+)$') { $cm[([int]$Matches[1] * 10000) + [int]$Matches[2]] = [int]$x.PercentProcessorTime }
     }
-    $cores = @($coreList | Sort-Object { $_[0] } | ForEach-Object { $_[1] })
-    $disk = Get-CimInstance -CimSession $cim Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'" | Select-Object -First 1
+    $cores = New-Object int[] $cm.Count
+    $ci = 0; $cs = 0
+    foreach ($v in $cm.Values) { $cores[$ci] = $v; $cs += $v; $ci++ }
+    $dk = @(Get-CimInstance -CimSession $cim Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'")[0]
 
-    $now = $clock.ElapsedMilliseconds
-    $elapsedMs = [math]::Max(1, $now - $lastTick)
-    $net = Get-NetTotals
-    $procs = Get-ProcessTimes
-    $topList = New-Object Collections.Generic.List[object]
-    foreach ($e in $procs.GetEnumerator()) {
-      $nm = $e.Value[0]
-      if ($nm -eq 'Idle') { continue }
-      $pr = $lastProcs[$e.Key]
-      $cm = if ($pr -and $pr[0] -eq $nm) { $e.Value[1] - $pr[1] } else { 0.0 }
-      $mb = [int64]$e.Value[2]
-      if ($topList.Count -lt 8) { $topList.Add(@($nm, $cm, $mb)) } else {
-        $mi = 0
-        for ($j = 1; $j -lt 8; $j++) {
-          if ($topList[$j][1] -lt $topList[$mi][1] -or ($topList[$j][1] -eq $topList[$mi][1] -and $topList[$j][2] -lt $topList[$mi][2])) { $mi = $j }
-        }
-        if ($cm -gt $topList[$mi][1] -or ($cm -eq $topList[$mi][1] -and $mb -gt $topList[$mi][2])) { $topList[$mi] = @($nm, $cm, $mb) }
-      }
+    $now = $clk.ElapsedMilliseconds
+    $ems = [math]::Max(1, $now - $lTick)
+    $net = Get-Net
+    if (($ti % 2) -eq 0) {
+      $pr = [SmProc]::Sample([math]::Max(1, $now - $lPTick), $th)
+      $pCnt = [int]$pr[0]; $top = $pr[1]; $lPTick = $now
     }
-    $top = @($topList | Sort-Object { -$_[1] }, { -$_[2] } | ForEach-Object {
-      [ordered]@{ name = $_[0]; cpu = [math]::Round(100 * $_[1] / $elapsedMs / $threads, 1); mem = $_[2] }
-    })
+    if (($ti % 5) -eq 0) { $vols = Get-Vols }
+    $ti++
 
-    $volumes = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object {
-      [ordered]@{ name = $_.Name.TrimEnd('\'); label = "$($_.VolumeLabel)"; size = [int64]$_.TotalSize; free = [int64]$_.TotalFreeSpace }
-    })
     $gpu = $null
     if ($smi) {
-      $line = & $smi --query-gpu=name,utilization.gpu,utilization.memory,memory.used,memory.total,temperature.gpu,power.draw,clocks.gr --format=csv,noheader,nounits | Select-Object -First 1
-      if ($line) {
-        $p = $line -split ',\s*'
+      $ln = @(& $smi --query-gpu=name,utilization.gpu,utilization.memory,memory.used,memory.total,temperature.gpu,power.draw,clocks.gr --format=csv,noheader,nounits)[0]
+      if ($ln) {
+        $p = $ln -split ',\s*'
         $gpu = [ordered]@{
-          name = $p[0]; util = ConvertTo-Number $p[1]; memUtil = ConvertTo-Number $p[2]
-          memUsed = (ConvertTo-Number $p[3]) * 1MB; memTotal = (ConvertTo-Number $p[4]) * 1MB
-          temp = ConvertTo-Number $p[5]; power = ConvertTo-Number $p[6]; clockMhz = ConvertTo-Number $p[7]
+          name = $p[0]; util = To-Num $p[1]; memUtil = To-Num $p[2]
+          memUsed = (To-Num $p[3]) * 1MB; memTotal = (To-Num $p[4]) * 1MB
+          temp = To-Num $p[5]; power = To-Num $p[6]; clockMhz = To-Num $p[7]
         }
       }
     }
-    $power = [Windows.Forms.SystemInformation]::PowerStatus
-    $uptimeSec = if ($bootTime) { [int64]((Get-Date) - $bootTime).TotalSeconds } else { 0 }
-    $mhz = if ($total) { [int]$total.ProcessorFrequency * [double]$total.PercentProcessorPerformance / 100 } else { 0 }
-    $cpuSum = 0
-    foreach ($c in $cores) { $cpuSum += $c }
-    $cpuTotal = if ($cores.Count -gt 0) { [int][math]::Round($cpuSum / $cores.Count) } elseif ($total) { [int]$total.PercentProcessorTime } else { 0 }
-    $diskRead = if ($disk) { [int64]$disk.DiskReadBytesPersec } else { 0 }
-    $diskWrite = if ($disk) { [int64]$disk.DiskWriteBytesPersec } else { 0 }
-    $diskActive = if ($disk) { [math]::Max(0, 100 - [int]$disk.PercentIdleTime) } else { 0 }
+    $pw = [Windows.Forms.SystemInformation]::PowerStatus
+    $upSec = if ($boot) { [int64]((Get-Date) - $boot).TotalSeconds } else { 0 }
+    $mhz = if ($tot) { [int]$tot.ProcessorFrequency * [double]$tot.PercentProcessorPerformance / 100 } else { 0 }
+    $cTot = if ($cores.Length -gt 0) { [int][math]::Round($cs / $cores.Length) } elseif ($tot) { [int]$tot.PercentProcessorTime } else { 0 }
     $ts = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $b64 = Encode-FrameBase64 ([ordered]@{
-      v = 2
-      t = $ts
-      static = $static
-      uptime = $uptimeSec
-      processes = $procs.Count
-      cpu = [ordered]@{
-        total = $cpuTotal
-        cores = $cores
-        mhz = $mhz
-      }
-      mem = [ordered]@{ used = $static.memTotal - [int64]$computer.AvailablePhysicalMemory; total = $static.memTotal }
+    $b64 = Encode-B64 ([ordered]@{
+      v = 2; t = $ts; static = $st; uptime = $upSec; processes = $pCnt
+      cpu = [ordered]@{ total = $cTot; cores = $cores; mhz = $mhz }
+      mem = [ordered]@{ used = $st.memTotal - [int64]$comp.AvailablePhysicalMemory; total = $st.memTotal }
       disk = [ordered]@{
-        read = $diskRead; write = $diskWrite
-        active = $diskActive; volumes = $volumes
+        read = if ($dk) { [int64]$dk.DiskReadBytesPersec } else { 0 }
+        write = if ($dk) { [int64]$dk.DiskWriteBytesPersec } else { 0 }
+        active = if ($dk) { [math]::Max(0, 100 - [int]$dk.PercentIdleTime) } else { 0 }
+        volumes = $vols
       }
       net = [ordered]@{
-        down = [math]::Max([int64]0, [int64](1000 * ($net[0] - $lastNet[0]) / $elapsedMs))
-        up = [math]::Max([int64]0, [int64](1000 * ($net[1] - $lastNet[1]) / $elapsedMs))
+        down = [math]::Max([int64]0, [int64](1000 * ($net[0] - $lNet[0]) / $ems))
+        up = [math]::Max([int64]0, [int64](1000 * ($net[1] - $lNet[1]) / $ems))
       }
       gpu = $gpu
-      battery = if ($power.BatteryChargeStatus -ne 'NoSystemBattery') {
-        [ordered]@{ percent = [int]($power.BatteryLifePercent * 100); charging = ("$($power.PowerLineStatus)" -eq 'Online') }
+      battery = if ($pw.BatteryChargeStatus -ne 'NoSystemBattery') {
+        [ordered]@{ percent = [int]($pw.BatteryLifePercent * 100); charging = ("$($pw.PowerLineStatus)" -eq 'Online') }
       } else { $null }
-      top = $top
-      sampleMs = $clock.ElapsedMilliseconds - $started
+      top = $top; sampleMs = $clk.ElapsedMilliseconds - $t0
     })
     $ring.Add("$ts $b64")
     while ($ring.Count -gt $history) { $ring.RemoveAt(0) }
-    $lf = [string][char]10
-    Write-AtomicText $framesFile ([string]::Join($lf, $ring) + $lf)
-    $lastNet = $net; $lastProcs = $procs; $lastTick = $now
-    $wait = $intervalMs - ($clock.ElapsedMilliseconds - $started)
-    if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }
+    $nl = [string][char]10
+    Write-Atomic $frmFile ([string]::Join($nl, $ring) + $nl)
+    $lNet = $net; $lTick = $now
+    $w = $intervalMs - ($clk.ElapsedMilliseconds - $t0)
+    if ($w -gt 0) { Start-Sleep -Milliseconds $w }
   }
 } finally {
-  try { $mutex.ReleaseMutex() } catch {}
-  $mutex.Dispose()
+  try { $mx.ReleaseMutex() } catch {}
+  $mx.Dispose()
 }
 `;
 
