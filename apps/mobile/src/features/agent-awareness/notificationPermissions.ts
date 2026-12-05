@@ -6,6 +6,16 @@ import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 
+export const AGENT_ALERTS_CHANNEL = "agent-alerts";
+
+export async function ensureAgentAlertsChannel(): Promise<void> {
+  if (Platform.OS !== "android") return;
+  await Notifications.setNotificationChannelAsync(AGENT_ALERTS_CHANNEL, {
+    name: m(msg("Agent alerts")),
+    importance: Notifications.AndroidImportance.HIGH,
+  });
+}
+
 export type NotificationPermissionResult =
   | { readonly type: "unsupported" }
   | { readonly type: "granted" }
@@ -41,16 +51,10 @@ export const requestAgentNotificationPermission: Effect.Effect<
     return { type: "unsupported" };
   }
 
-  if (Platform.OS === "android") {
-    yield* Effect.tryPromise({
-      try: () =>
-        Notifications.setNotificationChannelAsync("agent-alerts", {
-          name: m(msg("Agent alerts")),
-          importance: Notifications.AndroidImportance.HIGH,
-        }),
-      catch: (cause) => new NotificationPermissionRequestError({ cause }),
-    });
-  }
+  yield* Effect.tryPromise({
+    try: ensureAgentAlertsChannel,
+    catch: (cause) => new NotificationPermissionRequestError({ cause }),
+  });
 
   const existing = yield* Effect.tryPromise({
     try: () => Notifications.getPermissionsAsync(),

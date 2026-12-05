@@ -46,6 +46,10 @@ import {
 } from "../lib/liquidGlassWallpaper";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
+import {
+  isNotificationKinds,
+  type NotificationKinds,
+} from "../features/agent-awareness/notificationPreferences";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import {
   isSpeechCustomWords,
@@ -198,6 +202,8 @@ export interface Preferences {
   readonly liveActivitiesEnabled?: boolean;
   /** Unset means on once OS permission is granted. */
   readonly deviceNotificationsEnabled?: boolean;
+  readonly backgroundNotificationMonitorEnabled?: boolean;
+  readonly notificationKinds?: NotificationKinds;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -328,6 +334,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     deviceNotificationsEnabled?: boolean;
+    backgroundNotificationMonitorEnabled?: boolean;
+    notificationKinds?: NotificationKinds;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -442,6 +450,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.deviceNotificationsEnabled === "boolean") {
     preferences.deviceNotificationsEnabled = parsed.deviceNotificationsEnabled;
+  }
+  if (typeof parsed.backgroundNotificationMonitorEnabled === "boolean") {
+    preferences.backgroundNotificationMonitorEnabled = parsed.backgroundNotificationMonitorEnabled;
+  }
+  if (isNotificationKinds(parsed.notificationKinds)) {
+    preferences.notificationKinds = parsed.notificationKinds;
   }
   if (
     typeof parsed.themeId === "string" &&

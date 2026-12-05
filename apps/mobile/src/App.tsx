@@ -86,6 +86,8 @@ import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarning
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
+import { installLocalThreadNotifications } from "./features/agent-awareness/localThreadNotifications";
+import { installUsageNotifications } from "./features/agent-awareness/usageNotifications";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
   launchSplashHomeRowsPending,
@@ -225,6 +227,8 @@ const appServiceDisposers = [
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
+  installLocalThreadNotifications(),
+  installUsageNotifications(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installGlassCodeAutoUpdater(),

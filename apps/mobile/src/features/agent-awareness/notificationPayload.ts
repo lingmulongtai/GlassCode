@@ -108,7 +108,10 @@ export function routeAgentNotificationResponseOnce(input: {
   if (responseId && input.handledResponseIds.has(responseId)) {
     return;
   }
-  const deepLink = extractAgentNotificationDeepLink(input.response);
+  const deepLink =
+    dataFromNotificationResponse(input.response)?.glasscodeUsageAlert === true
+      ? "/settings/usage?tab=limits"
+      : extractAgentNotificationDeepLink(input.response);
   if (deepLink) {
     input.navigate(deepLink);
   }

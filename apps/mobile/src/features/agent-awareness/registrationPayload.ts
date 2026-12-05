@@ -2,6 +2,7 @@ import type { RelayDeviceRegistrationRequest } from "@t3tools/contracts/relay";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { supportsAgentAwarenessPush } from "./capabilities";
+import { notificationEnabled } from "./notificationPreferences";
 
 // Development builds use sandbox APNs; distribution builds use production APNs.
 export function resolveApsEnvironment(appVariant: unknown): "sandbox" | "production" {
@@ -48,11 +49,14 @@ export function makeRelayDeviceRegistrationRequest(
     ...(input.pushToStartToken ? { pushToStartToken: input.pushToStartToken } : {}),
     preferences: {
       liveActivitiesEnabled,
-      notificationsEnabled: pushAvailable && input.notificationsEnabled,
-      notifyOnApproval: true,
-      notifyOnInput: true,
-      notifyOnCompletion: true,
-      notifyOnFailure: true,
+      notificationsEnabled:
+        pushAvailable &&
+        input.notificationsEnabled &&
+        input.preferences.deviceNotificationsEnabled !== false,
+      notifyOnApproval: notificationEnabled(input.preferences, "approval"),
+      notifyOnInput: notificationEnabled(input.preferences, "input"),
+      notifyOnCompletion: notificationEnabled(input.preferences, "completion"),
+      notifyOnFailure: notificationEnabled(input.preferences, "failure"),
     },
   };
 }

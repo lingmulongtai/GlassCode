@@ -105,6 +105,16 @@ describe("extractAgentNotificationDeepLink", () => {
 });
 
 describe("routeAgentNotificationResponseOnce", () => {
+  it("opens usage limits from a local quota notification", () => {
+    const navigate = vi.fn();
+    routeAgentNotificationResponseOnce({
+      handledResponseIds: new Set(),
+      response: responseWithData({ glasscodeUsageAlert: true }),
+      navigate,
+    });
+    expect(navigate).toHaveBeenCalledWith("/settings/usage?tab=limits");
+  });
+
   it("retries a failed initial response and deduplicates it after navigation succeeds", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const response = responseWithData({ deepLink: "/threads/env/thread" }) as NotificationResponse;
