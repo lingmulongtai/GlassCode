@@ -1,221 +1,239 @@
-import { MaskedView } from "@expo/ui/community/masked-view";
-import { type ComponentRef, useId, useRef, useState } from "react";
-import { Platform, ScrollView, View } from "react-native";
-import Animated, {
-  Easing,
-  ReduceMotion,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type StyleProp,
+  type TextStyle,
+} from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 
-const MAX_TICKER_CHARS = 160;
-const ANDROID_FADING_EDGE_LENGTH = 28;
-const TICKER_TIMING = {
-  duration: 180,
-  easing: Easing.out(Easing.cubic),
-  reduceMotion: ReduceMotion.System,
-} as const;
+const MAX_TICKER_CHARS = 1200;
+const DEFAULT_MAX_HEIGHT = 108;
+const ANDROID_FADING_EDGE_LENGTH = 20;
+const AUTO_SCROLL_BOTTOM_THRESHOLD = 24;
+
+export type LiveTranscriptScrollTarget = {
+  readonly scrollTo?: (options: { readonly y?: number; readonly animated?: boolean }) => void;
+  readonly scrollToEnd?: (options?: { readonly animated?: boolean }) => void;
+};
+
+export type LiveTranscriptScrollRefs = {
+  readonly scrollRef: { readonly current: LiveTranscriptScrollTarget | null };
+  readonly viewportHeightRef: { current: number };
+  readonly contentHeightRef: { current: number };
+  readonly didScrollRef: { current: boolean };
+  readonly pinnedToBottomRef: { current: boolean };
+};
 
 export function sliceLiveTranscriptTail(
   text: string,
   maxChars = MAX_TICKER_CHARS,
+  options?: { readonly preserveNewlines?: boolean },
 ): {
   readonly displayText: string;
   readonly trimmed: boolean;
 } {
-  const normalized = text.replace(/\s+/g, " ").trim();
+  const normalized = options?.preserveNewlines
+    ? text.replace(/\r\n?/g, "\n").trim()
+    : text.replace(/\s+/g, " ").trim();
   if (normalized.length <= maxChars) {
     return { displayText: normalized, trimmed: false };
   }
   return { displayText: normalized.slice(-maxChars), trimmed: true };
 }
 
-/**
- * Single-line live transcript ticker: newest words anchor to the right edge while older text
- * slides smoothly off to the left behind a fade mask. Uses native HWUI fadingEdgeLength on Android
- * to avoid MaskedView + SVG software bitmap compositing.
- */
-export function LiveTranscriptTicker(props: { readonly text: string }) {
-  const { displayText, trimmed } = sliceLiveTranscriptTail(props.text);
-  if (Platform.OS === "android") {
-    return <AndroidLiveTranscriptTicker displayText={displayText} trimmed={trimmed} />;
+function normalizeLeadingText(leadingText: string | undefined, preserveNewlines: boolean): string {
+  if (!leadingText) return "";
+  if (preserveNewlines) {
+    const normalized = leadingText.replace(/\r\n?/g, "\n");
+    return normalized.trim().length > 0 ? normalized : "";
   }
-  return <IosLiveTranscriptTicker displayText={displayText} trimmed={trimmed} />;
+  return leadingText.replace(/\s+/g, " ").trim();
 }
 
-function AndroidLiveTranscriptTicker(props: {
-  readonly displayText: string;
-  readonly trimmed: boolean;
-}) {
-  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const [overflows, setOverflows] = useState(false);
-  const metricsRef = useRef({
-    viewportWidth: 0,
-    textWidth: 0,
-    initialized: false,
-    wasTrimmed: false,
-  });
+export function isTranscriptScrollPinnedToBottom(metrics: {
+  readonly contentOffsetY: number;
+  readonly contentHeight: number;
+  readonly viewportHeight: number;
+}): boolean {
+  const distanceFromBottom =
+    metrics.contentHeight - (metrics.contentOffsetY + metrics.viewportHeight);
+  return distanceFromBottom <= AUTO_SCROLL_BOTTOM_THRESHOLD;
+}
 
-  const syncScroll = (nextViewportWidth: number, nextTextWidth: number) => {
-    if (nextViewportWidth <= 0 || nextTextWidth <= 0) return;
-    const prev = metricsRef.current;
-    const nextOverflows = nextTextWidth > nextViewportWidth;
-    setOverflows(nextOverflows);
-    const delta = nextTextWidth - prev.textWidth;
-    const scrollX = Math.max(0, nextTextWidth - nextViewportWidth);
-    const jumpWithoutAnimation =
-      !prev.initialized || (props.trimmed && (prev.wasTrimmed || delta < 0));
-    if (nextTextWidth !== prev.textWidth || nextViewportWidth !== prev.viewportWidth) {
-      scrollRef.current?.scrollTo({ x: scrollX, animated: !jumpWithoutAnimation });
-    }
-    metricsRef.current = {
-      viewportWidth: nextViewportWidth,
-      textWidth: nextTextWidth,
-      initialized: true,
-      wasTrimmed: props.trimmed,
-    };
+function scrollViewToBottom(
+  node: LiveTranscriptScrollTarget | null,
+  viewportHeight: number,
+  contentHeight: number,
+  animated: boolean,
+): boolean {
+  if (!node) return false;
+  if (viewportHeight > 0 && contentHeight > 0) {
+    node.scrollTo?.({ y: Math.max(0, contentHeight - viewportHeight), animated });
+  }
+  node.scrollToEnd?.({ animated });
+  return true;
+}
+
+export function syncLiveTranscriptScroll(refs: LiveTranscriptScrollRefs): {
+  readonly overflows: boolean;
+  readonly scrolled: boolean;
+} {
+  const viewportHeight = refs.viewportHeightRef.current;
+  const contentHeight = refs.contentHeightRef.current;
+  const overflows = viewportHeight > 0 && contentHeight > viewportHeight + 1;
+  if (!overflows) {
+    refs.pinnedToBottomRef.current = true;
+    return { overflows: false, scrolled: false };
+  }
+  if (!refs.pinnedToBottomRef.current) {
+    return { overflows: true, scrolled: false };
+  }
+  const animated = refs.didScrollRef.current;
+  const scrolled = scrollViewToBottom(
+    refs.scrollRef.current,
+    viewportHeight,
+    contentHeight,
+    animated,
+  );
+  if (scrolled) {
+    refs.didScrollRef.current = true;
+  }
+  return { overflows: true, scrolled };
+}
+
+export function LiveTranscriptTicker(props: {
+  readonly text: string;
+  readonly leadingText?: string;
+  readonly maxHeight?: number;
+  readonly preserveNewlines?: boolean;
+  readonly selectable?: boolean;
+  readonly textStyle?: StyleProp<TextStyle>;
+  readonly textClassName?: string;
+  readonly contentContainerClassName?: string;
+  readonly onPress?: () => void;
+  readonly accessibilityLabel?: string;
+  readonly accessibilityHint?: string;
+}) {
+  const preserveNewlines = props.preserveNewlines === true;
+  const maxHeight = props.maxHeight ?? DEFAULT_MAX_HEIGHT;
+  const { displayText } = sliceLiveTranscriptTail(props.text, MAX_TICKER_CHARS, {
+    preserveNewlines,
+  });
+  const leading = normalizeLeadingText(props.leadingText, preserveNewlines);
+  const separator =
+    leading.length > 0 && displayText.length > 0 && !/\s$/u.test(leading) ? " " : "";
+  const combinedText = `${leading}${separator}${displayText}`;
+
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const viewportHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const didScrollRef = useRef(false);
+  const pinnedToBottomRef = useRef(true);
+  const [overflows, setOverflows] = useState(false);
+
+  const syncOverflowAndScroll = () => {
+    const { overflows: nextOverflows } = syncLiveTranscriptScroll({
+      scrollRef,
+      viewportHeightRef,
+      contentHeightRef,
+      didScrollRef,
+      pinnedToBottomRef,
+    });
+    setOverflows((prev) => (prev === nextOverflows ? prev : nextOverflows));
   };
 
-  return (
-    <View
-      accessibilityLiveRegion="none"
-      className="h-full min-w-0 flex-1 overflow-hidden"
-      onLayout={(event) => {
-        syncScroll(event.nativeEvent.layout.width, metricsRef.current.textWidth);
-      }}
-    >
-      <ScrollView
-        ref={scrollRef}
-        horizontal
-        scrollEnabled={false}
-        showsHorizontalScrollIndicator={false}
-        fadingEdgeLength={overflows ? ANDROID_FADING_EDGE_LENGTH : 0}
-        pointerEvents="none"
-        className="flex-1"
-        contentContainerStyle={{
-          alignItems: "center",
-          minWidth: "100%",
-          justifyContent: "flex-end",
-        }}
-      >
-        <Text
-          numberOfLines={1}
-          className="text-xs font-t3-medium text-foreground"
-          onLayout={(event) => {
-            syncScroll(metricsRef.current.viewportWidth, event.nativeEvent.layout.width);
-          }}
-        >
-          {props.displayText}
-        </Text>
-      </ScrollView>
-    </View>
-  );
-}
-
-function IosLiveTranscriptTicker(props: {
-  readonly displayText: string;
-  readonly trimmed: boolean;
-}) {
-  const gradientId = useId();
-  const [overflows, setOverflows] = useState(false);
-  const translateX = useSharedValue(0);
-  const metricsRef = useRef({
-    viewportWidth: 0,
-    textWidth: 0,
-    initialized: false,
-    wasTrimmed: false,
-  });
-
-  const syncPosition = (nextViewportWidth: number, nextTextWidth: number) => {
-    if (nextViewportWidth <= 0 || nextTextWidth <= 0) return;
-    const targetX = nextViewportWidth - nextTextWidth;
-    const prev = metricsRef.current;
-    const nextOverflows = nextTextWidth > nextViewportWidth;
-    setOverflows(nextOverflows);
-
-    if (!prev.initialized) {
-      translateX.set(targetX);
-      metricsRef.current = {
-        viewportWidth: nextViewportWidth,
-        textWidth: nextTextWidth,
-        initialized: true,
-        wasTrimmed: props.trimmed,
-      };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps vertical ScrollView pinned to newest live dictation line on Android Fabric updates
+  useEffect(() => {
+    if (displayText.length === 0 && leading.length === 0) return;
+    if (!pinnedToBottomRef.current) return;
+    const run = () => {
+      if (!pinnedToBottomRef.current) return;
+      const animated = didScrollRef.current;
+      if (
+        scrollViewToBottom(
+          scrollRef.current,
+          viewportHeightRef.current,
+          contentHeightRef.current,
+          animated,
+        )
+      ) {
+        didScrollRef.current = true;
+      }
+    };
+    if (typeof requestAnimationFrame !== "function") {
+      run();
       return;
     }
+    const frame = requestAnimationFrame(run);
+    return () => cancelAnimationFrame(frame);
+  }, [displayText, leading]);
 
-    const delta = nextTextWidth - prev.textWidth;
-    if (props.trimmed && (prev.wasTrimmed || delta < 0)) {
-      translateX.set(targetX);
-    } else if (delta > 0) {
-      // Hold previous words at their current X and glide the newly appended suffix in from the right.
-      translateX.set(targetX + delta);
-      translateX.set(withTiming(targetX, TICKER_TIMING));
-    } else if (nextTextWidth !== prev.textWidth || nextViewportWidth !== prev.viewportWidth) {
-      translateX.set(withTiming(targetX, TICKER_TIMING));
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    if (layoutMeasurement.height > 0) {
+      viewportHeightRef.current = layoutMeasurement.height;
     }
-
-    metricsRef.current = {
-      viewportWidth: nextViewportWidth,
-      textWidth: nextTextWidth,
-      initialized: true,
-      wasTrimmed: props.trimmed,
-    };
+    if (contentSize.height > 0) {
+      contentHeightRef.current = contentSize.height;
+    }
+    pinnedToBottomRef.current = isTranscriptScrollPinnedToBottom({
+      contentOffsetY: contentOffset.y,
+      contentHeight: contentSize.height,
+      viewportHeight: layoutMeasurement.height,
+    });
   };
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: translateX.value }],
-  }));
+  const textClassName =
+    props.textClassName ??
+    (props.textStyle !== undefined
+      ? undefined
+      : "text-xs leading-[18px] font-t3-medium text-foreground");
+
+  const textElement = (
+    <Text selectable={props.selectable} className={textClassName} style={props.textStyle}>
+      {combinedText}
+    </Text>
+  );
 
   return (
-    <View
+    <ScrollView
+      ref={scrollRef}
       accessibilityLiveRegion="none"
-      className="h-full min-w-0 flex-1 overflow-hidden"
+      style={{ maxHeight, flexGrow: 0 }}
+      nestedScrollEnabled
+      showsVerticalScrollIndicator={overflows}
+      keyboardShouldPersistTaps="handled"
+      scrollEventThrottle={16}
+      fadingEdgeLength={Platform.OS === "android" && overflows ? ANDROID_FADING_EDGE_LENGTH : 0}
+      contentContainerClassName={props.contentContainerClassName}
       onLayout={(event) => {
-        const viewportWidth = event.nativeEvent.layout.width;
-        syncPosition(viewportWidth, metricsRef.current.textWidth);
+        viewportHeightRef.current = event.nativeEvent.layout.height;
+        syncOverflowAndScroll();
       }}
+      onContentSizeChange={(_width, height) => {
+        contentHeightRef.current = height;
+        syncOverflowAndScroll();
+      }}
+      onScroll={handleScroll}
     >
-      <MaskedView
-        style={{ flex: 1 }}
-        maskElement={
-          <Svg width="100%" height="100%">
-            <Defs>
-              <LinearGradient id={gradientId} x1="0%" x2="100%" y1="0%" y2="0%">
-                <Stop offset="0" stopColor="white" stopOpacity={overflows ? 0 : 1} />
-                <Stop offset="0.18" stopColor="white" stopOpacity={1} />
-                <Stop offset="1" stopColor="white" stopOpacity={1} />
-              </LinearGradient>
-            </Defs>
-            <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
-          </Svg>
-        }
-      >
-        <ScrollView
-          horizontal
-          scrollEnabled={false}
-          showsHorizontalScrollIndicator={false}
-          pointerEvents="none"
-          className="flex-1"
-          contentContainerStyle={{ alignItems: "center" }}
+      {props.onPress ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={props.accessibilityLabel}
+          accessibilityHint={props.accessibilityHint}
+          className="active:opacity-80"
+          onPress={props.onPress}
         >
-          <Animated.View style={animatedStyle}>
-            <Text
-              numberOfLines={1}
-              className="text-xs font-t3-medium text-foreground"
-              onLayout={(event) => {
-                syncPosition(metricsRef.current.viewportWidth, event.nativeEvent.layout.width);
-              }}
-            >
-              {props.displayText}
-            </Text>
-          </Animated.View>
-        </ScrollView>
-      </MaskedView>
-    </View>
+          {textElement}
+        </Pressable>
+      ) : (
+        textElement
+      )}
+    </ScrollView>
   );
 }
