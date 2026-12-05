@@ -51,7 +51,7 @@ export function SubagentStopButton(props: {
     <View className={props.className}>
       <IconButton
         icon="stop.fill"
-        variant="danger"
+        tintColorClassName="accent-danger-foreground"
         accessibilityLabel={
           workflow
             ? stopping
