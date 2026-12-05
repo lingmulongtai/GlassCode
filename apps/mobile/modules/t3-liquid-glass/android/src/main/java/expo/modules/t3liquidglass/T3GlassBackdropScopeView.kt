@@ -6,7 +6,9 @@ import android.graphics.Color
 import android.graphics.RenderNode
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.webkit.WebView
 import androidx.annotation.RequiresApi
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
@@ -67,6 +69,22 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private var observersRegistered = false
   private var descendantInvalidatePending = false
   private val scopeInvalidator: () -> Unit = { postInvalidate() }
+
+  // Glass lenses draw CONTENT inside offscreen blur layers; a WebView functor drawn there aborts
+  // Chromium's Vulkan draw on RenderThread (SIGTRAP), so pages hosting a WebView are not published.
+  @Volatile
+  private var hostsWebView = false
+
+  private val globalLayoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+    val next = containsVisibleWebView(this)
+    if (next == hostsWebView) return@OnGlobalLayoutListener
+    hostsWebView = next
+    invalidate()
+    T3GlassBackdropRegistry.content.bumpVersion()
+    if (T3GlassBackdropRegistry.content.hasListeners()) {
+      T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+    }
+  }
 
   private val scrollChangedListener = ViewTreeObserver.OnScrollChangedListener {
     if (isAttachedToWindow && active && isShown && !localRecording) {
@@ -184,7 +202,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     consumerWidth: Int,
     consumerHeight: Int,
   ): Boolean {
-    if (!isAttachedToWindow || !active || !isShown || localRecording) return false
+    if (!isAttachedToWindow || !active || !isShown || localRecording || hostsWebView) return false
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     val node = contentNode ?: return false
     if (!hasRecordedDisplayList || !node.hasDisplayList()) return false
@@ -225,11 +243,13 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private fun syncScopeRegistration() {
     val shouldObserve = isAttachedToWindow && active
     if (shouldObserve) {
+      hostsWebView = containsVisibleWebView(this)
       if (!observersRegistered) {
         val observer = viewTreeObserver
         if (observer.isAlive) {
           observer.addOnScrollChangedListener(scrollChangedListener)
           observer.addOnPreDrawListener(preDrawListener)
+          observer.addOnGlobalLayoutListener(globalLayoutListener)
           observersRegistered = true
         }
       }
@@ -252,8 +272,19 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (observer.isAlive) {
       observer.removeOnScrollChangedListener(scrollChangedListener)
       observer.removeOnPreDrawListener(preDrawListener)
+      observer.removeOnGlobalLayoutListener(globalLayoutListener)
     }
     observersRegistered = false
+  }
+
+  private fun containsVisibleWebView(group: ViewGroup): Boolean {
+    for (i in 0 until group.childCount) {
+      val child = group.getChildAt(i)
+      if (child.visibility != View.VISIBLE) continue
+      if (child is WebView) return true
+      if (child is ViewGroup && containsVisibleWebView(child)) return true
+    }
+    return false
   }
 
   override fun onDetachedFromWindow() {
@@ -272,7 +303,13 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     descendantInvalidatePending = false
     val node = contentNode
     val slot = T3GlassBackdropRegistry.content
+    if (hostsWebView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && node.hasDisplayList()) {
+      // Lenses keep referencing this node until they re-record; empty it so none draws the WebView.
+      node.discardDisplayList()
+      hasRecordedDisplayList = false
+    }
     if (!active ||
+      hostsWebView ||
       localRecording ||
       Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
       node == null ||

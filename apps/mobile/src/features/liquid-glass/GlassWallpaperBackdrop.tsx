@@ -31,6 +31,8 @@ export function AndroidGlassWallpaperBackdrop() {
 /**
  * Full-screen root daily Unsplash wallpaper + scrim publishing the WALLPAPER RenderNode.
  * With ASCII Animals on, unmount the static wallpaper so glass cards stay translucent over it.
+ * Never publish the WebView into the glass backdrop: lenses would draw its functor inside
+ * offscreen blur layers, which aborts Chromium's Vulkan draw on the RenderThread.
  */
 export function GlassWallpaperBackdrop() {
   if (Platform.OS !== "android") return null;
