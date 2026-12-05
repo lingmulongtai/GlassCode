@@ -1,10 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
-  checkAvailability: vi.fn<() => Promise<boolean>>(),
-  prepare: vi.fn<(id: number) => Promise<{ locale: string; mode: number }>>(),
+  checkAvailability: vi.fn<(language: string | null) => Promise<boolean>>(),
+  prepare: vi.fn<(id: number, language: string | null) => Promise<{ locale: string; mode: number }>>(),
   transcribe: vi.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
+  startLive: vi.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
   cancel: vi.fn<(id: number) => Promise<void>>(),
+  partialListener: null as ((event: { readonly id: number; readonly text: string }) => void) | null,
+  removeListener: vi.fn(),
   LiveVoiceRecorder: class {
     readonly uri = "file:///live.pcm";
   },
@@ -19,7 +22,22 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("expo", () => ({
-  requireOptionalNativeModule: () => ({ isAvailable: () => true, ...mocks }),
+  requireOptionalNativeModule: () => ({
+    isAvailable: () => true,
+    ...mocks,
+    addListener: (
+      eventName: string,
+      listener: (event: { readonly id: number; readonly text: string }) => void,
+    ) => {
+      if (eventName === "onPartialTranscript") mocks.partialListener = listener;
+      return {
+        remove: () => {
+          mocks.removeListener();
+          if (mocks.partialListener === listener) mocks.partialListener = null;
+        },
+      };
+    },
+  }),
 }));
 
 import {
@@ -103,4 +121,87 @@ it.each([
   expect(draft.text).toBe("Preserved draft.");
   expect(controller.currentState.error).toMatch(expected);
   expect(prepareToRecordAsync).toHaveBeenCalledTimes(phase === "preparation" ? 0 : 1);
+});
+
+it.each([
+  ["auto", null, "en-US"],
+  ["en", "en-US", "en-US"],
+  ["ja", "ja-JP", "ja-JP"],
+] as const)(
+  "passes the requested BCP-47 locale to Android availability and prepare (%s -> %s)",
+  async (speechLanguage, expectedLocale, preparedLocale) => {
+    vi.resetAllMocks();
+    mocks.checkAvailability.mockResolvedValue(true);
+    mocks.prepare.mockResolvedValue({ locale: preparedLocale, mode: 0 });
+    mocks.transcribe.mockResolvedValue("こんにちは");
+    mocks.cancel.mockResolvedValue(undefined);
+
+    const transcriber = await getLocalVoiceTranscriber(speechLanguage);
+    expect(mocks.checkAvailability).toHaveBeenCalledWith(expectedLocale);
+    const prepared = await transcriber!.prepare({ signal: new AbortController().signal });
+    expect(mocks.prepare).toHaveBeenCalledWith(expect.any(Number), expectedLocale);
+    expect(prepared.locale).toBe(preparedLocale);
+  },
+);
+
+it("surfaces the unsupported-language error without crashing when a locked language is unavailable", async () => {
+  vi.resetAllMocks();
+  resetVoiceInputGlobalsForTests();
+  mocks.checkAvailability.mockResolvedValue(true);
+  mocks.prepare.mockRejectedValue(Object.assign(new Error("Unavailable"), { code: "unavailable" }));
+  mocks.cancel.mockResolvedValue(undefined);
+
+  const transcriber = await getLocalVoiceTranscriber("ja");
+  const controller = new VoiceInputController({
+    recorder: {
+      uri: "file:///voice.m4a",
+      prepareToRecordAsync: async () => {},
+      record: () => {},
+      stop: async () => {},
+    },
+    getTranscriber: () => transcriber,
+    requestPermission: async () => ({ granted: true, canAskAgain: true }),
+    configureRecording: async () => {},
+    releaseRecording: async () => {},
+    deleteRecording: () => {},
+    readDraft: () => ({ ownerKey: "draft", text: "", selection: { start: 0, end: 0 } }),
+    commitDraft: () => {},
+    onStateChange: () => {},
+  });
+  await controller.start();
+  expect(controller.currentState).toMatchObject({
+    phase: "error",
+    errorCode: "language-unsupported",
+    error: "Voice transcription is not available for this language.",
+  });
+});
+
+it("forwards matching live partial transcript events and removes the listener on completion", async () => {
+  vi.resetAllMocks();
+  mocks.checkAvailability.mockResolvedValue(true);
+  mocks.prepare.mockResolvedValue({ locale: "ja-JP", mode: 0 });
+  mocks.cancel.mockResolvedValue(undefined);
+  const liveDeferred = Promise.withResolvers<string>();
+  let liveId = -1;
+  mocks.startLive.mockImplementation((id) => {
+    liveId = id;
+    return liveDeferred.promise;
+  });
+
+  const transcriber = await getLocalVoiceTranscriber("ja");
+  const signal = new AbortController().signal;
+  const prepared = await transcriber!.prepare({ signal });
+  const partials: string[] = [];
+  const running = prepared.start!("file:///live.pcm", {
+    signal,
+    onPartialTranscript: (text) => partials.push(text),
+  });
+  expect(mocks.partialListener).not.toBeNull();
+  mocks.partialListener!({ id: liveId + 99, text: "stale" });
+  mocks.partialListener!({ id: liveId, text: "こん" });
+  mocks.partialListener!({ id: liveId, text: "こんにちは" });
+  liveDeferred.resolve("こんにちは");
+  await expect(running).resolves.toBe("こんにちは");
+  expect(partials).toEqual(["こん", "こんにちは"]);
+  expect(mocks.removeListener).toHaveBeenCalledOnce();
 });
