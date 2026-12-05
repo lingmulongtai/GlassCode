@@ -63,7 +63,7 @@ export const releaseClaimedAttachments = Effect.fn("AttachmentClaims.releaseClai
   },
 );
 
-/** Copies preserve the pending retry source after failed bootstrap; the pending sweep reclaims it. */
+/** Hard links (with copy fallback) preserve the pending retry source after failed bootstrap; the pending sweep reclaims it. */
 export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingAttachments")(
   function* (input: {
     readonly threadId: string;
@@ -85,6 +85,8 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
     const fileSystem = yield* FileSystem.FileSystem;
     const claimedPaths: string[] = [];
     const documents = yield* DocumentText.DocumentText;
+    const linkOrCopyFile = (from: string, to: string) =>
+      fileSystem.link(from, to).pipe(Effect.catch(() => fileSystem.copyFile(from, to)));
     const attachments = yield* Effect.forEach(
       input.attachments,
       (attachment) =>
@@ -136,9 +138,9 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
               message: `Attachment '${attachment.name}' cannot be sent: attachment type does not match the upload.`,
             });
           }
-          // Copies isolate edits from the retry source. Keep the uncancellable copy and rollback registration
-          // uninterruptible so cleanup always sees completed writes.
-          yield* fileSystem.copyFile(claim.currentPath, claim.finalPath).pipe(
+          // Hard links keep O(1) claim cost for multi-GB uploads while preserving the pending retry source.
+          // Keep link/copy and rollback registration uninterruptible so cleanup always sees completed writes.
+          yield* linkOrCopyFile(claim.currentPath, claim.finalPath).pipe(
             Effect.mapError(
               (cause) =>
                 new AttachmentClaimError({
@@ -151,7 +153,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
           );
           const sidecar = `${claim.currentPath}.txt`;
           if (yield* fileSystem.exists(sidecar).pipe(Effect.orElseSucceed(() => false))) {
-            yield* fileSystem.copyFile(sidecar, `${claim.finalPath}.txt`).pipe(
+            yield* linkOrCopyFile(sidecar, `${claim.finalPath}.txt`).pipe(
               Effect.andThen(Effect.sync(() => claimedPaths.push(`${claim.finalPath}.txt`))),
               Effect.onError(() =>
                 fileSystem.remove(`${claim.finalPath}.txt`, { force: true }).pipe(Effect.ignore),
