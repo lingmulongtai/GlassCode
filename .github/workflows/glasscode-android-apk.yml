@@ -168,11 +168,49 @@ jobs:
             src/components/ui/OverlayPortal.test.tsx \
             src/components/ui/WorkspaceAppBar.android.test.tsx \
             src/components/ui/AppBar.android.test.tsx \
+            src/features/agent-awareness/notificationEvents.test.ts \
+            src/features/agent-awareness/notificationNavigation.test.ts \
+            src/features/settings/SettingsRouteScreen.logic.test.ts \
             src/features/liquid-glass/AsciiAnimalsBackdrop.test.tsx \
             src/features/github/githubDashboardModel.test.ts \
             src/features/layout/workspace/navigation-tab-order.test.ts \
             src/features/updates/github-apk-updates.test.ts \
             src/dependency-graph.test.ts
+
+      - name: Configure Android background push
+        if: github.event_name == 'push' || inputs.enable_t3_connect
+        env:
+          GLASSCODE_ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.GLASSCODE_ANDROID_GOOGLE_SERVICES_JSON }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          const variant = process.env.APP_VARIANT;
+          const suffix = variant === "development" ? ".dev" : variant === "preview" ? ".preview" : "";
+          const packageName = "com.lingmulongtai.glasscode" + suffix;
+          const source = process.env.GLASSCODE_ANDROID_GOOGLE_SERVICES_JSON;
+          if (!source) {
+            console.warn("No Firebase client configuration. This build will use connected-device and scheduled local notifications.");
+            process.exit(0);
+          }
+          let config;
+          try {
+            config = JSON.parse(source);
+          } catch {
+            throw new Error("GLASSCODE_ANDROID_GOOGLE_SERVICES_JSON is not valid JSON.");
+          }
+          if (!config.project_info?.project_number ||
+              !config.client?.some((client) =>
+                client.client_info?.android_client_info?.package_name === packageName &&
+                client.client_info?.mobilesdk_app_id)) {
+            throw new Error("Firebase client configuration is missing the Android app " + packageName);
+          }
+          const path = join(process.env.RUNNER_TEMP, "glasscode-google-services.json");
+          writeFileSync(path, source, { mode: 0o600 });
+          appendFileSync(process.env.GITHUB_ENV, "T3CODE_ANDROID_GOOGLE_SERVICES_FILE=" + path + "\n");
+          NODE
 
       - name: Run Expo Android prebuild
         working-directory: apps/mobile
@@ -278,7 +316,7 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           set -euo pipefail
-          ./gradlew :t3-liquid-glass:testDebugUnitTest :t3-native-controls:testDebugUnitTest :t3-voice-transcription:testDebugUnitTest assembleRelease \
+          ./gradlew :t3-liquid-glass:testDebugUnitTest :t3-native-controls:testDebugUnitTest :t3-voice-transcription:testDebugUnitTest :t3-agent-notifications:testDebugUnitTest assembleRelease \
             -I ci-ccache.gradle \
             -PreactNativeArchitectures="${REACT_NATIVE_ARCHITECTURES}" \
             --build-cache \
