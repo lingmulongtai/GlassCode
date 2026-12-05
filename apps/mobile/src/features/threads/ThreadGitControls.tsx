@@ -342,8 +342,19 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const messages = useMessages();
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !model.isRepo && props.tracksRepositories === true;
+  const gitSummary = repositoriesOnly
+    ? props.currentBranch
+      ? compactMenuBranchLabel(props.currentBranch)
+      : gt("Review changes")
+    : [
+        compactMenuBranchLabel(model.currentBranchLabel),
+        compactMenuStatus(props.gitStatus, messages),
+      ]
+        .filter(Boolean)
+        .join(" · ");
   return {
     title: gt("Git controls"),
+    subtitle: gitSummary,
     icon: "point.topleft.down.curvedto.point.bottomright.up",
     separateBackground: false,
     items: [

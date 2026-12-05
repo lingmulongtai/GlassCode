@@ -10,7 +10,11 @@ import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
+import {
+  AndroidHeaderIconButton,
+  AndroidScreenHeader,
+  type AndroidHeaderAction,
+} from "./AndroidScreenHeader.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
@@ -98,12 +102,12 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inBottomSheet = use(BottomSheetContext);
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
-  const actions = props.refresh
+  const baseActions: AndroidHeaderAction[] = props.refresh
     ? [
         ...(props.actions ?? []),
         { ...props.refresh, icon: "arrow.clockwise" as const, overflowOnly: !inBottomSheet },
       ]
-    : props.actions;
+    : [...(props.actions ?? [])];
   const openSearch = () => searchState?.open();
   const closeSearch = () => searchState?.close();
 
@@ -125,18 +129,6 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       />
     ) : null;
 
-  const menuView = props.menus?.map((menu) => (
-    <AndroidAnchoredMenu
-      key={menu.title}
-      actions={menuActionsFromAppBarItems(menu.items)}
-      title={menu.status ?? menu.title}
-      onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}
-    >
-      {(open) => (
-        <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} onPress={open} />
-      )}
-    </AndroidAnchoredMenu>
-  ));
   const confirmButton = props.confirm ? (
     <View className="self-center">
       <Button
@@ -149,9 +141,59 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     </View>
   ) : null;
 
+  const firstMenu = props.menus?.[0];
+  const firstMenuIcon =
+    firstMenu === undefined
+      ? undefined
+      : typeof firstMenu.icon === "string"
+        ? firstMenu.icon
+        : firstMenu.icon.android;
+  const singleFilterMenu =
+    inWorkspace &&
+    props.menus?.length === 1 &&
+    !props.trailing &&
+    !confirmButton &&
+    !firstMenu?.overflowOnly &&
+    !firstMenu?.wideOnly &&
+    firstMenuIcon?.startsWith("line.3.horizontal.decrease") === true
+      ? firstMenu
+      : undefined;
+  const headerMenus = singleFilterMenu ? [] : (props.menus ?? []);
+  const splitMenus = headerMenus.filter((menu) => menu.overflowOnly || menu.wideOnly);
+  const trailingMenus = headerMenus.filter((menu) => !menu.overflowOnly && !menu.wideOnly);
+  const splitMenuActions: AndroidHeaderAction[] = splitMenus.map((menu) => ({
+    accessibilityLabel: menu.title,
+    subtitle: menu.subtitle,
+    icon: menu.icon,
+    overflowOnly: menu.overflowOnly,
+    wideOnly: menu.wideOnly,
+    menu: {
+      title: menu.status ?? menu.title,
+      items: menuActionsFromAppBarItems(menu.items),
+      onSelect: (id) => selectMenuItem(menu.items, id),
+      inlineInOverflow: menu.inlineInOverflow,
+    },
+  }));
+  const actions: AndroidHeaderAction[] | undefined =
+    baseActions.length > 0 || splitMenuActions.length > 0
+      ? [...baseActions, ...splitMenuActions]
+      : undefined;
+
+  const menuView = trailingMenus.map((menu) => (
+    <AndroidAnchoredMenu
+      key={menu.title}
+      actions={menuActionsFromAppBarItems(menu.items)}
+      title={menu.status ?? menu.title}
+      onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}
+    >
+      {(open) => (
+        <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} onPress={open} />
+      )}
+    </AndroidAnchoredMenu>
+  ));
+
   if (inWorkspace) {
-    const useSingleFilter = props.menus?.length === 1 && !props.trailing && !confirmButton;
-    const filterMenu = useSingleFilter ? props.menus?.[0] : undefined;
+    const filterMenu = singleFilterMenu;
     const filterIcon =
       filterMenu === undefined
         ? undefined
@@ -168,7 +210,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         />
       ) : undefined);
     const trailingItems =
-      !useSingleFilter && (menuView?.length || props.trailing || confirmButton) ? (
+      !filterMenu && (menuView.length || props.trailing || confirmButton) ? (
         <>
           {menuView}
           {props.trailing}

@@ -13,6 +13,8 @@ export function appBarMenuItemsFromActions(
           id,
           title: action.title,
           icon: action.image,
+          ...(action.displayInline ? { inline: true } : {}),
+          ...(action.attributes?.disabled ? { disabled: true } : {}),
           items: appBarMenuItemsFromActions(action.subactions, onSelect),
         }
       : {
@@ -23,6 +25,7 @@ export function appBarMenuItemsFromActions(
           iconColor: action.imageColor,
           selected: action.state === "on",
           disabled: action.attributes?.disabled,
+          ...(action.attributes?.destructive ? { destructive: true } : {}),
           onPress: () => onSelect(id),
         };
   });
@@ -32,17 +35,16 @@ export function appBarMenuItemsFromActions(
 export function menuActionsFromAppBarItems(items: ReadonlyArray<AppBarMenuItem>): MenuAction[] {
   return items.flatMap((item): MenuAction[] =>
     "items" in item
-      ? item.inline && !item.title
-        ? menuActionsFromAppBarItems(item.items)
-        : [
-            {
-              id: item.id,
-              title: item.title ?? "",
-              image: item.icon,
-              displayInline: item.inline,
-              subactions: menuActionsFromAppBarItems(item.items),
-            },
-          ]
+      ? [
+          {
+            id: item.id,
+            title: item.title ?? "",
+            image: item.icon,
+            ...(item.inline ? { displayInline: true } : {}),
+            ...(item.disabled ? { attributes: { disabled: true } } : {}),
+            subactions: menuActionsFromAppBarItems(item.items),
+          },
+        ]
       : [
           {
             id: item.id,

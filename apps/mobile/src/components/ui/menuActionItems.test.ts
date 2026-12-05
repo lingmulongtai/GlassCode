@@ -61,5 +61,28 @@ describe("appBarMenuItemsFromActions", () => {
     expect(
       menuActionsFromAppBarItems([{ id: "devices", title: "Devices", inline: true, items: [] }]),
     ).toMatchObject([{ id: "devices", title: "Devices", displayInline: true }]);
+
+    const roundTripped = menuActionsFromAppBarItems(
+      appBarMenuItemsFromActions(
+        [
+          {
+            id: "section:destructive",
+            title: "",
+            displayInline: true,
+            subactions: [
+              { id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } },
+            ],
+          },
+        ],
+        onSelect,
+      ),
+    );
+    expect(roundTripped).toMatchObject([
+      {
+        id: "section:destructive",
+        displayInline: true,
+        subactions: [{ id: "delete", attributes: { destructive: true } }],
+      },
+    ]);
   });
 });
