@@ -1,12 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import Svg, { G, Path } from "react-native-svg";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { Progress } from "../../components/ui/Progress";
 import { cn } from "../../lib/cn";
 import {
   formatSystemBytes,
@@ -14,7 +16,11 @@ import {
   formatSystemUptime,
   type SystemMonitorSample,
 } from "./systemMonitor";
-import { SYSTEM_MONITOR_HISTORY, useSystemMonitor } from "./useSystemMonitor";
+import {
+  SYSTEM_MONITOR_HISTORY,
+  useSystemMonitor,
+  type SystemMonitorPhase,
+} from "./useSystemMonitor";
 
 const COLORS = {
   cpu: "#3b82f6",
@@ -96,6 +102,51 @@ function MonitorCard(props: { readonly children: ReactNode; readonly className?:
   );
 }
 
+function ConnectingCard(props: {
+  readonly computer: string;
+  readonly phase: SystemMonitorPhase;
+  readonly progress: number | null;
+}) {
+  const gt = useGT();
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts elapsed seconds while waiting for the first system monitor sample
+  useEffect(() => {
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const installPercent = Math.round((props.progress ?? 0) * 100);
+  const phaseLabel =
+    props.phase === "opening"
+      ? gt("Opening a terminal on {computer}…", { computer: props.computer })
+      : props.phase === "installing"
+        ? gt("Installing the system monitor… {percent}%", { percent: installPercent })
+        : props.phase === "reconnecting"
+          ? gt("Reconnecting…")
+          : gt("Loading history…");
+
+  return (
+    <MonitorCard className="items-center gap-4 py-6">
+      <AppActivityIndicator size="large" />
+      <Text className="text-center text-base font-t3-medium text-foreground">{phaseLabel}</Text>
+      {props.phase === "installing" && props.progress !== null ? (
+        <Progress className="w-full" label={phaseLabel} value={props.progress} />
+      ) : (
+        <Progress className="w-full" label={phaseLabel} />
+      )}
+      {elapsedSeconds >= 10 ? (
+        <Text className="text-xs tabular-nums text-foreground-muted">
+          {gt("Still connecting · {seconds} s", { seconds: elapsedSeconds })}
+        </Text>
+      ) : null}
+    </MonitorCard>
+  );
+}
+
 function MetricCard(props: {
   readonly title: string;
   readonly value: string;
@@ -143,12 +194,13 @@ export function SystemMonitorSection(props: {
 }) {
   const gt = useGT();
   const [chosen, setChosen] = useState<EnvironmentId | null>(null);
-  const environmentId =
-    props.environments.find((environment) => environment.environmentId === chosen)?.environmentId ??
-    props.environments.find((environment) => environment.isConnected)?.environmentId ??
-    props.environments[0]?.environmentId ??
+  const selectedEnvironment =
+    props.environments.find((environment) => environment.environmentId === chosen) ??
+    props.environments.find((environment) => environment.isConnected) ??
+    props.environments[0] ??
     null;
-  const { status, samples } = useSystemMonitor(environmentId, props.active);
+  const environmentId = selectedEnvironment?.environmentId ?? null;
+  const { status, phase, progress, samples } = useSystemMonitor(environmentId, props.active);
   const latest = samples.at(-1);
   const pick = (read: (sample: SystemMonitorSample) => number) => samples.map(read);
 
@@ -167,20 +219,31 @@ export function SystemMonitorSection(props: {
     ) : null;
 
   if (!latest) {
-    const message =
-      environmentId === null
-        ? gt("Connect to a computer to see its live system stats.")
-        : status === "unsupported"
-          ? gt("No stats arrived. The system monitor currently supports Windows computers.")
-          : status === "error"
-            ? gt("Could not open a terminal on this computer.")
-            : gt("Starting the system monitor on this computer…");
+    if (environmentId === null || status === "unsupported" || status === "error") {
+      const message =
+        environmentId === null
+          ? gt("Connect to a computer to see its live system stats.")
+          : status === "unsupported"
+            ? gt("The system monitor supports Windows and Mac computers.")
+            : gt("Could not open a terminal on this computer.");
+      return (
+        <View className="gap-4">
+          {picker}
+          <MonitorCard>
+            <Text className="text-base text-foreground-muted">{message}</Text>
+          </MonitorCard>
+        </View>
+      );
+    }
     return (
       <View className="gap-4">
         {picker}
-        <MonitorCard>
-          <Text className="text-base text-foreground-muted">{message}</Text>
-        </MonitorCard>
+        <ConnectingCard
+          key={environmentId}
+          computer={selectedEnvironment?.label ?? gt("this computer")}
+          phase={phase}
+          progress={progress}
+        />
       </View>
     );
   }
@@ -193,10 +256,14 @@ export function SystemMonitorSection(props: {
         title={gt("CPU")}
         color={COLORS.cpu}
         value={percent(cpu.total)}
-        detail={gt("{ghz} GHz · {threads} threads", {
-          ghz: (cpu.mhz / 1000).toFixed(2),
-          threads: latest.static.threads,
-        })}
+        detail={
+          cpu.mhz > 0
+            ? gt("{ghz} GHz · {threads} threads", {
+                ghz: (cpu.mhz / 1000).toFixed(2),
+                threads: latest.static.threads,
+              })
+            : gt("{threads} threads", { threads: latest.static.threads })
+        }
         chart={
           <Sparkline max={100} series={[{ values: pick((s) => s.cpu.total), color: COLORS.cpu }]} />
         }
@@ -226,8 +293,10 @@ export function SystemMonitorSection(props: {
           detail={[
             gpu.temp !== null ? `${Math.round(gpu.temp)}°C` : null,
             gpu.power !== null ? `${gpu.power.toFixed(1)} W` : null,
-            gpu.memUsed !== null && gpu.memTotal
-              ? `${formatSystemBytes(gpu.memUsed)} / ${formatSystemBytes(gpu.memTotal)}`
+            gpu.memUsed !== null
+              ? gpu.memTotal
+                ? `${formatSystemBytes(gpu.memUsed)} / ${formatSystemBytes(gpu.memTotal)}`
+                : formatSystemBytes(gpu.memUsed)
               : null,
           ]
             .filter(Boolean)
@@ -281,6 +350,12 @@ export function SystemMonitorSection(props: {
         <Text className="text-xs text-foreground-muted" numberOfLines={2}>
           {gt("Live · every 2 s · {os}", { os: latest.static.os })}
         </Text>
+        {phase === "reconnecting" ? (
+          <View className="flex-row items-center gap-2 pt-0.5">
+            <AppActivityIndicator size="small" />
+            <Text className="text-xs text-foreground-muted">{gt("Reconnecting…")}</Text>
+          </View>
+        ) : null}
       </View>
 
       <View className={cn("flex-row flex-wrap gap-3", props.wide && "gap-4")}>{cards}</View>
