@@ -3,6 +3,7 @@ package expo.modules.t3liquidglass
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Build
 import android.view.View
@@ -12,6 +13,38 @@ import android.webkit.WebView
 import androidx.annotation.RequiresApi
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
+import kotlin.math.ceil
+import kotlin.math.floor
+
+internal data class ScopeTransitionState(
+  val windowX: Int = Int.MIN_VALUE,
+  val windowY: Int = Int.MIN_VALUE,
+  val width: Int = 0,
+  val height: Int = 0,
+  val scaleX: Float = 1f,
+  val scaleY: Float = 1f,
+  val translationX: Float = 0f,
+  val translationY: Float = 0f,
+  val alpha: Float = 1f,
+) {
+  fun hasGeometryOrTransformChanged(other: ScopeTransitionState): Boolean =
+    windowX != other.windowX ||
+      windowY != other.windowY ||
+      width != other.width ||
+      height != other.height ||
+      scaleX != other.scaleX ||
+      scaleY != other.scaleY ||
+      translationX != other.translationX ||
+      translationY != other.translationY ||
+      alpha != other.alpha
+
+  fun requiresReRecord(other: ScopeTransitionState): Boolean =
+    width != other.width ||
+      height != other.height ||
+      scaleX != other.scaleX ||
+      scaleY != other.scaleY ||
+      alpha != other.alpha
+}
 
 /**
  * Wraps scrollable page content above the wallpaper and records children into the CONTENT
@@ -33,9 +66,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       field = value
       if (isAttachedToWindow && active) {
         T3GlassBackdropRegistry.content.veilColor = value
-        invalidate()
         T3GlassBackdropRegistry.content.bumpVersion()
-        if (T3GlassBackdropRegistry.content.hasListeners()) {
+        if (windowVisibility == View.VISIBLE && T3GlassBackdropRegistry.content.hasVisibleListeners()) {
+          invalidate()
           T3GlassBackdropRegistry.scheduleNotifyContentPublished()
         }
       }
@@ -47,6 +80,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private val windowLocation = IntArray(2)
   private val preDrawLocation = IntArray(2)
   private val pulseLocation = IntArray(2)
+  private val dirtyBounds = Rect()
 
   @Volatile
   private var localRecording = false
@@ -66,6 +100,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   @Volatile
   private var publishedHeight = 0
 
+  private var publishedState = ScopeTransitionState()
+
   private var observersRegistered = false
   private var descendantInvalidatePending = false
   private val scopeInvalidator: () -> Unit = { postInvalidate() }
@@ -81,21 +117,38 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     hostsWebView = next
     invalidate()
     T3GlassBackdropRegistry.content.bumpVersion()
-    if (T3GlassBackdropRegistry.content.hasListeners()) {
+    if (T3GlassBackdropRegistry.content.hasVisibleListeners()) {
       T3GlassBackdropRegistry.scheduleNotifyContentPublished()
     }
   }
 
   private val scrollChangedListener = ViewTreeObserver.OnScrollChangedListener {
-    if (isAttachedToWindow && active && isShown && !localRecording) {
+    if (
+      isAttachedToWindow &&
+      active &&
+      isShown &&
+      windowVisibility == View.VISIBLE &&
+      !localRecording &&
+      !hostsWebView &&
+      T3GlassBackdropRegistry.content.hasVisibleListeners()
+    ) {
       invalidate()
     }
   }
 
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
-    if (isAttachedToWindow && active && isShown && width > 0 && height > 0) {
+    val slot = T3GlassBackdropRegistry.content
+    if (
+      isAttachedToWindow &&
+      active &&
+      isShown &&
+      windowVisibility == View.VISIBLE &&
+      !hostsWebView &&
+      width > 0 &&
+      height > 0 &&
+      slot.hasVisibleListeners()
+    ) {
       val node = contentNode
-      val slot = T3GlassBackdropRegistry.content
       getLocationInWindow(preDrawLocation)
       val newX = preDrawLocation[0]
       val newY = preDrawLocation[1]
@@ -104,26 +157,42 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null) {
         if (onScreen && (!hasRecordedDisplayList || !node.hasDisplayList())) {
           invalidate()
-        } else if (
-          hasRecordedDisplayList &&
-          node.hasDisplayList() &&
-          (newX != publishedWindowX || newY != publishedWindowY || width != publishedWidth || height != publishedHeight)
-        ) {
-          publishedWindowX = newX
-          publishedWindowY = newY
-          publishedWidth = width
-          publishedHeight = height
-          slot.bumpVersion()
-          if (slot.hasListeners()) {
+        } else if (hasRecordedDisplayList && node.hasDisplayList()) {
+          val nextState = captureTransitionState(newX, newY)
+          if (publishedState.hasGeometryOrTransformChanged(nextState)) {
+            val needsReRecord = publishedState.requiresReRecord(nextState)
+            updatePublishedGeometry(nextState)
+            slot.bumpVersion()
             T3GlassBackdropRegistry.scheduleNotifyContentPublished()
-          }
-          if (onScreen) {
-            invalidate()
+            if (onScreen && needsReRecord) {
+              invalidate()
+            }
           }
         }
       }
     }
     true
+  }
+
+  private fun captureTransitionState(windowX: Int, windowY: Int): ScopeTransitionState =
+    ScopeTransitionState(
+      windowX = windowX,
+      windowY = windowY,
+      width = width,
+      height = height,
+      scaleX = scaleX,
+      scaleY = scaleY,
+      translationX = translationX,
+      translationY = translationY,
+      alpha = alpha,
+    )
+
+  private fun updatePublishedGeometry(state: ScopeTransitionState) {
+    publishedState = state
+    publishedWindowX = state.windowX
+    publishedWindowY = state.windowY
+    publishedWidth = state.width
+    publishedHeight = state.height
   }
 
   init {
@@ -139,6 +208,33 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     syncScopeRegistration()
   }
 
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    if (
+      visibility == View.VISIBLE &&
+      isAttachedToWindow &&
+      active &&
+      isShown &&
+      !hasRecordedDisplayList &&
+      T3GlassBackdropRegistry.content.hasVisibleListeners()
+    ) {
+      invalidate()
+    }
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (
+      isAttachedToWindow &&
+      active &&
+      isShown &&
+      windowVisibility == View.VISIBLE &&
+      T3GlassBackdropRegistry.content.hasVisibleListeners()
+    ) {
+      invalidate()
+    }
+  }
+
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     setMeasuredDimension(
       MeasureSpec.getSize(widthMeasureSpec),
@@ -148,15 +244,89 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     // Yoga/Fabric lays out React children directly; keep LinearLayout from stacking absolute views.
+    if (
+      changed &&
+      isAttachedToWindow &&
+      active &&
+      isShown &&
+      windowVisibility == View.VISIBLE &&
+      T3GlassBackdropRegistry.content.hasVisibleListeners()
+    ) {
+      invalidate()
+    }
+  }
+
+  private fun mapDescendantBoundsToWindow(target: View, out: Rect): Boolean {
+    if (!target.isAttachedToWindow || target.width <= 0 || target.height <= 0) {
+      return false
+    }
+    var left = 0f
+    var top = 0f
+    var current: View = target
+    while (current !== this) {
+      if (
+        current.rotation != 0f ||
+        current.rotationX != 0f ||
+        current.rotationY != 0f ||
+        !isUnitGlassScale(current.scaleX, current.scaleY)
+      ) {
+        return false
+      }
+      val parentView = current.parent as? View ?: return false
+      left += current.left - parentView.scrollX + current.translationX
+      top += current.top - parentView.scrollY + current.translationY
+      current = parentView
+    }
+    if (
+      rotation != 0f ||
+      rotationX != 0f ||
+      rotationY != 0f ||
+      !isUnitGlassScale(scaleX, scaleY)
+    ) {
+      return false
+    }
+    val windowLeft = publishedWindowX + floor(left.toDouble()).toInt()
+    val windowTop = publishedWindowY + floor(top.toDouble()).toInt()
+    val windowRight = publishedWindowX + ceil((left + target.width).toDouble()).toInt()
+    val windowBottom = publishedWindowY + ceil((top + target.height).toDouble()).toInt()
+    out.set(windowLeft, windowTop, windowRight, windowBottom)
+    return true
   }
 
   @RequiresApi(Build.VERSION_CODES.O)
   override fun onDescendantInvalidated(child: View, target: View) {
     super.onDescendantInvalidated(child, target)
-    if (isAttachedToWindow && active && isShown && !localRecording && !descendantInvalidatePending) {
-      descendantInvalidatePending = true
-      invalidate()
+    if (
+      !isAttachedToWindow ||
+      !active ||
+      !isShown ||
+      windowVisibility != View.VISIBLE ||
+      localRecording ||
+      descendantInvalidatePending ||
+      hostsWebView
+    ) {
+      return
     }
+    val slot = T3GlassBackdropRegistry.content
+    if (!slot.hasVisibleListeners()) return
+    if (
+      hasRecordedDisplayList &&
+      publishedWindowX != Int.MIN_VALUE &&
+      publishedWindowY != Int.MIN_VALUE &&
+      target !== this &&
+      mapDescendantBoundsToWindow(target, dirtyBounds) &&
+      !slot.intersectsVisibleConsumer(
+        left = dirtyBounds.left,
+        top = dirtyBounds.top,
+        right = dirtyBounds.right,
+        bottom = dirtyBounds.bottom,
+        scopeWindowToken = windowToken,
+      )
+    ) {
+      return
+    }
+    descendantInvalidatePending = true
+    invalidate()
   }
 
   internal fun requestRepublish() {
@@ -169,31 +339,52 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     val node = contentNode
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && node.hasDisplayList() && width > 0 && height > 0) {
       getLocationInWindow(windowLocation)
-      publishedWindowX = windowLocation[0]
-      publishedWindowY = windowLocation[1]
-      publishedWidth = width
-      publishedHeight = height
+      updatePublishedGeometry(captureTransitionState(windowLocation[0], windowLocation[1]))
       slot.bumpVersion()
-      if (slot.hasListeners()) {
+      if (slot.hasVisibleListeners()) {
         T3GlassBackdropRegistry.scheduleNotifyContentPublished()
       }
     }
-    invalidate()
+    if (windowVisibility == View.VISIBLE && slot.hasVisibleListeners()) {
+      invalidate()
+    }
+  }
+
+  internal fun requestRepublishIfStale() {
+    if (!isAttachedToWindow || !active || !isShown || windowVisibility != View.VISIBLE || hostsWebView) return
+    val node = contentNode
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && (!hasRecordedDisplayList || !node.hasDisplayList())) {
+      postInvalidate()
+    }
   }
 
   internal fun refreshTransitionFrame(): Boolean {
-    if (!isAttachedToWindow || !active || !isShown || width <= 0 || height <= 0) {
+    if (
+      !isAttachedToWindow ||
+      !active ||
+      !isShown ||
+      windowVisibility != View.VISIBLE ||
+      hostsWebView ||
+      width <= 0 ||
+      height <= 0 ||
+      !T3GlassBackdropRegistry.content.hasVisibleListeners()
+    ) {
       return false
     }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    val node = contentNode ?: return false
     getLocationInWindow(pulseLocation)
-    publishedWindowX = pulseLocation[0]
-    publishedWindowY = pulseLocation[1]
-    publishedWidth = width
-    publishedHeight = height
-    invalidate()
-    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-      hasRecordedDisplayList &&
-      contentNode?.hasDisplayList() == true
+    val nextState = captureTransitionState(pulseLocation[0], pulseLocation[1])
+    val hasDisplayList = hasRecordedDisplayList && node.hasDisplayList()
+    if (!publishedState.hasGeometryOrTransformChanged(nextState) && hasDisplayList) {
+      return false
+    }
+    val needsReRecord = !hasDisplayList || publishedState.requiresReRecord(nextState)
+    updatePublishedGeometry(nextState)
+    if (needsReRecord) {
+      invalidate()
+    }
+    return hasDisplayList
   }
 
   internal fun canDrawIntoBackdrop(
@@ -302,6 +493,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     unregisterTreeObservers()
     descendantInvalidatePending = false
     hasRecordedDisplayList = false
+    publishedState = ScopeTransitionState()
     publishedWindowX = Int.MIN_VALUE
     publishedWindowY = Int.MIN_VALUE
     publishedWidth = 0
@@ -322,12 +514,17 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (!active ||
       hostsWebView ||
       localRecording ||
+      windowVisibility != View.VISIBLE ||
+      !slot.hasVisibleListeners() ||
       Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
       node == null ||
       !canvas.isHardwareAccelerated ||
       width <= 0 ||
       height <= 0
     ) {
+      if (windowVisibility != View.VISIBLE || !slot.hasVisibleListeners()) {
+        hasRecordedDisplayList = false
+      }
       super.dispatchDraw(canvas)
       return
     }
@@ -351,13 +548,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       recorded = node.hasDisplayList()
       if (recorded) {
         hasRecordedDisplayList = true
-        publishedWindowX = windowLocation[0]
-        publishedWindowY = windowLocation[1]
-        publishedWidth = width
-        publishedHeight = height
+        updatePublishedGeometry(captureTransitionState(windowLocation[0], windowLocation[1]))
         canvas.drawRenderNode(node)
         slot.bumpVersion()
-        if (slot.hasListeners()) {
+        if (slot.hasVisibleListeners()) {
           T3GlassBackdropRegistry.scheduleNotifyContentPublished()
         }
       }

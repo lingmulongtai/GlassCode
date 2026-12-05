@@ -131,8 +131,12 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val lifted = activeTabPressed || dragPosition != null
     GlassLiftHaptics(lifted)
 
+    var lastPulsedTab by remember { mutableStateOf(selectedTab) }
     LaunchedEffect(selectedTab) {
-      T3GlassBackdropRegistry.pulseTransitionFrames(480L)
+      if (lastPulsedTab != selectedTab) {
+        lastPulsedTab = selectedTab
+        T3GlassBackdropRegistry.pulseTransitionFrames(480L)
+      }
     }
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val rawPagerPosition = if (useLivePager) T3GlassRuntimeState.livePagerPosition else pagerPosition

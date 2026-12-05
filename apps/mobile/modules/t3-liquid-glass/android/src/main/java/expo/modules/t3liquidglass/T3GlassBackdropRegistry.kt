@@ -133,20 +133,131 @@ object T3GlassBackdropRegistry {
     @Volatile
     var activeInvalidator: (() -> Unit)? = null
 
-    private class ListenerEntry(val callback: () -> Unit)
+    internal class ListenerEntry(
+      val callback: () -> Unit,
+      @Volatile var visible: Boolean = true,
+      @Volatile var hasBounds: Boolean = false,
+      @Volatile var left: Int = 0,
+      @Volatile var top: Int = 0,
+      @Volatile var right: Int = 0,
+      @Volatile var bottom: Int = 0,
+      @Volatile var windowToken: Any? = null,
+    )
+
+    class ConsumerRegistration internal constructor(
+      private val slot: Slot,
+      private val entry: ListenerEntry,
+    ) {
+      @Volatile
+      private var disposed = false
+
+      fun updateBounds(
+        windowX: Int,
+        windowY: Int,
+        width: Int,
+        height: Int,
+        bleedPx: Int,
+        visible: Boolean,
+        windowToken: Any? = null,
+      ) {
+        if (disposed) return
+        val safeBleed = bleedPx.coerceAtLeast(0)
+        val wasVisible = entry.visible
+        if (width > 0 && height > 0) {
+          entry.left = windowX - safeBleed
+          entry.top = windowY - safeBleed
+          entry.right = windowX + width + safeBleed
+          entry.bottom = windowY + height + safeBleed
+          entry.hasBounds = true
+        } else {
+          entry.hasBounds = false
+        }
+        entry.windowToken = windowToken
+        entry.visible = visible
+        if (!wasVisible && visible) {
+          slot.onVisibleListenerAdded()
+        }
+      }
+
+      fun setVisible(visible: Boolean) {
+        if (disposed || entry.visible == visible) return
+        entry.visible = visible
+        if (visible) {
+          slot.onVisibleListenerAdded()
+        }
+      }
+
+      fun dispose() {
+        if (disposed) return
+        disposed = true
+        entry.visible = false
+        slot.removeEntry(entry)
+      }
+    }
 
     private val listeners = CopyOnWriteArrayList<ListenerEntry>()
 
-    fun addListener(listener: () -> Unit): () -> Unit {
-      val entry = ListenerEntry(listener)
+    fun registerConsumer(visible: Boolean = true, listener: () -> Unit): ConsumerRegistration {
+      val hadVisible = hasVisibleListeners()
+      val entry = ListenerEntry(callback = listener, visible = visible)
       listeners.add(entry)
-      if (renderNode == null && (channel != GlassBackdropChannel.CONTENT || activeContentScopes.isEmpty())) {
+      if (visible) {
+        if (renderNode == null && (channel != GlassBackdropChannel.CONTENT || activeContentScopes.isEmpty())) {
+          activeInvalidator?.invoke()
+        }
+        if (!hadVisible && channel == GlassBackdropChannel.CONTENT) {
+          requestAllContentScopesRepublishIfStale()
+        }
+      }
+      return ConsumerRegistration(this, entry)
+    }
+
+    fun addListener(listener: () -> Unit): () -> Unit {
+      val registration = registerConsumer(visible = true, listener = listener)
+      return { registration.dispose() }
+    }
+
+    internal fun removeEntry(entry: ListenerEntry) {
+      listeners.remove(entry)
+    }
+
+    internal fun onVisibleListenerAdded() {
+      if (channel == GlassBackdropChannel.CONTENT) {
+        requestAllContentScopesRepublishIfStale()
+      } else if (renderNode == null) {
         activeInvalidator?.invoke()
       }
-      return { listeners.remove(entry) }
     }
 
     fun hasListeners(): Boolean = listeners.isNotEmpty()
+
+    fun hasVisibleListeners(): Boolean {
+      for (entry in listeners) {
+        if (entry.visible) return true
+      }
+      return false
+    }
+
+    fun intersectsVisibleConsumer(
+      left: Int,
+      top: Int,
+      right: Int,
+      bottom: Int,
+      scopeWindowToken: Any? = null,
+    ): Boolean {
+      if (right <= left || bottom <= top) return false
+      for (entry in listeners) {
+        if (!entry.visible) continue
+        if (scopeWindowToken != null && entry.windowToken != null && entry.windowToken != scopeWindowToken) {
+          continue
+        }
+        if (!entry.hasBounds) return true
+        if (left < entry.right && right > entry.left && top < entry.bottom && bottom > entry.top) {
+          return true
+        }
+      }
+      return false
+    }
 
     @RequiresApi(Build.VERSION_CODES.Q)
     fun updateSnapshot(node: RenderNode, x: Int, y: Int, w: Int, h: Int) {
@@ -164,7 +275,9 @@ object T3GlassBackdropRegistry {
 
     fun notifyPublished() {
       for (entry in listeners) {
-        entry.callback()
+        if (entry.visible) {
+          entry.callback()
+        }
       }
     }
 
@@ -219,6 +332,10 @@ object T3GlassBackdropRegistry {
   private val transitionPulseCallback by lazy(LazyThreadSafetyMode.NONE) {
     Choreographer.FrameCallback {
       pulseScheduled = false
+      if (activeContentScopes.isEmpty() || !content.hasVisibleListeners()) {
+        pulseDeadlineUptimeMs = 0L
+        return@FrameCallback
+      }
       var anyRefreshed = false
       for (scope in activeContentScopes) {
         if (scope.refreshTransitionFrame()) {
@@ -229,9 +346,19 @@ object T3GlassBackdropRegistry {
         content.bumpVersion()
         content.notifyPublished()
       }
-      if (SystemClock.uptimeMillis() < pulseDeadlineUptimeMs && activeContentScopes.isNotEmpty()) {
+      if (
+        SystemClock.uptimeMillis() < pulseDeadlineUptimeMs &&
+        activeContentScopes.isNotEmpty() &&
+        content.hasVisibleListeners()
+      ) {
         scheduleTransitionPulseFrame()
       }
+    }
+  }
+
+  private fun requestAllContentScopesRepublishIfStale() {
+    for (scope in activeContentScopes) {
+      scope.requestRepublishIfStale()
     }
   }
 
@@ -253,12 +380,13 @@ object T3GlassBackdropRegistry {
     scopeWindowToken != null && consumerWindowToken != null && scopeWindowToken == consumerWindowToken
 
   fun scheduleNotifyContentPublished() {
-    if (contentFrameCallbackScheduled) return
+    if (contentFrameCallbackScheduled || !content.hasVisibleListeners()) return
     contentFrameCallbackScheduled = true
     Choreographer.getInstance().postFrameCallback(contentFrameCallback)
   }
 
   fun pulseTransitionFrames(durationMs: Long = 480L) {
+    if (activeContentScopes.isEmpty() || !content.hasVisibleListeners()) return
     val safeDuration = durationMs.coerceIn(16L, 2_000L)
     val deadline = SystemClock.uptimeMillis() + safeDuration
     if (deadline > pulseDeadlineUptimeMs) {
@@ -272,7 +400,7 @@ object T3GlassBackdropRegistry {
   }
 
   private fun scheduleTransitionPulseFrame() {
-    if (pulseScheduled || activeContentScopes.isEmpty()) return
+    if (pulseScheduled || activeContentScopes.isEmpty() || !content.hasVisibleListeners()) return
     pulseScheduled = true
     Choreographer.getInstance().postFrameCallback(transitionPulseCallback)
   }
@@ -298,7 +426,7 @@ object T3GlassBackdropRegistry {
     content.clear(node)
     if (removed) {
       content.bumpVersion()
-      if (content.hasListeners()) {
+      if (content.hasVisibleListeners()) {
         scheduleNotifyContentPublished()
       }
     }
