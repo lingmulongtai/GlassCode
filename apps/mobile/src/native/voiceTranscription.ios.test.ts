@@ -241,4 +241,24 @@ describe("getLocalVoiceTranscriber", () => {
     expect(error).toBeInstanceOf(VoiceTranscriptionError);
     expect(error).toMatchObject({ code: "cancelled" });
   });
+
+  it("locks Apple Speech to the requested BCP-47 locale instead of falling back to system languages", async () => {
+    useLanguages(["sv-SE", "en-US"], "sv-SE");
+    mocks.prepare.mockResolvedValueOnce("ja-JP");
+    mocks.transcribe.mockResolvedValueOnce("こんにちは");
+
+    const transcriber = (await getLocalVoiceTranscriber("ja"))!;
+    const signal = new AbortController().signal;
+    const prepared = await transcriber.prepare({ signal });
+    expect(await prepared.transcribe("file:///voice.m4a", { signal })).toBe("こんにちは");
+    expect(mocks.prepare.mock.calls.map(([candidate]) => candidate)).toEqual(["ja-JP"]);
+    expect(mocks.transcribe).toHaveBeenCalledWith("file:///voice.m4a", "ja-JP");
+
+    mocks.prepare.mockResolvedValueOnce(null);
+    const unsupported = await transcriber
+      .prepare({ signal })
+      .then((p) => p.transcribe("file:///voice.m4a", { signal }).catch((error: unknown) => error));
+    expect(unsupported).toMatchObject({ code: "unsupported-locale" });
+    expect(mocks.prepare).toHaveBeenCalledTimes(2);
+  });
 });

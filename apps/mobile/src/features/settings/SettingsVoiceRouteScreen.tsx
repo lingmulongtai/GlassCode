@@ -1,10 +1,17 @@
+import { nativeLanguageName } from "@t3tools/client-runtime/locales";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { useState } from "react";
-import { Linking, Platform, useWindowDimensions, View } from "react-native";
+import {
+  Linking,
+  Platform,
+  ScrollView as SheetScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -21,8 +28,11 @@ import {
 } from "../../lib/microphonePriority";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { Sheet } from "../../components/ui/Sheet";
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import {
@@ -45,6 +55,13 @@ import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
+import {
+  DEFAULT_VOICE_AUTO_STOP_MINUTES,
+  DEFAULT_VOICE_SPEECH_LANGUAGE,
+  VOICE_AUTO_STOP_MINUTES,
+  VOICE_SPEECH_LANGUAGES,
+  type VoiceSpeechLanguage,
+} from "../voice-input/voicePreferences";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
 
@@ -243,6 +260,18 @@ export function SettingsVoiceRouteScreen() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const ready = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
+  const speechLanguage = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.speechLanguage ?? DEFAULT_VOICE_SPEECH_LANGUAGE)
+    : DEFAULT_VOICE_SPEECH_LANGUAGE;
+  const autoStopMinutes = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.voiceAutoStopMinutes ?? DEFAULT_VOICE_AUTO_STOP_MINUTES)
+    : DEFAULT_VOICE_AUTO_STOP_MINUTES;
+  const [pickerSheet, setPickerSheet] = useState<"language" | "autoStop" | null>(null);
+  const speechLanguageLabel = (choice: VoiceSpeechLanguage) =>
+    choice === "auto"
+      ? gt("Auto", { $context: "automatic speech recognition language" })
+      : nativeLanguageName(choice);
+  const autoStopValueLabel = gt("{minutes} min", { minutes: autoStopMinutes });
   const entries = deviceMicrophoneOrder(
     AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value.microphones : undefined,
   );
@@ -343,6 +372,28 @@ export function SettingsVoiceRouteScreen() {
         {!grant && transcriber === null ? (
           <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
         ) : null}
+        <SettingsSection title={gt("Dictation")}>
+          <ListRow
+            icon="globe"
+            label={gt("Language")}
+            description={
+              Platform.OS === "android" ? speechLanguageLabel(speechLanguage) : undefined
+            }
+            detail={Platform.OS === "android" ? undefined : speechLanguageLabel(speechLanguage)}
+            disabled={!ready}
+            onPress={() => setPickerSheet("language")}
+          />
+          <View className="border-t border-border-subtle">
+            <ListRow
+              icon="timer"
+              label={gt("Auto-stop after")}
+              description={Platform.OS === "android" ? autoStopValueLabel : undefined}
+              detail={Platform.OS === "android" ? undefined : autoStopValueLabel}
+              disabled={!ready}
+              onPress={() => setPickerSheet("autoStop")}
+            />
+          </View>
+        </SettingsSection>
         {permission === "ask" || permission === "denied" ? (
           <>
             <SettingsSection title={gt("Microphone access")}>
@@ -407,6 +458,67 @@ export function SettingsVoiceRouteScreen() {
               )}
         </Text>
       </ScrollView>
+      {pickerSheet === "language" ? (
+        <Sheet title={gt("Language")} onClose={() => setPickerSheet(null)}>
+          <SheetScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerClassName="gap-4 px-5 pt-2 pb-8"
+          >
+            <ListSection
+              footer={gt(
+                "Choose a fixed language if automatic detection often misrecognizes your speech.",
+              )}
+            >
+              {VOICE_SPEECH_LANGUAGES.map((choice, index) => (
+                <ListChoiceRow
+                  key={choice}
+                  label={speechLanguageLabel(choice)}
+                  description={
+                    choice === "auto" ? gt("Use the device or model default") : undefined
+                  }
+                  selected={speechLanguage === choice}
+                  separated={index > 0}
+                  disabled={!ready}
+                  onPress={() => {
+                    void savePreferences({ speechLanguage: choice });
+                    setPickerSheet(null);
+                  }}
+                />
+              ))}
+            </ListSection>
+          </SheetScrollView>
+        </Sheet>
+      ) : null}
+      {pickerSheet === "autoStop" ? (
+        <Sheet title={gt("Auto-stop after")} onClose={() => setPickerSheet(null)}>
+          <SheetScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerClassName="gap-4 px-5 pt-2 pb-8"
+          >
+            <ListSection
+              footer={gt(
+                "A warning appears 30 seconds before voice input stops so you can extend it.",
+              )}
+            >
+              {VOICE_AUTO_STOP_MINUTES.map((minutes, index) => (
+                <ListChoiceRow
+                  key={minutes}
+                  label={gt("{count, plural, one {{count} minute} other {{count} minutes}}", {
+                    count: minutes,
+                  })}
+                  selected={autoStopMinutes === minutes}
+                  separated={index > 0}
+                  disabled={!ready}
+                  onPress={() => {
+                    void savePreferences({ voiceAutoStopMinutes: minutes });
+                    setPickerSheet(null);
+                  }}
+                />
+              ))}
+            </ListSection>
+          </SheetScrollView>
+        </Sheet>
+      ) : null}
     </SettingsScreen>
   );
 }

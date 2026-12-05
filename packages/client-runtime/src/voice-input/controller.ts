@@ -118,6 +118,10 @@ export type VoiceInputControllerDependencies = {
     text: string,
     selection: { readonly start: number; readonly end: number },
   ) => void;
+  /** Optional per-session recording ceiling in seconds; defaults to VOICE_RECORDING_LIMIT_SECONDS. */
+  readonly maxDurationSeconds?: (() => number) | undefined;
+  /** Optional live partial transcript callback while capturing audio. */
+  readonly onPartialTranscript?: ((text: string) => void) | undefined;
   readonly onStateChange: (state: VoiceInputState) => void;
   /** Resolves error copy in the UI language; English when omitted. */
   readonly resolve?: MFunctionType;
@@ -428,8 +432,12 @@ export class VoiceInputController {
       if (this.transcription.start && this.recordingUri) {
         const start = this.transcription.start;
         const uri = this.recordingUri;
+        const onPartialTranscript = this.dependencies.onPartialTranscript;
         this.liveTranscription = runTranscriptionOperation(() =>
-          start(uri, { signal: abortController.signal }),
+          start(uri, {
+            signal: abortController.signal,
+            ...(onPartialTranscript ? { onPartialTranscript } : {}),
+          }),
         ).then(
           (text) => ({ text }),
           (error: unknown) => {
@@ -441,7 +449,9 @@ export class VoiceInputController {
           },
         );
       }
-      this.dependencies.recorder.record({ forDuration: VOICE_RECORDING_LIMIT_SECONDS });
+      this.dependencies.recorder.record({
+        forDuration: this.dependencies.maxDurationSeconds?.() ?? VOICE_RECORDING_LIMIT_SECONDS,
+      });
       this.setState({ phase: "recording", error: null, errorAction: null });
     } catch (error) {
       if (this.isCurrent(operationToken))

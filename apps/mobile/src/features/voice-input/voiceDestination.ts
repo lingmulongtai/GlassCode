@@ -21,7 +21,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
@@ -29,12 +29,14 @@ import { requireOptionalNativeModule } from "expo";
 import { fetch as expoFetch } from "expo/fetch";
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantStorage";
+import { DEFAULT_VOICE_SPEECH_LANGUAGE, type VoiceSpeechLanguage } from "./voicePreferences";
 
 const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(Atom.keepAlive);
 const choice = Atom.make<VoiceGrant | null | undefined>(undefined).pipe(Atom.keepAlive);
@@ -138,19 +140,29 @@ export function runSpeech<A, E>(
     { signal },
   );
 }
+function readSpeechLanguage(registry: AtomRegistry.AtomRegistry): VoiceSpeechLanguage {
+  const result = registry.get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(result)
+    ? (result.value.speechLanguage ?? DEFAULT_VOICE_SPEECH_LANGUAGE)
+    : DEFAULT_VOICE_SPEECH_LANGUAGE;
+}
+
 function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
+  getSpeechLanguage: () => VoiceSpeechLanguage,
   cloud?: CloudDestination,
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  let activeSpeechLanguage: VoiceSpeechLanguage = DEFAULT_VOICE_SPEECH_LANGUAGE;
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
+      activeSpeechLanguage = getSpeechLanguage();
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
-        return "auto";
+        return effectiveSpeechLanguage(cloudSpeechLanguages, activeSpeechLanguage);
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported)
@@ -170,9 +182,9 @@ function environmentTranscriber(
               languages: status.languages,
               supportsLanguageDetection: status.supportsLanguageDetection ?? false,
             },
-            "auto",
+            activeSpeechLanguage,
           )
-        : "auto";
+        : activeSpeechLanguage;
     },
     decode: (uri) => {
       if (!native?.decodeRecording)
@@ -182,28 +194,21 @@ function environmentTranscriber(
         });
       return native.decodeRecording(uri);
     },
-    upload: async (pcm, signal) =>
-      (
+    upload: async (pcm, signal) => {
+      const options = {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: activeSpeechLanguage,
+      };
+      return (
         await runSpeech(
           provider
-            ? transcribeCloudPcm(
-                prepared,
-                provider,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-                model,
-              )
-            : transcribeEnvironmentPcm(
-                prepared,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-              ),
+            ? transcribeCloudPcm(prepared, provider, pcm, options, canSend, model)
+            : transcribeEnvironmentPcm(prepared, pcm, options, canSend),
           signal,
           canSend,
         )
-      ).text,
+      ).text;
+    },
   });
 }
 
@@ -261,6 +266,7 @@ export const voiceRouteAtom = Atom.make((get) => {
       environmentTranscriber(
         connection,
         () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+        () => readSpeechLanguage(registry),
         cloud,
       ),
   };

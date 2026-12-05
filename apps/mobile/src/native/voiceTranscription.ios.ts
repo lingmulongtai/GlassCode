@@ -2,6 +2,11 @@ import * as Schema from "effect/Schema";
 import { requireOptionalNativeModule } from "expo";
 import { msg } from "gt-react-native";
 import { Settings } from "react-native";
+import {
+  DEFAULT_VOICE_SPEECH_LANGUAGE,
+  voiceSpeechLanguageToBcp47,
+  type VoiceSpeechLanguage,
+} from "../features/voice-input/voicePreferences";
 import { m } from "../i18n/messages";
 
 import {
@@ -44,8 +49,11 @@ function wrapError(
   return new VoiceTranscriptionError({ code, message, cause });
 }
 
-export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | null> {
-  const locales = getPreferredLocales();
+export async function getLocalVoiceTranscriber(
+  speechLanguage: VoiceSpeechLanguage = DEFAULT_VOICE_SPEECH_LANGUAGE,
+): Promise<VoiceTranscriber | null> {
+  const requestedLocale = voiceSpeechLanguageToBcp47(speechLanguage);
+  const locales = requestedLocale ? [requestedLocale] : getPreferredLocales();
   // Availability is a device and OS check; which languages have a model only `prepare` knows.
   if (!native?.isAppleSpeechAvailable?.()) return null;
   return { prepare: (options) => prepareVoiceTranscription(native, locales, options) };

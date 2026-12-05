@@ -28,7 +28,13 @@ import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import { voiceRouteAtom } from "./voiceDestination";
-import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
+import {
+  DEFAULT_VOICE_AUTO_STOP_MINUTES,
+  DEFAULT_VOICE_SPEECH_LANGUAGE,
+  type VoiceAutoStopMinutes,
+  type VoiceSpeechLanguage,
+} from "./voicePreferences";
+import { subscribeAppActive } from "../../lib/appState";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -57,14 +63,42 @@ function keepScreenAwake(tag: string): () => void {
 export const deviceMicrophoneOrder = (saved?: ReadonlyArray<MicrophoneEntry>) =>
   microphoneOrder(saved, Platform.OS === "android" ? "android" : "ios");
 
-/** "checking" until the first availability probe settles; re-probed on foreground. */
-export const localVoiceTranscriberAtom = makePermissionStatusAtom<
+export const voiceSpeechLanguageAtom = Atom.make((get): VoiceSpeechLanguage => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences)
+    ? (preferences.value.speechLanguage ?? DEFAULT_VOICE_SPEECH_LANGUAGE)
+    : DEFAULT_VOICE_SPEECH_LANGUAGE;
+}).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input:speech-language"));
+
+export const voiceAutoStopMinutesAtom = Atom.make((get): VoiceAutoStopMinutes => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences)
+    ? (preferences.value.voiceAutoStopMinutes ?? DEFAULT_VOICE_AUTO_STOP_MINUTES)
+    : DEFAULT_VOICE_AUTO_STOP_MINUTES;
+}).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input:auto-stop-minutes"));
+
+/** "checking" until the first availability probe settles; re-probed on foreground or language change. */
+export const localVoiceTranscriberAtom = Atom.writable<
+  VoiceTranscriber | null | "checking",
   VoiceTranscriber | null | "checking"
->({
-  label: "mobile:voice-input:transcriber",
-  initial: "checking",
-  read: () => getLocalVoiceTranscriber().catch(() => null),
-}).pipe(Atom.keepAlive);
+>(
+  (get) => {
+    const speechLanguage = get(voiceSpeechLanguageAtom);
+    let latest = 0;
+    const refresh = () => {
+      const read = ++latest;
+      void getLocalVoiceTranscriber(speechLanguage)
+        .catch(() => null)
+        .then((status) => {
+          if (read === latest) get.setSelf(status);
+        });
+    };
+    refresh();
+    get.addFinalizer(subscribeAppActive(refresh));
+    return "checking";
+  },
+  (ctx, status) => ctx.setSelf(status),
+).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input:transcriber"));
 
 const voiceInputAvailableAtom = Atom.make((get) => {
   const route = get(voiceRouteAtom);
@@ -97,7 +131,7 @@ export const voiceInputAtom = Atom.make((get) => {
         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
         : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
     onStatus: (status: RecordingStatus) => {
-      session.controller.handleRecorderStatus({
+      session.handleRecorderStatus({
         isFinished: status.isFinished,
         hasError: status.hasError || status.mediaServicesDidReset === true,
         error: status.error,
@@ -163,8 +197,12 @@ export const voiceInputAtom = Atom.make((get) => {
     },
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
+    getAutoStopMinutes: () => registry.get(voiceAutoStopMinutesAtom),
   });
-  get.subscribe(voiceRouteAtom, () => session.controller.cancel());
+  get.subscribe(voiceRouteAtom, () => {
+    session.dismissAutoStopNotice();
+    session.controller.cancel();
+  });
   get.addFinalizer(() => {
     permission.dispose();
     session.dispose();
@@ -184,6 +222,12 @@ export function useGlobalVoiceInput() {
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
     stop: () => session.controller.stop(),
-    cancel: () => session.controller.cancel(),
+    cancel: () => {
+      session.dismissAutoStopNotice();
+      session.controller.cancel();
+    },
+    extendAutoStop: () => session.extendAutoStop(),
+    continueAfterAutoStop: () => session.continueAfterAutoStop(),
+    dismissAutoStopNotice: () => session.dismissAutoStopNotice(),
   };
 }

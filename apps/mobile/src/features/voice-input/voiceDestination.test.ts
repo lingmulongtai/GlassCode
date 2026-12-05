@@ -1,7 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import {
   chooseVoiceDestination,
   pendingCloudVoiceChoice,
@@ -45,6 +47,12 @@ vi.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async ()
 vi.mock("../../connection/runtime", async () => ({
   connectionAtomRuntime: Atom.runtime((await import("effect/http")).FetchHttpClient.layer),
 }));
+vi.mock("../../state/preferences", async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    mobilePreferencesAtom: Atom.make(AsyncResult.initial()),
+  };
+});
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: {
     presentationAtom: Atom.family((id: string) => {
@@ -257,5 +265,61 @@ it("a late cloud key save cannot override a newer destination choice", () => {
     expect(grant?.destination).toEqual({ kind: "cloud", environmentId: host, provider: "xai" });
   } finally {
     appAtomRegistry.reset();
+  }
+});
+
+it("sends the configured speechLanguage to environment and cloud transcription endpoints", async () => {
+  const preferences = mobilePreferencesAtom as Atom.Writable<
+    AsyncResult.AsyncResult<{ readonly speechLanguage?: "auto" | "en" | "ja" }>,
+    AsyncResult.AsyncResult<{ readonly speechLanguage?: "auto" | "en" | "ja" }>
+  >;
+  const unmount = appAtomRegistry.mount(voiceRouteAtom);
+  const host = EnvironmentId.make("my-server");
+  const options = { signal: new AbortController().signal };
+  try {
+    appAtomRegistry.set(preferences, AsyncResult.success({ speechLanguage: "ja" }));
+    chooseVoiceDestination(host);
+    mocks.fetch
+      .mockResolvedValueOnce(
+        Response.json({
+          supported: true,
+          state: "ready",
+          modelId: "fixture",
+          model: "Fixture",
+          size: 1,
+          supportsStreaming: false,
+          supportsTranslation: false,
+          languages: ["en", "ja"],
+          supportsLanguageDetection: true,
+          acceleration: "cpu",
+          modelUnloadTimeout: "never",
+          gpuDevices: [],
+          benchmarkTier: "cpu",
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ text: "こんにちは" }));
+    const localPrepared = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    await expect(localPrepared.transcribe("file:///voice.m4a", options)).resolves.toBe(
+      "こんにちは",
+    );
+    expect(localPrepared.locale).toBe("ja");
+    const localBody = new Uint8Array(mocks.fetch.mock.lastCall![1]!.body as Uint8Array);
+    expect(decodeSpeechPcmRequest(localBody).options.speechLanguage).toBe("ja");
+
+    appAtomRegistry.set(preferences, AsyncResult.success({ speechLanguage: "en" }));
+    chooseVoiceDestination(host, "openai");
+    mocks.fetch
+      .mockResolvedValueOnce(Response.json({ openai: true, xai: false }))
+      .mockResolvedValueOnce(Response.json({ text: "hello" }));
+    const cloudPrepared = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    await expect(cloudPrepared.transcribe("file:///voice.m4a", options)).resolves.toBe("hello");
+    expect(cloudPrepared.locale).toBe("en");
+    const cloudBody = new Uint8Array(mocks.fetch.mock.lastCall![1]!.body as Uint8Array);
+    expect(decodeSpeechPcmRequest(cloudBody).options.speechLanguage).toBe("en");
+  } finally {
+    unmount();
+    appAtomRegistry.set(preferences, AsyncResult.initial());
+    appAtomRegistry.reset();
+    mocks.fetch.mockReset();
   }
 });

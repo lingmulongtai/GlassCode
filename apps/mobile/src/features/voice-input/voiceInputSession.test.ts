@@ -29,7 +29,7 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "configureRecording" | "releaseRecording" | "sampleRecording"
+      "configureRecording" | "releaseRecording" | "sampleRecording" | "getAutoStopMinutes"
     >
   >,
 ) {
@@ -401,5 +401,133 @@ describe("global voice input", () => {
     expect(listener).toHaveBeenCalledTimes(1);
     session.setOwnerFocused("first", false);
     expect(session.getSnapshot().focusedOwners.size).toBe(0);
+  });
+
+  it("warns 30s before auto-stop, extends when keeping going, preserves audio on stop, and continues into the same destination", async () => {
+    vi.useFakeTimers();
+    try {
+      let draftText = "Notes:";
+      const commit = vi.fn((nextText: string) => {
+        draftText = nextText;
+      });
+      let transcriptCount = 0;
+      const { session, prepare } = createSession({
+        getAutoStopMinutes: () => 2,
+      });
+      prepare.mockImplementation(async () => ({
+        locale: "en-US",
+        transcribe: async () => (transcriptCount++ === 0 ? "first segment" : "second segment"),
+      }));
+
+      await session.start({
+        ...createVoiceInputTarget("thread-1", () => draftText, commit, { start: 6, end: 6 }),
+        label: "Thread 1",
+      });
+      expect(session.getSnapshot().autoStopWarningSeconds).toBeNull();
+
+      // 89s elapsed -> still 31s before 2m auto-stop: no warning yet.
+      vi.advanceTimersByTime(89_000);
+      expect(session.getSnapshot().autoStopWarningSeconds).toBeNull();
+
+      // 90s elapsed -> 30s remaining warning appears.
+      vi.advanceTimersByTime(1_000);
+      expect(session.getSnapshot().autoStopWarningSeconds).toBe(30);
+
+      // Countdown ticks down cleanly.
+      vi.advanceTimersByTime(5_000);
+      expect(session.getSnapshot().autoStopWarningSeconds).toBe(25);
+
+      // Pressing "Keep going" extends by the chosen 2 minutes (remaining becomes 25s + 120s = 145s).
+      session.extendAutoStop();
+      expect(session.getSnapshot().autoStopWarningSeconds).toBeNull();
+
+      // Warning returns 30s before the extended deadline (115s later).
+      vi.advanceTimersByTime(114_000);
+      expect(session.getSnapshot().autoStopWarningSeconds).toBeNull();
+      vi.advanceTimersByTime(1_000);
+      expect(session.getSnapshot().autoStopWarningSeconds).toBe(30);
+
+      // Letting the countdown finish auto-stops, transcribes, commits all recorded audio, and shows notice.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(draftText).toBe("Notes: first segment");
+      expect(session.getSnapshot().state.phase).toBe("idle");
+      expect(session.getSnapshot().autoStopWarningSeconds).toBeNull();
+      expect(session.getSnapshot().autoStopNotice).toEqual({
+        minutes: 4,
+        ownerKey: "thread-1",
+        label: "Thread 1",
+      });
+
+      // Tapping "Continue dictating" clears the notice and starts a new recording at the updated cursor.
+      await session.continueAfterAutoStop();
+      expect(session.getSnapshot().autoStopNotice).toBeNull();
+      expect(session.getSnapshot().state.phase).toBe("recording");
+      expect(session.ownerKey).toBe("thread-1");
+
+      await session.controller.stop();
+      expect(draftText).toBe("Notes: first segment second segment");
+      session.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("throttles live partial transcript updates to at most 5 per second and clears them after recording", async () => {
+    vi.useFakeTimers();
+    try {
+      let emitPartial: ((text: string) => void) | undefined;
+      const live = Promise.withResolvers<string>();
+      const { session, prepare } = createSession();
+      prepare.mockResolvedValueOnce({
+        locale: "en-US",
+        start: async (_uri, options) => {
+          emitPartial = options.onPartialTranscript;
+          return live.promise;
+        },
+        transcribe: async () => "final",
+      });
+      const published: string[] = [];
+      let lastPartial = "";
+      session.subscribe(() => {
+        const current = session.getSnapshot().partialTranscript;
+        if (current !== lastPartial) {
+          lastPartial = current;
+          published.push(current);
+        }
+      });
+
+      await session.start(createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }));
+      expect(emitPartial).toBeTypeOf("function");
+
+      // Burst of updates within 150ms -> leading publish immediately, intermediate values coalesced.
+      emitPartial!("one");
+      vi.advanceTimersByTime(40);
+      emitPartial!("one two");
+      vi.advanceTimersByTime(40);
+      emitPartial!("one two three");
+      vi.advanceTimersByTime(40);
+      emitPartial!("one two three four");
+      expect(published).toEqual(["one"]);
+
+      // Trailing flush lands at 200ms (2 updates across 200ms window <= 5/sec).
+      vi.advanceTimersByTime(80);
+      expect(published).toEqual(["one", "one two three four"]);
+
+      // Another rapid update waits for the next 200ms cooldown window.
+      vi.advanceTimersByTime(50);
+      emitPartial!("one two three four five");
+      expect(published).toEqual(["one", "one two three four"]);
+      vi.advanceTimersByTime(150);
+      expect(published).toEqual(["one", "one two three four", "one two three four five"]);
+
+      // Finishing clears the live partial transcript.
+      const stopping = session.controller.stop();
+      live.resolve("one two three four five");
+      await stopping;
+      expect(session.getSnapshot().partialTranscript).toBe("");
+      session.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

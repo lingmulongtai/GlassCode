@@ -31,6 +31,32 @@ class GoogleVoiceTranscriberTest {
   }
 
   @Test
+  fun resolvesExplicitSpeechLocaleOrFallsBackToSystemLocale() {
+    val system = Locale.forLanguageTag("en-US-u-mu-celsius")
+    assertEquals("en-US", resolveSpeechLocale(null, system).toLanguageTag())
+    assertEquals("en-US", resolveSpeechLocale("", system).toLanguageTag())
+    assertEquals("en-US", resolveSpeechLocale("auto", system).toLanguageTag())
+    assertEquals("ja-JP", resolveSpeechLocale("ja-JP", system).toLanguageTag())
+    assertEquals("en-US", resolveSpeechLocale("en-US", Locale.forLanguageTag("ja-JP")).toLanguageTag())
+  }
+
+  @Test
+  fun emitsDeduplicatedPartialTranscriptUpdates() = runBlocking {
+    val updates = mutableListOf<String>()
+    val responses = flow {
+      emit(SpeechRecognizerResponse.PartialTextResponse("Hello"))
+      emit(SpeechRecognizerResponse.PartialTextResponse("Hello"))
+      emit(SpeechRecognizerResponse.PartialTextResponse("Hello wor"))
+      emit(SpeechRecognizerResponse.FinalTextResponse("Hello world.", emptyList()))
+      emit(SpeechRecognizerResponse.PartialTextResponse(" Next"))
+      emit(SpeechRecognizerResponse.CompletedResponse)
+    }
+    val final = collectGoogleVoiceTranscript(responses) { updates.add(it) }
+    assertEquals("Hello world. Next", final)
+    assertEquals(listOf("Hello", "Hello wor", "Hello world.", "Hello world. Next"), updates)
+  }
+
+  @Test
   fun preservesUtterancesAndTheirSpacingWithoutDuplicatingHypotheses() = runBlocking {
     for ((finals, trailing, expected) in listOf(
       Triple(
