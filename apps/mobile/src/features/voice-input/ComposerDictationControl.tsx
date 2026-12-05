@@ -1,7 +1,14 @@
 import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
 import { memo, useState, type ReactNode } from "react";
-import { Linking, Pressable, Text as SystemText, View, type LayoutChangeEvent } from "react-native";
+import {
+  Linking,
+  Pressable,
+  Text as SystemText,
+  useWindowDimensions,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
@@ -20,6 +27,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
+import { LiveTranscriptTicker } from "./LiveTranscriptTicker";
+import { useVoicePartialTranscript } from "./VoiceInputProvider";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import type { VoiceFinishAction } from "./voiceInputSession";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -348,6 +357,40 @@ function VoiceActionButton(props: {
   );
 }
 
+export function ComposerDictationLiveDraft(props: {
+  readonly draftMessage: string;
+  readonly isRecording: boolean;
+  readonly textStyle: {
+    readonly fontSize: number;
+    readonly lineHeight: number;
+    readonly color: string;
+  };
+}) {
+  const partialTranscript = useVoicePartialTranscript();
+  const { height: windowHeight } = useWindowDimensions();
+  const liveText = props.isRecording ? partialTranscript : "";
+  const hasDraft = props.draftMessage.trim().length > 0;
+  const hasLive = liveText.trim().length > 0;
+  if (!hasDraft && !hasLive) return null;
+
+  const maxHeight = Math.min(
+    Math.round(props.textStyle.lineHeight * 5.5) + 12,
+    Math.floor(windowHeight * 0.35),
+  );
+
+  return (
+    <LiveTranscriptTicker
+      leadingText={hasDraft ? props.draftMessage : undefined}
+      text={liveText}
+      maxHeight={maxHeight}
+      preserveNewlines
+      selectable
+      textStyle={props.textStyle}
+      contentContainerClassName="px-4 pt-2 pb-1"
+    />
+  );
+}
+
 export function ComposerDictationError(props: {
   readonly error: string | null;
   readonly onDismiss: () => void;
@@ -382,8 +425,11 @@ export function ComposerDictationStatus(props: {
   readonly elapsedSeconds: number;
   readonly phase: VoiceInputPhase;
   readonly presentation: VoiceComposerPresentation;
+  readonly onSkipCleanup?: () => void;
 }) {
+  const gt = useGT();
   const recording = props.phase === "recording";
+  const showSkipCleanup = props.phase === "post-processing" && props.onSkipCleanup !== undefined;
   const waveformStyle = useAnimatedStyle(() => ({
     opacity: withTiming(recording ? 1 : 0, DICTATION_TIMING),
   }));
@@ -395,22 +441,40 @@ export function ComposerDictationStatus(props: {
   return (
     <View className="relative h-11 min-w-0 flex-1 justify-center">
       <View
-        accessible
+        accessible={!showSkipCleanup}
         accessibilityLabel={props.presentation.statusLabel}
         accessibilityLiveRegion={props.phase === "recording" ? "none" : "polite"}
         className="h-11"
       >
         <Animated.View
+          pointerEvents={recording ? "auto" : "none"}
           className="absolute inset-0 min-w-0 flex-row items-center gap-2 px-1"
           style={waveformStyle}
         >
           <VoiceWaveform audioLevels={props.audioLevels} />
           <DictationElapsedTime className="text-foreground-muted" seconds={props.elapsedSeconds} />
         </Animated.View>
-        <Animated.View className="absolute inset-0 justify-center px-2" style={labelStyle}>
-          <Text className="text-center text-sm text-foreground-muted" numberOfLines={1}>
+        <Animated.View
+          pointerEvents={recording ? "none" : "auto"}
+          className="absolute inset-0 flex-row items-center justify-center gap-2 px-2"
+          style={labelStyle}
+        >
+          <Text className="shrink text-center text-sm text-foreground-muted" numberOfLines={1}>
             {props.presentation.statusLabel}
           </Text>
+          {showSkipCleanup ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Skip transcript cleanup")}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              className="min-h-[30px] shrink-0 justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
+              onPress={props.onSkipCleanup}
+            >
+              <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
+                {gt("Skip")}
+              </Text>
+            </Pressable>
+          ) : null}
         </Animated.View>
       </View>
     </View>

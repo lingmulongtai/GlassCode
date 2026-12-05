@@ -103,6 +103,7 @@ export function useVoiceInputController(input: {
     start,
     stop: global.stop,
     stopAndSend: global.stopAndSend,
+    skipPostProcessing: global.skipPostProcessing,
     cancel,
   };
 }

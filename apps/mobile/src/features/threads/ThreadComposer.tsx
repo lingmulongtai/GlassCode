@@ -32,7 +32,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { Keyboard, Platform, ScrollView, View } from "react-native";
+import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -133,6 +133,7 @@ import {
   ComposerDictationCancelAction,
   ComposerDictationDraftContent,
   ComposerDictationError,
+  ComposerDictationLiveDraft,
   ComposerDictationPrimaryAction,
   ComposerDictationStartAction,
   ComposerDictationStatus,
@@ -1018,17 +1019,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           {isExpanded || (isVoiceInputPresented && hasEditingAttachments)
             ? editingAttachments
             : null}
-          {isVoiceInputPresented && draftMessage.trim().length > 0 ? (
-            <ScrollView
-              style={{ maxHeight: 120 }}
-              contentContainerClassName="px-4 pt-2 pb-1"
-              keyboardShouldPersistTaps="handled"
-              nestedScrollEnabled
-            >
-              <Text selectable style={{ ...bodyText, color: foregroundColor }}>
-                {draftMessage}
-              </Text>
-            </ScrollView>
+          {isVoiceInputPresented ? (
+            <ComposerDictationLiveDraft
+              draftMessage={draftMessage}
+              isRecording={voiceInput.state.phase === "recording"}
+              textStyle={{ ...bodyText, color: foregroundColor }}
+            />
           ) : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
@@ -1344,6 +1340,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   elapsedSeconds={voiceInput.elapsedSeconds}
                   phase={voiceInput.state.phase}
                   presentation={voicePresentation}
+                  onSkipCleanup={voiceInput.skipPostProcessing}
                 />
                 <View className="shrink-0 flex-row items-center">
                   <ComposerDictationPrimaryAction
