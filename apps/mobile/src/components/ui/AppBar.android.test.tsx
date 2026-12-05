@@ -34,8 +34,12 @@ vi.mock("./AndroidAnchoredMenu.android", () => ({
   }) => (typeof props.children === "function" ? props.children(() => {}) : props.children),
 }));
 vi.mock("./ScreenHeaderButton.android", () => ({ ScreenHeaderButton: () => null }));
+const glassSurfaceSpy = vi.fn<(props: unknown) => void>();
 vi.mock("./GlassSurface", () => ({
-  GlassSurface: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  GlassSurface: (props: { readonly children?: ReactNode }) => {
+    glassSurfaceSpy(props);
+    return <div>{props.children}</div>;
+  },
 }));
 vi.mock("./SearchField", () => ({ SearchField: () => null }));
 vi.mock("./Button", () => ({ Button: () => null }));
@@ -55,6 +59,7 @@ vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () =
 }));
 
 import { AppBar } from "./AppBar.android";
+import { BottomSheetContext } from "./BottomSheetContext";
 
 const roots: Root[] = [];
 
@@ -63,6 +68,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   useHasWorkspaceAppBarMock.mockReturnValue(false);
   workspaceAppBarSpy.mockClear();
+  glassSurfaceSpy.mockClear();
 });
 
 it("delegates regular Settings subpage bars to WorkspaceAppBar while keeping onClose bars local", () => {
@@ -121,4 +127,31 @@ it("does not mount the hidden screen header while inline search is active", () =
   );
 
   expect(container.querySelector("h1")).toBeNull();
+});
+
+it("omits GlassSurface for an active search bar inside a bottom sheet", () => {
+  useIsFocusedMock.mockReturnValueOnce(true);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  act(() =>
+    root.render(
+      <BottomSheetContext value>
+        <AppBar
+          title="Files"
+          search={{
+            active: true,
+            value: "git",
+            placeholder: "Search files",
+            onChangeText: () => {},
+          }}
+        />
+      </BottomSheetContext>,
+    ),
+  );
+
+  expect(glassSurfaceSpy).not.toHaveBeenCalled();
 });

@@ -1,5 +1,5 @@
 import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
-import type { ReactNode, Ref } from "react";
+import { use, type ReactNode, type Ref } from "react";
 import {
   Platform,
   StyleSheet,
@@ -16,8 +16,10 @@ import { cn } from "../../lib/cn";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import type { GlassSurfaceGroup } from "../../lib/liquidGlass";
 import { nativeArgbColor, T3GlassSurfaceView } from "../../native/T3LiquidGlass";
+import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassBackdrop } from "./GlassBackdrop";
 import { GlassPanelDepthContext, useGlassPanelDepth } from "./GlassPanelDepthContext";
+import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 // Explicit mappings keep the native glassEffectStyle enum out of style-array conversion.
 const ThemedGlassView = withUniwind(GlassView, {
@@ -86,11 +88,13 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const { asciiAnimalsEnabled, themeAppearance, themeVariables } = useAppearancePreferences();
   const depth = useGlassPanelDepth();
+  const inSheet = use(BottomSheetContext) || use(RoutedFormSheetContext);
   const isDarkMode = themeAppearance === "dark";
   const asciiEnabled = Boolean(asciiAnimalsEnabled);
 
   if (Platform.OS === "android") {
-    const nested = forceNested ?? depth > 0;
+    // Inside a sheet, content-channel controls must not sample the page behind the sheet.
+    const nested = (forceNested ?? depth > 0) || (inSheet && backdropChannel === "content");
     const flatStyle = StyleSheet.flatten(style);
     const resolvedRadius =
       cornerRadius ?? (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);

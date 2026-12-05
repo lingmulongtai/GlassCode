@@ -82,7 +82,10 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const gt = useGT();
   const { search, searchState } = props;
   const inFormSheet = use(RoutedFormSheetContext);
-  const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
+  // A bottom sheet owns the pull at its top, so refresh needs a button there.
+  const inBottomSheet = use(BottomSheetContext);
+  const inSheet = Boolean(props.sheet || inFormSheet || inBottomSheet);
+  const { height, paddingTop, paddingBottom } = useToolbarLayout(inSheet);
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const searchCorners = useAndroidSplitHeaderRadii({ isolatedSurface: true });
@@ -94,8 +97,6 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     !inFormSheet &&
     !closeInspector &&
     props.onClose === undefined;
-  // A bottom sheet owns the pull at its top, so refresh needs a button there.
-  const inBottomSheet = use(BottomSheetContext);
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
   const actions = props.refresh
@@ -288,63 +289,82 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       </>
     );
   }
+  const searchRow = (
+    <View className="flex-row items-center gap-1" style={{ height }}>
+      {inline ? (
+        props.onClose ? (
+          <ScreenHeaderButton
+            accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
+            icon="xmark"
+            onPress={props.onClose}
+          />
+        ) : props.onBack ? (
+          <ScreenHeaderButton
+            accessibilityLabel={gt("Navigate up")}
+            icon="arrow.left"
+            onPress={props.onBack}
+          />
+        ) : null
+      ) : (
+        <ScreenHeaderButton
+          accessibilityLabel={search.closeAccessibilityLabel ?? gt("Close search")}
+          icon="arrow.left"
+          onPress={closeSearch}
+        />
+      )}
+      {searchField}
+      {inline ? menuView : null}
+      {inline ? confirmButton : null}
+    </View>
+  );
   return (
     <>
       {options}
       {searching ? (
-        <GlassSurface
-          tuningGroup="header"
-          backdropChannel="content"
-          headerScrim={isDark}
-          allowAsymmetricCorners
-          {...searchCorners}
-          tintColor={isDark ? null : "rgba(255, 255, 255, 0.52)"}
-          fallbackColor="rgba(0, 0, 0, 0)"
-          rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
-          blurRadius={0}
-          refraction={0.45}
-          dispersion={0.4}
-          bendReachScale={4}
-          saturation={1}
-          forceNested={false}
-          style={{
-            paddingTop,
-            paddingBottom,
-            paddingHorizontal: 4,
-            borderTopLeftRadius: searchCorners.topLeftRadius,
-            borderTopRightRadius: searchCorners.topRightRadius,
-            borderBottomLeftRadius: searchCorners.bottomLeftRadius,
-            borderBottomRightRadius: searchCorners.bottomRightRadius,
-            zIndex: 4,
-          }}
-        >
-          <View className="flex-row items-center gap-1" style={{ height }}>
-            {inline ? (
-              props.onClose ? (
-                <ScreenHeaderButton
-                  accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
-                  icon="xmark"
-                  onPress={props.onClose}
-                />
-              ) : props.onBack ? (
-                <ScreenHeaderButton
-                  accessibilityLabel={gt("Navigate up")}
-                  icon="arrow.left"
-                  onPress={props.onBack}
-                />
-              ) : null
-            ) : (
-              <ScreenHeaderButton
-                accessibilityLabel={search.closeAccessibilityLabel ?? gt("Close search")}
-                icon="arrow.left"
-                onPress={closeSearch}
-              />
-            )}
-            {searchField}
-            {inline ? menuView : null}
-            {inline ? confirmButton : null}
-          </View>
-        </GlassSurface>
+        inSheet ? (
+          <BottomSheetContext value>
+            <View
+              collapsable={false}
+              style={{
+                paddingTop,
+                paddingBottom,
+                paddingHorizontal: 4,
+                zIndex: 4,
+              }}
+            >
+              {searchRow}
+            </View>
+          </BottomSheetContext>
+        ) : (
+          <GlassSurface
+            tuningGroup="header"
+            backdropChannel="content"
+            headerScrim={isDark}
+            allowAsymmetricCorners
+            {...searchCorners}
+            tintColor={isDark ? null : "rgba(255, 255, 255, 0.52)"}
+            fallbackColor="rgba(0, 0, 0, 0)"
+            rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
+            blurRadius={0}
+            refraction={0.45}
+            dispersion={0.4}
+            bendReachScale={4}
+            saturation={1}
+            forceNested={false}
+            style={{
+              paddingTop,
+              paddingBottom,
+              paddingHorizontal: 4,
+              borderTopLeftRadius: searchCorners.topLeftRadius,
+              borderTopRightRadius: searchCorners.topRightRadius,
+              borderBottomLeftRadius: searchCorners.bottomLeftRadius,
+              borderBottomRightRadius: searchCorners.bottomRightRadius,
+              zIndex: 4,
+            }}
+          >
+            {searchRow}
+          </GlassSurface>
+        )
       ) : (
         header
       )}
