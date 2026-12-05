@@ -8,12 +8,17 @@ import { resolveAndroidSplitHeaderRadii } from "./splitHeaderRadii";
 export const SplitHeaderAdjacentSidebarContext = createContext(false);
 export const SplitHeaderSidebarSideContext = createContext<"left" | "right">("left");
 
+/** The user's Appearance radius for headers and the sheet edges they sit on. */
+export function useHeaderCornerRadius() {
+  return useOptionalLiquidGlass()?.headerCornerRadius ?? HEADER_CORNER_RADIUS.default;
+}
+
 export function useAndroidSplitHeaderRadii(options?: { readonly isolatedSurface?: boolean }) {
   const layoutContext = useAdaptiveWorkspaceLayout();
   const inSidebar = usePaneRole() === "sidebar";
   const adjacentSidebarVisible = use(SplitHeaderAdjacentSidebarContext);
   const sidebarSide = use(SplitHeaderSidebarSideContext);
-  const radius = useOptionalLiquidGlass()?.headerCornerRadius ?? HEADER_CORNER_RADIUS.default;
+  const radius = useHeaderCornerRadius();
 
   const corners = options?.isolatedSurface
     ? { bottomLeftRadius: 24, bottomRightRadius: 24 }
@@ -25,8 +30,13 @@ export function useAndroidSplitHeaderRadii(options?: { readonly isolatedSurface?
         sidebarSide,
       });
   // The resolver marks rounded corners with 24; the user's Appearance radius replaces it.
+  // Top corners mirror the bottom ones so a header can match the screen's own corners.
+  const left = corners.bottomLeftRadius > 0 ? radius : 0;
+  const right = corners.bottomRightRadius > 0 ? radius : 0;
   return {
-    bottomLeftRadius: corners.bottomLeftRadius > 0 ? radius : 0,
-    bottomRightRadius: corners.bottomRightRadius > 0 ? radius : 0,
+    topLeftRadius: left,
+    topRightRadius: right,
+    bottomLeftRadius: left,
+    bottomRightRadius: right,
   };
 }

@@ -149,9 +149,7 @@ export function AndroidScreenHeader(props: {
   const isDark = themeAppearance === "dark";
   const ink = isDark ? "#FFFFFF" : "#000000";
   const inFormSheet = use(RoutedFormSheetContext);
-  const { bottomLeftRadius, bottomRightRadius } = useAndroidSplitHeaderRadii({
-    isolatedSurface: inFormSheet,
-  });
+  const corners = useAndroidSplitHeaderRadii({ isolatedSurface: inFormSheet });
   const compactTop = Boolean(props.embedded || inFormSheet);
   const [headerWidth, setHeaderWidth] = useState(0);
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(
@@ -167,10 +165,7 @@ export function AndroidScreenHeader(props: {
       backdropChannel="content"
       headerScrim={isDark}
       allowAsymmetricCorners
-      topLeftRadius={0}
-      topRightRadius={0}
-      bottomLeftRadius={bottomLeftRadius}
-      bottomRightRadius={bottomRightRadius}
+      {...corners}
       tintColor={isDark ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.52)"}
       fallbackColor="rgba(0, 0, 0, 0)"
       rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}

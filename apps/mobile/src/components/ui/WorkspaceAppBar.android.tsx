@@ -259,7 +259,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
-  const { bottomLeftRadius, bottomRightRadius } = useAndroidSplitHeaderRadii();
+  const corners = useAndroidSplitHeaderRadii();
   const isDark = themeAppearance === "dark";
   const ink = isDark ? "#FFFFFF" : "#000000";
   const [headerWidth, setHeaderWidth] = useState(0);
@@ -346,10 +346,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       backdropChannel="content"
       headerScrim={isDark}
       allowAsymmetricCorners
-      topLeftRadius={0}
-      topRightRadius={0}
-      bottomLeftRadius={bottomLeftRadius}
-      bottomRightRadius={bottomRightRadius}
+      {...corners}
       tintColor={isDark ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.52)"}
       fallbackColor="rgba(0, 0, 0, 0)"
       rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}

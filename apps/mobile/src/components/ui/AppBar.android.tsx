@@ -297,10 +297,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           backdropChannel="content"
           headerScrim={isDark}
           allowAsymmetricCorners
-          topLeftRadius={0}
-          topRightRadius={0}
-          bottomLeftRadius={searchCorners.bottomLeftRadius}
-          bottomRightRadius={searchCorners.bottomRightRadius}
+          {...searchCorners}
           tintColor={isDark ? null : "rgba(255, 255, 255, 0.52)"}
           fallbackColor="rgba(0, 0, 0, 0)"
           rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
@@ -314,7 +311,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             paddingTop,
             paddingBottom,
             paddingHorizontal: 4,
-            borderRadius: 0,
+            borderTopLeftRadius: searchCorners.topLeftRadius,
+            borderTopRightRadius: searchCorners.topRightRadius,
             borderBottomLeftRadius: searchCorners.bottomLeftRadius,
             borderBottomRightRadius: searchCorners.bottomRightRadius,
             zIndex: 4,

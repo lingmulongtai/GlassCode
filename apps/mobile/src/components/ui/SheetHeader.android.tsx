@@ -5,6 +5,7 @@ import { AppBar } from "./AppBar";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { Button } from "./Button";
 import { IconButton } from "./IconButton";
+import { useHeaderCornerRadius } from "./splitHeaderCorners";
 import type { SheetCloseButtonProps, SheetHeaderProps } from "./SheetHeader.types";
 
 export function SheetCloseButton(props: SheetCloseButtonProps) {
@@ -21,6 +22,7 @@ export function SheetCloseButton(props: SheetCloseButtonProps) {
 }
 
 export function SheetHeader(props: SheetHeaderProps) {
+  const radius = useHeaderCornerRadius();
   const confirmation = props.confirm;
   const trailing =
     props.trailing || confirmation ? (
@@ -40,6 +42,9 @@ export function SheetHeader(props: SheetHeaderProps) {
 
   return (
     <>
+      {props.presentation === "inline" ? null : (
+        <NativeStackScreenOptions options={{ sheetCornerRadius: radius }} />
+      )}
       {props.dismissDisabled === undefined ? null : (
         // A sheet that can't be closed with its button can't be swiped away either.
         <NativeStackScreenOptions options={{ gestureEnabled: !props.dismissDisabled }} />

@@ -4,6 +4,7 @@ import { FormSheet } from "react-native-screens";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassSurface } from "./GlassSurface";
+import { useHeaderCornerRadius } from "./splitHeaderCorners";
 import type { PaneSheetProps } from "./PaneSheet.types";
 export type { PaneSheetProps } from "./PaneSheet.types";
 
@@ -13,10 +14,11 @@ const TRANSPARENT_PANE_CONTAINER = { backgroundColor: "transparent" } as const;
 export function PaneSheet({ children, ...props }: PaneSheetProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const radius = useHeaderCornerRadius();
   return (
     <FormSheet
       {...props}
-      preferredCornerRadius={28}
+      preferredCornerRadius={radius}
       nativeContainerStyle={TRANSPARENT_PANE_CONTAINER}
     >
       <BottomSheetContext value>
@@ -26,8 +28,8 @@ export function PaneSheet({ children, ...props }: PaneSheetProps) {
           backdropChannel="wallpaper"
           forceNested={false}
           allowAsymmetricCorners
-          topLeftRadius={28}
-          topRightRadius={28}
+          topLeftRadius={radius}
+          topRightRadius={radius}
           bottomLeftRadius={0}
           bottomRightRadius={0}
           blurRadius={24}

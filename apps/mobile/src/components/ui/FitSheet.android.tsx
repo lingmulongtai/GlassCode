@@ -7,6 +7,7 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { fitSheetBottomInset, type FitSheetProps } from "./FitSheet.types";
 import { GlassSurface } from "./GlassSurface";
 import { ScreenContent } from "./ScreenContent";
+import { useHeaderCornerRadius } from "./splitHeaderCorners";
 export type { FitSheetProps } from "./FitSheet.types";
 
 /** The route sizes the sheet to this content, so the column shrinks to fit and stops short of the top. */
@@ -22,6 +23,7 @@ export function FitSheet({
   const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const radius = useHeaderCornerRadius();
   return (
     // Material sheet drags follow the first nested-scrolling native view, and a header's
     // Compose button is one, so the content renders first in a reversed column.
@@ -31,8 +33,8 @@ export function FitSheet({
         backdropChannel="wallpaper"
         forceNested={false}
         allowAsymmetricCorners
-        topLeftRadius={28}
-        topRightRadius={28}
+        topLeftRadius={radius}
+        topRightRadius={radius}
         bottomLeftRadius={0}
         bottomRightRadius={0}
         blurRadius={24}

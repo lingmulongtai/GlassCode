@@ -6,6 +6,7 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { AppBar } from "./AppBar";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassSurface } from "./GlassSurface";
+import { useHeaderCornerRadius } from "./splitHeaderCorners";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { ScreenContent } from "./ScreenContent";
 import type { SheetProps } from "./Sheet.types";
@@ -16,12 +17,14 @@ const TRANSPARENT_SHEET_CONTAINER = { backgroundColor: "transparent" } as const;
 export function Sheet(props: SheetProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const radius = useHeaderCornerRadius();
   const [isOpen, setIsOpen] = useState(true);
   return (
     <FormSheet
       isOpen={isOpen}
       detents={[0.5, 0.9]}
       prefersGrabberVisible={false}
+      preferredCornerRadius={radius}
       preventNativeDismiss={props.dismissDisabled}
       nativeContainerStyle={TRANSPARENT_SHEET_CONTAINER}
       onDismiss={props.onClose}
@@ -35,8 +38,8 @@ export function Sheet(props: SheetProps) {
             backdropChannel="wallpaper"
             forceNested={false}
             allowAsymmetricCorners
-            topLeftRadius={28}
-            topRightRadius={28}
+            topLeftRadius={radius}
+            topRightRadius={radius}
             bottomLeftRadius={0}
             bottomRightRadius={0}
             blurRadius={24}
