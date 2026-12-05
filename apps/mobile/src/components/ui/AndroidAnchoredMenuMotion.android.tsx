@@ -123,8 +123,8 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             },
-            () => {
-              runOnJS(onCloseComplete)(closingSessionId);
+            (finished) => {
+              if (finished) runOnJS(onCloseComplete)(closingSessionId);
             },
           ),
         );
@@ -153,8 +153,8 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
             easing: Easing.out(Easing.cubic),
             reduceMotion: ReduceMotion.Never,
           },
-          () => {
-            runOnJS(onCloseComplete)(closingSessionId);
+          (finished) => {
+            if (finished) runOnJS(onCloseComplete)(closingSessionId);
           },
         ),
       );

@@ -275,7 +275,10 @@ vi.mock("./MenuPopup", () => ({
 
 import { Pressable, View } from "react-native";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
-import { ANDROID_MENU_MOTION } from "./AndroidAnchoredMenuMotion.android";
+import {
+  ANDROID_MENU_MOTION,
+  AndroidAnchoredMenuSurface,
+} from "./AndroidAnchoredMenuMotion.android";
 
 const roots: Root[] = [];
 
@@ -652,6 +655,79 @@ it("drills into nested submenus and preserves inline section groups while filter
   const closeCall = harness.timingCalls
     .slice(closeCallBeforePress)
     .find((call) => call.callback !== undefined);
+  act(() => closeCall?.callback?.(true));
+  expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
+});
+
+it("ignores cancelled close timing callbacks in both standard and reduce-motion modes", () => {
+  for (const reduceMotion of [false, true]) {
+    harness.timingCalls = [];
+    const onCloseComplete = vi.fn();
+    const { root } = mountMenu(
+      <AndroidAnchoredMenuSurface
+        phase="closing"
+        sessionId={42}
+        levelKey=""
+        origin={{ x: 0.5, y: 0 }}
+        reduceMotion={reduceMotion}
+        style={{}}
+        onCloseComplete={onCloseComplete}
+      >
+        <span>Surface</span>
+      </AndroidAnchoredMenuSurface>,
+    );
+
+    const closeCall = harness.timingCalls.find((call) => call.callback !== undefined);
+    expect(closeCall?.callback).toBeTypeOf("function");
+
+    act(() => closeCall?.callback?.(false));
+    expect(onCloseComplete).not.toHaveBeenCalled();
+
+    act(() => closeCall?.callback?.(true));
+    expect(onCloseComplete).toHaveBeenCalledTimes(1);
+    expect(onCloseComplete).toHaveBeenCalledWith(42);
+
+    act(() => root.unmount());
+  }
+});
+
+it("dismisses an open keyboard-anchored menu via effect when the soft keyboard hides", async () => {
+  harness.keyboardVisible = true;
+  const actions: MenuAction[] = [{ id: "photo", title: "Photo Library" }];
+  const { container, root } = mountMenu(
+    <AndroidAnchoredMenu actions={actions}>
+      <span>+</span>
+    </AndroidAnchoredMenu>,
+  );
+
+  act(() => (container.firstElementChild as HTMLButtonElement).click());
+  expect(container.querySelector("[data-glass-surface='true']")).not.toBeNull();
+  expect(
+    container.querySelector("[data-overlay-root='true']")?.getAttribute("data-pointer-events"),
+  ).toBe("auto");
+
+  // Hiding the keyboard triggers close() in useEffect rather than during render.
+  harness.keyboardVisible = false;
+  harness.timingCalls = [];
+  await act(async () => {
+    root.render(
+      <AndroidAnchoredMenu actions={actions}>
+        <span>+</span>
+      </AndroidAnchoredMenu>,
+    );
+  });
+
+  expect(
+    container.querySelector("[data-overlay-root='true']")?.getAttribute("data-pointer-events"),
+  ).toBe("none");
+  const closeCall = harness.timingCalls.find((call) => call.callback !== undefined);
+  expect(closeCall?.callback).toBeTypeOf("function");
+
+  // Cancelled close callback must not unmount the closing menu prematurely.
+  act(() => closeCall?.callback?.(false));
+  expect(container.querySelector("[data-overlay-portal='true']")).not.toBeNull();
+
+  // Real completion unmounts the portal cleanly.
   act(() => closeCall?.callback?.(true));
   expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
 });
