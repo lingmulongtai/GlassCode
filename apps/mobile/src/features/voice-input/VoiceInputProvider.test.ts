@@ -31,7 +31,9 @@ vi.mock("../../state/preferences", async () => {
 });
 vi.mock("../../state/use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { composerDraftsAtom: Atom.make<Record<string, { text: string }>>({}) };
+  return {
+    composerDraftsAtom: Atom.make<Record<string, { text: string; attachments: readonly [] }>>({}),
+  };
 });
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -114,10 +116,6 @@ it("uses the loaded microphone order when recording starts before preferences hy
 
 it("clears a pending dictation result when its composer draft is cleared", async () => {
   const registry = AtomRegistry.make();
-  const draftsAtom = composerDraftsAtom as Atom.Writable<
-    Record<string, { text: string }>,
-    Record<string, { text: string }>
-  >;
   vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
     uri: "file:///voice.m4a",
     prepareToRecordAsync: async () => {},
@@ -143,15 +141,18 @@ it("clears a pending dictation result when its composer draft is cleared", async
   registry.set(localVoiceTranscriberAtom, {
     prepare: async () => ({ locale: "en-US", transcribe: async () => "hello world" }),
   });
-  registry.set(draftsAtom, { "env:thread-1": { text: "" } });
+  registry.set(composerDraftsAtom, { "env:thread-1": { text: "", attachments: [] } });
   const { session } = registry.get(voiceInputAtom);
   try {
     await session.start({
       ...createVoiceInputTarget(
         "env:thread-1",
-        () => registry.get(draftsAtom)["env:thread-1"]?.text ?? "",
+        () => registry.get(composerDraftsAtom)["env:thread-1"]?.text ?? "",
         (text) =>
-          registry.set(draftsAtom, { ...registry.get(draftsAtom), "env:thread-1": { text } }),
+          registry.set(composerDraftsAtom, {
+            ...registry.get(composerDraftsAtom),
+            "env:thread-1": { text, attachments: [] },
+          }),
         { start: 0, end: 0 },
       ),
       label: "Thread 1",
@@ -160,7 +161,7 @@ it("clears a pending dictation result when its composer draft is cleared", async
     expect(session.getSnapshot().resultsByOwner.has("env:thread-1")).toBe(true);
 
     // Clearing the draft via composerDraftsAtom automatically removes the result.
-    registry.set(draftsAtom, {});
+    registry.set(composerDraftsAtom, {});
     expect(session.getSnapshot().resultsByOwner.has("env:thread-1")).toBe(false);
   } finally {
     session.cancel();
