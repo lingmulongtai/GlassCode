@@ -652,24 +652,53 @@ internal class SelectionAwareEditText(
   // Keeps autofill services such as SMS verification codes from writing into the draft.
   override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
 
+  private var lastPlaceholderWidth = -1
+  private var lastPlaceholderText: String? = null
+  private var lastPlaceholderTextSize = Float.NaN
+  private var lastPlaceholderTypeface: Typeface? = null
+  private var lastAppliedHint: String? = null
+
   /**
    * Editable TextView hints do not ellipsize, so long placeholders wrap and grow the composer.
    * Truncate the hint to the measured width instead.
    */
   var placeholder = ""
     set(value) {
+      if (field == value) return
       field = value
       applyPlaceholder()
     }
 
   fun applyPlaceholder(availableWidth: Int = width - compoundPaddingLeft - compoundPaddingRight) {
+    val currentTextSize = paint.textSize
+    val currentTypeface = paint.typeface
+    if (
+      availableWidth == lastPlaceholderWidth &&
+      placeholder == lastPlaceholderText &&
+      currentTextSize == lastPlaceholderTextSize &&
+      currentTypeface == lastPlaceholderTypeface
+    ) {
+      return
+    }
+    lastPlaceholderWidth = availableWidth
+    lastPlaceholderText = placeholder
+    lastPlaceholderTextSize = currentTextSize
+    lastPlaceholderTypeface = currentTypeface
+
     val next =
       if (availableWidth > 0) {
         TextUtils.ellipsize(placeholder, paint, availableWidth.toFloat(), TextUtils.TruncateAt.END)
       } else {
         placeholder
       }
-    if (hint?.toString() != next.toString()) hint = next
+    val nextString = next.toString()
+    val currentHint = hint?.toString().orEmpty()
+    if (lastAppliedHint != nextString && currentHint != nextString) {
+      lastAppliedHint = nextString
+      hint = next
+    } else {
+      lastAppliedHint = nextString
+    }
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
