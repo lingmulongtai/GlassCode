@@ -341,8 +341,73 @@ export const compactBackfillFrames = (
   maxBytes?: number,
 ): string[] => loadMacosParsers().compactBackfillFrames(entries, maxBytes);
 
+const MACOS_TEMPS_SWIFT = String.raw`// Prints {"cpu":C,"gpu":C} in degrees Celsius every <seconds> from AppleSMC; no sudo needed.
+import Foundation
+import IOKit
+
+struct Vers { var major: UInt8 = 0, minor: UInt8 = 0, build: UInt8 = 0, reserved: UInt8 = 0; var release: UInt16 = 0 }
+struct PLimit { var version: UInt16 = 0, length: UInt16 = 0; var cpu: UInt32 = 0, gpu: UInt32 = 0, mem: UInt32 = 0 }
+// The padding keeps KD at the 80 bytes AppleSMC expects; at 76 bytes every call fails.
+struct KeyInfo { var dataSize: UInt32 = 0, dataType: UInt32 = 0; var attrs: UInt8 = 0, p1: UInt8 = 0, p2: UInt8 = 0, p3: UInt8 = 0 }
+typealias B32 = (UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8)
+struct KD {
+  var key: UInt32 = 0; var vers = Vers(); var pl = PLimit(); var info = KeyInfo()
+  var result: UInt8 = 0, status: UInt8 = 0, data8: UInt8 = 0; var data32: UInt32 = 0
+  var bytes: B32 = (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+}
+
+var conn: io_connect_t = 0
+let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
+guard svc != 0, IOServiceOpen(svc, mach_task_self_, 0, &conn) == KERN_SUCCESS else { exit(1) }
+func call(_ input: KD) -> KD? {
+  var i = input, o = KD(); var n = MemoryLayout<KD>.stride
+  let r = IOConnectCallStructMethod(conn, 2, &i, MemoryLayout<KD>.stride, &o, &n)
+  return r == KERN_SUCCESS && o.result == 0 ? o : nil
+}
+func fcc(_ s: String) -> UInt32 { s.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
+func name(_ v: UInt32) -> String { String(bytes: [24, 16, 8, 0].map { UInt8((v >> $0) & 255) }, encoding: .ascii) ?? "" }
+func info(_ key: UInt32) -> KeyInfo? { var a = KD(); a.key = key; a.data8 = 9; return call(a)?.info }
+func head(_ key: UInt32, _ i: KeyInfo) -> [UInt8]? {
+  var b = KD(); b.key = key; b.info = i; b.data8 = 5
+  guard let r = call(b) else { return nil }
+  return withUnsafeBytes(of: r.bytes) { Array($0[0..<4]) }
+}
+func celsius(_ key: UInt32, _ i: KeyInfo) -> Float? {
+  guard let b = head(key, i) else { return nil }
+  var f: Float = 0
+  withUnsafeMutableBytes(of: &f) { $0.copyBytes(from: b) }
+  // Idle P-core sensors report junk such as 0.0-8.4.
+  return f > 20 && f < 150 ? f : nil
+}
+
+let countKey = fcc("#KEY")
+guard let ci = info(countKey), let cb = head(countKey, ci) else { exit(1) }
+let count = cb.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+// shortcut: Tp/Te (CPU) and Tg (GPU) are the M1/M2 key families; other chips report null until mapped.
+var cpuKeys: [(UInt32, KeyInfo)] = [], gpuKeys: [(UInt32, KeyInfo)] = []
+for index in 0..<count {
+  var a = KD(); a.data8 = 8; a.data32 = index
+  guard let r = call(a) else { continue }
+  let n = name(r.key)
+  guard n.hasPrefix("Tp") || n.hasPrefix("Te") || n.hasPrefix("Tg"),
+        let i = info(r.key), name(i.dataType) == "flt ", i.dataSize == 4 else { continue }
+  if n.hasPrefix("Tg") { gpuKeys.append((r.key, i)) } else { cpuKeys.append((r.key, i)) }
+}
+
+let seconds = Double(CommandLine.arguments.dropFirst().first ?? "") ?? 2
+setvbuf(stdout, nil, _IOLBF, 0)
+func hottest(_ keys: [(UInt32, KeyInfo)]) -> String {
+  guard let v = keys.compactMap({ celsius($0.0, $0.1) }).max() else { return "null" }
+  return String(format: "%.1f", v)
+}
+while getppid() != 1 {
+  print("{\"cpu\":\(hottest(cpuKeys)),\"gpu\":\(hottest(gpuKeys))}")
+  Thread.sleep(forTimeInterval: seconds)
+}
+`;
+
 const MACOS_RECORDER_RUNTIME_JS = String.raw`
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -357,6 +422,34 @@ const VERSION_FILE = path.join(DIR, "version");
 const FRAMES_FILE = path.join(DIR, "frames.log");
 const PID_FILE = path.join(DIR, "recorder.pid");
 const HEARTBEAT_FILE = path.join(DIR, "viewer.heartbeat");
+const TEMPS_SWIFT = __TEMPS_SWIFT__;
+const TEMPS_BIN = path.join(DIR, "temps-" + SCRIPT_VERSION);
+let temps = { cpu: null, gpu: null };
+
+// Compiles the SMC reader once, then keeps it running; it exits when this recorder dies.
+function startTemps() {
+  const run = () => {
+    const child = spawn(TEMPS_BIN, [String(INTERVAL_MS / 1000)], { stdio: ["ignore", "pipe", "ignore"] });
+    let buf = "";
+    child.stdout.on("data", (chunk) => {
+      buf += chunk;
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      try { if (lines.length > 0) temps = JSON.parse(lines[lines.length - 1]); } catch {}
+    });
+    child.on("error", () => {});
+  };
+  if (fs.existsSync(TEMPS_BIN)) return run();
+  // swiftc without the Command Line Tools opens an install dialog, so check for them first.
+  execFile("xcode-select", ["-p"], (noTools) => {
+    if (noTools) return;
+    const src = path.join(DIR, "temps.swift");
+    try { fs.writeFileSync(src, TEMPS_SWIFT); } catch { return; }
+    execFile("swiftc", ["-O", src, "-o", TEMPS_BIN], { timeout: 180000 }, (failed) => {
+      if (!failed) run();
+    });
+  });
+}
 
 __PARSERS__
 
@@ -481,7 +574,7 @@ function collectSample(staticInfo, prev) {
     static: staticInfo,
     uptime: Math.floor(os.uptime()),
     processes: ps.processes,
-    cpu,
+    cpu: { ...cpu, temp: temps.cpu },
     mem: { used: memUsed, total: staticInfo.memTotal },
     disk: {
       read: Math.max(0, Math.round((1000 * (nowDisk.readBytes - prev.disk.readBytes)) / elapsedMs)),
@@ -493,7 +586,7 @@ function collectSample(staticInfo, prev) {
       down: Math.max(0, Math.round((1000 * (nowNet.rx - prev.net.rx)) / elapsedMs)),
       up: Math.max(0, Math.round((1000 * (nowNet.tx - prev.net.tx)) / elapsedMs)),
     },
-    gpu,
+    gpu: gpu ? { ...gpu, temp: temps.gpu ?? gpu.temp } : gpu,
     battery,
     top: ps.top,
     sampleMs: Date.now() - started,
@@ -553,6 +646,7 @@ async function runRecord() {
     .slice(-HISTORY_LIMIT)
     .map((e) => e.t + " " + e.b64);
 
+  startTemps();
   const staticInfo = collectStaticInfo();
   let prev = {
     cpus: os.cpus(),
@@ -657,7 +751,8 @@ if (isMain) {
   } else if (mode === "view") {
     void runView(currentFile);
   } else {
-    void runRecord();
+    // The temperature helper's pipe would otherwise keep a stopped recorder alive.
+    void runRecord().then(() => process.exit(0));
   }
 }
 `;
@@ -674,5 +769,6 @@ export function buildMacosSystemMonitorScript(options: {
     .replace("__HISTORY__", String(Math.round(options.historyLimit)))
     .replace("__VERSION__", options.version)
     .replace("__PARSERS__", MACOS_PARSERS_JS)
+    .replace("__TEMPS_SWIFT__", () => JSON.stringify(MACOS_TEMPS_SWIFT))
     .trimStart();
 }
