@@ -1,3 +1,4 @@
+import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -24,7 +25,12 @@ vi.mock("expo-audio", () => ({
   setIsAudioActiveAsync: async () => {},
 }));
 vi.mock("../../native/voiceRecorder", () => ({ createVoiceRecorder: vi.fn() }));
-vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: async () => null }));
+const voiceMocks = vi.hoisted(() => ({
+  getLocalVoiceTranscriber: vi.fn<() => Promise<VoiceTranscriber | null>>(async () => null),
+}));
+vi.mock("../../native/voiceTranscription", () => ({
+  getLocalVoiceTranscriber: voiceMocks.getLocalVoiceTranscriber,
+}));
 vi.mock("../../state/preferences", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return { mobilePreferencesAtom: Atom.make(AsyncResult.initial()) };
@@ -35,9 +41,21 @@ vi.mock("../../state/use-composer-drafts", async () => {
     composerDraftsAtom: Atom.make<Record<string, { text: string; attachments: readonly [] }>>({}),
   };
 });
+vi.mock("../../state/shell", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const Option = await import("effect/Option");
+  return {
+    environmentShell: {
+      stateValueAtom: Atom.family(() => Atom.make({ snapshot: Option.none() })),
+    },
+  };
+});
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { voiceRouteAtom: Atom.make(null) };
+  return {
+    voiceRouteAtom: Atom.make(null),
+    deviceVoiceCleanupAtom: Atom.make(null),
+  };
 });
 
 import { setAudioModeAsync } from "expo-audio";
@@ -166,5 +184,24 @@ it("clears a pending dictation result when its composer draft is cleared", async
   } finally {
     session.cancel();
     registry.dispose();
+  }
+});
+
+it("defers the initial local voice availability probe past cold-start mount", async () => {
+  vi.useFakeTimers();
+  const registry = AtomRegistry.make();
+  const probe = { prepare: async () => ({ locale: "ja-JP", transcribe: async () => "" }) };
+  voiceMocks.getLocalVoiceTranscriber.mockClear();
+  voiceMocks.getLocalVoiceTranscriber.mockResolvedValueOnce(probe);
+  try {
+    expect(registry.get(localVoiceTranscriberAtom)).toBe("checking");
+    expect(voiceMocks.getLocalVoiceTranscriber).not.toHaveBeenCalled();
+
+    await vi.runOnlyPendingTimersAsync();
+    expect(voiceMocks.getLocalVoiceTranscriber).toHaveBeenCalledTimes(1);
+    expect(registry.get(localVoiceTranscriberAtom)).toBe(probe);
+  } finally {
+    registry.dispose();
+    vi.useRealTimers();
   }
 });
