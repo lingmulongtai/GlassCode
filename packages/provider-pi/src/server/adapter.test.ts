@@ -30,6 +30,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -1221,6 +1222,71 @@ describe("PiAdapterV2", () => {
         assert.include(message, attachment.id);
       }
       assert.equal((message.match(/unavailable/g) ?? []).length, 3);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("only inlines native image attachments and leaves image-typed files path-only", () =>
+    Effect.gen(function* () {
+      const host = yield* ProviderHost.ProviderHost;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const readPaths: Array<string> = [];
+      const fake = yield* makeFakePi;
+      const imageAttachment: ChatAttachment = {
+        id: ChatAttachmentId.make("native-png"),
+        type: "image",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      };
+      const fileAttachments: ReadonlyArray<ChatAttachment> = [
+        {
+          id: ChatAttachmentId.make("raw-dng"),
+          type: "file",
+          name: "photo.dng",
+          mimeType: "image/tiff",
+          sizeBytes: 120 * 1024 * 1024,
+        },
+        {
+          id: ChatAttachmentId.make("vector-svg"),
+          type: "file",
+          name: "diagram.svg",
+          mimeType: "image/svg+xml",
+          sizeBytes: 1024,
+        },
+      ];
+      const imagePath = host.resolveAttachmentPath(imageAttachment)!;
+      yield* fileSystem.makeDirectory(path.dirname(imagePath), { recursive: true });
+      yield* fileSystem.writeFile(imagePath, new Uint8Array([1, 2, 3]));
+      const { runtime } = yield* openRuntime(fake).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          readFile: (path) =>
+            Effect.sync(() => {
+              readPaths.push(path);
+            }).pipe(Effect.andThen(fileSystem.readFile(path))),
+        }),
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+
+      yield* startTurn(runtime, providerThread, "default", [imageAttachment, ...fileAttachments]);
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.deepEqual(readPaths, [imagePath]);
+      assert.deepEqual(prompt["images"], [
+        {
+          type: "image",
+          data: Buffer.from([1, 2, 3]).toString("base64"),
+          mimeType: "image/png",
+        },
+      ]);
+      const message = String(prompt["message"]);
+      for (const attachment of fileAttachments) {
+        assert.include(message, host.resolveAttachmentPath(attachment)!);
+      }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
