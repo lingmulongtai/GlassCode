@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.29"
+            VERSION="2.4.30"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -344,8 +344,8 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **Compact Glass Agents Sheet**: The Agents sheet opens only as tall as its list and sits on blurred Liquid Glass over the wallpaper instead of a flat navy panel. Longer lists grow the sheet and scroll.
-          - **System Monitor on Mac & Recorded History**: Usage > System works with Mac computers too, opens with the last few minutes already graphed and reconnects in about a second.
+          - **CPU & GPU Temperature**: Usage > System graphs CPU and GPU temperature next to the other stats, recorded with the rest of the history on Windows PCs and Apple Silicon Macs. No admin rights needed.
+          - **Compact Glass Agents Sheet**: The Agents sheet opens only as tall as its list, on blurred Liquid Glass instead of a flat navy panel.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
