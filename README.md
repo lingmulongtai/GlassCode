@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.32)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.33)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,7 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
-- **In-Composer Dictation, Model Popover & Perf (`v2.4.32`)**: Displays auto-scrolling multi-line live dictation directly inside the composer (hiding the floating pill on the active thread), unlocks `Fun-ASR Nano Multilingual` and `SenseVoice Small` for Japanese dictation with faster voice startup and inline cleanup skip, adds a compact anchored Liquid Glass model quick popover (favorites, draggable Thinking/Effort bar, Fast/Ultracode toggles), darkens dark-theme Android sheet scrims, optimizes Liquid Glass/cold-start/tab-switching performance and crash resilience, unifies Android thread action menus, and raises direct/LAN/Tailscale file attachments to 2 GiB.
+- **In-Composer Dictation, Model Popover & Perf (`v2.4.33`)**: Displays auto-scrolling multi-line live dictation directly inside the composer (hiding the floating pill on the active thread), unlocks `Fun-ASR Nano Multilingual` and `SenseVoice Small` for Japanese dictation with faster voice startup and inline cleanup skip, adds a compact anchored Liquid Glass model quick popover (favorites, draggable Thinking/Effort bar, Fast/Ultracode toggles), darkens dark-theme Android sheet scrims, optimizes Liquid Glass/cold-start/tab-switching performance and crash resilience, unifies Android thread action menus, and raises direct/LAN/Tailscale file attachments to 2 GiB.
 - **Notifications, Voice & Liquid Glass Polish (`v2.4.31`)**: Adds local active-run and quota limit/reset notifications with per-kind toggles in Settings > Notifications, dictation language lock, live partial ticker, custom dictionary and send/resume actions, determinate upload progress rings, expandable Liquid Glass sheets, spring-animated menus, and WebView crash recovery.
 - **CPU & GPU Temperature (`v2.4.30`)**: Usage > System graphs CPU and GPU temperature from Windows PCs and Apple Silicon Macs, with the recorded history.
 
@@ -254,7 +254,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.32.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.33.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
