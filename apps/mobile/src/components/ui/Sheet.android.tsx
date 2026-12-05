@@ -6,6 +6,7 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { AppBar } from "./AppBar";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassSurface } from "./GlassSurface";
+import { resolveAndroidSheetGlassScrimColor } from "./sheetGlassScrim";
 import { useHeaderCornerRadius } from "./splitHeaderCorners";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { ScreenContent } from "./ScreenContent";
@@ -18,6 +19,7 @@ export function Sheet(props: SheetProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const radius = useHeaderCornerRadius();
+  const scrimColor = resolveAndroidSheetGlassScrimColor(isDark);
   const [isOpen, setIsOpen] = useState(true);
   return (
     <FormSheet
@@ -47,6 +49,19 @@ export function Sheet(props: SheetProps) {
             tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
             style={StyleSheet.absoluteFill}
           >
+            {scrimColor ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    backgroundColor: scrimColor,
+                    borderTopLeftRadius: radius,
+                    borderTopRightRadius: radius,
+                  },
+                ]}
+              />
+            ) : null}
             <AppBar
               sheet
               title={props.title}

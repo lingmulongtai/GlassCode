@@ -1,8 +1,11 @@
+import { StyleSheet, View } from "react-native";
+
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassSurface } from "./GlassSurface";
+import { resolveAndroidSheetGlassScrimColor } from "./sheetGlassScrim";
 import { useHeaderCornerRadius } from "./splitHeaderCorners";
 import type { SheetGlassRootProps } from "./SheetGlassRoot.types";
 export type { SheetGlassRootProps } from "./SheetGlassRoot.types";
@@ -11,6 +14,7 @@ export function SheetGlassRoot({ children, className, style }: SheetGlassRootPro
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const radius = useHeaderCornerRadius();
+  const scrimColor = resolveAndroidSheetGlassScrimColor(isDark);
   return (
     <BottomSheetContext value>
       <GlassSurface
@@ -30,6 +34,19 @@ export function SheetGlassRoot({ children, className, style }: SheetGlassRootPro
         style={style}
       >
         <NativeStackScreenOptions options={{ sheetCornerRadius: radius }} />
+        {scrimColor ? (
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor: scrimColor,
+                borderTopLeftRadius: radius,
+                borderTopRightRadius: radius,
+              },
+            ]}
+          />
+        ) : null}
         {children}
       </GlassSurface>
     </BottomSheetContext>
