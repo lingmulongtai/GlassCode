@@ -21,23 +21,6 @@ const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-s
 const generatedAsciiAnimalsRoot = path.join(__dirname, ".generated", "ascii-animals");
 
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
-const existingGetTransformOptions = config.transformer?.getTransformOptions;
-config.transformer = {
-  ...config.transformer,
-  getTransformOptions: async (...args) => {
-    const existing = existingGetTransformOptions
-      ? await existingGetTransformOptions(...args)
-      : undefined;
-    return {
-      ...existing,
-      transform: {
-        ...existing?.transform,
-        experimentalImportSupport: false,
-        inlineRequires: true,
-      },
-    };
-  },
-};
 config.resolver = {
   ...config.resolver,
   blockList: [
