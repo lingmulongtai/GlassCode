@@ -43,6 +43,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 @Stable
 class ComposeGlassBackdrop internal constructor(internal val layer: GraphicsLayer) {
@@ -88,13 +89,67 @@ private class ComposePositionHolder {
   var coordinateRoot by mutableStateOf<LayoutCoordinates?>(null)
 }
 
-private class ComposeSurfaceDrawCache {
+private class ComposeContentConsumerHolder {
+  var registration: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
+}
+
+internal data class ComposeBlurLayerCacheKey(
+  val isLocal: Boolean,
+  val wallpaperVersion: Long,
+  val contentVersion: Long,
+  val localGeneration: Int,
+  val windowX: Int,
+  val windowY: Int,
+  val width: Int,
+  val height: Int,
+  val settingsRevision: Long,
+  val localOffsetXBits: Int = 0,
+  val localOffsetYBits: Int = 0,
+  val blurRadiusCentiPx: Int = 0,
+  val windowTokenIdentity: Int = 0,
+)
+
+internal class ComposeSurfaceDrawCache {
   private var blurRadius = -1f
   private var blurEffect: BlurEffect? = null
   private var rimWidth = -1f
   private var rimHeight = -1f
   private var rimColor = Color.Unspecified
   private var rimBrush: Brush? = null
+  private var ambientWidth = -1f
+  private var ambientHeight = -1f
+  private var ambientBrush: Brush? = null
+  private var hasAssignedRenderEffect = false
+  private var lastRenderEffect: androidx.compose.ui.graphics.RenderEffect? = null
+  private var hasRecordedBlurLayer = false
+  private var lastBlurKey: ComposeBlurLayerCacheKey? = null
+  var lastUsedPreBlurredWallpaper = false
+    private set
+
+  fun shouldRecordBlurLayer(key: ComposeBlurLayerCacheKey): Boolean =
+    !hasRecordedBlurLayer || lastBlurKey != key
+
+  fun markBlurLayerRecorded(key: ComposeBlurLayerCacheKey, usedPreBlurredWallpaper: Boolean = false) {
+    lastBlurKey = key
+    lastUsedPreBlurredWallpaper = usedPreBlurredWallpaper
+    hasRecordedBlurLayer = true
+  }
+
+  fun invalidateBlurLayer() {
+    hasRecordedBlurLayer = false
+    lastBlurKey = null
+    lastUsedPreBlurredWallpaper = false
+  }
+
+  fun applyRenderEffectIfChanged(
+    layer: GraphicsLayer,
+    effect: androidx.compose.ui.graphics.RenderEffect?,
+  ) {
+    if (hasAssignedRenderEffect && lastRenderEffect === effect) return
+    hasAssignedRenderEffect = true
+    lastRenderEffect = effect
+    layer.renderEffect = effect
+  }
 
   fun fallbackBlur(radius: Float): BlurEffect {
     val existing = blurEffect
@@ -102,6 +157,24 @@ private class ComposeSurfaceDrawCache {
     return BlurEffect(radius, radius, TileMode.Clamp).also {
       blurRadius = radius
       blurEffect = it
+    }
+  }
+
+  fun contentAmbientBrush(width: Float, height: Float): Brush {
+    val existing = ambientBrush
+    if (existing != null && ambientWidth == width && ambientHeight == height) {
+      return existing
+    }
+    return Brush.linearGradient(
+      0f to Color.White.copy(alpha = 0.08f),
+      0.5f to Color(0xFF0E121E).copy(alpha = 0.04f),
+      1f to Color.White.copy(alpha = 0.06f),
+      start = Offset.Zero,
+      end = Offset(width, height),
+    ).also {
+      ambientWidth = width
+      ambientHeight = height
+      ambientBrush = it
     }
   }
 
@@ -175,6 +248,8 @@ fun ComposeGlassSurface(
   val hostLoc = remember { IntArray(2) }
   val outlinePath = remember { Path() }
   val hostView = LocalView.current
+  val hostVisible = LocalGlassHostVisible.current
+  val contentConsumerHolder = remember { ComposeContentConsumerHolder() }
   val nativeSlot = T3GlassBackdropRegistry.slotFor(nativeChannel)
   val insideBackdropScope = remember(hostView) {
     var current = hostView.parent
@@ -189,20 +264,26 @@ fun ComposeGlassSurface(
     found
   }
   var backdropTick by remember { mutableIntStateOf(0) }
-  DisposableEffect(nativeChannel, insideBackdropScope) {
-    if (nativeChannel == GlassBackdropChannel.NONE) {
+  DisposableEffect(nativeChannel, insideBackdropScope, hostVisible) {
+    if (nativeChannel == GlassBackdropChannel.NONE || !hostVisible) {
+      contentConsumerHolder.registration = null
       onDispose {}
     } else {
-      val removeWallpaper = T3GlassBackdropRegistry.wallpaper.addListener { backdropTick++ }
-      val removeContent =
+      val wallpaperReg = T3GlassBackdropRegistry.wallpaper.registerConsumer(visible = true) {
+        backdropTick++
+      }
+      val contentReg =
         if (nativeChannel == GlassBackdropChannel.CONTENT && !insideBackdropScope) {
-          T3GlassBackdropRegistry.content.addListener { backdropTick++ }
+          T3GlassBackdropRegistry.content.registerConsumer(visible = true) { backdropTick++ }
         } else {
           null
         }
+      contentConsumerHolder.registration = contentReg
+      backdropTick++
       onDispose {
-        removeWallpaper()
-        removeContent?.invoke()
+        contentConsumerHolder.registration = null
+        wallpaperReg.dispose()
+        contentReg?.dispose()
       }
     }
   }
@@ -232,6 +313,8 @@ fun ComposeGlassSurface(
             nativeSlot
           },
           hostView = hostView,
+          hostVisible = hostVisible,
+          contentConsumer = contentConsumerHolder.registration,
           hostLoc = hostLoc,
           position = position,
           blurLayer = blurLayer,
@@ -260,6 +343,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   localBackdrop: ComposeGlassBackdrop?,
   nativeSlot: T3GlassBackdropRegistry.Slot?,
   hostView: View,
+  hostVisible: Boolean,
+  contentConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration?,
   hostLoc: IntArray,
   position: ComposePositionHolder,
   blurLayer: GraphicsLayer,
@@ -278,10 +363,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   val consumerH = size.height.toInt().coerceAtLeast(1)
   var consumerX = 0
   var consumerY = 0
-  val hasContent = if (!canSampleLocal && nativeSlot?.channel == GlassBackdropChannel.CONTENT) {
+  if (!canSampleLocal && nativeSlot != null) {
     hostView.getLocationInWindow(hostLoc)
     consumerX = hostLoc[0] + position.value.x.toInt()
     consumerY = hostLoc[1] + position.value.y.toInt()
+  }
+  val hasContent = if (!canSampleLocal && nativeSlot?.channel == GlassBackdropChannel.CONTENT) {
     T3GlassBackdropRegistry.hasDrawableContent(
       consumerX,
       consumerY,
@@ -294,17 +381,123 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   }
   val canSampleNative = !canSampleLocal && (hasWallpaper || hasContent)
 
-  if (!canSampleLocal && !canSampleNative) return false
+  val radius = material.frost.dp.toPx()
+  if (contentConsumer != null) {
+    val bleedPx = (radius * 2.5f).toInt().coerceAtLeast(32)
+    val isConsumerVisible =
+      hostVisible && hostView.isAttachedToWindow && hostView.windowVisibility == View.VISIBLE && hostView.isShown
+    contentConsumer.updateBounds(
+      windowX = consumerX,
+      windowY = consumerY,
+      width = consumerW,
+      height = consumerH,
+      bleedPx = bleedPx,
+      visible = isConsumerVisible,
+      windowToken = hostView.windowToken,
+    )
+  }
+
+  if (!canSampleLocal && !canSampleNative) {
+    drawCache.invalidateBlurLayer()
+    return false
+  }
 
   return runCatching {
-    val radius = material.frost.dp.toPx()
+    val settingsRevision = T3GlassRuntimeState.revision
+    val canPreBlurWallpaper =
+      !canSampleLocal && hasWallpaper && !hasContent && radius > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var usedPreBlurredWallpaper = false
+
+    val activeLocalBackdrop = if (canSampleLocal) localBackdrop else null
+    if (activeLocalBackdrop != null) {
+      val localGen = activeLocalBackdrop.generation
+      val offset = position.value - activeLocalBackdrop.originInRoot
+      val cacheKey = ComposeBlurLayerCacheKey(
+        isLocal = true,
+        wallpaperVersion = -1L,
+        contentVersion = -1L,
+        localGeneration = localGen,
+        windowX = 0,
+        windowY = 0,
+        width = consumerW,
+        height = consumerH,
+        settingsRevision = settingsRevision,
+        localOffsetXBits = offset.x.toRawBits(),
+        localOffsetYBits = offset.y.toRawBits(),
+      )
+      if (drawCache.shouldRecordBlurLayer(cacheKey)) {
+        blurLayer.record { translate(-offset.x, -offset.y) { drawLayer(activeLocalBackdrop.layer) } }
+        drawCache.markBlurLayerRecorded(cacheKey, usedPreBlurredWallpaper = false)
+      }
+    } else if (canSampleNative) {
+      val wallpaperVersion = if (hasWallpaper) wallpaperSlot.version else -1L
+      val contentVersion = if (hasContent) T3GlassBackdropRegistry.content.version else -1L
+      val blurKey = if (canPreBlurWallpaper) (radius.coerceAtLeast(0f) * 100f).roundToInt() else 0
+      val cacheKey = ComposeBlurLayerCacheKey(
+        isLocal = false,
+        wallpaperVersion = wallpaperVersion,
+        contentVersion = contentVersion,
+        localGeneration = -1,
+        windowX = consumerX,
+        windowY = consumerY,
+        width = consumerW,
+        height = consumerH,
+        settingsRevision = settingsRevision,
+        blurRadiusCentiPx = blurKey,
+        windowTokenIdentity = System.identityHashCode(hostView.windowToken),
+      )
+      if (drawCache.shouldRecordBlurLayer(cacheKey)) {
+        var recorded = false
+        blurLayer.record {
+          if (!hasWallpaper && hasContent) {
+            drawRect(brush = drawCache.contentAmbientBrush(size.width, size.height))
+          }
+          drawIntoCanvas { canvas ->
+            if (canvas.nativeCanvas.isHardwareAccelerated) {
+              var anyDrawn = false
+              if (hasWallpaper) {
+                if (canPreBlurWallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                  usedPreBlurredWallpaper =
+                    wallpaperSlot.drawBlurredInto(canvas.nativeCanvas, consumerX, consumerY, radius)
+                }
+                if (usedPreBlurredWallpaper) {
+                  anyDrawn = true
+                } else {
+                  anyDrawn = wallpaperSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
+                }
+              }
+              if (hasContent) {
+                anyDrawn = T3GlassBackdropRegistry.drawContentInto(
+                  canvas = canvas.nativeCanvas,
+                  consumerWindowX = consumerX,
+                  consumerWindowY = consumerY,
+                  consumerWidth = consumerW,
+                  consumerHeight = consumerH,
+                  consumerWindowToken = hostView.windowToken,
+                ) || anyDrawn
+              }
+              recorded = anyDrawn
+            }
+          }
+        }
+        if (!recorded) {
+          drawCache.invalidateBlurLayer()
+          return@runCatching false
+        }
+        drawCache.markBlurLayerRecorded(cacheKey, usedPreBlurredWallpaper = usedPreBlurredWallpaper)
+      } else {
+        usedPreBlurredWallpaper = drawCache.lastUsedPreBlurredWallpaper
+      }
+    }
+
+    val lensBlur = if (usedPreBlurredWallpaper) 0f else radius
     val rounded = (outline as? Outline.Rounded)?.roundRect
     val uniformCorners = rounded == null || (
       rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
         rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius &&
         rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
       )
-    blurLayer.renderEffect = if (
+    val nextRenderEffect = if (
       lens != null &&
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       material.bend > 0f &&
@@ -318,7 +511,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         topRight = rounded?.topRightCornerRadius?.x ?: 0f,
         bottomRight = rounded?.bottomRightCornerRadius?.x ?: 0f,
         bottomLeft = rounded?.bottomLeftCornerRadius?.x ?: 0f,
-        blur = radius,
+        blur = lensBlur,
         bend = material.bend,
         dispersion = material.dispersion,
         rimShine = material.shine,
@@ -326,53 +519,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
         density = density,
         reach = material.reach,
       )
-    } else if (radius > 0f) {
-      drawCache.fallbackBlur(radius)
+    } else if (lensBlur > 0f) {
+      drawCache.fallbackBlur(lensBlur)
     } else {
       null
     }
-
-    var recorded = false
-    if (canSampleLocal && localBackdrop != null) {
-      localBackdrop.generation
-      val offset = position.value - localBackdrop.originInRoot
-      blurLayer.record { translate(-offset.x, -offset.y) { drawLayer(localBackdrop.layer) } }
-      recorded = true
-    } else if (canSampleNative) {
-      blurLayer.record {
-        if (!hasWallpaper && hasContent) {
-          drawRect(
-            brush = Brush.linearGradient(
-              0f to Color.White.copy(alpha = 0.08f),
-              0.5f to Color(0xFF0E121E).copy(alpha = 0.04f),
-              1f to Color.White.copy(alpha = 0.06f),
-              start = Offset.Zero,
-              end = Offset(size.width, size.height),
-            ),
-          )
-        }
-        drawIntoCanvas { canvas ->
-          if (canvas.nativeCanvas.isHardwareAccelerated) {
-            var anyDrawn = false
-            if (hasWallpaper) {
-              anyDrawn = wallpaperSlot.drawInto(canvas.nativeCanvas, consumerX, consumerY) || anyDrawn
-            }
-            if (hasContent) {
-              anyDrawn = T3GlassBackdropRegistry.drawContentInto(
-                canvas = canvas.nativeCanvas,
-                consumerWindowX = consumerX,
-                consumerWindowY = consumerY,
-                consumerWidth = consumerW,
-                consumerHeight = consumerH,
-                consumerWindowToken = hostView.windowToken,
-              ) || anyDrawn
-            }
-            recorded = anyDrawn
-          }
-        }
-      }
-    }
-    if (!recorded) return@runCatching false
+    drawCache.applyRenderEffectIfChanged(blurLayer, nextRenderEffect)
 
     clipPath(path) {
       drawLayer(blurLayer)

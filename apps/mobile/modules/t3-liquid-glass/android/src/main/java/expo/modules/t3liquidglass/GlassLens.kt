@@ -3,6 +3,7 @@ package expo.modules.t3liquidglass
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -10,10 +11,8 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 /** Native Android 13+ AGSL backdrop lens ported from CodexBar-android / LiquidGlass-Android-Kit. */
 @RequiresApi(33)
 class GlassLens {
-  private val shader: RuntimeShader? by lazy(LazyThreadSafetyMode.NONE) {
-    runCatching { RuntimeShader(SOURCE) }
-      .onFailure { Log.e("T3GlassLens", "AGSL lens failed to compile; falling back to blur", it) }
-      .getOrNull()
+  private val fallbackShader: RuntimeShader? by lazy(LazyThreadSafetyMode.NONE) {
+    compileShader()
   }
   private var previous: Parameters? = null
   private var cachedAndroidEffect: RenderEffect? = null
@@ -54,11 +53,16 @@ class GlassLens {
     coordOffsetY: Float = 0f,
     reach: Float = 1f,
   ): RenderEffect? {
-    val activeShader = shader ?: return if (blur > 0f) {
-      RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
-    } else {
-      null
-    }
+    val activeShader =
+      if (Looper.myLooper() == Looper.getMainLooper()) {
+        acquireSharedUiShader()
+      } else {
+        fallbackShader
+      } ?: return if (blur > 0f) {
+        RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
+      } else {
+        null
+      }
     if (width <= 1f || height <= 1f || nodeHeight <= 1f) return null
     val clampedReach = reach.coerceIn(0.25f, 6f)
     val parameters = Parameters(
@@ -144,6 +148,24 @@ class GlassLens {
   }
 
   private companion object {
+    private var uiThreadShaderAttempted = false
+    private var uiThreadShader: RuntimeShader? = null
+
+    private fun compileShader(): RuntimeShader? =
+      runCatching { RuntimeShader(SOURCE) }
+        .onFailure { Log.e("T3GlassLens", "AGSL lens failed to compile; falling back to blur", it) }
+        .getOrNull()
+
+    // RenderEffect.createRuntimeShaderEffect snapshots uniform values into SkData at creation time,
+    // so UI-thread callers can safely share one compiled RuntimeShader program across all lenses.
+    private fun acquireSharedUiShader(): RuntimeShader? {
+      if (!uiThreadShaderAttempted) {
+        uiThreadShaderAttempted = true
+        uiThreadShader = compileShader()
+      }
+      return uiThreadShader
+    }
+
     const val SOURCE = """
       uniform shader backdrop;
       uniform float2 panelSize;

@@ -24,6 +24,50 @@ import kotlin.math.roundToInt
 internal fun isUnitGlassScale(scaleX: Float, scaleY: Float): Boolean =
   abs(scaleX - 1f) <= 0.0005f && abs(scaleY - 1f) <= 0.0005f
 
+internal data class GlassViewportSlice(
+  val sliceTop: Int,
+  val sliceHeight: Int,
+  val isSliced: Boolean,
+)
+
+internal fun computeQuantizedViewportSlice(
+  viewWindowY: Int,
+  viewHeight: Int,
+  screenHeight: Int,
+  bleedPx: Int,
+  previousSliceTop: Int = -1,
+  previousSliceHeight: Int = 0,
+  quantumPx: Int = 128,
+): GlassViewportSlice {
+  if (viewHeight <= 0) return GlassViewportSlice(0, 0, false)
+  val q = quantumPx.coerceAtLeast(1)
+  val safeBleed = bleedPx.coerceAtLeast(0)
+  val rawTop = (-viewWindowY - safeBleed).coerceIn(0, viewHeight)
+  val rawBottom = (screenHeight - viewWindowY + safeBleed).coerceIn(0, viewHeight)
+  val useViewportSlice = viewHeight > screenHeight + safeBleed * 2 + q * 2 && rawBottom > rawTop
+  if (!useViewportSlice) {
+    return GlassViewportSlice(0, viewHeight, false)
+  }
+  if (
+    previousSliceTop >= 0 &&
+    previousSliceHeight > 0 &&
+    previousSliceTop + previousSliceHeight <= viewHeight &&
+    rawTop >= previousSliceTop &&
+    rawBottom <= previousSliceTop + previousSliceHeight
+  ) {
+    return GlassViewportSlice(previousSliceTop, previousSliceHeight, true)
+  }
+  val paddedTop = (rawTop - q).coerceAtLeast(0)
+  val paddedBottom = (rawBottom + q).coerceAtMost(viewHeight)
+  val qTop = ((paddedTop / q) * q).coerceIn(0, (viewHeight - 1).coerceAtLeast(0))
+  val qBottom = (((paddedBottom + q - 1) / q) * q).coerceIn((qTop + 1).coerceAtMost(viewHeight), viewHeight)
+  return GlassViewportSlice(
+    sliceTop = qTop,
+    sliceHeight = (qBottom - qTop).coerceAtLeast(1),
+    isSliced = true,
+  )
+}
+
 /**
  * Native AGSL Liquid Glass container for React Native panels, cards, headers, composer, and pills.
  * Android 13+ uses real hardware RenderNode + Glisse AGSL refraction; Android 12 uses blur;
@@ -198,6 +242,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedAmbientColor: Int = 0
   private var cachedSliceTop: Int = 0
   private var cachedSliceH: Int = 0
+  private var cachedUsedPreBlurredWallpaper: Boolean = false
   private var cachedEffectValid: Boolean = false
   private var cachedRenderEffect: RenderEffect? = null
   private var cachedEffectW: Float = -1f
@@ -208,6 +253,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedEffectBl: Float = -1f
   private var cachedEffectDensity: Float = -1f
   private var cachedEffectReach: Float = -1f
+  private var cachedEffectBlur: Float = -1f
   private var cachedEffectStyleRevision: Long = -1L
   private var cachedEffectPropRevision: Long = -1L
   private var cachedEffectSliceH: Int = -1
@@ -222,14 +268,15 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedRimW: Float = -1f
   private var cachedRimH: Float = -1f
   private var cachedRimColor: Int = 0
+  private var lastConsumerBleedPx: Int = 32
   private val lensNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassSurfaceLens") else null
   private val lens: GlassLens? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens() else null
 
   private var removeStyleListener: (() -> Unit)? = null
-  private var removeWallpaperListener: (() -> Unit)? = null
-  private var removeContentListener: (() -> Unit)? = null
+  private var wallpaperConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
+  private var contentConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
 
   private fun markVisualDirty() {
     localPropRevision += 1L
@@ -239,34 +286,45 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     invalidate()
   }
 
-  private fun hasScaleTransformInChain(): Boolean {
-    var current: View? = this
-    while (current != null) {
-      if (!isUnitGlassScale(current.scaleX, current.scaleY)) return true
-      current = current.parent as? View
-    }
-    return false
+  private fun isConsumerVisible(): Boolean =
+    isAttachedToWindow && isShown && windowVisibility == View.VISIBLE
+
+  private fun syncConsumerVisibility() {
+    val visible = isConsumerVisible()
+    wallpaperConsumer?.setVisible(visible)
+    contentConsumer?.setVisible(visible)
   }
 
-  // Pin backdrop sampling to the resting layout origin while an ancestor animates scale around a
-  // corner/edge pivot so OnPreDrawListener does not invalidate and re-record lensNode each frame.
+  // Single ancestor walk combining scale detection and window-location accumulation so
+  // OnPreDrawListener avoids walking the View hierarchy twice per frame.
   private fun resolveBackdropWindowLocation(out: IntArray) {
-    if (!hasScaleTransformInChain()) {
-      getLocationInWindow(out)
-      return
-    }
     var x = 0f
     var y = 0f
+    var hasScale = !isUnitGlassScale(scaleX, scaleY)
+    var hasRotation = rotation != 0f || rotationX != 0f || rotationY != 0f
     var current: View = this
     while (true) {
       val parentView = current.parent as? View ?: break
+      val unitScale = isUnitGlassScale(current.scaleX, current.scaleY)
+      if (!unitScale) hasScale = true
+      if (current.rotation != 0f || current.rotationX != 0f || current.rotationY != 0f) {
+        hasRotation = true
+      }
       x += current.left - parentView.scrollX
       y += current.top - parentView.scrollY
-      if (isUnitGlassScale(current.scaleX, current.scaleY)) {
+      if (unitScale) {
         x += current.translationX
         y += current.translationY
       }
       current = parentView
+    }
+    if (!isUnitGlassScale(current.scaleX, current.scaleY)) hasScale = true
+    if (current.rotation != 0f || current.rotationX != 0f || current.rotationY != 0f) {
+      hasRotation = true
+    }
+    if (hasRotation && !hasScale) {
+      getLocationInWindow(out)
+      return
     }
     current.getLocationInWindow(rootWindowLocation)
     out[0] = (x + rootWindowLocation[0]).roundToInt()
@@ -274,12 +332,24 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
-    if (!nested && backdropChannel != GlassBackdropChannel.NONE && width > 0 && height > 0 && isShown) {
+    if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) {
+      return@OnPreDrawListener true
+    }
+    if (!nested && backdropChannel != GlassBackdropChannel.NONE && width > 0 && height > 0) {
       resolveBackdropWindowLocation(preDrawLocation)
       val newX = preDrawLocation[0]
       val newY = preDrawLocation[1]
       if (newX != lastDrawnWindowX || newY != lastDrawnWindowY) {
         if (backdropChannel == GlassBackdropChannel.CONTENT && !insideBackdropScopeCached) {
+          contentConsumer?.updateBounds(
+            windowX = newX,
+            windowY = newY,
+            width = width,
+            height = height,
+            bleedPx = lastConsumerBleedPx,
+            visible = true,
+            windowToken = windowToken,
+          )
           invalidate()
         } else {
           val wp = T3GlassBackdropRegistry.wallpaper
@@ -313,6 +383,22 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   init {
     setWillNotDraw(false)
+  }
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    syncConsumerVisibility()
+    if (visibility == View.VISIBLE && isAttachedToWindow && isShown) {
+      invalidate()
+    }
+  }
+
+  override fun onVisibilityChanged(changedView: View, visibility: Int) {
+    super.onVisibilityChanged(changedView, visibility)
+    syncConsumerVisibility()
+    if (visibility == View.VISIBLE && isAttachedToWindow && windowVisibility == View.VISIBLE && isShown) {
+      invalidate()
+    }
   }
 
   override fun onAttachedToWindow() {
@@ -358,10 +444,10 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     super.onDetachedFromWindow()
     removeStyleListener?.invoke()
     removeStyleListener = null
-    removeWallpaperListener?.invoke()
-    removeWallpaperListener = null
-    removeContentListener?.invoke()
-    removeContentListener = null
+    wallpaperConsumer?.dispose()
+    wallpaperConsumer = null
+    contentConsumer?.dispose()
+    contentConsumer = null
   }
 
   private fun updatePreDrawTracking() {
@@ -410,14 +496,15 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private fun resubscribeBackdrop() {
-    removeWallpaperListener?.invoke()
-    removeWallpaperListener = null
-    removeContentListener?.invoke()
-    removeContentListener = null
+    wallpaperConsumer?.dispose()
+    wallpaperConsumer = null
+    contentConsumer?.dispose()
+    contentConsumer = null
     updatePreDrawTracking()
     if (!isAttachedToWindow) return
     if (backdropChannel == GlassBackdropChannel.NONE) return
-    removeWallpaperListener = T3GlassBackdropRegistry.wallpaper.addListener {
+    val visible = isConsumerVisible()
+    wallpaperConsumer = T3GlassBackdropRegistry.wallpaper.registerConsumer(visible = visible) {
       post {
         updatePreDrawTracking()
         invalidate()
@@ -426,7 +513,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     // Sibling overlays (pinned header, floating chrome) sit outside T3GlassBackdropScopeView and
     // safely subscribe to live CONTENT updates for scroll-driven refraction without forming a loop.
     if (backdropChannel == GlassBackdropChannel.CONTENT && !insideBackdropScopeCached) {
-      removeContentListener = T3GlassBackdropRegistry.content.addListener { postInvalidate() }
+      contentConsumer = T3GlassBackdropRegistry.content.registerConsumer(visible = visible) {
+        postInvalidate()
+      }
     }
   }
 
@@ -539,24 +628,44 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       if (!overlapsWallpaper && !hasContent) return false
     }
 
+    val frostPx = (material.frost * density).coerceAtLeast(0f)
+    val consumerBleedPx = (frostPx * 2.5f).toInt().coerceAtLeast(32)
+    lastConsumerBleedPx = consumerBleedPx
+    contentConsumer?.updateBounds(
+      windowX = windowLocation[0],
+      windowY = windowLocation[1],
+      width = width,
+      height = height,
+      bleedPx = consumerBleedPx,
+      visible = isConsumerVisible(),
+      windowToken = windowToken,
+    )
+
     return runCatching {
       val wallpaperVersion = if (hasWallpaper) wallpaperSlot.version else -1L
       val contentVersion = if (hasContent) T3GlassBackdropRegistry.content.version else -1L
       val styleRevision = T3GlassRuntimeState.revision
       val effectiveVeilColor =
         if (!hasContent && insideBackdropScopeCached) findAncestorBackdropVeilColor() else 0
-      val frostPx = (material.frost * density).coerceAtLeast(0f)
       val bleedPx = (frostPx * 2.5f + 56f * density).toInt().coerceAtLeast(64)
       val viewportH = wallpaperSlot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
       val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(viewportH)
-      val rawTop = (-windowLocation[1] - bleedPx).coerceIn(0, height)
-      val rawBottom = (screenH - windowLocation[1] + bleedPx).coerceIn(0, height)
-      // Record only the visible viewport slice (+ bleed) for tall cards (e.g. Usage "By model")
-      // so fast flings never run RenderEffect blur/AGSL across thousands of offscreen pixels.
-      val useViewportSlice = height > screenH + bleedPx * 2 && rawBottom > rawTop
-      val sliceTop = if (useViewportSlice) rawTop else 0
-      val sliceH = if (useViewportSlice) (rawBottom - rawTop).coerceAtLeast(1) else height
+      // Record only the quantized visible viewport slice (+ bleed + hysteresis padding) for tall
+      // cards so scrolling does not rebuild RenderEffect on every 1px scroll frame.
+      val slice = computeQuantizedViewportSlice(
+        viewWindowY = windowLocation[1],
+        viewHeight = height,
+        screenHeight = screenH,
+        bleedPx = bleedPx,
+        previousSliceTop = if (cachedLensValid && cachedLensH == height) cachedSliceTop else -1,
+        previousSliceHeight = if (cachedLensValid && cachedLensH == height) cachedSliceH else 0,
+        quantumPx = SLICE_QUANTUM_PX,
+      )
+      val sliceTop = slice.sliceTop
+      val sliceH = slice.sliceHeight.coerceAtLeast(1)
       val sampleWindowY = windowLocation[1] + sliceTop
+      val canPreBlurWallpaper =
+        hasWallpaper && !hasContent && frostPx > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
       val cacheMatches =
         cachedLensValid &&
@@ -571,9 +680,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedContentVersion == contentVersion &&
           cachedStyleRevision == styleRevision &&
           cachedPropRevision == localPropRevision &&
-          cachedVeilColor == effectiveVeilColor
+          cachedVeilColor == effectiveVeilColor &&
+          (!canPreBlurWallpaper || cachedUsedPreBlurredWallpaper)
 
       if (!cacheMatches) {
+        var usedPreBlurredWallpaper = false
         node.setPosition(0, 0, width, sliceH)
         val recording = node.beginRecording(width, sliceH)
         val drawn = try {
@@ -590,7 +701,15 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
                 Color.blue(fallbackColor),
               ),
             )
-            anyDrawn = wallpaperSlot.drawInto(recording, windowLocation[0], sampleWindowY) || anyDrawn
+            if (canPreBlurWallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+              usedPreBlurredWallpaper =
+                wallpaperSlot.drawBlurredInto(recording, windowLocation[0], sampleWindowY, frostPx)
+            }
+            if (usedPreBlurredWallpaper) {
+              anyDrawn = true
+            } else {
+              anyDrawn = wallpaperSlot.drawInto(recording, windowLocation[0], sampleWindowY) || anyDrawn
+            }
           } else if (hasContent && !headerScrim) {
             // In ASCII Animals mode keep a subtle directional sheen behind foreground content so
             // AGSL rimShine still catches borders where no scrolled card sits underneath.
@@ -634,6 +753,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           return@runCatching false
         }
 
+        val lensBlurPx = if (usedPreBlurredWallpaper) 0f else frostPx
         val effectMatches =
           cachedEffectValid &&
             cachedEffectW == w &&
@@ -644,6 +764,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             cachedEffectBl == bl &&
             cachedEffectDensity == density &&
             cachedEffectReach == material.reach &&
+            cachedEffectBlur == lensBlurPx &&
             cachedEffectStyleRevision == styleRevision &&
             cachedEffectPropRevision == localPropRevision &&
             cachedEffectSliceH == sliceH &&
@@ -665,7 +786,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               topRight = tr,
               bottomRight = br,
               bottomLeft = bl,
-              blur = frostPx,
+              blur = lensBlurPx,
               bend = material.bend,
               dispersion = material.dispersion,
               rimShine = material.shine,
@@ -675,8 +796,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
               coordOffsetY = sliceTop.toFloat(),
               reach = material.reach,
             )
-          } else if (frostPx > 0f) {
-            RenderEffect.createBlurEffect(frostPx, frostPx, Shader.TileMode.CLAMP)
+          } else if (lensBlurPx > 0f) {
+            RenderEffect.createBlurEffect(lensBlurPx, lensBlurPx, Shader.TileMode.CLAMP)
           } else {
             null
           }
@@ -689,6 +810,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedEffectBl = bl
           cachedEffectDensity = density
           cachedEffectReach = material.reach
+          cachedEffectBlur = lensBlurPx
           cachedEffectStyleRevision = styleRevision
           cachedEffectPropRevision = localPropRevision
           cachedEffectSliceH = sliceH
@@ -708,6 +830,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedStyleRevision = styleRevision
         cachedPropRevision = localPropRevision
         cachedVeilColor = effectiveVeilColor
+        cachedUsedPreBlurredWallpaper = usedPreBlurredWallpaper
         cachedLensValid = true
       }
 
@@ -865,6 +988,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private companion object {
+    const val SLICE_QUANTUM_PX = 128
     // Matches CodexBar-android ThemedTopBar.kt GlassPageHeader vertical scrim over live refracted wallpaper.
     val HEADER_SCRIM_COLORS = intArrayOf(
       Color.argb(255, 0, 0, 0),

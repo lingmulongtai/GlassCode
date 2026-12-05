@@ -1,7 +1,9 @@
 package expo.modules.t3liquidglass
 
 import android.graphics.Canvas
+import android.graphics.RenderEffect
 import android.graphics.RenderNode
+import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +16,74 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.roundToInt
+
+internal data class BlurredWallpaperKey(
+  val wallpaperVersion: Long,
+  val blurRadiusCentiPx: Int,
+  val width: Int,
+  val height: Int,
+) {
+  companion object {
+    fun from(wallpaperVersion: Long, blurRadiusPx: Float, width: Int, height: Int): BlurredWallpaperKey =
+      BlurredWallpaperKey(
+        wallpaperVersion = wallpaperVersion,
+        blurRadiusCentiPx = (blurRadiusPx.coerceAtLeast(0f) * 100f).roundToInt(),
+        width = width,
+        height = height,
+      )
+  }
+}
+
+internal class BlurredWallpaperCache<TEntry : Any>(
+  private val maxEntries: Int = 3,
+  private val onEvict: (TEntry) -> Unit = {},
+) {
+  private val entries = LinkedHashMap<BlurredWallpaperKey, TEntry>(maxEntries + 1, 0.75f, true)
+  private var activeWallpaperVersion: Long = Long.MIN_VALUE
+
+  val size: Int
+    get() = entries.size
+
+  fun getOrCreate(
+    key: BlurredWallpaperKey,
+    isValid: (TEntry) -> Boolean = { true },
+    create: () -> TEntry?,
+  ): TEntry? {
+    if (activeWallpaperVersion != key.wallpaperVersion) {
+      clear()
+      activeWallpaperVersion = key.wallpaperVersion
+    }
+    val existing = entries[key]
+    if (existing != null) {
+      if (isValid(existing)) return existing
+      entries.remove(key)
+      onEvict(existing)
+    }
+    val created = create() ?: return null
+    entries[key] = created
+    while (entries.size > maxEntries) {
+      val iterator = entries.entries.iterator()
+      if (!iterator.hasNext()) break
+      val oldest = iterator.next()
+      iterator.remove()
+      onEvict(oldest.value)
+    }
+    return created
+  }
+
+  fun clear() {
+    if (entries.isEmpty()) {
+      activeWallpaperVersion = Long.MIN_VALUE
+      return
+    }
+    for (entry in entries.values) {
+      onEvict(entry)
+    }
+    entries.clear()
+    activeWallpaperVersion = Long.MIN_VALUE
+  }
+}
 
 enum class GlassBackdropChannel {
   NONE,
@@ -133,20 +203,165 @@ object T3GlassBackdropRegistry {
     @Volatile
     var activeInvalidator: (() -> Unit)? = null
 
-    private class ListenerEntry(val callback: () -> Unit)
+    internal class ListenerEntry(
+      val callback: () -> Unit,
+      @Volatile var visible: Boolean = true,
+      @Volatile var hasBounds: Boolean = false,
+      @Volatile var left: Int = 0,
+      @Volatile var top: Int = 0,
+      @Volatile var right: Int = 0,
+      @Volatile var bottom: Int = 0,
+      @Volatile var windowToken: Any? = null,
+    )
+
+    class ConsumerRegistration internal constructor(
+      private val slot: Slot,
+      private val entry: ListenerEntry,
+    ) {
+      @Volatile
+      private var disposed = false
+
+      fun updateBounds(
+        windowX: Int,
+        windowY: Int,
+        width: Int,
+        height: Int,
+        bleedPx: Int,
+        visible: Boolean,
+        windowToken: Any? = null,
+      ) {
+        if (disposed) return
+        val safeBleed = bleedPx.coerceAtLeast(0)
+        val wasVisible = entry.visible
+        if (width > 0 && height > 0) {
+          entry.left = windowX - safeBleed
+          entry.top = windowY - safeBleed
+          entry.right = windowX + width + safeBleed
+          entry.bottom = windowY + height + safeBleed
+          entry.hasBounds = true
+        } else {
+          entry.hasBounds = false
+        }
+        entry.windowToken = windowToken
+        entry.visible = visible
+        if (!wasVisible && visible) {
+          slot.onVisibleListenerAdded()
+        }
+      }
+
+      fun setVisible(visible: Boolean) {
+        if (disposed || entry.visible == visible) return
+        entry.visible = visible
+        if (visible) {
+          slot.onVisibleListenerAdded()
+        }
+      }
+
+      fun dispose() {
+        if (disposed) return
+        disposed = true
+        entry.visible = false
+        slot.removeEntry(entry)
+      }
+    }
 
     private val listeners = CopyOnWriteArrayList<ListenerEntry>()
 
-    fun addListener(listener: () -> Unit): () -> Unit {
-      val entry = ListenerEntry(listener)
+    fun registerConsumer(visible: Boolean = true, listener: () -> Unit): ConsumerRegistration {
+      val hadVisible = hasVisibleListeners()
+      val entry = ListenerEntry(callback = listener, visible = visible)
       listeners.add(entry)
-      if (renderNode == null && (channel != GlassBackdropChannel.CONTENT || activeContentScopes.isEmpty())) {
+      if (visible) {
+        if (renderNode == null && (channel != GlassBackdropChannel.CONTENT || activeContentScopes.isEmpty())) {
+          activeInvalidator?.invoke()
+        }
+        if (!hadVisible && channel == GlassBackdropChannel.CONTENT) {
+          requestAllContentScopesRepublishIfStale()
+        }
+      }
+      return ConsumerRegistration(this, entry)
+    }
+
+    fun addListener(listener: () -> Unit): () -> Unit {
+      val registration = registerConsumer(visible = true, listener = listener)
+      return { registration.dispose() }
+    }
+
+    internal fun removeEntry(entry: ListenerEntry) {
+      listeners.remove(entry)
+    }
+
+    internal fun onVisibleListenerAdded() {
+      if (channel == GlassBackdropChannel.CONTENT) {
+        requestAllContentScopesRepublishIfStale()
+      } else if (renderNode == null) {
         activeInvalidator?.invoke()
       }
-      return { listeners.remove(entry) }
     }
 
     fun hasListeners(): Boolean = listeners.isNotEmpty()
+
+    fun hasVisibleListeners(): Boolean {
+      for (entry in listeners) {
+        if (entry.visible) return true
+      }
+      return false
+    }
+
+    fun intersectsVisibleConsumer(
+      left: Int,
+      top: Int,
+      right: Int,
+      bottom: Int,
+      scopeWindowToken: Any? = null,
+    ): Boolean {
+      if (right <= left || bottom <= top) return false
+      for (entry in listeners) {
+        if (!entry.visible) continue
+        if (scopeWindowToken != null && entry.windowToken != null && entry.windowToken != scopeWindowToken) {
+          continue
+        }
+        if (!entry.hasBounds) return true
+        if (left < entry.right && right > entry.left && top < entry.bottom && bottom > entry.top) {
+          return true
+        }
+      }
+      return false
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private class BlurredWallpaperNodePair(
+      val innerBlurNode: RenderNode,
+      val cachedLayerNode: RenderNode,
+    ) {
+      fun hasDisplayList(): Boolean =
+        innerBlurNode.hasDisplayList() && cachedLayerNode.hasDisplayList()
+
+      fun dispose() {
+        cachedLayerNode.setUseCompositingLayer(false, null)
+        cachedLayerNode.discardDisplayList()
+        innerBlurNode.setRenderEffect(null)
+        innerBlurNode.discardDisplayList()
+      }
+    }
+
+    private val blurredWallpaperCache: BlurredWallpaperCache<Any>? =
+      if (channel == GlassBackdropChannel.WALLPAPER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        BlurredWallpaperCache(maxEntries = MAX_CACHED_BLUR_VARIANTS) { entry ->
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (entry as? BlurredWallpaperNodePair)?.dispose()
+          }
+        }
+      } else {
+        null
+      }
+
+    fun clearBlurredCache() {
+      val cache = blurredWallpaperCache ?: return
+      synchronized(cache) {
+        cache.clear()
+      }
+    }
 
     @RequiresApi(Build.VERSION_CODES.Q)
     fun updateSnapshot(node: RenderNode, x: Int, y: Int, w: Int, h: Int) {
@@ -156,15 +371,19 @@ object T3GlassBackdropRegistry {
       width = w
       height = h
       version += 1L
+      clearBlurredCache()
     }
 
     fun bumpVersion() {
       version += 1L
+      clearBlurredCache()
     }
 
     fun notifyPublished() {
       for (entry in listeners) {
-        entry.callback()
+        if (entry.visible) {
+          entry.callback()
+        }
       }
     }
 
@@ -173,6 +392,76 @@ object T3GlassBackdropRegistry {
       renderNode = null
       veilColor = 0
       version += 1L
+      clearBlurredCache()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    fun drawBlurredInto(
+      canvas: Canvas,
+      consumerWindowX: Int,
+      consumerWindowY: Int,
+      blurRadiusPx: Float,
+    ): Boolean {
+      if (channel != GlassBackdropChannel.WALLPAPER || isRecording || blurRadiusPx <= 0f) return false
+      val rawNode = renderNode as? RenderNode ?: return false
+      val w = width
+      val h = height
+      if (!rawNode.hasDisplayList() || w !in 1..MAX_CACHED_BLUR_EDGE || h !in 1..MAX_CACHED_BLUR_EDGE) {
+        return false
+      }
+      val cache = blurredWallpaperCache ?: return false
+      val key = BlurredWallpaperKey.from(version, blurRadiusPx, w, h)
+      return runCatching {
+        val pair = synchronized(cache) {
+          cache.getOrCreate(
+            key = key,
+            isValid = { (it as? BlurredWallpaperNodePair)?.hasDisplayList() == true },
+            create = {
+              val inner = RenderNode("T3GlassWallpaperBlurInner")
+              inner.setPosition(0, 0, w, h)
+              val innerCanvas = inner.beginRecording(w, h)
+              try {
+                innerCanvas.drawRenderNode(rawNode)
+              } finally {
+                inner.endRecording()
+              }
+              if (!inner.hasDisplayList()) {
+                return@getOrCreate null
+              }
+              inner.setRenderEffect(
+                RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP),
+              )
+
+              // Bake the blurred wallpaper into an outer compositing layer so scrolling cards blit
+              // a cached GPU texture instead of re-running Gaussian blur per card per frame.
+              val outer = RenderNode("T3GlassWallpaperBlurLayer")
+              outer.setPosition(0, 0, w, h)
+              outer.setUseCompositingLayer(true, null)
+              val outerCanvas = outer.beginRecording(w, h)
+              try {
+                outerCanvas.drawRenderNode(inner)
+              } finally {
+                outer.endRecording()
+              }
+              if (!outer.hasDisplayList()) {
+                outer.setUseCompositingLayer(false, null)
+                inner.setRenderEffect(null)
+                inner.discardDisplayList()
+                return@getOrCreate null
+              }
+              BlurredWallpaperNodePair(inner, outer)
+            },
+          ) as? BlurredWallpaperNodePair
+        } ?: return@runCatching false
+
+        val dx = (windowX - consumerWindowX).toFloat()
+        val dy = (windowY - consumerWindowY).toFloat()
+        canvas.save()
+        canvas.translate(dx, dy)
+        canvas.drawRenderNode(pair.cachedLayerNode)
+        canvas.restore()
+        true
+      }.getOrDefault(false)
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -219,6 +508,10 @@ object T3GlassBackdropRegistry {
   private val transitionPulseCallback by lazy(LazyThreadSafetyMode.NONE) {
     Choreographer.FrameCallback {
       pulseScheduled = false
+      if (activeContentScopes.isEmpty() || !content.hasVisibleListeners()) {
+        pulseDeadlineUptimeMs = 0L
+        return@FrameCallback
+      }
       var anyRefreshed = false
       for (scope in activeContentScopes) {
         if (scope.refreshTransitionFrame()) {
@@ -229,9 +522,19 @@ object T3GlassBackdropRegistry {
         content.bumpVersion()
         content.notifyPublished()
       }
-      if (SystemClock.uptimeMillis() < pulseDeadlineUptimeMs && activeContentScopes.isNotEmpty()) {
+      if (
+        SystemClock.uptimeMillis() < pulseDeadlineUptimeMs &&
+        activeContentScopes.isNotEmpty() &&
+        content.hasVisibleListeners()
+      ) {
         scheduleTransitionPulseFrame()
       }
+    }
+  }
+
+  private fun requestAllContentScopesRepublishIfStale() {
+    for (scope in activeContentScopes) {
+      scope.requestRepublishIfStale()
     }
   }
 
@@ -253,12 +556,13 @@ object T3GlassBackdropRegistry {
     scopeWindowToken != null && consumerWindowToken != null && scopeWindowToken == consumerWindowToken
 
   fun scheduleNotifyContentPublished() {
-    if (contentFrameCallbackScheduled) return
+    if (contentFrameCallbackScheduled || !content.hasVisibleListeners()) return
     contentFrameCallbackScheduled = true
     Choreographer.getInstance().postFrameCallback(contentFrameCallback)
   }
 
   fun pulseTransitionFrames(durationMs: Long = 480L) {
+    if (activeContentScopes.isEmpty() || !content.hasVisibleListeners()) return
     val safeDuration = durationMs.coerceIn(16L, 2_000L)
     val deadline = SystemClock.uptimeMillis() + safeDuration
     if (deadline > pulseDeadlineUptimeMs) {
@@ -272,7 +576,7 @@ object T3GlassBackdropRegistry {
   }
 
   private fun scheduleTransitionPulseFrame() {
-    if (pulseScheduled || activeContentScopes.isEmpty()) return
+    if (pulseScheduled || activeContentScopes.isEmpty() || !content.hasVisibleListeners()) return
     pulseScheduled = true
     Choreographer.getInstance().postFrameCallback(transitionPulseCallback)
   }
@@ -298,7 +602,7 @@ object T3GlassBackdropRegistry {
     content.clear(node)
     if (removed) {
       content.bumpVersion()
-      if (content.hasListeners()) {
+      if (content.hasVisibleListeners()) {
         scheduleNotifyContentPublished()
       }
     }
@@ -390,4 +694,7 @@ object T3GlassBackdropRegistry {
     GlassBackdropChannel.CONTENT -> content
     GlassBackdropChannel.NONE -> null
   }
+
+  private const val MAX_CACHED_BLUR_VARIANTS = 3
+  private const val MAX_CACHED_BLUR_EDGE = 4096
 }
