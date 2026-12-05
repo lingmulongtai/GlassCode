@@ -327,7 +327,7 @@ return new object[]{cnt,res};
 
   $lNet = Get-Net; $lTick = $clk.ElapsedMilliseconds; $lPTick = $lTick
   [SmProc]::Sample(1, $th) | Out-Null
-  $vols = Get-Vols; $pCnt = 0; $top = @(); $ti = 0
+  $vols = Get-Vols; $pCnt = 0; $top = @(); $gpu = $null; $ti = 0
   Start-Sleep -Milliseconds ([math]::Min(400, $intervalMs))
 
   while ($true) {
@@ -336,7 +336,7 @@ return new object[]{cnt,res};
     if ([IO.File]::Exists($hbFile) -and (([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($hbFile)).TotalHours -gt 24)) { break }
 
     $t0 = $clk.ElapsedMilliseconds
-    $info = @(Get-CimInstance -CimSession $cim Win32_PerfFormattedData_Counters_ProcessorInformation)
+    $info = @(Get-CimInstance -CimSession $cim Win32_PerfFormattedData_Counters_ProcessorInformation -Property Name,PercentProcessorTime,ProcessorFrequency,PercentProcessorPerformance)
     $tot = $null
     $cm = New-Object 'Collections.Generic.SortedDictionary[int,int]'
     foreach ($x in $info) {
@@ -346,20 +346,17 @@ return new object[]{cnt,res};
     $cores = New-Object int[] $cm.Count
     $ci = 0; $cs = 0
     foreach ($v in $cm.Values) { $cores[$ci] = $v; $cs += $v; $ci++ }
-    $dk = @(Get-CimInstance -CimSession $cim Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'")[0]
+    $dk = @(Get-CimInstance -CimSession $cim Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'" -Property DiskReadBytesPersec,DiskWriteBytesPersec,PercentIdleTime)[0]
 
     $now = $clk.ElapsedMilliseconds
     $ems = [math]::Max(1, $now - $lTick)
     $net = Get-Net
-    if (($ti % 2) -eq 0) {
+    if (($ti % 3) -eq 0) {
       $pr = [SmProc]::Sample([math]::Max(1, $now - $lPTick), $th)
       $pCnt = [int]$pr[0]; $top = $pr[1]; $lPTick = $now
     }
     if (($ti % 5) -eq 0) { $vols = Get-Vols }
-    $ti++
-
-    $gpu = $null
-    if ($smi) {
+    if ($smi -and (($ti % 2) -eq 0)) {
       $ln = @(& $smi --query-gpu=name,utilization.gpu,utilization.memory,memory.used,memory.total,temperature.gpu,power.draw,clocks.gr --format=csv,noheader,nounits)[0]
       if ($ln) {
         $p = $ln -split ',\s*'
@@ -368,8 +365,9 @@ return new object[]{cnt,res};
           memUsed = (To-Num $p[3]) * 1MB; memTotal = (To-Num $p[4]) * 1MB
           temp = To-Num $p[5]; power = To-Num $p[6]; clockMhz = To-Num $p[7]
         }
-      }
+      } else { $gpu = $null }
     }
+    $ti++
     $pw = [Windows.Forms.SystemInformation]::PowerStatus
     $upSec = if ($boot) { [int64]((Get-Date) - $boot).TotalSeconds } else { 0 }
     $mhz = if ($tot) { [int]$tot.ProcessorFrequency * [double]$tot.PercentProcessorPerformance / 100 } else { 0 }
