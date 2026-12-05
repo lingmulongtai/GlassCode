@@ -9,6 +9,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.LifecycleOwner
@@ -17,6 +22,8 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
+
+internal val LocalGlassHostVisible = compositionLocalOf { true }
 
 /**
  * Fabric-safe ExpoView host for Jetpack Compose Liquid Glass views.
@@ -36,6 +43,7 @@ abstract class BaseGlassComposeView(
   }
   private var composeHostView: ComposeView? = null
   private var boundLifecycleOwner: LifecycleOwner? = null
+  private var hostBackdropVisible by mutableStateOf(false)
   private var needsLayoutOnAttach = false
   private var postSyncScheduled = false
   private var pendingForceSync = false
@@ -180,14 +188,33 @@ abstract class BaseGlassComposeView(
     }
   }
 
+  private fun updateHostBackdropVisibility(winVisibility: Int = windowVisibility) {
+    val visible = isAttachedToWindow && winVisibility == View.VISIBLE && isShown
+    if (hostBackdropVisible != visible) {
+      hostBackdropVisible = visible
+    }
+  }
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    updateHostBackdropVisibility(visibility)
+  }
+
+  override fun onVisibilityChanged(changedView: View, visibility: Int) {
+    super.onVisibilityChanged(changedView, visibility)
+    updateHostBackdropVisibility()
+  }
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    updateHostBackdropVisibility()
     composeHostView?.let(::bindCompositionLifecycle)
     needsLayoutOnAttach = false
     scheduleComposeLayoutSync(force = true)
   }
 
   override fun onDetachedFromWindow() {
+    hostBackdropVisible = false
     removeCallbacks(postSyncRunnable)
     postSyncScheduled = false
     pendingForceSync = false
@@ -217,8 +244,10 @@ abstract class BaseGlassComposeView(
           },
         )
         setContent {
-          MaterialTheme(colorScheme = if (isDarkProvider()) darkColorScheme() else lightColorScheme()) {
-            content()
+          CompositionLocalProvider(LocalGlassHostVisible provides hostBackdropVisible) {
+            MaterialTheme(colorScheme = if (isDarkProvider()) darkColorScheme() else lightColorScheme()) {
+              content()
+            }
           }
         }
       }
