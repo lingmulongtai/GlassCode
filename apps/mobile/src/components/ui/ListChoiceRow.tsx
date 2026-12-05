@@ -5,7 +5,6 @@ import { useResolveClassNames } from "uniwind";
 import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { ListRowLayout } from "./ListRowLayout";
-import { RadioIndicator } from "./RadioIndicator";
 import { RowPressable } from "./RowPressable";
 
 export function ListChoiceRow(props: {
@@ -29,7 +28,7 @@ export function ListChoiceRow(props: {
       onPress={props.onPress}
       android_ripple={{ color: rippleStyle.backgroundColor }}
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
-      // Like UIKit and Material lists, only the checkmark or radio marks the selected row.
+      // Like UIKit lists, only the checkmark marks the selected row.
       className={cn(
         Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
         props.separated && "border-t border-border-subtle",
@@ -47,9 +46,7 @@ export function ListChoiceRow(props: {
             importantForAccessibility="no-hide-descendants"
             className="size-6 items-center justify-center"
           >
-            {Platform.OS === "android" ? (
-              <RadioIndicator selected={props.selected} />
-            ) : props.selected ? (
+            {props.selected ? (
               <SymbolView
                 name="checkmark"
                 size={18}

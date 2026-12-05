@@ -1,22 +1,10 @@
-import { SymbolView } from "../../components/ui/AppSymbol";
 import {
   ModelRowContent,
   ChoiceRowContent,
+  SelectedCheckmark,
   type ModelRowProps,
   type ChoiceRowProps,
 } from "./ThreadSettingsRows.shared";
-
-function SelectedCheckmark(props: { readonly selected: boolean }) {
-  return props.selected ? (
-    <SymbolView
-      name="checkmark"
-      size={16}
-      tintColorClassName="accent-icon"
-      type="monochrome"
-      weight="semibold"
-    />
-  ) : null;
-}
 
 export function ModelRow(props: ModelRowProps) {
   return (

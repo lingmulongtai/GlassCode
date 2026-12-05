@@ -3,7 +3,6 @@ import { Platform, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 import { SymbolView } from "./AppSymbol";
 import { ListRowLayout, type ListRowContentProps } from "./ListRowLayout";
-import { RadioIndicator } from "./RadioIndicator";
 import { RowPressable } from "./RowPressable";
 
 export function ListRow(
@@ -38,9 +37,7 @@ export function ListRow(
                 importantForAccessibility="no-hide-descendants"
                 className="size-6 items-center justify-center"
               >
-                {Platform.OS === "android" ? (
-                  <RadioIndicator selected={props.selected} />
-                ) : props.selected ? (
+                {props.selected ? (
                   <SymbolView
                     name="checkmark"
                     size={18}

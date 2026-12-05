@@ -1,11 +1,23 @@
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Platform, Pressable, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
+
+export function SelectedCheckmark(props: { readonly selected: boolean }) {
+  return props.selected ? (
+    <SymbolView
+      name="checkmark"
+      size={16}
+      tintColorClassName="accent-icon"
+      type="monochrome"
+      weight="semibold"
+    />
+  ) : null;
+}
 
 export type ModelRowProps = {
   readonly option: ModelOption;
@@ -31,10 +43,8 @@ export type ChoiceRowProps = {
 };
 
 type RowSelectionProps = {
-  readonly leadingSelection?: ReactNode;
   readonly trailingSelection?: ReactNode;
   readonly minimumHeight?: number;
-  readonly rowStyle?: ViewStyle;
 };
 
 export function ModelRowContent(
@@ -53,14 +63,7 @@ export function ModelRowContent(
   const surfaceClassName = props.surfaceClassName ?? "border-grouped-card";
   return (
     <View
-      style={
-        props.minimumHeight === undefined && props.rowStyle === undefined
-          ? undefined
-          : [
-              props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight },
-              props.rowStyle,
-            ]
-      }
+      style={props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight }}
       className={cn(
         "min-h-[44px] flex-row items-center gap-2 px-4 android:min-h-[48px]",
         isAndroid ? "bg-transparent" : "mx-4 bg-grouped-card",
@@ -86,7 +89,6 @@ export function ModelRowContent(
         disabled={props.option.isUnavailable || props.option.isHidden}
         onPress={props.onPress}
       >
-        {props.leadingSelection}
         {props.showProvider ? (
           <View className="shrink-0">
             {badge?.showBadge ? (
@@ -217,21 +219,13 @@ export function ChoiceRowContent(props: ChoiceRowProps & RowSelectionProps) {
       accessibilityState={{ checked: props.selected, disabled: props.disabled === true }}
       disabled={props.disabled}
       onPress={props.onPress}
-      style={
-        props.minimumHeight === undefined && props.rowStyle === undefined
-          ? undefined
-          : [
-              props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight },
-              props.rowStyle,
-            ]
-      }
+      style={props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight }}
       className={cn(
         "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
         isAndroid ? "bg-transparent" : "bg-grouped-card",
         !props.isLast && "border-b border-border-subtle",
       )}
     >
-      {props.leadingSelection}
       <View className={cn("min-w-0 flex-1 gap-0.5", props.disabled && "opacity-50")}>
         <Text className="text-base font-t3-medium text-foreground">{props.label}</Text>
         {props.description ? (
