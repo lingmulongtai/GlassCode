@@ -121,7 +121,9 @@ function UsageScreen(props: {
   const insets = useSafeAreaInsets();
   const workspaceControls = useWorkspaceTabControls();
   const glassHeaderTopInset = useGlassHeaderTopInset();
-  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const headerOnly = tabActivity?.headerOnly === true;
+  const tabActive = tabActivity?.active ?? true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
@@ -156,7 +158,7 @@ function UsageScreen(props: {
   const appActive = useAppActive();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
-    isFocused && view === "limits" && !headerOnly,
+    isFocused && tabActive && view === "limits" && !headerOnly,
   );
   // Skipped records mostly come from agents rewriting their own logs (Codex compaction); the
   // warning is noise the user cannot act on, so only real read failures are shown.
@@ -369,7 +371,7 @@ function UsageScreen(props: {
                   environments={
                     selectedEnvironments.length > 0 ? selectedEnvironments : environments
                   }
-                  active={isFocused && appActive && !headerOnly}
+                  active={isFocused && tabActive && appActive && !headerOnly}
                   wide={wide}
                 />
               ) : accessPrompts.length > 0 ? (

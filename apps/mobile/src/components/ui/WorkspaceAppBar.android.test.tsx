@@ -65,10 +65,13 @@ vi.mock("./AppText", () => ({
   AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
 }));
 
+const glassSurfaceRenderSpy = vi.hoisted(() => vi.fn());
+
 vi.mock("./GlassSurface", () => ({
-  GlassSurface: (props: { readonly children?: ReactNode }) => (
-    <div data-testid="workspace-app-bar-host">{props.children}</div>
-  ),
+  GlassSurface: (props: { readonly children?: ReactNode }) => {
+    glassSurfaceRenderSpy();
+    return <div data-testid="workspace-app-bar-host">{props.children}</div>;
+  },
 }));
 
 vi.mock("./Pane", () => ({
@@ -379,4 +382,42 @@ it("updates the stationary header across Settings, About, General, deep subpages
   );
   expect(hostTitle()).toBe("GlassCode");
   expect(hasBackButton()).toBe(false);
+});
+
+it("does not re-render the glass header on unchanged commits while keeping callbacks fresh", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const firstBack = vi.fn();
+  const secondBack = vi.fn();
+
+  function StreamingScreen(props: { readonly onBack: () => void; readonly tick: number }) {
+    return (
+      <WorkspaceAppBarScope enabled>
+        <NavigationRouteContext value={{ key: "thread-1", name: "Thread" }}>
+          <WorkspaceAppBar title="Streaming thread" onBack={props.onBack} />
+        </NavigationRouteContext>
+        <span>{props.tick}</span>
+      </WorkspaceAppBarScope>
+    );
+  }
+
+  glassSurfaceRenderSpy.mockClear();
+  act(() => root.render(<StreamingScreen onBack={firstBack} tick={1} />));
+  const rendersAfterMount = glassSurfaceRenderSpy.mock.calls.length;
+
+  act(() => root.render(<StreamingScreen onBack={secondBack} tick={2} />));
+  act(() => root.render(<StreamingScreen onBack={secondBack} tick={3} />));
+  expect(glassSurfaceRenderSpy).toHaveBeenCalledTimes(rendersAfterMount);
+
+  const backButton = container.querySelector(
+    '[data-testid="workspace-app-bar-host"] button[aria-label="Navigate up"]',
+  ) as HTMLButtonElement | null;
+  expect(backButton).not.toBeNull();
+  act(() => backButton!.click());
+  expect(firstBack).not.toHaveBeenCalled();
+  expect(secondBack).toHaveBeenCalledTimes(1);
 });
