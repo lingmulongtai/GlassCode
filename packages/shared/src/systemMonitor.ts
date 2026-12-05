@@ -36,7 +36,7 @@ export {
   type MacosNetTotals,
 };
 
-export const SYSTEM_MONITOR_SCRIPT_VERSION = "2";
+export const SYSTEM_MONITOR_SCRIPT_VERSION = "3";
 const SYSTEM_MONITOR_DEFAULT_INTERVAL_MS = 2_000;
 const SYSTEM_MONITOR_DEFAULT_HISTORY = 90;
 const SYSTEM_MONITOR_INSTALL_MARKER = "@@SM-INSTALL@@";
@@ -136,14 +136,9 @@ function Read-Text($p) {
 
 function Read-Lines($p) {
   $list = New-Object Collections.Generic.List[string]
-  if (-not [IO.File]::Exists($p)) { return ,$list }
-  try {
-    $fs = [IO.File]::Open($p, 3, 1, 7)
-    try {
-      $sr = New-Object IO.StreamReader($fs, $utf8)
-      while ($null -ne ($l = $sr.ReadLine())) { $list.Add($l) }
-    } finally { $fs.Dispose() }
-  } catch {}
+  $ls = (Read-Text $p).Split([char]10)
+  # The last piece is empty, or a line the recorder is still appending.
+  for ($i = 0; $i -lt $ls.Length - 1; $i++) { $list.Add($ls[$i].TrimEnd([char]13)) }
   return ,$list
 }
 
@@ -327,7 +322,7 @@ return new object[]{cnt,res};
 
   $lNet = Get-Net; $lTick = $clk.ElapsedMilliseconds; $lPTick = $lTick
   [SmProc]::Sample(1, $th) | Out-Null
-  $vols = Get-Vols; $pCnt = 0; $top = @(); $gpu = $null; $ti = 0
+  $vols = Get-Vols; $pCnt = 0; $top = @(); $gpu = $null; $ti = 0; $apd = $history
   Start-Sleep -Milliseconds ([math]::Min(400, $intervalMs))
 
   while ($true) {
@@ -396,7 +391,10 @@ return new object[]{cnt,res};
     $ring.Add("$ts $b64")
     while ($ring.Count -gt $history) { $ring.RemoveAt(0) }
     $nl = [string][char]10
-    Write-Atomic $frmFile ([string]::Join($nl, $ring) + $nl)
+    # Append each frame; rewrite the whole file once per history window to bound disk writes.
+    $apd++
+    if ($apd -ge $history) { Write-Atomic $frmFile ([string]::Join($nl, $ring) + $nl); $apd = 0 }
+    else { try { [IO.File]::AppendAllText($frmFile, "$ts $b64$nl", $utf8) } catch {} }
     $lNet = $net; $lTick = $now
     $w = $intervalMs - ($clk.ElapsedMilliseconds - $t0)
     if ($w -gt 0) { Start-Sleep -Milliseconds $w }

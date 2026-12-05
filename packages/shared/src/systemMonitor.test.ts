@@ -333,6 +333,11 @@ describe("systemMonitor macOS parsers", () => {
     const b2 = btoa(JSON.stringify(makeFrame(2000)));
     const entries = parseFramesLog(`corrupt line\n1000 ${b1}\nnot-a-num abc\n2000 ${b2}\n`);
     expect(entries).toHaveLength(2);
+    // A line the recorder is still appending is skipped until its newline lands.
+    expect(
+      parseFramesLog(`1000 ${b1}
+2000 ${b2.slice(0, 40)}`),
+    ).toHaveLength(1);
 
     const compacted = compactBackfillFrames(entries, 100);
     expect(compacted).toHaveLength(2);

@@ -229,7 +229,10 @@ function parsePsTop(text, threads) {
 
 function parseFramesLog(text) {
   const entries = [];
-  for (const line of String(text || "").split(/\r?\n/)) {
+  const lines = String(text || "").split(/\r?\n/);
+  // The last piece is empty, or a line the recorder is still appending.
+  lines.pop();
+  for (const line of lines) {
     const idx = line.indexOf(" ");
     if (idx <= 0) continue;
     const t = Number(line.slice(0, idx));
@@ -559,6 +562,8 @@ async function runRecord() {
   };
   await sleep(Math.min(400, INTERVAL_MS));
 
+  // Append each frame and rewrite the file once per history window, not on every sample.
+  let appended = HISTORY_LIMIT;
   while (true) {
     if (shouldExitRecorder()) break;
     const loopStart = Date.now();
@@ -568,7 +573,13 @@ async function runRecord() {
     ring.push(sample.t + " " + b64);
     while (ring.length > HISTORY_LIMIT) ring.shift();
     try {
-      writeAtomic(FRAMES_FILE, ring.join("\n") + "\n");
+      appended += 1;
+      if (appended >= HISTORY_LIMIT) {
+        writeAtomic(FRAMES_FILE, ring.join("\n") + "\n");
+        appended = 0;
+      } else {
+        fs.appendFileSync(FRAMES_FILE, sample.t + " " + b64 + "\n");
+      }
     } catch {}
     const wait = INTERVAL_MS - (Date.now() - loopStart);
     if (wait > 0) await sleep(wait);
