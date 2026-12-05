@@ -51,3 +51,36 @@ export function deriveMenuVerticalPlacement(input: {
     ? { maxHeight, top: input.anchorY + input.anchorHeight + input.gap }
     : { maxHeight, bottom: input.overlayHeight - input.anchorY + input.gap };
 }
+
+export type MenuTransformOrigin = {
+  readonly x: number;
+  readonly y: number;
+};
+
+/** Normalized [0..1] scale pivot aligned with the anchor corner or edge the menu opens from. */
+export function deriveMenuTransformOrigin(input: {
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly anchorWidth: number;
+  readonly anchorHeight: number;
+  readonly menuLeft: number;
+  readonly menuWidth: number;
+  readonly verticalPlacement: {
+    readonly maxHeight: number;
+    readonly top?: number;
+    readonly bottom?: number;
+  };
+}): MenuTransformOrigin {
+  const anchorCenterX = input.anchorX + input.anchorWidth / 2;
+  const x =
+    input.menuWidth > 0
+      ? Math.min(1, Math.max(0, (anchorCenterX - input.menuLeft) / input.menuWidth))
+      : 0.5;
+  if (input.verticalPlacement.bottom !== undefined) {
+    return { x, y: 1 };
+  }
+  const top = input.verticalPlacement.top ?? 0;
+  // Normal downward placement starts below the anchor; fallback overlap pivots from vertical center.
+  const opensBelowAnchor = top >= input.anchorY + input.anchorHeight;
+  return { x, y: opensBelowAnchor ? 0 : 0.5 };
+}

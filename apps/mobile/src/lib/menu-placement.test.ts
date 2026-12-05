@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveMenuVerticalPlacement } from "./menu-placement";
+import { deriveMenuTransformOrigin, deriveMenuVerticalPlacement } from "./menu-placement";
 
 const base = { gap: 6, margin: 12, minHeight: 110 };
 
@@ -23,5 +23,73 @@ describe("deriveMenuVerticalPlacement", () => {
     },
   ])("$name", ({ input, expected }) => {
     expect(deriveMenuVerticalPlacement({ ...base, ...input })).toEqual(expected);
+  });
+});
+
+describe("deriveMenuTransformOrigin", () => {
+  it("anchors top-right header menus to the top-right edge", () => {
+    const origin = deriveMenuTransformOrigin({
+      anchorX: 340,
+      anchorY: 46,
+      anchorWidth: 48,
+      anchorHeight: 48,
+      menuLeft: 168,
+      menuWidth: 220,
+      verticalPlacement: { top: 100, maxHeight: 400 },
+    });
+    expect(origin.y).toBe(0);
+    expect(origin.x).toBeCloseTo((364 - 168) / 220, 4);
+  });
+
+  it("anchors bottom-left composer menus to the bottom-left edge", () => {
+    const origin = deriveMenuTransformOrigin({
+      anchorX: 16,
+      anchorY: 716,
+      anchorWidth: 44,
+      anchorHeight: 44,
+      menuLeft: 16,
+      menuWidth: 220,
+      verticalPlacement: { bottom: 90, maxHeight: 350 },
+    });
+    expect(origin.y).toBe(1);
+    expect(origin.x).toBeCloseTo(22 / 220, 4);
+  });
+
+  it("pivots from vertical center when overlapping a tall anchor", () => {
+    const origin = deriveMenuTransformOrigin({
+      anchorX: 12,
+      anchorY: -100,
+      anchorWidth: 360,
+      anchorHeight: 1000,
+      menuLeft: 12,
+      menuWidth: 220,
+      verticalPlacement: { top: 12, maxHeight: 476 },
+    });
+    expect(origin).toEqual({ x: (192 - 12) / 220, y: 0.5 });
+  });
+
+  it("clamps horizontal origin to [0, 1] and handles zero width", () => {
+    expect(
+      deriveMenuTransformOrigin({
+        anchorX: 400,
+        anchorY: 40,
+        anchorWidth: 40,
+        anchorHeight: 40,
+        menuLeft: 120,
+        menuWidth: 200,
+        verticalPlacement: { top: 86, maxHeight: 300 },
+      }),
+    ).toEqual({ x: 1, y: 0 });
+    expect(
+      deriveMenuTransformOrigin({
+        anchorX: 10,
+        anchorY: 40,
+        anchorWidth: 40,
+        anchorHeight: 40,
+        menuLeft: 10,
+        menuWidth: 0,
+        verticalPlacement: { top: 86, maxHeight: 300 },
+      }),
+    ).toEqual({ x: 0.5, y: 0 });
   });
 });

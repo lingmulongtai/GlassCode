@@ -1,6 +1,6 @@
 import type { MenuAction, MenuComponentProps } from "@react-native-menu/menu";
 import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
-import { use, useRef, useState } from "react";
+import { use, useCallback, useRef, useState } from "react";
 import type {
   AccessibilityProps,
   PressableProps,
@@ -13,12 +13,18 @@ import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
 import {
   deriveMenuHorizontalPlacement,
+  deriveMenuTransformOrigin,
   deriveMenuVerticalPlacement,
 } from "../../lib/menu-placement";
 import { WindowHingeContext } from "../../native/window-hinge-context";
+import {
+  AndroidAnchoredMenuContent,
+  AndroidAnchoredMenuSurface,
+} from "./AndroidAnchoredMenuMotion.android";
 import { GlassSurface } from "./GlassSurface";
 import { OverlayPortal } from "./OverlayPortal";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
@@ -26,6 +32,14 @@ import { MenuPopup } from "./MenuPopup";
 
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 6;
+const EMPTY_PATH: readonly MenuAction[] = [];
+
+let nextMenuSessionId = 0;
+
+function allocateMenuSessionId() {
+  nextMenuSessionId += 1;
+  return nextMenuSessionId;
+}
 
 // Freeze both snapshots at opening so keyboard and screen reflows cannot flip menu direction.
 type AnchorSnapshot = {
@@ -42,6 +56,17 @@ type OverlayFrame = {
   readonly width: number;
   readonly height: number;
 };
+
+type MenuState =
+  | { readonly phase: "closed"; readonly sessionId: number }
+  | { readonly phase: "pending"; readonly sessionId: number }
+  | {
+      readonly phase: "open" | "closing";
+      readonly sessionId: number;
+      readonly anchor: AnchorSnapshot;
+      readonly overlay: OverlayFrame | null;
+      readonly path: readonly MenuAction[];
+    };
 
 export type AndroidAnchoredMenuProps = {
   readonly actions: readonly MenuAction[];
@@ -160,9 +185,12 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
   const isDark = themeAppearance === "dark";
   const insets = useSafeAreaInsets();
   const { scale, menuWidth: desiredMenuWidth, menuItemHeight } = useAndroidControlSizing();
-  const [anchor, setAnchor] = useState<AnchorSnapshot | null>(null);
-  const [path, setPath] = useState<readonly MenuAction[]>([]);
-  const [overlay, setOverlay] = useState<OverlayFrame | null>(null);
+  // Read on the always-mounted trigger so the native reduce-motion seed resolves before first open.
+  const reduceMotion = useReduceMotionEnabled();
+  const [menu, setMenu] = useState<MenuState>({ phase: "closed", sessionId: 0 });
+  const anchor = menu.phase === "open" || menu.phase === "closing" ? menu.anchor : null;
+  const path = menu.phase === "open" || menu.phase === "closing" ? menu.path : EMPTY_PATH;
+  const overlay = menu.phase === "open" || menu.phase === "closing" ? menu.overlay : null;
   const windowHinge = use(WindowHingeContext);
   // State, not a ref: `open` reaches render-prop children, and the compiler
   // bails out of the whole component when a ref might be read during render.
@@ -172,30 +200,70 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const close = () => {
-    setAnchor(null);
-    setPath([]);
-    setOverlay(null);
+    const nextSessionId = allocateMenuSessionId();
+    setMenu((current) => {
+      if (current.phase === "closed" || current.phase === "closing") return current;
+      if (current.phase === "pending" || current.overlay === null) {
+        return { phase: "closed", sessionId: nextSessionId };
+      }
+      return { ...current, phase: "closing", sessionId: nextSessionId };
+    });
   };
+  const finishClose = useCallback((closingSessionId: number) => {
+    setMenu((current) =>
+      current.phase === "closing" && current.sessionId === closingSessionId
+        ? { phase: "closed", sessionId: closingSessionId }
+        : current,
+    );
+  }, []);
   // The in-window menu is pinned to the trigger's spot above the keyboard, which is stale once it hides.
-  if (anchor?.keyboardWasVisible === true && !keyboardVisible) {
+  if (menu.phase === "open" && menu.anchor.keyboardWasVisible && !keyboardVisible) {
     close();
   }
 
   const open = () => {
-    anchorNode?.measureInWindow((x, y, width, height) => {
-      setAnchor({ x, y, width, height, keyboardWasVisible: keyboardVisible });
+    if (anchorNode === null) return;
+    const requestSessionId = allocateMenuSessionId();
+    setMenu((current) =>
+      current.phase === "closed" || current.phase === "pending"
+        ? { phase: "pending", sessionId: requestSessionId }
+        : { ...current, phase: "open", sessionId: requestSessionId, path: [] },
+    );
+    anchorNode.measureInWindow((x, y, width, height) => {
+      setMenu((current) => {
+        if (current.sessionId !== requestSessionId) return current;
+        return {
+          phase: "open",
+          sessionId: requestSessionId,
+          anchor: { x, y, width, height, keyboardWasVisible: keyboardVisible },
+          overlay: current.phase === "open" || current.phase === "closing" ? current.overlay : null,
+          path: [],
+        };
+      });
     });
   };
 
   const measureOverlay = () => {
     overlayRef.current?.measureInWindow((x, y, width, height) => {
-      setOverlay({ x, y, width, height });
+      setMenu((current) =>
+        current.phase === "closed" || current.phase === "pending"
+          ? current
+          : { ...current, overlay: { x, y, width, height } },
+      );
     });
   };
 
-  useHardwareBack(anchor !== null, () => {
+  const popPath = () => {
+    setMenu((current) =>
+      current.phase === "open" && current.path.length > 0
+        ? { ...current, path: current.path.slice(0, -1) }
+        : current,
+    );
+  };
+
+  useHardwareBack(menu.phase === "open", () => {
     if (path.length > 0) {
-      setPath((current) => current.slice(0, -1));
+      popPath();
     } else {
       close();
     }
@@ -240,9 +308,26 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           minHeight: 2 * menuItemHeight + 14 * scale,
         });
 
+  const origin =
+    local === null || verticalPlacement === null
+      ? null
+      : deriveMenuTransformOrigin({
+          anchorX: local.x,
+          anchorY: local.y,
+          anchorWidth: local.width,
+          anchorHeight: local.height,
+          menuLeft: left,
+          menuWidth,
+          verticalPlacement,
+        });
+  const levelKey = path.map((action, index) => action.id ?? `${index}:${action.title}`).join("\0");
+
   const onPressItem = (action: MenuAction) => {
+    if (menu.phase !== "open") return;
     if ((action.subactions?.length ?? 0) > 0) {
-      setPath((current) => [...current, action]);
+      setMenu((current) =>
+        current.phase === "open" ? { ...current, path: [...current.path, action] } : current,
+      );
       return;
     }
     close();
@@ -300,47 +385,63 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           <View
             ref={overlayRef}
             collapsable={false}
+            pointerEvents={menu.phase === "closing" ? "none" : "auto"}
             className="absolute inset-0"
             onLayout={measureOverlay}
           >
             <Pressable accessible={false} className="absolute inset-0" onPress={close} />
-            {local === null ? null : (
-              <GlassSurface
-                tuningGroup="containers"
-                backdropChannel="content"
-                forceNested={false}
-                cornerRadius={22}
-                tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
-                fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
-                rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
-                blurRadius={20}
-                refraction={0.26}
+            {local === null ||
+            origin === null ||
+            verticalPlacement === null ||
+            (menu.phase !== "open" && menu.phase !== "closing") ? null : (
+              <AndroidAnchoredMenuSurface
+                phase={menu.phase}
+                sessionId={menu.sessionId}
+                levelKey={levelKey}
+                origin={origin}
+                reduceMotion={reduceMotion}
                 style={{
                   position: "absolute",
                   left,
                   width: menuWidth,
                   ...verticalPlacement,
                 }}
+                onCloseComplete={finishClose}
               >
-                {/* Keep the soft keyboard open for composer attachment/command menus and allow direct first-tap item clicks. */}
-                <ScrollView
-                  bounces={false}
-                  keyboardShouldPersistTaps="always"
-                  showsVerticalScrollIndicator={false}
+                <GlassSurface
+                  tuningGroup="containers"
+                  backdropChannel="content"
+                  forceNested={false}
+                  cornerRadius={22}
+                  tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
+                  fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
+                  rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+                  blurRadius={20}
+                  refraction={0.26}
+                  style={{ width: "100%", maxHeight: verticalPlacement.maxHeight }}
                 >
-                  <MenuPopup
-                    inline
-                    anchor={local}
-                    menuWidth={menuWidth}
-                    actions={levelActions}
-                    title={props.title}
-                    parent={parent}
-                    onPress={onPressItem}
-                    onBack={() => setPath((current) => current.slice(0, -1))}
-                    onClose={close}
-                  />
-                </ScrollView>
-              </GlassSurface>
+                  {/* Keep the soft keyboard open for composer attachment/command menus and allow direct first-tap item clicks. */}
+                  <ScrollView
+                    bounces={false}
+                    keyboardShouldPersistTaps="always"
+                    showsVerticalScrollIndicator={false}
+                  >
+                    <AndroidAnchoredMenuContent>
+                      <MenuPopup
+                        inline
+                        anchor={local}
+                        menuWidth={menuWidth}
+                        actions={levelActions}
+                        title={props.title}
+                        parent={parent}
+                        onPress={onPressItem}
+                        onBack={popPath}
+                        onClose={close}
+                      />
+                    </AndroidAnchoredMenuContent>
+                  </ScrollView>
+                </GlassSurface>
+              </AndroidAnchoredMenuSurface>
             )}
           </View>
         </OverlayPortal>

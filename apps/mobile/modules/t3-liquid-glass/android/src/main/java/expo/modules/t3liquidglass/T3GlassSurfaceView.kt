@@ -17,7 +17,12 @@ import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
+import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
+
+internal fun isUnitGlassScale(scaleX: Float, scaleY: Float): Boolean =
+  abs(scaleX - 1f) <= 0.0005f && abs(scaleY - 1f) <= 0.0005f
 
 /**
  * Native AGSL Liquid Glass container for React Native panels, cards, headers, composer, and pills.
@@ -172,6 +177,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val rimRadii = FloatArray(8)
   private val windowLocation = IntArray(2)
   private val preDrawLocation = IntArray(2)
+  private val rootWindowLocation = IntArray(2)
   private var lastDrawnWindowX: Int = Int.MIN_VALUE
   private var lastDrawnWindowY: Int = Int.MIN_VALUE
   private var preDrawRegistered: Boolean = false
@@ -233,9 +239,43 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     invalidate()
   }
 
+  private fun hasScaleTransformInChain(): Boolean {
+    var current: View? = this
+    while (current != null) {
+      if (!isUnitGlassScale(current.scaleX, current.scaleY)) return true
+      current = current.parent as? View
+    }
+    return false
+  }
+
+  // Pin backdrop sampling to the resting layout origin while an ancestor animates scale around a
+  // corner/edge pivot so OnPreDrawListener does not invalidate and re-record lensNode each frame.
+  private fun resolveBackdropWindowLocation(out: IntArray) {
+    if (!hasScaleTransformInChain()) {
+      getLocationInWindow(out)
+      return
+    }
+    var x = 0f
+    var y = 0f
+    var current: View = this
+    while (true) {
+      val parentView = current.parent as? View ?: break
+      x += current.left - parentView.scrollX
+      y += current.top - parentView.scrollY
+      if (isUnitGlassScale(current.scaleX, current.scaleY)) {
+        x += current.translationX
+        y += current.translationY
+      }
+      current = parentView
+    }
+    current.getLocationInWindow(rootWindowLocation)
+    out[0] = (x + rootWindowLocation[0]).roundToInt()
+    out[1] = (y + rootWindowLocation[1]).roundToInt()
+  }
+
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
     if (!nested && backdropChannel != GlassBackdropChannel.NONE && width > 0 && height > 0 && isShown) {
-      getLocationInWindow(preDrawLocation)
+      resolveBackdropWindowLocation(preDrawLocation)
       val newX = preDrawLocation[0]
       val newY = preDrawLocation[1]
       if (newX != lastDrawnWindowX || newY != lastDrawnWindowY) {
@@ -392,7 +432,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   override fun onDraw(canvas: Canvas) {
     if (width <= 0 || height <= 0) return
-    getLocationInWindow(windowLocation)
+    resolveBackdropWindowLocation(windowLocation)
     lastDrawnWindowX = windowLocation[0]
     lastDrawnWindowY = windowLocation[1]
     if (headerScrim && isShown && height > 0) {
