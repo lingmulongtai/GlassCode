@@ -26,6 +26,7 @@ const COLORS = {
   cpu: "#3b82f6",
   mem: "#a855f7",
   gpu: "#22c55e",
+  temp: "#ef4444",
   disk: "#f59e0b",
   down: "#06b6d4",
   up: "#f43f5e",
@@ -249,6 +250,9 @@ export function SystemMonitorSection(props: {
   }
 
   const { cpu, mem, gpu, disk, net } = latest;
+  const cpuTemp = cpu.temp ?? null;
+  const gpuTemp = gpu?.temp ?? null;
+  const celsius = (value: number) => `${Math.round(value)}°C`;
   const memFraction = mem.total > 0 ? mem.used / mem.total : 0;
   const cards = (
     <>
@@ -305,6 +309,28 @@ export function SystemMonitorSection(props: {
             <Sparkline
               max={100}
               series={[{ values: pick((s) => s.gpu?.util ?? 0), color: COLORS.gpu }]}
+            />
+          }
+        />
+      ) : null}
+      {cpuTemp !== null || gpuTemp !== null ? (
+        <MetricCard
+          title={gt("Temperature")}
+          color={COLORS.temp}
+          value={celsius(cpuTemp ?? gpuTemp ?? 0)}
+          detail={[
+            cpuTemp !== null ? gt("CPU {temp}", { temp: celsius(cpuTemp) }) : null,
+            gpuTemp !== null ? gt("GPU {temp}", { temp: celsius(gpuTemp) }) : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          chart={
+            <Sparkline
+              max={100}
+              series={[
+                { values: samples.flatMap((s) => s.cpu.temp ?? []), color: COLORS.cpu },
+                { values: samples.flatMap((s) => s.gpu?.temp ?? []), color: COLORS.gpu },
+              ]}
             />
           }
         />
