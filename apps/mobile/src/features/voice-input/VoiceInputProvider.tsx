@@ -18,17 +18,20 @@ import {
 import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import type { Preferences } from "../../persistence/mobile-preferences";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
   voiceInputBlocksSubmission,
   type VoiceTranscriber,
+  type VoiceInputControllerDependencies,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import { voiceRouteAtom } from "./voiceDestination";
+import { withVoiceTranscriptFormatting } from "./voiceTranscriptText";
 import {
   DEFAULT_VOICE_AUTO_STOP_MINUTES,
   DEFAULT_VOICE_SPEECH_LANGUAGE,
@@ -122,6 +125,7 @@ export const voiceInputAtom = Atom.make((get) => {
   let keepAwakeSequence = 0;
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
+  let cleanup: VoiceInputControllerDependencies["postProcess"];
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
   });
@@ -157,10 +161,21 @@ export const voiceInputAtom = Atom.make((get) => {
     recorder,
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
+      cleanup = route?.captureCleanup() ?? undefined;
       if (route) return route.transcriber;
       const transcriber = registry.get(localVoiceTranscriberAtom);
-      return transcriber === "checking" ? null : transcriber;
+      if (!transcriber || transcriber === "checking") return null;
+      const preferences = AsyncResult.getOrElse(
+        registry.get(mobilePreferencesAtom),
+        (): Preferences => ({}),
+      );
+      return withVoiceTranscriptFormatting(transcriber, {
+        onDevice: true,
+        words: preferences.speechCustomWords ?? [],
+        removeFillers: preferences.speechRemoveFillerWords ?? true,
+      });
     },
+    postProcess: (transcript, options) => cleanup?.(transcript, options) ?? null,
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
       const token = acquireAudioSession("recording");

@@ -1,3 +1,8 @@
+import { SpeechCustomWords } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+export const isSpeechCustomWords = Schema.is(SpeechCustomWords);
+
 export const VOICE_SPEECH_LANGUAGES = ["auto", "en", "ja"] as const;
 export type VoiceSpeechLanguage = (typeof VOICE_SPEECH_LANGUAGES)[number];
 export const DEFAULT_VOICE_SPEECH_LANGUAGE: VoiceSpeechLanguage = "auto";

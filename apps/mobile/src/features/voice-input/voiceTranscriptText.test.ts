@@ -1,0 +1,29 @@
+import { expect, it } from "vite-plus/test";
+import { formatVoiceTranscript } from "./voiceTranscriptText";
+
+const options = {
+  locale: "ja-JP",
+  removeFillers: true,
+  words: [{ term: "新龍祭", aliases: ["新竜祭", "しんりゅうさい"] }],
+  onDevice: true,
+};
+
+it("removes Japanese hesitations and corrects names without removing demonstratives", () => {
+  expect(formatVoiceTranscript("えっと、あの会場で、あの、新竜祭を開きます。", options)).toBe(
+    "あの会場で、新龍祭を開きます。",
+  );
+  expect(
+    formatVoiceTranscript("えーと、しんりゅうさいです。", { ...options, removeFillers: false }),
+  ).toBe("えーと、新龍祭です。");
+  expect(formatVoiceTranscript("えっと、", options)).toBe("");
+});
+
+it("does not replace a short Latin alias inside a word", () => {
+  expect(
+    formatVoiceTranscript("UM, Redis using red and redwood.", {
+      ...options,
+      locale: "en-US",
+      words: [{ term: "RED", aliases: ["red alias", "red"] }],
+    }),
+  ).toBe("Redis using RED and redwood.");
+});

@@ -47,6 +47,23 @@ function makeStore(initialPayload?: string) {
 }
 
 describe("mobile voice preferences persistence", () => {
+  it.effect(
+    "preserves explicit false values, dictionary entries, and clearing a cleanup grant",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* makeStore();
+        const options = {
+          speechSilenceFiltering: false,
+          speechRemoveFillerWords: false,
+          speechCustomWords: [{ term: "新龍祭", aliases: ["新竜祭"] }],
+          speechCleanupGrantId: "recording-grant",
+        };
+        yield* store.savePatch(options);
+        expect(yield* store.load).toEqual(options);
+        yield* store.savePatch({ speechCleanupGrantId: null });
+        expect(yield* store.load).toEqual({ ...options, speechCleanupGrantId: null });
+      }),
+  );
   it.effect("persists and reloads speechLanguage and voiceAutoStopMinutes", () =>
     Effect.gen(function* () {
       const store = yield* makeStore();

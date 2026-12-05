@@ -16,7 +16,7 @@ import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-na
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { type AppSymbolName } from "../../components/ui/AppSymbol";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
@@ -28,10 +28,12 @@ import {
 } from "../../lib/microphonePriority";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import type { Preferences } from "../../persistence/mobile-preferences";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListSection } from "../../components/ui/ListSection";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
@@ -45,7 +47,7 @@ import {
 import { LocalModelChoice } from "./VoiceModelSection";
 import { CloudVoiceChoice } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, SpeechCustomWords } from "@t3tools/contracts";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
@@ -60,6 +62,7 @@ import {
   DEFAULT_VOICE_SPEECH_LANGUAGE,
   VOICE_AUTO_STOP_MINUTES,
   VOICE_SPEECH_LANGUAGES,
+  isSpeechCustomWords,
   type VoiceSpeechLanguage,
 } from "../voice-input/voicePreferences";
 
@@ -266,7 +269,10 @@ export function SettingsVoiceRouteScreen() {
   const autoStopMinutes = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.voiceAutoStopMinutes ?? DEFAULT_VOICE_AUTO_STOP_MINUTES)
     : DEFAULT_VOICE_AUTO_STOP_MINUTES;
-  const [pickerSheet, setPickerSheet] = useState<"language" | "autoStop" | null>(null);
+  const preferences = AsyncResult.getOrElse(preferencesResult, (): Preferences => ({}));
+  const [pickerSheet, setPickerSheet] = useState<"language" | "autoStop" | "dictionary" | null>(
+    null,
+  );
   const speechLanguageLabel = (choice: VoiceSpeechLanguage) =>
     choice === "auto"
       ? gt("Auto", { $context: "automatic speech recognition language" })
@@ -394,6 +400,42 @@ export function SettingsVoiceRouteScreen() {
             />
           </View>
         </SettingsSection>
+        <SettingsSection title={gt("Improve dictation")}>
+          <ListToggleRow
+            label={gt("Remove filler words")}
+            value={preferences.speechRemoveFillerWords ?? true}
+            disabled={!ready}
+            onValueChange={(value) => void savePreferences({ speechRemoveFillerWords: value })}
+          />
+          {grant ? (
+            <ListToggleRow
+              label={gt("Silence filtering")}
+              description={gt("Skip pauses where supported by the transcription service.")}
+              value={preferences.speechSilenceFiltering ?? true}
+              disabled={!ready}
+              onValueChange={(value) => void savePreferences({ speechSilenceFiltering: value })}
+            />
+          ) : null}
+          <ListRow
+            label={gt("Personal dictionary")}
+            description={gt("Add names and fix recurring transcription mistakes.")}
+            disabled={!ready}
+            onPress={() => setPickerSheet("dictionary")}
+          />
+          {grant && grantEnvironment ? (
+            <ListToggleRow
+              label={gt("Transcript cleanup")}
+              description={gt(
+                "Send finished text to this environment’s text generation model to fix punctuation and spoken corrections.",
+              )}
+              value={preferences.speechCleanupGrantId === grant.id}
+              disabled={!ready}
+              onValueChange={(value) =>
+                void savePreferences({ speechCleanupGrantId: value ? grant.id : null })
+              }
+            />
+          ) : null}
+        </SettingsSection>
         {permission === "ask" || permission === "denied" ? (
           <>
             <SettingsSection title={gt("Microphone access")}>
@@ -519,7 +561,75 @@ export function SettingsVoiceRouteScreen() {
           </SheetScrollView>
         </Sheet>
       ) : null}
+      {pickerSheet === "dictionary" ? (
+        <VoiceDictionarySheet
+          words={preferences.speechCustomWords ?? []}
+          onClose={() => setPickerSheet(null)}
+          onSave={async (words) => {
+            const result = await savePreferences({ speechCustomWords: words });
+            if (AsyncResult.isSuccess(result)) setPickerSheet(null);
+          }}
+        />
+      ) : null}
     </SettingsScreen>
+  );
+}
+
+function VoiceDictionarySheet(props: {
+  readonly words: SpeechCustomWords;
+  readonly onClose: () => void;
+  readonly onSave: (words: SpeechCustomWords) => Promise<void>;
+}) {
+  const gt = useGT();
+  const [text, setText] = useState(() =>
+    props.words.map(({ term, aliases }) => [term, ...aliases].join(" | ")).join("\n"),
+  );
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    const entries = text.split(/\r?\n/).flatMap((line) => {
+      if (!line.trim()) return [];
+      const [term = "", ...aliases] = line.split("|").map((word) => word.trim().normalize("NFC"));
+      return [{ term, aliases }];
+    });
+    if (!isSpeechCustomWords(entries)) {
+      Dialog.alert(
+        gt("Check the dictionary entries"),
+        gt(
+          "Use up to 100 unique terms, with up to 8 unique alternatives per term. Keep each spelling between 1 and 50 characters.",
+        ),
+      );
+      return;
+    }
+    setSaving(true);
+    await props.onSave(entries).finally(() => setSaving(false));
+  };
+  return (
+    <Sheet title={gt("Personal dictionary")} onClose={props.onClose}>
+      <SheetScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerClassName="gap-3 px-5 pt-2 pb-8"
+      >
+        <Text className="text-sm text-foreground-muted">
+          {gt(
+            "Enter one preferred spelling per line. After it, use | to separate any spellings the recognizer gets wrong.",
+          )}
+        </Text>
+        <AppTextInput
+          accessibilityLabel={gt("Personal dictionary")}
+          value={text}
+          onChangeText={setText}
+          editable={!saving}
+          multiline
+          autoCorrect={false}
+          autoCapitalize="none"
+          className="min-h-32 rounded-xl border border-border-subtle px-3 py-2 text-base text-foreground"
+          textAlignVertical="top"
+        />
+        <ListSection>
+          <SettingsActionRow label={gt("Save")} loading={saving} onPress={() => void save()} />
+        </ListSection>
+      </SheetScrollView>
+    </Sheet>
   );
 }
 

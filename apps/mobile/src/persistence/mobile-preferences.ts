@@ -20,6 +20,7 @@ import {
   PullRequestListState,
   type ProviderInstanceId,
   PullRequestMergeMethod,
+  type SpeechCustomWords,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -47,6 +48,7 @@ import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import {
+  isSpeechCustomWords,
   isVoiceAutoStopMinutes,
   isVoiceSpeechLanguage,
   type VoiceAutoStopMinutes,
@@ -229,6 +231,10 @@ export interface Preferences {
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
   readonly speechLanguage?: VoiceSpeechLanguage;
+  readonly speechSilenceFiltering?: boolean;
+  readonly speechRemoveFillerWords?: boolean;
+  readonly speechCustomWords?: SpeechCustomWords;
+  readonly speechCleanupGrantId?: string | null;
   readonly voiceAutoStopMinutes?: VoiceAutoStopMinutes;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly projectGroupingEnabled?: boolean;
@@ -349,6 +355,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     followUpBehavior?: FollowUpBehavior;
     language?: string;
     speechLanguage?: VoiceSpeechLanguage;
+    speechSilenceFiltering?: boolean;
+    speechRemoveFillerWords?: boolean;
+    speechCustomWords?: SpeechCustomWords;
+    speechCleanupGrantId?: string | null;
     voiceAutoStopMinutes?: VoiceAutoStopMinutes;
     microphones?: ReadonlyArray<MicrophoneEntry>;
     projectGroupingEnabled?: boolean;
@@ -573,6 +583,18 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.language === "string") preferences.language = parsed.language;
   if (isVoiceSpeechLanguage(parsed.speechLanguage)) {
     preferences.speechLanguage = parsed.speechLanguage;
+  }
+  if (typeof parsed.speechSilenceFiltering === "boolean") {
+    preferences.speechSilenceFiltering = parsed.speechSilenceFiltering;
+  }
+  if (typeof parsed.speechRemoveFillerWords === "boolean") {
+    preferences.speechRemoveFillerWords = parsed.speechRemoveFillerWords;
+  }
+  if (isSpeechCustomWords(parsed.speechCustomWords)) {
+    preferences.speechCustomWords = parsed.speechCustomWords;
+  }
+  if (typeof parsed.speechCleanupGrantId === "string" || parsed.speechCleanupGrantId === null) {
+    preferences.speechCleanupGrantId = parsed.speechCleanupGrantId;
   }
   if (isVoiceAutoStopMinutes(parsed.voiceAutoStopMinutes)) {
     preferences.voiceAutoStopMinutes = parsed.voiceAutoStopMinutes;

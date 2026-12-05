@@ -140,7 +140,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(appAtomRegistry.get(voiceRouteAtom)).toBeNull();
     expect(mocks.probe).not.toHaveBeenCalled();
     chooseVoiceDestination(EnvironmentId.make("offline"));
-    expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
+    expect(appAtomRegistry.get(voiceRouteAtom)?.transcriber).toBeNull();
     const host = EnvironmentId.make("my-server");
     chooseVoiceDestination(host);
     const first = appAtomRegistry.get(voiceRouteAtom)?.transcriber;
@@ -268,16 +268,31 @@ it("a late cloud key save cannot override a newer destination choice", () => {
   }
 });
 
-it("sends the configured speechLanguage to environment and cloud transcription endpoints", async () => {
+it("sends the configured speech options to environment and cloud transcription endpoints", async () => {
+  type SpeechPreferences = Pick<
+    import("../../persistence/mobile-preferences").Preferences,
+    | "speechLanguage"
+    | "speechSilenceFiltering"
+    | "speechRemoveFillerWords"
+    | "speechCustomWords"
+    | "speechCleanupGrantId"
+  >;
   const preferences = mobilePreferencesAtom as Atom.Writable<
-    AsyncResult.AsyncResult<{ readonly speechLanguage?: "auto" | "en" | "ja" }>,
-    AsyncResult.AsyncResult<{ readonly speechLanguage?: "auto" | "en" | "ja" }>
+    AsyncResult.AsyncResult<SpeechPreferences>,
+    AsyncResult.AsyncResult<SpeechPreferences>
   >;
   const unmount = appAtomRegistry.mount(voiceRouteAtom);
   const host = EnvironmentId.make("my-server");
   const options = { signal: new AbortController().signal };
   try {
-    appAtomRegistry.set(preferences, AsyncResult.success({ speechLanguage: "ja" }));
+    const speechCustomWords = [{ term: "新龍祭", aliases: ["新竜祭"] }];
+    const configured = {
+      speechLanguage: "ja",
+      speechSilenceFiltering: false,
+      speechRemoveFillerWords: false,
+      speechCustomWords,
+    } as const;
+    appAtomRegistry.set(preferences, AsyncResult.success(configured));
     chooseVoiceDestination(host);
     mocks.fetch
       .mockResolvedValueOnce(
@@ -304,10 +319,27 @@ it("sends the configured speechLanguage to environment and cloud transcription e
     );
     expect(localPrepared.locale).toBe("ja");
     const localBody = new Uint8Array(mocks.fetch.mock.lastCall![1]!.body as Uint8Array);
-    expect(decodeSpeechPcmRequest(localBody).options.speechLanguage).toBe("ja");
+    expect(decodeSpeechPcmRequest(localBody).options).toMatchObject(configured);
+
+    const route = appAtomRegistry.get(voiceRouteAtom)!;
+    expect(route.captureCleanup()).toBeNull();
+    const grant = appAtomRegistry.get(voiceGrantAtom)!;
+    appAtomRegistry.set(
+      preferences,
+      AsyncResult.success({ ...configured, speechCleanupGrantId: grant.id }),
+    );
+    const cleanup = route.captureCleanup()!;
+    mocks.fetch.mockResolvedValueOnce(Response.json({ text: "新龍祭です。" }));
+    await expect(cleanup("新龍祭です", options)).resolves.toBe("新龍祭です。");
+    expect(JSON.parse(String(mocks.fetch.mock.lastCall![1]!.body))).toMatchObject({
+      transcript: "新龍祭です",
+      draft: { text: "", selection: { start: 0, end: 0 } },
+      options: { speechCustomWords },
+    });
 
     appAtomRegistry.set(preferences, AsyncResult.success({ speechLanguage: "en" }));
     chooseVoiceDestination(host, "openai");
+    expect(cleanup("新龍祭です", options)).toBeNull();
     mocks.fetch
       .mockResolvedValueOnce(Response.json({ openai: true, xai: false }))
       .mockResolvedValueOnce(Response.json({ text: "hello" }));

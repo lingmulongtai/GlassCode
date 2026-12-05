@@ -488,6 +488,7 @@ function EdgeDictationPill(props: {
     resolveMessage,
   );
   const isError = phase === "error";
+  const displayStatus = isError || phase === "post-processing";
   const openSettings = isError && voice.state.errorAction === "settings";
   const label = voice.label ?? gt("Draft", { $context: "noun, the draft being dictated into" });
 
@@ -583,7 +584,7 @@ function EdgeDictationPill(props: {
             <View className="ml-2 mr-1 size-2 shrink-0 rounded-full bg-danger-foreground" />
           )}
           <Pressable
-            accessibilityLabel={isError ? (presentation.statusLabel ?? label) : label}
+            accessibilityLabel={displayStatus ? (presentation.statusLabel ?? label) : label}
             accessibilityHint={
               expanded ? gt("Hides dictation controls") : gt("Shows dictation controls")
             }
@@ -601,7 +602,7 @@ function EdgeDictationPill(props: {
                 )}
                 numberOfLines={1}
               >
-                {isError ? presentation.statusLabel : label}
+                {displayStatus ? presentation.statusLabel : label}
               </Text>
             )}
           </Pressable>
