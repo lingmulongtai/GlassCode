@@ -16,7 +16,6 @@ import {
   type PreviewReportStatusInput,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   PreviewViewportSetting as PreviewViewportSettingSchema,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAutomationActionEvent,
   type PreviewAutomationClickInput,
   type PreviewAutomationDialogInput,
@@ -2606,7 +2605,7 @@ const make = Effect.gen(function* () {
           (globalThis as unknown as EncoderWindow).__t3Recorder.stop(),
         );
         // Checked before the transfer so an oversized video never lands in this process.
-        if (bytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+        if (bytes > ServerBrowserPage.PREVIEW_RECORDING_MAX_BYTES) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationRecordingTooLargeError",
             message: "The recording is larger than the attachment limit.",

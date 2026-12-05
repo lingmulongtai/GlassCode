@@ -823,6 +823,18 @@ describe("prepareTurnAttachments", () => {
       expect(removeCallsFor("pending-existing-pdf")).toBe(0);
     }),
   );
+
+  it.effect("explains proxy limits when an upload is rejected with HTTP 413", () =>
+    Effect.gen(function* () {
+      mocks.upload.mockResolvedValue({ status: 413, body: "Payload Too Large", headers: {} });
+
+      const message = (yield* Effect.flip(prepare({ environmentId, attachments: [file] }))).message;
+      expect(message).toContain("413");
+      expect(message).toContain("100 MB");
+      expect(message).toContain("Tailscale");
+      expect(removeCallsFor(MINTED_ID)).toBe(1);
+    }),
+  );
 });
 
 describe("releasePendingAttachmentUploads", () => {

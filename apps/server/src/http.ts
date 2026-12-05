@@ -598,7 +598,7 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     const contentLengthHeader = request.headers["content-length"];
     if (
       contentLengthHeader !== undefined &&
-      (!Number.isInteger(Number(contentLengthHeader)) ||
+      (!Number.isSafeInteger(Number(contentLengthHeader)) ||
         Number(contentLengthHeader) !== claims.sizeBytes)
     ) {
       return HttpServerResponse.text("Content-Length must match the upload size.", {

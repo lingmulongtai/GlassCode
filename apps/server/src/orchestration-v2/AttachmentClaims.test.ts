@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 
 import {
   createPendingAttachmentId,
@@ -127,10 +128,57 @@ describe("AttachmentClaims", () => {
       expect(parseThreadSegmentFromAttachmentId(attachment.id)).toBe("thread-claims-1");
       expect(claimed.claimedPaths).toHaveLength(1);
       expect(NodeFS.existsSync(claimed.claimedPaths[0]!)).toBe(true);
+      const pendingPath = NodePath.join(config.attachmentsDir, `${pending.id}.png`);
+      expect(NodeFS.statSync(claimed.claimedPaths[0]!).ino).toBe(NodeFS.statSync(pendingPath).ino);
       const pendingFiles = NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
         entry.startsWith("pending-"),
       );
       expect(pendingFiles).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("falls back to copyFile when hard links are unsupported", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const pendingId = createPendingAttachmentId("docx");
+      const pendingPath = NodePath.join(config.attachmentsDir, `${pendingId}.docx`);
+      NodeFS.writeFileSync(pendingPath, "fallback payload");
+      NodeFS.writeFileSync(`${pendingPath}.txt`, "sidecar text");
+      let linkAttempts = 0;
+      const noLinkFileSystem = Object.create(fileSystem, {
+        link: {
+          value: () => {
+            linkAttempts += 1;
+            return Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "FileSystem",
+                method: "link",
+              }),
+            );
+          },
+        },
+      }) as FileSystem.FileSystem;
+
+      const claimed = yield* claimPendingAttachments({
+        threadId: "thread-claims-fallback",
+        attachments: [
+          {
+            type: "file",
+            id: ChatAttachmentId.make(pendingId),
+            name: "fallback.docx",
+            mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            sizeBytes: 16,
+          },
+        ],
+      }).pipe(Effect.provideService(FileSystem.FileSystem, noLinkFileSystem));
+
+      expect(linkAttempts).toBe(2);
+      expect(claimed.claimedPaths).toHaveLength(2);
+      expect(NodeFS.readFileSync(claimed.claimedPaths[0]!, "utf8")).toBe("fallback payload");
+      expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("sidecar text");
+      expect(NodeFS.existsSync(pendingPath)).toBe(true);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -213,6 +261,16 @@ describe("AttachmentClaims", () => {
       const copyDone = yield* Deferred.make<void>();
       // fs.copyFile cannot be cancelled; its separate writer must finish after the awaiting effect is interrupted.
       const gatedFileSystem = Object.create(fileSystem, {
+        link: {
+          value: () =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "FileSystem",
+                method: "link",
+              }),
+            ),
+        },
         copyFile: {
           value: (from: string, to: string) =>
             Deferred.succeed(copyArgs, [from, to] as const).pipe(

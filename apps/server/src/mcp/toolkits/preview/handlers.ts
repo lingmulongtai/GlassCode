@@ -3,7 +3,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
   PreviewAutomationRecordingTransferError,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
@@ -34,6 +33,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import { PREVIEW_RECORDING_MAX_BYTES } from "../../../preview/ServerBrowserPage.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 /** Whether a preview the agent
@@ -169,7 +169,7 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
           stat.type === "File" &&
           Number(stat.size) === artifact.sizeBytes &&
           artifact.sizeBytes > 0 &&
-          artifact.sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+          artifact.sizeBytes <= PREVIEW_RECORDING_MAX_BYTES,
         () => new PreviewAutomationRecordingTransferError({ threadId }),
       ),
     );
@@ -260,7 +260,7 @@ const handlers = {
   ),
   preview_recording_start: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}).pipe(
-      Effect.map((status) => ({ ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES })),
+      Effect.map((status) => ({ ...status, maxSizeBytes: PREVIEW_RECORDING_MAX_BYTES })),
     ),
   ),
   preview_recording_stop: McpToolAccess.actsAsCaller((input) =>

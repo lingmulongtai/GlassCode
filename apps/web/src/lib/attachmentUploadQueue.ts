@@ -14,6 +14,7 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
+  attachmentUploadPayloadTooLargeMessage,
   deletePendingAttachmentUpload,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
@@ -41,7 +42,7 @@ import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentU
 import { m } from "../i18n/messages";
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
-const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
 
 interface AttachmentUploadStore {
   readonly uploadsByImageId: Readonly<Record<string, AttachmentUploadState>>;
@@ -149,27 +150,66 @@ function uploadBytes(input: {
   readonly signal: AbortSignal;
   readonly onProgress: (progress: number) => void;
 }): Promise<void> {
+  if (input.signal.aborted) {
+    return Promise.reject(new Error(m(msg("Upload cancelled"))));
+  }
   const xhr = new XMLHttpRequest();
   return new Promise<void>((resolve, reject) => {
+    let timedOut = false;
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearStallTimer = () => {
+      if (stallTimer !== undefined) {
+        clearTimeout(stallTimer);
+        stallTimer = undefined;
+      }
+    };
+    const resetStallTimer = () => {
+      clearStallTimer();
+      // Abort only after sustained inactivity so active multi-GB uploads can exceed 5 minutes.
+      stallTimer = setTimeout(() => {
+        timedOut = true;
+        xhr.abort();
+        reject(new Error(m(msg("Upload timed out"))));
+      }, UPLOAD_STALL_TIMEOUT_MS);
+    };
+
     xhr.open("POST", input.url, true);
-    xhr.timeout = UPLOAD_TIMEOUT_MS;
     xhr.setRequestHeader("Content-Type", input.mimeType);
     xhr.upload.addEventListener("progress", (event) => {
+      resetStallTimer();
       if (event.lengthComputable && event.total > 0) {
         input.onProgress(event.loaded / event.total);
       }
     });
     xhr.addEventListener("load", () => {
+      clearStallTimer();
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
+      } else if (xhr.status === 413) {
+        reject(new Error(attachmentUploadPayloadTooLargeMessage(m)));
       } else {
         reject(new Error(m(msg("Upload rejected ({status})", { status: xhr.status }))));
       }
     });
-    xhr.addEventListener("error", () => reject(new Error(m(msg("Upload failed")))));
-    xhr.addEventListener("timeout", () => reject(new Error(m(msg("Upload timed out")))));
-    xhr.addEventListener("abort", () => reject(new Error(m(msg("Upload cancelled")))));
-    input.signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.addEventListener("error", () => {
+      clearStallTimer();
+      reject(new Error(m(msg("Upload failed"))));
+    });
+    xhr.addEventListener("abort", () => {
+      clearStallTimer();
+      if (!timedOut) {
+        reject(new Error(m(msg("Upload cancelled"))));
+      }
+    });
+    input.signal.addEventListener(
+      "abort",
+      () => {
+        clearStallTimer();
+        xhr.abort();
+      },
+      { once: true },
+    );
+    resetStallTimer();
     xhr.send(input.file);
   });
 }

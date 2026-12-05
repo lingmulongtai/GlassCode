@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t3tools/contracts";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
@@ -7,9 +10,11 @@ const imageFiles = new Map<string, string>();
 
 const mocks = vi.hoisted(() => ({
   documentUri: "file:///documents",
+  cacheUri: "file:///cache",
   pickFile: vi.fn(),
   pickMedia: vi.fn(),
   copy: vi.fn(),
+  move: vi.fn(),
   delete: vi.fn(),
   open: vi.fn(),
   size: vi.fn(),
@@ -64,6 +69,15 @@ vi.mock("expo-file-system", () => {
       if (bytes !== undefined) imageFiles.set(destination.uri, bytes);
     }
 
+    async move(destination: File): Promise<void> {
+      mocks.move(this.uri, destination.uri);
+      const bytes = imageFiles.get(this.uri);
+      if (bytes !== undefined) {
+        imageFiles.set(destination.uri, bytes);
+        imageFiles.delete(this.uri);
+      }
+    }
+
     async base64(): Promise<string> {
       return mocks.readBase64(this.uri);
     }
@@ -78,6 +92,9 @@ vi.mock("expo-file-system", () => {
     File,
     FileMode: { ReadOnly: "r", WriteOnly: "w" },
     Paths: {
+      get cache() {
+        return { uri: mocks.cacheUri };
+      },
       get document() {
         return { uri: mocks.documentUri };
       },
@@ -117,9 +134,11 @@ function sizeOtherFilesAs(bytes: number): void {
 describe("composer file attachments", () => {
   beforeEach(() => {
     mocks.documentUri = "file:///documents";
+    mocks.cacheUri = "file:///cache";
     mocks.pickFile.mockReset();
     mocks.pickMedia.mockReset();
     mocks.copy.mockReset();
+    mocks.move.mockReset();
     mocks.delete.mockReset();
     mocks.open.mockReset();
     mocks.size.mockReset();
@@ -493,10 +512,10 @@ describe("composer file attachments", () => {
       },
       {
         reason: "server advertises more than the contract limit",
-        reported: 51 * 1024 * 1024,
+        reported: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1,
         stored: 42,
-        limit: 80 * 1024 * 1024,
-        error: "'clip.mov' exceeds the 50 MB attachment limit.",
+        limit: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1024 * 1024 * 1024,
+        error: "'clip.mov' exceeds the 2 GB attachment limit.",
       },
     ])(
       "rejects a video when $reason while retaining the selected photo",
@@ -902,7 +921,60 @@ describe("composer file attachments", () => {
         fileUri: "file:///documents/t3-composer-attachments/attachment-id-Cloud recording.mp4",
       }),
     ]);
-    expect(mocks.copy).toHaveBeenCalledWith(cachedUri, result.files[0]!.fileUri);
+    expect(mocks.move).toHaveBeenCalledWith(cachedUri, result.files[0]!.fileUri);
+    expect(mocks.copy).not.toHaveBeenCalled();
+  });
+
+  it("falls back to copy and cleans up temporary picker cache copies when move fails", async () => {
+    const cachedUri = "file:///cache/DocumentPicker/archive.zip";
+    mocks.pickFile.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri: cachedUri,
+          name: "archive.zip",
+          mimeType: "application/zip",
+          size: 42,
+        },
+      ],
+    });
+    mocks.move.mockImplementation(() => {
+      throw new Error("EXDEV");
+    });
+
+    const result = await pickComposerFiles({ existingCount: 0 });
+
+    expect(result.error).toBeNull();
+    expect(mocks.copy).toHaveBeenCalledWith(
+      cachedUri,
+      "file:///documents/t3-composer-attachments/attachment-id-archive.zip",
+    );
+    expect(mocks.delete).toHaveBeenCalledWith(cachedUri);
+  });
+
+  it("cleans up oversized temporary picker cache copies when rejected", async () => {
+    const cachedUri = "file:///cache/DocumentPicker/too-big.bin";
+    mocks.pickFile.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri: cachedUri,
+          name: "too-big.bin",
+          mimeType: "application/octet-stream",
+          size: 2 * 1024 * 1024,
+        },
+      ],
+    });
+
+    const result = await pickComposerFiles({ existingCount: 0, maxBytes: 1024 * 1024 });
+
+    expect(result).toEqual({
+      files: [],
+      error: "'too-big.bin' exceeds the 1 MB attachment limit.",
+    });
+    expect(mocks.move).not.toHaveBeenCalled();
+    expect(mocks.copy).not.toHaveBeenCalled();
+    expect(mocks.delete).toHaveBeenCalledWith(cachedUri);
   });
 
   it("ends the foreground handoff when the picker is canceled without copying files", async () => {

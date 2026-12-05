@@ -143,6 +143,13 @@ describe("guardHttpResponseWriteErrors", () => {
 });
 
 describe("keepIdleConnections", () => {
+  it("disables fixed requestTimeout for large uploads while keeping headersTimeout bounded", () => {
+    const server = HttpResponseErrorGuard.keepIdleConnections(NodeHttp.createServer());
+    expect(server.keepAliveTimeout).toBe(95_000);
+    expect(server.requestTimeout).toBe(0);
+    expect(server.headersTimeout).toBe(60_000);
+  });
+
   it("closes a connection whose response finishes after the server stopped listening", async () => {
     const server = HttpResponseErrorGuard.keepIdleConnections(NodeHttp.createServer());
     const body = "x".repeat(1_000_000);

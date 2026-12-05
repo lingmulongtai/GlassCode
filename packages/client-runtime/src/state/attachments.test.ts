@@ -11,6 +11,8 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
 import {
+  attachmentUploadPayloadTooLargeMessage,
+  fileAttachmentTooLargeMessage,
   formatAttachmentSize,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
@@ -151,7 +153,34 @@ describe("formatAttachmentSize", () => {
     [1_047_553, "1.0 MB"],
     [1_048_575, "1.0 MB"],
     [1_048_576, "1.0 MB"],
+    [1_073_689_395, "1023.9 MB"],
+    [1_073_689_396, "1.0 GB"],
+    [1024 ** 3, "1.0 GB"],
+    [1.5 * 1024 ** 3, "1.5 GB"],
+    [2 * 1024 ** 3, "2.0 GB"],
   ])("formats %d bytes as %s", (sizeBytes, label) => {
     expect(formatAttachmentSize(sizeBytes)).toBe(label);
+  });
+});
+
+describe("fileAttachmentTooLargeMessage", () => {
+  it.each([
+    [1, "'clip.mov' exceeds the 1 byte attachment limit."],
+    [500, "'clip.mov' exceeds the 500 bytes attachment limit."],
+    [512 * 1024, "'clip.mov' exceeds the 512 KB attachment limit."],
+    [50 * 1024 * 1024, "'clip.mov' exceeds the 50 MB attachment limit."],
+    [1024 ** 3, "'clip.mov' exceeds the 1 GB attachment limit."],
+    [1.5 * 1024 ** 3, "'clip.mov' exceeds the 1.5 GB attachment limit."],
+    [2 * 1024 ** 3, "'clip.mov' exceeds the 2 GB attachment limit."],
+  ])("formats limit %d bytes as %s", (maxUploadBytes, message) => {
+    expect(fileAttachmentTooLargeMessage("clip.mov", maxUploadBytes)).toBe(message);
+  });
+});
+
+describe("attachmentUploadPayloadTooLargeMessage", () => {
+  it("explains the relay/tunnel 413 limit and direct connection alternative", () => {
+    expect(attachmentUploadPayloadTooLargeMessage()).toContain("413");
+    expect(attachmentUploadPayloadTooLargeMessage()).toContain("100 MB");
+    expect(attachmentUploadPayloadTooLargeMessage()).toContain("Tailscale");
   });
 });

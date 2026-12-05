@@ -916,4 +916,57 @@ describe("attachmentUploadQueue", () => {
     TestXmlHttpRequest.requests[4]!.complete();
     await awaitAttachmentUploads([images[3]!.id]);
   });
+
+  it("keeps an active upload alive past 5 minutes when progress continues and times out when stalled", async () => {
+    vi.useFakeTimers();
+    try {
+      const activeFile = makeFile("long-active");
+      startAttachmentUpload({ environmentId: firstEnvironment, image: activeFile });
+      await vi.advanceTimersByTimeAsync(0);
+
+      const activeRequest = TestXmlHttpRequest.requests[0]!;
+      expect(activeRequest.timeout).toBe(0);
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      activeRequest.progress(1, 3);
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      activeRequest.progress(2, 3);
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      expect(readAttachmentUpload(activeFile.id)?.status).toBe("uploading");
+
+      const settled = awaitAttachmentUploads([activeFile.id]);
+      activeRequest.complete();
+      await settled;
+      expect(readAttachmentUpload(activeFile.id)?.status).toBe("ready");
+
+      const stalledFile = makeFile("stalled");
+      startAttachmentUpload({ environmentId: firstEnvironment, image: stalledFile });
+      await vi.advanceTimersByTimeAsync(0);
+      const stalledSettled = awaitAttachmentUploads([stalledFile.id]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await stalledSettled;
+      expect(readAttachmentUpload(stalledFile.id)).toMatchObject({
+        status: "failed",
+        reason: "Upload timed out",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("explains proxy limits when an upload fails with HTTP 413", async () => {
+    const file = makeFile("proxy-413");
+    startAttachmentUpload({ environmentId: firstEnvironment, image: file });
+    await Promise.resolve();
+    const settled = awaitAttachmentUploads([file.id]);
+    TestXmlHttpRequest.requests[0]!.complete(413);
+    await settled;
+
+    expect(readAttachmentUpload(file.id)).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("413"),
+    });
+    expect(readAttachmentUpload(file.id)).toMatchObject({
+      reason: expect.stringContaining("Tailscale"),
+    });
+  });
 });
