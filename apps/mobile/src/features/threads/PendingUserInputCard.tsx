@@ -21,6 +21,7 @@ import Animated, {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { cn } from "../../lib/cn";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
@@ -183,14 +184,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       onPress={props.onStopThread}
     />
   ) : null;
-  const bar = (
-    <View
-      onLayout={handleBarLayout}
-      pointerEvents={props.collapsed ? "auto" : "none"}
-      accessibilityElementsHidden={!props.collapsed}
-      importantForAccessibility={props.collapsed ? "auto" : "no-hide-descendants"}
-      className="flex-row items-center gap-2 rounded-full border border-border bg-card-alt py-1.5 pl-4 pr-1.5"
-    >
+  const barContent = (
+    <>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt(
@@ -229,17 +224,37 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         />
       </Pressable>
       {stopButton}
-    </View>
+    </>
   );
-  const card = (
-    <Animated.View
-      onLayout={handleCardLayout}
-      pointerEvents={props.collapsed ? "none" : "auto"}
-      accessibilityElementsHidden={props.collapsed}
-      importantForAccessibility={props.collapsed ? "no-hide-descendants" : "auto"}
-      className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
-      style={cardAnimatedStyle}
-    >
+  const bar =
+    Platform.OS === "android" ? (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={999}
+        blurRadius={16}
+        refraction={0.18}
+        onLayout={handleBarLayout}
+        pointerEvents={props.collapsed ? "auto" : "none"}
+        accessibilityElementsHidden={!props.collapsed}
+        importantForAccessibility={props.collapsed ? "auto" : "no-hide-descendants"}
+        className="flex-row items-center gap-2 border border-border py-1.5 pl-4 pr-1.5"
+      >
+        {barContent}
+      </GlassSurface>
+    ) : (
+      <View
+        onLayout={handleBarLayout}
+        pointerEvents={props.collapsed ? "auto" : "none"}
+        accessibilityElementsHidden={!props.collapsed}
+        importantForAccessibility={props.collapsed ? "auto" : "no-hide-descendants"}
+        className="flex-row items-center gap-2 rounded-full border border-border bg-card-alt py-1.5 pl-4 pr-1.5"
+      >
+        {barContent}
+      </View>
+    );
+  const cardContent = (
+    <>
       <View className="flex-row items-start gap-2">
         <Pressable
           accessibilityRole="button"
@@ -399,8 +414,41 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           <T>This connection cannot submit answers.</T>
         </Text>
       ) : null}
-    </Animated.View>
+    </>
   );
+  const card =
+    Platform.OS === "android" ? (
+      <Animated.View
+        onLayout={handleCardLayout}
+        pointerEvents={props.collapsed ? "none" : "auto"}
+        accessibilityElementsHidden={props.collapsed}
+        importantForAccessibility={props.collapsed ? "no-hide-descendants" : "auto"}
+        className="overflow-hidden rounded-[20px]"
+        style={cardAnimatedStyle}
+      >
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={20}
+          blurRadius={16}
+          refraction={0.18}
+          className="max-h-full w-full shrink gap-2.5 border border-border p-4"
+        >
+          {cardContent}
+        </GlassSurface>
+      </Animated.View>
+    ) : (
+      <Animated.View
+        onLayout={handleCardLayout}
+        pointerEvents={props.collapsed ? "none" : "auto"}
+        accessibilityElementsHidden={props.collapsed}
+        importantForAccessibility={props.collapsed ? "no-hide-descendants" : "auto"}
+        className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
+        style={cardAnimatedStyle}
+      >
+        {cardContent}
+      </Animated.View>
+    );
   return (
     <Animated.View
       className="relative"

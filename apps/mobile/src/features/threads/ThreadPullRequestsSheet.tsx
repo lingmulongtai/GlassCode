@@ -3,11 +3,12 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useGT } from "gt-react-native";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useMemo } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -50,7 +51,7 @@ export function ThreadPullRequestsSheet(
   );
 
   const content = (
-    <View className="flex-1 bg-screen">
+    <View className={Platform.OS === "android" ? "flex-1" : "flex-1 bg-screen"}>
       {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling. */}
       <LegendList
         data={lines}
@@ -95,7 +96,7 @@ export function ThreadPullRequestsSheet(
   );
 
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <SheetGlassRoot>
       <SheetHeader
         title={title}
         onClose={() => navigation.goBack()}
@@ -115,6 +116,6 @@ export function ThreadPullRequestsSheet(
         }
       />
       <ScreenContent>{content}</ScreenContent>
-    </View>
+    </SheetGlassRoot>
   );
 }

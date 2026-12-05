@@ -15,10 +15,9 @@ import { useHandoffProject } from "./useHandoffProject";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { useHeaderCornerRadius } from "../../components/ui/splitHeaderCorners";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -47,7 +46,6 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const [error, setError] = useState<string | null>(null);
   // A message in the outbox exists only on this device, and a moved thread refuses it.
   const outboxWaiting = useQueuedThreadKeys().has(scopedThreadKey(environmentId, threadId));
-  const headerRadius = useHeaderCornerRadius();
   const close = () => navigation.goBack();
 
   const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
@@ -165,10 +163,9 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   }
 
   return (
-    <View collapsable={false} className="flex-1 bg-header">
-      <NativeStackScreenOptions options={{ sheetCornerRadius: headerRadius }} />
+    <SheetGlassRoot>
       <AppBar sheet title={m(TITLE)} hideBottomBorder onBack={close} />
       <ScreenContent>{content}</ScreenContent>
-    </View>
+    </SheetGlassRoot>
   );
 }

@@ -1,5 +1,5 @@
 import { useRoute } from "@react-navigation/native";
-import { useState, type ReactNode } from "react";
+import { use, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -11,7 +11,9 @@ import {
   useHasHostedGlassHeaderOverlay,
 } from "../../../components/ui/GlassHeaderOverlayContext";
 import { usePaneRole } from "../../../components/ui/Pane";
+import { RoutedFormSheetContext } from "../../../components/ui/RoutedFormSheetContext";
 import { ScreenContent as SettingsScreenContent } from "../../../components/ui/ScreenContent";
+import { SheetGlassRoot } from "../../../components/ui/SheetGlassRoot";
 import { useAdaptiveWorkspaceLayout } from "../../layout/adaptive-workspace-context";
 import { useWorkspaceTabControls } from "../../layout/workspace/WorkspaceTabsContext";
 import { useDeviceType } from "../../../native/native-layout-metrics";
@@ -42,6 +44,7 @@ export function SettingsScreen(
   const compactTabs = useCompactWorkspaceTabs();
   const back = useSettingsPageBack();
   const insets = useSafeAreaInsets();
+  const inFormSheet = use(RoutedFormSheetContext);
   const hostedOverlay = useHasHostedGlassHeaderOverlay();
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   const [measuredAppBarHeight, setMeasuredAppBarHeight] = useState(0);
@@ -90,30 +93,39 @@ export function SettingsScreen(
 
   if (Platform.OS === "android" && !hostedOverlay) {
     const headerInset = measuredHeaderHeight > 0 ? measuredHeaderHeight : appBarInset;
+    const overlayContent = (
+      <>
+        {body}
+        <View
+          pointerEvents="box-none"
+          style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
+          onLayout={(event) => {
+            const next = Math.round(event.nativeEvent.layout.height);
+            if (next > 0 && next !== measuredHeaderHeight) setMeasuredHeaderHeight(next);
+          }}
+        >
+          <View
+            pointerEvents="box-none"
+            onLayout={(event) => {
+              const next = Math.round(event.nativeEvent.layout.height);
+              if (next > 0 && next !== measuredAppBarHeight) setMeasuredAppBarHeight(next);
+            }}
+          >
+            {appBar}
+          </View>
+        </View>
+      </>
+    );
     return (
       <GlassHeaderOverlayHostedContext value={true}>
         <GlassHeaderTopInsetContext value={headerInset}>
-          <View collapsable={false} className="flex-1 bg-transparent">
-            {body}
-            <View
-              pointerEvents="box-none"
-              style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 }}
-              onLayout={(event) => {
-                const next = Math.round(event.nativeEvent.layout.height);
-                if (next > 0 && next !== measuredHeaderHeight) setMeasuredHeaderHeight(next);
-              }}
-            >
-              <View
-                pointerEvents="box-none"
-                onLayout={(event) => {
-                  const next = Math.round(event.nativeEvent.layout.height);
-                  if (next > 0 && next !== measuredAppBarHeight) setMeasuredAppBarHeight(next);
-                }}
-              >
-                {appBar}
-              </View>
+          {inFormSheet ? (
+            <SheetGlassRoot>{overlayContent}</SheetGlassRoot>
+          ) : (
+            <View collapsable={false} className="flex-1 bg-transparent">
+              {overlayContent}
             </View>
-          </View>
+          )}
         </GlassHeaderTopInsetContext>
       </GlassHeaderOverlayHostedContext>
     );

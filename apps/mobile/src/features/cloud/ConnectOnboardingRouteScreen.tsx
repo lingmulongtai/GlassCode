@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { reportAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AppText as Text } from "../../components/ui/AppText";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { splitEnvironmentSections } from "../connection/environmentSections";
@@ -64,7 +65,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
   };
 
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <SheetGlassRoot>
       <AppBar
         title={gt("Set up {product}", { product: "T3 Connect" })}
         onClose={handleClose}
@@ -120,6 +121,6 @@ function ConfiguredConnectOnboardingRouteScreen() {
           <Button label={gt("Don't show this again")} tone="text" onPress={handleDontShowAgain} />
         ) : null}
       </ScrollView>
-    </View>
+    </SheetGlassRoot>
   );
 }

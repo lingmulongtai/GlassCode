@@ -4,10 +4,10 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Fragment, useState } from "react";
-import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
@@ -31,7 +31,7 @@ export function ConnectionsRouteScreen() {
   };
 
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <SheetGlassRoot>
       <AppBar
         title={gt("Environments")}
         onClose={() => navigation.goBack()}
@@ -79,6 +79,6 @@ export function ConnectionsRouteScreen() {
           ))}
         <PullRequestRoutingSettings />
       </ScrollView>
-    </View>
+    </SheetGlassRoot>
   );
 }

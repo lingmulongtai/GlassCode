@@ -9,6 +9,7 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { KeyboardSheetBody } from "../../components/ui/KeyboardSheetBody";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { ControlPill } from "../../components/ui/ControlPill";
@@ -156,7 +157,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   };
 
   return (
-    <View className="flex-1 bg-sheet">
+    <SheetGlassRoot>
       <SheetHeader title={gt("Add Comment")} onClose={dismissComposer} />
       <KeyboardSheetBody
         toolbar={
@@ -296,6 +297,6 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         )}
       </KeyboardSheetBody>
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
-    </View>
+    </SheetGlassRoot>
   );
 }

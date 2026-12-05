@@ -26,7 +26,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, View, type ColorValue } from "react-native";
+import { Platform, Pressable, ScrollView, View, type ColorValue } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -40,6 +40,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { Sheet } from "../../components/ui/Sheet";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
 
@@ -133,8 +134,8 @@ function PendingLinkRequest(props: {
     }
   };
 
-  return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+  const content = (
+    <>
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">
           {item.url === undefined
@@ -190,6 +191,25 @@ function PendingLinkRequest(props: {
           onClose={() => setOpen(false)}
         />
       ) : null}
+    </>
+  );
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={20}
+        blurRadius={16}
+        refraction={0.18}
+        className="mb-3 gap-3 border border-border p-4"
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+  return (
+    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+      {content}
     </View>
   );
 }
@@ -307,7 +327,7 @@ function LinkRequestSheet(props: {
     >
       <ScrollView
         nestedScrollEnabled
-        className="flex-1 bg-sheet-solid"
+        className={Platform.OS === "android" ? "flex-1" : "flex-1 bg-sheet-solid"}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 p-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}

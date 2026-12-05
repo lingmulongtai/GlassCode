@@ -17,6 +17,7 @@ import { IconButton } from "../../components/ui/IconButton";
 import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -507,10 +508,7 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
       return next;
     });
   return (
-    <View
-      collapsable={false}
-      className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-sheet"}
-    >
+    <SheetGlassRoot>
       <SheetHeader
         title={gt("Changed files")}
         subtitle={`#${params.number} · ${params.commit?.slice(0, 7) ?? params.repository}`}
@@ -618,6 +616,6 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 20 }}
         />
       </ScreenContent>
-    </View>
+    </SheetGlassRoot>
   );
 }

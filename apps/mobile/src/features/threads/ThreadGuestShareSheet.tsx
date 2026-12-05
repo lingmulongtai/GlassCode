@@ -18,11 +18,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { useHeaderCornerRadius } from "../../components/ui/splitHeaderCorners";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -79,7 +78,6 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   );
   const copied = copiedAtMs !== null && !copyFeedbackEnded;
   const creating = state.status === "creating";
-  const headerRadius = useHeaderCornerRadius();
   const close = () => navigation.goBack();
   // The link is shown only once, so any dismiss mid-request (swipe, header, Android back) would lose it.
   usePreventRemove(creating, () => {});
@@ -258,10 +256,9 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   }
 
   return (
-    <View collapsable={false} className="flex-1 bg-header">
-      <NativeStackScreenOptions options={{ sheetCornerRadius: headerRadius }} />
+    <SheetGlassRoot>
       <AppBar sheet title={m(TITLE)} hideBottomBorder onBack={close} />
       <ScreenContent>{content}</ScreenContent>
-    </View>
+    </SheetGlassRoot>
   );
 }

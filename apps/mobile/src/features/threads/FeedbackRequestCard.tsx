@@ -21,11 +21,12 @@ import type {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
-import { Pressable, View, type ColorValue } from "react-native";
+import { Platform, Pressable, View, type ColorValue } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -114,8 +115,8 @@ function PendingFeedbackRequest(props: {
     );
   };
 
-  return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+  const content = (
+    <>
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">
           <T>Send this report to the T3 team?</T>
@@ -165,6 +166,25 @@ function PendingFeedbackRequest(props: {
         disabled={submitting || !canAnswer}
         onPress={() => void send("decline")}
       />
+    </>
+  );
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={20}
+        blurRadius={16}
+        refraction={0.18}
+        className="mb-3 gap-3 border border-border p-4"
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+  return (
+    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+      {content}
     </View>
   );
 }

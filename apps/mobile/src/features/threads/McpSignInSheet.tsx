@@ -8,7 +8,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { ScrollView } from "react-native";
+import { Platform, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -114,7 +114,7 @@ export function McpSignInSheet(props: {
   return (
     <Sheet title={gt("Sign in to {server}", { server })} onClose={close}>
       <ScrollView
-        className="flex-1 bg-sheet-solid"
+        className={Platform.OS === "android" ? "flex-1" : "flex-1 bg-sheet-solid"}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 p-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
