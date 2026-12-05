@@ -450,7 +450,6 @@ function ThreadTerminal(props: {
     themeAppearance: appearanceScheme,
     themeId,
     setTerminalFontSize,
-    themeVariables,
   } = useAppearancePreferences();
   const fontSize = appearance.terminalFontSize;
   const terminalKey = `${selectedThread.environmentId}:${selectedThread.id}:${terminalId}`;
@@ -872,7 +871,8 @@ function ThreadTerminal(props: {
     return <LoadingScreen message={gt("Opening terminal…")} />;
   }
 
-  return (
+  // Android headers are clear glass: keep the code background behind them, not the wallpaper.
+  const body = (
     <>
       {capturedOutput !== null ? (
         <TerminalContextSheet
@@ -912,10 +912,7 @@ function ThreadTerminal(props: {
         <View
           className="flex-1"
           style={{
-            backgroundColor:
-              Platform.OS === "android"
-                ? themeVariables["--color-card-alt"]
-                : terminalTheme.background,
+            backgroundColor: terminalTheme.background,
             // Measured top reservation is zero when UIKit already inset the body or moved the bar.
             paddingTop: contentTopInset,
             paddingBottom: Platform.OS === "android" && !isKeyboardVisible ? insets.bottom : 0,
@@ -1024,7 +1021,7 @@ function ThreadTerminal(props: {
               </View>
 
               {Platform.OS === "android" && !isKeyboardVisible ? (
-                <View className="min-h-14 flex-row items-center gap-2 bg-card-alt px-2">
+                <View className="min-h-14 flex-row items-center gap-2 px-2">
                   {hasNativeTerminalSurface() ? (
                     <Button label={gt("Attach output")} tone="text" onPress={requestCapture} />
                   ) : null}
@@ -1158,5 +1155,10 @@ function ThreadTerminal(props: {
         </View>
       </ScreenContent>
     </>
+  );
+  return Platform.OS === "android" ? (
+    <View style={{ flex: 1, backgroundColor: terminalTheme.background }}>{body}</View>
+  ) : (
+    body
   );
 }

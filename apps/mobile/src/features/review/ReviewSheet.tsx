@@ -10,7 +10,14 @@ import type { ReviewSectionItem } from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var } from "gt-react-native";
 import { type Ref, type ReactElement, useImperativeHandle, useRef, useState } from "react";
-import { Pressable, ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  type NativeSyntheticEvent,
+  StyleSheet,
+  View,
+} from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -707,7 +714,8 @@ export function ReviewSheet(props: ReviewSheetProps) {
     .join(" · ");
   const headerTitleText = selectedSection?.title ?? gt("Review changes");
 
-  return (
+  // Android headers are clear glass: keep the code background behind them, not the wallpaper.
+  const body = (
     <>
       {showChangedFilesPane ? (
         <Inspector
@@ -735,7 +743,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
       />
 
       <ScreenContent>
-        <View className="flex-1 bg-sheet">
+        <View className="flex-1 bg-sheet android:bg-transparent">
           {showConnectionNotice ? (
             <View className="flex-1" style={{ paddingTop: topContentInset }}>
               <EnvironmentConnectionNotice
@@ -885,5 +893,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
         </View>
       </ScreenContent>
     </>
+  );
+  return Platform.OS === "android" ? (
+    <View style={{ flex: 1, backgroundColor: nativeBridge.theme.background }}>{body}</View>
+  ) : (
+    body
   );
 }
