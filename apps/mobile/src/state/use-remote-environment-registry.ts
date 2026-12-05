@@ -148,6 +148,12 @@ export function useRemoteEnvironmentRuntime(
   );
 }
 
+export function getEnvironmentRuntimeState(
+  environmentId: EnvironmentId,
+): EnvironmentRuntimeState | null {
+  return appAtomRegistry.get(remoteEnvironmentProjections.runtimeStateAtom(environmentId));
+}
+
 export function useRemoteConnectionStatus() {
   const state = useWorkspaceConnectionState();
   const connectedEnvironments: ReadonlyArray<ConnectedEnvironmentSummary> =

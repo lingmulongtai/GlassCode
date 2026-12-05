@@ -30,10 +30,13 @@ import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationC
 import { LiveTranscriptTicker } from "./LiveTranscriptTicker";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
+import type { VoiceDictationResult } from "./voiceInputSession";
 
-const PILL_HEIGHT = 36;
-const COLLAPSED_WIDTH = 64;
-const EXPANDED_MAX_WIDTH = 280;
+const PILL_HEIGHT = 44;
+const RESULT_PILL_MIN_HEIGHT = 52;
+const COLLAPSED_WIDTH = 68;
+const EXPANDED_MAX_WIDTH = 344;
+const RESULT_MAX_WIDTH = 420;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
 const MORPH_TIMING = {
   duration: 260,
@@ -54,14 +57,20 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const ownerFocused = Boolean(voice.ownerKey && voice.focusedOwners.has(voice.ownerKey));
   const hasLiveTicker = voice.state.phase === "recording" && voice.partialTranscript.length > 0;
   const pillVisible = (presentation.statusLabel !== null && !ownerFocused) || hasLiveTicker;
+  const activeResult =
+    voice.activeResult !== null && !voice.focusedOwners.has(voice.activeResult.ownerKey)
+      ? voice.activeResult
+      : null;
+  const resultVisible = !pillVisible && activeResult !== null;
   const warningVisible = voice.state.phase === "recording" && voice.autoStopWarningSeconds !== null;
   const noticeVisible = !voice.isBusy && voice.autoStopNotice !== null;
   // A pill that reappears starts collapsed.
   if (!pillVisible && expanded) setExpanded(false);
-  const hasOverlay = pillVisible || warningVisible || noticeVisible;
+  const hasOverlay = pillVisible || resultVisible || warningVisible || noticeVisible;
   const overlay = hasOverlay ? (
     <VoiceFloatingOverlay
       pillVisible={pillVisible}
+      result={resultVisible ? activeResult : null}
       expanded={expanded}
       onExpandedChange={setExpanded}
       warningVisible={warningVisible}
@@ -90,6 +99,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
 
 function VoiceFloatingOverlay(props: {
   readonly pillVisible: boolean;
+  readonly result: VoiceDictationResult | null;
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
   readonly warningVisible: boolean;
@@ -128,7 +138,7 @@ function VoiceFloatingOverlay(props: {
       ) : null}
       {props.noticeVisible && voice.autoStopNotice !== null ? (
         <AutoStopNoticeBanner
-          bottom={bottom}
+          bottom={bottom + (props.result !== null ? RESULT_PILL_MIN_HEIGHT + 10 : 0)}
           minutes={voice.autoStopNotice.minutes}
           isDark={isDark}
           onContinue={() => void voice.continueAfterAutoStop()}
@@ -141,6 +151,17 @@ function VoiceFloatingOverlay(props: {
           expanded={props.expanded}
           isDark={isDark}
           onExpandedChange={props.onExpandedChange}
+        />
+      ) : null}
+      {props.result !== null ? (
+        <VoiceResultPill
+          bottom={bottom}
+          result={props.result}
+          isDark={isDark}
+          isVoiceAvailable={voice.isAvailable}
+          onSend={() => void voice.sendResult(props.result!.ownerKey)}
+          onResume={() => void voice.resumeFromResult(props.result!.ownerKey)}
+          onDismiss={() => voice.dismissResult(props.result!.ownerKey)}
         />
       ) : null}
     </View>
@@ -197,7 +218,8 @@ function AutoStopWarningPrompt(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Keep going")}
-          className="rounded-full bg-primary px-2.5 py-1 active:opacity-80"
+          hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+          className="min-h-[32px] justify-center rounded-full bg-primary px-3 py-1 active:opacity-80"
           onPress={props.onExtend}
         >
           <Text className="text-xs font-t3-semibold text-primary-foreground" numberOfLines={1}>
@@ -231,7 +253,7 @@ function AutoStopNoticeBanner(props: {
         Platform.OS !== "android" && "border border-border bg-card",
       )}
     >
-      <View className="flex-row items-center gap-2 overflow-hidden rounded-2xl py-2 pl-3 pr-2">
+      <View className="flex-row items-center gap-2 overflow-hidden rounded-2xl py-1.5 pl-3 pr-1">
         {Platform.OS === "android" ? (
           <GlassSurface
             pointerEvents="none"
@@ -259,7 +281,8 @@ function AutoStopNoticeBanner(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Continue dictating")}
-          className="rounded-full bg-primary px-3 py-1.5 active:opacity-80"
+          hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
+          className="min-h-[36px] justify-center rounded-full bg-primary px-3 py-1.5 active:opacity-80"
           onPress={props.onContinue}
         >
           <Text className="text-xs font-t3-semibold text-primary-foreground" numberOfLines={1}>
@@ -269,17 +292,162 @@ function AutoStopNoticeBanner(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Dismiss")}
-          hitSlop={6}
-          className="size-7 items-center justify-center active:opacity-70"
+          className="size-[44px] items-center justify-center active:opacity-70"
           onPress={props.onDismiss}
         >
           <SymbolView
             name="xmark"
-            size={12}
+            size={14}
             tintColorClassName="accent-icon-muted"
             type="monochrome"
           />
         </Pressable>
+      </View>
+    </Animated.View>
+  );
+}
+
+function VoiceResultPill(props: {
+  readonly bottom: number;
+  readonly result: VoiceDictationResult;
+  readonly isDark: boolean;
+  readonly isVoiceAvailable: boolean;
+  readonly onSend: () => void;
+  readonly onResume: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const { result } = props;
+  const fallbackLabel =
+    result.label ?? gt("Draft", { $context: "noun, the draft being dictated into" });
+  const normalizedPreview = (result.insertedText || result.draftText).replace(/\s+/g, " ").trim();
+  const previewText = normalizedPreview.length > 0 ? normalizedPreview : fallbackLabel;
+  const showSubtitleLabel =
+    result.sendError === null && result.label !== null && result.label !== previewText;
+  const cornerRadius = result.sendError !== null ? 24 : 26;
+  const resumeDisabled = result.sending || !props.isVoiceAvailable;
+
+  return (
+    <Animated.View
+      entering={ENTERING}
+      pointerEvents="box-none"
+      style={{
+        bottom: props.bottom,
+        left: Math.max(insets.left, 16),
+        right: Math.max(insets.right, 16),
+      }}
+      className="absolute items-end"
+    >
+      <View
+        style={{
+          maxWidth: RESULT_MAX_WIDTH,
+          borderRadius: cornerRadius,
+          minHeight: RESULT_PILL_MIN_HEIGHT,
+        }}
+        className={cn(
+          "w-full shadow-md shadow-black/10",
+          Platform.OS !== "android" && "border border-border bg-card",
+        )}
+      >
+        <View
+          style={{ borderRadius: cornerRadius, minHeight: RESULT_PILL_MIN_HEIGHT }}
+          className="flex-row items-center overflow-hidden px-1 py-1"
+        >
+          {Platform.OS === "android" ? (
+            <GlassSurface
+              pointerEvents="none"
+              tuningGroup="controls"
+              backdropChannel="content"
+              forceNested={false}
+              cornerRadius={cornerRadius}
+              blurRadius={16}
+              refraction={0.22}
+              tintColor={props.isDark ? "rgba(22, 26, 38, 0.68)" : "rgba(255, 255, 255, 0.86)"}
+              style={StyleSheet.absoluteFill}
+            >
+              <View />
+            </GlassSurface>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Dismiss")}
+            className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+            onPress={props.onDismiss}
+          >
+            <SymbolView
+              name="xmark"
+              size={14}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+          </Pressable>
+          <View className="min-w-0 flex-1 justify-center py-1 pr-1">
+            <Text
+              className="text-xs font-t3-medium text-foreground"
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {previewText}
+            </Text>
+            {result.sendError !== null ? (
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                className="mt-0.5 text-2xs text-danger-foreground"
+                numberOfLines={2}
+              >
+                {result.sendError}
+              </Text>
+            ) : showSubtitleLabel ? (
+              <Text
+                className="mt-0.5 text-2xs text-foreground-muted"
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                {result.label}
+              </Text>
+            ) : null}
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Resume dictation")}
+            accessibilityState={{ disabled: resumeDisabled }}
+            disabled={resumeDisabled}
+            className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+            style={{ opacity: resumeDisabled ? 0.4 : 1 }}
+            onPress={props.onResume}
+          >
+            <View className="size-[32px] items-center justify-center rounded-full bg-subtle">
+              <SymbolView name="mic" size={16} tintColorClassName="accent-icon" type="monochrome" />
+            </View>
+          </Pressable>
+          {result.canSend ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                result.sending ? gt("Sending") : gt("Send", { $context: "verb, sends the message" })
+              }
+              accessibilityState={{ busy: result.sending, disabled: result.sending }}
+              disabled={result.sending}
+              className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+              onPress={props.onSend}
+            >
+              <View className="size-[32px] items-center justify-center rounded-full bg-primary">
+                {result.sending ? (
+                  <AppActivityIndicator size="small" colorClassName="accent-primary-foreground" />
+                ) : (
+                  <SymbolView
+                    name="paperplane.fill"
+                    size={14}
+                    tintColorClassName="accent-primary-foreground"
+                    type="monochrome"
+                  />
+                )}
+              </View>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     </Animated.View>
   );
@@ -300,7 +468,8 @@ function EdgeDictationPill(props: {
   const isWide = expanded || hasTicker;
   const progress = useDerivedValue(() => withTiming(isWide ? 1 : 0, MORPH_TIMING));
 
-  const expandedWidth = Math.min(width - insets.left - insets.right - 32, EXPANDED_MAX_WIDTH);
+  const expandedWidth = Math.min(width - insets.left - insets.right - 24, EXPANDED_MAX_WIDTH);
+  const showCompactWaveform = !expanded || !voice.canSend || expandedWidth >= 310;
   const pillStyle = useAnimatedStyle(() => ({
     width: interpolate(progress.value, [0, 1], [COLLAPSED_WIDTH, expandedWidth]),
   }));
@@ -345,7 +514,7 @@ function EdgeDictationPill(props: {
             bottomRightRadius={0}
             blurRadius={16}
             refraction={0.22}
-            tintColor={isDark ? "rgba(22, 26, 38, 0.52)" : "rgba(255, 255, 255, 0.74)"}
+            tintColor={isDark ? "rgba(22, 26, 38, 0.62)" : "rgba(255, 255, 255, 0.82)"}
             style={StyleSheet.absoluteFill}
           >
             <View />
@@ -366,7 +535,7 @@ function EdgeDictationPill(props: {
             accessibilityHint={gt("Shows dictation controls")}
             accessibilityRole="button"
             className="flex-1 flex-row items-center justify-center gap-1.5 active:opacity-70"
-            hitSlop={{ top: 6, bottom: 6, left: 6 }}
+            hitSlop={{ top: 4, bottom: 4, left: 6 }}
             onPress={() => setExpanded(true)}
           >
             {isError ? (
@@ -391,7 +560,7 @@ function EdgeDictationPill(props: {
           accessibilityElementsHidden={!isWide}
           importantForAccessibility={isWide ? "auto" : "no-hide-descendants"}
           pointerEvents={isWide ? "auto" : "none"}
-          className="absolute bottom-0 right-0 top-0 flex-row items-center gap-1.5 pl-2 pr-1.5"
+          className="absolute bottom-0 right-0 top-0 flex-row items-center gap-0.5 pl-1 pr-1"
           style={[{ width: expandedWidth }, expandedStyle]}
         >
           {expanded ? (
@@ -400,18 +569,18 @@ function EdgeDictationPill(props: {
                 isError ? gt("Dismiss voice input error") : gt("Cancel dictation")
               }
               accessibilityRole="button"
-              className="size-[30px] items-center justify-center active:opacity-70"
+              className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
               onPress={voice.cancel}
             >
               <SymbolView
                 name="xmark"
-                size={13}
+                size={14}
                 tintColorClassName="accent-icon-muted"
                 type="monochrome"
               />
             </Pressable>
           ) : (
-            <View className="ml-1 size-2 shrink-0 rounded-full bg-danger-foreground" />
+            <View className="ml-2 mr-1 size-2 shrink-0 rounded-full bg-danger-foreground" />
           )}
           <Pressable
             accessibilityLabel={isError ? (presentation.statusLabel ?? label) : label}
@@ -438,28 +607,58 @@ function EdgeDictationPill(props: {
           </Pressable>
           {phase === "recording" ? (
             <>
-              <CompactVoiceWaveform audioLevels={voice.audioLevels} />
+              {showCompactWaveform ? (
+                <View className="mx-1 shrink-0">
+                  <CompactVoiceWaveform audioLevels={voice.audioLevels} />
+                </View>
+              ) : null}
               <DictationElapsedTime
-                className="text-foreground-muted"
+                className="mx-1 shrink-0 text-foreground-muted"
                 seconds={voice.elapsedSeconds}
               />
               {expanded ? (
-                <Pressable
-                  accessibilityLabel={gt("Finish dictation")}
-                  accessibilityRole="button"
-                  className="size-[30px] items-center justify-center active:opacity-70"
-                  onPress={voice.stop}
-                >
-                  <View className="size-[24px] items-center justify-center rounded-full bg-primary">
-                    <SymbolView
-                      name="checkmark"
-                      size={12}
-                      weight="semibold"
-                      tintColorClassName="accent-primary-foreground"
-                      type="monochrome"
-                    />
-                  </View>
-                </Pressable>
+                <View className="shrink-0 flex-row items-center">
+                  <Pressable
+                    accessibilityLabel={gt("Finish dictation")}
+                    accessibilityRole="button"
+                    className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+                    onPress={() => void voice.stop()}
+                  >
+                    <View
+                      className={cn(
+                        "size-[28px] items-center justify-center rounded-full",
+                        voice.canSend ? "bg-subtle" : "bg-primary",
+                      )}
+                    >
+                      <SymbolView
+                        name="checkmark"
+                        size={13}
+                        weight="semibold"
+                        tintColorClassName={
+                          voice.canSend ? "accent-foreground" : "accent-primary-foreground"
+                        }
+                        type="monochrome"
+                      />
+                    </View>
+                  </Pressable>
+                  {voice.canSend ? (
+                    <Pressable
+                      accessibilityLabel={gt("Finish and send")}
+                      accessibilityRole="button"
+                      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+                      onPress={() => void voice.stopAndSend()}
+                    >
+                      <View className="size-[28px] items-center justify-center rounded-full bg-primary">
+                        <SymbolView
+                          name="paperplane.fill"
+                          size={13}
+                          tintColorClassName="accent-primary-foreground"
+                          type="monochrome"
+                        />
+                      </View>
+                    </Pressable>
+                  ) : null}
+                </View>
               ) : null}
             </>
           ) : isError ? (
@@ -469,7 +668,7 @@ function EdgeDictationPill(props: {
                   openSettings ? gt("Open microphone settings") : gt("Retry dictation")
                 }
                 accessibilityRole="button"
-                className="size-[30px] items-center justify-center active:opacity-70"
+                className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
                 onPress={() => {
                   if (!openSettings) {
                     void voice.session.retry();
@@ -484,8 +683,12 @@ function EdgeDictationPill(props: {
             ) : null
           ) : (
             <View
-              accessibilityLabel={presentation.statusLabel ?? undefined}
-              className="size-[30px] items-center justify-center"
+              accessibilityLabel={
+                voice.finishAction === "send"
+                  ? gt("Transcribing and sending")
+                  : (presentation.statusLabel ?? undefined)
+              }
+              className="size-[44px] shrink-0 items-center justify-center"
             >
               <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
             </View>

@@ -530,4 +530,237 @@ describe("global voice input", () => {
       vi.useRealTimers();
     }
   });
+
+  it("stays in a per-destination result state after Done without sending, and resumes appending at the updated cursor", async () => {
+    let draftText = "Notes:";
+    const commit = vi.fn((nextText: string) => {
+      draftText = nextText;
+    });
+    const sendDraft = vi.fn(async () => ({ ok: true as const }));
+    let transcriptCount = 0;
+    const { session, prepare } = createSession();
+    prepare.mockImplementation(async () => ({
+      locale: "en-US",
+      transcribe: async () => (transcriptCount++ === 0 ? "first part" : "second part"),
+    }));
+
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draftText,
+        commit,
+        { start: 6, end: 6 },
+        sendDraft,
+      ),
+      label: "Build logs",
+    });
+
+    await session.stop();
+    expect(draftText).toBe("Notes: first part");
+    expect(sendDraft).not.toHaveBeenCalled();
+    expect(session.getSnapshot().activeResultOwnerKey).toBe("thread-1");
+    expect(session.getSnapshot().resultsByOwner.get("thread-1")).toEqual({
+      ownerKey: "thread-1",
+      label: "Build logs",
+      insertedText: "first part",
+      draftText: "Notes: first part",
+      canSend: true,
+      sending: false,
+      sendError: null,
+    });
+
+    // Resume dictation from the result state appends at the updated cursor.
+    await session.resumeFromResult("thread-1");
+    expect(session.getSnapshot().resultsByOwner.size).toBe(0);
+    expect(session.getSnapshot().state.phase).toBe("recording");
+
+    await session.stop();
+    expect(draftText).toBe("Notes: first part second part");
+    expect(sendDraft).not.toHaveBeenCalled();
+    expect(session.getSnapshot().resultsByOwner.get("thread-1")).toMatchObject({
+      ownerKey: "thread-1",
+      insertedText: "second part",
+      draftText: "Notes: first part second part",
+    });
+    session.dispose();
+  });
+
+  it("sends from the result state and clears it on success, or surfaces the block reason on failure", async () => {
+    let draftText = "";
+    const commit = vi.fn((nextText: string) => {
+      draftText = nextText;
+    });
+    let allowSend = false;
+    const sendDraft = vi.fn(async () => {
+      if (!allowSend) {
+        return { ok: false as const, reason: "Uploading attachment…" };
+      }
+      draftText = "";
+      return { ok: true as const };
+    });
+    const { session } = createSession();
+
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draftText,
+        commit,
+        { start: 0, end: 0 },
+        sendDraft,
+      ),
+      label: "Deploy thread",
+    });
+    await session.stop();
+    expect(draftText).toBe("spoken text");
+
+    // Blocked send keeps the draft and result pill with the reason.
+    const blocked = await session.sendResult("thread-1");
+    expect(blocked).toEqual({ ok: false, reason: "Uploading attachment…" });
+    expect(draftText).toBe("spoken text");
+    expect(session.getSnapshot().resultsByOwner.get("thread-1")).toMatchObject({
+      sending: false,
+      sendError: "Uploading attachment…",
+    });
+
+    // Retrying once unblocked clears the result pill.
+    allowSend = true;
+    const sent = await session.sendResult("thread-1");
+    expect(sent).toEqual({ ok: true });
+    expect(draftText).toBe("");
+    expect(session.getSnapshot().resultsByOwner.size).toBe(0);
+    expect(session.getSnapshot().activeResultOwnerKey).toBeNull();
+    session.dispose();
+  });
+
+  it("supports stopAndSend directly while recording and never sends when transcription fails", async () => {
+    let draftText = "Prefix";
+    const commit = vi.fn((nextText: string) => {
+      draftText = nextText;
+    });
+    const sendDraft = vi.fn(async () => {
+      draftText = "";
+      return { ok: true as const };
+    });
+    const { session, prepare } = createSession();
+
+    // No speech detected -> must never call sendDraft.
+    prepare.mockResolvedValueOnce({
+      locale: "en-US",
+      transcribe: async () => "   ",
+    });
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draftText,
+        commit,
+        { start: 6, end: 6 },
+        sendDraft,
+      ),
+      label: "Thread 1",
+    });
+    const emptyOutcome = await session.stopAndSend();
+    expect(emptyOutcome).toBeNull();
+    expect(sendDraft).not.toHaveBeenCalled();
+    expect(draftText).toBe("Prefix");
+    expect(session.getSnapshot().state.phase).toBe("error");
+
+    // Successful stopAndSend inserts and sends immediately without leaving a result pill.
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draftText,
+        commit,
+        { start: 6, end: 6 },
+        sendDraft,
+      ),
+      label: "Thread 1",
+    });
+    const sentOutcome = await session.stopAndSend();
+    expect(sentOutcome).toEqual({ ok: true });
+    expect(commit).toHaveBeenCalledWith("Prefix spoken text", { start: 18, end: 18 });
+    expect(sendDraft).toHaveBeenCalledTimes(1);
+    expect(draftText).toBe("");
+    expect(session.getSnapshot().resultsByOwner.size).toBe(0);
+    session.dispose();
+  });
+
+  it("dismisses a result while keeping the draft untouched, and auto-clears per destination on focus or draft clear", async () => {
+    const drafts = new Map<string, string>([
+      ["thread-a", ""],
+      ["thread-b", ""],
+    ]);
+    const { session } = createSession();
+
+    // Dictate into thread-a off-screen -> result created for thread-a.
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-a",
+        () => drafts.get("thread-a") ?? null,
+        (text) => drafts.set("thread-a", text),
+        { start: 0, end: 0 },
+      ),
+      label: "Thread A",
+    });
+    await session.stop();
+    expect(drafts.get("thread-a")).toBe("spoken text");
+    expect(session.getSnapshot().resultsByOwner.has("thread-a")).toBe(true);
+
+    // Dictate into thread-b off-screen -> both destinations tracked independently.
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-b",
+        () => drafts.get("thread-b") ?? null,
+        (text) => drafts.set("thread-b", text),
+        { start: 0, end: 0 },
+      ),
+      label: "Thread B",
+    });
+    await session.stop();
+    expect(session.getSnapshot().resultsByOwner.has("thread-a")).toBe(true);
+    expect(session.getSnapshot().resultsByOwner.has("thread-b")).toBe(true);
+
+    // Opening thread-b's composer clears ONLY thread-b's result; thread-a remains.
+    session.setOwnerFocused("thread-b", true);
+    expect(session.getSnapshot().resultsByOwner.has("thread-b")).toBe(false);
+    expect(session.getSnapshot().resultsByOwner.has("thread-a")).toBe(true);
+    expect(session.getSnapshot().activeResultOwnerKey).toBe("thread-a");
+
+    // Dismiss hides thread-a's result while keeping its draft untouched.
+    session.dismissResult("thread-a");
+    expect(session.getSnapshot().resultsByOwner.size).toBe(0);
+    expect(drafts.get("thread-a")).toBe("spoken text");
+
+    // Re-dictating into thread-a and clearing the draft externally auto-clears the result.
+    drafts.set("thread-a", "");
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-a",
+        () => drafts.get("thread-a") ?? null,
+        (text) => drafts.set("thread-a", text),
+        { start: 0, end: 0 },
+      ),
+      label: "Thread A",
+    });
+    await session.stop();
+    expect(session.getSnapshot().resultsByOwner.has("thread-a")).toBe(true);
+    drafts.set("thread-a", "");
+    session.reconcileDrafts();
+    expect(session.getSnapshot().resultsByOwner.has("thread-a")).toBe(false);
+
+    // Finishing Done while the destination composer is already focused does not create a floating result.
+    drafts.set("thread-b", "");
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-b",
+        () => drafts.get("thread-b") ?? null,
+        (text) => drafts.set("thread-b", text),
+        { start: 0, end: 0 },
+      ),
+      label: "Thread B",
+    });
+    await session.stop();
+    expect(drafts.get("thread-b")).toBe("spoken text");
+    expect(session.getSnapshot().resultsByOwner.has("thread-b")).toBe(false);
+    session.dispose();
+  });
 });

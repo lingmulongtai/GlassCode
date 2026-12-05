@@ -113,6 +113,8 @@ import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { m } from "../../i18n/messages";
+import { sendThreadComposerDraft } from "../../state/send-thread-composer-draft";
 import {
   ComposerDictationCancelAction,
   ComposerDictationDraftContent,
@@ -124,6 +126,7 @@ import {
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+import type { VoiceSendDraftResult } from "../voice-input/voiceInputSession";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
@@ -457,6 +460,90 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
   });
+  const attachmentBlockReason = composerAttachmentUploadBlockReason(
+    {
+      environmentId: props.environmentId,
+      attachments: draftAttachments,
+      connected: props.connectionState === "connected",
+      serverConfig: props.serverConfig,
+      states: uploadStates,
+    },
+    messages,
+  );
+  const contextImports = useAtomValue(composerContextImportsAtom);
+  const sendBlockedReason =
+    (queuedEdit?.saving === true ? gt("Saving…") : null) ??
+    props.sendBlockedReason ??
+    (pendingPastedTextAttachmentCount > 0 ? gt("Attaching pasted text") : null) ??
+    attachmentBlockReason;
+  const dispatchMountedSend = async (
+    followUp?: ActiveTurnComposerAction,
+  ): Promise<VoiceSendDraftResult> => {
+    const liveDraft = getComposerDraftSnapshot(composerDraftKey);
+    if (
+      usageLimitsOffered &&
+      isUsageLimitsCommand(liveDraft.text) &&
+      liveDraft.attachments.length === 0
+    ) {
+      if (openUsageLimits()) onChangeDraftMessage("");
+      return { ok: true };
+    }
+    if (liveDraft.text.trim().length === 0 && liveDraft.attachments.length === 0) {
+      return { ok: false, reason: m(msg("Nothing to send.")) };
+    }
+    const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+    if (inFlightThreadIdsRef.current.has(threadKey)) {
+      return { ok: false, reason: m(msg("Wait a moment before sending.")) };
+    }
+    inFlightThreadIdsRef.current.add(threadKey);
+    await inputRef.current?.flushPendingInput();
+    const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    const stillSendable = () => {
+      const draft = getComposerDraftSnapshot(composerDraftKey);
+      return (
+        pendingPastedTextAttachmentCountRef.current === 0 &&
+        pendingNativeImagePasteCountRef.current === 0 &&
+        draft.text === draftAtSend.text &&
+        draft.attachments.length === draftAtSend.attachments.length &&
+        draft.attachments.every(
+          (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
+        )
+      );
+    };
+    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
+    inFlightThreadIdsRef.current.delete(threadKey);
+    if (AsyncResult.isFailure(sent)) {
+      console.error("[composer] send failed", squashAtomCommandFailure(sent));
+      return { ok: false, reason: m(msg("Could not send the message.")) };
+    }
+    if (sent.value === null) {
+      const afterDraft = getComposerDraftSnapshot(composerDraftKey);
+      const consumed = afterDraft.text.trim().length === 0 && afterDraft.attachments.length === 0;
+      return consumed
+        ? { ok: true }
+        : { ok: false, reason: sendBlockedReason ?? m(msg("Could not send the message.")) };
+    }
+    if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
+      void refreshProviders({
+        environmentId: props.environmentId,
+        input: {
+          instanceId: currentModelSelection.instanceId,
+          cwd: props.projectCwd,
+          fresh: true,
+        },
+      });
+    }
+    // Arm after send so preference reads and native Activity startup do not delay tap-frame feedback.
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: props.environmentId,
+      threadTitle: props.selectedThread.title,
+      projectTitle: props.environmentLabel ?? "T3 Code",
+    });
+    return { ok: true };
+  };
+  const targetEnvironmentId = props.environmentId;
+  const targetThreadId = props.selectedThread.id;
+  const isDraftThread = props.isDraft === true;
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt("Untitled thread"),
@@ -465,6 +552,53 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     hidden: props.hidden,
     onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
     onChangeSelection: composerMenu.onSelectionChange,
+    ...(queuedEdit === null
+      ? {
+          sendDraft: async ({ mounted, focused }) => {
+            if (!focused && !isDraftThread) {
+              const result = await sendThreadComposerDraft({
+                environmentId: targetEnvironmentId,
+                threadId: targetThreadId,
+              });
+              return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+            }
+            if (!mounted) {
+              return {
+                ok: false,
+                reason: m(msg("Return to the draft to start this task.")),
+              };
+            }
+            if (props.interactionLocked === true) {
+              return {
+                ok: false,
+                reason: sendBlockedReason ?? m(msg("Wait a moment before sending.")),
+              };
+            }
+            if (sendBlockedReason !== null) {
+              return { ok: false, reason: sendBlockedReason };
+            }
+            if (pendingNativeImagePasteCountRef.current > 0) {
+              return { ok: false, reason: m(msg("Attaching pasted image…")) };
+            }
+            if (pendingPastedTextAttachmentCountRef.current > 0) {
+              return { ok: false, reason: m(msg("Attaching pasted text")) };
+            }
+            if (props.connectionState === "connected" && !props.canOperateThread) {
+              return {
+                ok: false,
+                reason: m(msg("This connection cannot control this task.")),
+              };
+            }
+            if (contextImports[composerDraftKey]) {
+              return { ok: false, reason: m(msg("Finishing context import…")) };
+            }
+            if (modelUnavailable) {
+              return { ok: false, reason: m(msg("The selected model is unavailable.")) };
+            }
+            return dispatchMountedSend();
+          },
+        }
+      : {}),
   });
   const isSubmissionLocked =
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
@@ -490,22 +624,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     (queuedEdit !== null && queuedEdit.existingAttachments.length > 0) ||
     stripAttachments.length > 0 ||
     pendingNativeImageCount > 0;
-  const attachmentBlockReason = composerAttachmentUploadBlockReason(
-    {
-      environmentId: props.environmentId,
-      attachments: draftAttachments,
-      connected: props.connectionState === "connected",
-      serverConfig: props.serverConfig,
-      states: uploadStates,
-    },
-    messages,
-  );
-  const contextImports = useAtomValue(composerContextImportsAtom);
-  const sendBlockedReason =
-    (queuedEdit?.saving === true ? gt("Saving…") : null) ??
-    props.sendBlockedReason ??
-    (pendingPastedTextAttachmentCount > 0 ? gt("Attaching pasted text") : null) ??
-    attachmentBlockReason;
+  const canSendAfterDictation =
+    (props.canOperateThread || props.connectionState !== "connected") &&
+    !contextImports[composerDraftKey] &&
+    props.interactionLocked !== true &&
+    queuedEdit === null &&
+    sendBlockedReason === null &&
+    !modelUnavailable;
   const canSend =
     (props.canOperateThread || props.connectionState !== "connected") &&
     hasContent &&
@@ -563,50 +688,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
     if (nativeImageSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
-    if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
-      if (openUsageLimits()) onChangeDraftMessage("");
-      return;
-    }
-    const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-    if (inFlightThreadIdsRef.current.has(threadKey)) return;
-    inFlightThreadIdsRef.current.add(threadKey);
-    await inputRef.current?.flushPendingInput();
-    const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
-    const stillSendable = () => {
-      const draft = getComposerDraftSnapshot(composerDraftKey);
-      return (
-        pendingPastedTextAttachmentCountRef.current === 0 &&
-        pendingNativeImagePasteCountRef.current === 0 &&
-        draft.text === draftAtSend.text &&
-        draft.attachments.length === draftAtSend.attachments.length &&
-        draft.attachments.every(
-          (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
-        )
-      );
-    };
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
-    inFlightThreadIdsRef.current.delete(threadKey);
-    if (AsyncResult.isFailure(sent)) {
-      console.error("[composer] send failed", squashAtomCommandFailure(sent));
-      return;
-    }
-    if (sent.value === null) return;
-    if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
-      void refreshProviders({
-        environmentId: props.environmentId,
-        input: {
-          instanceId: currentModelSelection.instanceId,
-          cwd: props.projectCwd,
-          fresh: true,
-        },
-      });
-    }
-    // Arm after send so preference reads and native Activity startup do not delay tap-frame feedback.
-    armAgentAwarenessLiveActivityForLocalWork({
-      environmentId: props.environmentId,
-      threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
-    });
+    await dispatchMountedSend(followUp);
   };
 
   const nativeImageSubmit = useSubmitAfterNativeImages({
@@ -844,10 +926,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             paddingVertical: surfacePaddingVertical,
           }}
         >
-          <ComposerDictationError
-            error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
-            onDismiss={voiceInput.cancel}
-          />
+          <ComposerDictationError error={voiceInput.errorMessage} onDismiss={voiceInput.cancel} />
           {isExpanded || (isVoiceInputPresented && hasEditingAttachments)
             ? editingAttachments
             : null}
@@ -1169,8 +1248,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     presentation={voicePresentation}
                     isAvailable={voiceInput.isAvailable}
                     disabled={isSubmissionLocked}
+                    finishAction={voiceInput.finishAction}
                     onStart={voiceInput.start}
                     onConfirm={voiceInput.stop}
+                    {...(queuedEdit === null
+                      ? {
+                          onConfirmAndSend: () => void voiceInput.stopAndSend(),
+                          sendDisabled: !canSendAfterDictation,
+                          ...(sendBlockedReason !== null
+                            ? { sendAccessibilityLabel: sendBlockedReason }
+                            : {}),
+                        }
+                      : {})}
                     onCancel={voiceInput.cancel}
                   />
                   {showStopAction ? (

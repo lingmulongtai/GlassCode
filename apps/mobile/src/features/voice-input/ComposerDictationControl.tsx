@@ -19,6 +19,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
+import type { VoiceFinishAction } from "./voiceInputSession";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 
 const DICTATION_TIMING = {
@@ -412,12 +413,49 @@ export function ComposerDictationPrimaryAction(props: {
   readonly presentation: VoiceComposerPresentation;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
+  readonly finishAction?: VoiceFinishAction | null;
   readonly onStart: () => void;
   readonly onConfirm: () => void;
+  readonly onConfirmAndSend?: () => void;
+  readonly sendDisabled?: boolean;
+  readonly sendAccessibilityLabel?: string;
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
   if (props.presentation.trailingAction === "confirm") {
+    if (props.onConfirmAndSend !== undefined) {
+      const sending = !props.presentation.confirmationEnabled && props.finishAction === "send";
+      const finishing = !props.presentation.confirmationEnabled && !sending;
+      return (
+        <View className="shrink-0 flex-row items-center">
+          <VoiceActionButton
+            size={props.size}
+            accessibilityLabel={
+              props.presentation.confirmationEnabled
+                ? gt("Finish dictation")
+                : (props.presentation.statusLabel ?? gt("Preparing voice input"))
+            }
+            disabled={!props.presentation.confirmationEnabled}
+            icon="checkmark"
+            loading={finishing}
+            onPress={props.onConfirm}
+            variant="plain"
+          />
+          <VoiceActionButton
+            size={props.size}
+            accessibilityLabel={
+              props.sendAccessibilityLabel ??
+              (sending ? gt("Transcribing and sending") : gt("Finish and send"))
+            }
+            disabled={!props.presentation.confirmationEnabled || props.sendDisabled === true}
+            icon="paperplane.fill"
+            loading={sending}
+            onPress={props.onConfirmAndSend}
+            variant="primary"
+          />
+        </View>
+      );
+    }
     return (
       <VoiceActionButton
         size={props.size}

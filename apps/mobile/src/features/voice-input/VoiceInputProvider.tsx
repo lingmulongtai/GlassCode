@@ -18,6 +18,7 @@ import {
 import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
   voiceInputBlocksSubmission,
@@ -201,7 +202,10 @@ export const voiceInputAtom = Atom.make((get) => {
   });
   get.subscribe(voiceRouteAtom, () => {
     session.dismissAutoStopNotice();
-    session.controller.cancel();
+    session.cancel();
+  });
+  get.subscribe(composerDraftsAtom, () => {
+    session.reconcileDrafts();
   });
   get.addFinalizer(() => {
     permission.dispose();
@@ -215,16 +219,26 @@ export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const activeResult =
+    snapshot.activeResultOwnerKey !== null
+      ? (snapshot.resultsByOwner.get(snapshot.activeResultOwnerKey) ?? null)
+      : null;
   return {
     ...snapshot,
+    activeResult,
     isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
-    stop: () => session.controller.stop(),
+    stop: () => session.stop(),
+    stopAndSend: () => session.stopAndSend(),
+    sendResult: (ownerKey?: string) => session.sendResult(ownerKey),
+    resumeFromResult: (ownerKey?: string) => session.resumeFromResult(ownerKey),
+    dismissResult: (ownerKey?: string) => session.dismissResult(ownerKey),
+    clearFocusedSendError: (ownerKey?: string) => session.clearFocusedSendError(ownerKey),
     cancel: () => {
       session.dismissAutoStopNotice();
-      session.controller.cancel();
+      session.cancel();
     },
     extendAutoStop: () => session.extendAutoStop(),
     continueAfterAutoStop: () => session.continueAfterAutoStop(),
