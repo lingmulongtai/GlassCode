@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.28"
+            VERSION="2.4.29"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -344,11 +344,8 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **System Monitor on Mac**: Usage > System now works with Mac computers as well as Windows PCs.
-          - **History That Keeps Going**: The connected computer keeps recording in the background, so the graphs open already filled with the last few minutes instead of starting empty.
-          - **Faster, Steadier Connection**: Reconnects take about a second after the first setup. Leaving the tab and coming back within a minute resumes instantly, and a stalled stream reconnects on its own.
-          - **Connection Progress**: While connecting, the System tab shows an animated loader, the current step and a progress bar.
-          - **Readable Selected Chips**: Selected chips on Android use a solid accent fill so their labels stay readable over bright wallpapers.
+          - **Compact Glass Agents Sheet**: The Agents sheet opens only as tall as its list and sits on blurred Liquid Glass over the wallpaper instead of a flat navy panel. Longer lists grow the sheet and scroll.
+          - **System Monitor on Mac & Recorded History**: Usage > System works with Mac computers too, opens with the last few minutes already graphed and reconnects in about a second.
 
           ### Highlights
           - **CodexBar-android GitHub Dashboard Port (Zero-Auth via T3 Server)**: profile card, All commits (\`Today / This week / This month / This year\`), 365-day contribution calendar, 2-column pinned repositories & picker, Repositories/Starred subpages, widget layout editor, unified \`GitHub / Pull requests / Issues\` header switcher, and configurable default shared slot (\`GitHub\` by default).
