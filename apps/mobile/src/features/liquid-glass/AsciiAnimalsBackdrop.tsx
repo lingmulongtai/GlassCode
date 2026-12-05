@@ -1,5 +1,13 @@
 import asciiAnimalsHtml from "@t3tools/mobile-ascii-animals";
-import { useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  use,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AppState, Platform, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 
@@ -11,6 +19,79 @@ import {
 import { useAsciiAnimalsSettings } from "./useAsciiAnimalsSettings";
 
 const ASCII_BG_COLOR = "#0a0c11";
+
+// Opaque full-screen modals and immersive routes completely cover the root backdrop on Android.
+const ASCII_ANIMALS_OCCLUDING_ROUTES: ReadonlySet<string> = new Set([
+  "ThreadDevicePreview",
+  "ThreadBrowserPreview",
+  "ThreadLocalPreview",
+  "ThreadMcpApp",
+  "ThreadInspectorFullscreen",
+  "LinkedThread",
+  "LinkedThreadFullscreen",
+  "PullRequestInlineComment",
+  "ThreadReviewComment",
+  "SettingsAuth",
+  "SettingsWaitlist",
+  "SettingsLegal",
+]);
+
+let routeOccluded = false;
+let manualOcclusionCount = 0;
+const occlusionListeners = new Set<() => void>();
+
+function readAsciiAnimalsOccluded(): boolean {
+  return routeOccluded || manualOcclusionCount > 0;
+}
+
+function notifyOcclusionListeners() {
+  for (const listener of occlusionListeners) listener();
+}
+
+function subscribeAsciiAnimalsOccluded(listener: () => void): () => void {
+  occlusionListeners.add(listener);
+  return () => {
+    occlusionListeners.delete(listener);
+  };
+}
+
+export function isAsciiAnimalsOccludingRoute(routeName: string | undefined): boolean {
+  return routeName !== undefined && ASCII_ANIMALS_OCCLUDING_ROUTES.has(routeName);
+}
+
+export function setAsciiAnimalsRouteOccluded(occluded: boolean): void {
+  if (routeOccluded === occluded) return;
+  const before = readAsciiAnimalsOccluded();
+  routeOccluded = occluded;
+  if (readAsciiAnimalsOccluded() !== before) notifyOcclusionListeners();
+}
+
+/** Optional tree-level override to pause the backdrop when covered by an opaque surface. */
+export const AsciiAnimalsOcclusionContext = createContext(false);
+
+export function useAsciiAnimalsOccluded(): boolean {
+  const contextOccluded = use(AsciiAnimalsOcclusionContext);
+  const storeOccluded = useSyncExternalStore(
+    subscribeAsciiAnimalsOccluded,
+    readAsciiAnimalsOccluded,
+    readAsciiAnimalsOccluded,
+  );
+  return contextOccluded || storeOccluded;
+}
+
+export function retainAsciiAnimalsOcclusion(): () => void {
+  let released = false;
+  const before = readAsciiAnimalsOccluded();
+  manualOcclusionCount += 1;
+  if (readAsciiAnimalsOccluded() !== before) notifyOcclusionListeners();
+  return () => {
+    if (released) return;
+    released = true;
+    const prev = readAsciiAnimalsOccluded();
+    manualOcclusionCount = Math.max(0, manualOcclusionCount - 1);
+    if (readAsciiAnimalsOccluded() !== prev) notifyOcclusionListeners();
+  };
+}
 
 const styles = StyleSheet.create({
   backdrop: {
@@ -34,11 +115,18 @@ export function forwardAsciiAnimalsTap(x: number, y: number) {
   forwardTap?.(x, y);
 }
 
-function payload(settings: AsciiAnimalsSettings, paused: boolean) {
-  return JSON.stringify({
-    settings: toAsciiPageSettings(settings),
-    host: toAsciiHostOptions(settings, paused),
-  });
+function serializePageSettings(settings: AsciiAnimalsSettings): string {
+  return JSON.stringify(toAsciiPageSettings(settings));
+}
+
+function payload(
+  pageSettingsJson: string,
+  hostOptions: Pick<AsciiAnimalsSettings, "maxFps" | "renderScale">,
+  paused: boolean,
+) {
+  return `{"settings":${pageSettingsJson},"host":${JSON.stringify(
+    toAsciiHostOptions(hostOptions as AsciiAnimalsSettings, paused),
+  )}}`;
 }
 
 /** The ASCII Animals scene, drawn by the unmodified upstream page above the native wallpaper. */
@@ -52,11 +140,20 @@ export function AsciiAnimalsWebView(props: { readonly settings: AsciiAnimalsSett
   const webView = useRef<WebView<object>>(null);
   const [generation, setGeneration] = useState(0);
   const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  const occluded = useAsciiAnimalsOccluded();
+  const paused = !appActive || occluded;
+  const { maxFps, renderScale } = props.settings;
+  const pageSettingsJson = useMemo(() => serializePageSettings(props.settings), [props.settings]);
   // Seeded once per load; later changes go through __asciiAnimalsApply without a reload.
   const [initScript] = useState(
-    () => `window.__ASCII_ANIMALS_INIT__ = ${payload(props.settings, false)};true;`,
+    () =>
+      `window.__ASCII_ANIMALS_INIT__ = ${payload(pageSettingsJson, { maxFps, renderScale }, paused)};true;`,
   );
-  const current = payload(props.settings, !appActive);
+  const current = useMemo(
+    () => payload(pageSettingsJson, { maxFps, renderScale }, paused),
+    [pageSettingsJson, maxFps, renderScale, paused],
+  );
+  const lastInjectedRef = useRef<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses the WebView's animation loop while the app is in the background
   useEffect(() => {
@@ -66,6 +163,8 @@ export function AsciiAnimalsWebView(props: { readonly settings: AsciiAnimalsSett
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes setting changes into the already loaded WebView
   useEffect(() => {
+    if (lastInjectedRef.current === current) return;
+    lastInjectedRef.current = current;
     webView.current?.injectJavaScript(`window.__asciiAnimalsApply?.(${current});true;`);
   }, [current]);
 
@@ -105,10 +204,14 @@ export function AsciiAnimalsWebView(props: { readonly settings: AsciiAnimalsSett
         showsVerticalScrollIndicator={false}
         androidLayerType="hardware"
         renderLoading={renderAsciiLoading}
-        onLoadEnd={() =>
-          webView.current?.injectJavaScript(`window.__asciiAnimalsApply?.(${current});true;`)
-        }
-        onRenderProcessGone={() => setGeneration((value) => value + 1)}
+        onLoadEnd={() => {
+          lastInjectedRef.current = current;
+          webView.current?.injectJavaScript(`window.__asciiAnimalsApply?.(${current});true;`);
+        }}
+        onRenderProcessGone={() => {
+          lastInjectedRef.current = null;
+          setGeneration((value) => value + 1);
+        }}
         containerStyle={StyleSheet.absoluteFill}
         style={styles.webView}
       />

@@ -156,10 +156,23 @@
   }
 
   var nativeRaf = window.requestAnimationFrame.bind(window);
+  var nativeSetTimeout =
+    typeof window.setTimeout === "function"
+      ? window.setTimeout.bind(window)
+      : typeof setTimeout === "function"
+        ? setTimeout
+        : null;
+  var nativeClearTimeout =
+    typeof window.clearTimeout === "function"
+      ? window.clearTimeout.bind(window)
+      : typeof clearTimeout === "function"
+        ? clearTimeout
+        : null;
   var minFrameMs = 0;
   var lastFrame = 0;
   var paused = false;
   var held = [];
+  var pendingSleeps = [];
   window.requestAnimationFrame = function (callback) {
     return nativeRaf(function tick(now) {
       if (paused) {
@@ -167,9 +180,26 @@
         return;
       }
       // 2 ms slack keeps a 30 fps cap from slipping to 20 fps on a 60 Hz vsync.
-      if (minFrameMs > 0 && lastFrame && now - lastFrame < minFrameMs - 2) {
-        nativeRaf(tick);
-        return;
+      if (minFrameMs > 0 && lastFrame) {
+        var remaining = minFrameMs - (now - lastFrame);
+        if (remaining > 2) {
+          if (remaining > 4 && nativeSetTimeout) {
+            var entry = { id: 0, callback: callback };
+            entry.id = nativeSetTimeout(function () {
+              var idx = pendingSleeps.indexOf(entry);
+              if (idx !== -1) pendingSleeps.splice(idx, 1);
+              if (paused) {
+                held.push(callback);
+                return;
+              }
+              nativeRaf(tick);
+            }, remaining - 4);
+            pendingSleeps.push(entry);
+          } else {
+            nativeRaf(tick);
+          }
+          return;
+        }
       }
       lastFrame = now;
       callback(now);
@@ -181,6 +211,14 @@
     var nextScale = typeof host.renderScale === "number" ? host.renderScale : 1;
     minFrameMs = host.maxFps > 0 ? 1000 / host.maxFps : 0;
     var nextPaused = Boolean(host.paused);
+    if (!paused && nextPaused && pendingSleeps.length > 0) {
+      var sleeping = pendingSleeps;
+      pendingSleeps = [];
+      for (var s = 0; s < sleeping.length; s++) {
+        if (nativeClearTimeout) nativeClearTimeout(sleeping[s].id);
+        held.push(sleeping[s].callback);
+      }
+    }
     if (paused && !nextPaused) {
       var queued = held;
       held = [];

@@ -593,6 +593,8 @@ const R = {
   bloCtx: null,
   bimg: null,
   bbuf: null,
+  prevBbuf: null,
+  bokehHasContent: false,
   overlay: document.createElement("canvas"),
   occ: null,
   tLife: null,
@@ -623,6 +625,8 @@ function resize() {
   R.buf = new Uint32Array(R.img.data.buffer);
   R.bimg = R.bloCtx.createImageData(R.cols, R.rows);
   R.bbuf = new Uint32Array(R.bimg.data.buffer);
+  R.prevBbuf = new Uint32Array(R.bbuf.length);
+  R.bokehHasContent = false;
 
   const n = R.cols * R.rows;
   R.occ = new Int16Array(n);
@@ -950,6 +954,22 @@ function step(dt) {
 /* ---------- drawing ---------- */
 
 const glyphs = [];
+const rgbaCache = new Map();
+
+function cachedRgba(r, g, b, a) {
+  const ri = r < 0 ? 0 : r > 255 ? 255 : r | 0;
+  const gi = g < 0 ? 0 : g > 255 ? 255 : g | 0;
+  const bi = b < 0 ? 0 : b > 255 ? 255 : b | 0;
+  const ai = a <= 0 ? 0 : a >= 1 ? 255 : (a * 255 + 0.5) | 0;
+  const key = ((ri << 16) | (gi << 8) | bi) * 256 + ai;
+  let value = rgbaCache.get(key);
+  if (value === undefined) {
+    if (rgbaCache.size > 2048) rgbaCache.clear();
+    value = `rgba(${ri},${gi},${bi},${(ai / 255).toFixed(3)})`;
+    rgbaCache.set(key, value);
+  }
+  return value;
+}
 
 function rasterize(e, order, buf, transparentBg) {
   const A = e.A;
@@ -961,7 +981,7 @@ function rasterize(e, order, buf, transparentBg) {
   const i1 = Math.min(R.cols - 1, Math.ceil(cx + rad));
   const j0 = Math.max(0, Math.floor(cy - rad));
   const j1 = Math.min(R.rows - 1, Math.ceil(cy + rad));
-  if (i0 > i1 || j0 > j1) return;
+  if (i0 > i1 || j0 > j1) return false;
 
   const ang = e.heading + (A.facing || 0);
   const cs = Math.cos(ang) / k;
@@ -971,6 +991,7 @@ function rasterize(e, order, buf, transparentBg) {
   const tick = (simTime * 5) | 0;
   const cols = R.cols;
   const occ = R.occ;
+  let wrote = false;
 
   for (let j = j0; j <= j1; j++) {
     const dy = j + 0.5 - cy;
@@ -1004,6 +1025,7 @@ function rasterize(e, order, buf, transparentBg) {
       if (transparentBg) {
         const al = clamp(a * 255, 0, 255) | 0;
         buf[idx] = (al << 24) | (clamp(b, 0, 255) << 16) | (clamp(g, 0, 255) << 8) | clamp(r, 0, 255);
+        wrote = true;
         continue;
       }
 
@@ -1017,8 +1039,10 @@ function rasterize(e, order, buf, transparentBg) {
       b = clamp(lerp(pb, b, t), 0, 255) | 0;
       buf[idx] = (255 << 24) | (b << 16) | (g << 8) | r;
       if (a > 0.5) occ[idx] = order;
+      wrote = true;
     }
   }
+  return wrote;
 }
 
 function emitTrails(e, dt) {
@@ -1079,6 +1103,7 @@ function render(dt) {
   const life = R.tLife;
   const decay = dt / A.trail.life;
   const occ = R.occ;
+  let lastFillStyle = "";
   for (let idx = 0; idx < life.length; idx++) {
     const l = life[idx];
     if (l <= 0) continue;
@@ -1087,7 +1112,11 @@ function render(dt) {
     if (nl <= 0.02 || occ[idx] >= 0) continue;
     const i = idx % R.cols;
     const j = (idx / R.cols) | 0;
-    ctx.fillStyle = `rgba(${R.tCol[idx * 3]},${R.tCol[idx * 3 + 1]},${R.tCol[idx * 3 + 2]},${(nl * 0.55).toFixed(3)})`;
+    const style = cachedRgba(R.tCol[idx * 3], R.tCol[idx * 3 + 1], R.tCol[idx * 3 + 2], nl * 0.55);
+    if (style !== lastFillStyle) {
+      ctx.fillStyle = style;
+      lastFillStyle = style;
+    }
     ctx.fillText(trailChars[R.tChar[idx] % trailChars.length], i * R.cell + half, j * R.cell + half);
   }
 
@@ -1096,20 +1125,54 @@ function render(dt) {
     const j = glyphs[g + 1];
     const order = glyphs[g + 2];
     if (occ[j * R.cols + i] > order) continue;
-    ctx.fillStyle = `rgba(${glyphs[g + 3] | 0},${glyphs[g + 4] | 0},${glyphs[g + 5] | 0},${glyphs[g + 6].toFixed(3)})`;
+    const style = cachedRgba(glyphs[g + 3], glyphs[g + 4], glyphs[g + 5], glyphs[g + 6]);
+    if (style !== lastFillStyle) {
+      ctx.fillStyle = style;
+      lastFillStyle = style;
+    }
     ctx.fillText(glyphs[g + 7], i * R.cell + half, j * R.cell + half);
   }
 
   drawRipples(half);
 
   // out-of-focus foreground animals
-  bctx.clearRect(0, 0, R.W, R.H);
   if (bokehs.length) {
-    R.bbuf.fill(0);
-    for (const b of bokehs) rasterize(b, 0, R.bbuf, true);
-    R.bloCtx.putImageData(R.bimg, 0, 0);
-    bctx.imageSmoothingEnabled = false;
-    bctx.drawImage(R.blo, 0, 0, R.cols * R.cell, R.rows * R.cell);
+    const bbuf = R.bbuf;
+    bbuf.fill(0);
+    let wroteBokeh = false;
+    for (const b of bokehs) {
+      if (rasterize(b, 0, bbuf, true)) wroteBokeh = true;
+    }
+    if (!wroteBokeh) {
+      if (R.bokehHasContent) {
+        bctx.clearRect(0, 0, R.W, R.H);
+        R.prevBbuf.fill(0);
+        R.bokehHasContent = false;
+      }
+    } else {
+      const prevBbuf = R.prevBbuf;
+      let changed = !R.bokehHasContent;
+      if (!changed) {
+        for (let idx = 0; idx < bbuf.length; idx++) {
+          if (bbuf[idx] !== prevBbuf[idx]) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) {
+        prevBbuf.set(bbuf);
+        R.bokehHasContent = true;
+        bctx.clearRect(0, 0, R.W, R.H);
+        R.bloCtx.putImageData(R.bimg, 0, 0);
+        bctx.imageSmoothingEnabled = false;
+        bctx.drawImage(R.blo, 0, 0, R.cols * R.cell, R.rows * R.cell);
+      }
+    }
+  } else if (R.bokehHasContent) {
+    bctx.clearRect(0, 0, R.W, R.H);
+    R.prevBbuf.fill(0);
+    R.bokehHasContent = false;
   }
 }
 
@@ -1144,7 +1207,7 @@ function drawRipples(half) {
     const cj = rp.y / R.cell;
     const n = Math.max(8, Math.ceil(TAU * radius * 1.15));
     const seen = new Set();
-    ctx.fillStyle = `rgba(${rp.color[0] | 0},${rp.color[1] | 0},${rp.color[2] | 0},${alpha.toFixed(3)})`;
+    ctx.fillStyle = cachedRgba(rp.color[0], rp.color[1], rp.color[2], alpha);
     for (let q = 0; q < n; q++) {
       const a = (q / n) * TAU;
       const i = Math.floor(ci + Math.cos(a) * radius);
