@@ -1,7 +1,5 @@
 import { msg } from "gt-react-native";
 
-import type { MFunctionType } from "../../i18n/messages";
-
 export const NOTIFICATION_SOUND_IDS = [
   "default",
   "glass_prism",
@@ -23,7 +21,7 @@ export type NotificationSoundId = (typeof NOTIFICATION_SOUND_IDS)[number];
 
 export type NotificationSoundCategory = "cool" | "cute" | "fun" | "standard";
 
-type MessageDescriptor = Parameters<MFunctionType>[0];
+type MessageDescriptor = string;
 
 export interface NotificationSoundOption {
   readonly id: NotificationSoundId;

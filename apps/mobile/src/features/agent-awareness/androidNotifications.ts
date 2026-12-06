@@ -2,6 +2,8 @@ import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import { Linking, Platform } from "react-native";
 
+import { resolveNotificationSoundId, type NotificationSoundId } from "./notificationSounds";
+
 interface AndroidAgentNotifications {
   isPushConfigured?(): boolean;
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
@@ -18,6 +20,11 @@ interface AndroidAgentNotifications {
     dismissLabel: string,
   ): boolean;
   stopLocalMonitor?(): void;
+  setAlertSound?(soundId: string): string;
+  getActiveAlertChannelId?(): string;
+  previewAlertSound?(soundId: string): boolean;
+  stopAlertSoundPreview?(): void;
+  openNotificationChannelSettings?(channelId: string | null): boolean;
 }
 
 const native =
@@ -91,4 +98,37 @@ export function updateAndroidLocalBackgroundMonitor(input: {
 export function stopAndroidLocalBackgroundMonitor(): void {
   if (Platform.OS !== "android") return;
   native?.stopLocalMonitor?.();
+}
+
+export function supportsAndroidCustomNotificationSounds(): boolean {
+  return Platform.OS === "android" && typeof native?.setAlertSound === "function";
+}
+
+export function syncAndroidAlertSound(soundId: NotificationSoundId): string | null {
+  if (Platform.OS !== "android") return null;
+  const resolved = resolveNotificationSoundId(soundId);
+  return native?.setAlertSound?.(resolved) ?? null;
+}
+
+export function previewAndroidAlertSound(soundId: NotificationSoundId): boolean {
+  if (Platform.OS !== "android" || !native?.previewAlertSound) return false;
+  return native.previewAlertSound(resolveNotificationSoundId(soundId));
+}
+
+export function stopAndroidAlertSoundPreview(): void {
+  if (Platform.OS !== "android") return;
+  native?.stopAlertSoundPreview?.();
+}
+
+export async function openAndroidNotificationChannelSettings(
+  soundId?: NotificationSoundId,
+): Promise<void> {
+  if (Platform.OS !== "android") {
+    await Linking.openSettings();
+    return;
+  }
+  const channelId = soundId ? (syncAndroidAlertSound(soundId) ?? null) : null;
+  if (!native?.openNotificationChannelSettings?.(channelId)) {
+    await Linking.openSettings();
+  }
 }

@@ -14,11 +14,13 @@ import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
 import {
   stopAndroidLocalBackgroundMonitor,
+  syncAndroidAlertSound,
   updateAndroidLocalBackgroundMonitor,
 } from "./androidNotifications";
 import { presentLocalNotification } from "./localNotificationDelivery";
 import { collectThreadNotificationEvents, type ThreadAlertRow } from "./notificationEvents";
 import { backgroundMonitorEnabled, notificationEnabled } from "./notificationPreferences";
+import { resolveNotificationSoundId, type NotificationSoundId } from "./notificationSounds";
 import {
   agentAwarenessNotificationsReady,
   subscribeAgentAwarenessRegistrationStatus,
@@ -52,6 +54,7 @@ export function installLocalThreadNotifications(): () => void {
   const lastLiveThreads = new Map<EnvironmentId, Map<ThreadId, ThreadAlertRow>>();
   const deliveredAlertKeys = new Set<string>();
   const lastUsageRefreshAt = new Map<EnvironmentId, number>();
+  let lastSyncedSound: NotificationSoundId | null = null;
 
   const syncMonitor = (
     runningThreads: ReadonlyArray<{
@@ -92,6 +95,13 @@ export function installLocalThreadNotifications(): () => void {
     const sources = appAtomRegistry.get(localThreadSourcesAtom);
     const prefsResult = appAtomRegistry.get(mobilePreferencesAtom);
     const preferences = AsyncResult.isSuccess(prefsResult) ? prefsResult.value : {};
+    if (Platform.OS === "android" && AsyncResult.isSuccess(prefsResult)) {
+      const soundId = resolveNotificationSoundId(prefsResult.value.notificationSound);
+      if (soundId !== lastSyncedSound) {
+        lastSyncedSound = soundId;
+        syncAndroidAlertSound(soundId);
+      }
+    }
     const pushReady = agentAwarenessNotificationsReady();
     const now = Date.now();
     const batch = collectThreadNotificationEvents({

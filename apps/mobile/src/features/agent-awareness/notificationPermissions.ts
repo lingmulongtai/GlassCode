@@ -5,15 +5,34 @@ import { Platform } from "react-native";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { syncAndroidAlertSound } from "./androidNotifications";
+import {
+  findNotificationSound,
+  notificationChannelIdForSound,
+  notificationSoundAssetForSound,
+  type NotificationSoundId,
+} from "./notificationSounds";
 
 export const AGENT_ALERTS_CHANNEL = "agent-alerts";
 
-export async function ensureAgentAlertsChannel(): Promise<void> {
-  if (Platform.OS !== "android") return;
-  await Notifications.setNotificationChannelAsync(AGENT_ALERTS_CHANNEL, {
-    name: m(msg("Agent alerts")),
+export async function ensureAgentAlertsChannel(
+  soundId: NotificationSoundId = "default",
+): Promise<string> {
+  if (Platform.OS !== "android") return AGENT_ALERTS_CHANNEL;
+  const channelId = notificationChannelIdForSound(soundId);
+  const soundAsset = notificationSoundAssetForSound(soundId);
+  const option = findNotificationSound(soundId);
+  const channelName =
+    soundId === "default"
+      ? m(msg("Agent alerts"))
+      : m(msg("Agent alerts ({sound})", { sound: m(option.label) }));
+  syncAndroidAlertSound(soundId);
+  await Notifications.setNotificationChannelAsync(channelId, {
+    name: channelName,
     importance: Notifications.AndroidImportance.HIGH,
+    sound: soundAsset,
   });
+  return channelId;
 }
 
 export type NotificationPermissionResult =
@@ -52,7 +71,7 @@ export const requestAgentNotificationPermission: Effect.Effect<
   }
 
   yield* Effect.tryPromise({
-    try: ensureAgentAlertsChannel,
+    try: () => ensureAgentAlertsChannel(),
     catch: (cause) => new NotificationPermissionRequestError({ cause }),
   });
 

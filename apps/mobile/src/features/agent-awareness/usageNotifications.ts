@@ -19,8 +19,13 @@ import {
   usageThresholdNotification,
   type ObservedUsageWindow,
 } from "./notificationEvents";
-import { AGENT_ALERTS_CHANNEL, ensureAgentAlertsChannel } from "./notificationPermissions";
+import { ensureAgentAlertsChannel } from "./notificationPermissions";
 import { notificationEnabled } from "./notificationPreferences";
+import {
+  notificationSoundAssetForSound,
+  resolveNotificationSoundId,
+  type NotificationSoundId,
+} from "./notificationSounds";
 
 const RESET_PREFIX = "glasscode-quota-reset-";
 const USAGE_DATA = { glasscodeUsageAlert: true };
@@ -103,6 +108,7 @@ async function reconcileResetNotifications(
     readonly reminderHour: boolean;
     readonly reminder: boolean;
     readonly due: boolean;
+    readonly soundId: NotificationSoundId;
   },
 ): Promise<void> {
   const existing = (await Notifications.getAllScheduledNotificationsAsync()).filter((request) =>
@@ -120,7 +126,7 @@ async function reconcileResetNotifications(
             RESET_PREFIX +
               (await digestStringAsync(
                 CryptoDigestAlgorithm.SHA256,
-                JSON.stringify([event.key, event.kind, event.at]),
+                JSON.stringify([event.key, event.kind, event.at, options.soundId]),
               )),
             event,
           ] as const,
@@ -140,7 +146,8 @@ async function reconcileResetNotifications(
       .map((request) => Notifications.cancelScheduledNotificationAsync(request.identifier)),
   );
   if (desired.size === 0) return;
-  await ensureAgentAlertsChannel();
+  const channelId = await ensureAgentAlertsChannel(options.soundId);
+  const soundAsset = notificationSoundAssetForSound(options.soundId);
   const scheduled = new Set(existing.map((request) => request.identifier));
   await Promise.all(
     [...desired].flatMap(([identifier, event]) =>
@@ -153,12 +160,12 @@ async function reconcileResetNotifications(
                 title: event.title,
                 body: event.body,
                 data: { ...USAGE_DATA, glasscodeUsageResetKind: event.kind },
-                sound: "default",
+                sound: soundAsset,
               },
               trigger: {
                 type: Notifications.SchedulableTriggerInputTypes.DATE,
                 date: event.at,
-                ...(Platform.OS === "android" ? { channelId: AGENT_ALERTS_CHANNEL } : {}),
+                ...(Platform.OS === "android" ? { channelId } : {}),
               },
             }),
           ],
@@ -183,6 +190,7 @@ export function installUsageNotifications(): () => void {
         const reminderHour = notificationEnabled(prefs.value, "resetReminderHour");
         const reminder = notificationEnabled(prefs.value, "resetReminder");
         const due = notificationEnabled(prefs.value, "resetDue");
+        const soundId = resolveNotificationSoundId(prefs.value.notificationSound);
         const { ready, windows } = appAtomRegistry.get(usageWindowsAtom);
         const now = Date.now();
         const schedule = windows
@@ -214,7 +222,13 @@ export function installUsageNotifications(): () => void {
           )
           .sort((a, b) => a.at - b.at)
           .slice(0, 36);
-        await reconcileResetNotifications(schedule, { ready, reminderHour, reminder, due });
+        await reconcileResetNotifications(schedule, {
+          ready,
+          reminderHour,
+          reminder,
+          due,
+          soundId,
+        });
       }
     } catch {
       console.warn("Could not update usage reset notifications");

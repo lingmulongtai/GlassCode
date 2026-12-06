@@ -47,6 +47,10 @@ import { requestAgentNotificationPermission } from "../agent-awareness/notificat
 import { sendTestNotification } from "../agent-awareness/localNotificationDelivery";
 import type { NotificationKind } from "../agent-awareness/notificationPreferences";
 import {
+  findNotificationSound,
+  resolveNotificationSoundId,
+} from "../agent-awareness/notificationSounds";
+import {
   agentAwarenessNotificationsReady,
   getAgentAwarenessRegistrationStatus,
   refreshAgentAwarenessRegistration,
@@ -251,6 +255,12 @@ function SettingsNotificationsContent({
   const deviceNotificationsEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.deviceNotificationsEnabled !== false
     : true;
+  const selectedNotificationSoundId = AsyncResult.isSuccess(preferencesResult)
+    ? resolveNotificationSoundId(preferencesResult.value.notificationSound)
+    : "default";
+  const selectedNotificationSoundLabel = m(
+    findNotificationSound(selectedNotificationSoundId).label,
+  );
   const backgroundNotificationMonitorEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.backgroundNotificationMonitorEnabled !== false
     : true;
@@ -646,6 +656,14 @@ function SettingsNotificationsContent({
             })}
             onValueChange={(enabled) => void handleDeviceNotificationsChange(enabled)}
           />
+          {Platform.OS === "android" ? (
+            <SettingsRow
+              icon="waveform"
+              label={gt("Notification sound")}
+              value={selectedNotificationSoundLabel}
+              target="SettingsNotificationSound"
+            />
+          ) : null}
           <SettingsRow
             icon="gearshape"
             label={gt("System notification settings")}
@@ -658,7 +676,7 @@ function SettingsNotificationsContent({
             valuePosition="below"
             disabled={!deviceNotificationsEnabled || notificationStatus !== "enabled"}
             onPress={() => {
-              void sendTestNotification()
+              void sendTestNotification(selectedNotificationSoundId)
                 .then((delivered) => {
                   if (!delivered)
                     Dialog.alert(

@@ -25,6 +25,10 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsNotifications: [
     msg("push", { $context: "settings search keyword" }),
     msg("alerts", { $context: "settings search keyword" }),
+    msg("sound", { $context: "settings search keyword" }),
+    msg("notification sound", { $context: "settings search keyword" }),
+    msg("ringtone", { $context: "settings search keyword" }),
+    msg("chime", { $context: "settings search keyword" }),
     msg("live activity", { $context: "settings search keyword" }),
     msg("agent activity", { $context: "settings search keyword" }),
     msg("Thread notifications"),

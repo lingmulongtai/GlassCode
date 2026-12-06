@@ -1,32 +1,55 @@
+import { AsyncResult } from "effect/reactivity";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
-import { AGENT_ALERTS_CHANNEL, ensureAgentAlertsChannel } from "./notificationPermissions";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { ensureAgentAlertsChannel } from "./notificationPermissions";
+import {
+  notificationSoundAssetForSound,
+  resolveNotificationSoundId,
+  type NotificationSoundId,
+} from "./notificationSounds";
 
 export type LocalNotification = Notifications.NotificationContentInput;
 
-export async function presentLocalNotification(content: LocalNotification): Promise<boolean> {
-  await ensureAgentAlertsChannel();
+function activeNotificationSoundId(overrideSoundId?: NotificationSoundId): NotificationSoundId {
+  if (overrideSoundId) return resolveNotificationSoundId(overrideSoundId);
+  const prefs = appAtomRegistry.get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(prefs)
+    ? resolveNotificationSoundId(prefs.value.notificationSound)
+    : "default";
+}
+
+export async function presentLocalNotification(
+  content: LocalNotification,
+  options?: { readonly soundId?: NotificationSoundId },
+): Promise<boolean> {
+  const soundId = activeNotificationSoundId(options?.soundId);
+  const channelId = await ensureAgentAlertsChannel(soundId);
   if (!(await Notifications.getPermissionsAsync()).granted) return false;
   if (
     Platform.OS === "android" &&
-    (await Notifications.getNotificationChannelAsync(AGENT_ALERTS_CHANNEL))?.importance ===
+    (await Notifications.getNotificationChannelAsync(channelId))?.importance ===
       Notifications.AndroidImportance.NONE
   ) {
     return false;
   }
   await Notifications.scheduleNotificationAsync({
-    content: { ...content, sound: "default" },
-    trigger: Platform.OS === "android" ? { channelId: AGENT_ALERTS_CHANNEL } : null,
+    content: { ...content, sound: notificationSoundAssetForSound(soundId) },
+    trigger: Platform.OS === "android" ? { channelId } : null,
   });
   return true;
 }
 
-export function sendTestNotification(): Promise<boolean> {
-  return presentLocalNotification({
-    title: m(msg("Test notification")),
-    body: m(msg("This device can display GlassCode notifications.")),
-  });
+export function sendTestNotification(soundId?: NotificationSoundId): Promise<boolean> {
+  return presentLocalNotification(
+    {
+      title: m(msg("Test notification")),
+      body: m(msg("This device can display GlassCode notifications.")),
+    },
+    soundId ? { soundId } : undefined,
+  );
 }
