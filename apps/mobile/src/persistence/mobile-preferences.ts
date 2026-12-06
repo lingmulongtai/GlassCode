@@ -50,6 +50,10 @@ import {
   isNotificationKinds,
   type NotificationKinds,
 } from "../features/agent-awareness/notificationPreferences";
+import {
+  isNotificationSoundId,
+  type NotificationSoundId,
+} from "../features/agent-awareness/notificationSounds";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import {
   isSpeechCustomWords,
@@ -204,6 +208,7 @@ export interface Preferences {
   readonly deviceNotificationsEnabled?: boolean;
   readonly backgroundNotificationMonitorEnabled?: boolean;
   readonly notificationKinds?: NotificationKinds;
+  readonly notificationSound?: NotificationSoundId;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -336,6 +341,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     deviceNotificationsEnabled?: boolean;
     backgroundNotificationMonitorEnabled?: boolean;
     notificationKinds?: NotificationKinds;
+    notificationSound?: NotificationSoundId;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -456,6 +462,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isNotificationKinds(parsed.notificationKinds)) {
     preferences.notificationKinds = parsed.notificationKinds;
+  }
+  if (isNotificationSoundId(parsed.notificationSound)) {
+    preferences.notificationSound = parsed.notificationSound;
   }
   if (
     typeof parsed.themeId === "string" &&

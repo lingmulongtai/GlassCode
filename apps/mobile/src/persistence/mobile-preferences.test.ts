@@ -145,4 +145,23 @@ describe("mobile voice preferences persistence", () => {
       expect(savePreferencesJson).toHaveBeenCalledTimes(1);
     }),
   );
+
+  it.effect("persists valid notificationSound selections and strips invalid values on load", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({ notificationSound: "glass_prism" });
+      expect(yield* store.load).toEqual({ notificationSound: "glass_prism" });
+
+      yield* store.savePatch({ notificationSound: "kirakira_box" });
+      expect(yield* store.load).toEqual({ notificationSound: "kirakira_box" });
+
+      yield* store.savePatch({ notificationSound: "default" });
+      expect(yield* store.load).toEqual({ notificationSound: "default" });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({ notificationSound: "unknown_tone", baseFontSize: 16 }),
+      );
+      expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
 });
