@@ -31,7 +31,7 @@ export function GlassCodeMark(props: {
         colorClassName={props.colorClassName}
       />
       <ThemedPath
-        d="M9.4 8.6L6.2 12L9.4 15.4M14.6 8.6L17.8 12L14.6 15.4M12.9 7.8L11.1 16.2"
+        d="M7.4 8.6L11.2 12L7.4 15.4M12.6 15.4H16.8"
         fill="none"
         stroke="currentColor"
         strokeWidth={2}
