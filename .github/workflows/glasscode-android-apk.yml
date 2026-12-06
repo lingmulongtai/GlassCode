@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.36"
+            VERSION="2.4.37"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -384,6 +384,7 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
+          - **Prism Terminal (`>_`) Visual Refresh**: Replaces all GlassCode launcher icons (Prod/Dev/Nightly), Android Adaptive Icon foreground/background layers, Material You monochrome mark, Android 12+ splash screens, notification drawables, widget mark, and in-app header brand mark with the new Liquid Glass Prism Terminal (`>_`) design (app name stays `GlassCode`).
           - **Custom Notification Sounds & In-App Sound Picker**: Adds 13 original custom Android notification chimes across Cool (6), Cute (2), Playful (3), and Standard (2) styles plus System default, with instant in-app audio preview, per-sound Android notification channel switching, and a direct OS channel settings shortcut in **Settings → Notifications → Notification sound**.
           - **In-Composer Live Dictation & Faster Japanese Voice**: Shows live multi-line auto-scrolling dictation directly inside the composer (hiding the floating edge pill on the active thread), unlocks high-accuracy Japanese ASR models (\`Fun-ASR Nano Multilingual\`, \`SenseVoice Small\`), cleans up Japanese fillers with an inline Skip option, and cuts voice start latency.
           - **Model Quick Popover & Dark-Theme Glass Contrast**: Replaces the full-screen model jump with an anchored Liquid Glass popover featuring favorite models, a draggable Thinking/Effort bar, and Fast/Ultracode toggles; deepens dark-theme Android glass sheet scrims while keeping light-theme sheets bright and translucent.
