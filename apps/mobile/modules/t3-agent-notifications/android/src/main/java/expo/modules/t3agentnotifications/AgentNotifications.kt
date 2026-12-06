@@ -44,8 +44,10 @@ class AgentActivityExpiryReceiver : BroadcastReceiver() {
 /** Handles data pushes natively so delivery does not depend on a running JS bridge. */
 object AgentNotifications {
   private const val STORE = "t3-agent-notifications"
+  private const val SOUND_STORE = "t3-agent-notification-sound"
+  private const val KEY_ALERT_SOUND = "alertSound"
   internal const val ACTIVITY_CHANNEL = "agent-activity"
-  private const val ALERT_CHANNEL = "agent-alerts"
+  private const val ALERT_CHANNEL = NotificationSoundCatalog.DEFAULT_CHANNEL_ID
   private const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
@@ -79,6 +81,30 @@ object AgentNotifications {
     if (ongoingEnabled && !wasEnabled) prefs.edit().putBoolean("dismissed", false).apply()
     if (!ongoingEnabled) cancelActivity(context)
     channels(context)
+  }
+
+  @Synchronized
+  fun setAlertSound(context: Context, soundId: String?): String {
+    val normalized = NotificationSoundCatalog.normalizeId(soundId)
+    context.getSharedPreferences(SOUND_STORE, Context.MODE_PRIVATE).edit()
+      .putString(KEY_ALERT_SOUND, normalized)
+      .apply()
+    channels(context)
+    return activeAlertChannelId(context)
+  }
+
+  fun getAlertSound(context: Context): String {
+    val stored = context.getSharedPreferences(SOUND_STORE, Context.MODE_PRIVATE)
+      .getString(KEY_ALERT_SOUND, NotificationSoundCatalog.DEFAULT_ID)
+    return NotificationSoundCatalog.normalizeId(stored)
+  }
+
+  fun activeAlertChannelId(context: Context): String =
+    NotificationSoundCatalog.channelIdFor(getAlertSound(context))
+
+  internal fun resetAlertSoundForTest(context: Context) {
+    NotificationSoundPreviewPlayer.stop()
+    context.getSharedPreferences(SOUND_STORE, Context.MODE_PRIVATE).edit().clear().apply()
   }
 
   @Synchronized
@@ -171,9 +197,10 @@ object AgentNotifications {
         (seen.takeLast(63) + alertId).joinToString("\n")
       ).apply()
       // Android drops posts to a blocked channel, so that alert shows nothing.
+      val alertChannel = activeAlertChannelId(context)
       return !onScreen && current && (
         Build.VERSION.SDK_INT < 26 ||
-          manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
+          manager(context).getNotificationChannel(alertChannel)?.importance !=
           NotificationManager.IMPORTANCE_NONE
         )
     }
@@ -195,7 +222,8 @@ object AgentNotifications {
     val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
     val id = if (threadGroup != null) 0 else alertId.hashCode()
     val group = threadGroup ?: ALERT_TAG
-    val notification = base(context, ALERT_CHANNEL)
+    val alertChannel = activeAlertChannelId(context)
+    val notification = base(context, alertChannel)
       .setContentTitle(title).setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setAutoCancel(true)
@@ -242,7 +270,8 @@ object AgentNotifications {
     children.forEach {
       style.addLine(it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
     }
-    val summary = base(context, ALERT_CHANNEL)
+    val alertChannel = activeAlertChannelId(context)
+    val summary = base(context, alertChannel)
       .setContentTitle(data["alert_title"].orEmpty().take(120))
       .setContentText(data["alert_body"].orEmpty().take(608))
       .setStyle(style)
@@ -392,34 +421,65 @@ object AgentNotifications {
 
   internal fun channels(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
-      manager(context).createNotificationChannels(
-        listOf(
-          NotificationChannel(ALERT_CHANNEL, "Agent alerts", NotificationManager.IMPORTANCE_HIGH),
-          NotificationChannel(
-            ACTIVITY_CHANNEL,
-            "Ongoing agent activity",
-            NotificationManager.IMPORTANCE_LOW
-          ),
-        )
+      val notificationManager = manager(context)
+      val soundId = getAlertSound(context)
+      val activeChannelId = NotificationSoundCatalog.channelIdFor(soundId)
+      val staleIds = notificationManager.notificationChannels
+        .map { it.id }
+        .filter { NotificationSoundCatalog.isCustomAlertChannelId(it) && it != activeChannelId }
+      staleIds.forEach { notificationManager.deleteNotificationChannel(it) }
+
+      val channelList = mutableListOf(
+        NotificationChannel(
+          ALERT_CHANNEL,
+          NotificationSoundCatalog.DEFAULT_CHANNEL_NAME,
+          NotificationManager.IMPORTANCE_HIGH,
+        ),
+        NotificationChannel(
+          ACTIVITY_CHANNEL,
+          "Ongoing agent activity",
+          NotificationManager.IMPORTANCE_LOW,
+        ),
       )
+      if (soundId != NotificationSoundCatalog.DEFAULT_ID) {
+        val customChannel = NotificationChannel(
+          activeChannelId,
+          NotificationSoundCatalog.channelNameFor(soundId),
+          NotificationManager.IMPORTANCE_HIGH,
+        )
+        NotificationSoundCatalog.soundUriFor(context, soundId)?.let { uri ->
+          customChannel.setSound(uri, NotificationSoundCatalog.notificationAudioAttributes())
+        }
+        channelList.add(customChannel)
+      }
+      notificationManager.createNotificationChannels(channelList)
     }
   }
 
-  private fun base(context: Context, channel: String): NotificationCompat.Builder =
-    NotificationCompat.Builder(context, channel)
+  private fun base(context: Context, channel: String): NotificationCompat.Builder {
+    val isActivity = channel == ACTIVITY_CHANNEL
+    val builder = NotificationCompat.Builder(context, channel)
       .setPriority(
-        if (channel ==
-          ALERT_CHANNEL
-        ) {
-          NotificationCompat.PRIORITY_HIGH
-        } else {
-          NotificationCompat.PRIORITY_LOW
-        }
+        if (isActivity) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH
       )
-      .setDefaults(if (channel == ALERT_CHANNEL) Notification.DEFAULT_ALL else 0)
       .setSmallIcon(R.drawable.agent_activity_mark)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setShowWhen(false)
+    if (isActivity) {
+      builder.setDefaults(0)
+    } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      val customUri = NotificationSoundCatalog.soundUriFor(context, getAlertSound(context))
+      if (customUri != null) {
+        builder.setSound(customUri)
+        builder.setDefaults(Notification.DEFAULT_VIBRATE or Notification.DEFAULT_LIGHTS)
+      } else {
+        builder.setDefaults(Notification.DEFAULT_ALL)
+      }
+    } else {
+      builder.setDefaults(Notification.DEFAULT_ALL)
+    }
+    return builder
+  }
 
   internal fun contentIntent(
     context: Context,

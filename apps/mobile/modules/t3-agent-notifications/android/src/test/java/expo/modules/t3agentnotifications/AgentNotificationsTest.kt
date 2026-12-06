@@ -52,6 +52,7 @@ abstract class AgentNotificationsFixture {
       }
     )
     AgentNotifications.clear(context)
+    AgentNotifications.resetAlertSoundForTest(context)
     AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
     AgentNotifications.setThreadOnScreen("/threads/environment/thread")
   }
@@ -676,6 +677,7 @@ class AgentNotificationChannelsTest {
     val manager = context.getSystemService(NotificationManager::class.java)
     shadowOf(manager).setNotificationsEnabled(true)
     AgentNotifications.clear(context)
+    AgentNotifications.resetAlertSoundForTest(context)
     AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
     val running = mapOf(
       "device_id" to "device",
@@ -842,6 +844,47 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     shadowOf(manager).setNotificationsEnabled(false)
     AgentNotifications.receive(context, update("revoked-permission", true))
     assertEquals(1, manager.activeNotifications.size)
+  }
+
+  @Test
+  fun switchingAlertSoundUpdatesChannelAndCleansUpInactiveCustomChannels() {
+    val firstChannel = AgentNotifications.setAlertSound(context, "glass_prism")
+    assertEquals("agent-alerts-glass_prism", firstChannel)
+    assertEquals("glass_prism", AgentNotifications.getAlertSound(context))
+
+    AgentNotifications.receive(context, update("prism-alert", false))
+    val firstPost = manager.activeNotifications.single { it.tag.startsWith("t3-agent-alert") }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      assertEquals("agent-alerts-glass_prism", firstPost.notification.channelId)
+      val channel = manager.getNotificationChannel("agent-alerts-glass_prism")
+      assertNotNull(channel)
+      assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
+      assertTrue(channel.sound.toString().endsWith("/raw/gc_notif_glass_prism"))
+    } else {
+      assertTrue(firstPost.notification.sound.toString().endsWith("/raw/gc_notif_glass_prism"))
+      assertEquals(0, firstPost.notification.defaults and Notification.DEFAULT_SOUND)
+      assertTrue(firstPost.notification.defaults and Notification.DEFAULT_VIBRATE != 0)
+    }
+
+    val secondChannel = AgentNotifications.setAlertSound(context, "kirakira_box")
+    assertEquals("agent-alerts-kirakira_box", secondChannel)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      assertNull(manager.getNotificationChannel("agent-alerts-glass_prism"))
+      assertNotNull(manager.getNotificationChannel("agent-alerts-kirakira_box"))
+      assertNotNull(manager.getNotificationChannel("agent-alerts"))
+      assertNotNull(manager.getNotificationChannel("agent-activity"))
+    }
+
+    assertEquals("agent-alerts", AgentNotifications.setAlertSound(context, "unknown_tone"))
+    assertEquals("default", AgentNotifications.getAlertSound(context))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      assertNull(manager.getNotificationChannel("agent-alerts-kirakira_box"))
+    }
+
+    AgentNotifications.setAlertSound(context, "soft_bell")
+    AgentNotifications.clear(context)
+    assertEquals("soft_bell", AgentNotifications.getAlertSound(context))
+    assertEquals("agent-alerts-soft_bell", AgentNotifications.activeAlertChannelId(context))
   }
 }
 

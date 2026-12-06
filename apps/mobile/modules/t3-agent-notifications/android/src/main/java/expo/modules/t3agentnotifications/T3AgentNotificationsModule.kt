@@ -2,6 +2,7 @@ package expo.modules.t3agentnotifications
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.google.firebase.FirebaseApp
@@ -11,6 +12,10 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class T3AgentNotificationsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3AgentNotifications")
+
+    OnDestroy {
+      NotificationSoundPreviewPlayer.stop()
+    }
 
     Function("isPushConfigured") {
       runCatching {
@@ -75,6 +80,54 @@ class T3AgentNotificationsModule : Module() {
         } catch (_: ActivityNotFoundException) {
           false
         }
+      }
+    }
+
+    Function("setAlertSound") { soundId: String ->
+      appContext.reactContext?.let { AgentNotifications.setAlertSound(it, soundId) }
+        ?: NotificationSoundCatalog.DEFAULT_CHANNEL_ID
+    }
+
+    Function("getActiveAlertChannelId") {
+      appContext.reactContext?.let { AgentNotifications.activeAlertChannelId(it) }
+        ?: NotificationSoundCatalog.DEFAULT_CHANNEL_ID
+    }
+
+    Function("previewAlertSound") { soundId: String ->
+      appContext.reactContext?.let { NotificationSoundPreviewPlayer.play(it, soundId) } ?: false
+    }
+
+    Function("stopAlertSoundPreview") {
+      NotificationSoundPreviewPlayer.stop()
+    }
+
+    Function("openNotificationChannelSettings") { channelId: String? ->
+      val context = appContext.reactContext ?: return@Function false
+      AgentNotifications.channels(context)
+      val targetChannel = channelId?.takeIf { it.isNotBlank() }
+        ?: AgentNotifications.activeAlertChannelId(context)
+      val candidates = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          add(
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+              .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+              .putExtra(Settings.EXTRA_CHANNEL_ID, targetChannel)
+          )
+          add(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+              .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+          )
+        }
+        add(
+          Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(Uri.fromParts("package", context.packageName, null))
+        )
+      }
+      candidates.any { intent ->
+        runCatching {
+          context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          true
+        }.getOrDefault(false)
       }
     }
   }
