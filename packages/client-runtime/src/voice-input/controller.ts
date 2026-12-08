@@ -414,9 +414,10 @@ export class VoiceInputController {
         },
       );
       const audioSetupTask = (async () => {
-        // Yield microtasks so immediate consent/availability rejections skip microphone setup.
-        await Promise.resolve();
-        await Promise.resolve();
+        // Wrapped async prepare rejections (e.g. runOperation queues) settle up to 4 microtasks later.
+        for (let tick = 0; tick < 5; tick += 1) {
+          await Promise.resolve();
+        }
         if (prepareFailed || !this.isCurrent(operationToken)) return { ok: true as const };
         try {
           await this.dependencies.configureRecording();
