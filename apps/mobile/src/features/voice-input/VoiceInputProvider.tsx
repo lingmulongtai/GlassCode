@@ -82,6 +82,18 @@ export const voiceSpeechLanguageAtom = Atom.make((get): VoiceSpeechLanguage => {
     : DEFAULT_VOICE_SPEECH_LANGUAGE;
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input:speech-language"));
 
+export const deviceSpeechModelIdAtom = Atom.make((get): string | null => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences)
+    ? (preferences.value.deviceSpeechModelId ?? null)
+    : null;
+}).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input:device-speech-model-id"));
+
+export const onDeviceSpeechModelsRevisionAtom = Atom.make(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:voice-input:on-device-models-revision"),
+);
+
 export const voiceAutoStopMinutesAtom = Atom.make((get): VoiceAutoStopMinutes => {
   const preferences = get(mobilePreferencesAtom);
   return AsyncResult.isSuccess(preferences)
@@ -96,12 +108,18 @@ export const localVoiceTranscriberAtom = Atom.writable<
 >(
   (get) => {
     const speechLanguage = get(voiceSpeechLanguageAtom);
+    const deviceModelId = get(deviceSpeechModelIdAtom);
+    const preferences = get(mobilePreferencesAtom);
+    const removeFillers = AsyncResult.isSuccess(preferences)
+      ? (preferences.value.speechRemoveFillerWords ?? true)
+      : true;
+    get(onDeviceSpeechModelsRevisionAtom);
     let latest = 0;
     let disposed = false;
     const refresh = () => {
       if (disposed) return;
       const read = ++latest;
-      void getLocalVoiceTranscriber(speechLanguage)
+      void getLocalVoiceTranscriber(speechLanguage, { deviceModelId, removeFillers })
         .catch(() => null)
         .then((status) => {
           if (!disposed && read === latest) get.setSelf(status);
@@ -200,7 +218,10 @@ export const voiceInputAtom = Atom.make((get) => {
     void session.controller.appMovedToBackground();
   });
   const recorder = createLazyVoiceRecorder({
-    getDestination: () => (registry.get(voiceRouteAtom) === null ? "local" : "environment"),
+    getDestination: () =>
+      registry.get(voiceRouteAtom) === null && registry.get(deviceSpeechModelIdAtom) === null
+        ? "local"
+        : "environment",
     create: (destination) =>
       destination === "local"
         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
@@ -299,6 +320,10 @@ export const voiceInputAtom = Atom.make((get) => {
     getAutoStopMinutes: () => registry.get(voiceAutoStopMinutesAtom),
   });
   get.subscribe(voiceRouteAtom, () => {
+    session.dismissAutoStopNotice();
+    session.cancel();
+  });
+  get.subscribe(deviceSpeechModelIdAtom, () => {
     session.dismissAutoStopNotice();
     session.cancel();
   });

@@ -2,7 +2,12 @@ import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
 import { msg } from "gt-react-native";
 import { Platform } from "react-native";
+import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import type { NativeVoiceRecorder } from "../features/voice-input/lazyVoiceRecorder";
+import {
+  getOnDeviceSpeechModel,
+  onDeviceSpeechModelUrl,
+} from "../features/voice-input/onDeviceSpeechModels";
 import {
   DEFAULT_VOICE_SPEECH_LANGUAGE,
   voiceSpeechLanguageToBcp47,
@@ -16,11 +21,17 @@ import {
   type VoiceTranscriber,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
+import type { LocalVoiceTranscriberOptions } from "./voiceTranscription";
 
 type PreparedGoogleTranscription = { readonly locale: string; readonly mode: number };
 type PartialTranscriptEvent = { readonly id: number; readonly text: string };
+type LocalModelStatus = {
+  readonly id: string;
+  readonly state: string;
+  readonly downloaded: number;
+};
 
-type GoogleTranscriptionModule = {
+type AndroidVoiceTranscriptionModule = {
   checkAvailability(language: string | null): Promise<boolean>;
   prepare(id: number, language: string | null): Promise<PreparedGoogleTranscription>;
   transcribe(id: number, uri: string, locale: string, mode: number): Promise<string>;
@@ -31,9 +42,34 @@ type GoogleTranscriptionModule = {
     eventName: "onPartialTranscript",
     listener: (event: PartialTranscriptEvent) => void,
   ): { remove(): void };
+  isLocalModelEngineSupported?: () => boolean;
+  listLocalModels?: (
+    specs: ReadonlyArray<{
+      readonly id: string;
+      readonly url: string;
+      readonly filename: string;
+      readonly size: number;
+      readonly sha256: string;
+    }>,
+  ) => Promise<ReadonlyArray<LocalModelStatus>>;
+  prepareLocalModel?: (
+    id: number,
+    filename: string,
+    expectedSize: number,
+    expectedSha256: string,
+  ) => Promise<null>;
+  transcribeLocalModel?: (
+    id: number,
+    uri: string,
+    filename: string,
+    expectedSize: number,
+    expectedSha256: string,
+    language: string | null,
+    cleanStyle: boolean,
+  ) => Promise<string>;
 };
 
-const native = requireOptionalNativeModule<GoogleTranscriptionModule>("T3VoiceTranscription");
+const native = requireOptionalNativeModule<AndroidVoiceTranscriptionModule>("T3VoiceTranscription");
 
 const nativeErrorMessages: Readonly<Record<string, string>> = {
   unavailable: msg("On-device voice transcription is not available for this device language."),
@@ -56,6 +92,14 @@ const nativeErrorMessages: Readonly<Record<string, string>> = {
 
 let nextOperationId = 0;
 
+function deviceLocaleLanguage(): string | undefined {
+  try {
+    return new Intl.DateTimeFormat().resolvedOptions().locale.split(/[-_]/, 1)[0]?.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
 export function createLiveVoiceRecorder() {
   return Number(Platform.Version) >= 31 && native?.LiveVoiceRecorder
     ? new native.LiveVoiceRecorder()
@@ -64,7 +108,75 @@ export function createLiveVoiceRecorder() {
 
 export async function getLocalVoiceTranscriber(
   speechLanguage: VoiceSpeechLanguage = DEFAULT_VOICE_SPEECH_LANGUAGE,
+  options?: LocalVoiceTranscriberOptions,
 ): Promise<VoiceTranscriber | null> {
+  const customModel = getOnDeviceSpeechModel(options?.deviceModelId);
+  if (customModel) {
+    if (!native?.isLocalModelEngineSupported?.() || !native.listLocalModels) {
+      return null;
+    }
+    const statuses = await native.listLocalModels([
+      {
+        id: customModel.id,
+        url: onDeviceSpeechModelUrl(customModel),
+        filename: customModel.filename,
+        size: customModel.size,
+        sha256: customModel.sha256,
+      },
+    ]);
+    if (statuses[0]?.state !== "installed") {
+      return null;
+    }
+    const module = native;
+    if (!module.prepareLocalModel || !module.transcribeLocalModel) {
+      return null;
+    }
+    const resolvedLanguage = effectiveSpeechLanguage(
+      customModel,
+      speechLanguage,
+      deviceLocaleLanguage(),
+    );
+    const languageHint = resolvedLanguage === "auto" ? null : resolvedLanguage;
+    const cleanStyle = Boolean(options?.removeFillers && customModel.supportsCleanStyle);
+    return {
+      prepare: async ({ signal }) => {
+        await runOperation(
+          module,
+          signal,
+          "preparation-failed",
+          (id) =>
+            module.prepareLocalModel!(
+              id,
+              customModel.filename,
+              customModel.size,
+              customModel.sha256,
+            ),
+          { isLocalModel: true },
+        );
+        return {
+          locale: languageHint ?? "auto",
+          transcribe: (uri, { signal: transcribeSignal }) =>
+            runOperation(
+              module,
+              transcribeSignal,
+              "transcription-failed",
+              (id) =>
+                module.transcribeLocalModel!(
+                  id,
+                  uri,
+                  customModel.filename,
+                  customModel.size,
+                  customModel.sha256,
+                  languageHint,
+                  cleanStyle,
+                ),
+              { isLocalModel: true },
+            ),
+        };
+      },
+    };
+  }
+
   const requestedLocale = voiceSpeechLanguageToBcp47(speechLanguage);
   if (!native || !(await native.checkAvailability(requestedLocale))) return null;
   const module = native;
@@ -82,11 +194,11 @@ export async function getLocalVoiceTranscriber(
         locale: prepared.locale,
         ...(module.LiveVoiceRecorder && startLive
           ? {
-              start: (uri: string, options: VoiceTranscriptionOptions) =>
-                runOperation(module, options.signal, "transcription-failed", async (id) => {
-                  const subscription = options.onPartialTranscript
+              start: (uri: string, startOptions: VoiceTranscriptionOptions) =>
+                runOperation(module, startOptions.signal, "transcription-failed", async (id) => {
+                  const subscription = startOptions.onPartialTranscript
                     ? module.addListener?.("onPartialTranscript", (event) => {
-                        if (event.id === id) options.onPartialTranscript?.(event.text);
+                        if (event.id === id) startOptions.onPartialTranscript?.(event.text);
                       })
                     : undefined;
                   try {
@@ -97,8 +209,8 @@ export async function getLocalVoiceTranscriber(
                 }),
             }
           : {}),
-        transcribe: (uri, { signal }) =>
-          runOperation(module, signal, "transcription-failed", (id) =>
+        transcribe: (uri, { signal: transcribeSignal }) =>
+          runOperation(module, transcribeSignal, "transcription-failed", (id) =>
             module.transcribe(id, uri, prepared.locale, prepared.mode),
           ),
       };
@@ -107,11 +219,11 @@ export async function getLocalVoiceTranscriber(
 }
 
 async function runOperation<T>(
-  module: GoogleTranscriptionModule,
+  module: AndroidVoiceTranscriptionModule,
   signal: AbortSignal,
   fallbackCode: "preparation-failed" | "transcription-failed",
   operation: (id: number) => Promise<T>,
-  options?: { readonly explicitLocale?: boolean },
+  options?: { readonly explicitLocale?: boolean; readonly isLocalModel?: boolean },
 ): Promise<T> {
   throwIfVoiceTranscriptionAborted(signal);
   const id = ++nextOperationId;
@@ -139,15 +251,19 @@ async function runOperation<T>(
       message:
         mappedCode === "unsupported-locale"
           ? m(msg("Voice transcription is not available for this language."))
-          : (m(typeof code === "string" ? nativeErrorMessages[code] : undefined) ??
-            (fallbackCode === "preparation-failed"
-              ? m(
-                  msg(
-                    "Voice transcription could not prepare this language. Check {service} and try again.",
-                    { service: "Google speech services" },
-                  ),
-                )
-              : m(msg("Voice transcription failed.")))),
+          : mappedCode === "unavailable" && options?.isLocalModel
+            ? m(msg("Install the selected on-device model to dictate offline."))
+            : (m(typeof code === "string" ? nativeErrorMessages[code] : undefined) ??
+              (fallbackCode === "preparation-failed"
+                ? options?.isLocalModel
+                  ? m(msg("Voice transcription could not prepare the selected on-device model."))
+                  : m(
+                      msg(
+                        "Voice transcription could not prepare this language. Check {service} and try again.",
+                        { service: "Google speech services" },
+                      ),
+                    )
+                : m(msg("Voice transcription failed.")))),
       cause: error,
     });
   } finally {

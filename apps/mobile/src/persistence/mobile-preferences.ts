@@ -62,6 +62,7 @@ import {
   type VoiceAutoStopMinutes,
   type VoiceSpeechLanguage,
 } from "../features/voice-input/voicePreferences";
+import { isOnDeviceSpeechModelId } from "../features/voice-input/onDeviceSpeechModels";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
@@ -242,6 +243,7 @@ export interface Preferences {
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
   readonly speechLanguage?: VoiceSpeechLanguage;
+  readonly deviceSpeechModelId?: string | null;
   readonly speechSilenceFiltering?: boolean;
   readonly speechRemoveFillerWords?: boolean;
   readonly speechCustomWords?: SpeechCustomWords;
@@ -369,6 +371,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     followUpBehavior?: FollowUpBehavior;
     language?: string;
     speechLanguage?: VoiceSpeechLanguage;
+    deviceSpeechModelId?: string | null;
     speechSilenceFiltering?: boolean;
     speechRemoveFillerWords?: boolean;
     speechCustomWords?: SpeechCustomWords;
@@ -606,6 +609,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.language === "string") preferences.language = parsed.language;
   if (isVoiceSpeechLanguage(parsed.speechLanguage)) {
     preferences.speechLanguage = parsed.speechLanguage;
+  }
+  if (parsed.deviceSpeechModelId === null) {
+    preferences.deviceSpeechModelId = null;
+  } else if (isOnDeviceSpeechModelId(parsed.deviceSpeechModelId)) {
+    preferences.deviceSpeechModelId = parsed.deviceSpeechModelId;
   }
   if (typeof parsed.speechSilenceFiltering === "boolean") {
     preferences.speechSilenceFiltering = parsed.speechSilenceFiltering;

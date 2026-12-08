@@ -7,6 +7,29 @@ const mocks = vi.hoisted(() => ({
   transcribe: vi.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
   startLive: vi.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
   cancel: vi.fn<(id: number) => Promise<void>>(),
+  isLocalModelEngineSupported: vi.fn<() => boolean>(() => false),
+  listLocalModels:
+    vi.fn<
+      (
+        specs: ReadonlyArray<{ id: string }>,
+      ) => Promise<ReadonlyArray<{ id: string; state: string; downloaded: number }>>
+    >(),
+  prepareLocalModel:
+    vi.fn<
+      (id: number, filename: string, expectedSize: number, expectedSha256: string) => Promise<null>
+    >(),
+  transcribeLocalModel:
+    vi.fn<
+      (
+        id: number,
+        uri: string,
+        filename: string,
+        expectedSize: number,
+        expectedSha256: string,
+        language: string | null,
+        cleanStyle: boolean,
+      ) => Promise<string>
+    >(),
   partialListener: null as ((event: { readonly id: number; readonly text: string }) => void) | null,
   removeListener: vi.fn(),
   LiveVoiceRecorder: class {
@@ -205,4 +228,63 @@ it("forwards matching live partial transcript events and removes the listener on
   await expect(running).resolves.toBe("こんにちは");
   expect(partials).toEqual(["こん", "こんにちは"]);
   expect(mocks.removeListener).toHaveBeenCalledOnce();
+});
+
+it("uses the selected installed on-device GGUF model offline without Google ML Kit", async () => {
+  vi.resetAllMocks();
+  mocks.isLocalModelEngineSupported.mockReturnValue(true);
+  mocks.listLocalModels.mockResolvedValue([
+    { id: "cohere-transcribe-2.0-nano-q4", state: "installed", downloaded: 334728224 },
+  ]);
+  mocks.prepareLocalModel.mockResolvedValue(null);
+  mocks.transcribeLocalModel.mockResolvedValue("オンデバイス認識テスト");
+  mocks.cancel.mockResolvedValue(undefined);
+
+  const transcriber = await getLocalVoiceTranscriber("ja", {
+    deviceModelId: "cohere-transcribe-2.0-nano-q4",
+    removeFillers: true,
+  });
+  expect(mocks.checkAvailability).not.toHaveBeenCalled();
+  expect(transcriber).not.toBeNull();
+
+  const signal = new AbortController().signal;
+  const prepared = await transcriber!.prepare({ signal });
+  expect(prepared.locale).toBe("ja");
+  expect(prepared.start).toBeUndefined();
+  expect(mocks.prepareLocalModel).toHaveBeenCalledWith(
+    expect.any(Number),
+    "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+    334728224,
+    "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+  );
+
+  await expect(prepared.transcribe("file:///offline.m4a", { signal })).resolves.toBe(
+    "オンデバイス認識テスト",
+  );
+  expect(mocks.transcribeLocalModel).toHaveBeenCalledWith(
+    expect.any(Number),
+    "file:///offline.m4a",
+    "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+    334728224,
+    "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+    "ja",
+    true,
+  );
+});
+
+it("returns null when an on-device GGUF model is selected but not installed or engine unsupported", async () => {
+  vi.resetAllMocks();
+  mocks.isLocalModelEngineSupported.mockReturnValue(true);
+  mocks.listLocalModels.mockResolvedValue([
+    { id: "cohere-transcribe-2.0-nano-q4", state: "downloadable", downloaded: 0 },
+  ]);
+
+  await expect(
+    getLocalVoiceTranscriber("auto", { deviceModelId: "cohere-transcribe-2.0-nano-q4" }),
+  ).resolves.toBeNull();
+
+  mocks.isLocalModelEngineSupported.mockReturnValue(false);
+  await expect(
+    getLocalVoiceTranscriber("auto", { deviceModelId: "cohere-transcribe-2.0-nano-q4" }),
+  ).resolves.toBeNull();
 });

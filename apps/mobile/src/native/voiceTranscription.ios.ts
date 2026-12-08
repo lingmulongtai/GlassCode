@@ -49,8 +49,11 @@ function wrapError(
   return new VoiceTranscriptionError({ code, message, cause });
 }
 
+import type { LocalVoiceTranscriberOptions } from "./voiceTranscription";
+
 export async function getLocalVoiceTranscriber(
   speechLanguage: VoiceSpeechLanguage = DEFAULT_VOICE_SPEECH_LANGUAGE,
+  _options?: LocalVoiceTranscriberOptions,
 ): Promise<VoiceTranscriber | null> {
   const requestedLocale = voiceSpeechLanguageToBcp47(speechLanguage);
   const locales = requestedLocale ? [requestedLocale] : getPreferredLocales();
