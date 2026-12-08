@@ -1,5 +1,6 @@
 package expo.modules.t3voicetranscription
 
+import android.content.Context
 import android.content.res.Resources
 import android.os.Build
 import com.google.mlkit.genai.common.GenAiException
@@ -8,6 +9,7 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.modules.ModuleDefinitionBuilder
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -15,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -28,6 +31,35 @@ class T3VoiceTranscriptionModule : Module() {
   private val validatedModes = ConcurrentHashMap<String, Int>()
   private var preparedClient: Triple<String, Int, MlKitSpeechClient>? = null
   private val recorders = ConcurrentHashMap<String, LiveVoiceRecorder>()
+  private var modelStore: OnDeviceModelStore? = null
+  private var onDeviceEngine: OnDeviceSpeechEngine? = null
+
+  private fun requireContext(): Context = requireNotNull(appContext.reactContext)
+
+  private fun getModelStore(): OnDeviceModelStore {
+    synchronized(lock) {
+      return modelStore ?: OnDeviceModelStore(
+        File(requireContext().filesDir, "speech-models")
+      ).also { modelStore = it }
+    }
+  }
+
+  private fun getOnDeviceEngine(): OnDeviceSpeechEngine {
+    synchronized(lock) {
+      return onDeviceEngine ?: OnDeviceSpeechEngine(scope).also { onDeviceEngine = it }
+    }
+  }
+
+  private fun parseModelSpecs(specs: List<Map<String, Any>>): List<LocalModelSpec> =
+    specs.map { item ->
+      LocalModelSpec(
+        id = item["id"] as String,
+        url = item["url"] as String,
+        filename = item["filename"] as String,
+        size = (item["size"] as Number).toLong(),
+        sha256 = item["sha256"] as String
+      )
+    }
 
   private fun stashPreparedClient(localeTag: String, mode: Int, client: MlKitSpeechClient) {
     val previous = synchronized(lock) {
@@ -67,9 +99,115 @@ class T3VoiceTranscriptionModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
 
-    Events("onPartialTranscript")
+    Events("onPartialTranscript", "onLocalModelDownloadProgress")
 
     defineDecodeRecording()
+
+    Function("isLocalModelEngineSupported") {
+      NativeTranscribeBridge.isSupported()
+    }
+
+    AsyncFunction("listLocalModels").Coroutine { specs: List<Map<String, Any>> ->
+      withContext(Dispatchers.IO) {
+        getModelStore().listModelStates(parseModelSpecs(specs)).map { status ->
+          mapOf(
+            "id" to status.id,
+            "state" to status.state.wire,
+            "downloaded" to status.downloaded.toDouble()
+          )
+        }
+      }
+    }
+
+    AsyncFunction("downloadLocalModel") {
+        modelId: String,
+        url: String,
+        filename: String,
+        size: Double,
+        sha256: String,
+        promise: Promise
+      ->
+      scope.launch {
+        val outcome = runCatching {
+          val spec = LocalModelSpec(
+            id = modelId,
+            url = url,
+            filename = filename,
+            size = size.toLong(),
+            sha256 = sha256
+          )
+          getModelStore().download(spec, scope) { state, downloaded, total ->
+            sendEvent(
+              "onLocalModelDownloadProgress",
+              mapOf(
+                "modelId" to modelId,
+                "state" to state,
+                "downloaded" to downloaded.toDouble(),
+                "total" to total.toDouble()
+              )
+            )
+          }
+          null
+        }
+        outcome.fold(
+          onSuccess = { promise.resolve(null) },
+          onFailure = { error ->
+            val code = voiceTranscriptionErrorCode(error, "download-failed")
+            promise.reject(code, error.message, error)
+          }
+        )
+      }
+    }
+
+    AsyncFunction("cancelLocalModelDownload").Coroutine { modelId: String, filename: String? ->
+      withContext(Dispatchers.IO) {
+        getModelStore().cancelDownloadAndDeletePartial(modelId, filename)
+      }
+    }
+
+    AsyncFunction("removeLocalModel").Coroutine { modelId: String, filename: String ->
+      withContext(Dispatchers.IO) {
+        val store = getModelStore()
+        getOnDeviceEngine().unload(store.modelFile(filename).absolutePath)
+        store.remove(modelId, filename)
+      }
+    }
+
+    AsyncFunction("unloadLocalModel").Coroutine<Unit> {
+      getOnDeviceEngine().unload()
+    }
+
+    AsyncFunction("prepareLocalModel") {
+        id: Int,
+        filename: String,
+        expectedSize: Double,
+        expectedSha256: String,
+        promise: Promise
+      ->
+      runOperation(id, promise, "preparation-failed") {
+        val store = getModelStore()
+        val file = store.installedVerifiedFile(filename, expectedSize.toLong(), expectedSha256)
+        getOnDeviceEngine().prepare(file)
+        null
+      }
+    }
+
+    AsyncFunction("transcribeLocalModel") {
+        id: Int,
+        uri: String,
+        filename: String,
+        expectedSize: Double,
+        expectedSha256: String,
+        language: String?,
+        cleanStyle: Boolean,
+        promise: Promise
+      ->
+      runOperation(id, promise, "transcription-failed") {
+        val store = getModelStore()
+        val file = store.installedVerifiedFile(filename, expectedSize.toLong(), expectedSha256)
+        getOnDeviceEngine().transcribe(requireContext(), uri, file, language, cleanStyle)
+      }
+    }
 
     AsyncFunction("checkAvailability").Coroutine { language: String? ->
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -178,7 +316,19 @@ class T3VoiceTranscriptionModule : Module() {
     OnDestroy {
       clearPreparedClient()
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
-      scope.cancel()
+      modelStore?.cancelAll()
+      val engine = onDeviceEngine
+      if (engine != null) {
+        scope.launch {
+          try {
+            withContext(NonCancellable) { engine.destroy() }
+          } finally {
+            scope.cancel()
+          }
+        }
+      } else {
+        scope.cancel()
+      }
     }
   }
 
