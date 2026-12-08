@@ -48,6 +48,7 @@ import {
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
 import { LocalModelChoice } from "./VoiceModelSection";
+import { DeviceMethodSection } from "./DeviceVoiceModelSection";
 import { CloudVoiceChoice } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId, SpeechCustomWords } from "@t3tools/contracts";
@@ -56,8 +57,10 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { isOnDeviceSpeechModelEngineSupported } from "../../native/onDeviceSpeechModels";
 import {
   deviceMicrophoneOrder,
+  deviceSpeechModelIdAtom,
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
 import {
@@ -277,6 +280,7 @@ export function SettingsVoiceRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const transcriber = useAtomValue(localVoiceTranscriberAtom);
+  const deviceSpeechModelId = useAtomValue(deviceSpeechModelIdAtom);
   const grant = useAtomValue(voiceGrantAtom);
   const { environments, isReady } = useEnvironments();
   const grantEnvironment = grant
@@ -417,8 +421,17 @@ export function SettingsVoiceRouteScreen() {
             }
           />
         ) : null}
+        {!grant && !sheetEnvironment && isOnDeviceSpeechModelEngineSupported() ? (
+          <DeviceMethodSection />
+        ) : null}
         {!grant && transcriber === null ? (
-          <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
+          <Text className="px-2 text-sm text-foreground-muted">
+            {deviceSpeechModelId !== null
+              ? gt(
+                  "Download the selected on-device model above, or switch back to System speech recognition.",
+                )
+              : m(UNAVAILABLE_EXPLANATION)}
+          </Text>
         ) : null}
         <SettingsSection title={gt("Dictation")}>
           <ListRow
