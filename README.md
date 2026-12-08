@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.37)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.38)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **On-Device Offline Speech Recognition & Cohere Transcribe 2 (`v2.4.38`)**: Embeds `transcribe.cpp v0.6.0` on 64-bit Android (`arm64-v8a` / `x86_64`) for private CPU dictation without Google voice services, adds **Settings > Voice > Model** with CPU-ranked recommendations (`Cohere Transcribe 2 Nano` Q4/Q8, `SenseVoice Small`, `Canary 180M Flash`, `Fun-ASR Nano Multilingual`), resumable SHA-256-verified downloads, idle unload, one-tap fallback to System speech recognition, 10-locale translations, and upgrades the server catalog to `transcribe-cpp@0.6.0` with `Cohere Transcribe 2` & `Cohere Transcribe 2 Nano`.
 - **Prism Terminal (`>_`) App Icons & Brand Marks (`v2.4.37`)**: Replaces all GlassCode app icons, Android Adaptive Icons, Material You monochrome icon, Android 12+ splash artwork, notification badges, widget SVG, and in-app brand marks with the Liquid Glass Prism Terminal (`>_`) identity.
 - **Custom Notification Sounds (`v2.4.36`)**: Adds 13 built-in Android notification chimes across Cool, Cute, Playful, and Standard styles plus System default, with instant in-app preview playback, per-sound notification channel switching, and an OS channel settings shortcut in **Settings > Notifications > Notification sound**.
 - **In-Composer Dictation, Model Popover & Perf (`v2.4.35`)**: Displays auto-scrolling multi-line live dictation directly inside the composer (hiding the floating pill on the active thread), unlocks `Fun-ASR Nano Multilingual` and `SenseVoice Small` for Japanese dictation with faster voice startup and inline cleanup skip, adds a compact anchored Liquid Glass model quick popover (favorites, draggable Thinking/Effort bar, Fast/Ultracode toggles), darkens dark-theme Android sheet scrims, optimizes Liquid Glass/cold-start/tab-switching performance and crash resilience, unifies Android thread action menus, and raises direct/LAN/Tailscale file attachments to 2 GiB.
@@ -256,7 +257,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.37.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.38.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
