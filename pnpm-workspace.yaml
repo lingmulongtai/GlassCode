@@ -398,3 +398,10 @@ minimumReleaseAgeExclude:
   - "@clerk/expo@4.17.6"
   - "@clerk/react@6.19.6"
   - "@clerk/shared@4.49.0"
+  - "@handy-computer/models@0.5.0"
+  - "@transcribe-cpp/darwin-arm64-metal@0.6.0"
+  - "@transcribe-cpp/darwin-x64-cpu@0.6.0"
+  - "@transcribe-cpp/linux-arm64-cpu-vulkan@0.6.0"
+  - "@transcribe-cpp/linux-x64-cpu-vulkan@0.6.0"
+  - "@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0"
+  - transcribe-cpp@0.6.0
