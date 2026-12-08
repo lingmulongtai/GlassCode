@@ -1,16 +1,168 @@
+import java.security.MessageDigest
+
 apply plugin: 'com.android.library'
 apply plugin: 'org.jetbrains.kotlin.android'
 
 group = 'com.t3tools.voicetranscription'
 version = '0.0.0'
 
+def transcribeCppVersion = '0.6.0'
+def transcribeCppSha256 = 'ae169b69f2406878d61401c2779f7ba33e7de9328b6703362add4aabfcb28253'
+def transcribeCppUrl = "https://github.com/handy-computer/transcribe.cpp/archive/refs/tags/v${transcribeCppVersion}.tar.gz"
+def transcribeCppCacheFile = new File(
+  gradle.gradleUserHomeDir,
+  "caches/t3-transcribe-cpp/transcribe-cpp-${transcribeCppVersion}.tar.gz"
+)
+def transcribeCppExtractDir = new File(buildDir, "third_party/transcribe-cpp-${transcribeCppVersion}")
+def transcribeCppMarker = new File(transcribeCppExtractDir, ".extracted-v${transcribeCppVersion}")
+
+def sha256Hex = { File file ->
+  def digest = MessageDigest.getInstance('SHA-256')
+  file.withInputStream { stream ->
+    byte[] buffer = new byte[65536]
+    int read
+    while ((read = stream.read(buffer)) != -1) {
+      digest.update(buffer, 0, read)
+    }
+  }
+  digest.digest().collect { String.format('%02x', it) }.join('')
+}
+
+def downloadWithRedirects = { String initialUrl, File targetFile ->
+  String currentUrl = initialUrl
+  HttpURLConnection conn = null
+  for (int hop = 0; hop < 8; hop++) {
+    conn = (HttpURLConnection) new URL(currentUrl).openConnection()
+    conn.instanceFollowRedirects = false
+    conn.connectTimeout = 30000
+    conn.readTimeout = 120000
+    conn.setRequestProperty('User-Agent', 'GlassCode-Gradle')
+    int code = conn.responseCode
+    if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+      code == HttpURLConnection.HTTP_MOVED_TEMP ||
+      code == HttpURLConnection.HTTP_SEE_OTHER ||
+      code == 307 ||
+      code == 308) {
+      String location = conn.getHeaderField('Location')
+      conn.disconnect()
+      if (!location) throw new GradleException("Redirect without Location from ${currentUrl}")
+      currentUrl = new URL(new URL(currentUrl), location).toString()
+      continue
+    }
+    if (code != HttpURLConnection.HTTP_OK) {
+      conn.disconnect()
+      throw new GradleException("Failed downloading ${currentUrl}: HTTP ${code}")
+    }
+    targetFile.parentFile.mkdirs()
+    conn.inputStream.withCloseable { input ->
+      targetFile.withOutputStream { output ->
+        byte[] buffer = new byte[65536]
+        int read
+        while ((read = input.read(buffer)) != -1) {
+          output.write(buffer, 0, read)
+        }
+      }
+    }
+    conn.disconnect()
+    return
+  }
+  throw new GradleException("Too many redirects while downloading ${initialUrl}")
+}
+
+def prepareTranscribeCppSource = tasks.register('prepareTranscribeCppSource') {
+  outputs.file(transcribeCppMarker)
+  doLast {
+    if (!transcribeCppCacheFile.exists() || sha256Hex(transcribeCppCacheFile) != transcribeCppSha256) {
+      transcribeCppCacheFile.parentFile.mkdirs()
+      File partFile = new File(transcribeCppCacheFile.parentFile, "${transcribeCppCacheFile.name}.part")
+      if (partFile.exists()) partFile.delete()
+      logger.lifecycle("Downloading transcribe.cpp v${transcribeCppVersion} source archive...")
+      downloadWithRedirects(transcribeCppUrl, partFile)
+      String actual = sha256Hex(partFile)
+      if (actual != transcribeCppSha256) {
+        partFile.delete()
+        throw new GradleException(
+          "SHA-256 mismatch for ${transcribeCppUrl}: expected ${transcribeCppSha256}, got ${actual}"
+        )
+      }
+      if (transcribeCppCacheFile.exists()) transcribeCppCacheFile.delete()
+      if (!partFile.renameTo(transcribeCppCacheFile)) {
+        partFile.withInputStream { input -> transcribeCppCacheFile.withOutputStream { it << input } }
+        partFile.delete()
+      }
+    }
+
+    if (!transcribeCppMarker.exists() ||
+      transcribeCppMarker.text.trim() != transcribeCppSha256 ||
+      !new File(transcribeCppExtractDir, 'CMakeLists.txt').exists()) {
+      if (transcribeCppExtractDir.exists()) transcribeCppExtractDir.deleteDir()
+      transcribeCppExtractDir.mkdirs()
+      def prefixRegex = "^transcribe\\.cpp-${java.util.regex.Pattern.quote(transcribeCppVersion)}/"
+      project.copy {
+        from(tarTree(resources.gzip(transcribeCppCacheFile))) {
+          include(
+            "transcribe.cpp-${transcribeCppVersion}/CMakeLists.txt",
+            "transcribe.cpp-${transcribeCppVersion}/cmake/**",
+            "transcribe.cpp-${transcribeCppVersion}/include/**",
+            "transcribe.cpp-${transcribeCppVersion}/src/**",
+            "transcribe.cpp-${transcribeCppVersion}/ggml/**",
+            "transcribe.cpp-${transcribeCppVersion}/LICENSE",
+            "transcribe.cpp-${transcribeCppVersion}/THIRD-PARTY-LICENSES.md"
+          )
+          includeEmptyDirs = false
+          eachFile { fileCopyDetails ->
+            fileCopyDetails.path = fileCopyDetails.path.replaceFirst(prefixRegex, '')
+          }
+        }
+        into(transcribeCppExtractDir)
+      }
+      transcribeCppMarker.text = "${transcribeCppSha256}\n"
+    }
+  }
+}
+
 android {
   namespace 'expo.modules.t3voicetranscription'
+  ndkVersion rootProject.ext.ndkVersion
   compileSdk rootProject.ext.compileSdkVersion
 
   defaultConfig {
     minSdkVersion rootProject.ext.minSdkVersion
     targetSdkVersion rootProject.ext.targetSdkVersion
+    consumerProguardFiles 'consumer-rules.pro'
+
+    def requestedArchitectures = project.findProperty('reactNativeArchitectures')
+    if (requestedArchitectures) {
+      ndk {
+        abiFilters(*requestedArchitectures.split(','))
+      }
+    }
+
+    externalNativeBuild {
+      cmake {
+        cppFlags '-frtti -fexceptions'
+        arguments '-DANDROID_STL=c++_shared',
+          '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
+          "-DTRANSCRIBE_CPP_SOURCE_DIR=${transcribeCppExtractDir.absolutePath.replace('\\', '/')}"
+      }
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path 'CMakeLists.txt'
+      version '3.22.1'
+    }
+  }
+
+  packagingOptions {
+    excludes = ['**/libc++_shared.so']
+  }
+}
+
+tasks.configureEach { task ->
+  if (task.name.contains('configureCMake') || task.name.contains('buildCMake')) {
+    task.dependsOn(prepareTranscribeCppSource)
   }
 }
 

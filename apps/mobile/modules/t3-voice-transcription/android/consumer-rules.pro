@@ -1,0 +1,1 @@
+-keep class expo.modules.t3voicetranscription.NativeTranscribeBridge { *; }
