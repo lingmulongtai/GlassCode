@@ -7,6 +7,7 @@ import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
   groupIconFallbacks,
+  groupSidebarThreadsByProject,
   pickableProjectGroups,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
@@ -641,5 +642,49 @@ describe("groupIconFallbacks", () => {
     const web = makeProject("web", "/work/t3code/apps/web");
     const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
     expect(groupIconFallbacks([web, root, remoteRoot], root)).toEqual([web, remoteRoot]);
+  });
+});
+
+describe("groupSidebarThreadsByProject", () => {
+  it("groups threads in project order, preserves thread order, and filters empty folders", () => {
+    const remote = EnvironmentId.make("remote");
+    const alpha = ProjectId.make("alpha");
+    const alphaRemote = ProjectId.make("alpha-remote");
+    const beta = ProjectId.make("beta");
+    const groups = [
+      {
+        key: "alpha",
+        memberProjectRefs: [
+          { environmentId, projectId: alpha },
+          { environmentId: remote, projectId: alphaRemote },
+        ],
+      },
+      {
+        key: "beta",
+        memberProjectRefs: [{ environmentId, projectId: beta }],
+      },
+    ];
+    const threads = [
+      { id: "t1", environmentId, projectId: alpha },
+      { id: "orphan", environmentId, projectId: ProjectId.make("missing") },
+      { id: "t2", environmentId: remote, projectId: alphaRemote },
+    ];
+
+    expect(
+      groupSidebarThreadsByProject(groups, threads, () => false).map((folder) => ({
+        key: folder.group.key,
+        ids: folder.threads.map((thread) => thread.id),
+      })),
+    ).toEqual([{ key: "alpha", ids: ["t1", "t2"] }]);
+
+    expect(
+      groupSidebarThreadsByProject(groups, threads, () => true).map((folder) => ({
+        key: folder.group.key,
+        ids: folder.threads.map((thread) => thread.id),
+      })),
+    ).toEqual([
+      { key: "alpha", ids: ["t1", "t2"] },
+      { key: "beta", ids: [] },
+    ]);
   });
 });
