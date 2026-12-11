@@ -32,7 +32,7 @@ export function LoadingScreen(props: {
         ) : null}
         {props.embedded ? null : (
           <View className="w-full max-w-[380px] pt-2">
-            <GlassListSkeleton count={3} />
+            <GlassListSkeleton count={3} showSpinner={false} />
           </View>
         )}
       </View>

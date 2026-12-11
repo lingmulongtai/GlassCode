@@ -8,6 +8,7 @@ import { memo, useState } from "react";
 import { Platform, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
@@ -393,9 +394,12 @@ export function usePullRequestFilesSection(params: PullRequestParams) {
             className="min-h-17 flex-row items-center gap-2 py-3"
           >
             <View className="min-w-0 flex-1 gap-1">
-              <PullRequestSectionHeading>
-                <T>Changed files</T>
-              </PullRequestSectionHeading>
+              <View className="flex-row items-center gap-2">
+                <PullRequestSectionHeading>
+                  <T>Changed files</T>
+                </PullRequestSectionHeading>
+                <AppActivityIndicator size="small" />
+              </View>
               {pr ? (
                 <Text textRole="caption" className="text-foreground-muted">
                   {gt("{count, plural, one {{count} file} other {{count} files}}", {
@@ -606,6 +610,9 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
                 accessibilityLabel={gt("Loading changed files")}
                 accessibilityState={{ busy: true }}
               >
+                <View className="items-center py-3">
+                  <AppActivityIndicator size="small" />
+                </View>
                 {Array.from({ length: loadingRowCount(files) }, (_, index) => (
                   <FileRowSkeleton key={index} index={index} />
                 ))}

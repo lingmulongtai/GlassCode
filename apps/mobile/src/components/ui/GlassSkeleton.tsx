@@ -47,20 +47,27 @@ function GlassSkeletonHeader({
   title,
   detail,
   children,
+  showSpinner = true,
 }: {
   readonly title?: string;
   readonly detail?: string;
   readonly children?: ReactNode;
+  readonly showSpinner?: boolean;
 }) {
-  if (!title && !detail && !children) return null;
+  const hasHeading = Boolean(title) || children !== undefined;
+  if (!showSpinner && !hasHeading && !detail) return null;
   return (
     <View className="items-center gap-2 pb-1">
-      <View className="flex-row items-center justify-center gap-2.5">
-        <AppActivityIndicator size="small" />
-        <Text textRole="headline" className="text-center font-t3-semibold text-foreground">
-          {children ?? title}
-        </Text>
-      </View>
+      {showSpinner || hasHeading ? (
+        <View className="flex-row items-center justify-center gap-2.5">
+          {showSpinner ? <AppActivityIndicator size="small" /> : null}
+          {hasHeading ? (
+            <Text textRole="headline" className="text-center font-t3-semibold text-foreground">
+              {children ?? title}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       {detail ? (
         <Text textRole="footnote" className="max-w-[320px] text-center text-foreground-secondary">
           {detail}
@@ -136,40 +143,19 @@ export function GlassChatFeedSkeleton({
 }) {
   return (
     <View
-      className="flex-1 justify-end gap-4"
+      className="flex-1 items-center justify-center gap-3"
       style={{
         paddingTop: topInset + 16,
         paddingBottom: bottomInset + 24,
         paddingHorizontal: horizontalPadding,
       }}
     >
-      <View className="flex-1 items-center justify-center">
-        <GlassSkeletonHeader title={message} />
-      </View>
-      <View className="items-end">
-        <GlassSurface
-          tuningGroup="containers"
-          backdropChannel="wallpaper"
-          cornerRadius={22}
-          className="w-[74%] max-w-[320px] gap-2 px-4 py-3.5"
-        >
-          <SkeletonBar width="92%" height={13} radius={6} strong />
-          <SkeletonBar width="58%" height={13} radius={6} />
-        </GlassSurface>
-      </View>
-      <View className="items-start">
-        <GlassSurface
-          tuningGroup="containers"
-          backdropChannel="wallpaper"
-          cornerRadius={24}
-          className="w-[88%] max-w-[420px] gap-2.5 p-4"
-        >
-          <SkeletonBar width={110} height={11} radius={5} strong />
-          <SkeletonBar width="96%" height={13} radius={6} />
-          <SkeletonBar width="84%" height={13} radius={6} />
-          <SkeletonBar width="62%" height={13} radius={6} />
-        </GlassSurface>
-      </View>
+      <AppActivityIndicator size="large" />
+      {message ? (
+        <Text textRole="headline" className="text-center font-t3-semibold text-foreground">
+          {message}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -276,15 +262,19 @@ export function GlassListSkeleton({
   children,
   count = 4,
   className,
+  showSpinner = true,
 }: {
   readonly message?: string;
   readonly children?: ReactNode;
   readonly count?: number;
   readonly className?: string;
+  readonly showSpinner?: boolean;
 }) {
   return (
     <View className={cn("w-full gap-4", className)}>
-      <GlassSkeletonHeader title={message}>{children}</GlassSkeletonHeader>
+      <GlassSkeletonHeader title={message} showSpinner={showSpinner}>
+        {children}
+      </GlassSkeletonHeader>
       <GlassSurface
         tuningGroup="containers"
         backdropChannel="wallpaper"

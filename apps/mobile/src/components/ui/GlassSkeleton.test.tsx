@@ -7,7 +7,9 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("./AppActivityIndicator", () => ({
-  AppActivityIndicator: () => <span data-testid="spinner" />,
+  AppActivityIndicator: (props: { readonly size?: string }) => (
+    <span data-testid="spinner" data-size={props.size ?? ""} />
+  ),
 }));
 
 vi.mock("./AppText", () => ({
@@ -49,26 +51,35 @@ function renderSkeleton(element: ReactNode) {
 }
 
 describe("GlassSkeleton", () => {
-  it("renders static G4 glass surfaces and messages across all screen skeleton variants", () => {
+  it("renders spinners across all skeleton variants and uses a centered spinner for chat feed", () => {
     const thread = renderSkeleton(<GlassThreadListSkeleton title="Loading" detail="Fetching" />);
     expect(thread.querySelectorAll('[data-testid="glass-surface"]').length).toBe(3);
+    expect(thread.querySelectorAll('[data-testid="spinner"]').length).toBe(1);
     expect(thread.textContent).toContain("Loading");
     expect(thread.textContent).toContain("Fetching");
 
     const chat = renderSkeleton(<GlassChatFeedSkeleton message="Opening thread…" />);
-    expect(chat.querySelectorAll('[data-testid="glass-surface"]').length).toBe(2);
+    expect(chat.querySelectorAll('[data-testid="glass-surface"]').length).toBe(0);
+    expect(chat.querySelector('[data-testid="spinner"]')?.getAttribute("data-size")).toBe("large");
     expect(chat.textContent).toContain("Opening thread…");
 
     const github = renderSkeleton(<GlassGitHubDashboardSkeleton message="Loading GitHub" />);
     expect(github.querySelectorAll('[data-testid="glass-surface"]').length).toBe(3);
+    expect(github.querySelectorAll('[data-testid="spinner"]').length).toBe(1);
     expect(github.textContent).toContain("Loading GitHub");
 
     const usage = renderSkeleton(<GlassUsageSkeleton message="Scanning usage" />);
     expect(usage.querySelectorAll('[data-testid="glass-surface"]').length).toBe(3);
+    expect(usage.querySelectorAll('[data-testid="spinner"]').length).toBe(1);
     expect(usage.textContent).toContain("Scanning usage");
+
+    const untitledUsage = renderSkeleton(<GlassUsageSkeleton />);
+    expect(untitledUsage.querySelectorAll('[data-testid="glass-surface"]').length).toBe(3);
+    expect(untitledUsage.querySelectorAll('[data-testid="spinner"]').length).toBe(1);
 
     const list = renderSkeleton(<GlassListSkeleton message="Loading archive..." />);
     expect(list.querySelectorAll('[data-testid="glass-surface"]').length).toBe(1);
+    expect(list.querySelectorAll('[data-testid="spinner"]').length).toBe(1);
     expect(list.textContent).toContain("Loading archive...");
   });
 });
