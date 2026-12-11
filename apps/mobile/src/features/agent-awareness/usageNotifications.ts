@@ -7,7 +7,7 @@ import { Platform } from "react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { m } from "../../i18n/messages";
-import { subscribeAppActive } from "../../lib/appState";
+import { isAppActive, subscribeAppActive } from "../../lib/appState";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
@@ -15,8 +15,10 @@ import { presentLocalNotification } from "./localNotificationDelivery";
 import {
   formatUsageProviderLabel,
   LIMIT_RESET_REMINDER_MINUTES,
+  presentedUsageNotificationsToDismiss,
   usageResetNotifications,
   usageThresholdNotification,
+  usageThresholdNotificationIdentifier,
   type ObservedUsageWindow,
 } from "./notificationEvents";
 import { ensureAgentAlertsChannel } from "./notificationPermissions";
@@ -28,6 +30,7 @@ import {
 } from "./notificationSounds";
 
 const RESET_PREFIX = "glasscode-quota-reset-";
+const USAGE_THREAD_IDENTIFIER = "glasscode-usage-alerts";
 const USAGE_DATA = { glasscodeUsageAlert: true };
 
 type UsageWindow = ObservedUsageWindow & {
@@ -105,6 +108,7 @@ async function reconcileResetNotifications(
   schedule: ReadonlyArray<ResetNotification>,
   options: {
     readonly ready: boolean;
+    readonly windowKeys: ReadonlySet<string>;
     readonly reminderHour: boolean;
     readonly reminder: boolean;
     readonly due: boolean;
@@ -126,7 +130,7 @@ async function reconcileResetNotifications(
             RESET_PREFIX +
               (await digestStringAsync(
                 CryptoDigestAlgorithm.SHA256,
-                JSON.stringify([event.key, event.kind, event.at, options.soundId]),
+                JSON.stringify([2, event.key, event.kind, event.at, options.soundId]),
               )),
             event,
           ] as const,
@@ -138,6 +142,10 @@ async function reconcileResetNotifications(
       .filter((request) => {
         if (desired.has(request.identifier)) return false;
         if (!permitted || options.ready) return true;
+        // An offline environment keeps its reminders; a known window's moved reset drops them,
+        // as do reminders scheduled before they carried a window key.
+        const windowKey = request.content.data?.glasscodeUsageWindowKey;
+        if (typeof windowKey !== "string" || options.windowKeys.has(windowKey)) return true;
         const kind = request.content.data?.glasscodeUsageResetKind;
         if (kind === "resetReminderHour") return !options.reminderHour;
         if (kind === "resetReminder") return !options.reminder;
@@ -159,8 +167,14 @@ async function reconcileResetNotifications(
               content: {
                 title: event.title,
                 body: event.body,
-                data: { ...USAGE_DATA, glasscodeUsageResetKind: event.kind },
+                data: {
+                  ...USAGE_DATA,
+                  glasscodeUsageResetKind: event.kind,
+                  glasscodeUsageWindowKey: event.key,
+                  glasscodeUsageResetAt: event.at,
+                },
                 sound: soundAsset,
+                threadIdentifier: USAGE_THREAD_IDENTIFIER,
               },
               trigger: {
                 type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -173,11 +187,29 @@ async function reconcileResetNotifications(
   );
 }
 
+async function sweepPresentedUsageNotifications(dismissAll: boolean): Promise<void> {
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    if (presented.length === 0) return;
+    const toDismiss = presentedUsageNotificationsToDismiss({
+      notifications: presented,
+      dismissAll,
+    });
+    if (toDismiss.length === 0) return;
+    await Promise.allSettled(
+      toDismiss.map((identifier) => Notifications.dismissNotificationAsync(identifier)),
+    );
+  } catch {
+    // Best-effort tray cleanup; never interrupt schedule reconciliation.
+  }
+}
+
 export function installUsageNotifications(): () => void {
   let previous = new Map<string, UsageWindow>();
   let dirty = false;
   let running = false;
   let disposed = false;
+  let pendingDismissAll = isAppActive();
   const updateSchedules = async () => {
     if (running) return;
     running = true;
@@ -185,50 +217,56 @@ export function installUsageNotifications(): () => void {
       while (dirty) {
         if (disposed) break;
         dirty = false;
+        const dismissAll = pendingDismissAll;
+        pendingDismissAll = false;
         const prefs = appAtomRegistry.get(mobilePreferencesAtom);
-        if (!AsyncResult.isSuccess(prefs)) continue;
-        const reminderHour = notificationEnabled(prefs.value, "resetReminderHour");
-        const reminder = notificationEnabled(prefs.value, "resetReminder");
-        const due = notificationEnabled(prefs.value, "resetDue");
-        const soundId = resolveNotificationSoundId(prefs.value.notificationSound);
-        const { ready, windows } = appAtomRegistry.get(usageWindowsAtom);
-        const now = Date.now();
-        const schedule = windows
-          .flatMap((window) =>
-            usageResetNotifications(window, now)
-              .filter(({ kind }) =>
-                kind === "resetReminderHour"
-                  ? reminderHour
-                  : kind === "resetReminder"
-                    ? reminder
-                    : due,
-              )
-              .map(({ at, kind }) => ({
-                key: window.key,
-                at,
-                kind,
-                title:
+        if (AsyncResult.isSuccess(prefs)) {
+          const reminderHour = notificationEnabled(prefs.value, "resetReminderHour");
+          const reminder = notificationEnabled(prefs.value, "resetReminder");
+          const due = notificationEnabled(prefs.value, "resetDue");
+          const soundId = resolveNotificationSoundId(prefs.value.notificationSound);
+          const { ready, windows } = appAtomRegistry.get(usageWindowsAtom);
+          const now = Date.now();
+          const schedule = windows
+            .flatMap((window) =>
+              usageResetNotifications(window, now)
+                .filter(({ kind }) =>
                   kind === "resetReminderHour"
-                    ? m(msg("Limit resets in 1 hour"))
+                    ? reminderHour
                     : kind === "resetReminder"
-                      ? m(
-                          msg("Limit resets in {minutes} minutes", {
-                            minutes: LIMIT_RESET_REMINDER_MINUTES,
-                          }),
-                        )
-                      : m(msg("Scheduled limit reset time")),
-                body: usageLabel(window),
-              })),
-          )
-          .sort((a, b) => a.at - b.at)
-          .slice(0, 36);
-        await reconcileResetNotifications(schedule, {
-          ready,
-          reminderHour,
-          reminder,
-          due,
-          soundId,
-        });
+                      ? reminder
+                      : due,
+                )
+                .map(({ at, kind }) => ({
+                  key: window.key,
+                  at,
+                  kind,
+                  title:
+                    kind === "resetReminderHour"
+                      ? m(msg("Limit resets in 1 hour"))
+                      : kind === "resetReminder"
+                        ? m(
+                            msg("Limit resets in {minutes} minutes", {
+                              minutes: LIMIT_RESET_REMINDER_MINUTES,
+                            }),
+                          )
+                        : m(msg("Scheduled limit reset time")),
+                  body: usageLabel(window),
+                })),
+            )
+            .sort((a, b) => a.at - b.at)
+            .slice(0, 36);
+          await reconcileResetNotifications(schedule, {
+            ready,
+            windowKeys: new Set(windows.map((window) => window.key)),
+            reminderHour,
+            reminder,
+            due,
+            soundId,
+          });
+        }
+        if (disposed) break;
+        await sweepPresentedUsageNotifications(dismissAll && isAppActive());
       }
     } catch {
       console.warn("Could not update usage reset notifications");
@@ -253,25 +291,32 @@ export function installUsageNotifications(): () => void {
       for (const window of windows) {
         const kind = usageThresholdNotification(baseline.get(window.key), window, now);
         if (!kind || !notificationEnabled(prefs.value, kind)) continue;
-        void presentLocalNotification({
-          title:
-            kind === "limitReached"
-              ? m(msg("Usage limit reached"))
-              : m(msg("Usage limit approaching")),
-          body: m(
-            msg("{limit} · {percent}% used", {
-              limit: usageLabel(window),
-              percent: Math.floor(window.usedPercent),
-            }),
-          ),
-          data: USAGE_DATA,
-        }).catch(() => console.warn("Could not display usage limit notification"));
+        void presentLocalNotification(
+          {
+            title:
+              kind === "limitReached"
+                ? m(msg("Usage limit reached"))
+                : m(msg("Usage limit approaching")),
+            body: m(
+              msg("{limit} · {percent}% used", {
+                limit: usageLabel(window),
+                percent: Math.floor(window.usedPercent),
+              }),
+            ),
+            data: USAGE_DATA,
+            threadIdentifier: USAGE_THREAD_IDENTIFIER,
+          },
+          { identifier: usageThresholdNotificationIdentifier(window.key) },
+        ).catch(() => console.warn("Could not display usage limit notification"));
       }
     },
     { immediate: true },
   );
   const unsubscribeSettings = appAtomRegistry.subscribe(mobilePreferencesAtom, scheduleUpdate);
-  const unsubscribeActive = subscribeAppActive(scheduleUpdate);
+  const unsubscribeActive = subscribeAppActive(() => {
+    pendingDismissAll = true;
+    scheduleUpdate();
+  });
   return () => {
     disposed = true;
     unsubscribeWindows();
