@@ -6,6 +6,7 @@ import {
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { isThreadNotificationHandled } from "@t3tools/client-runtime/state/thread-visits";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
@@ -49,6 +50,12 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly thread: EnvironmentThreadShell;
   readonly status: SidebarThreadStatus;
 }
+
+// Visits to a thread say nothing about a request from its subagents or guests.
+const isHandledElsewhere = (state: NotificationState) =>
+  state.subagentRequest === null &&
+  state.status !== "request" &&
+  isThreadNotificationHandled(state.raw);
 
 type ToastId = ReturnType<typeof toastManager.add>;
 
@@ -107,14 +114,7 @@ export function startThreadNotifications(
     const opened = threadKey({ environmentId, threadId });
     closeToasts((key) => key === opened);
   };
-  // A notification shown before the tag filter turned on must not stay on screen. While hiding,
-  // one whose thread left the live list (archived) cannot be judged, so it closes too.
-  const closeHiddenPending = () => {
-    const hidden = registry.get(environmentThreadShells.hiddenThreadKeysAtom);
-    const live = registry.get(environmentThreadShells.anyEnvironmentHidingAtom)
-      ? new Set(registry.get(environmentThreadShells.threadRefsAtom).map(threadKey))
-      : null;
-    const shouldClose = (key: string) => hidden.has(key) || (live !== null && !live.has(key));
+  const closePending = (shouldClose: (key: string) => boolean) => {
     closeToasts(shouldClose);
     const count = pending.size;
     for (const [tag, entry] of pending) {
@@ -123,6 +123,15 @@ export function startThreadNotifications(
       pending.delete(tag);
     }
     if (count !== pending.size) setNotificationBadge(pending.size);
+  };
+  // A notification shown before the tag filter turned on must not stay on screen. While hiding,
+  // one whose thread left the live list (archived) cannot be judged, so it closes too.
+  const closeHiddenPending = () => {
+    const hidden = registry.get(environmentThreadShells.hiddenThreadKeysAtom);
+    const live = registry.get(environmentThreadShells.anyEnvironmentHidingAtom)
+      ? new Set(registry.get(environmentThreadShells.threadRefsAtom).map(threadKey))
+      : null;
+    closePending((key) => hidden.has(key) || (live !== null && !live.has(key)));
   };
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
@@ -161,6 +170,7 @@ export function startThreadNotifications(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
+    if (isHandledElsewhere(state)) return;
     if (
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
@@ -304,13 +314,18 @@ export function startThreadNotifications(
     entry.previous = next;
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
+    const handledKeys = new Set<string>();
     for (const [prior, state] of changed) {
+      if (isHandledElsewhere(state)) {
+        handledKeys.add(threadKey({ environmentId, threadId: state.thread.id }));
+      }
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,
         quiet: state.raw.latestRunStopRequested === true,
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
     }
+    if (handledKeys.size > 0) closePending((key) => handledKeys.has(key));
   };
 
   const watchEnvironment = (environmentId: EnvironmentId): WatchedEnvironment => {
@@ -378,14 +393,7 @@ export function startThreadNotifications(
 
   const pruneRemovedEnvironments = () => {
     const activeIds = new Set(registry.get(environmentSummaries.environmentIdsAtom));
-    closeToasts((key) => !activeIds.has(parseThreadKey(key).environmentId));
-    const count = pending.size;
-    for (const [tag, entry] of pending) {
-      if (activeIds.has(entry.environmentId)) continue;
-      entry.notification.close();
-      pending.delete(tag);
-    }
-    if (count !== pending.size) setNotificationBadge(pending.size);
+    closePending((key) => !activeIds.has(parseThreadKey(key).environmentId));
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.

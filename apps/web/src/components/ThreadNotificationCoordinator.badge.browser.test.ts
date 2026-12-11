@@ -114,6 +114,8 @@ const thread = {
   id: "thread",
   title: "Test thread",
   archivedAt: null as string | null,
+  settledOverride: null as "settled" | "active" | null,
+  lastVisitedAt: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
@@ -172,9 +174,9 @@ function toV2ThreadShell(input: typeof thread) {
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
     archivedAt: input.archivedAt ? DateTime.makeUnsafe(input.archivedAt) : null,
-    settledOverride: null,
+    settledOverride: input.settledOverride,
     settledAt: null,
-    lastVisitedAt: null,
+    lastVisitedAt: input.lastVisitedAt ? DateTime.makeUnsafe(input.lastVisitedAt) : null,
     deletedAt: null,
   };
 }
@@ -466,4 +468,120 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("closes desktop notifications, updates badge, and closes in-app toasts when a thread is read elsewhere", async () => {
+  await using app = setup();
+  app.openThread("one", "thread");
+  state.shells.set("one", shell({}, { id: "other" }));
+  app.start();
+
+  // Unfocused window showing the thread still notifies when no visit has been recorded.
+  const completedAt = "2026-09-13T07:01:00.000Z";
+  const completed = {
+    latestTurn: { turnId: "turn", state: "completed", completedAt },
+  };
+  state.shells.set("one", shell(completed, { ...completed, id: "other" }));
+  expect(TestNotification.sent).toHaveLength(2);
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+
+  // Reading the first thread on another device closes only its desktop notification and updates the badge.
+  state.shells.set(
+    "one",
+    shell({ ...completed, lastVisitedAt: completedAt }, { ...completed, id: "other" }),
+  );
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
+  expect(TestNotification.sent[1]!.close).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  // Settling the second thread closes its notification and clears the badge.
+  state.shells.set(
+    "one",
+    shell(
+      { ...completed, lastVisitedAt: completedAt },
+      { ...completed, id: "other", settledOverride: "settled" },
+    ),
+  );
+  expect(TestNotification.sent[1]!.close).toHaveBeenCalledOnce();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Also closes in-app toasts when a thread is read on another device while focused elsewhere.
+  state.inApp = true;
+  focused = true;
+  state.toast.mockReturnValueOnce("toast-other");
+  state.shells.set("one", shell({}, { id: "other" }));
+  state.shells.set(
+    "one",
+    shell({}, { id: "other", hasPendingApprovals: true, pendingRequestId: "req-2" }),
+  );
+  expect(state.toast).toHaveBeenCalledOnce();
+
+  state.shells.set(
+    "one",
+    shell(
+      {},
+      {
+        id: "other",
+        hasPendingApprovals: true,
+        pendingRequestId: "req-2",
+        lastVisitedAt: "2026-09-13T07:00:00.000Z",
+      },
+    ),
+  );
+  expect(state.closeToast).toHaveBeenCalledWith("toast-other");
+});
+
+it("skips delayed desktop presentation when a wake completion is read before the grace expires", async () => {
+  await using app = setup();
+  using _timers = fakeTimers();
+  state.mode = "notifications-and-sound";
+  app.start();
+
+  const wake = (lastVisitedAt: string | null) => ({
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            lastVisitedAt,
+            latestTurn: {
+              turnId: "wake",
+              state: "completed",
+              completedAt: "2026-09-13T07:00:09.000Z",
+            },
+          }),
+          latestRunBackgroundWake: true,
+          pendingBackgroundTasks: [],
+        },
+      ],
+    }),
+  });
+
+  state.shells.set("one", wake(null));
+  expect(TestNotification.sent).toHaveLength(0);
+
+  state.shells.set("one", wake("2026-09-13T07:00:09.000Z"));
+  vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+
+  expect(TestNotification.sent).toHaveLength(0);
+  expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
+});
+
+it("keeps a subagent's request visible on a parent thread that was already read", async () => {
+  await using app = setup();
+  app.setEnvironmentIds(["one"]);
+  app.start();
+  const completedAt = "2026-09-13T07:01:00.000Z";
+  const read = {
+    latestTurn: { turnId: "turn", state: "completed", completedAt },
+    lastVisitedAt: completedAt,
+  };
+  state.shells.set("one", shell(read));
+  expect(TestNotification.sent).toHaveLength(0);
+
+  registry.set(noRequestsAtom, new Map([["thread", "approval"]]));
+  expect(TestNotification.sent).toHaveLength(1);
+  state.shells.set("one", shell({ ...read, title: "Renamed" }));
+  expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
 });
