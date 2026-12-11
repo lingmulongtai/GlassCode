@@ -9,6 +9,7 @@ import {
   WorkLogIconSlot,
   WorkLogPressable,
 } from "./work-log-layout";
+import { useFeedIconButtonStyle } from "./CopyTextButton";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
@@ -547,7 +548,11 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     props.activities.every((row) => row.projectedItem.item.type === "reasoning")
   ) {
     return (
-      <WorkLogBlock continues={props.continuesWorkLog}>
+      <WorkLogBlock
+        layout="group-body"
+        continues={props.continuesWorkLog}
+        themeAppearance={props.themeAppearance}
+      >
         <ThreadReasoningGroup
           activities={props.activities}
           edgeFadeColor={props.edgeFadeColor}
@@ -558,7 +563,11 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   }
 
   return (
-    <WorkLogBlock continues={props.continuesWorkLog}>
+    <WorkLogBlock
+      layout={props.activities[0]?.groupedToolDetail ? "group-body" : "standalone"}
+      continues={props.continuesWorkLog}
+      themeAppearance={props.themeAppearance}
+    >
       {props.activities[0]?.groupedToolDetail ? (
         <ThreadWorkGroupList
           activities={props.activities}
@@ -911,12 +920,14 @@ function ThreadReadWorkLogLink(props: {
     props.checkLinked ? [props.target.environmentId] : [],
   );
   const label = links.get(props.target.environmentId);
+  const buttonStyle = useFeedIconButtonStyle({ size: 28 });
   return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={gt("Open thread {title}", { title: props.title })}
       hitSlop={6}
-      className="size-7 shrink-0 items-center justify-center rounded-md active:bg-subtle"
+      className="shrink-0"
+      style={buttonStyle}
       onPress={() => {
         if (props.linked || label !== undefined) {
           openLinked(
@@ -1565,7 +1576,11 @@ export function ThreadWorkGroupToggle(props: {
       : toolGroupSummarySymbolName(props.summaryKind));
 
   return (
-    <WorkLogBlock layout="group-header">
+    <WorkLogBlock
+      layout="group-header"
+      expanded={props.expanded}
+      themeAppearance={props.themeAppearance}
+    >
       {props.thought ? (
         <Pressable
           accessible={false}

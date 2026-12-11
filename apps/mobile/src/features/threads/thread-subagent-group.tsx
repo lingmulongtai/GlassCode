@@ -151,7 +151,7 @@ export function ThreadSubagentGroup(props: {
   const configOf = (item: SubagentItem) =>
     item.remoteChild === undefined ? config : serverConfigs.get(item.remoteChild.environmentId);
   return (
-    <WorkLogBlock>
+    <WorkLogBlock surface="plain">
       {grouped ? (
         <Pressable
           accessibilityRole="button"

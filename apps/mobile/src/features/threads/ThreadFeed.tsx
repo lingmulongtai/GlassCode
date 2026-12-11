@@ -219,7 +219,7 @@ import {
   mediaVideoThumbnailKey,
   type MediaVideoPreviewSource,
 } from "../../lib/videoPreviewSource";
-import { CopyTextButton } from "./CopyTextButton";
+import { CopyTextButton, useFeedIconButtonStyle } from "./CopyTextButton";
 import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useBarInset, useContentTopInset } from "../../components/ui/useBarInset";
@@ -490,6 +490,9 @@ function AssistantForkButton(props: {
   const forkFromRun = useAtomCommand(threadEnvironment.forkFromRun, "fork from response");
   const selectDetail = useSelectWorkspaceDetail();
   const [busy, setBusy] = useState(false);
+  const buttonStyle = useFeedIconButtonStyle({
+    size: Platform.OS === "android" ? props.buttonSize : 28,
+  });
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
@@ -545,12 +548,8 @@ function AssistantForkButton(props: {
           })
           .finally(() => setBusy(false));
       }}
-      className="h-7 w-7 items-center justify-center disabled:opacity-40"
-      style={
-        Platform.OS === "android"
-          ? { width: props.buttonSize, height: props.buttonSize }
-          : undefined
-      }
+      className="disabled:opacity-40"
+      style={buttonStyle}
     >
       {busy ? (
         <AppActivityIndicator size="small" />
@@ -566,6 +565,25 @@ function AssistantForkButton(props: {
   );
 }
 
+function PendingMessageEditButton(props: {
+  readonly accessibilityLabel: string;
+  readonly iconColor: ColorValue;
+  readonly onPress: () => void;
+}) {
+  const buttonStyle = useFeedIconButtonStyle({ size: 28 });
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      hitSlop={8}
+      style={buttonStyle}
+      onPress={props.onPress}
+    >
+      <SymbolView name="pencil" size={14} tintColor={props.iconColor} />
+    </Pressable>
+  );
+}
+
 function AssistantShareButton(props: {
   readonly text: string;
   readonly iconColor: ColorValue;
@@ -573,6 +591,9 @@ function AssistantShareButton(props: {
   readonly iconSize: number;
 }) {
   const gt = useGT();
+  const buttonStyle = useFeedIconButtonStyle({
+    size: Platform.OS === "android" ? props.buttonSize : 28,
+  });
   if (props.text.trim().length === 0) return null;
 
   return (
@@ -585,12 +606,7 @@ function AssistantShareButton(props: {
           console.error("Failed to share response.", cause),
         );
       }}
-      className="h-7 w-7 items-center justify-center"
-      style={
-        Platform.OS === "android"
-          ? { width: props.buttonSize, height: props.buttonSize }
-          : undefined
-      }
+      style={buttonStyle}
     >
       <SymbolView
         name="square.and.arrow.up"
@@ -2700,19 +2716,15 @@ function renderFeedEntry(
               !entry.acknowledged &&
               !entry.pendingMessage.creation &&
               entry.pendingMessage.messageId !== props.dispatchingMessageId ? (
-                <Pressable
-                  accessibilityRole="button"
+                <PendingMessageEditButton
                   accessibilityLabel={m(msg("Edit pending message"))}
-                  hitSlop={8}
-                  className="size-7 items-center justify-center"
+                  iconColor={iconSubtleColor}
                   onPress={() => {
                     if (entry.pendingMessage && props.onEditPendingMessage) {
                       props.onEditPendingMessage(entry.pendingMessage);
                     }
                   }}
-                >
-                  <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
-                </Pressable>
+                />
               ) : null}
               {presentation.text.trim().length > 0 ? (
                 <UserMessageCopyButton
@@ -2774,7 +2786,7 @@ function renderFeedEntry(
           onPlaybackStart={props.onPlaybackStart}
         />
         {showAssistantMeta ? (
-          <View className="mt-1 flex-row items-center gap-1">
+          <View className="mt-1.5 flex-row items-center gap-1.5">
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={renderedText}
