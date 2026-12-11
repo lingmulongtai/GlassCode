@@ -712,6 +712,8 @@ describe("system monitor session", () => {
         );
       }
       expect(closes).toHaveLength(0);
+      expect(sessionRegistry.peek(environmentId)?.status).toBe("live");
+      expect(sessionRegistry.peek(environmentId)?.samples).toHaveLength(4);
 
       const secondStates: SystemMonitorState[] = [];
       const unsub2 = sessionRegistry.subscribe({
@@ -737,6 +739,8 @@ describe("system monitor session", () => {
       }
       await vi.advanceTimersByTimeAsync(SYSTEM_MONITOR_LINGER_MS - 50_000);
       expect(closes).toHaveLength(1);
+      expect(sessionRegistry.peek(environmentId)?.phase).toBe("reconnecting");
+      expect(sessionRegistry.peek(environmentId)?.samples).toHaveLength(9);
 
       // Return after close (still under 10 min) -> shows cached samples while reconnecting, then merges backfill.
       const thirdStates: SystemMonitorState[] = [];

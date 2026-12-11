@@ -962,6 +962,7 @@ interface SystemMonitorRegistryEntry {
 
 export interface SystemMonitorSessionRegistry {
   readonly subscribe: (input: SubscribeSystemMonitorInput) => () => void;
+  readonly peek: (environmentId: EnvironmentId) => SystemMonitorState | null;
   readonly disposeAll: () => void;
 }
 
@@ -1105,6 +1106,21 @@ export function createSystemMonitorRegistry(options?: {
         }, lingerMs);
       };
     },
+    peek: (environmentId) => {
+      const entry = entries.get(environmentId);
+      if (!entry) return null;
+      if (entry.disposeSession !== null && entry.state.samples.length > 0) {
+        return entry.state;
+      }
+      const cached = pruneSystemMonitorCache(entry.cachedSamples, getNow(), cacheMaxAgeMs);
+      if (cached.length === 0) return null;
+      return {
+        status: "live",
+        phase: "reconnecting",
+        progress: null,
+        samples: cached,
+      };
+    },
     disposeAll: () => {
       for (const entry of entries.values()) {
         stopSession(entry);
@@ -1119,4 +1135,8 @@ const defaultSystemMonitorRegistry = createSystemMonitorRegistry();
 
 export function subscribeSystemMonitor(input: SubscribeSystemMonitorInput): () => void {
   return defaultSystemMonitorRegistry.subscribe(input);
+}
+
+export function peekSystemMonitorState(environmentId: EnvironmentId): SystemMonitorState | null {
+  return defaultSystemMonitorRegistry.peek(environmentId);
 }
