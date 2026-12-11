@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   IDLE_SYSTEM_MONITOR_STATE,
+  peekSystemMonitorState,
   resolveSystemMonitorCwd,
   subscribeSystemMonitor,
   SYSTEM_MONITOR_HISTORY,
@@ -12,7 +13,7 @@ import {
 import type { EnvironmentId, OrchestrationProjectShell } from "@t3tools/contracts";
 import { isSystemMonitorSupportedOs } from "@t3tools/shared/systemMonitor";
 import { Atom } from "effect/reactivity";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
@@ -80,8 +81,9 @@ export function useSystemMonitor(
     return () => clearTimeout(timer);
   }, [environmentId, active, unsupportedOs, cwd, os]);
 
+  // Layout effect delivers synchronous sticky-session samples before paint to avoid a ConnectingCard flicker on PC switch.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the shared sticky system monitor session while the System tab is shown
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!environmentId || !active || unsupportedOs || !cwd || !os) return;
     return subscribeSystemMonitor({
       registry: appAtomRegistry,
@@ -97,6 +99,9 @@ export function useSystemMonitor(
 
   if (!environmentId || !active) return IDLE_SYSTEM_MONITOR_STATE;
   if (unsupportedOs) return UNSUPPORTED_STATE;
-  const state = entry.environmentId === environmentId ? entry.state : IDLE_SYSTEM_MONITOR_STATE;
+  const state =
+    entry.environmentId === environmentId
+      ? entry.state
+      : (peekSystemMonitorState(environmentId) ?? IDLE_SYSTEM_MONITOR_STATE);
   return state.status === "idle" ? STARTING_STATE : state;
 }

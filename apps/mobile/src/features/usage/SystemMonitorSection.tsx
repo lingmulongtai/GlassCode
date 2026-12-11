@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
+import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import Svg, { G, Path } from "react-native-svg";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -33,6 +34,8 @@ const COLORS = {
 } as const;
 
 const SPARK_HEIGHT = 44;
+const MONITOR_CONTENT_ENTER = FadeIn.duration(200).reduceMotion(ReduceMotion.System);
+const MONITOR_CONTENT_EXIT = FadeOut.duration(180).reduceMotion(ReduceMotion.System);
 
 const percent = (value: number) => `${Math.round(value)}%`;
 
@@ -230,21 +233,32 @@ export function SystemMonitorSection(props: {
       return (
         <View className="gap-4">
           {picker}
-          <MonitorCard>
-            <Text className="text-base text-foreground-muted">{message}</Text>
-          </MonitorCard>
+          <Animated.View
+            key={`${environmentId ?? "none"}:message:${status}`}
+            entering={MONITOR_CONTENT_ENTER}
+            exiting={MONITOR_CONTENT_EXIT}
+          >
+            <MonitorCard>
+              <Text className="text-base text-foreground-muted">{message}</Text>
+            </MonitorCard>
+          </Animated.View>
         </View>
       );
     }
     return (
       <View className="gap-4">
         {picker}
-        <ConnectingCard
-          key={environmentId}
-          computer={selectedEnvironment?.label ?? gt("this computer")}
-          phase={phase}
-          progress={progress}
-        />
+        <Animated.View
+          key={`${environmentId}:connecting`}
+          entering={MONITOR_CONTENT_ENTER}
+          exiting={MONITOR_CONTENT_EXIT}
+        >
+          <ConnectingCard
+            computer={selectedEnvironment?.label ?? gt("this computer")}
+            phase={phase}
+            progress={progress}
+          />
+        </Animated.View>
       </View>
     );
   }
@@ -371,105 +385,115 @@ export function SystemMonitorSection(props: {
   return (
     <View className="gap-4">
       {picker}
-      <View className="gap-1">
-        <Text className="text-lg font-t3-bold text-foreground">{latest.static.host}</Text>
-        <Text className="text-xs text-foreground-muted" numberOfLines={2}>
-          {gt("Live · every 2 s · {os}", { os: latest.static.os })}
-        </Text>
-        {phase === "reconnecting" ? (
-          <View className="flex-row items-center gap-2 pt-0.5">
-            <AppActivityIndicator size="small" />
-            <Text className="text-xs text-foreground-muted">{gt("Reconnecting…")}</Text>
-          </View>
-        ) : null}
-      </View>
+      <Animated.View
+        key={`${environmentId ?? "none"}:live`}
+        entering={MONITOR_CONTENT_ENTER}
+        exiting={MONITOR_CONTENT_EXIT}
+        className="gap-4"
+      >
+        <View className="gap-1">
+          <Text className="text-lg font-t3-bold text-foreground">{latest.static.host}</Text>
+          <Text className="text-xs text-foreground-muted" numberOfLines={2}>
+            {gt("Live · every 2 s · {os}", { os: latest.static.os })}
+          </Text>
+          {phase === "reconnecting" ? (
+            <View className="flex-row items-center gap-2 pt-0.5">
+              <AppActivityIndicator size="small" />
+              <Text className="text-xs text-foreground-muted">{gt("Reconnecting…")}</Text>
+            </View>
+          ) : null}
+        </View>
 
-      <View className={cn("flex-row flex-wrap gap-3", props.wide && "gap-4")}>{cards}</View>
+        <View className={cn("flex-row flex-wrap gap-3", props.wide && "gap-4")}>{cards}</View>
 
-      <MonitorCard>
-        <Text className="text-sm font-t3-medium text-foreground">
-          {gt("CPU cores ({count})", { count: cpu.cores.length })}
-        </Text>
-        <View className="flex-row flex-wrap gap-1.5">
-          {cpu.cores
-            .map((load, core) => ({ id: `core-${String(core)}`, load }))
-            .map((item) => (
-              <View key={item.id} className="w-[11%] min-w-[30px] gap-1">
-                <View className="h-10 justify-end overflow-hidden rounded-md bg-subtle">
-                  <View
-                    style={{ height: `${Math.min(100, item.load)}%`, backgroundColor: COLORS.cpu }}
-                  />
+        <MonitorCard>
+          <Text className="text-sm font-t3-medium text-foreground">
+            {gt("CPU cores ({count})", { count: cpu.cores.length })}
+          </Text>
+          <View className="flex-row flex-wrap gap-1.5">
+            {cpu.cores
+              .map((load, core) => ({ id: `core-${String(core)}`, load }))
+              .map((item) => (
+                <View key={item.id} className="w-[11%] min-w-[30px] gap-1">
+                  <View className="h-10 justify-end overflow-hidden rounded-md bg-subtle">
+                    <View
+                      style={{
+                        height: `${Math.min(100, item.load)}%`,
+                        backgroundColor: COLORS.cpu,
+                      }}
+                    />
+                  </View>
+                  <Text className="text-center text-[10px] tabular-nums text-foreground-muted">
+                    {item.load}
+                  </Text>
                 </View>
-                <Text className="text-center text-[10px] tabular-nums text-foreground-muted">
-                  {item.load}
+              ))}
+          </View>
+        </MonitorCard>
+
+        <MonitorCard>
+          <Text className="text-sm font-t3-medium text-foreground">{gt("Drives")}</Text>
+          {disk.volumes.map((volume) => (
+            <View key={volume.name} className="gap-1.5">
+              <View className="flex-row items-center justify-between gap-3">
+                <Text className="shrink text-sm text-foreground" numberOfLines={1}>
+                  {volume.label ? `${volume.name} ${volume.label}` : volume.name}
+                </Text>
+                <Text className="text-xs tabular-nums text-foreground-muted">
+                  {gt("{free} free of {size}", {
+                    free: formatSystemBytes(volume.free),
+                    size: formatSystemBytes(volume.size),
+                  })}
+                </Text>
+              </View>
+              <Meter
+                fraction={volume.size > 0 ? 1 - volume.free / volume.size : 0}
+                color={COLORS.disk}
+              />
+            </View>
+          ))}
+        </MonitorCard>
+
+        <MonitorCard>
+          <Text className="text-sm font-t3-medium text-foreground">{gt("Top processes")}</Text>
+          {latest.top
+            .map((process, rank) => ({ ...process, id: `${process.name}-${String(rank)}` }))
+            .map((process) => (
+              <View key={process.id} className="flex-row items-center gap-3">
+                <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
+                  {process.name}
+                </Text>
+                <Text className="w-14 text-right text-xs tabular-nums text-foreground-muted">
+                  {`${process.cpu.toFixed(1)}%`}
+                </Text>
+                <Text className="w-16 text-right text-xs tabular-nums text-foreground-muted">
+                  {formatSystemBytes(process.mem)}
                 </Text>
               </View>
             ))}
-        </View>
-      </MonitorCard>
+        </MonitorCard>
 
-      <MonitorCard>
-        <Text className="text-sm font-t3-medium text-foreground">{gt("Drives")}</Text>
-        {disk.volumes.map((volume) => (
-          <View key={volume.name} className="gap-1.5">
-            <View className="flex-row items-center justify-between gap-3">
-              <Text className="shrink text-sm text-foreground" numberOfLines={1}>
-                {volume.label ? `${volume.name} ${volume.label}` : volume.name}
-              </Text>
-              <Text className="text-xs tabular-nums text-foreground-muted">
-                {gt("{free} free of {size}", {
-                  free: formatSystemBytes(volume.free),
-                  size: formatSystemBytes(volume.size),
-                })}
-              </Text>
-            </View>
-            <Meter
-              fraction={volume.size > 0 ? 1 - volume.free / volume.size : 0}
-              color={COLORS.disk}
-            />
-          </View>
-        ))}
-      </MonitorCard>
-
-      <MonitorCard>
-        <Text className="text-sm font-t3-medium text-foreground">{gt("Top processes")}</Text>
-        {latest.top
-          .map((process, rank) => ({ ...process, id: `${process.name}-${String(rank)}` }))
-          .map((process) => (
-            <View key={process.id} className="flex-row items-center gap-3">
-              <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
-                {process.name}
-              </Text>
-              <Text className="w-14 text-right text-xs tabular-nums text-foreground-muted">
-                {`${process.cpu.toFixed(1)}%`}
-              </Text>
-              <Text className="w-16 text-right text-xs tabular-nums text-foreground-muted">
-                {formatSystemBytes(process.mem)}
-              </Text>
-            </View>
-          ))}
-      </MonitorCard>
-
-      <MonitorCard>
-        <Text className="text-sm font-t3-medium text-foreground">{gt("System")}</Text>
-        <Text className="text-sm text-foreground">{latest.static.cpuName}</Text>
-        <Text className="text-xs text-foreground-muted">
-          {gt("{cores} cores · {threads} threads · {processes} processes · up {uptime}", {
-            cores: latest.static.cores,
-            threads: latest.static.threads,
-            processes: latest.processes,
-            uptime: formatSystemUptime(latest.uptime),
-          })}
-        </Text>
-        {gpu ? <Text className="text-xs text-foreground-muted">{gpu.name}</Text> : null}
-        {latest.battery ? (
+        <MonitorCard>
+          <Text className="text-sm font-t3-medium text-foreground">{gt("System")}</Text>
+          <Text className="text-sm text-foreground">{latest.static.cpuName}</Text>
           <Text className="text-xs text-foreground-muted">
-            {latest.battery.charging
-              ? gt("Battery {percent}% · charging", { percent: latest.battery.percent })
-              : gt("Battery {percent}%", { percent: latest.battery.percent })}
+            {gt("{cores} cores · {threads} threads · {processes} processes · up {uptime}", {
+              cores: latest.static.cores,
+              threads: latest.static.threads,
+              processes: latest.processes,
+              uptime: formatSystemUptime(latest.uptime),
+            })}
           </Text>
-        ) : null}
-      </MonitorCard>
+          {gpu ? <Text className="text-xs text-foreground-muted">{gpu.name}</Text> : null}
+          {latest.battery ? (
+            <Text className="text-xs text-foreground-muted">
+              {latest.battery.charging
+                ? gt("Battery {percent}% · charging", { percent: latest.battery.percent })
+                : gt("Battery {percent}%", { percent: latest.battery.percent })}
+            </Text>
+          ) : null}
+        </MonitorCard>
+      </Animated.View>
     </View>
   );
 }
