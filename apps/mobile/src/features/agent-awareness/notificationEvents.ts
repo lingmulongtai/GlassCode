@@ -1,5 +1,11 @@
+import { isThreadNotificationHandled } from "@t3tools/client-runtime/state/thread-visits";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 
+import {
+  extractPresentedThreadNotification,
+  parseThreadDeepLink,
+  type PresentedNotificationLike,
+} from "./notificationPayload";
 import { notificationEnabled, type NotificationKinds } from "./notificationPreferences";
 
 export type ThreadAlertRow = Pick<
@@ -12,7 +18,23 @@ export type ThreadAlertRow = Pick<
   | "latestRunBackgroundWake"
   | "pendingRuntimeRequest"
   | "updatedAt"
+  | "archivedAt"
+  | "settledOverride"
+  | "lastVisitedAt"
 >;
+
+export const POST_ALERT_SWEEP_WINDOW_MS = 10_000;
+
+export function threadNotificationIdentifier(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): string {
+  return `glasscode-thread-alert:${JSON.stringify([environmentId, threadId])}`;
+}
+
+export function usageThresholdNotificationIdentifier(windowKey: string): string {
+  return `glasscode-quota-threshold:${windowKey}`;
+}
 
 export interface ThreadNotificationEvent {
   readonly kind: "input" | "approval" | "completion" | "failure";
@@ -241,7 +263,8 @@ export function collectThreadNotificationEvents(input: {
       if (
         !source.remotePushHandlesAlerts &&
         deviceEnabled &&
-        notificationEnabled(input.preferences, event.kind)
+        notificationEnabled(input.preferences, event.kind) &&
+        !isThreadNotificationHandled(thread)
       ) {
         alerts.push({
           environmentId: source.environmentId,
@@ -261,4 +284,162 @@ export function collectThreadNotificationEvents(input: {
     completedEnvironmentIds: [...completedEnvs],
     runningThreads,
   };
+}
+
+export function evaluateThreadNotificationSweepTrigger(input: {
+  readonly sources: ReadonlyArray<Pick<LiveThreadSource, "environmentId" | "isLive" | "threads">>;
+  readonly previousLiveHandled: Map<EnvironmentId, Map<ThreadId, boolean>>;
+  readonly lastAlertPresentedAt: number;
+  readonly now: number;
+}): boolean {
+  const activeIds = new Set(input.sources.map((source) => source.environmentId));
+  for (const existingId of input.previousLiveHandled.keys()) {
+    if (!activeIds.has(existingId)) {
+      input.previousLiveHandled.delete(existingId);
+    }
+  }
+
+  let shouldSweep = false;
+  for (const source of input.sources) {
+    if (!source.isLive || source.threads === null) {
+      input.previousLiveHandled.delete(source.environmentId);
+      continue;
+    }
+    const previous = input.previousLiveHandled.get(source.environmentId);
+    if (!previous) {
+      shouldSweep = true;
+    }
+    const next = new Map<ThreadId, boolean>();
+    for (const thread of source.threads) {
+      const handled = thread.archivedAt !== null || isThreadNotificationHandled(thread);
+      next.set(thread.id, handled);
+      if (previous && handled && previous.get(thread.id) !== true) {
+        shouldSweep = true;
+      }
+    }
+    if (previous && !shouldSweep) {
+      for (const previousThreadId of previous.keys()) {
+        if (!next.has(previousThreadId)) {
+          shouldSweep = true;
+          break;
+        }
+      }
+    }
+    input.previousLiveHandled.set(source.environmentId, next);
+  }
+
+  if (!shouldSweep && input.now - input.lastAlertPresentedAt <= POST_ALERT_SWEEP_WINDOW_MS) {
+    shouldSweep = true;
+  }
+  return shouldSweep;
+}
+
+export function presentedThreadNotificationsToDismiss(input: {
+  readonly notifications: ReadonlyArray<PresentedNotificationLike>;
+  readonly sources: ReadonlyArray<Pick<LiveThreadSource, "environmentId" | "isLive" | "threads">>;
+  readonly appActive: boolean;
+  readonly deepLinkOnScreen: string | null;
+}): ReadonlyArray<string> {
+  const liveByEnvironment = new Map<string, Map<string, ThreadAlertRow>>();
+  for (const source of input.sources) {
+    if (!source.isLive || source.threads === null) continue;
+    const threads = new Map<string, ThreadAlertRow>();
+    for (const thread of source.threads) {
+      threads.set(thread.id, thread);
+    }
+    liveByEnvironment.set(source.environmentId, threads);
+  }
+  const onScreen =
+    input.appActive && input.deepLinkOnScreen ? parseThreadDeepLink(input.deepLinkOnScreen) : null;
+  const dismiss: string[] = [];
+  for (const notification of input.notifications) {
+    const ref = extractPresentedThreadNotification(notification);
+    if (!ref) continue;
+    if (
+      onScreen !== null &&
+      onScreen.environmentId === ref.environmentId &&
+      onScreen.threadId === ref.threadId
+    ) {
+      dismiss.push(notification.request.identifier);
+      continue;
+    }
+    const liveThreads = liveByEnvironment.get(ref.environmentId);
+    if (!liveThreads) continue;
+    const thread = liveThreads.get(ref.threadId);
+    if (!thread || thread.archivedAt !== null || isThreadNotificationHandled(thread)) {
+      dismiss.push(notification.request.identifier);
+    }
+  }
+  return dismiss;
+}
+
+export function presentedUsageNotificationsToDismiss(input: {
+  readonly notifications: ReadonlyArray<PresentedNotificationLike>;
+  readonly dismissAll: boolean;
+}): ReadonlyArray<string> {
+  const dismiss: string[] = [];
+  const resetsByWindow = new Map<
+    string,
+    Array<{
+      readonly identifier: string;
+      readonly at: number;
+      readonly date: number;
+      readonly index: number;
+    }>
+  >();
+
+  for (let index = 0; index < input.notifications.length; index += 1) {
+    const notification = input.notifications[index]!;
+    const identifier = notification.request.identifier;
+    if (typeof identifier !== "string" || identifier.length === 0) continue;
+    const data = notification.request.content.data;
+    if (data?.glasscodeUsageAlert !== true) continue;
+    if (input.dismissAll) {
+      dismiss.push(identifier);
+      continue;
+    }
+    const windowKey = data.glasscodeUsageWindowKey;
+    const resetAt = data.glasscodeUsageResetAt;
+    if (
+      typeof windowKey !== "string" ||
+      windowKey.length === 0 ||
+      typeof resetAt !== "number" ||
+      !Number.isFinite(resetAt)
+    ) {
+      continue;
+    }
+    const entry = {
+      identifier,
+      at: resetAt,
+      date:
+        typeof notification.date === "number" && Number.isFinite(notification.date)
+          ? notification.date
+          : -Infinity,
+      index,
+    };
+    const list = resetsByWindow.get(windowKey);
+    if (list) list.push(entry);
+    else resetsByWindow.set(windowKey, [entry]);
+  }
+
+  for (const group of resetsByWindow.values()) {
+    if (group.length <= 1) continue;
+    let newest = group[0]!;
+    for (let index = 1; index < group.length; index += 1) {
+      const candidate = group[index]!;
+      if (
+        candidate.at > newest.at ||
+        (candidate.at === newest.at &&
+          (candidate.date > newest.date ||
+            (candidate.date === newest.date && candidate.index > newest.index)))
+      ) {
+        newest = candidate;
+      }
+    }
+    for (const item of group) {
+      if (item !== newest) dismiss.push(item.identifier);
+    }
+  }
+
+  return dismiss;
 }

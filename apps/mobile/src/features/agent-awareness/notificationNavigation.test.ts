@@ -5,6 +5,7 @@ import { consumeLastAgentNotificationResponse } from "./notificationResponseCons
 
 import {
   extractAgentNotificationDeepLink,
+  extractPresentedThreadNotification,
   routeAgentNotificationResponseOnce,
 } from "./notificationPayload";
 
@@ -101,6 +102,71 @@ describe("extractAgentNotificationDeepLink", () => {
       extractAgentNotificationDeepLink(responseWithData({ deepLink: "/threads/env/thread?x=1" })),
     ).toBeNull();
     expect(extractAgentNotificationDeepLink({})).toBeNull();
+  });
+});
+
+describe("extractPresentedThreadNotification", () => {
+  const presented = (identifier: string, data?: Record<string, unknown>) => ({
+    request: {
+      identifier,
+      content: data ? { data } : {},
+    },
+  });
+
+  it("extracts thread refs from local and iOS remote data payloads", () => {
+    expect(
+      extractPresentedThreadNotification(
+        presented('glasscode-thread-alert:["env-1","thread-1"]', {
+          environmentId: "env-1",
+          threadId: "thread-1",
+        }),
+      ),
+    ).toEqual({ environmentId: "env-1", threadId: "thread-1" });
+    expect(
+      extractPresentedThreadNotification(
+        presented("apns-uuid", {
+          deepLink: "/threads/env%201/thread%2F2",
+        }),
+      ),
+    ).toEqual({ environmentId: "env 1", threadId: "thread/2" });
+  });
+
+  it("parses native Android foreign thread alert tags", () => {
+    const tag = `t3-agent-alert-thread:${JSON.stringify(["env 1", "thread/2"])}`;
+    const identifier = `expo-notifications://foreign_notifications?tag=${encodeURIComponent(tag)}&id=0`;
+    expect(extractPresentedThreadNotification(presented(identifier))).toEqual({
+      environmentId: "env 1",
+      threadId: "thread/2",
+    });
+  });
+
+  it("ignores ongoing activity, local monitor, grouped native, usage, and non-thread notifications", () => {
+    expect(
+      extractPresentedThreadNotification(
+        presented("expo-notifications://foreign_notifications?tag=t3-agent-activity&id=73001"),
+      ),
+    ).toBeNull();
+    expect(
+      extractPresentedThreadNotification(
+        presented("expo-notifications://foreign_notifications?id=73002"),
+      ),
+    ).toBeNull();
+    expect(
+      extractPresentedThreadNotification(
+        presented("expo-notifications://foreign_notifications?tag=t3-agent-alert&id=42"),
+      ),
+    ).toBeNull();
+    expect(
+      extractPresentedThreadNotification(
+        presented("expo-notifications://foreign_notifications?tag=t3-agent-alert-thread:bad&id=0"),
+      ),
+    ).toBeNull();
+    expect(
+      extractPresentedThreadNotification(
+        presented("glasscode-quota-threshold:w", { glasscodeUsageAlert: true }),
+      ),
+    ).toBeNull();
+    expect(extractPresentedThreadNotification(presented("test-notification", {}))).toBeNull();
   });
 });
 

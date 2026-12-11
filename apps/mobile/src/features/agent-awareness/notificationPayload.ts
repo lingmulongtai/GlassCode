@@ -1,3 +1,21 @@
+export interface NotificationThreadRef {
+  readonly environmentId: string;
+  readonly threadId: string;
+}
+
+export interface PresentedNotificationLike {
+  readonly date?: number;
+  readonly request: {
+    readonly identifier: string;
+    readonly content: {
+      readonly data?: Record<string, unknown>;
+    };
+  };
+}
+
+const FOREIGN_NOTIFICATION_PREFIX = "expo-notifications://foreign_notifications";
+const NATIVE_ALERT_THREAD_TAG_PREFIX = "t3-agent-alert-thread:";
+
 function dataFromNotificationResponse(response: unknown): Record<string, unknown> | null {
   if (typeof response !== "object" || response === null) {
     return null;
@@ -97,6 +115,62 @@ export function extractAgentNotificationDeepLink(response: unknown): string | nu
     return encodeThreadDeepLink({ environmentId, threadId });
   }
   return null;
+}
+
+export function parseThreadDeepLink(deepLink: string): NotificationThreadRef | null {
+  const normalized = normalizeThreadDeepLink(deepLink);
+  if (!normalized) {
+    return null;
+  }
+  const parts = normalized.split("/");
+  try {
+    const environmentId = decodeURIComponent(parts[2] ?? "");
+    const threadId = decodeURIComponent(parts[3] ?? "");
+    if (environmentId.length === 0 || threadId.length === 0) {
+      return null;
+    }
+    return { environmentId, threadId };
+  } catch {
+    return null;
+  }
+}
+
+function extractForeignThreadNotification(identifier: string): NotificationThreadRef | null {
+  try {
+    // React Native's URL reads no hostname from custom schemes, so match the query directly.
+    const tag = decodeURIComponent(/[?&]tag=([^&]*)/.exec(identifier)?.[1] ?? "");
+    if (!tag.startsWith(NATIVE_ALERT_THREAD_TAG_PREFIX)) {
+      return null;
+    }
+    const tuple: unknown = JSON.parse(tag.slice(NATIVE_ALERT_THREAD_TAG_PREFIX.length));
+    if (
+      Array.isArray(tuple) &&
+      tuple.length === 2 &&
+      typeof tuple[0] === "string" &&
+      typeof tuple[1] === "string" &&
+      tuple[0].length > 0 &&
+      tuple[1].length > 0
+    ) {
+      return { environmentId: tuple[0], threadId: tuple[1] };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractPresentedThreadNotification(
+  notification: PresentedNotificationLike,
+): NotificationThreadRef | null {
+  const identifier = notification?.request?.identifier;
+  if (typeof identifier !== "string" || identifier.length === 0) {
+    return null;
+  }
+  if (identifier.startsWith(FOREIGN_NOTIFICATION_PREFIX)) {
+    return extractForeignThreadNotification(identifier);
+  }
+  const deepLink = extractAgentNotificationDeepLink({ notification });
+  return deepLink ? parseThreadDeepLink(deepLink) : null;
 }
 
 export function routeAgentNotificationResponseOnce(input: {

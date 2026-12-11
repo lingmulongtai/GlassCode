@@ -3,11 +3,13 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
+import * as Notifications from "expo-notifications";
 import { msg } from "gt-react-native";
 import { Platform } from "react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { m } from "../../i18n/messages";
+import { isAppActive, subscribeAppActive } from "../../lib/appState";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
@@ -18,7 +20,17 @@ import {
   updateAndroidLocalBackgroundMonitor,
 } from "./androidNotifications";
 import { presentLocalNotification } from "./localNotificationDelivery";
-import { collectThreadNotificationEvents, type ThreadAlertRow } from "./notificationEvents";
+import {
+  collectThreadNotificationEvents,
+  evaluateThreadNotificationSweepTrigger,
+  presentedThreadNotificationsToDismiss,
+  threadNotificationIdentifier,
+  type ThreadAlertRow,
+} from "./notificationEvents";
+import {
+  getAgentNotificationDeepLinkOnScreen,
+  subscribeAgentNotificationThreadOnScreen,
+} from "./notificationNavigation";
 import { backgroundMonitorEnabled, notificationEnabled } from "./notificationPreferences";
 import { resolveNotificationSoundId, type NotificationSoundId } from "./notificationSounds";
 import {
@@ -52,9 +64,55 @@ const USAGE_KINDS = [
 
 export function installLocalThreadNotifications(): () => void {
   const lastLiveThreads = new Map<EnvironmentId, Map<ThreadId, ThreadAlertRow>>();
+  const previousLiveHandled = new Map<EnvironmentId, Map<ThreadId, boolean>>();
   const deliveredAlertKeys = new Set<string>();
   const lastUsageRefreshAt = new Map<EnvironmentId, number>();
   let lastSyncedSound: NotificationSoundId | null = null;
+  let lastAlertPresentedAt = -Infinity;
+  let sweepDirty = false;
+  let sweepRunning = false;
+  let disposed = false;
+
+  const runSweep = async () => {
+    if (sweepRunning) return;
+    sweepRunning = true;
+    try {
+      while (sweepDirty) {
+        if (disposed) break;
+        sweepDirty = false;
+        const presented = await Notifications.getPresentedNotificationsAsync();
+        if (disposed || presented.length === 0) continue;
+        const sources = appAtomRegistry
+          .get(localThreadSourcesAtom)
+          .map(({ environmentId, shell }) => ({
+            environmentId,
+            isLive: shell.status === "live" && Option.isSome(shell.snapshot),
+            threads: Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : null,
+          }));
+        const toDismiss = presentedThreadNotificationsToDismiss({
+          notifications: presented,
+          sources,
+          appActive: isAppActive(),
+          deepLinkOnScreen: getAgentNotificationDeepLinkOnScreen(),
+        });
+        if (toDismiss.length === 0) continue;
+        await Promise.allSettled(
+          toDismiss.map((identifier) => Notifications.dismissNotificationAsync(identifier)),
+        );
+      }
+    } catch {
+      // Best-effort notification tray cleanup; never interrupt shell observation.
+    } finally {
+      sweepRunning = false;
+      if (sweepDirty && !disposed) void runSweep();
+    }
+  };
+
+  const scheduleSweep = () => {
+    if (disposed) return;
+    sweepDirty = true;
+    void runSweep();
+  };
 
   const syncMonitor = (
     runningThreads: ReadonlyArray<{
@@ -104,17 +162,18 @@ export function installLocalThreadNotifications(): () => void {
     }
     const pushReady = agentAwarenessNotificationsReady();
     const now = Date.now();
+    const liveSources = sources.map(({ environmentId, shell }) => ({
+      environmentId,
+      isLive: shell.status === "live" && Option.isSome(shell.snapshot),
+      keepMonitorWhileSyncing: shell.status === "synchronizing" && Option.isNone(shell.error),
+      threads: Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : null,
+      remotePushHandlesAlerts:
+        pushReady &&
+        appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+          .capabilities.agentActivityPublishing === true,
+    }));
     const batch = collectThreadNotificationEvents({
-      sources: sources.map(({ environmentId, shell }) => ({
-        environmentId,
-        isLive: shell.status === "live" && Option.isSome(shell.snapshot),
-        keepMonitorWhileSyncing: shell.status === "synchronizing" && Option.isNone(shell.error),
-        threads: Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : null,
-        remotePushHandlesAlerts:
-          pushReady &&
-          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
-            .capabilities.agentActivityPublishing === true,
-      })),
+      sources: liveSources,
       lastLiveThreads,
       deliveredAlertKeys,
       preferences,
@@ -123,14 +182,37 @@ export function installLocalThreadNotifications(): () => void {
 
     syncMonitor(batch.runningThreads);
 
+    if (
+      evaluateThreadNotificationSweepTrigger({
+        sources: liveSources,
+        previousLiveHandled,
+        lastAlertPresentedAt,
+        now,
+      })
+    ) {
+      scheduleSweep();
+    }
+
     if (!AsyncResult.isSuccess(prefsResult)) return;
 
+    if (batch.alerts.length > 0) {
+      lastAlertPresentedAt = now;
+    }
     for (const alert of batch.alerts) {
-      void presentLocalNotification({
-        title: m(titles[alert.kind]),
-        body: alert.title,
-        data: { environmentId: alert.environmentId, threadId: alert.threadId },
-      }).catch(() => console.warn("Could not display thread notification"));
+      void presentLocalNotification(
+        {
+          title: m(titles[alert.kind]),
+          body: alert.title,
+          data: { environmentId: alert.environmentId, threadId: alert.threadId },
+        },
+        { identifier: threadNotificationIdentifier(alert.environmentId, alert.threadId) },
+      )
+        .then((presented) => {
+          if (!presented || disposed) return;
+          lastAlertPresentedAt = Date.now();
+          scheduleSweep();
+        })
+        .catch(() => console.warn("Could not display thread notification"));
     }
 
     if (
@@ -157,11 +239,18 @@ export function installLocalThreadNotifications(): () => void {
   });
   const unsubscribePrefs = appAtomRegistry.subscribe(mobilePreferencesAtom, evaluate);
   const unsubscribeRegistration = subscribeAgentAwarenessRegistrationStatus(evaluate);
+  const unsubscribeActive = subscribeAppActive(scheduleSweep);
+  const unsubscribeThreadOnScreen = subscribeAgentNotificationThreadOnScreen((deepLink) => {
+    if (deepLink !== null) scheduleSweep();
+  });
 
   return () => {
+    disposed = true;
     unsubscribeSources();
     unsubscribePrefs();
     unsubscribeRegistration();
+    unsubscribeActive();
+    unsubscribeThreadOnScreen();
     stopAndroidLocalBackgroundMonitor();
   };
 }

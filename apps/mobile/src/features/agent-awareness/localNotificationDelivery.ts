@@ -25,7 +25,10 @@ function activeNotificationSoundId(overrideSoundId?: NotificationSoundId): Notif
 
 export async function presentLocalNotification(
   content: LocalNotification,
-  options?: { readonly soundId?: NotificationSoundId },
+  options?: {
+    readonly soundId?: NotificationSoundId;
+    readonly identifier?: string;
+  },
 ): Promise<boolean> {
   const soundId = activeNotificationSoundId(options?.soundId);
   const channelId = await ensureAgentAlertsChannel(soundId);
@@ -38,6 +41,7 @@ export async function presentLocalNotification(
     return false;
   }
   await Notifications.scheduleNotificationAsync({
+    ...(options?.identifier ? { identifier: options.identifier } : {}),
     content: { ...content, sound: notificationSoundAssetForSound(soundId) },
     trigger: Platform.OS === "android" ? { channelId } : null,
   });
