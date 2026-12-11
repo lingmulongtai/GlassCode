@@ -220,18 +220,20 @@ export function ComposerSurface(props: {
         backdropChannel="content"
         forceNested={false}
         cornerRadius={targetBorderRadius || 27}
-        blurRadius={16}
-        refraction={0.36}
-        shaderRimShine={0.24}
+        blurRadius={4}
+        refraction={0.45}
+        dispersion={0.4}
+        bendReachScale={3.5}
+        shaderRimShine={0.34}
         tintColor={
           Platform.OS === "android"
             ? isDark
-              ? "rgba(18, 24, 38, 0.44)"
-              : "rgba(255, 255, 255, 0.62)"
+              ? "rgba(18, 24, 38, 0.18)"
+              : "rgba(255, 255, 255, 0.40)"
             : "transparent"
         }
         fallbackColor={colors["--color-composer-surface"]}
-        rimColor={isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(17, 17, 20, 0.14)"}
+        rimColor={isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
         fallbackClassName="border border-composer-border"
         glassEffectStyle="regular"
         pointerEvents="none"
