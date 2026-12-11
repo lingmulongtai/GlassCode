@@ -46,9 +46,11 @@ export function buildHomeListFilterMenuItems(
     readonly selectedEnvironmentId: EnvironmentId | null;
     readonly selectedProjectKey: string | null;
     readonly selectedAgentKey?: string | null;
+    readonly groupByProject?: boolean;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly onAgentChange?: (agentKey: string | null) => void;
+    readonly onToggleGroupByProject?: () => void;
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
@@ -129,6 +131,23 @@ export function buildHomeListFilterMenuItems(
           selected: selectedAgentKey === agent.key,
           onPress: () => onAgentChange(agent.key),
         })),
+      ],
+    });
+  }
+
+  if (props.onToggleGroupByProject) {
+    const onToggleGroupByProject = props.onToggleGroupByProject;
+    items.push({
+      id: "layout",
+      inline: true,
+      items: [
+        {
+          id: "layout:group-by-project",
+          title: resolve(msg("Group chats by project")),
+          icon: "folder",
+          selected: props.groupByProject !== false,
+          onPress: onToggleGroupByProject,
+        },
       ],
     });
   }

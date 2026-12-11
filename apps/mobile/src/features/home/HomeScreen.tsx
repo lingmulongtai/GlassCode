@@ -78,6 +78,7 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
   ThreadListV2PendingRow,
+  ThreadListV2ProjectFolderHeader,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
@@ -106,6 +107,7 @@ import {
 } from "./homeAgentFilter";
 import {
   buildHomeProjectScopes,
+  buildOrderedHomeProjectFolders,
   findHomeProjectScope,
   type HomeProjectSortOrder,
   sortHomeProjectScopes,
@@ -482,9 +484,13 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    groupByProject,
+    collapsedProjectGroups,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleGroupByProject,
+    toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(props.threads);
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
@@ -517,6 +523,13 @@ export function HomeScreen(props: HomeScreenProps) {
           ),
     [props.pendingTasks, providersByEnvironmentId, selectedAgentKey],
   );
+  const orderedProjectFolders = useMemo(
+    () =>
+      groupByProject && v2ScopedProjectGroup === null
+        ? buildOrderedHomeProjectFolders({ scopes: projectScopes, threads: props.threads })
+        : null,
+    [groupByProject, v2ScopedProjectGroup, projectScopes, props.threads],
+  );
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
@@ -543,6 +556,8 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    projectFolders: orderedProjectFolders,
+    collapsedProjectGroups,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
@@ -598,6 +613,23 @@ export function HomeScreen(props: HomeScreenProps) {
           onSwipeableWillOpen={handleSwipeableWillOpen}
           simultaneousSwipeGesture={homeScrollGesture}
           activationKey={item.key}
+        />
+      );
+    }
+    if (item.type === "v2-project-folder") {
+      return (
+        <ThreadListV2ProjectFolderHeader
+          projectKey={item.projectKey}
+          title={item.title}
+          count={item.count}
+          collapsed={item.collapsed}
+          project={
+            projectByKey.get(
+              scopedProjectKey(item.representativeEnvironmentId, item.representativeProjectId),
+            ) ?? null
+          }
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          onToggle={toggleProjectFolder}
         />
       );
     }
@@ -837,9 +869,11 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
           selectedAgentKey={selectedAgentKey}
+          groupByProject={groupByProject}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
           onAgentChange={props.onAgentChange}
+          onToggleGroupByProject={toggleGroupByProject}
         />
       ) : null}
     </>

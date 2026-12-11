@@ -14,6 +14,7 @@ import {
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { groupSidebarThreadsByProject } from "@t3tools/client-runtime/state/project-grouping";
 import {
   resolveThreadConnectionStatus,
   resolveThreadProviderStack,
@@ -524,9 +525,32 @@ export interface ThreadListV2SettledShelfListItem {
   readonly disabled: boolean;
 }
 
+export interface ThreadListV2ProjectFolderGroup {
+  readonly key: string;
+  readonly title: string;
+  readonly representativeEnvironmentId: EnvironmentId;
+  readonly representativeProjectId: ProjectId;
+  readonly memberProjectRefs: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }>;
+}
+
+export interface ThreadListV2ProjectFolderListItem {
+  readonly type: "v2-project-folder";
+  readonly key: string;
+  readonly projectKey: string;
+  readonly title: string;
+  readonly count: number;
+  readonly collapsed: boolean;
+  readonly representativeEnvironmentId: EnvironmentId;
+  readonly representativeProjectId: ProjectId;
+}
+
 export type ThreadListV2ListItem =
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
+  | ThreadListV2ProjectFolderListItem
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2SnoozedShelfListItem
   | ThreadListV2SettledShelfListItem;
@@ -537,6 +561,7 @@ export function isThreadListV2ListItem(value: {
   return (
     value.type === "v2-thread" ||
     value.type === "v2-pending" ||
+    value.type === "v2-project-folder" ||
     value.type === "v2-working-shelf" ||
     value.type === "v2-snoozed-shelf" ||
     value.type === "v2-settled-shelf"
@@ -573,6 +598,17 @@ export function threadListV2ListItemsAreEqual(
         previous.pendingTask === item.pendingTask &&
         previous.showPendingDivider === item.showPendingDivider &&
         previous.showTrailingDivider === item.showTrailingDivider
+      );
+    case "v2-project-folder":
+      return (
+        previous.type === "v2-project-folder" &&
+        previous.key === item.key &&
+        previous.projectKey === item.projectKey &&
+        previous.title === item.title &&
+        previous.count === item.count &&
+        previous.collapsed === item.collapsed &&
+        previous.representativeEnvironmentId === item.representativeEnvironmentId &&
+        previous.representativeProjectId === item.representativeProjectId
       );
     case "v2-working-shelf":
       return (
@@ -638,6 +674,8 @@ export function buildThreadListV2ListItems(input: {
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
+  readonly projectFolders?: ReadonlyArray<ThreadListV2ProjectFolderGroup> | null;
+  readonly collapsedProjectGroups?: ReadonlySet<string>;
   readonly resolve?: MessageResolver;
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
@@ -689,7 +727,51 @@ export function buildThreadListV2ListItems(input: {
   const snoozedEnd = settledShelfHeaderIndex ?? threadItems.length;
   const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
-  const result: ThreadListV2ListItem[] = [...pendingItems, ...threadItems.slice(0, activeEnd)];
+  const headThreadItems = threadItems.slice(0, activeEnd);
+  const result: ThreadListV2ListItem[] = [...pendingItems];
+  const projectFolders = input.projectFolders;
+  if (projectFolders != null && projectFolders.length > 0) {
+    const pinnedItems: ThreadListV2ThreadListItem[] = [];
+    const activeItems: ThreadListV2ThreadListItem[] = [];
+    for (const entry of headThreadItems) {
+      if (entry.type !== "v2-thread") continue;
+      if (entry.item.pinned) pinnedItems.push(entry);
+      else activeItems.push(entry);
+    }
+    result.push(...pinnedItems);
+    const groupedFolders = groupSidebarThreadsByProject(
+      projectFolders,
+      activeItems.map((entry) => ({
+        environmentId: entry.item.thread.environmentId,
+        projectId: entry.item.thread.projectId,
+        entry,
+      })),
+      () => false,
+    );
+    const placedKeys = new Set<string>();
+    for (const folder of groupedFolders) {
+      const collapsed = input.collapsedProjectGroups?.has(folder.group.key) === true;
+      result.push({
+        type: "v2-project-folder",
+        key: `v2-project-folder:${folder.group.key}`,
+        projectKey: folder.group.key,
+        title: folder.group.title,
+        count: folder.threads.length,
+        collapsed,
+        representativeEnvironmentId: folder.group.representativeEnvironmentId,
+        representativeProjectId: folder.group.representativeProjectId,
+      });
+      for (const wrapped of folder.threads) {
+        placedKeys.add(wrapped.entry.key);
+        if (!collapsed) result.push(wrapped.entry);
+      }
+    }
+    for (const entry of activeItems) {
+      if (!placedKeys.has(entry.key)) result.push(entry);
+    }
+  } else {
+    result.push(...headThreadItems);
+  }
   const shelfDisabled = input.shelfPreferencesLoading === true;
   if (workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({

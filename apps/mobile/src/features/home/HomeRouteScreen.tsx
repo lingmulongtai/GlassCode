@@ -50,6 +50,7 @@ import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmpty
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 import { buildHomeAgentFilterOptions } from "./homeAgentFilter";
+import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -177,6 +178,7 @@ export function HomeRouteScreen() {
     [pendingTasks, providersByEnvironmentId, selectedEnvironmentId, selectedProjectRefs, threads],
   );
 
+  const { groupByProject, toggleGroupByProject } = useThreadListV2ShelfPreferences();
   const handleRefreshThreads = async () => {
     emitManualConnectionWakeup();
     for (const environment of workspaceEnvironments) {
@@ -222,9 +224,11 @@ export function HomeRouteScreen() {
                 selectedEnvironmentId,
                 selectedProjectKey,
                 selectedAgentKey,
+                groupByProject,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
                 onAgentChange: setSelectedAgentKey,
+                onToggleGroupByProject: toggleGroupByProject,
               },
               m,
             ),

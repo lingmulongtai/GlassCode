@@ -497,6 +497,101 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
   return <ThreadListV2ShelfHeader {...props} kind="settled" />;
 });
 
+export const ThreadListV2ProjectFolderHeader = memo(
+  function ThreadListV2ProjectFolderHeader(props: {
+    readonly projectKey: string;
+    readonly title: string;
+    readonly count: number;
+    readonly collapsed: boolean;
+    readonly project: EnvironmentProject | null;
+    readonly pane?: "screen" | "sidebar";
+    readonly onToggle: (projectKey: string) => void;
+  }) {
+    const gt = useGT();
+    const sidebarPane = props.pane === "sidebar";
+    const isAndroid = Platform.OS === "android";
+    const textShadowStyle =
+      isAndroid && !sidebarPane
+        ? {
+            textShadowColor: "rgba(0, 0, 0, 0.55)",
+            textShadowOffset: { width: 0, height: 1 },
+            textShadowRadius: 4,
+          }
+        : undefined;
+
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: !props.collapsed }}
+        accessibilityLabel={gt(
+          "{count, plural, one {{project}, {count} chat} other {{project}, {count} chats}}",
+          { project: props.title, count: props.count },
+        )}
+        accessibilityHint={
+          props.collapsed ? gt("Expands the project folder.") : gt("Collapses the project folder.")
+        }
+        onPress={() => props.onToggle(props.projectKey)}
+        className={cn(
+          "mb-1 mt-3 flex-row items-center gap-2 py-1.5",
+          sidebarPane ? "px-3" : "px-5",
+        )}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      >
+        <SymbolView
+          name="chevron.down"
+          size={10}
+          tintColorClassName={
+            sidebarPane
+              ? "accent-drawer-foreground-muted"
+              : isAndroid
+                ? "accent-icon"
+                : "accent-foreground-muted"
+          }
+          type="monochrome"
+          style={{ transform: [{ rotate: props.collapsed ? "-90deg" : "0deg" }] }}
+        />
+        {props.project ? (
+          <ProjectFavicon
+            environmentId={props.project.environmentId}
+            faviconPath={props.project.faviconPath}
+            projectIcon={props.project.projectIcon}
+            size={16}
+            projectTitle={props.project.title}
+            workspaceRoot={props.project.workspaceRoot}
+          />
+        ) : null}
+        <Text
+          numberOfLines={1}
+          className={cn(
+            "min-w-0 flex-1 text-xs",
+            sidebarPane
+              ? "font-t3-medium text-drawer-foreground-muted"
+              : isAndroid
+                ? "font-t3-bold text-foreground"
+                : "font-t3-semibold text-foreground-secondary",
+          )}
+          style={textShadowStyle}
+        >
+          {props.title}
+        </Text>
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            sidebarPane
+              ? "text-drawer-foreground-muted"
+              : isAndroid
+                ? "font-t3-medium text-foreground-secondary"
+                : "text-foreground-tertiary",
+          )}
+          style={textShadowStyle}
+        >
+          {props.count}
+        </Text>
+      </Pressable>
+    );
+  },
+);
+
 export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(props: {
   readonly pane?: "screen" | "sidebar";
   readonly hiddenCount: number;

@@ -1,6 +1,8 @@
 import { useGT } from "gt-react-native";
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { cn } from "../../lib/cn";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type {
@@ -17,9 +19,11 @@ export function ThreadListFilters(props: {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedAgentKey?: string | null;
+  readonly groupByProject?: boolean;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAgentChange?: (agentKey: string | null) => void;
+  readonly onToggleGroupByProject?: () => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
 }) {
@@ -133,6 +137,38 @@ export function ThreadListFilters(props: {
             }
           }}
         />
+      ) : null}
+      {props.onToggleGroupByProject ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: props.groupByProject !== false }}
+          accessibilityLabel={gt("Group chats by project")}
+          onPress={props.onToggleGroupByProject}
+          className={cn(
+            "h-8 flex-row items-center gap-1.5 rounded-full border px-3",
+            props.groupByProject !== false
+              ? "border-primary/40 bg-primary/15"
+              : "border-border bg-subtle",
+          )}
+          style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+        >
+          <SymbolView
+            name="folder"
+            size={13}
+            tintColorClassName={
+              props.groupByProject !== false ? "accent-primary-text" : "accent-icon-muted"
+            }
+            type="monochrome"
+          />
+          <Text
+            className={cn(
+              "text-xs font-t3-medium",
+              props.groupByProject !== false ? "text-primary-text" : "text-foreground-muted",
+            )}
+          >
+            {gt("Projects")}
+          </Text>
+        </Pressable>
       ) : null}
       {props.selectedEnvironmentId !== null ||
       props.selectedProjectKey !== null ||

@@ -15,6 +15,7 @@ import {
   resolveThreadListV2SnoozePresetsByEnvironment,
   threadListInboxReturns,
   threadListV2LayoutTime,
+  type ThreadListV2ProjectFolderGroup,
 } from "./threadListV2";
 import { computeThreadMoveAvailability } from "./threadOrder";
 
@@ -87,6 +88,8 @@ export function useThreadListV2(input: {
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
+  readonly projectFolders?: ReadonlyArray<ThreadListV2ProjectFolderGroup> | null;
+  readonly collapsedProjectGroups?: ReadonlySet<string>;
 }) {
   const { threads, workingShelfEnabled } = input;
   const layoutTime = useMemo(
@@ -231,6 +234,10 @@ export function useThreadListV2(input: {
         (searchQuery.length === 0 || pendingTask.title.toLocaleLowerCase().includes(searchQuery)),
     );
   }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
+  const activeProjectFolders =
+    input.searchQuery.trim().length === 0 && input.projectRefs == null
+      ? (input.projectFolders ?? null)
+      : null;
   const items = useMemo(
     () =>
       buildThreadListV2ListItems({
@@ -250,6 +257,8 @@ export function useThreadListV2(input: {
         queuedThreadKeys: input.queuedThreadKeys,
         moveAvailability,
         shelfPreferencesLoading: !input.shelfPreferencesLoaded,
+        projectFolders: activeProjectFolders,
+        collapsedProjectGroups: input.collapsedProjectGroups,
         resolve: keepMarked,
       }),
     [
@@ -263,6 +272,8 @@ export function useThreadListV2(input: {
       input.queuedThreadKeys,
       moveAvailability,
       input.shelfPreferencesLoaded,
+      activeProjectFolders,
+      input.collapsedProjectGroups,
     ],
   );
   return { layout, items, contentOnlyThreadKeys, olderSettledShelf };

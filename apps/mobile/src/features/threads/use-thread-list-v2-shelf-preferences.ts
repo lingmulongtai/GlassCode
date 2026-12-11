@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { useMemo } from "react";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -15,6 +16,16 @@ export function useThreadListV2ShelfPreferences() {
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
+  const groupByProject = !loaded || preferencesResult.value.threadListGroupByProject !== false;
+  const collapsedProjectGroupsList = loaded
+    ? preferencesResult.value.collapsedProjectGroups
+    : undefined;
+  const collapsedProjectGroupsKey = collapsedProjectGroupsList?.join("\0") ?? "";
+  const collapsedProjectGroups = useMemo<ReadonlySet<string>>(
+    () =>
+      new Set(collapsedProjectGroupsKey.length === 0 ? [] : collapsedProjectGroupsKey.split("\0")),
+    [collapsedProjectGroupsKey],
+  );
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -41,6 +52,26 @@ export function useThreadListV2ShelfPreferences() {
       }),
     });
   };
+  const toggleGroupByProject = () => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListGroupByProject: current.threadListGroupByProject === false,
+      }),
+    });
+  };
+  const toggleProjectFolder = (projectKey: string) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => {
+        const next = new Set(current.collapsedProjectGroups ?? []);
+        if (!next.delete(projectKey)) {
+          next.add(projectKey);
+        }
+        return { collapsedProjectGroups: [...next] };
+      },
+    });
+  };
 
   return {
     loaded,
@@ -48,8 +79,12 @@ export function useThreadListV2ShelfPreferences() {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    groupByProject,
+    collapsedProjectGroups,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleGroupByProject,
+    toggleProjectFolder,
   } as const;
 }

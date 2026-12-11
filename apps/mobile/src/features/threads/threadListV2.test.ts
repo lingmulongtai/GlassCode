@@ -2005,3 +2005,212 @@ describe("queued messages keep a settled thread active", () => {
     expect(layout.settledCount).toBe(1);
   });
 });
+
+describe("buildThreadListV2ListItems project folder grouping", () => {
+  const alphaProject = ProjectId.make("project-alpha");
+  const betaProject = ProjectId.make("project-beta");
+  const gammaProject = ProjectId.make("project-gamma");
+
+  const projectFolders = [
+    {
+      key: "beta",
+      title: "Beta",
+      representativeEnvironmentId: environmentId,
+      representativeProjectId: betaProject,
+      memberProjectRefs: [{ environmentId, projectId: betaProject }],
+    },
+    {
+      key: "alpha",
+      title: "Alpha",
+      representativeEnvironmentId: environmentId,
+      representativeProjectId: alphaProject,
+      memberProjectRefs: [{ environmentId, projectId: alphaProject }],
+    },
+    {
+      key: "gamma",
+      title: "Gamma",
+      representativeEnvironmentId: environmentId,
+      representativeProjectId: gammaProject,
+      memberProjectRefs: [{ environmentId, projectId: gammaProject }],
+    },
+  ];
+
+  const threads = [
+    makeThread({
+      id: ThreadId.make("pinned-alpha"),
+      title: "Pinned Alpha",
+      projectId: alphaProject,
+      pinnedAt: "2026-06-01T10:00:00.000Z",
+      createdAt: "2026-06-01T09:00:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("alpha-1"),
+      title: "Alpha 1",
+      projectId: alphaProject,
+      createdAt: "2026-06-01T11:00:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("beta-1"),
+      title: "Beta 1",
+      projectId: betaProject,
+      createdAt: "2026-06-01T10:30:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("alpha-2"),
+      title: "Alpha 2",
+      projectId: alphaProject,
+      createdAt: "2026-06-01T09:30:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("snoozed-beta"),
+      title: "Snoozed Beta",
+      projectId: betaProject,
+      snoozedUntil: "2026-06-03T09:00:00.000Z",
+      snoozedAt: "2026-06-01T12:00:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("settled-alpha"),
+      title: "Settled Alpha",
+      projectId: alphaProject,
+      settledOverride: "settled",
+      settledAt: NOW,
+    }),
+  ];
+
+  const summarize = (items: ReadonlyArray<ThreadListV2ListItem>) =>
+    items.map((item) =>
+      item.type === "v2-thread"
+        ? `thread:${item.item.thread.id}`
+        : item.type === "v2-project-folder"
+          ? `folder:${item.projectKey}:${item.count}:${item.collapsed ? "collapsed" : "open"}`
+          : item.type,
+    );
+
+  it("groups active threads under ordered project folders while keeping pinned above and shelves below", () => {
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      snoozedShelfExpanded: true,
+      settledShelfExpanded: true,
+    });
+    const items = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: true,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      projectFolders,
+    });
+
+    // Empty Gamma folder is omitted; Beta comes before Alpha per folder order; Alpha keeps thread order.
+    expect(summarize(items)).toEqual([
+      "thread:pinned-alpha",
+      "folder:beta:1:open",
+      "thread:beta-1",
+      "folder:alpha:2:open",
+      "thread:alpha-1",
+      "thread:alpha-2",
+      "v2-snoozed-shelf",
+      "thread:snoozed-beta",
+      "v2-settled-shelf",
+      "thread:settled-alpha",
+    ]);
+  });
+
+  it("returns the flat active list unchanged when grouping is off", () => {
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      snoozedShelfExpanded: true,
+      settledShelfExpanded: true,
+    });
+    const withoutGrouping = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: true,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+    });
+    const withNullGrouping = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: true,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      projectFolders: null,
+    });
+
+    expect(summarize(withoutGrouping)).toEqual([
+      "thread:pinned-alpha",
+      "thread:alpha-1",
+      "thread:beta-1",
+      "thread:alpha-2",
+      "v2-snoozed-shelf",
+      "thread:snoozed-beta",
+      "v2-settled-shelf",
+      "thread:settled-alpha",
+    ]);
+    expect(summarize(withNullGrouping)).toEqual(summarize(withoutGrouping));
+  });
+
+  it("hides threads inside collapsed folders and compares folder items by content", () => {
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      snoozedShelfExpanded: false,
+      settledShelfExpanded: false,
+    });
+    const expanded = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: false,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: false,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      projectFolders,
+    });
+    const collapsed = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: false,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: false,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      projectFolders,
+      collapsedProjectGroups: new Set(["alpha"]),
+    });
+
+    expect(summarize(collapsed)).toEqual([
+      "thread:pinned-alpha",
+      "folder:beta:1:open",
+      "thread:beta-1",
+      "folder:alpha:2:collapsed",
+      "v2-snoozed-shelf",
+      "v2-settled-shelf",
+    ]);
+
+    const openAlpha = expanded.find((item) => item.key === "v2-project-folder:alpha")!;
+    const collapsedAlpha = collapsed.find((item) => item.key === "v2-project-folder:alpha")!;
+    expect(threadListV2ListItemsAreEqual(openAlpha, { ...openAlpha })).toBe(true);
+    expect(threadListV2ListItemsAreEqual(openAlpha, collapsedAlpha)).toBe(false);
+  });
+});

@@ -63,6 +63,7 @@ import {
 } from "../home/homeAgentFilter";
 import {
   buildHomeProjectScopes,
+  buildOrderedHomeProjectFolders,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
 } from "../home/homeThreadList";
@@ -77,6 +78,7 @@ import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColu
 import { useThreadRowLayout } from "./thread-row-layout";
 import {
   ThreadListV2PendingRow,
+  ThreadListV2ProjectFolderHeader,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
@@ -316,9 +318,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    groupByProject,
+    collapsedProjectGroups,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleGroupByProject,
+    toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
@@ -351,6 +357,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           ),
     [pendingTasks, providersByEnvironmentId, selectedAgentKey],
   );
+  const orderedProjectFolders = useMemo(
+    () =>
+      groupByProject && selectedProjectScope === null
+        ? buildOrderedHomeProjectFolders({ scopes: projectScopes, threads })
+        : null,
+    [groupByProject, selectedProjectScope, projectScopes, threads],
+  );
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
@@ -377,6 +390,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    projectFolders: orderedProjectFolders,
+    collapsedProjectGroups,
   });
   const listItems: readonly SidebarListItem[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
@@ -610,6 +625,22 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           />
         );
       }
+      case "v2-project-folder":
+        return (
+          <ThreadListV2ProjectFolderHeader
+            projectKey={item.projectKey}
+            title={item.title}
+            count={item.count}
+            collapsed={item.collapsed}
+            project={
+              projectByKey.get(
+                scopedProjectKey(item.representativeEnvironmentId, item.representativeProjectId),
+              ) ?? null
+            }
+            pane="sidebar"
+            onToggle={toggleProjectFolder}
+          />
+        );
       case "v2-working-shelf":
         return (
           <ThreadListV2WorkingShelfHeader
@@ -678,9 +709,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedEnvironmentId: options.selectedEnvironmentId,
             selectedProjectKey,
             selectedAgentKey,
+            groupByProject,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
             onAgentChange: setSelectedAgentKey,
+            onToggleGroupByProject: toggleGroupByProject,
           },
           messages,
         ),
