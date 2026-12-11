@@ -1,12 +1,17 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { VisitThreadInput } from "../operations/commands.ts";
 import { claimThreadOpen } from "./threadSearch.ts";
-import { createThreadVisitTracker, VISIT_DISPATCH_THROTTLE_MS } from "./threadVisits.ts";
+import {
+  createThreadVisitTracker,
+  isThreadNotificationHandled,
+  VISIT_DISPATCH_THROTTLE_MS,
+} from "./threadVisits.ts";
 
 const environmentId = EnvironmentId.make("env-visits");
 
@@ -312,4 +317,116 @@ it("retries rejected opens only once per connection generation", async () => {
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
   await vi.advanceTimersByTimeAsync(3 * VISIT_DISPATCH_THROTTLE_MS);
   expect(t.attempts).toHaveLength(2);
+});
+
+describe("isThreadNotificationHandled", () => {
+  const ts = (seconds: number) => DateTime.makeUnsafe(at(seconds));
+  const handled = (shell: Partial<Parameters<typeof isThreadNotificationHandled>[0]>) =>
+    isThreadNotificationHandled({ status: "completed", ...shell });
+
+  it("treats settled threads as handled regardless of visits or event times", () => {
+    expect(handled({ settledOverride: "settled" })).toBe(true);
+    expect(
+      handled({
+        settledOverride: "settled",
+        lastVisitedAt: null,
+        latestRunCompletedAt: ts(20),
+      }),
+    ).toBe(true);
+    expect(
+      handled({
+        settledOverride: "settled",
+        lastVisitedAt: ts(5),
+        latestRunCompletedAt: ts(20),
+        pendingRuntimeRequest: { createdAt: ts(25) },
+      }),
+    ).toBe(true);
+  });
+
+  it("returns false when not settled and lastVisitedAt is missing or neither event exists", () => {
+    expect(
+      handled({
+        settledOverride: null,
+        lastVisitedAt: undefined,
+        latestRunCompletedAt: ts(10),
+      }),
+    ).toBe(false);
+    expect(
+      handled({
+        settledOverride: "active",
+        lastVisitedAt: null,
+        pendingRuntimeRequest: { createdAt: ts(10) },
+      }),
+    ).toBe(false);
+    expect(
+      handled({
+        settledOverride: null,
+        lastVisitedAt: ts(30),
+        latestRunCompletedAt: null,
+        pendingRuntimeRequest: null,
+      }),
+    ).toBe(false);
+  });
+
+  it("compares lastVisitedAt against latestRunCompletedAt and pendingRuntimeRequest.createdAt", () => {
+    expect(
+      handled({
+        lastVisitedAt: ts(9),
+        latestRunCompletedAt: ts(10),
+      }),
+    ).toBe(false);
+    expect(
+      handled({
+        lastVisitedAt: ts(10),
+        latestRunCompletedAt: ts(10),
+      }),
+    ).toBe(true);
+    expect(
+      handled({
+        lastVisitedAt: ts(15),
+        pendingRuntimeRequest: { createdAt: ts(15) },
+      }),
+    ).toBe(true);
+    expect(
+      handled({
+        lastVisitedAt: ts(14),
+        pendingRuntimeRequest: { createdAt: ts(15) },
+      }),
+    ).toBe(false);
+    // When both exist, lastVisitedAt must cover the newer of the two.
+    expect(
+      handled({
+        lastVisitedAt: ts(15),
+        latestRunCompletedAt: ts(10),
+        pendingRuntimeRequest: { createdAt: ts(20) },
+      }),
+    ).toBe(false);
+    expect(
+      handled({
+        lastVisitedAt: ts(20),
+        latestRunCompletedAt: ts(10),
+        pendingRuntimeRequest: { createdAt: ts(20) },
+      }),
+    ).toBe(true);
+    expect(
+      handled({
+        lastVisitedAt: ts(15),
+        latestRunCompletedAt: ts(20),
+        pendingRuntimeRequest: { createdAt: ts(10) },
+      }),
+    ).toBe(false);
+    expect(
+      handled({
+        lastVisitedAt: ts(25),
+        latestRunCompletedAt: ts(20),
+        pendingRuntimeRequest: { createdAt: ts(10) },
+      }),
+    ).toBe(true);
+  });
+
+  it("treats a visited thread as handled once a newer run replaces the finished one", () => {
+    const running = { status: "running", latestRunCompletedAt: null } as const;
+    expect(handled({ ...running, lastVisitedAt: ts(10) })).toBe(true);
+    expect(handled({ ...running, lastVisitedAt: null })).toBe(false);
+  });
 });

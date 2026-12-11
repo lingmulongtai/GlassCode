@@ -1,5 +1,11 @@
 // @effect-diagnostics globalTimers:off globalDate:off - The tracker runs in atom subscriptions, outside an Effect runtime.
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
@@ -29,6 +35,33 @@ interface VisitedShell {
    * the dispatch and keep the thread marked Woke.
    */
   readonly wokeAt?: string | null | undefined;
+}
+
+export interface ThreadNotificationReadShell {
+  readonly status: OrchestrationV2ThreadShell["status"];
+  readonly settledOverride?: "settled" | "active" | null | undefined;
+  readonly lastVisitedAt?: DateTime.Utc | null | undefined;
+  readonly latestRunCompletedAt?: DateTime.Utc | null | undefined;
+  readonly pendingRuntimeRequest?: { readonly createdAt: DateTime.Utc } | null | undefined;
+}
+
+/**
+ * Whether a thread's latest alertable activity has already been seen or settled.
+ */
+export function isThreadNotificationHandled(shell: ThreadNotificationReadShell): boolean {
+  if (shell.settledOverride === "settled") return true;
+  if (shell.lastVisitedAt == null) return false;
+  const completedAtMs = shell.latestRunCompletedAt
+    ? DateTime.toEpochMillis(shell.latestRunCompletedAt)
+    : null;
+  const requestAtMs = shell.pendingRuntimeRequest
+    ? DateTime.toEpochMillis(shell.pendingRuntimeRequest.createdAt)
+    : null;
+  // A newer run clears the completion time, leaving nothing to announce until it ends.
+  if (completedAtMs === null && requestAtMs === null)
+    return shell.status !== "completed" && shell.status !== "failed";
+  const latestEventAtMs = Math.max(completedAtMs ?? -Infinity, requestAtMs ?? -Infinity);
+  return DateTime.toEpochMillis(shell.lastVisitedAt) >= latestEventAtMs;
 }
 
 export interface ThreadVisitTrackerOptions {
