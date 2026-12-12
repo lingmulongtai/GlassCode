@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.39)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.40)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **Smoother Loading, Clearer Chats & Project Folders (`v2.4.40`)**: Opening a chat shows a spinner instead of empty placeholder boxes (every loading screen now spins), switching computers in the system monitor fades without a flicker, agent command/tool rows get a subtle tint and copy/share buttons look like buttons, the composer becomes clear refracting Liquid Glass like the header, and the Chats list groups active chats into collapsible project folders (toggle in the list filter menu).
 - **Notifications That Clear Themselves (`v2.4.39`)**: Reading or settling a thread on any connected device clears its notification (a suspended app catches up the next time it opens), each thread keeps only its latest alert, and usage and limit-reset alerts share one group that clears when the app opens.
 - **On-Device Offline Speech Recognition & Cohere Transcribe 2 (`v2.4.38`)**: Embeds `transcribe.cpp v0.6.0` on 64-bit Android (`arm64-v8a` / `x86_64`) for private CPU dictation without Google voice services, adds **Settings > Voice > Model** with CPU-ranked recommendations (`Cohere Transcribe 2 Nano` Q4/Q8, `SenseVoice Small`, `Canary 180M Flash`, `Fun-ASR Nano Multilingual`), resumable SHA-256-verified downloads, idle unload, one-tap fallback to System speech recognition, 10-locale translations, and upgrades the server catalog to `transcribe-cpp@0.6.0` with `Cohere Transcribe 2` & `Cohere Transcribe 2 Nano`.
 - **Prism Terminal (`>_`) App Icons & Brand Marks (`v2.4.37`)**: Replaces all GlassCode app icons, Android Adaptive Icons, Material You monochrome icon, Android 12+ splash artwork, notification badges, widget SVG, and in-app brand marks with the Liquid Glass Prism Terminal (`>_`) identity.
@@ -258,7 +259,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.39.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.40.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally

@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.39"
+            VERSION="2.4.40"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -387,6 +387,7 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
+          - **Smoother Loading, Clearer Chats & Project Folders**: Opening a chat shows a spinner instead of empty placeholder boxes (every loading screen now spins), switching computers in the system monitor fades without a flicker, agent command/tool rows get a subtle tint and copy/share buttons look like buttons, the composer becomes clear refracting Liquid Glass like the header, and the Chats list groups active chats into collapsible project folders (toggle in the list filter menu).
           - **Notifications That Clear Themselves**: Reading or settling a thread on any connected device clears its notification (a suspended app catches up the next time it opens), each thread keeps only its latest alert, and usage and limit-reset alerts share one group that clears when the app opens.
           - **On-Device Offline Speech Recognition (\`Cohere Transcribe 2 Nano\` & GGUF Models)**: Embeds \`transcribe.cpp v0.6.0\` on 64-bit Android (\`arm64-v8a\` / \`x86_64\`) with an in-app **Settings → Voice → Model** picker (\`Cohere Transcribe 2 Nano\` Q4/Q8, \`SenseVoice Small\`, \`Canary 180M Flash\`, \`Fun-ASR Nano Multilingual\`), resumable SHA-256-verified downloads, idle memory unload, one-tap switch back to System speech recognition, full 10-locale translations, and upgraded server \`transcribe-cpp@0.6.0\` / \`Cohere Transcribe 2\` catalog support.
           - **Prism Terminal (\`>_\`) Visual Refresh**: Replaces all GlassCode launcher icons (Prod/Dev/Nightly), Android Adaptive Icon foreground/background layers, Material You monochrome mark, Android 12+ splash screens, notification drawables, widget mark, and in-app header brand mark with the new Liquid Glass Prism Terminal (\`>_\`) design (app name stays \`GlassCode\`).
