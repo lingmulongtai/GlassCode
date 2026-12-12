@@ -62,10 +62,19 @@ function sameEntryKeys(
   return a.length === b.length && a.every((entry, index) => entry.key === b[index]?.key);
 }
 
+// Search pickers draw their own bar with the search field; the shared bar would cover it.
+const SETTINGS_SEARCH_PICKER_ROUTES = new Set([
+  "SettingsVoiceModels",
+  "SettingsDeviceVoiceModels",
+  "SettingsVoiceCleanupModel",
+]);
+
 function usesStationaryCompactWorkspaceHeader(routeName: string): boolean {
   return (
     routeName === "Home" ||
-    (isSettingsRoute(routeName) && routeName !== "SettingsLegal") ||
+    (isSettingsRoute(routeName) &&
+      routeName !== "SettingsLegal" &&
+      !SETTINGS_SEARCH_PICKER_ROUTES.has(routeName)) ||
     routeName === "Thread" ||
     routeName === "NewTaskProject"
   );
