@@ -53,6 +53,12 @@ class T3AgentNotificationsModule : Module() {
       }
     }
 
+    AsyncFunction("setNotificationLargeIcon") { tag: String, uri: String, postedSinceMs: Double ->
+      appContext.reactContext?.let {
+        NotificationLargeIcon.apply(it, tag, uri, postedSinceMs.toLong())
+      } ?: false
+    }
+
     Function("clear") {
       appContext.reactContext?.let { AgentNotifications.clear(it) }
     }
