@@ -68,17 +68,46 @@ const SURFACE_CLASS_NAMES = {
  * wallpaper and publish their live content RenderNode so pinned headers and floating tabs refract
  * scrolling cards in real time. Conversation canvases apply a subtle reading veil for legibility.
  */
+type DeferredBackdropScope = { readonly active: boolean; readonly veil: string };
+
+const DeferredBackdropScopeContext = createContext<DeferredBackdropScope | null>(null);
+
+/**
+ * Publishes only its children as the CONTENT backdrop. Glass that must refract this content
+ * (the thread composer) renders as a sibling: glass inside a scope would record itself.
+ */
+export function GlassBackdropScope({ children }: { readonly children: ReactNode }) {
+  const deferred = use(DeferredBackdropScopeContext);
+  if (!deferred) return children;
+  return (
+    <T3GlassBackdropScopeView
+      active={deferred.active}
+      veilColor={nativeArgbColor(deferred.veil)}
+      style={{ flex: 1 }}
+    >
+      <GlassBackdropScopeHostedContext value={true}>
+        <View collapsable={false} style={{ flex: 1, backgroundColor: deferred.veil }}>
+          {children}
+        </View>
+      </GlassBackdropScopeHostedContext>
+    </T3GlassBackdropScopeView>
+  );
+}
+
 export function ScreenContent({
   children,
   surface = "sheet",
   insetHorizontal,
   fitToContents = false,
+  deferBackdropScope = false,
   onLayout,
 }: {
   readonly children: ReactNode;
   readonly surface?: keyof typeof SURFACE_CLASS_NAMES;
   readonly insetHorizontal?: boolean;
   readonly fitToContents?: boolean;
+  /** A descendant `GlassBackdropScope` publishes the content instead of this whole body. */
+  readonly deferBackdropScope?: boolean;
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
@@ -115,6 +144,8 @@ export function ScreenContent({
           : "rgba(235, 240, 248, 0.58)"
         : "transparent";
 
+  const ownsScope = !fitToContents && !hostedBackdropScope && !inSheet;
+  const defers = ownsScope && deferBackdropScope;
   const content = (
     <View
       collapsable={false}
@@ -124,14 +155,24 @@ export function ScreenContent({
         flexGrow: fitToContents ? 0 : 1,
         flexBasis: fitToContents ? "auto" : 0,
         marginHorizontal: (insetHorizontal ?? layout.usesSplitView) ? 4 : 0,
-        backgroundColor: androidSurfaceBackground,
+        backgroundColor: defers ? "transparent" : androidSurfaceBackground,
       }}
     >
       {children}
     </View>
   );
 
-  if (fitToContents || hostedBackdropScope || inSheet) {
+  if (defers) {
+    return (
+      <DeferredBackdropScopeContext
+        value={{ active: isScreenFocused && isTabActive, veil: androidSurfaceBackground }}
+      >
+        {content}
+      </DeferredBackdropScopeContext>
+    );
+  }
+
+  if (!ownsScope) {
     return content;
   }
 

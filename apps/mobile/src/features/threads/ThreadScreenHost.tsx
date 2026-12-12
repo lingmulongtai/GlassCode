@@ -127,7 +127,7 @@ function ThreadScreenOutlet() {
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
   const body = (
-    <ScreenContent surface="canvas">
+    <ScreenContent surface="canvas" deferBackdropScope={screenProps !== null}>
       {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}
     </ScreenContent>
   );
