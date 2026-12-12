@@ -14,6 +14,7 @@ import {
   PullRequestFilesViewedResult,
   PullRequestLinkedThreadsResult,
   type EnvironmentId,
+  type GitHubActionsRunInput,
   type PullRequestActor,
   type PullRequestActionInput,
   type PullRequestListInput,
@@ -1202,6 +1203,29 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       },
     ),
   );
+  const actionsRunQuery = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:pull-requests:actions-run",
+    tag: WS_METHODS.pullRequestsActionsRun,
+    staleTimeMs: 10_000,
+  });
+  const actionsRun = ({
+    environmentId,
+    input: { projectId, host, owner, repo, runId, attempt },
+  }: {
+    readonly environmentId: EnvironmentId;
+    readonly input: GitHubActionsRunInput;
+  }) =>
+    actionsRunQuery({
+      environmentId,
+      input: {
+        ...(projectId === undefined ? {} : { projectId }),
+        ...(host === undefined ? {} : { host }),
+        owner,
+        repo,
+        runId,
+        ...(attempt === undefined ? {} : { attempt }),
+      },
+    });
   const acceptEdit = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
@@ -1579,6 +1603,17 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       execute: (input) => routedRequest(WS_METHODS.pullRequestsSetReaction, input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
+    }),
+    actionsRun,
+    rerunActionsFailedJobs: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:rerun-actions-failed-jobs",
+      tag: WS_METHODS.pullRequestsRerunActionsFailedJobs,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: (target, registry) =>
+        Effect.sync(() => {
+          registry.refresh(actionsRun(target));
+        }),
     }),
     /**
      * A separate request rather than a flag on a read, so only a person's refresh spends
