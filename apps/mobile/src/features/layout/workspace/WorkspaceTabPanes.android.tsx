@@ -80,19 +80,38 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     setVisited([...visited, props.selected]);
   }
   const [preloadAdjacent, setPreloadAdjacent] = useState(false);
+  // Only the panes a transition shows are unfrozen: revealing every visited tab at once
+  // re-mounts their native views in one frame and stalls the slide.
   const [transitioningState, setTransitioningState] = useState<{
     readonly selected: Tab;
     readonly active: boolean;
-  }>(() => ({ selected: props.selected, active: false }));
+    readonly from: Tab | null;
+    readonly swiping: boolean;
+  }>(() => ({ selected: props.selected, active: false, from: null, swiping: false }));
   if (transitioningState.selected !== props.selected) {
-    setTransitioningState({ selected: props.selected, active: true });
+    setTransitioningState({
+      selected: props.selected,
+      active: true,
+      from: transitioningState.selected,
+      swiping: transitioningState.swiping,
+    });
   }
   const isTransitioning = transitioningState.active;
+  const fromIndex =
+    transitioningState.from === null ? -1 : trackTabs.indexOf(transitioningState.from);
+  const isShownInTransition = (index: number) =>
+    isTransitioning &&
+    ((transitioningState.swiping && Math.abs(index - selectedIndex) <= 1) ||
+      (index === fromIndex && Math.abs(fromIndex - selectedIndex) === 1));
   const beginTransition = () => {
-    setTransitioningState((current) => (current.active ? current : { ...current, active: true }));
+    setTransitioningState((current) =>
+      current.active && current.swiping ? current : { ...current, active: true, swiping: true },
+    );
   };
   const endTransition = () => {
-    setTransitioningState((current) => (current.active ? { ...current, active: false } : current));
+    setTransitioningState((current) =>
+      current.active ? { ...current, active: false, from: null, swiping: false } : current,
+    );
   };
   const finishProgrammaticTransition = useEffectEvent(endTransition);
 
@@ -101,6 +120,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const [viewportWidth, setViewportWidth] = useState(0);
   const widthSv = useSharedValue(0);
   const progressSv = useSharedValue(selectedIndex);
+  const trackOpacitySv = useSharedValue(1);
   const dragStartProgress = useSharedValue(selectedIndex);
   const selectedIndexSv = useSharedValue(selectedIndex);
   const pendingSwipeTargetSv = useSharedValue(-1);
@@ -136,8 +156,25 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       const timer = setTimeout(() => finishProgrammaticTransition(), 0);
       return () => clearTimeout(timer);
     }
-    const baseMs = Math.min(460, Math.max(220, Math.round(distance * 210)));
-    const duration = scaleAnimationDuration(baseMs, animationSpeed);
+    if (distance > 1.5) {
+      // Sliding across several tabs would reveal (and re-mount) every pane in between.
+      const duration = scaleAnimationDuration(180, animationSpeed);
+      cancelAnimation(progressSv);
+      progressSv.set(selectedIndex);
+      pulseNativeGlassBackdrop(duration + 140);
+      trackOpacitySv.set(0.35);
+      trackOpacitySv.set(
+        withTiming(
+          1,
+          { duration, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System },
+          (finished) => {
+            if (finished) runOnJS(finishProgrammaticTransition)();
+          },
+        ),
+      );
+      return;
+    }
+    const duration = scaleAnimationDuration(220, animationSpeed);
     pulseNativeGlassBackdrop(duration + 140);
     progressSv.set(
       withTiming(
@@ -154,7 +191,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
         },
       ),
     );
-  }, [animationSpeed, pendingSwipeTargetSv, progressSv, selectedIndex]);
+  }, [animationSpeed, pendingSwipeTargetSv, progressSv, selectedIndex, trackOpacitySv]);
 
   const publishPosition = (value: number) => {
     if (props.swipeEnabled) {
@@ -285,6 +322,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     if (widthSv.value <= 0) return {};
     const sign = isRtl ? 1 : -1;
     return {
+      opacity: trackOpacitySv.value,
       transform: [{ translateX: sign * progressSv.value * widthSv.value }],
     };
   });
@@ -368,7 +406,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
           {trackTabs.map((tab, index) => {
             const mounted = visited.includes(tab) || visibleTrackIndices.has(index);
             const isActive = tab === props.selected;
-            const isRestingHidden = !isActive && !isTransitioning;
+            const isRestingHidden = !isActive && !isShownInTransition(index);
             return (
               <View
                 key={tab}
