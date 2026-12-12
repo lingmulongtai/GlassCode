@@ -59,6 +59,7 @@ export interface NativeGlassSurfaceProps extends ViewProps {
   readonly tuningGroup?: GlassSurfaceGroup;
   readonly backdropChannel?: "wallpaper" | "content" | "none";
   readonly nested?: boolean;
+  readonly sampleSiblingScopes?: boolean;
   readonly headerScrim?: boolean;
   readonly allowAsymmetricCorners?: boolean;
   readonly cornerRadius?: number;

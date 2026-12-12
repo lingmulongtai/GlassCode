@@ -145,7 +145,9 @@ export function ScreenContent({
         : "transparent";
 
   const ownsScope = !fitToContents && !hostedBackdropScope && !inSheet;
-  const defers = ownsScope && deferBackdropScope;
+  // Deferred scopes mount even inside a pane-wide scope: the composer can only refract a scope
+  // that does not contain it.
+  const defers = deferBackdropScope && !fitToContents && !inSheet;
   const content = (
     <View
       collapsable={false}

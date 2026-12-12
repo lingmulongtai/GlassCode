@@ -52,7 +52,7 @@ vi.mock("./RoutedFormSheetContext", () => ({
 }));
 
 import { GlassBackdropScopeHostedContext } from "./GlassHeaderOverlayContext";
-import { ScreenContent } from "./ScreenContent";
+import { GlassBackdropScope, ScreenContent } from "./ScreenContent";
 
 afterEach(() => {
   harness.os = "android";
@@ -86,4 +86,20 @@ it("skips mounting T3GlassBackdropScopeView when already inside a hosted backdro
 
   expect(countBackdropScopes(markup)).toBe(0);
   expect(markup).toContain("Hosted");
+});
+
+it("mounts a deferred feed scope inside a hosted pane so the sibling composer can refract it", () => {
+  const markup = renderToStaticMarkup(
+    <GlassBackdropScopeHostedContext value={true}>
+      <ScreenContent surface="canvas" deferBackdropScope>
+        <GlassBackdropScope>
+          <span data-feed="true">Feed</span>
+        </GlassBackdropScope>
+        <span data-composer="true">Composer</span>
+      </ScreenContent>
+    </GlassBackdropScopeHostedContext>,
+  );
+
+  expect(countBackdropScopes(markup)).toBe(1);
+  expect(markup).toContain("Composer");
 });

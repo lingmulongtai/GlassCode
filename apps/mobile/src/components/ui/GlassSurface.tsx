@@ -54,6 +54,8 @@ interface GlassSurfaceProps extends ViewProps {
   readonly shaderRimShine?: number;
   readonly saturation?: number;
   readonly forceNested?: boolean;
+  /** Android: refract sibling content scopes even inside a pane-wide backdrop scope. */
+  readonly sampleSiblingScopes?: boolean;
 }
 
 export function GlassSurface({
@@ -82,6 +84,7 @@ export function GlassSurface({
   shaderRimShine = 0.14,
   saturation = 1.12,
   forceNested,
+  sampleSiblingScopes = false,
   className,
   style,
   ...props
@@ -150,6 +153,7 @@ export function GlassSurface({
             tuningGroup={tuningGroup}
             backdropChannel={nested ? "none" : backdropChannel}
             nested={nested}
+            sampleSiblingScopes={sampleSiblingScopes}
             headerScrim={headerScrim}
             allowAsymmetricCorners={allowAsymmetricCorners}
             cornerRadius={resolvedRadius}

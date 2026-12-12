@@ -219,6 +219,7 @@ export function ComposerSurface(props: {
         tuningGroup="controls"
         backdropChannel="content"
         forceNested={false}
+        sampleSiblingScopes
         cornerRadius={targetBorderRadius || 27}
         blurRadius={4}
         refraction={0.45}
