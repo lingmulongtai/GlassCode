@@ -21,7 +21,8 @@ export type ThreadAlertRow = Pick<
   | "archivedAt"
   | "settledOverride"
   | "lastVisitedAt"
->;
+> &
+  Partial<Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom">>;
 
 export const POST_ALERT_SWEEP_WINDOW_MS = 10_000;
 
@@ -260,7 +261,12 @@ export function collectThreadNotificationEvents(input: {
       if (event.kind === "completion" || event.kind === "failure") {
         completedEnvs.add(source.environmentId);
       }
+      // A subagent or delegated task finishing is its parent's business; its questions still alert.
+      const childRunEnded =
+        (event.kind === "completion" || event.kind === "failure") &&
+        (thread.lineage?.relationshipToParent === "subagent" || thread.delegatedFrom != null);
       if (
+        !childRunEnded &&
         !source.remotePushHandlesAlerts &&
         deviceEnabled &&
         notificationEnabled(input.preferences, event.kind) &&

@@ -196,6 +196,59 @@ describe("collectThreadNotificationEvents", () => {
     expect(replay.alerts).toEqual([]);
   });
 
+  it("stays quiet when a subagent or delegated task finishes but still alerts its questions", () => {
+    const subagent: ThreadAlertRow = {
+      ...running,
+      lineage: {
+        rootThreadId: running.id,
+        parentThreadId: running.id,
+        relationshipToParent: "subagent",
+      },
+    };
+    const delegated: ThreadAlertRow = {
+      ...running,
+      id: ThreadId.make("delegated"),
+      delegatedFrom: { environmentId: envId, threadId: running.id, title: "Parent" },
+    };
+    const lastLiveThreads = new Map<EnvironmentId, Map<ThreadId, ThreadAlertRow>>([
+      [
+        envId,
+        new Map([
+          [subagent.id, subagent],
+          [delegated.id, delegated],
+        ]),
+      ],
+    ]);
+    const batch = collectThreadNotificationEvents({
+      sources: [
+        {
+          environmentId: envId,
+          isLive: true,
+          threads: [
+            { ...subagent, status: "completed" },
+            {
+              ...delegated,
+              pendingRuntimeRequest: {
+                id: RuntimeRequestId.make("delegated-question"),
+                kind: "user_input",
+                createdAt: DateTime.makeUnsafe(now),
+              },
+            },
+          ],
+          remotePushHandlesAlerts: false,
+        },
+      ],
+      lastLiveThreads,
+      deliveredAlertKeys: new Set(),
+      preferences: {},
+      now,
+    });
+    expect(batch.alerts.map((alert) => [alert.threadId, alert.kind])).toEqual([
+      [delegated.id, "input"],
+    ]);
+    expect(batch.completedEnvironmentIds).toEqual([envId]);
+  });
+
   it("respects per-kind toggles and remote push ownership while still tracking completions", () => {
     const lastLiveThreads = new Map<EnvironmentId, Map<ThreadId, ThreadAlertRow>>([
       [envId, new Map([[running.id, running]])],
