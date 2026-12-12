@@ -97,6 +97,7 @@ import {
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
+import { GitHubActionsRun, GitHubActionsRunInput } from "./githubActions.ts";
 import { GitHubDashboardInput, GitHubDashboardResult } from "./githubDashboard.ts";
 import {
   AuthAccessStreamError,
@@ -699,6 +700,8 @@ export const WS_METHODS = {
   pullRequestsDetail: "pullRequests.detail",
   pullRequestsPreview: "pullRequests.preview",
   pullRequestsChecks: "pullRequests.checks",
+  pullRequestsActionsRun: "pullRequests.actionsRun",
+  pullRequestsRerunActionsFailedJobs: "pullRequests.rerunActionsFailedJobs",
   pullRequestsActivity: "pullRequests.activity",
   pullRequestsReviewGuide: "pullRequests.reviewGuide",
   pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
@@ -1381,6 +1384,21 @@ const WsPullRequestsChecksRpc = Rpc.make(WS_METHODS.pullRequestsChecks, {
   success: Schema.NullOr(PullRequestChecks),
   error: PullRequestRpcError,
 });
+
+const WsPullRequestsActionsRunRpc = Rpc.make(WS_METHODS.pullRequestsActionsRun, {
+  payload: GitHubActionsRunInput,
+  success: GitHubActionsRun,
+  error: PullRequestRpcError,
+});
+
+const WsPullRequestsRerunActionsFailedJobsRpc = Rpc.make(
+  WS_METHODS.pullRequestsRerunActionsFailedJobs,
+  {
+    payload: GitHubActionsRunInput,
+    success: Schema.Void,
+    error: PullRequestRpcError,
+  },
+);
 
 const WsPullRequestsActivityRpc = Rpc.make(WS_METHODS.pullRequestsActivity, {
   payload: PullRequestRef,
@@ -2714,6 +2732,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsDetailRpc,
   WsPullRequestsPreviewRpc,
   WsPullRequestsChecksRpc,
+  WsPullRequestsActionsRunRpc,
+  WsPullRequestsRerunActionsFailedJobsRpc,
   WsPullRequestsActivityRpc,
   WsPullRequestsReviewGuideRpc,
   WsPullRequestsGenerateReviewGuideRpc,
