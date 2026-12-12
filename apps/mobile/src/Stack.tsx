@@ -139,6 +139,7 @@ import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRoute
 import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import { SettingsDeviceVoiceModelsRouteScreen } from "./features/settings/SettingsDeviceVoiceModelsRouteScreen";
+import { SettingsVoiceCleanupModelRouteScreen } from "./features/settings/SettingsVoiceCleanupModelRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
   SettingsOpenSourceLicensesRouteScreen,
@@ -393,6 +394,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsDeviceVoiceModels: createNativeStackScreen({
     screen: SettingsDeviceVoiceModelsRouteScreen,
+    options: SEARCH_SHEET_ROUTE,
+  }),
+  SettingsVoiceCleanupModel: createNativeStackScreen({
+    screen: SettingsVoiceCleanupModelRouteScreen,
     options: SEARCH_SHEET_ROUTE,
   }),
   SettingsFollowUp: createNativeStackScreen({

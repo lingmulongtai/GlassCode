@@ -30,6 +30,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { ListRow } from "../../components/ui/ListRow";
+import { VoiceCleanupModelRow } from "./SettingsVoiceCleanupModelRouteScreen";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListSection } from "../../components/ui/ListSection";
@@ -496,6 +497,13 @@ export function SettingsVoiceRouteScreen() {
               disabled={!ready}
               onToggle={(speechCleanupGrantId) => void savePreferences({ speechCleanupGrantId })}
             />
+          ) : null}
+          {grant && grantEnvironment && preferences.speechCleanupGrantId === grant.id ? (
+            <VoiceCleanupModelRow environmentId={grantEnvironment.environmentId} />
+          ) : !grant &&
+            savedDeviceCleanupId &&
+            savedDeviceCleanupId === deviceCleanupEnvironment?.environmentId ? (
+            <VoiceCleanupModelRow environmentId={savedDeviceCleanupId} />
           ) : null}
         </SettingsSection>
         {permission === "ask" || permission === "denied" ? (
