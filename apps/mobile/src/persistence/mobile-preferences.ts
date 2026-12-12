@@ -289,6 +289,8 @@ export interface Preferences {
   readonly asciiAnimals?: AsciiAnimalsSettings;
   /** GlassCode GitHub Release version dismissed with "Not now" until the next manual check. */
   readonly skippedGlassCodeUpdateVersion?: string | null;
+  /** Last GlassCode app version whose What's new sheet was seen (or recorded on fresh install). */
+  readonly lastSeenGlassCodeVersion?: string | null;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -414,6 +416,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     wallpaperUpdatedAt?: number;
     asciiAnimals?: AsciiAnimalsSettings;
     skippedGlassCodeUpdateVersion?: string | null;
+    lastSeenGlassCodeVersion?: string | null;
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -776,6 +779,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     parsed.skippedGlassCodeUpdateVersion.trim().length > 0
   ) {
     preferences.skippedGlassCodeUpdateVersion = parsed.skippedGlassCodeUpdateVersion.trim();
+  }
+  if (parsed.lastSeenGlassCodeVersion === null) {
+    preferences.lastSeenGlassCodeVersion = null;
+  } else if (
+    typeof parsed.lastSeenGlassCodeVersion === "string" &&
+    parsed.lastSeenGlassCodeVersion.trim().length > 0
+  ) {
+    preferences.lastSeenGlassCodeVersion = parsed.lastSeenGlassCodeVersion.trim();
   }
   return preferences;
 }

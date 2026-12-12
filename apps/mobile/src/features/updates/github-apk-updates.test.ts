@@ -12,7 +12,9 @@ vi.mock("../../native/T3LiquidGlass", () => ({
 }));
 
 import {
+  fetchGitHubReleaseNotesForVersion,
   GLASSCODE_RELEASES_PAGE_URL,
+  glassCodeReleaseByTagApiUrl,
   isNewerStableVersion,
   isTrustedGlassCodeApkUrl,
   parseGitHubReleaseUpdate,
@@ -64,6 +66,7 @@ describe("github-apk-updates", () => {
       {
         tag_name: "v2.5.0",
         html_url: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.5.0",
+        body: "### What's New in v2.5.0\n- **Changelog**: Shown in-app before updating.",
         draft: false,
         prerelease: false,
         assets: [
@@ -84,6 +87,7 @@ describe("github-apk-updates", () => {
       expect(result.update.version).toBe("2.5.0");
       expect(result.update.artifact?.assetName).toBe("GlassCode-v2.5.0.apk");
       expect(result.update.artifact?.sha256).toBe("a".repeat(64));
+      expect(result.update.releaseNotes).toBe("- **Changelog**: Shown in-app before updating.");
     }
   });
 
@@ -108,6 +112,7 @@ describe("github-apk-updates", () => {
         downloadUrl: GLASSCODE_RELEASES_PAGE_URL,
         checksumsUrl: null,
         artifact: null,
+        releaseNotes: null,
       },
     });
   });
@@ -153,5 +158,42 @@ describe("github-apk-updates", () => {
       })) as unknown as typeof fetch);
       expect(resolved).toBe(expectedHex);
     }
+  });
+
+  it("fetches release notes for a specific version tag and handles offline failures", async () => {
+    expect(glassCodeReleaseByTagApiUrl("2.4.41")).toBe(
+      "https://api.github.com/repos/lingmulongtai/GlassCode/releases/tags/v2.4.41",
+    );
+    expect(glassCodeReleaseByTagApiUrl("2.4.0-dev")).toBeNull();
+
+    const loaded = await fetchGitHubReleaseNotesForVersion("2.4.41", (async (url: string) => {
+      expect(url).toBe(
+        "https://api.github.com/repos/lingmulongtai/GlassCode/releases/tags/v2.4.41",
+      );
+      return {
+        ok: true,
+        json: async () => ({
+          tag_name: "v2.4.41",
+          html_url: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.41",
+          draft: false,
+          body: "### What's New in v2.4.41\n- **Dark mode**: Forced everywhere.",
+        }),
+      };
+    }) as unknown as typeof fetch);
+
+    expect(loaded).toEqual({
+      kind: "loaded",
+      notes: {
+        version: "2.4.41",
+        tagName: "v2.4.41",
+        releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.41",
+        changelog: "- **Dark mode**: Forced everywhere.",
+      },
+    });
+
+    const offline = await fetchGitHubReleaseNotesForVersion("2.4.41", (async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch);
+    expect(offline).toEqual({ kind: "unavailable" });
   });
 });

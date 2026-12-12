@@ -7,11 +7,13 @@ import {
   type ApkDownloadNotificationOptions,
   type DownloadedAndroidApk,
 } from "../../native/T3LiquidGlass";
+import { extractReleaseChangelog, normalizeReleaseVersion } from "./release-notes";
 
 export const GLASSCODE_REPOSITORY = "lingmulongtai/GlassCode";
 export const GLASSCODE_PROJECT_URL = `https://github.com/${GLASSCODE_REPOSITORY}`;
 export const GLASSCODE_RELEASES_PAGE_URL = `${GLASSCODE_PROJECT_URL}/releases/latest`;
 export const GLASSCODE_LATEST_RELEASE_API_URL = `https://api.github.com/repos/${GLASSCODE_REPOSITORY}/releases/latest`;
+const GLASSCODE_RELEASE_BY_TAG_API_PREFIX = `https://api.github.com/repos/${GLASSCODE_REPOSITORY}/releases/tags/`;
 const TRUSTED_RELEASE_PATH_PREFIX = `/${GLASSCODE_REPOSITORY}/releases/`;
 const CHECKSUMS_ASSET_NAME = "SHA256SUMS.txt";
 
@@ -35,7 +37,19 @@ export interface AvailableGitHubApkUpdate {
   readonly downloadUrl: string;
   readonly checksumsUrl: string | null;
   readonly artifact: GitHubReleaseApkArtifact | null;
+  readonly releaseNotes: string | null;
 }
+
+export interface GitHubReleaseNotes {
+  readonly version: string;
+  readonly tagName: string;
+  readonly releasePageUrl: string;
+  readonly changelog: string | null;
+}
+
+export type FetchGitHubReleaseNotesResult =
+  | { readonly kind: "loaded"; readonly notes: GitHubReleaseNotes }
+  | { readonly kind: "unavailable" };
 
 export type GitHubApkUpdateCheckResult =
   | { readonly kind: "available"; readonly update: AvailableGitHubApkUpdate }
@@ -59,6 +73,7 @@ interface GitHubReleaseAssetPayload {
 interface GitHubReleasePayload {
   readonly tag_name?: unknown;
   readonly html_url?: unknown;
+  readonly body?: unknown;
   readonly draft?: unknown;
   readonly prerelease?: unknown;
   readonly assets?: unknown;
@@ -230,6 +245,10 @@ export function parseGitHubReleaseUpdate(
     if (selected) break;
   }
 
+  const releaseNotes = extractReleaseChangelog(
+    typeof release.body === "string" ? release.body : null,
+  );
+
   return {
     kind: "available",
     update: {
@@ -239,8 +258,75 @@ export function parseGitHubReleaseUpdate(
       downloadUrl: selected?.downloadUrl ?? releasePageUrl,
       checksumsUrl,
       artifact: selected,
+      releaseNotes,
     },
   };
+}
+
+export function glassCodeReleaseTagPageUrl(version: string): string {
+  const normalized = normalizeReleaseVersion(version);
+  if (!normalized || !stableVersionParts(normalized)) {
+    return GLASSCODE_RELEASES_PAGE_URL;
+  }
+  return `${GLASSCODE_PROJECT_URL}/releases/tag/v${normalized}`;
+}
+
+export function glassCodeReleaseByTagApiUrl(version: string): string | null {
+  const normalized = normalizeReleaseVersion(version);
+  if (!normalized || !stableVersionParts(normalized)) return null;
+  return `${GLASSCODE_RELEASE_BY_TAG_API_PREFIX}v${normalized}`;
+}
+
+export function parseGitHubReleaseNotes(
+  payload: unknown,
+  requestedVersion: string,
+): FetchGitHubReleaseNotesResult {
+  if (!payload || typeof payload !== "object") return { kind: "unavailable" };
+  const release = payload as GitHubReleasePayload;
+  if (release.draft === true) return { kind: "unavailable" };
+  const normalizedRequested = normalizeReleaseVersion(requestedVersion);
+  const rawTagName = typeof release.tag_name === "string" ? release.tag_name.trim() : "";
+  const version = normalizeReleaseVersion(rawTagName) ?? normalizedRequested;
+  if (!version || !stableVersionParts(version)) return { kind: "unavailable" };
+
+  const tagName = rawTagName || `v${version}`;
+  const releasePageUrl =
+    trustedGlassCodeReleaseUrl(typeof release.html_url === "string" ? release.html_url : null) ??
+    glassCodeReleaseTagPageUrl(version);
+  const changelog = extractReleaseChangelog(typeof release.body === "string" ? release.body : null);
+
+  return {
+    kind: "loaded",
+    notes: {
+      version,
+      tagName,
+      releasePageUrl,
+      changelog,
+    },
+  };
+}
+
+export async function fetchGitHubReleaseNotesForVersion(
+  version: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<FetchGitHubReleaseNotesResult> {
+  const apiUrl = glassCodeReleaseByTagApiUrl(version);
+  const normalized = normalizeReleaseVersion(version);
+  if (!apiUrl || !normalized) return { kind: "unavailable" };
+  try {
+    const response = await fetchImpl(apiUrl, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2026-03-10",
+        "User-Agent": `GlassCode-Android/${normalized}`,
+      },
+    });
+    if (!response.ok) return { kind: "unavailable" };
+    const payload = (await response.json()) as unknown;
+    return parseGitHubReleaseNotes(payload, normalized);
+  } catch {
+    return { kind: "unavailable" };
+  }
 }
 
 export async function checkForGitHubApkUpdate(

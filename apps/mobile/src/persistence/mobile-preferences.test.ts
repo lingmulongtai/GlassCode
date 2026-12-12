@@ -176,4 +176,20 @@ describe("mobile voice preferences persistence", () => {
       expect(yield* systemStore.load).toEqual({ themeMode: "dark", baseFontSize: 16 });
     }),
   );
+
+  it.effect("persists and sanitizes lastSeenGlassCodeVersion", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({ lastSeenGlassCodeVersion: " 2.4.41 " });
+      expect(yield* store.load).toEqual({ lastSeenGlassCodeVersion: "2.4.41" });
+
+      yield* store.savePatch({ lastSeenGlassCodeVersion: null });
+      expect(yield* store.load).toEqual({ lastSeenGlassCodeVersion: null });
+
+      const blankStore = yield* makeStore(
+        JSON.stringify({ lastSeenGlassCodeVersion: "   ", baseFontSize: 16 }),
+      );
+      expect(yield* blankStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
 });
