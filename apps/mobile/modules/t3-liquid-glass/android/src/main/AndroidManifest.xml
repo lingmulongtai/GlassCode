@@ -1,8 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
   <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
   <application>
+    <service
+      android:name="expo.modules.t3liquidglass.GlassCodeApkDownloadService"
+      android:exported="false"
+      android:foregroundServiceType="dataSync" />
     <receiver
       android:name="expo.modules.t3liquidglass.GlassCodeApkInstallReceiver"
       android:exported="false" />

@@ -245,6 +245,41 @@ class GlassLogicTest {
   }
 
   @Test
+  fun apkDownloadNotificationThrottleEnforcesOneSecondIntervalAndFormatting() {
+    var now = 1_000L
+    val throttle = DownloadNotificationThrottle(minIntervalMs = 1_000L, clockMillis = { now })
+
+    assertTrue(throttle.shouldPost(0))
+    now += 400L
+    assertFalse(throttle.shouldPost(15))
+    now += 600L
+    assertTrue(throttle.shouldPost(25))
+    now += 2_000L
+    assertFalse(throttle.shouldPost(25))
+    assertTrue(throttle.shouldPost(80))
+
+    throttle.reset()
+    assertTrue(throttle.shouldPost(0))
+
+    assertEquals(
+      "Downloading GlassCode v2.5.0\u2026 42%",
+      formatDownloadProgressTitle(null, "2.5.0", 42),
+    )
+    assertEquals(
+      "Downloading GlassCode v2.5.0\u2026 100%",
+      formatDownloadProgressTitle("Downloading GlassCode v2.5.0\u2026 {percent}%", "2.5.0", 130),
+    )
+    assertEquals(
+      "Update v2.5.0 ready",
+      formatReadyNotificationTitle(null, "v2.5.0"),
+    )
+    assertEquals(
+      "Custom ready",
+      formatReadyNotificationTitle("Custom ready", "2.5.0"),
+    )
+  }
+
+  @Test
   fun backdropScopeOverlapHandlesFullscreenAndSplitViewBounds() {
     // Fullscreen scope overlaps pinned header and bottom tab bar.
     assertTrue(T3GlassBackdropRegistry.scopesOverlap(0, 0, 1080, 2400, 0, 0, 1080, 220))

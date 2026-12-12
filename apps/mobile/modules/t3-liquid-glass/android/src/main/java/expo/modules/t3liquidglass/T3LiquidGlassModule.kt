@@ -21,6 +21,7 @@ class T3LiquidGlassModule : Module() {
   private fun launchApkInstall(filePathOrUri: String): String {
     val activity = appContext.currentActivity
     val context = activity ?: appContext.reactContext ?: error("The app is not active.")
+    GlassCodeApkDownloadService.cancelReadyNotification(context)
     GlassCodeApkInstallReceiver.foregroundActivityRef = activity?.let(::WeakReference)
     return GlassCodeApkUpdater.installApk(context, filePathOrUri)
   }
@@ -90,24 +91,58 @@ class T3LiquidGlassModule : Module() {
       GlassCodeApkUpdater.canRequestPackageInstalls(context)
     }
 
-    AsyncFunction("downloadApk") { url: String, fileName: String, expectedSize: Double, expectedSha256: String? ->
+    AsyncFunction("downloadApk") {
+      url: String,
+      fileName: String,
+      expectedSize: Double,
+      expectedSha256: String?,
+      notificationOptions: Map<String, String>?,
+      ->
       val context = appContext.reactContext ?: error("The app is not active.")
-      val result = GlassCodeApkUpdater.downloadApk(
+      val activeActivity =
+        appContext.currentActivity?.takeIf { !it.isFinishing && !it.isDestroyed }
+      val sessionId = GlassCodeApkDownloadService.startDownload(
         context = context,
-        url = url,
-        fileName = fileName,
-        expectedSize = expectedSize.toLong().coerceAtLeast(0L),
-        expectedSha256 = expectedSha256,
-      ) { bytesWritten, totalBytes, progress ->
-        sendEvent(
-          "onApkDownloadProgress",
-          mapOf(
-            "bytesWritten" to bytesWritten.toDouble(),
-            "totalBytes" to totalBytes.toDouble(),
-            "progress" to progress,
-          ),
-        )
+        version = notificationOptions?.get("version"),
+        channelName = notificationOptions?.get("channelName"),
+        progressTitleTemplate = notificationOptions?.get("progressTitleTemplate"),
+        hasActiveActivity = activeActivity != null,
+      )
+      val result = try {
+        GlassCodeApkUpdater.downloadApk(
+          context = context,
+          url = url,
+          fileName = fileName,
+          expectedSize = expectedSize.toLong().coerceAtLeast(0L),
+          expectedSha256 = expectedSha256,
+        ) { bytesWritten, totalBytes, progress ->
+          GlassCodeApkDownloadService.updateProgress(
+            context = context,
+            sessionId = sessionId,
+            progress = progress,
+            totalBytes = totalBytes,
+          )
+          sendEvent(
+            "onApkDownloadProgress",
+            mapOf(
+              "bytesWritten" to bytesWritten.toDouble(),
+              "totalBytes" to totalBytes.toDouble(),
+              "progress" to progress,
+            ),
+          )
+        }
+      } catch (error: Throwable) {
+        GlassCodeApkDownloadService.failDownload(context, sessionId)
+        throw error
       }
+      val inBackground = !GlassCodeApkDownloadService.isAppInForeground(context)
+      GlassCodeApkDownloadService.finishDownload(
+        context = context,
+        sessionId = sessionId,
+        showReadyNotification = inBackground,
+        readyTitle = notificationOptions?.get("readyTitle"),
+        readyBody = notificationOptions?.get("readyBody"),
+      )
       mapOf(
         "filePath" to result.filePath,
         "fileUri" to result.fileUri,
