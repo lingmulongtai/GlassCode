@@ -33,6 +33,8 @@ export function WorkLogBlock({
     );
   }
 
+  // The feed sizes these rows from fixed heights without measuring, so the tint must not add
+  // vertical padding or margin beyond the plain layout's.
   const backgroundColor =
     resolvedAppearance === "dark" ? "rgba(0, 0, 0, 0.22)" : "rgba(15, 23, 42, 0.05)";
   const surfaceStyle: ViewStyle =
@@ -43,8 +45,6 @@ export function WorkLogBlock({
           borderTopRightRadius: WORK_LOG_RADIUS,
           borderCurve: "continuous",
           paddingHorizontal: 8,
-          paddingTop: 4,
-          paddingBottom: 2,
         }
       : layout === "group-body"
         ? {
@@ -53,20 +53,17 @@ export function WorkLogBlock({
             borderBottomRightRadius: WORK_LOG_RADIUS,
             borderCurve: "continuous",
             paddingHorizontal: 8,
-            paddingTop: 2,
-            paddingBottom: 4,
           }
         : {
             backgroundColor,
             borderRadius: WORK_LOG_RADIUS,
             borderCurve: "continuous",
             paddingHorizontal: 8,
-            paddingVertical: 4,
           };
 
   return (
     <View
-      className={continues || (layout === "group-header" && expanded) ? "-mx-1" : "-mx-1 mb-1.5"}
+      className={continues || layout === "group-header" ? "-mx-1" : "-mx-1 mb-1"}
       style={surfaceStyle}
     >
       {children}
