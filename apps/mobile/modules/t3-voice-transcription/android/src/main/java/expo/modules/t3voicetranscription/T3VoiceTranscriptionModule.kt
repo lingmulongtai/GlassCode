@@ -360,7 +360,7 @@ class T3VoiceTranscriptionModule : Module() {
         withContext(Dispatchers.IO) { recorder.prepare() }
       }
       Function("record") { recorder: LiveVoiceRecorder, options: Map<String, Double> ->
-        recorder.record(options["forDuration"] ?: 300.0)
+        recorder.record(options["forDuration"] ?: 300.0, (options["previewOnly"] ?: 0.0) > 0.0)
       }
       AsyncFunction("stop") Coroutine { recorder: LiveVoiceRecorder -> recorder.stop() }
       Function("getStatus") { recorder: LiveVoiceRecorder -> recorder.status() }

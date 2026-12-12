@@ -64,6 +64,36 @@ class LivePcmCaptureTest {
     override fun close() = Unit
   }
 
+  @Test fun previewOnlyCaptureKeepsRecordingWhenThePreviewStopsReading() = runTest {
+    val source = Source()
+    val output = object : PcmOutput {
+      override suspend fun write(buffer: ByteArray, count: Int) =
+        throw VoiceTranscriptionException("incomplete-audio", "Preview stopped.")
+      override fun finish() = Unit
+      override fun verifyConsumed() = Unit
+      override fun close() = Unit
+    }
+    val file = File.createTempFile("live-capture-preview-test-", ".pcm")
+    val chunk = ByteArray(1600) { (it % 7).toByte() }
+    val finished = CompletableDeferred<Throwable?>()
+    val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+    try {
+      capture.start(this, 300.0, previewOnly = true) { finished.complete(it) }
+      source.chunks.send(chunk)
+      source.chunks.send(chunk)
+      source.reading.receive()
+      source.reading.receive()
+      source.reading.receive()
+      val stopped = async(start = CoroutineStart.UNDISPATCHED) { capture.stop() }
+      stopped.await()
+      capture.awaitFinished()
+      assertEquals(null, finished.await())
+      assertEquals(3200L, file.length())
+    } finally {
+      file.delete()
+    }
+  }
+
   @Test fun transcribesDuringCaptureAndDrainsTheShortTailAfterStop() = runTest {
     val source = Source()
     val output = Output()

@@ -59,12 +59,21 @@ internal class LivePcmCapture(
   val hasStarted get() = worker != null
   val isRecording get() = hasStarted && !microphoneStopped.isCompleted
 
-  fun start(scope: CoroutineScope, seconds: Double, onFinished: (Throwable?) -> Unit) {
+  /**
+   * With [previewOnly] the output only feeds a live preview: if it stops reading, capture keeps
+   * recording the file, which another transcriber reads after Stop.
+   */
+  fun start(
+    scope: CoroutineScope,
+    seconds: Double,
+    previewOnly: Boolean = false,
+    onFinished: (Throwable?) -> Unit
+  ) {
     check(worker == null && !sourceReleased) { "The microphone is not prepared." }
     worker = scope.launch {
       var result = runCatching {
         source.start()
-        writeCapture(seconds, onFinished)
+        writeCapture(seconds, previewOnly, onFinished)
         requireCompleteAudio(bytes > 0 && file.length() == bytes) {
           "The microphone did not finish its captured audio."
         }
@@ -73,7 +82,7 @@ internal class LivePcmCapture(
       inputExhausted = result.isSuccess
       result = runCatching { output.finish() }.fold(
         onSuccess = { result },
-        onFailure = { failure -> mergeFailure(result, failure) }
+        onFailure = { failure -> if (previewOnly) result else mergeFailure(result, failure) }
       )
       if (microphoneStopped.complete(result)) onFinished(result.exceptionOrNull())
       completion.complete(result)
@@ -92,20 +101,29 @@ internal class LivePcmCapture(
 
   private suspend fun writeCapture(
     seconds: Double,
+    previewOnly: Boolean,
     onFinished: (Throwable?) -> Unit
   ) = coroutineScope {
     val started = clock.markNow()
     val chunks = Channel<ByteArray>(200)
     var sent = 0L
+    var previewStopped = false
     val sender = launch {
       var deadline = 0L
       for (chunk in chunks) {
+        if (previewStopped) continue
         deadline = maxOf(
           deadline + (chunk.size * 1000L + 31999) / 32000,
           started.elapsedNow().inWholeMilliseconds
         )
         delay((deadline - started.elapsedNow().inWholeMilliseconds).coerceAtLeast(0))
-        output.write(chunk, chunk.size)
+        try {
+          output.write(chunk, chunk.size)
+        } catch (error: VoiceTranscriptionException) {
+          if (!previewOnly) throw error
+          previewStopped = true
+          continue
+        }
         deadline = started.elapsedNow().inWholeMilliseconds
         sent += chunk.size
       }
@@ -116,7 +134,9 @@ internal class LivePcmCapture(
     chunks.close()
     result.getOrThrow()
     sender.join()
-    requireCompleteAudio(sent == bytes) { "Speech recognition did not receive all captured audio." }
+    requireCompleteAudio(previewOnly || sent == bytes) {
+      "Speech recognition did not receive all captured audio."
+    }
   }
 
   private suspend fun captureChunks(seconds: Double, chunks: Channel<ByteArray>) {

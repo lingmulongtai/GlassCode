@@ -20,6 +20,15 @@ internal suspend fun <T> withRecordedPcm(
   uri: String,
   transcribe: suspend (File) -> T
 ): T {
+  val source = Uri.parse(uri)
+  // Live captures are already raw 16 kHz mono PCM; the caller owns and deletes them.
+  if (source.scheme == "file" && source.path?.endsWith(".pcm") == true) {
+    val raw = File(requireNotNull(source.path))
+    requireCompleteAudio(raw.length() > 0 && raw.length() % 2 == 0L) {
+      "The recording did not contain complete audio samples."
+    }
+    return transcribe(raw)
+  }
   val pcm = File.createTempFile("dictation-", ".pcm", context.cacheDir)
   try {
     try {
