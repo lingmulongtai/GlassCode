@@ -62,6 +62,12 @@ describe("subscription widget snapshots", () => {
       expiresAt: now + 10 * 60_000,
     });
     expect(snapshot.url).toBe(deepLink);
+    expect(snapshot.text).toMatchObject({
+      usageTitle: "Usage",
+      updated: "Updated {time}",
+      resetsIn: "resets in {duration}",
+      resetsAt: "resets {time}",
+    });
     expect(JSON.stringify(snapshot)).not.toContain("private@example.com");
   });
   it("splits a pooled window by account without exposing emails", () => {

@@ -19,6 +19,10 @@ import type { WidgetTheme } from "./widgetTheme";
  * widget; `moreInApp` is keyed by count.
  */
 export interface SubscriptionUsageText {
+  usageTitle: string;
+  updated: string;
+  resetsIn: string;
+  resetsAt: string;
   refresh: string;
   noSessionLimit: string;
   noWeeklyLimit: string;
@@ -50,6 +54,7 @@ export interface WidgetLimitAccount {
 export interface SubscriptionUsageSnapshot {
   theme?: WidgetTheme;
   url?: string;
+  openUrls?: Readonly<Record<string, string>>;
   text?: SubscriptionUsageText;
   checkedAt: number;
   providers: Array<{
@@ -167,6 +172,12 @@ function subscriptionUsageText(
   maxHiddenWindows: number,
 ): SubscriptionUsageText {
   return {
+    usageTitle: resolve(
+      msg("Usage", { $context: "home screen widget title for subscription usage" }),
+    ),
+    updated: resolve(msg("Updated {time}", { time: "{time}" })),
+    resetsIn: resolve(msg("resets in {duration}", { duration: "{duration}" })),
+    resetsAt: resolve(msg("resets {time}", { time: "{time}" })),
     refresh: resolve(msg("Open {app} to refresh", { app: "T3" })),
     noSessionLimit: resolve(msg("No session limit reported")),
     noWeeklyLimit: resolve(msg("No weekly limit reported")),

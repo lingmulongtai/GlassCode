@@ -57,6 +57,11 @@ function SubscriptionUsage(
   const secondary = palette?.secondary ?? "secondary";
   // English until the app publishes its first snapshot in the UI language.
   const text = props.text ?? {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
+    usageTitle: "Usage",
+    updated: "Updated {time}",
+    resetsIn: "resets in {duration}",
+    resetsAt: "resets {time}",
     refresh: "Open T3 to refresh",
     noSessionLimit: "No session limit reported",
     noWeeklyLimit: "No weekly limit reported",
