@@ -1,13 +1,12 @@
 import { T, useGT, Var } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId, EnvironmentSpeechModel, SpeechAcceleration } from "@t3tools/contracts";
 import { recommendSpeechModels, type SpeechRecommendationRole } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
-import { Platform, ScrollView as SheetScrollView, View } from "react-native";
+import { Platform, ScrollView as SheetScrollView } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -16,7 +15,6 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
-import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { voiceSpeechBenchmarksAtom } from "../voice-input/voiceDestination";
 import { voiceSpeechLanguageAtom } from "../voice-input/VoiceInputProvider";
@@ -117,89 +115,78 @@ export function SettingsVoiceModelsRouteScreen({
         clearAccessibilityLabel={gt("Clear model search")}
         query={query}
         onQueryChange={setQuery}
+        glassBackdrop
       >
         {({ paddingBottom }) => (
-          <LegendList
-            renderScrollComponent={NativeScrollView}
-            data={models}
-            keyExtractor={(model) => model.id}
-            extraData={{ voice, language, benchmarkTier, recommendations, count: models.length }}
-            estimatedItemSize={72}
-            recycleItems
+          <NativeScrollView
             className="flex-1"
             contentInsetAdjustmentBehavior="automatic"
             automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
-            ListHeaderComponent={
-              !voice.canManage || supportedStatus ? (
-                <View className="gap-3 pb-3">
-                  {!voice.canManage ? (
-                    <Text className="text-xs text-foreground-muted">
-                      <T>
-                        This connection can’t change settings on <Var>{label}</Var>.
-                      </T>
-                    </Text>
-                  ) : null}
-                  {supportedStatus ? (
-                    <ListSection>
-                      <ListRow
-                        icon="bolt.circle"
-                        label={gt("Hardware")}
-                        description={
-                          Platform.OS === "android"
-                            ? accelerationLabel(supportedStatus.acceleration)
-                            : undefined
-                        }
-                        detail={
-                          Platform.OS === "android"
-                            ? undefined
-                            : accelerationLabel(supportedStatus.acceleration)
-                        }
-                        disabled={!voice.canManage || voice.busy || voice.downloading}
-                        onPress={() => setHardwareSheetOpen(true)}
-                      />
-                    </ListSection>
-                  ) : null}
-                </View>
-              ) : undefined
-            }
-            renderItem={({ item, index }) => (
-              <View
-                className={cn(
-                  "overflow-hidden",
-                  index === 0 && "rounded-t-2xl",
-                  index === models.length - 1 && "rounded-b-2xl",
-                )}
-              >
-                <VoiceModelRow
-                  model={item}
-                  voice={voice}
-                  separated={index > 0}
-                  language={language}
-                  benchmarkTier={benchmarkTier}
-                  recommendation={recommendations.get(item.id)}
-                />
-              </View>
-            )}
-            ListEmptyComponent={
-              voice.loading ? (
-                <AppActivityIndicator className="my-8" />
-              ) : (
-                <EmptyState
-                  title={needle ? gt("No models match") : gt("No transcription models")}
-                  detail={
-                    needle
-                      ? gt("Try another name or language.")
-                      : gt("{environment} has no models to list.", { environment: label })
+            contentContainerStyle={{
+              paddingHorizontal: 16,
+              paddingTop: 16,
+              paddingBottom,
+              gap: 12,
+            }}
+          >
+            {!voice.canManage ? (
+              <Text className="text-xs text-foreground-muted">
+                <T>
+                  This connection can’t change settings on <Var>{label}</Var>.
+                </T>
+              </Text>
+            ) : null}
+            {supportedStatus ? (
+              <ListSection>
+                <ListRow
+                  icon="bolt.circle"
+                  label={gt("Hardware")}
+                  description={
+                    Platform.OS === "android"
+                      ? accelerationLabel(supportedStatus.acceleration)
+                      : undefined
                   }
-                  variant="plain"
+                  detail={
+                    Platform.OS === "android"
+                      ? undefined
+                      : accelerationLabel(supportedStatus.acceleration)
+                  }
+                  disabled={!voice.canManage || voice.busy || voice.downloading}
+                  onPress={() => setHardwareSheetOpen(true)}
                 />
-              )
-            }
-          />
+              </ListSection>
+            ) : null}
+            {models.length > 0 ? (
+              <ListSection>
+                {models.map((item, index) => (
+                  <VoiceModelRow
+                    key={item.id}
+                    model={item}
+                    voice={voice}
+                    separated={index > 0}
+                    language={language}
+                    benchmarkTier={benchmarkTier}
+                    recommendation={recommendations.get(item.id)}
+                  />
+                ))}
+              </ListSection>
+            ) : voice.loading ? (
+              <AppActivityIndicator className="my-8" />
+            ) : (
+              <EmptyState
+                title={needle ? gt("No models match") : gt("No transcription models")}
+                detail={
+                  needle
+                    ? gt("Try another name or language.")
+                    : gt("{environment} has no models to list.", { environment: label })
+                }
+                variant="plain"
+              />
+            )}
+          </NativeScrollView>
         )}
       </PullRequestSearchSheet>
       {hardwareSheetOpen && supportedStatus ? (

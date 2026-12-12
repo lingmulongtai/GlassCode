@@ -1,6 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarSearch } from "../../components/ui/AppBar.types";
@@ -14,6 +14,8 @@ export function PullRequestSearchSheet(props: {
   readonly clearAccessibilityLabel: string;
   readonly query: string;
   readonly onQueryChange: (query: string) => void;
+  /** Android: show the wallpaper behind the list, for lists drawn as Liquid Glass groups. */
+  readonly glassBackdrop?: boolean;
   /** Renders the list, given the bottom padding that keeps its end clear of the search bar. */
   readonly children: (list: { readonly paddingBottom: number }) => ReactNode;
 }) {
@@ -30,7 +32,10 @@ export function PullRequestSearchSheet(props: {
   const searchToolbarInset = useSearchToolbarInset(search);
   const bottomInset = useUnadjustedBottomInset();
   return (
-    <View className="flex-1 bg-sheet" collapsable={false}>
+    <View
+      className={Platform.OS === "android" && props.glassBackdrop ? "flex-1" : "flex-1 bg-sheet"}
+      collapsable={false}
+    >
       <AppBar
         title={props.title}
         onClose={() => navigation.goBack()}

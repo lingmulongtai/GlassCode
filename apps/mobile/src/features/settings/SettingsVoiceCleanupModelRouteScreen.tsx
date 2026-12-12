@@ -1,16 +1,14 @@
-import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import { useGT } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { Platform, View } from "react-native";
+import { Platform } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
-import { cn } from "../../lib/cn";
 import { buildModelOptions } from "../../lib/modelOptions";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig } from "../../state/entities";
@@ -66,57 +64,44 @@ export function SettingsVoiceCleanupModelRouteScreen({
       clearAccessibilityLabel={gt("Clear search")}
       query={query}
       onQueryChange={setQuery}
+      glassBackdrop
     >
       {({ paddingBottom }) => (
-        <LegendList
-          renderScrollComponent={NativeScrollView}
-          data={visible}
-          keyExtractor={(option) => option.key}
-          extraData={chosen}
-          estimatedItemSize={64}
-          recycleItems
+        <NativeScrollView
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom, paddingTop: 12 }}
-          ListHeaderComponent={
-            !needle ? (
-              <View className="pb-3">
-                <ListSection
-                  footer={gt(
-                    "Pick a model with quota left; cleanup fails while the chosen model is rate limited.",
-                  )}
-                >
-                  <ListChoiceRow
-                    label={gt("Same as text generation")}
-                    {...(defaultLabel ? { description: defaultLabel } : {})}
-                    selected={chosen === null}
-                    onPress={() => choose(null)}
-                  />
-                </ListSection>
-              </View>
-            ) : undefined
-          }
-          renderItem={({ item, index }) => (
-            <View
-              className={cn(
-                "overflow-hidden",
-                Platform.OS === "android" && "bg-grouped-card",
-                index === 0 && "rounded-t-2xl",
-                index === visible.length - 1 && "rounded-b-2xl",
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom, paddingTop: 12, gap: 12 }}
+        >
+          {!needle ? (
+            <ListSection
+              footer={gt(
+                "Pick a model with quota left; cleanup fails while the chosen model is rate limited.",
               )}
             >
               <ListChoiceRow
-                label={item.label}
-                description={item.providerLabel}
-                selected={sameModel(chosen, item.selection)}
-                separated={index > 0}
-                onPress={() => choose(item.selection)}
+                label={gt("Same as text generation")}
+                {...(defaultLabel ? { description: defaultLabel } : {})}
+                selected={chosen === null}
+                onPress={() => choose(null)}
               />
-            </View>
-          )}
-          ListEmptyComponent={
+            </ListSection>
+          ) : null}
+          {visible.length > 0 ? (
+            <ListSection>
+              {visible.map((item, index) => (
+                <ListChoiceRow
+                  key={item.key}
+                  label={item.label}
+                  description={item.providerLabel}
+                  selected={sameModel(chosen, item.selection)}
+                  separated={index > 0}
+                  onPress={() => choose(item.selection)}
+                />
+              ))}
+            </ListSection>
+          ) : (
             <EmptyState
               title={needle ? gt("No models match") : gt("No available models")}
               detail={
@@ -125,8 +110,8 @@ export function SettingsVoiceCleanupModelRouteScreen({
                   : gt("Connect a provider on this environment first.")
               }
             />
-          }
-        />
+          )}
+        </NativeScrollView>
       )}
     </PullRequestSearchSheet>
   );
