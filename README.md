@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.41)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.42)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **Changelog, In-App Actions Runs & Real Glass (`v2.4.42`)**: The update sheet shows what's in the new version and stays open while it downloads, the first launch after an update shows what's new, and Settings → About keeps the release notes; GitHub Actions run links from chat open inside the app with live job status and a re-run for failed jobs; the composer glass truly refracts the chat under it, voice model pickers and environment cards become Liquid Glass, and the app is dark mode only.
 - **Switch Machines, Live Dictation & Background Updates (`v2.4.41`)**: A thread's header shows the machine it runs on, and one tap moves it to another linked machine (a running turn can be stopped and moved in one step); dictation shows live text while an on-device, environment or cloud model transcribes, and you can pick which model cleans it up; updates download in the background with a choice of download and install, download only, or not now; thread notifications show the project's icon and no longer fire when a subagent finishes; tab switching is faster, the composer glass refracts the chat under it, agent command rows no longer overlap, and a new Agents home-screen widget joins a redesigned usage widget.
 - **Smoother Loading, Clearer Chats & Project Folders (`v2.4.40`)**: Opening a chat shows a spinner instead of empty placeholder boxes (every loading screen now spins), switching computers in the system monitor fades without a flicker, agent command/tool rows get a subtle tint and copy/share buttons look like buttons, the composer becomes clear refracting Liquid Glass like the header, and the Chats list groups active chats into collapsible project folders (toggle in the list filter menu).
 - **Notifications That Clear Themselves (`v2.4.39`)**: Reading or settling a thread on any connected device clears its notification (a suspended app catches up the next time it opens), each thread keeps only its latest alert, and usage and limit-reset alerts share one group that clears when the app opens.
@@ -260,7 +261,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.41.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.42.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
