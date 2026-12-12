@@ -17,6 +17,7 @@ import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
+import { startOpeningEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
@@ -108,6 +109,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     // Another screen the user opened on top is theirs to keep; coming back follows then.
     if (moved === null || !focused) return;
     if (reachable) {
+      startOpeningEnvironmentThread(moved.environmentId, moved.threadId);
       navigation.dispatch(
         StackActions.replace("Thread", {
           environmentId: moved.environmentId,
