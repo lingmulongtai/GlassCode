@@ -22,8 +22,9 @@ import {
   runAppUpdateCheck,
 } from "../updates/app-updates";
 import {
-  checkAndDownloadGlassCodeUpdate,
+  checkForGlassCodeUpdate,
   installReadyGlassCodeUpdate,
+  promptGlassCodeUpdateChoices,
   useGlassCodeAutoUpdate,
 } from "../updates/glasscode-auto-updater";
 import { GLASSCODE_PROJECT_URL, GLASSCODE_RELEASES_PAGE_URL } from "../updates/github-apk-updates";
@@ -60,32 +61,35 @@ function GlassCodeEditionSection() {
   const autoUpdate = useGlassCodeAutoUpdate();
 
   const checking = autoUpdate.phase === "checking";
+  const hasDownloadedAvailableUpdate = Boolean(
+    autoUpdate.downloadedFilePath &&
+    autoUpdate.downloadedVersion &&
+    autoUpdate.downloadedVersion === autoUpdate.availableUpdate?.version,
+  );
+  const availableWithApk =
+    autoUpdate.phase === "available" && Boolean(autoUpdate.availableUpdate?.artifact);
+  const canRetryInstall = autoUpdate.phase === "error" && hasDownloadedAvailableUpdate;
+  const canRetryDownload =
+    autoUpdate.phase === "error" &&
+    !hasDownloadedAvailableUpdate &&
+    Boolean(autoUpdate.availableUpdate?.artifact);
   const downloading = autoUpdate.phase === "downloading";
   const installing = autoUpdate.phase === "installing";
   const ready = autoUpdate.phase === "ready";
   const awaitingPermission = autoUpdate.phase === "awaiting-permission";
   const percent = Math.max(0, Math.min(100, Math.round(autoUpdate.progress * 100)));
 
-  const handleCheckOrResume = () => {
+  const handlePrimaryAction = () => {
     if (checking || downloading || installing) return;
-    if (ready || awaitingPermission) {
+    if (ready || awaitingPermission || canRetryInstall) {
       void installReadyGlassCodeUpdate();
       return;
     }
-    void checkAndDownloadGlassCodeUpdate({ manual: true });
-  };
-
-  const handleInstallAction = () => {
-    if (checking || downloading || installing) return;
-    if (ready || awaitingPermission) {
-      void installReadyGlassCodeUpdate();
+    if ((availableWithApk || canRetryDownload) && autoUpdate.availableUpdate) {
+      promptGlassCodeUpdateChoices(autoUpdate.availableUpdate);
       return;
     }
-    if (autoUpdate.availableUpdate && !autoUpdate.availableUpdate.artifact) {
-      void tryOpenExternalUrl(autoUpdate.availableUpdate.releasePageUrl);
-      return;
-    }
-    void checkAndDownloadGlassCodeUpdate({ manual: true });
+    void checkForGlassCodeUpdate({ manual: true });
   };
 
   const statusText = downloading
@@ -136,7 +140,7 @@ function GlassCodeEditionSection() {
                     ? gt("Downloading {percent}%", { percent })
                     : installing
                       ? gt("Installing…")
-                      : ready
+                      : ready || canRetryInstall
                         ? gt("Install v{version}", {
                             version:
                               autoUpdate.downloadedVersion ??
@@ -145,11 +149,17 @@ function GlassCodeEditionSection() {
                           })
                         : awaitingPermission
                           ? gt("Allow unknown apps")
-                          : gt("Check for GitHub update")
+                          : canRetryDownload
+                            ? gt("Retry download")
+                            : availableWithApk
+                              ? gt("Update to v{version}", {
+                                  version: autoUpdate.availableUpdate?.version ?? "",
+                                })
+                              : gt("Check for GitHub update")
               }
               loading={checking || downloading || installing}
               disabled={checking || downloading || installing}
-              onPress={ready || awaitingPermission ? handleInstallAction : handleCheckOrResume}
+              onPress={handlePrimaryAction}
             />
           ) : null}
           <Button

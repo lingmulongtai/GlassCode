@@ -287,6 +287,8 @@ export interface Preferences {
   readonly wallpaperUpdatedAt?: number;
   /** When `enabled`, the ASCII Animals scene replaces the Unsplash wallpaper. */
   readonly asciiAnimals?: AsciiAnimalsSettings;
+  /** GlassCode GitHub Release version dismissed with "Not now" until the next manual check. */
+  readonly skippedGlassCodeUpdateVersion?: string | null;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -411,6 +413,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     wallpaperUpdateInterval?: WallpaperUpdateInterval;
     wallpaperUpdatedAt?: number;
     asciiAnimals?: AsciiAnimalsSettings;
+    skippedGlassCodeUpdateVersion?: string | null;
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -765,6 +768,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (parsed.asciiAnimals !== undefined) {
     preferences.asciiAnimals = normalizeAsciiAnimalsSettings(parsed.asciiAnimals);
+  }
+  if (parsed.skippedGlassCodeUpdateVersion === null) {
+    preferences.skippedGlassCodeUpdateVersion = null;
+  } else if (
+    typeof parsed.skippedGlassCodeUpdateVersion === "string" &&
+    parsed.skippedGlassCodeUpdateVersion.trim().length > 0
+  ) {
+    preferences.skippedGlassCodeUpdateVersion = parsed.skippedGlassCodeUpdateVersion.trim();
   }
   return preferences;
 }

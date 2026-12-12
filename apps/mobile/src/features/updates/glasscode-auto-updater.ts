@@ -9,7 +9,9 @@ import {
   canRequestAndroidPackageInstalls,
   subscribeApkDownloadProgress,
   subscribeApkInstallStatus,
+  type ApkDownloadNotificationOptions,
 } from "../../native/T3LiquidGlass";
+import { loadPreferences, savePreferencesPatch } from "../../persistence/imperative";
 import {
   checkForGitHubApkUpdate,
   downloadVerifiedGitHubApk,
@@ -20,6 +22,7 @@ import {
 export type GlassCodeAutoUpdatePhase =
   | "idle"
   | "checking"
+  | "available"
   | "downloading"
   | "ready"
   | "installing"
@@ -27,11 +30,14 @@ export type GlassCodeAutoUpdatePhase =
   | "up-to-date"
   | "error";
 
+export type GlassCodeDownloadMode = "install" | "download-only";
+
 export interface GlassCodeAutoUpdateState {
   readonly phase: GlassCodeAutoUpdatePhase;
   readonly availableUpdate: AvailableGitHubApkUpdate | null;
   readonly downloadedFilePath: string | null;
   readonly downloadedVersion: string | null;
+  readonly downloadMode: GlassCodeDownloadMode | null;
   readonly progress: number;
   readonly bytesDownloaded: number;
   readonly totalBytes: number;
@@ -43,11 +49,12 @@ export interface GlassCodeAutoUpdateState {
 const INITIAL_LAUNCH_DELAY_MS = 4_500;
 const RECHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
 
-let state: GlassCodeAutoUpdateState = {
+const INITIAL_STATE: GlassCodeAutoUpdateState = {
   phase: "idle",
   availableUpdate: null,
   downloadedFilePath: null,
   downloadedVersion: null,
+  downloadMode: null,
   progress: 0,
   bytesDownloaded: 0,
   totalBytes: 0,
@@ -56,9 +63,15 @@ let state: GlassCodeAutoUpdateState = {
   lastCheckedAt: null,
 };
 
+let state: GlassCodeAutoUpdateState = INITIAL_STATE;
+
 const listeners = new Set<() => void>();
 let inFlightCheck: Promise<void> | null = null;
-let promptedVersion: string | null = null;
+let inFlightDownload: Promise<void> | null = null;
+let promptedVersionInSession: string | null = null;
+let pendingPromptVersion: string | null = null;
+let pendingInstallOnActive = false;
+let cachedSkippedVersion: string | null | undefined;
 
 function setState(patch: Partial<GlassCodeAutoUpdateState>) {
   state = { ...state, ...patch };
@@ -76,6 +89,10 @@ function getSnapshot(): GlassCodeAutoUpdateState {
   return state;
 }
 
+export function getGlassCodeAutoUpdateState(): GlassCodeAutoUpdateState {
+  return state;
+}
+
 export function useGlassCodeAutoUpdate(): GlassCodeAutoUpdateState {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
@@ -84,31 +101,100 @@ function currentAppVersion(): string {
   return Constants.expoConfig?.version ?? "0.0.0";
 }
 
-function promptInstallForVersion(version: string) {
-  if (promptedVersion === version) return;
-  promptedVersion = version;
+async function loadSkippedUpdateVersion(): Promise<string | null> {
+  if (cachedSkippedVersion !== undefined) return cachedSkippedVersion;
+  try {
+    const prefs = await loadPreferences();
+    cachedSkippedVersion = prefs.skippedGlassCodeUpdateVersion ?? null;
+  } catch {
+    return null;
+  }
+  return cachedSkippedVersion;
+}
+
+async function persistSkippedUpdateVersion(version: string | null): Promise<void> {
+  cachedSkippedVersion = version;
+  try {
+    await savePreferencesPatch({ skippedGlassCodeUpdateVersion: version });
+  } catch {
+    // Best-effort persistence; the in-memory value still prevents re-prompting this session.
+  }
+}
+
+export async function skipGlassCodeUpdateVersion(version: string): Promise<void> {
+  const normalized = version.trim();
+  if (!normalized) return;
+  promptedVersionInSession = normalized;
+  if (pendingPromptVersion === normalized) {
+    pendingPromptVersion = null;
+  }
+  await persistSkippedUpdateVersion(normalized);
+  if (state.phase === "error" && state.availableUpdate?.version === normalized) {
+    setState({ phase: "available", errorMessage: null });
+  }
+}
+
+function buildDownloadNotificationOptions(
+  version: string,
+  mode: GlassCodeDownloadMode,
+): ApkDownloadNotificationOptions {
+  return {
+    version,
+    channelName: m(msg("App updates")),
+    progressTitleTemplate: m(
+      msg("Downloading GlassCode v{version}… {percent}%", {
+        version,
+        percent: "{percent}",
+      }),
+    ),
+    readyTitle: m(msg("Update v{version} ready", { version })),
+    readyBody:
+      mode === "install"
+        ? m(msg("Tap to install"))
+        : m(msg("Downloaded and verified. Open About to install.")),
+  };
+}
+
+export function promptGlassCodeUpdateChoices(update: AvailableGitHubApkUpdate): void {
+  if (Platform.OS !== "android" || !update.artifact) return;
+  promptedVersionInSession = update.version;
+  pendingPromptVersion = null;
   Dialog.alert(
-    m(msg("Update v{version} ready", { version })),
+    m(msg("Update v{version} available", { version: update.version })),
     m(
       msg(
-        "GlassCode v{version} has finished downloading and passed SHA-256 verification. Install now?",
-        { version },
+        "GlassCode v{version} is available on GitHub Releases. Downloads continue in the background if you leave the app.",
+        { version: update.version },
       ),
     ),
     [
-      { text: m(msg("Later")), style: "cancel" },
       {
-        text: m(msg("Install now")),
+        text: m(msg("Not now")),
+        style: "cancel",
         onPress: () => {
-          void installReadyGlassCodeUpdate();
+          void skipGlassCodeUpdateVersion(update.version);
+        },
+      },
+      {
+        text: m(msg("Download only")),
+        onPress: () => {
+          void startGlassCodeUpdateDownload(update, "download-only");
+        },
+      },
+      {
+        text: m(msg("Download and install")),
+        onPress: () => {
+          void startGlassCodeUpdateDownload(update, "install");
         },
       },
     ],
+    { cancelable: true },
   );
 }
 
 export async function installReadyGlassCodeUpdate(): Promise<void> {
   if (Platform.OS !== "android" || !state.downloadedFilePath) return;
+  pendingInstallOnActive = false;
   setState({ phase: "installing", errorMessage: null });
   const result = await installDownloadedGitHubApk(state.downloadedFilePath);
   if (result.kind === "needs-permission") {
@@ -124,11 +210,107 @@ export async function installReadyGlassCodeUpdate(): Promise<void> {
   }
 }
 
-export function checkAndDownloadGlassCodeUpdate(options?: {
-  readonly manual?: boolean;
-}): Promise<void> {
+async function clearSkippedUpdateVersionIfMatches(version: string): Promise<void> {
+  const skipped = await loadSkippedUpdateVersion();
+  if (skipped === version) {
+    await persistSkippedUpdateVersion(null);
+  }
+}
+
+export function startGlassCodeUpdateDownload(
+  update: AvailableGitHubApkUpdate,
+  mode: GlassCodeDownloadMode,
+): Promise<void> {
+  if (Platform.OS !== "android") return Promise.resolve();
+  if (inFlightDownload) return inFlightDownload;
+
+  if (!update.artifact) {
+    setState({
+      phase: "error",
+      availableUpdate: update,
+      errorMessage: m(msg("No APK asset is attached to this release.")),
+    });
+    return Promise.resolve();
+  }
+
+  pendingPromptVersion = null;
+  pendingInstallOnActive = mode === "install";
+  void clearSkippedUpdateVersionIfMatches(update.version);
+
+  const task = (async () => {
+    if (state.downloadedFilePath && state.downloadedVersion === update.version) {
+      setState({
+        phase: "ready",
+        availableUpdate: update,
+        downloadMode: mode,
+        progress: 1,
+        errorMessage: null,
+      });
+      if (mode === "install" && AppState.currentState === "active") {
+        await installReadyGlassCodeUpdate();
+      }
+      return;
+    }
+
+    setState({
+      phase: "downloading",
+      availableUpdate: update,
+      downloadMode: mode,
+      progress: 0,
+      bytesDownloaded: 0,
+      totalBytes: update.artifact?.size ?? 0,
+      errorMessage: null,
+    });
+
+    try {
+      const downloaded = await downloadVerifiedGitHubApk(update, {
+        notification: buildDownloadNotificationOptions(update.version, mode),
+      });
+      setState({
+        phase: "ready",
+        downloadedFilePath: downloaded.filePath,
+        downloadedVersion: update.version,
+        downloadMode: mode,
+        progress: 1,
+        bytesDownloaded: downloaded.bytes,
+        totalBytes: downloaded.bytes,
+        errorMessage: null,
+      });
+      if (mode === "install") {
+        if (AppState.currentState === "active") {
+          await installReadyGlassCodeUpdate();
+        } else {
+          pendingInstallOnActive = true;
+        }
+      } else {
+        pendingInstallOnActive = false;
+      }
+    } catch (error) {
+      pendingInstallOnActive = false;
+      const message =
+        error instanceof Error ? error.message : m(msg("Failed to download or verify the update."));
+      setState({
+        phase: "error",
+        downloadMode: null,
+        progress: 0,
+        bytesDownloaded: 0,
+        errorMessage: message,
+      });
+    }
+  })().finally(() => {
+    if (inFlightDownload === task) {
+      inFlightDownload = null;
+    }
+  });
+
+  inFlightDownload = task;
+  return task;
+}
+
+export function checkForGlassCodeUpdate(options?: { readonly manual?: boolean }): Promise<void> {
   if (Platform.OS !== "android") return Promise.resolve();
   const manual = Boolean(options?.manual);
+  if (inFlightDownload) return inFlightDownload;
   if (inFlightCheck) return inFlightCheck;
 
   const task = (async () => {
@@ -144,6 +326,7 @@ export function checkAndDownloadGlassCodeUpdate(options?: {
       return;
     }
 
+    const hadReadyDownload = Boolean(state.downloadedFilePath && state.downloadedVersion);
     setState({
       phase: "checking",
       errorMessage: null,
@@ -163,7 +346,7 @@ export function checkAndDownloadGlassCodeUpdate(options?: {
     }
     if (check.kind === "version-not-comparable") {
       setState({
-        phase: manual ? "error" : "idle",
+        phase: manual ? "error" : hadReadyDownload ? "ready" : "idle",
         nonComparableVersion: true,
         errorMessage: manual
           ? m(msg("Preview or custom version string; compare releases manually on GitHub."))
@@ -174,7 +357,7 @@ export function checkAndDownloadGlassCodeUpdate(options?: {
     }
     if (check.kind === "unavailable") {
       setState({
-        phase: manual ? "error" : "idle",
+        phase: manual ? "error" : hadReadyDownload ? "ready" : "idle",
         errorMessage: manual
           ? m(msg("No GitHub Release found yet or network is unavailable."))
           : null,
@@ -191,14 +374,14 @@ export function checkAndDownloadGlassCodeUpdate(options?: {
 
     if (!update.artifact) {
       setState({
-        phase: manual ? "error" : "idle",
+        phase: manual ? "error" : "available",
         errorMessage: manual ? m(msg("No APK asset is attached to this release.")) : null,
       });
       return;
     }
 
     if (state.downloadedFilePath && state.downloadedVersion === update.version) {
-      setState({ phase: "ready", progress: 1 });
+      setState({ phase: "ready", progress: 1, errorMessage: null });
       if (manual) {
         await installReadyGlassCodeUpdate();
       }
@@ -206,36 +389,24 @@ export function checkAndDownloadGlassCodeUpdate(options?: {
     }
 
     setState({
-      phase: "downloading",
-      progress: 0,
-      bytesDownloaded: 0,
-      totalBytes: update.artifact.size,
+      phase: "available",
       errorMessage: null,
     });
 
-    try {
-      const downloaded = await downloadVerifiedGitHubApk(update);
-      setState({
-        phase: "ready",
-        downloadedFilePath: downloaded.filePath,
-        downloadedVersion: update.version,
-        progress: 1,
-        bytesDownloaded: downloaded.bytes,
-        totalBytes: downloaded.bytes,
-        errorMessage: null,
-      });
-      if (manual) {
-        await installReadyGlassCodeUpdate();
-      } else if (AppState.currentState === "active") {
-        promptInstallForVersion(update.version);
-      }
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : m(msg("Failed to download or verify the update."));
-      setState({
-        phase: manual ? "error" : "idle",
-        errorMessage: manual ? message : null,
-      });
+    if (manual) {
+      promptGlassCodeUpdateChoices(update);
+      return;
+    }
+
+    const skippedVersion = await loadSkippedUpdateVersion();
+    if (skippedVersion === update.version || promptedVersionInSession === update.version) {
+      return;
+    }
+
+    if (AppState.currentState === "active") {
+      promptGlassCodeUpdateChoices(update);
+    } else {
+      pendingPromptVersion = update.version;
     }
   })().finally(() => {
     if (inFlightCheck === task) {
@@ -266,11 +437,13 @@ export function installGlassCodeAutoUpdater(): () => void {
       return;
     }
     if (event.status === "installed") {
+      pendingInstallOnActive = false;
       setState({
         phase: "up-to-date",
         availableUpdate: null,
         downloadedFilePath: null,
         downloadedVersion: null,
+        downloadMode: null,
         progress: 0,
         errorMessage: null,
       });
@@ -287,7 +460,7 @@ export function installGlassCodeAutoUpdater(): () => void {
   const launchTimer = isDev
     ? null
     : setTimeout(() => {
-        void checkAndDownloadGlassCodeUpdate({ manual: false });
+        void checkForGlassCodeUpdate({ manual: false });
       }, INITIAL_LAUNCH_DELAY_MS);
 
   const appStateSub = AppState.addEventListener("change", (nextState) => {
@@ -302,15 +475,31 @@ export function installGlassCodeAutoUpdater(): () => void {
       return;
     }
 
-    if (isDev || inFlightCheck) return;
+    if (state.phase === "ready" && pendingInstallOnActive && state.downloadedFilePath) {
+      void installReadyGlassCodeUpdate();
+      return;
+    }
+
+    if (
+      pendingPromptVersion &&
+      state.phase === "available" &&
+      state.availableUpdate?.version === pendingPromptVersion &&
+      state.availableUpdate.artifact
+    ) {
+      promptGlassCodeUpdateChoices(state.availableUpdate);
+      return;
+    }
+
+    if (isDev || inFlightCheck || inFlightDownload) return;
     const elapsed =
       state.lastCheckedAt === null ? RECHECK_INTERVAL_MS : Date.now() - state.lastCheckedAt;
     if (
       elapsed >= RECHECK_INTERVAL_MS &&
       state.phase !== "downloading" &&
-      state.phase !== "installing"
+      state.phase !== "installing" &&
+      state.phase !== "awaiting-permission"
     ) {
-      void checkAndDownloadGlassCodeUpdate({ manual: false });
+      void checkForGlassCodeUpdate({ manual: false });
     }
   });
 
@@ -320,4 +509,15 @@ export function installGlassCodeAutoUpdater(): () => void {
     unsubProgress();
     unsubInstall();
   };
+}
+
+export function resetGlassCodeAutoUpdaterForTest(): void {
+  state = INITIAL_STATE;
+  inFlightCheck = null;
+  inFlightDownload = null;
+  promptedVersionInSession = null;
+  pendingPromptVersion = null;
+  pendingInstallOnActive = false;
+  cachedSkippedVersion = undefined;
+  for (const listener of listeners) listener();
 }
