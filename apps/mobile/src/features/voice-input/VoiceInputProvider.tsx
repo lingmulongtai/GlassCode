@@ -2,7 +2,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { ProjectId, type EnvironmentId } from "@t3tools/contracts";
-import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
+import { RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useMemo, useSyncExternalStore } from "react";
@@ -31,6 +31,7 @@ import {
   type VoiceInputControllerDependencies,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
+import { withLivePreview } from "./livePreviewTranscriber";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession, type VoiceInputSnapshot } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
@@ -217,15 +218,14 @@ export const voiceInputAtom = Atom.make((get) => {
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
   });
+  const usesSelectedModel = () =>
+    registry.get(voiceRouteAtom) !== null || registry.get(deviceSpeechModelIdAtom) !== null;
+  // The live recorder also captures for a selected model, so its recognizer can preview the words.
   const recorder = createLazyVoiceRecorder({
-    getDestination: () =>
-      registry.get(voiceRouteAtom) === null && registry.get(deviceSpeechModelIdAtom) === null
-        ? "local"
-        : "environment",
-    create: (destination) =>
-      destination === "local"
-        ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
-        : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
+    getDestination: () => "local",
+    create: () => createVoiceRecorder(VOICE_RECORDING_OPTIONS),
+    recordOptions: () =>
+      Platform.OS === "android" && usesSelectedModel() ? { previewOnly: 1 } : {},
     onStatus: (status: RecordingStatus) => {
       session.handleRecorderStatus({
         isFinished: status.isFinished,
@@ -248,6 +248,12 @@ export const voiceInputAtom = Atom.make((get) => {
       return preferredMicrophoneInput(inputs, order);
     },
   });
+  const withDevicePreview = (transcriber: VoiceTranscriber) =>
+    Platform.OS === "android"
+      ? withLivePreview(transcriber, () =>
+          getLocalVoiceTranscriber(registry.get(voiceSpeechLanguageAtom)),
+        )
+      : transcriber;
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
     getTranscriber: () => {
@@ -258,9 +264,11 @@ export const voiceInputAtom = Atom.make((get) => {
             ? resolveActiveProjectContext(registry, route.environmentId, session.ownerKey)
             : undefined;
         cleanup = route.captureCleanup(projectContext) ?? undefined;
-        return "transcriberFor" in route && typeof route.transcriberFor === "function"
-          ? route.transcriberFor(projectContext)
-          : route.transcriber;
+        const routed =
+          "transcriberFor" in route && typeof route.transcriberFor === "function"
+            ? route.transcriberFor(projectContext)
+            : route.transcriber;
+        return routed && withDevicePreview(routed);
       }
       const deviceCleanup = deviceVoiceCleanupAtom ? registry.get(deviceVoiceCleanupAtom) : null;
       const cleanupContext = deviceCleanup
@@ -273,11 +281,16 @@ export const voiceInputAtom = Atom.make((get) => {
         registry.get(mobilePreferencesAtom),
         (): Preferences => ({}),
       );
-      return withVoiceTranscriptFormatting(transcriber, {
-        onDevice: true,
-        words: preferences.speechCustomWords ?? [],
-        removeFillers: preferences.speechRemoveFillerWords ?? true,
-      });
+      return withVoiceTranscriptFormatting(
+        registry.get(deviceSpeechModelIdAtom) === null
+          ? transcriber
+          : withDevicePreview(transcriber),
+        {
+          onDevice: true,
+          words: preferences.speechCustomWords ?? [],
+          removeFillers: preferences.speechRemoveFillerWords ?? true,
+        },
+      );
     },
     postProcess: (transcript, options) => cleanup?.(transcript, options) ?? null,
     requestPermission: permission.requestPermission,
