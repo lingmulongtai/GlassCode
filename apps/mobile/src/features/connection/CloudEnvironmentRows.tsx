@@ -15,10 +15,11 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
-import { Pressable, type TextLayoutEvent, View } from "react-native";
+import { type ReactNode, useState } from "react";
+import { Platform, Pressable, type TextLayoutEvent, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
@@ -106,7 +107,7 @@ function CloudEnvironmentRowsContent(
       ) : null}
 
       {hasCloudRows ? (
-        <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
+        <CloudCard className="overflow-hidden">
           {props.connectedCloudEnvironments.map((environment) => (
             <ConnectedCloudEnvironmentRow
               key={environment.environmentId}
@@ -135,26 +136,26 @@ function CloudEnvironmentRowsContent(
               onToggleError={() => handleToggleCloudError(environment.environment.environmentId)}
             />
           ))}
-        </View>
+        </CloudCard>
       ) : controller.relayDiscovery.isRefreshing ? (
-        <View collapsable={false} className="items-center gap-3 rounded-[24px] bg-grouped-card p-6">
+        <CloudCard className="items-center gap-3 p-6">
           <AppActivityIndicator colorClassName={"accent-icon"} />
           <Text className="text-center text-sm leading-normal text-foreground-muted">
             <T>Loading linked cloud environments.</T>
           </Text>
-        </View>
+        </CloudCard>
       ) : controller.relayDiscovery.error ? null : (
-        <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
+        <CloudCard className="p-5">
           <Text className="text-sm leading-normal text-foreground-muted">
             <T>No additional linked cloud environments.</T>
           </Text>
-        </View>
+        </CloudCard>
       )}
 
       {discoveryAvailable &&
       controller.relayDiscovery.error &&
       !controller.relayDiscovery.isRefreshing ? (
-        <View collapsable={false} className="gap-3 rounded-[24px] bg-grouped-card p-5">
+        <CloudCard className="gap-3 p-5">
           <Text className="text-base font-t3-bold text-foreground">
             {gt("Could not load {product} environments", { product: "T3 Connect" })}
           </Text>
@@ -169,8 +170,31 @@ function CloudEnvironmentRowsContent(
               void controller.refreshRelayEnvironments();
             }}
           />
-        </View>
+        </CloudCard>
       ) : null}
+    </View>
+  );
+}
+
+/** A grouped card: Liquid Glass over the wallpaper on Android, a solid card elsewhere. */
+function CloudCard(props: { readonly className: string; readonly children: ReactNode }) {
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={26}
+        blurRadius={16}
+        refraction={0.18}
+        className={props.className}
+      >
+        {props.children}
+      </GlassSurface>
+    );
+  }
+  return (
+    <View collapsable={false} className={cn("rounded-[24px] bg-grouped-card", props.className)}>
+      {props.children}
     </View>
   );
 }
@@ -349,7 +373,13 @@ function CloudEnvironmentRowShell(props: {
       ? gt("Remove {environment} from this device", { environment: props.label })
       : undefined;
   return (
-    <View collapsable={false} className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5">
+    <View
+      collapsable={false}
+      className={cn(
+        "flex-row items-center gap-3 px-4 py-3.5",
+        Platform.OS !== "android" && "bg-grouped-card",
+      )}
+    >
       <ContentContainer
         className="min-w-0 flex-1 gap-0.5 active:opacity-70"
         accessibilityHint={props.onRemove ? gt("Long press to remove from this device") : undefined}

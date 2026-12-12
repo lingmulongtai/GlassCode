@@ -117,7 +117,7 @@ export function ConnectionEnvironmentRow(props: {
         });
 
   return (
-    <View className="bg-grouped-card">
+    <View className={Platform.OS === "android" ? undefined : "bg-grouped-card"}>
       <View className="flex-row items-center gap-3 px-4 py-3.5">
         <Pressable
           className="min-w-0 flex-1 gap-0.5 active:opacity-70"
