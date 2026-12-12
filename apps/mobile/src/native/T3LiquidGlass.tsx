@@ -4,6 +4,7 @@ import { View, type ViewProps } from "react-native";
 import type { GlassDeveloperSettings } from "../lib/liquidGlass";
 import type {
   AndroidApkInstallLaunchResult,
+  ApkDownloadNotificationOptions,
   ApkDownloadProgressEvent,
   ApkInstallStatusEvent,
   DownloadedAndroidApk,
@@ -22,6 +23,7 @@ import type {
 export type {
   AndroidApkInstallLaunchResult,
   AndroidApkInstallStatus,
+  ApkDownloadNotificationOptions,
   ApkDownloadProgressEvent,
   ApkInstallStatusEvent,
   DownloadedAndroidApk,
@@ -65,6 +67,7 @@ export async function downloadAndroidUpdateApk(_input: {
   readonly fileName: string;
   readonly expectedSize: number;
   readonly expectedSha256: string | null;
+  readonly notification?: ApkDownloadNotificationOptions | null;
 }): Promise<DownloadedAndroidApk> {
   throw new Error("In-app APK download is only supported on Android.");
 }

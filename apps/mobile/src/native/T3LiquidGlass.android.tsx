@@ -5,6 +5,7 @@ import { processColor, View, type ViewProps } from "react-native";
 import type { GlassDeveloperSettings } from "../lib/liquidGlass";
 import type {
   AndroidApkInstallLaunchResult,
+  ApkDownloadNotificationOptions,
   ApkDownloadProgressEvent,
   ApkInstallStatusEvent,
   DownloadedAndroidApk,
@@ -23,6 +24,7 @@ import type {
 export type {
   AndroidApkInstallLaunchResult,
   AndroidApkInstallStatus,
+  ApkDownloadNotificationOptions,
   ApkDownloadProgressEvent,
   ApkInstallStatusEvent,
   DownloadedAndroidApk,
@@ -52,6 +54,7 @@ interface T3LiquidGlassNativeModule {
     fileName: string,
     expectedSize: number,
     expectedSha256: string | null,
+    notificationOptions: Record<string, string> | null,
   ): Promise<DownloadedAndroidApk>;
   installApk(filePathOrUri: string): Promise<AndroidApkInstallLaunchResult>;
   openApkInstaller(fileUri: string): Promise<AndroidApkInstallLaunchResult>;
@@ -194,17 +197,39 @@ export function canRequestAndroidPackageInstalls(): boolean {
   }
 }
 
+function serializeNotificationOptions(
+  notification: ApkDownloadNotificationOptions | null | undefined,
+): Record<string, string> | null {
+  if (!notification) return null;
+  const serialized: Record<string, string> = {};
+  if (notification.version) serialized.version = notification.version;
+  if (notification.channelName) serialized.channelName = notification.channelName;
+  if (notification.progressTitleTemplate) {
+    serialized.progressTitleTemplate = notification.progressTitleTemplate;
+  }
+  if (notification.readyTitle) serialized.readyTitle = notification.readyTitle;
+  if (notification.readyBody) serialized.readyBody = notification.readyBody;
+  return Object.keys(serialized).length > 0 ? serialized : null;
+}
+
 export async function downloadAndroidUpdateApk(input: {
   readonly url: string;
   readonly fileName: string;
   readonly expectedSize: number;
   readonly expectedSha256: string | null;
+  readonly notification?: ApkDownloadNotificationOptions | null;
 }): Promise<DownloadedAndroidApk> {
   const mod = getNativeModule();
   if (!mod) {
     throw new Error("T3LiquidGlass native updater module is unavailable.");
   }
-  return mod.downloadApk(input.url, input.fileName, input.expectedSize, input.expectedSha256);
+  return mod.downloadApk(
+    input.url,
+    input.fileName,
+    input.expectedSize,
+    input.expectedSha256,
+    serializeNotificationOptions(input.notification),
+  );
 }
 
 export async function installAndroidUpdateApk(

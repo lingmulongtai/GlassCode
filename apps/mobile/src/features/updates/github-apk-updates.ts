@@ -4,6 +4,7 @@ import { m } from "../../i18n/messages";
 import {
   downloadAndroidUpdateApk,
   installAndroidUpdateApk,
+  type ApkDownloadNotificationOptions,
   type DownloadedAndroidApk,
 } from "../../native/T3LiquidGlass";
 
@@ -264,7 +265,10 @@ export async function checkForGitHubApkUpdate(
 
 export async function downloadVerifiedGitHubApk(
   update: AvailableGitHubApkUpdate,
-  fetchImpl: typeof fetch = fetch,
+  options?: {
+    readonly fetchImpl?: typeof fetch;
+    readonly notification?: ApkDownloadNotificationOptions | null;
+  },
 ): Promise<DownloadedAndroidApk> {
   const artifact = update.artifact;
   if (!artifact) {
@@ -273,12 +277,13 @@ export async function downloadVerifiedGitHubApk(
   if (!isTrustedGlassCodeApkUrl(artifact.downloadUrl, update.tagName, artifact.assetName)) {
     throw new Error(m(msg("Refused untrusted APK download URL.")));
   }
-  const expectedSha256 = await resolveArtifactSha256(update, fetchImpl);
+  const expectedSha256 = await resolveArtifactSha256(update, options?.fetchImpl ?? fetch);
   return downloadAndroidUpdateApk({
     url: artifact.downloadUrl,
     fileName: artifact.assetName,
     expectedSize: artifact.size,
     expectedSha256,
+    notification: options?.notification,
   });
 }
 

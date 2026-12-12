@@ -15,6 +15,14 @@ export interface ApkDownloadProgressEvent {
   readonly progress: number;
 }
 
+export interface ApkDownloadNotificationOptions {
+  readonly version?: string;
+  readonly channelName?: string;
+  readonly progressTitleTemplate?: string;
+  readonly readyTitle?: string;
+  readonly readyBody?: string;
+}
+
 export interface DownloadedAndroidApk {
   readonly filePath: string;
   readonly fileUri: string;
