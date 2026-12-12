@@ -182,6 +182,7 @@ class T3LiquidGlassModule : Module() {
         view.backdropChannel = GlassBackdropChannel.fromKey(value)
       }
       Prop("nested") { view: T3GlassSurfaceView, value: Boolean -> view.nested = value }
+      Prop("sampleSiblingScopes") { view: T3GlassSurfaceView, value: Boolean -> view.sampleSiblingScopes = value }
       Prop("headerScrim") { view: T3GlassSurfaceView, value: Boolean -> view.headerScrim = value }
       Prop("allowAsymmetricCorners") { view: T3GlassSurfaceView, value: Boolean ->
         view.allowAsymmetricCorners = value

@@ -193,6 +193,21 @@ internal inline fun <TNode : Any> hasAncestorNode(
 }
 
 /**
+ * Scopes a CONTENT consumer may sample: never one that contains the consumer (it would record
+ * itself), and never a scope nested in another sampled scope, whose snapshot already includes it.
+ */
+internal inline fun <TScope : Any> sampleableContentScopes(
+  scopes: Iterable<TScope>,
+  containsConsumer: (TScope) -> Boolean,
+  isAncestorScope: (ancestor: TScope, scope: TScope) -> Boolean,
+  canDraw: (TScope) -> Boolean,
+): List<TScope> {
+  val candidates = scopes.filter { !containsConsumer(it) && canDraw(it) }
+  if (candidates.size < 2) return candidates
+  return candidates.filter { scope -> candidates.none { it !== scope && isAncestorScope(it, scope) } }
+}
+
+/**
  * Dual-channel hardware RenderNode backdrop registry:
  * - WALLPAPER: daily Unsplash photo + Liquid Glass scrim (sampled by cards, composer, sheets)
  * - CONTENT: wallpaper + scrolling page body (sampled by pinned GlassTopBar & floating GlassNavigationBar)
@@ -658,6 +673,29 @@ object T3GlassBackdropRegistry {
       }
     }
 
+  private fun sampleableScopes(
+    consumerWindowX: Int,
+    consumerWindowY: Int,
+    consumerWidth: Int,
+    consumerHeight: Int,
+    consumerWindowToken: Any?,
+    consumerView: View?,
+  ): List<T3GlassBackdropScopeView> =
+    sampleableContentScopes(
+      scopes = activeContentScopes,
+      containsConsumer = { scope -> consumerView != null && isDescendantOf(consumerView, scope) },
+      isAncestorScope = { ancestor, scope -> isDescendantOf(scope, ancestor) },
+      canDraw = { scope ->
+        scope.canDrawIntoBackdrop(
+          consumerWindowX,
+          consumerWindowY,
+          consumerWidth,
+          consumerHeight,
+          consumerWindowToken,
+        )
+      },
+    )
+
   fun hasDrawableContent(
     consumerWindowX: Int,
     consumerWindowY: Int,
@@ -667,23 +705,14 @@ object T3GlassBackdropRegistry {
     consumerView: View? = null,
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-    for (scope in activeContentScopes) {
-      if (consumerView != null && isDescendantOf(consumerView, scope)) {
-        continue
-      }
-      if (
-        scope.canDrawIntoBackdrop(
-          consumerWindowX,
-          consumerWindowY,
-          consumerWidth,
-          consumerHeight,
-          consumerWindowToken,
-        )
-      ) {
-        return true
-      }
-    }
-    return false
+    return sampleableScopes(
+      consumerWindowX,
+      consumerWindowY,
+      consumerWidth,
+      consumerHeight,
+      consumerWindowToken,
+      consumerView,
+    ).isNotEmpty()
   }
 
   fun drawContentInto(
@@ -697,10 +726,14 @@ object T3GlassBackdropRegistry {
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     var anyDrawn = false
-    for (scope in activeContentScopes) {
-      if (consumerView != null && isDescendantOf(consumerView, scope)) {
-        continue
-      }
+    for (scope in sampleableScopes(
+      consumerWindowX,
+      consumerWindowY,
+      consumerWidth,
+      consumerHeight,
+      consumerWindowToken,
+      consumerView,
+    )) {
       if (
         scope.drawSnapshotInto(
           canvas,

@@ -89,6 +89,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       markVisualDirty()
     }
 
+  /** Sample CONTENT from non-ancestor scopes even inside a pane-wide scope (the thread composer). */
+  var sampleSiblingScopes: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      if (isAttachedToWindow) insideBackdropScopeCached = computeIsInsideBackdropScope()
+      resubscribeBackdrop()
+      markVisualDirty()
+    }
+
   var nested: Boolean = false
     set(value) {
       if (field == value) return
@@ -487,6 +497,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private fun computeIsInsideBackdropScope(): Boolean {
+    if (sampleSiblingScopes) return false
     var current = parent
     while (current != null) {
       if (current is T3GlassBackdropScopeView) return true

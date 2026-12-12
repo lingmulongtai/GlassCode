@@ -668,4 +668,27 @@ class GlassLogicTest {
     assertFalse(hasAncestorNode(sibling, scope) { it.parent })
     assertFalse(hasAncestorNode<FakeNode>(null, scope) { it.parent })
   }
+
+  @Test
+  fun contentScopeSelectionSkipsContainingAndNestedScopes() {
+    val pane = FakeNode()
+    val feed = pane.add(FakeNode())
+    val composer = pane.add(FakeNode(isGroup = false))
+    val header = FakeNode(isGroup = false)
+    val scopes = listOf(pane, feed)
+    fun select(consumer: FakeNode, canDraw: (FakeNode) -> Boolean = { true }) =
+      sampleableContentScopes(
+        scopes = scopes,
+        containsConsumer = { hasAncestorNode(consumer, it) { node -> node.parent } },
+        isAncestorScope = { ancestor, scope -> hasAncestorNode(scope, ancestor) { node -> node.parent } },
+        canDraw = canDraw,
+      )
+
+    // The composer lives in the pane scope, so it refracts only the sibling feed scope.
+    assertEquals(listOf(feed), select(composer))
+    // A header outside both draws the pane once; the feed is already inside that snapshot.
+    assertEquals(listOf(pane), select(header))
+    // When the pane cannot draw, the nested feed scope still backs the header.
+    assertEquals(listOf(feed), select(header) { it !== pane })
+  }
 }
