@@ -40,8 +40,8 @@ function normalizeMobileThemeId(value: unknown): MobileThemeId {
     : DEFAULT_MOBILE_THEME_ID;
 }
 
-export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
-  return value === "light" || value === "dark" || value === "system" ? value : "system";
+export function normalizeMobileThemeMode(_value: unknown): MobileThemeMode {
+  return "dark";
 }
 
 export function resolveMobileThemeIds(preferences: {

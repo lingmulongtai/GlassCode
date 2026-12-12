@@ -275,7 +275,7 @@ const config: ExpoConfig = {
   },
   orientation: "portrait",
   icon: variant.assets.appIcon,
-  userInterfaceStyle: "automatic",
+  userInterfaceStyle: "dark",
   // Disable upstream Expo OTA updates by default; GlassCode updates via GitHub Releases.
   updates: {
     enabled: otaUpdatesEnabled,

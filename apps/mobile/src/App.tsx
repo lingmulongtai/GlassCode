@@ -410,7 +410,7 @@ export default function App() {
 }
 
 function AppContent() {
-  const { asciiAnimalsEnabled, themeAppearance } = useAppearancePreferences();
+  const { asciiAnimalsEnabled } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
   const asciiTapStartRef = useRef<{
     readonly x: number;
@@ -420,13 +420,13 @@ function AppContent() {
   const lastAsciiTapMsRef = useRef(0);
   const captureTouches = Boolean(asciiAnimalsEnabled || perfProbe);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the dark app theme, as StatusBar does for the status bar
   useEffect(() => {
     if (Platform.OS !== "android") return;
     void requireNativeModule<{ setNavigationBarStyle(light: boolean): Promise<void> }>(
       "T3NativeControls",
-    ).setNavigationBarStyle(themeAppearance === "light");
-  }, [themeAppearance]);
+    ).setNavigationBarStyle(false);
+  }, []);
 
   const touchCaptureProps = captureTouches
     ? {
@@ -476,15 +476,7 @@ function AppContent() {
         <KeyboardProvider statusBarTranslucent>
           <SafeAreaProvider>
             <GlassWallpaperBackdrop />
-            <StatusBar
-              barStyle={
-                Platform.OS === "android"
-                  ? "light-content"
-                  : themeAppearance === "dark"
-                    ? "light-content"
-                    : "dark-content"
-              }
-            />
+            <StatusBar barStyle="light-content" />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>

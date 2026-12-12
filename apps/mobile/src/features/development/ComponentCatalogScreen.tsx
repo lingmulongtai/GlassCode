@@ -79,15 +79,6 @@ export function ComponentCatalogScreen() {
               />
             ))}
           </View>
-          <SegmentedControl
-            options={[
-              { value: "light", label: "Light" },
-              { value: "dark", label: "Dark" },
-            ]}
-            selected={appearance.themeAppearance}
-            onSelect={appearance.setThemeMode}
-            size="compact"
-          />
         </View>
         <SegmentedControl
           options={[

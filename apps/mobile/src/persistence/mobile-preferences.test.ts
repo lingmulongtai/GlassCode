@@ -164,4 +164,16 @@ describe("mobile voice preferences persistence", () => {
       expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
     }),
   );
+
+  it.effect("migrates legacy light and system themeMode preferences to dark", () =>
+    Effect.gen(function* () {
+      const lightStore = yield* makeStore(JSON.stringify({ themeMode: "light", baseFontSize: 16 }));
+      expect(yield* lightStore.load).toEqual({ themeMode: "dark", baseFontSize: 16 });
+
+      const systemStore = yield* makeStore(
+        JSON.stringify({ themeMode: "system", baseFontSize: 16 }),
+      );
+      expect(yield* systemStore.load).toEqual({ themeMode: "dark", baseFontSize: 16 });
+    }),
+  );
 });

@@ -498,7 +498,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     parsed.themeMode === "light" ||
     parsed.themeMode === "dark"
   ) {
-    preferences.themeMode = parsed.themeMode;
+    preferences.themeMode = "dark";
   }
   if (parsed.androidNavigationStyle === "one-ui" || parsed.androidNavigationStyle === "material") {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;

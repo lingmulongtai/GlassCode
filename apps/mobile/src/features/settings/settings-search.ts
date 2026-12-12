@@ -39,7 +39,6 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsAppearance: [
     msg("theme", { $context: "settings search keyword" }),
     msg("dark mode", { $context: "settings search keyword" }),
-    msg("light mode", { $context: "settings search keyword" }),
     msg("colors", { $context: "settings search keyword" }),
     msg("font size", { $context: "settings search keyword" }),
     msg("text size", { $context: "settings search keyword" }),

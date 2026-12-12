@@ -20,6 +20,7 @@ import {
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
   getMobileThemeVariables,
+  normalizeMobileThemeMode,
   resolveMobileThemeIds,
   themeColorWithAlpha,
   themeColorToNativeColor,
@@ -222,6 +223,13 @@ describe("mobile themes", () => {
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
+  });
+
+  it("always resolves theme mode to dark regardless of stored preference", () => {
+    expect(normalizeMobileThemeMode("light")).toBe("dark");
+    expect(normalizeMobileThemeMode("system")).toBe("dark");
+    expect(normalizeMobileThemeMode("dark")).toBe("dark");
+    expect(normalizeMobileThemeMode(undefined)).toBe("dark");
   });
 
   it("migrates one theme choice to both appearances and preserves independent choices", () => {

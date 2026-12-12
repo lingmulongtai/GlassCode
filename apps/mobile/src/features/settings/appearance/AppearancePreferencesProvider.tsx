@@ -1,5 +1,5 @@
 import { createContext, startTransition, use, useMemo, type ReactNode } from "react";
-import { AppState, Appearance, Platform, useColorScheme } from "react-native";
+import { AppState, Appearance, Platform } from "react-native";
 
 import { manufacturer } from "expo-device";
 import {
@@ -42,7 +42,6 @@ import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariable
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
-  createMobileThemeSelectionPatch,
   normalizeMobileThemeMode,
   resolveMobileThemeIds,
   type MobileThemeAppearance,
@@ -81,12 +80,7 @@ interface AppearancePreferencesContextValue {
   >;
   readonly systemColorPalettes: ReturnType<typeof readSystemColorPalettes>;
   readonly isReady: boolean;
-  readonly setThemeIdForAppearance: (
-    appearance: MobileThemeAppearance,
-    value: MobileThemeId,
-  ) => void;
   readonly setThemeIdForBothAppearances: (value: MobileThemeId) => void;
-  readonly setThemeMode: (value: MobileThemeMode) => void;
   readonly setBaseFontSize: (value: number) => void;
   readonly fontId: MobileFontId;
   readonly fontFamilies: MobileFontFamilies;
@@ -151,11 +145,9 @@ function resolveThemeVariablesByAppearance(
   return { light: resolve("light"), dark: resolve("dark") };
 }
 
-/** The appearance whose theme is on screen, read from the native scheme. */
-export function resolveThemeAppearance(stored: Preferences | null): MobileThemeAppearance {
-  const themeMode = normalizeMobileThemeMode(stored?.themeMode);
-  if (themeMode !== "system") return themeMode;
-  return Appearance.getColorScheme() === "dark" ? "dark" : "light";
+/** GlassCode is dark-mode only regardless of OS appearance or legacy saved preferences. */
+export function resolveThemeAppearance(_stored: Preferences | null): MobileThemeAppearance {
+  return "dark";
 }
 
 function runtimeStateFor(stored: Preferences | null): MobileThemeRuntimeState {
@@ -239,9 +231,7 @@ function applyThemeRuntime(next: MobileThemeRuntimeState | null) {
       continue;
     }
     if (operation.kind === "set-appearance-mode") {
-      Appearance.setColorScheme(
-        operation.themeMode === "system" ? "unspecified" : operation.appearance,
-      );
+      Appearance.setColorScheme("dark");
     }
   }
   appliedRuntimeState = next;
@@ -275,7 +265,6 @@ export function installAppearanceRuntime(): () => void {
 export function AppearancePreferencesProvider(props: { readonly children: ReactNode }) {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const systemColorScheme = useColorScheme() === "dark" ? "dark" : "light";
   const storedPreferences = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value
     : null;
@@ -291,7 +280,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const tabletNavigationSide: TabletNavigationSide =
     storedPreferences?.tabletNavigationSide === "right" ? "right" : "left";
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
-  const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
+  const themeAppearance: MobileThemeAppearance = "dark";
   const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
   const themeIds = useMemo<MobileThemeIds>(
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
@@ -325,42 +314,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     void savePreferences(patch);
   };
 
-  const setThemeIdForAppearance = (appearance: MobileThemeAppearance, value: MobileThemeId) => {
-    // Read at call time: a second pick before the next render must build on
-    // the first one's optimistic write.
-    const selected = resolveMobileThemeIds(
-      storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
-    );
-    updateThemePreferences(
-      createMobileThemeSelectionPatch(selected, themeAppearance, appearance, value),
-    );
-  };
-
   const setThemeIdForBothAppearances = (value: MobileThemeId) => {
     updateThemePreferences(createMobileThemePairPatch(value));
-  };
-
-  const setThemeMode = (value: MobileThemeMode) => {
-    const current = currentRuntimeState();
-
-    // Clear forced appearance before publishing System so useColorScheme batches the system palette into the preference commit.
-    if (value === "system") {
-      Appearance.setColorScheme("unspecified");
-    }
-    const nextAppearance =
-      value === "system" ? (Appearance.getColorScheme() === "dark" ? "dark" : "light") : value;
-    const next = {
-      ...current,
-      themeAppearance: nextAppearance,
-      themeMode: value,
-    };
-
-    if (value === "system") {
-      appliedRuntimeState = next;
-    } else {
-      applyThemeRuntime(next);
-    }
-    updateThemePreferences({ themeMode: value });
   };
 
   const setAndroidNavigationStyle = (value: AndroidNavigationStyle) =>
@@ -427,9 +382,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeVariablesByAppearance,
       systemColorPalettes,
       isReady,
-      setThemeIdForAppearance,
       setThemeIdForBothAppearances,
-      setThemeMode,
       setBaseFontSize,
       fontId,
       fontFamilies: MOBILE_FONT_FAMILIES[fontId],
@@ -461,9 +414,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeVariablesByAppearance,
       systemColorPalettes,
       isReady,
-      setThemeIdForAppearance,
       setThemeIdForBothAppearances,
-      setThemeMode,
       setBaseFontSize,
       fontId,
       setFontId,
