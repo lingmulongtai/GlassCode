@@ -74,6 +74,21 @@ vi.mock("./AndroidScreenHeader.android", () => ({
       onClick={props.onPress}
     />
   ),
+  AndroidHeaderPillButton: (props: {
+    readonly accessibilityLabel: string;
+    readonly label: string;
+    readonly icon: string;
+    readonly onPress?: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel}
+      data-icon={props.icon}
+      onClick={props.onPress}
+    >
+      {props.label}
+    </button>
+  ),
 }));
 
 vi.mock("./AppActivityIndicator", () => ({
@@ -506,4 +521,48 @@ it("keeps menu-only action callbacks fresh without re-rendering GlassSurface and
   );
   expect(glassSurfaceRenderSpy.mock.calls.length).toBeGreaterThan(rendersAfterMount);
   expect(latestAnchoredMenuProps.current?.actions).toEqual(updatedItems);
+});
+
+it("renders labelled pill header actions and updates when the label changes", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const onSwitch = vi.fn();
+
+  function MachineChipScreen(props: { readonly machine: string }) {
+    return (
+      <WorkspaceAppBarScope enabled>
+        <NavigationRouteContext value={{ key: "thread-machine", name: "Thread" }}>
+          <WorkspaceAppBar
+            title="Active thread"
+            actions={[
+              {
+                accessibilityLabel: `Running on ${props.machine}. Switch machine`,
+                label: props.machine,
+                icon: "laptopcomputer",
+                onPress: onSwitch,
+              },
+            ]}
+          />
+        </NavigationRouteContext>
+      </WorkspaceAppBarScope>
+    );
+  }
+
+  act(() => root.render(<MachineChipScreen machine="MacBook" />));
+  const pill = container.querySelector(
+    '[data-testid="workspace-app-bar-host"] button[aria-label="Running on MacBook. Switch machine"]',
+  ) as HTMLButtonElement | null;
+  expect(pill?.textContent).toBe("MacBook");
+  act(() => pill!.click());
+  expect(onSwitch).toHaveBeenCalledTimes(1);
+
+  act(() => root.render(<MachineChipScreen machine="Desktop" />));
+  const updated = container.querySelector(
+    '[data-testid="workspace-app-bar-host"] button[aria-label="Running on Desktop. Switch machine"]',
+  ) as HTMLButtonElement | null;
+  expect(updated?.textContent).toBe("Desktop");
 });

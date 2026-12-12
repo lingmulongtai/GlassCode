@@ -22,7 +22,11 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { useHardwareBack } from "../../lib/backHandler";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
-import { AndroidHeaderIconButton, type AndroidHeaderAction } from "./AndroidScreenHeader.android";
+import {
+  AndroidHeaderIconButton,
+  AndroidHeaderPillButton,
+  type AndroidHeaderAction,
+} from "./AndroidScreenHeader.android";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText } from "./AppText";
 import {
@@ -121,6 +125,7 @@ function areHeaderActionsEqual(
     const b = right[index]!;
     if (
       a.accessibilityLabel !== b.accessibilityLabel ||
+      a.label !== b.label ||
       !areHeaderIconsEqual(a.icon, b.icon) ||
       a.iconScale !== b.iconScale ||
       Boolean(a.onPress) !== Boolean(b.onPress) ||
@@ -525,6 +530,16 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               />
             )}
           </AndroidAnchoredMenu>
+        ) : action.label ? (
+          <AndroidHeaderPillButton
+            key={action.accessibilityLabel}
+            accessibilityLabel={action.accessibilityLabel}
+            label={action.label}
+            disabled={action.disabled}
+            selected={action.selected}
+            icon={action.icon}
+            onPress={action.onPress}
+          />
         ) : (
           <AndroidHeaderIconButton
             key={action.accessibilityLabel}

@@ -5,7 +5,9 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import type { HeaderBarButtonMailSearchToolbarItem, SearchBarCommands } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import { AppText as Text } from "./AppText";
+import { SymbolView } from "./AppSymbol";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
@@ -130,7 +132,7 @@ export function AppBar(props: AppBarProps) {
               id: action.accessibilityLabel,
               title: action.accessibilityLabel,
               icon: iosIcon(action.icon),
-              subtitle: action.subtitle,
+              subtitle: action.subtitle ?? action.label,
               disabled: action.disabled || action.loading,
               selected: action.selected,
               destructive: action.destructive,
@@ -261,7 +263,7 @@ export function AppBar(props: AppBarProps) {
       props.confirm ||
       closeInspector ? (
         <Toolbar placement="right">
-          {actions.map(({ loading, ...action }) =>
+          {actions.map(({ loading, label, ...action }) =>
             loading ? (
               <Toolbar.Custom key={action.accessibilityLabel}>
                 <View
@@ -270,6 +272,33 @@ export function AppBar(props: AppBarProps) {
                 >
                   <AppActivityIndicator color={action.tintColor} />
                 </View>
+              </Toolbar.Custom>
+            ) : label ? (
+              <Toolbar.Custom key={action.accessibilityLabel}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={action.accessibilityLabel}
+                  accessibilityState={{ disabled: action.disabled, selected: action.selected }}
+                  disabled={action.disabled}
+                  onPress={action.onPress}
+                  className="h-9 max-w-[132px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-70 disabled:opacity-40"
+                >
+                  <SymbolView
+                    name={action.icon}
+                    size={13}
+                    tintColorClassName="accent-foreground"
+                    type="monochrome"
+                  />
+                  <Text numberOfLines={1} className="shrink text-xs font-t3-medium text-foreground">
+                    {label}
+                  </Text>
+                  <SymbolView
+                    name="arrow.left.arrow.right"
+                    size={10}
+                    tintColorClassName="accent-foreground-muted"
+                    type="monochrome"
+                  />
+                </Pressable>
               </Toolbar.Custom>
             ) : (
               <ScreenHeaderButton

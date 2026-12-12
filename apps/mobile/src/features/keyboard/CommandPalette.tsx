@@ -57,7 +57,6 @@ import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
@@ -428,12 +427,7 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
-      if (
-        canMoveThreads &&
-        activeThread != null &&
-        threadCanStartHandoff(activeThread.handoff) &&
-        threadRuntimeCanArchive(activeThread.runtime)
-      ) {
+      if (canMoveThreads && activeThread != null && threadCanStartHandoff(activeThread.handoff)) {
         actions.push({
           key: "continueElsewhere",
           kind: "action",

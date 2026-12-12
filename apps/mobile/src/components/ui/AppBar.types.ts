@@ -4,6 +4,8 @@ import type { AppSymbolName } from "./AppSymbol";
 
 export interface AppBarAction {
   readonly accessibilityLabel: string;
+  /** Renders a compact labelled pill chip in the header instead of an icon-only button. */
+  readonly label?: string;
   readonly icon: AppSymbolName;
   readonly onPress: () => void;
   readonly disabled?: boolean;

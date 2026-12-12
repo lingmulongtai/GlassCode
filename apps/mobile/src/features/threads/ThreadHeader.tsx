@@ -1,5 +1,7 @@
+import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import {
@@ -18,6 +20,11 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly gitControls: ThreadGitControlsProps;
+  readonly machineSwitch?: {
+    readonly label: string;
+    readonly machineKind: EnvironmentMachineKind;
+    readonly onPress: () => void;
+  } | null;
   readonly threadMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
@@ -34,19 +41,34 @@ export function ThreadHeader(props: {
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const collapseWorkspaceControls = props.threadMenu != null;
-  const actions: AppBarAction[] = props.hasThreadCwd
-    ? [
-        {
-          accessibilityLabel: filesVisible ? gt("Close files") : gt("Open files"),
-          icon: "folder",
-          selected: filesVisible,
-          disabled: !props.gitControls.canOpenFiles,
-          separateBackground: false,
-          ...(collapseWorkspaceControls ? { wideOnly: true } : {}),
-          onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
-        },
-      ]
-    : [];
+  const actions: AppBarAction[] = [
+    ...(props.machineSwitch
+      ? [
+          {
+            accessibilityLabel: gt("Running on {machine}. Switch machine", {
+              machine: props.machineSwitch.label,
+            }),
+            label: props.machineSwitch.label,
+            icon: ENVIRONMENT_MACHINE_SYMBOLS[props.machineSwitch.machineKind],
+            separateBackground: true,
+            onPress: props.machineSwitch.onPress,
+          } satisfies AppBarAction,
+        ]
+      : []),
+    ...(props.hasThreadCwd
+      ? [
+          {
+            accessibilityLabel: filesVisible ? gt("Close files") : gt("Open files"),
+            icon: "folder",
+            selected: filesVisible,
+            disabled: !props.gitControls.canOpenFiles,
+            separateBackground: false,
+            ...(collapseWorkspaceControls ? { wideOnly: true } : {}),
+            onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+          } satisfies AppBarAction,
+        ]
+      : []),
+  ];
   const menus = [
     gitMenu && collapseWorkspaceControls ? { ...gitMenu, wideOnly: true } : gitMenu,
     terminalMenu && collapseWorkspaceControls ? { ...terminalMenu, wideOnly: true } : terminalMenu,

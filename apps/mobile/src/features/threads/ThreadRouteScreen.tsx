@@ -42,11 +42,15 @@ import {
   AuthTerminalReadScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  type EnvironmentMachineKind,
   isProviderNativeSubagentThread,
   MessageId,
+  resolveEnvironmentMachineKind,
   ThreadId,
   type ProjectScript,
 } from "@t3tools/contracts";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { Keyboard } from "react-native";
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
@@ -140,6 +144,7 @@ import { useThreadActionMenu } from "./useThreadActionMenu";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { useCanMoveThreads } from "../../state/threadHandoff";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -569,16 +574,22 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
-  const headerSubtitle = [
-    selectedThreadProject?.title ?? null,
-    selectedEnvironmentConnection?.environmentLabel ?? null,
+  const headerOriginLabel =
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
       ? gt("Subagent of {title}", { title: delegatedFromThread?.title ?? delegatedFrom.title })
       : selectedThread?.linkOrigin
         ? gt("From {origin}", { origin: selectedThread.linkOrigin.label })
-        : null,
+        : null;
+  const headerSubtitle = [
+    selectedThreadProject?.title ?? null,
+    selectedEnvironmentConnection?.environmentLabel ?? null,
+    headerOriginLabel,
   ]
+    .filter(Boolean)
+    .join(" · ");
+  // When the header displays a dedicated machine switcher chip, avoid repeating the machine label.
+  const headerSubtitleWithoutMachine = [selectedThreadProject?.title ?? null, headerOriginLabel]
     .filter(Boolean)
     .join(" · ");
   const gitStatus = useEnvironmentQuery(
@@ -1095,6 +1106,9 @@ function ThreadRouteContent(
               project={selectedThreadProject}
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
+              subtitleWithoutMachine={threadStatusLabel ?? headerSubtitleWithoutMachine}
+              environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
+              machineKind={resolveEnvironmentMachineKind(serverConfig)}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               inspectorMode={inspectorMode}
@@ -1220,6 +1234,9 @@ function LiveThreadHeader(props: {
   readonly project: EnvironmentProject | null;
   readonly title: string;
   readonly subtitle: string;
+  readonly subtitleWithoutMachine: string;
+  readonly environmentLabel: string | null;
+  readonly machineKind: EnvironmentMachineKind;
   readonly gitControls: ThreadGitControlsProps;
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
@@ -1228,9 +1245,26 @@ function LiveThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const goBack = useWorkspaceBackNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const { thread } = props;
+  const canMoveThread =
+    useCanMoveThreads(thread.environmentId) && threadCanStartHandoff(thread.handoff);
+  const machineSwitch =
+    canMoveThread && props.environmentLabel
+      ? {
+          label: props.environmentLabel,
+          machineKind: props.machineKind,
+          onPress: () => {
+            Keyboard.dismiss();
+            navigation.navigate("ThreadHandoff", {
+              environmentId: thread.environmentId,
+              threadId: thread.id,
+            });
+          },
+        }
+      : null;
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
     archiveThread,
@@ -1329,8 +1363,9 @@ function LiveThreadHeader(props: {
     <>
       <ThreadHeader
         title={props.title}
-        subtitle={props.subtitle}
+        subtitle={machineSwitch ? props.subtitleWithoutMachine : props.subtitle}
         gitControls={props.gitControls}
+        machineSwitch={machineSwitch}
         threadMenu={threadMenu}
         hasThreadCwd={props.hasThreadCwd}
         inspectorMode={props.inspectorMode}

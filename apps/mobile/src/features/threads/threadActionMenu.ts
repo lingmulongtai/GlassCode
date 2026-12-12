@@ -51,7 +51,7 @@ export interface MobileThreadActionMenuState {
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
-  /** Archive, handoff, and project promotion reject attached providers while running. */
+  /** Archive and project promotion reject attached providers while running. */
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so stopped/in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
@@ -262,8 +262,6 @@ export function buildMobileThreadActionMenu(
             id: "continue-elsewhere",
             title: resolve(msg("Continue on another machine…")),
             image: "arrow.up.right",
-            // The server refuses a move while a turn runs.
-            ...(state.isRunning ? { attributes: { disabled: true } } : {}),
           },
         ]
       : []),

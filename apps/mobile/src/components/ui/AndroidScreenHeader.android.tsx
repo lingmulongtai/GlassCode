@@ -20,6 +20,7 @@ import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 export interface AndroidHeaderAction {
   readonly accessibilityLabel: string;
+  readonly label?: string;
   readonly icon: AppSymbolName;
   readonly onPress?: () => void;
   readonly disabled?: boolean;
@@ -129,6 +130,124 @@ export function AndroidHeaderIconButton(props: {
             name={resolvedIcon}
             size={Math.round(iconSize * 0.9 * (props.iconScale ?? 1))}
             tintColor={props.selected ? selectedFg : isDark ? "#FFFFFF" : "#000000"}
+            type="monochrome"
+          />
+        </View>
+      </GlassSurface>
+    </Pressable>
+  );
+}
+
+/** Compact Liquid Glass pill button for labelled header actions such as switching machines. */
+export function AndroidHeaderPillButton(props: {
+  readonly accessibilityLabel: string;
+  readonly label: string;
+  readonly icon: AppSymbolName;
+  readonly onPress?: () => void;
+  readonly disabled?: boolean;
+  readonly selected?: boolean;
+}) {
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const { scale } = useAndroidControlSizing();
+  const [pressed, setPressed] = useState(false);
+  const isDark = themeAppearance === "dark";
+  const selectedAction = themeVariables?.["--color-prominent-action"] ?? "#2F6BFF";
+  const selectedPrimary = themeVariables?.["--color-primary"] ?? "#6E9BFF";
+  const selectedFg = themeVariables?.["--color-prominent-action-foreground"] ?? "#FFFFFF";
+  const disabled = Boolean(props.disabled);
+  const pillHeight = Math.round(36 * scale);
+  const fg = props.selected ? selectedFg : isDark ? "#FFFFFF" : "#000000";
+  const mutedFg = props.selected
+    ? selectedFg
+    : isDark
+      ? "rgba(255, 255, 255, 0.68)"
+      : "rgba(0, 0, 0, 0.56)";
+
+  return (
+    <Pressable
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={{ disabled, selected: props.selected }}
+      disabled={disabled}
+      onPressIn={() => {
+        if (!disabled) {
+          setPressed(true);
+          triggerGlassSegmentTick();
+        }
+      }}
+      onPressOut={() => setPressed(false)}
+      onPress={props.onPress}
+      style={{
+        minHeight: 48,
+        justifyContent: "center",
+        opacity: disabled ? 0.42 : 1,
+        transform: [{ scale: pressed ? 1.04 : 1 }],
+      }}
+    >
+      <GlassSurface
+        tuningGroup="controls"
+        backdropChannel="content"
+        forceNested={false}
+        cornerRadius={pillHeight / 2}
+        tintColor={
+          props.selected
+            ? themeColorWithAlpha(selectedAction, 0.86)
+            : isDark
+              ? "rgba(36, 36, 40, 0.52)"
+              : "rgba(255, 255, 255, 0.60)"
+        }
+        fallbackColor={
+          props.selected
+            ? themeColorWithAlpha(selectedAction, 0.9)
+            : isDark
+              ? "rgba(28, 28, 32, 0.62)"
+              : "rgba(255, 255, 255, 0.84)"
+        }
+        rimColor={
+          props.selected
+            ? themeColorWithAlpha(selectedPrimary, 0.72)
+            : isDark
+              ? "rgba(255, 255, 255, 0.16)"
+              : "rgba(17, 17, 20, 0.12)"
+        }
+        blurRadius={3}
+        refraction={0.45}
+        dispersion={0.42}
+        bendReachScale={1.4}
+        shaderRimShine={0.14}
+        style={{
+          height: pillHeight,
+          maxWidth: Math.round(132 * scale),
+          paddingHorizontal: Math.round(10 * scale),
+          flexDirection: "row",
+          alignItems: "center",
+          gap: Math.round(5 * scale),
+        }}
+      >
+        <View pointerEvents="none" className="min-w-0 flex-row items-center gap-1.5">
+          <SymbolView
+            name={props.icon}
+            size={Math.round(14 * scale)}
+            tintColor={fg}
+            type="monochrome"
+          />
+          <AppText
+            numberOfLines={1}
+            className="font-t3-medium"
+            style={{
+              color: fg,
+              fontSize: Math.round(13 * scale),
+              lineHeight: Math.round(16 * scale),
+              flexShrink: 1,
+            }}
+          >
+            {props.label}
+          </AppText>
+          <SymbolView
+            name="arrow.left.arrow.right"
+            size={Math.round(11 * scale)}
+            tintColor={mutedFg}
             type="monochrome"
           />
         </View>
@@ -263,6 +382,16 @@ export function AndroidScreenHeader(props: {
                     />
                   )}
                 </AndroidAnchoredMenu>
+              ) : action.label ? (
+                <AndroidHeaderPillButton
+                  key={action.accessibilityLabel}
+                  accessibilityLabel={action.accessibilityLabel}
+                  label={action.label}
+                  disabled={action.disabled}
+                  selected={action.selected}
+                  icon={action.icon}
+                  onPress={action.onPress}
+                />
               ) : (
                 <AndroidHeaderIconButton
                   key={action.accessibilityLabel}

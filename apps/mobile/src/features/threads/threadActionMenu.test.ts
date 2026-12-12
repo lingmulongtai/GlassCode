@@ -160,7 +160,7 @@ describe("buildMobileThreadActionMenu", () => {
     expect(findAction(actions, "copy")?.attributes?.disabled).not.toBe(true);
   });
 
-  it("disables archive, continue-elsewhere, and turn-into-project while running and omits mark-unread", () => {
+  it("disables archive and turn-into-project while running, keeps continue-elsewhere enabled, and omits mark-unread", () => {
     const actions = buildMobileThreadActionMenu({
       ...baseState,
       isRunning: true,
@@ -170,7 +170,7 @@ describe("buildMobileThreadActionMenu", () => {
 
     expect(findAction(actions, "mark-unread")).toBeUndefined();
     expect(findAction(actions, "archive")?.attributes?.disabled).toBe(true);
-    expect(findAction(actions, "continue-elsewhere")?.attributes?.disabled).toBe(true);
+    expect(findAction(actions, "continue-elsewhere")?.attributes?.disabled).not.toBe(true);
     expect(findAction(actions, "turn-into-project")?.attributes?.disabled).toBe(true);
   });
 
