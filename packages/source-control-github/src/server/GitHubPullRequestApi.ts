@@ -25,6 +25,7 @@ import {
   resolvePullRequestAuthorFilter,
   PositiveInt,
   TrimmedNonEmptyString,
+  type GitHubActionsRun,
   type PullRequestAction,
   type PullRequestStackHead,
   type PullRequestActor,
@@ -50,6 +51,10 @@ import {
 } from "@t3tools/contracts";
 
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
+import {
+  decodeGitHubActionsArtifactsCount,
+  decodeGitHubActionsRun,
+} from "./gitHubActionsRunJson.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubPullRequestEvents from "./gitHubPullRequestEvents.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -781,6 +786,19 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly checks: ReadonlyArray<ProviderCheckReference>;
     }) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, GitHubPullRequestApiError>;
+    readonly readActionsRun: (input: {
+      readonly host: string;
+      readonly owner: string;
+      readonly repo: string;
+      readonly runId: number;
+      readonly attempt?: number | undefined;
+    }) => Effect.Effect<GitHubActionsRun, GitHubPullRequestApiError>;
+    readonly rerunActionsRunFailedJobs: (input: {
+      readonly host: string;
+      readonly owner: string;
+      readonly repo: string;
+      readonly runId: number;
+    }) => Effect.Effect<void, GitHubPullRequestApiError>;
     readonly runPullRequestAction: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -3188,6 +3206,92 @@ export const make = Effect.gen(function* () {
         return { name: check.name, rerun: runId !== null && outcome === null, detail: outcome };
       });
     }),
+
+    readActionsRun: Effect.fn("GitHubPullRequestApi.readActionsRun")(function* (input) {
+      const owner = input.owner.trim();
+      const repo = input.repo.trim();
+      if (
+        !owner ||
+        !repo ||
+        owner === "." ||
+        owner === ".." ||
+        repo === "." ||
+        repo === ".." ||
+        owner.includes("/") ||
+        repo.includes("/")
+      ) {
+        return yield* new GitHubRepositorySelectorError({ cwd: "", operation: "readActionsRun" });
+      }
+      const runId = Math.trunc(input.runId);
+      const runRoot = `repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs/${runId}`;
+      const attemptRoot =
+        input.attempt === undefined ? runRoot : `${runRoot}/attempts/${Math.trunc(input.attempt)}`;
+      const [runResponse, jobsResponse, artifactsCount] = yield* Effect.all(
+        [
+          api.rest({
+            host: input.host,
+            operation: "readActionsRun",
+            path: attemptRoot,
+          }),
+          api.rest({
+            host: input.host,
+            operation: "readActionsRunJobs",
+            path: `${attemptRoot}/jobs?per_page=100`,
+          }),
+          api
+            .rest({
+              host: input.host,
+              operation: "readActionsRunArtifacts",
+              path: `${runRoot}/artifacts?per_page=1`,
+            })
+            .pipe(
+              Effect.flatMap((response) => decodeGitHubActionsArtifactsCount(response.body)),
+              Effect.orElseSucceed((): number | undefined => undefined),
+            ),
+        ],
+        { concurrency: 3 },
+      );
+      return yield* decodeGitHubActionsRun({
+        runBody: runResponse.body,
+        jobsBody: jobsResponse.body,
+        artifactsCount,
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new GitHubPullRequestReadError({ cwd: "", operation: "readActionsRun", cause }),
+        ),
+      );
+    }),
+
+    rerunActionsRunFailedJobs: Effect.fn("GitHubPullRequestApi.rerunActionsRunFailedJobs")(
+      function* (input) {
+        const owner = input.owner.trim();
+        const repo = input.repo.trim();
+        if (
+          !owner ||
+          !repo ||
+          owner === "." ||
+          owner === ".." ||
+          repo === "." ||
+          repo === ".." ||
+          owner.includes("/") ||
+          repo.includes("/")
+        ) {
+          return yield* new GitHubRepositorySelectorError({
+            cwd: "",
+            operation: "rerunActionsRunFailedJobs",
+          });
+        }
+        const runId = Math.trunc(input.runId);
+        yield* api.rest({
+          host: input.host,
+          operation: "rerunActionsRunFailedJobs",
+          method: "POST",
+          path: `repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs/${runId}/rerun-failed-jobs`,
+          discardSuccessBody: true,
+        });
+      },
+    ),
 
     submitReview: Effect.fn("GitHubPullRequestApi.submitReview")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);

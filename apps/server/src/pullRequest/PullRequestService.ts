@@ -19,6 +19,8 @@ import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   resolvePullRequestAuthorFilter,
+  type GitHubActionsRun,
+  type GitHubActionsRunInput,
   type OrchestrationProjectShell,
   type ProjectId,
   type PullRequestAction,
@@ -249,6 +251,12 @@ export class PullRequestService extends Context.Service<
     readonly checks: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestChecks | null, PullRequestError>;
+    readonly actionsRun: (
+      input: GitHubActionsRunInput,
+    ) => Effect.Effect<GitHubActionsRun, PullRequestError>;
+    readonly rerunActionsFailedJobs: (
+      input: GitHubActionsRunInput,
+    ) => Effect.Effect<void, PullRequestError>;
     readonly watchFingerprint: (
       input: PullRequestRef,
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
@@ -652,6 +660,17 @@ function withRateLimitBackoff(
     ...(api.rerunChecks === undefined
       ? {}
       : { rerunChecks: interactive("rerunChecks", api.rerunChecks) }),
+    ...(api.getActionsRun === undefined
+      ? {}
+      : { getActionsRun: interactive("getActionsRun", api.getActionsRun) }),
+    ...(api.rerunActionsRunFailedJobs === undefined
+      ? {}
+      : {
+          rerunActionsRunFailedJobs: interactive(
+            "rerunActionsRunFailedJobs",
+            api.rerunActionsRunFailedJobs,
+          ),
+        }),
     ...(api.updateChangeRequest === undefined
       ? {}
       : {
@@ -4123,6 +4142,75 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // Shares the enclosing actionsRun / rerunActionsFailedJobs operation span.
+  const resolveActionsProvider = Effect.fnUntraced(function* (
+    input: GitHubActionsRunInput,
+  ): Effect.fn.Return<
+    { readonly host: string; readonly api: PullRequestProviderApi },
+    PullRequestError
+  > {
+    const host = (input.host?.trim() || "github.com").toLowerCase();
+    if (input.projectId !== undefined) {
+      const { supported } = yield* listWorkspaceProjects({ projectId: input.projectId });
+      const matched = supported.find((candidate) => candidate.host === host);
+      if (matched !== undefined) return { host, api: matched.api };
+    }
+    const { supported } = yield* listWorkspaceProjects({ host });
+    const onHost = supported.find((candidate) => candidate.host === host);
+    if (onHost !== undefined) return { host, api: onHost.api };
+    const publicHost = sourceControlDefinitions.findByPublicHost(host);
+    if (publicHost !== undefined) {
+      const api = registry.get(publicHost.kind);
+      if (api === null) {
+        return yield* new PullRequestUnavailableError({
+          reason: "provider-unsupported",
+          provider: publicHost.kind,
+        });
+      }
+      return { host, api: withRateLimitBackoff(api, host, rateLimits) };
+    }
+    return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
+  });
+
+  const actionsRun: PullRequestService["Service"]["actionsRun"] = Effect.fn(
+    "PullRequestService.actionsRun",
+  )(function* (input) {
+    const { host, api } = yield* resolveActionsProvider(input);
+    const read = api.getActionsRun;
+    if (read === undefined) {
+      return yield* new PullRequestUnavailableError({
+        reason: "provider-unsupported",
+        provider: api.kind,
+      });
+    }
+    return yield* read({
+      host,
+      owner: input.owner,
+      repo: input.repo,
+      runId: input.runId,
+      ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+    }).pipe(Effect.mapError(toPullRequestError("actionsRun")));
+  });
+
+  const rerunActionsFailedJobs: PullRequestService["Service"]["rerunActionsFailedJobs"] = Effect.fn(
+    "PullRequestService.rerunActionsFailedJobs",
+  )(function* (input) {
+    const { host, api } = yield* resolveActionsProvider(input);
+    const rerun = api.rerunActionsRunFailedJobs;
+    if (rerun === undefined) {
+      return yield* new PullRequestUnavailableError({
+        reason: "provider-unsupported",
+        provider: api.kind,
+      });
+    }
+    yield* rerun({
+      host,
+      owner: input.owner,
+      repo: input.repo,
+      runId: input.runId,
+    }).pipe(Effect.mapError(toPullRequestError("rerunActionsFailedJobs")));
+  });
+
   const runActionAndInvalidate: PullRequestService["Service"]["runAction"] = Effect.fn(
     "PullRequestService.runActionAndInvalidate",
   )(function* (input) {
@@ -4323,6 +4411,8 @@ export const make = Effect.gen(function* () {
     refreshAfterTurn,
     detail: credentialCached(detail),
     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    actionsRun,
+    rerunActionsFailedJobs,
     watchFingerprint: credentialCached((input) =>
       Cache.get(watchFingerprintCache, refCacheKey(input)),
     ),

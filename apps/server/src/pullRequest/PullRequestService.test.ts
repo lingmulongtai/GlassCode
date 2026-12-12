@@ -5808,3 +5808,86 @@ it.effect.each(["expiry", "commit expiry", "cache hit", "commit cache hit", "ref
       assert.strictEqual(diffReads, 2);
     }),
 );
+
+it.effect("reads and reruns GitHub Actions runs, and rejects unsupported forges", () =>
+  Effect.gen(function* () {
+    const sampleRun = {
+      id: 42,
+      runNumber: 51,
+      runAttempt: 1,
+      name: "CI",
+      displayTitle: "test: add actions run",
+      event: "push",
+      status: "completed",
+      conclusion: "failure",
+      headSha: "abc1234",
+      headBranch: "main",
+      actorLogin: "ryuta",
+      htmlUrl: "https://github.com/acme/web/actions/runs/42",
+      createdAt: "2026-12-12T10:00:00Z",
+      runStartedAt: "2026-12-12T10:00:05Z",
+      updatedAt: "2026-12-12T10:02:00Z",
+      artifactsCount: 1,
+      jobs: [],
+    };
+    const rerunCalls: Array<{ host: string; owner: string; repo: string; runId: number }> = [];
+    const githubProvider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+      getActionsRun: (input) => {
+        assert.strictEqual(input.host, "github.com");
+        assert.strictEqual(input.owner, "acme");
+        assert.strictEqual(input.repo, "web");
+        assert.strictEqual(input.runId, 42);
+        return Effect.succeed(sampleRun);
+      },
+      rerunActionsRunFailedJobs: (input) =>
+        Effect.sync(() => {
+          rerunCalls.push(input);
+        }),
+    });
+    const gitlabProvider = fakePullRequestProvider(SourceControlProviderKind.make("gitlab"));
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" }),
+        project({
+          id: "p2",
+          title: "gl",
+          workspaceRoot: "/gl",
+          repository: "acme/gl",
+          provider: "gitlab",
+          host: "gitlab.com",
+        }),
+      ],
+      providers: [githubProvider, gitlabProvider],
+    });
+
+    const run = yield* service.actionsRun({
+      projectId: "p1" as ProjectId,
+      owner: "acme",
+      repo: "web",
+      runId: 42,
+    });
+    assert.deepStrictEqual(run, sampleRun);
+
+    yield* service.rerunActionsFailedJobs({
+      projectId: "p1" as ProjectId,
+      owner: "acme",
+      repo: "web",
+      runId: 42,
+    });
+    assert.deepStrictEqual(rerunCalls, [
+      { host: "github.com", owner: "acme", repo: "web", runId: 42 },
+    ]);
+
+    const unsupported = yield* service
+      .actionsRun({
+        projectId: "p2" as ProjectId,
+        host: "gitlab.com",
+        owner: "acme",
+        repo: "gl",
+        runId: 42,
+      })
+      .pipe(Effect.flip);
+    assert.strictEqual(unsupported._tag, "PullRequestUnavailableError");
+    assert.strictEqual(unsupported.reason, "provider-unsupported");
+  }),
+);

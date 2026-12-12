@@ -3043,6 +3043,9 @@ export const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.preview(input)),
         [WS_METHODS.pullRequestsChecks]: (input) =>
           withPullRequestViewer(input, pullRequests.checks(input)),
+        [WS_METHODS.pullRequestsActionsRun]: (input) => pullRequests.actionsRun(input),
+        [WS_METHODS.pullRequestsRerunActionsFailedJobs]: (input) =>
+          pullRequests.rerunActionsFailedJobs(input),
         [WS_METHODS.pullRequestsActivity]: (input) =>
           withPullRequestViewer(input, openedPullRequestRead(pullRequests.activity(input))),
         [WS_METHODS.pullRequestsReviewGuide]: (input) =>

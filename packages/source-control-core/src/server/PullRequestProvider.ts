@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 import type {
+  GitHubActionsRun,
   PullRequestStackMembership,
   PullRequestAction,
   PullRequestStackHead,
@@ -595,6 +596,23 @@ export interface PullRequestProviderApi {
   readonly rerunChecks?: (
     input: ProviderRepositoryRef & { readonly checks: ReadonlyArray<ProviderCheckReference> },
   ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestProviderError>;
+
+  /** Reads a GitHub Actions workflow run with its jobs and steps. */
+  readonly getActionsRun?: (input: {
+    readonly host: string;
+    readonly owner: string;
+    readonly repo: string;
+    readonly runId: number;
+    readonly attempt?: number | undefined;
+  }) => Effect.Effect<GitHubActionsRun, PullRequestProviderError>;
+
+  /** Re-runs failed jobs for a GitHub Actions workflow run. */
+  readonly rerunActionsRunFailedJobs?: (input: {
+    readonly host: string;
+    readonly owner: string;
+    readonly repo: string;
+    readonly runId: number;
+  }) => Effect.Effect<void, PullRequestProviderError>;
 
   /** Requires edit capability and at least one field. */
   readonly updateChangeRequest?: (

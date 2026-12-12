@@ -5013,4 +5013,116 @@ layer("GitHubPullRequestApi.layer", (it) => {
       assert.strictEqual(lookupsOf.get(HOT), 1);
     }),
   );
+
+  it.effect("reads GitHub Actions runs (including attempts) and re-runs failed jobs", () =>
+    Effect.gen(function* () {
+      const restPaths: Array<string> = [];
+      mockedExecute.mockImplementation((input) => {
+        if (input.kind !== "rest") return Effect.succeed(output("{}"));
+        restPaths.push(`${input.method ?? "GET"} ${input.path}`);
+        if (
+          input.path === "repos/acme/web/actions/runs/51" ||
+          input.path === "repos/acme/web/actions/runs/51/attempts/2"
+        ) {
+          return Effect.succeed(
+            output(
+              encodeJson({
+                id: 51,
+                run_number: 14,
+                run_attempt: input.path.endsWith("/attempts/2") ? 2 : 1,
+                name: "CI",
+                display_title: "feat: actions run view",
+                event: "push",
+                status: "completed",
+                conclusion: "failure",
+                head_sha: "abc1234567890",
+                head_branch: "main",
+                actor: { login: "ryuta" },
+                html_url: "https://github.com/acme/web/actions/runs/51",
+                created_at: "2026-12-12T10:00:00Z",
+                run_started_at: "2026-12-12T10:00:05Z",
+                updated_at: "2026-12-12T10:02:00Z",
+              }),
+            ),
+          );
+        }
+        if (
+          input.path === "repos/acme/web/actions/runs/51/jobs?per_page=100" ||
+          input.path === "repos/acme/web/actions/runs/51/attempts/2/jobs?per_page=100"
+        ) {
+          return Effect.succeed(
+            output(
+              encodeJson({
+                total_count: 1,
+                jobs: [
+                  {
+                    id: 700,
+                    name: "test",
+                    status: "completed",
+                    conclusion: "failure",
+                    started_at: "2026-12-12T10:00:10Z",
+                    completed_at: "2026-12-12T10:01:55Z",
+                    html_url: "https://github.com/acme/web/actions/runs/51/job/700",
+                    steps: [
+                      {
+                        number: 1,
+                        name: "Run tests",
+                        status: "completed",
+                        conclusion: "failure",
+                        started_at: "2026-12-12T10:00:12Z",
+                        completed_at: "2026-12-12T10:01:50Z",
+                      },
+                    ],
+                  },
+                ],
+              }),
+            ),
+          );
+        }
+        if (input.path === "repos/acme/web/actions/runs/51/artifacts?per_page=1") {
+          return restPaths.length > 3
+            ? Effect.fail(
+                new GitHubRequestPolicy.GitHubApiResponseError({
+                  host: "github.com",
+                  operation: "readActionsRunArtifacts",
+                  status: 403,
+                  githubErrors: ["Forbidden"],
+                }),
+              )
+            : Effect.succeed(output(encodeJson({ total_count: 2, artifacts: [] })));
+        }
+        return Effect.succeed(output("{}"));
+      });
+
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const run = yield* api.readActionsRun({
+        host: "github.com",
+        owner: "acme",
+        repo: "web",
+        runId: 51,
+      });
+      expect(run.runNumber).toBe(14);
+      expect(run.artifactsCount).toBe(2);
+      expect(run.jobs).toHaveLength(1);
+      expect(run.jobs[0]?.steps).toHaveLength(1);
+
+      const attempt = yield* api.readActionsRun({
+        host: "github.com",
+        owner: "acme",
+        repo: "web",
+        runId: 51,
+        attempt: 2,
+      });
+      expect(attempt.runAttempt).toBe(2);
+      expect(attempt.artifactsCount).toBeUndefined();
+
+      yield* api.rerunActionsRunFailedJobs({
+        host: "github.com",
+        owner: "acme",
+        repo: "web",
+        runId: 51,
+      });
+      expect(restPaths).toContain("POST repos/acme/web/actions/runs/51/rerun-failed-jobs");
+    }),
+  );
 });
