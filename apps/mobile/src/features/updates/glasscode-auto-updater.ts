@@ -176,6 +176,14 @@ export function hideGlassCodeWhatsNewSheet(): void {
   if (!state.whatsNewSheet) return;
   whatsNewRequestToken += 1;
   setState({ whatsNewSheet: null });
+  // An update found while What's new was open waits for it to close.
+  if (
+    pendingPromptVersion &&
+    state.phase === "available" &&
+    state.availableUpdate?.version === pendingPromptVersion
+  ) {
+    promptGlassCodeUpdateChoices(state.availableUpdate);
+  }
 }
 
 function buildDownloadNotificationOptions(

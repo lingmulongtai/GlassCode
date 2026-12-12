@@ -85,6 +85,7 @@ vi.mock("./github-apk-updates", () => ({
 
 import type { AvailableGitHubApkUpdate } from "./github-apk-updates";
 import {
+  hideGlassCodeWhatsNewSheet,
   checkForGlassCodeUpdate,
   checkForGlassCodeWhatsNewOnLaunch,
   getGlassCodeAutoUpdateState,
@@ -427,5 +428,28 @@ describe("glasscode-auto-updater", () => {
 
     await openCurrentVersionWhatsNewSheet();
     expect(mocks.fetchGitHubReleaseNotesForVersion).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an update found while What's new was open once it closes", async () => {
+    mocks.fetchGitHubReleaseNotesForVersion.mockResolvedValueOnce({
+      kind: "loaded",
+      notes: {
+        version: "2.4.0",
+        tagName: "v2.4.0",
+        releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.0",
+        changelog: "- **New**: In-app release notes.",
+      },
+    });
+    await openCurrentVersionWhatsNewSheet();
+    mocks.checkForGitHubApkUpdate.mockResolvedValue({
+      kind: "available",
+      update: makeUpdate("2.5.0"),
+    });
+    await checkForGlassCodeUpdate({ manual: false });
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(false);
+
+    hideGlassCodeWhatsNewSheet();
+
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(true);
   });
 });
