@@ -3,7 +3,6 @@ import { msg } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
 
-import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
 import {
   canRequestAndroidPackageInstalls,
@@ -15,9 +14,13 @@ import { loadPreferences, savePreferencesPatch } from "../../persistence/imperat
 import {
   checkForGitHubApkUpdate,
   downloadVerifiedGitHubApk,
+  fetchGitHubReleaseNotesForVersion,
+  glassCodeReleaseTagPageUrl,
   installDownloadedGitHubApk,
   type AvailableGitHubApkUpdate,
+  type GitHubReleaseNotes,
 } from "./github-apk-updates";
+import { evaluateWhatsNewOnLaunch, normalizeReleaseVersion } from "./release-notes";
 
 export type GlassCodeAutoUpdatePhase =
   | "idle"
@@ -32,6 +35,14 @@ export type GlassCodeAutoUpdatePhase =
 
 export type GlassCodeDownloadMode = "install" | "download-only";
 
+export interface GlassCodeWhatsNewSheetState {
+  readonly version: string;
+  readonly changelog: string | null;
+  readonly releasePageUrl: string;
+  readonly loading: boolean;
+  readonly errorMessage: string | null;
+}
+
 export interface GlassCodeAutoUpdateState {
   readonly phase: GlassCodeAutoUpdatePhase;
   readonly availableUpdate: AvailableGitHubApkUpdate | null;
@@ -44,8 +55,11 @@ export interface GlassCodeAutoUpdateState {
   readonly errorMessage: string | null;
   readonly nonComparableVersion: boolean;
   readonly lastCheckedAt: number | null;
+  readonly updateSheetVisible: boolean;
+  readonly whatsNewSheet: GlassCodeWhatsNewSheetState | null;
 }
 
+const INITIAL_WHATS_NEW_DELAY_MS = 1_500;
 const INITIAL_LAUNCH_DELAY_MS = 4_500;
 const RECHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
 
@@ -61,17 +75,23 @@ const INITIAL_STATE: GlassCodeAutoUpdateState = {
   errorMessage: null,
   nonComparableVersion: false,
   lastCheckedAt: null,
+  updateSheetVisible: false,
+  whatsNewSheet: null,
 };
 
 let state: GlassCodeAutoUpdateState = INITIAL_STATE;
 
 const listeners = new Set<() => void>();
+const cachedReleaseNotesByVersion = new Map<string, GitHubReleaseNotes>();
 let inFlightCheck: Promise<void> | null = null;
 let inFlightDownload: Promise<void> | null = null;
+let inFlightWhatsNewCheck: Promise<void> | null = null;
 let promptedVersionInSession: string | null = null;
 let pendingPromptVersion: string | null = null;
+let pendingWhatsNewNotes: GitHubReleaseNotes | null = null;
 let pendingInstallOnActive = false;
 let cachedSkippedVersion: string | null | undefined;
+let whatsNewRequestToken = 0;
 
 function setState(patch: Partial<GlassCodeAutoUpdateState>) {
   state = { ...state, ...patch };
@@ -121,6 +141,14 @@ async function persistSkippedUpdateVersion(version: string | null): Promise<void
   }
 }
 
+async function persistLastSeenVersion(version: string): Promise<void> {
+  try {
+    await savePreferencesPatch({ lastSeenGlassCodeVersion: version });
+  } catch {
+    // Best-effort persistence; next launch will evaluate again if saving failed.
+  }
+}
+
 export async function skipGlassCodeUpdateVersion(version: string): Promise<void> {
   const normalized = version.trim();
   if (!normalized) return;
@@ -132,6 +160,22 @@ export async function skipGlassCodeUpdateVersion(version: string): Promise<void>
   if (state.phase === "error" && state.availableUpdate?.version === normalized) {
     setState({ phase: "available", errorMessage: null });
   }
+}
+
+export function showGlassCodeUpdateSheet(): void {
+  if (!state.availableUpdate) return;
+  setState({ updateSheetVisible: true, whatsNewSheet: null });
+}
+
+export function hideGlassCodeUpdateSheet(): void {
+  if (!state.updateSheetVisible) return;
+  setState({ updateSheetVisible: false });
+}
+
+export function hideGlassCodeWhatsNewSheet(): void {
+  if (!state.whatsNewSheet) return;
+  whatsNewRequestToken += 1;
+  setState({ whatsNewSheet: null });
 }
 
 function buildDownloadNotificationOptions(
@@ -159,37 +203,141 @@ export function promptGlassCodeUpdateChoices(update: AvailableGitHubApkUpdate): 
   if (Platform.OS !== "android" || !update.artifact) return;
   promptedVersionInSession = update.version;
   pendingPromptVersion = null;
-  Dialog.alert(
-    m(msg("Update v{version} available", { version: update.version })),
-    m(
-      msg(
-        "GlassCode v{version} is available on GitHub Releases. Downloads continue in the background if you leave the app.",
-        { version: update.version },
-      ),
-    ),
-    [
-      {
-        text: m(msg("Not now")),
-        style: "cancel",
-        onPress: () => {
-          void skipGlassCodeUpdateVersion(update.version);
-        },
+  setState({
+    availableUpdate: update,
+    updateSheetVisible: true,
+    whatsNewSheet: null,
+  });
+}
+
+function presentAutoWhatsNewNotes(notes: GitHubReleaseNotes): void {
+  pendingWhatsNewNotes = null;
+  setState({
+    whatsNewSheet: {
+      version: notes.version,
+      changelog: notes.changelog,
+      releasePageUrl: notes.releasePageUrl,
+      loading: false,
+      errorMessage: null,
+    },
+  });
+  void persistLastSeenVersion(notes.version);
+}
+
+export function checkForGlassCodeWhatsNewOnLaunch(): Promise<void> {
+  if (Platform.OS !== "android") return Promise.resolve();
+  if (inFlightWhatsNewCheck) return inFlightWhatsNewCheck;
+
+  const task = (async () => {
+    let lastSeenVersion: string | null | undefined;
+    try {
+      const prefs = await loadPreferences();
+      lastSeenVersion = prefs.lastSeenGlassCodeVersion;
+    } catch {
+      return;
+    }
+
+    const decision = evaluateWhatsNewOnLaunch({
+      currentVersion: currentAppVersion(),
+      lastSeenVersion,
+    });
+    if (decision.kind === "record-fresh-install") {
+      await persistLastSeenVersion(decision.version);
+      return;
+    }
+    if (decision.kind !== "show-whats-new") {
+      return;
+    }
+
+    const cached = cachedReleaseNotesByVersion.get(decision.version);
+    const notes =
+      cached ??
+      (await (async () => {
+        const fetched = await fetchGitHubReleaseNotesForVersion(decision.version);
+        if (fetched.kind !== "loaded") return null;
+        cachedReleaseNotesByVersion.set(decision.version, fetched.notes);
+        return fetched.notes;
+      })());
+
+    if (!notes || !notes.changelog) {
+      // Offline, failed, or release notes not published yet: skip silently and try next launch.
+      return;
+    }
+
+    if (AppState.currentState === "active" && !state.updateSheetVisible) {
+      presentAutoWhatsNewNotes(notes);
+    } else {
+      pendingWhatsNewNotes = notes;
+    }
+  })().finally(() => {
+    if (inFlightWhatsNewCheck === task) {
+      inFlightWhatsNewCheck = null;
+    }
+  });
+
+  inFlightWhatsNewCheck = task;
+  return task;
+}
+
+export async function openCurrentVersionWhatsNewSheet(options?: {
+  readonly forceRefresh?: boolean;
+}): Promise<void> {
+  const version = normalizeReleaseVersion(currentAppVersion()) ?? currentAppVersion();
+  const fallbackReleasePageUrl = glassCodeReleaseTagPageUrl(version);
+  const cached = options?.forceRefresh ? undefined : cachedReleaseNotesByVersion.get(version);
+
+  if (cached) {
+    setState({
+      updateSheetVisible: false,
+      whatsNewSheet: {
+        version: cached.version,
+        changelog: cached.changelog,
+        releasePageUrl: cached.releasePageUrl,
+        loading: false,
+        errorMessage: null,
       },
-      {
-        text: m(msg("Download only")),
-        onPress: () => {
-          void startGlassCodeUpdateDownload(update, "download-only");
-        },
+    });
+    return;
+  }
+
+  const requestToken = ++whatsNewRequestToken;
+  setState({
+    updateSheetVisible: false,
+    whatsNewSheet: {
+      version,
+      changelog: null,
+      releasePageUrl: fallbackReleasePageUrl,
+      loading: true,
+      errorMessage: null,
+    },
+  });
+
+  const result = await fetchGitHubReleaseNotesForVersion(version);
+  if (whatsNewRequestToken !== requestToken || !state.whatsNewSheet) return;
+
+  if (result.kind !== "loaded") {
+    setState({
+      whatsNewSheet: {
+        version,
+        changelog: null,
+        releasePageUrl: fallbackReleasePageUrl,
+        loading: false,
+        errorMessage: m(msg("Could not load release notes right now.")),
       },
-      {
-        text: m(msg("Download and install")),
-        onPress: () => {
-          void startGlassCodeUpdateDownload(update, "install");
-        },
-      },
-    ],
-    { cancelable: true },
-  );
+    });
+    return;
+  }
+
+  cachedReleaseNotesByVersion.set(version, result.notes);
+  setState({
+    whatsNewSheet: {
+      version: result.notes.version,
+      changelog: result.notes.changelog,
+      releasePageUrl: result.notes.releasePageUrl,
+      loading: false,
+      errorMessage: null,
+    },
+  });
 }
 
 export async function installReadyGlassCodeUpdate(): Promise<void> {
@@ -339,6 +487,7 @@ export function checkForGlassCodeUpdate(options?: { readonly manual?: boolean })
       setState({
         phase: "up-to-date",
         availableUpdate: null,
+        updateSheetVisible: false,
         errorMessage: null,
         lastCheckedAt: checkedAt,
       });
@@ -403,7 +552,7 @@ export function checkForGlassCodeUpdate(options?: { readonly manual?: boolean })
       return;
     }
 
-    if (AppState.currentState === "active") {
+    if (AppState.currentState === "active" && !state.whatsNewSheet) {
       promptGlassCodeUpdateChoices(update);
     } else {
       pendingPromptVersion = update.version;
@@ -446,6 +595,7 @@ export function installGlassCodeAutoUpdater(): () => void {
         downloadMode: null,
         progress: 0,
         errorMessage: null,
+        updateSheetVisible: false,
       });
       return;
     }
@@ -456,6 +606,12 @@ export function installGlassCodeAutoUpdater(): () => void {
       });
     }
   });
+
+  const whatsNewTimer = isDev
+    ? null
+    : setTimeout(() => {
+        void checkForGlassCodeWhatsNewOnLaunch();
+      }, INITIAL_WHATS_NEW_DELAY_MS);
 
   const launchTimer = isDev
     ? null
@@ -480,8 +636,14 @@ export function installGlassCodeAutoUpdater(): () => void {
       return;
     }
 
+    if (pendingWhatsNewNotes && !state.updateSheetVisible) {
+      presentAutoWhatsNewNotes(pendingWhatsNewNotes);
+      return;
+    }
+
     if (
       pendingPromptVersion &&
+      !state.whatsNewSheet &&
       state.phase === "available" &&
       state.availableUpdate?.version === pendingPromptVersion &&
       state.availableUpdate.artifact
@@ -504,6 +666,7 @@ export function installGlassCodeAutoUpdater(): () => void {
   });
 
   return () => {
+    if (whatsNewTimer !== null) clearTimeout(whatsNewTimer);
     if (launchTimer !== null) clearTimeout(launchTimer);
     appStateSub.remove();
     unsubProgress();
@@ -513,11 +676,15 @@ export function installGlassCodeAutoUpdater(): () => void {
 
 export function resetGlassCodeAutoUpdaterForTest(): void {
   state = INITIAL_STATE;
+  cachedReleaseNotesByVersion.clear();
   inFlightCheck = null;
   inFlightDownload = null;
+  inFlightWhatsNewCheck = null;
   promptedVersionInSession = null;
   pendingPromptVersion = null;
+  pendingWhatsNewNotes = null;
   pendingInstallOnActive = false;
   cachedSkippedVersion = undefined;
+  whatsNewRequestToken = 0;
   for (const listener of listeners) listener();
 }

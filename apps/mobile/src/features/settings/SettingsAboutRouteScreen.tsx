@@ -12,6 +12,7 @@ import { BrandMark } from "../../components/BrandMark";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
@@ -24,9 +25,12 @@ import {
 import {
   checkForGlassCodeUpdate,
   installReadyGlassCodeUpdate,
+  openCurrentVersionWhatsNewSheet,
   promptGlassCodeUpdateChoices,
+  showGlassCodeUpdateSheet,
   useGlassCodeAutoUpdate,
 } from "../updates/glasscode-auto-updater";
+import { ReleaseNotesContent } from "../updates/ReleaseNotesContent";
 import { GLASSCODE_PROJECT_URL, GLASSCODE_RELEASES_PAGE_URL } from "../updates/github-apk-updates";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
@@ -80,7 +84,11 @@ function GlassCodeEditionSection() {
   const percent = Math.max(0, Math.min(100, Math.round(autoUpdate.progress * 100)));
 
   const handlePrimaryAction = () => {
-    if (checking || downloading || installing) return;
+    if (checking || installing) return;
+    if (downloading) {
+      showGlassCodeUpdateSheet();
+      return;
+    }
     if (ready || awaitingPermission || canRetryInstall) {
       void installReadyGlassCodeUpdate();
       return;
@@ -157,8 +165,8 @@ function GlassCodeEditionSection() {
                                 })
                               : gt("Check for GitHub update")
               }
-              loading={checking || downloading || installing}
-              disabled={checking || downloading || installing}
+              loading={checking || installing}
+              disabled={checking || installing}
               onPress={handlePrimaryAction}
             />
           ) : null}
@@ -182,6 +190,27 @@ function GlassCodeEditionSection() {
           <Text textRole="caption" className="text-foreground-muted">
             {statusText}
           </Text>
+        ) : null}
+        {Platform.OS === "android" && autoUpdate.availableUpdate?.releaseNotes ? (
+          <GlassSurface
+            tuningGroup="controls"
+            backdropChannel="none"
+            forceNested
+            cornerRadius={18}
+            tintColor="rgba(255, 255, 255, 0.05)"
+            fallbackColor="rgba(255, 255, 255, 0.05)"
+            rimColor="rgba(255, 255, 255, 0.14)"
+            blurRadius={0}
+            refraction={0}
+            className="gap-2.5 p-3.5"
+          >
+            <Text textRole="footnote" className="font-t3-semibold text-foreground">
+              {gt("What's new in v{version}", {
+                version: autoUpdate.availableUpdate.version,
+              })}
+            </Text>
+            <ReleaseNotesContent markdown={autoUpdate.availableUpdate.releaseNotes} compact />
+          </GlassSurface>
         ) : null}
         {Platform.OS === "android" &&
         autoUpdate.availableUpdate &&
@@ -290,6 +319,12 @@ function AppSettingsSection() {
 
   return (
     <SettingsSection title={gt("App", { $context: "settings section about this mobile app" })}>
+      <SettingsRow
+        icon="tag"
+        label={gt("What's new")}
+        value={gt("Release notes for v{version}", { version })}
+        onPress={() => void openCurrentVersionWhatsNewSheet()}
+      />
       <SettingsRow
         icon="internaldrive"
         label={gt("Client Storage")}

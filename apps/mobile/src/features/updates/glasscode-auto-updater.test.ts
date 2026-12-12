@@ -1,10 +1,15 @@
-import type { AlertButton, AppStateStatus } from "react-native";
+import type { AppStateStatus } from "react-native";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+interface StoredUpdatePreferences {
+  readonly skippedGlassCodeUpdateVersion?: string | null;
+  readonly lastSeenGlassCodeVersion?: string | null;
+}
 
 const mocks = vi.hoisted(() => {
   const appStateListeners = new Set<(next: AppStateStatus) => void>();
   let currentAppState: AppStateStatus = "active";
-  let storedPreferences: { skippedGlassCodeUpdateVersion?: string | null } = {};
+  let storedPreferences: StoredUpdatePreferences = {};
 
   return {
     appStateListeners,
@@ -17,33 +22,23 @@ const mocks = vi.hoisted(() => {
     get storedPreferences() {
       return storedPreferences;
     },
-    set storedPreferences(next: { skippedGlassCodeUpdateVersion?: string | null }) {
+    set storedPreferences(next: StoredUpdatePreferences) {
       storedPreferences = next;
     },
     emitAppState(next: AppStateStatus) {
       currentAppState = next;
       for (const listener of appStateListeners) listener(next);
     },
-    alert:
-      vi.fn<
-        (
-          title: string,
-          message?: string,
-          buttons?: readonly AlertButton[],
-          options?: { readonly cancelable?: boolean },
-        ) => void
-      >(),
     checkForGitHubApkUpdate: vi.fn(),
     downloadVerifiedGitHubApk: vi.fn(),
+    fetchGitHubReleaseNotesForVersion: vi.fn(),
     installDownloadedGitHubApk: vi.fn(),
     canRequestAndroidPackageInstalls: vi.fn(() => true),
     loadPreferences: vi.fn(async () => storedPreferences),
-    savePreferencesPatch: vi.fn(
-      async (patch: { readonly skippedGlassCodeUpdateVersion?: string | null }) => {
-        storedPreferences = { ...storedPreferences, ...patch };
-        return storedPreferences;
-      },
-    ),
+    savePreferencesPatch: vi.fn(async (patch: StoredUpdatePreferences) => {
+      storedPreferences = { ...storedPreferences, ...patch };
+      return storedPreferences;
+    }),
   };
 });
 
@@ -68,10 +63,6 @@ vi.mock("react-native", () => ({
   },
 }));
 
-vi.mock("../../components/ui/Dialog", () => ({
-  alert: mocks.alert,
-}));
-
 vi.mock("../../native/T3LiquidGlass", () => ({
   canRequestAndroidPackageInstalls: mocks.canRequestAndroidPackageInstalls,
   subscribeApkDownloadProgress: vi.fn(() => () => undefined),
@@ -86,15 +77,22 @@ vi.mock("../../persistence/imperative", () => ({
 vi.mock("./github-apk-updates", () => ({
   checkForGitHubApkUpdate: mocks.checkForGitHubApkUpdate,
   downloadVerifiedGitHubApk: mocks.downloadVerifiedGitHubApk,
+  fetchGitHubReleaseNotesForVersion: mocks.fetchGitHubReleaseNotesForVersion,
+  glassCodeReleaseTagPageUrl: (version: string) =>
+    `https://github.com/lingmulongtai/GlassCode/releases/tag/v${version}`,
   installDownloadedGitHubApk: mocks.installDownloadedGitHubApk,
 }));
 
 import type { AvailableGitHubApkUpdate } from "./github-apk-updates";
 import {
   checkForGlassCodeUpdate,
+  checkForGlassCodeWhatsNewOnLaunch,
   getGlassCodeAutoUpdateState,
+  hideGlassCodeUpdateSheet,
   installGlassCodeAutoUpdater,
+  openCurrentVersionWhatsNewSheet,
   resetGlassCodeAutoUpdaterForTest,
+  skipGlassCodeUpdateVersion,
   startGlassCodeUpdateDownload,
 } from "./glasscode-auto-updater";
 
@@ -115,6 +113,7 @@ function makeUpdate(version: string): AvailableGitHubApkUpdate {
       size: 98_765_432,
       sha256: "a".repeat(64),
     },
+    releaseNotes: `- **GlassCode v${version}**: Faster Liquid Glass rendering.`,
   };
 }
 
@@ -139,24 +138,23 @@ describe("glasscode-auto-updater", () => {
       cached: false,
     });
     mocks.installDownloadedGitHubApk.mockResolvedValue({ kind: "installing" });
+    mocks.fetchGitHubReleaseNotesForVersion.mockResolvedValue({ kind: "unavailable" });
     resetGlassCodeAutoUpdaterForTest();
   });
 
-  it("prompts with three choices instead of auto-downloading when an update is found", async () => {
+  it("opens the update sheet with changelog instead of auto-downloading when an update is found", async () => {
     const update = makeUpdate("2.5.0");
     mocks.checkForGitHubApkUpdate.mockResolvedValue({ kind: "available", update });
 
     await checkForGlassCodeUpdate({ manual: false });
 
+    const current = getGlassCodeAutoUpdateState();
     expect(mocks.downloadVerifiedGitHubApk).not.toHaveBeenCalled();
-    expect(getGlassCodeAutoUpdateState().phase).toBe("available");
-    expect(mocks.alert).toHaveBeenCalledTimes(1);
-    const buttons = mocks.alert.mock.calls[0]?.[2];
-    expect(buttons?.map((button) => button.text)).toEqual([
-      "Not now",
-      "Download only",
-      "Download and install",
-    ]);
+    expect(current.phase).toBe("available");
+    expect(current.updateSheetVisible).toBe(true);
+    expect(current.availableUpdate?.releaseNotes).toBe(
+      "- **GlassCode v2.5.0**: Faster Liquid Glass rendering.",
+    );
   });
 
   it("persists the skipped version on Not now until a manual check or newer version", async () => {
@@ -164,37 +162,80 @@ describe("glasscode-auto-updater", () => {
     mocks.checkForGitHubApkUpdate.mockResolvedValue({ kind: "available", update });
 
     await checkForGlassCodeUpdate({ manual: false });
-    const notNowButton = mocks.alert.mock.calls[0]?.[2]?.[0];
-    notNowButton?.onPress?.();
-    await flushMicrotasks();
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(true);
+
+    hideGlassCodeUpdateSheet();
+    await skipGlassCodeUpdateVersion(update.version);
 
     expect(mocks.savePreferencesPatch).toHaveBeenCalledWith({
       skippedGlassCodeUpdateVersion: "2.5.0",
     });
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(false);
     expect(mocks.downloadVerifiedGitHubApk).not.toHaveBeenCalled();
 
     // Simulate a fresh launch: persisted skip suppresses automatic prompts for the same version.
     resetGlassCodeAutoUpdaterForTest();
-    mocks.alert.mockClear();
 
     await checkForGlassCodeUpdate({ manual: false });
-    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(false);
     expect(getGlassCodeAutoUpdateState().phase).toBe("available");
 
-    // A manual check always re-prompts for the skipped version.
+    // A manual check always re-opens the sheet for the skipped version.
     await checkForGlassCodeUpdate({ manual: true });
-    expect(mocks.alert).toHaveBeenCalledTimes(1);
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(true);
 
-    // A newer release prompts automatically even when an older version was skipped.
+    // A newer release opens the sheet automatically even when an older version was skipped.
     resetGlassCodeAutoUpdaterForTest();
-    mocks.alert.mockClear();
     mocks.checkForGitHubApkUpdate.mockResolvedValue({
       kind: "available",
       update: makeUpdate("2.6.0"),
     });
 
     await checkForGlassCodeUpdate({ manual: false });
-    expect(mocks.alert).toHaveBeenCalledTimes(1);
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(true);
+  });
+
+  it("keeps the update sheet open during download and allows hiding without cancelling", async () => {
+    const update = makeUpdate("2.5.0");
+    mocks.checkForGitHubApkUpdate.mockResolvedValue({ kind: "available", update });
+    let resolveDownload!: (value: {
+      filePath: string;
+      fileUri: string;
+      sha256: string;
+      bytes: number;
+      cached: boolean;
+    }) => void;
+    mocks.downloadVerifiedGitHubApk.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDownload = resolve;
+        }),
+    );
+
+    await checkForGlassCodeUpdate({ manual: true });
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(true);
+
+    const downloadPromise = startGlassCodeUpdateDownload(update, "download-only");
+    expect(getGlassCodeAutoUpdateState().phase).toBe("downloading");
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(true);
+
+    hideGlassCodeUpdateSheet();
+    expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(false);
+    expect(getGlassCodeAutoUpdateState().phase).toBe("downloading");
+
+    resolveDownload({
+      filePath: "/cache/glasscode-updates/GlassCode-v2.5.0.apk",
+      fileUri: "file:///cache/glasscode-updates/GlassCode-v2.5.0.apk",
+      sha256: "a".repeat(64),
+      bytes: 98_765_432,
+      cached: false,
+    });
+    await downloadPromise;
+
+    expect(getGlassCodeAutoUpdateState().phase).toBe("ready");
+    expect(getGlassCodeAutoUpdateState().downloadedFilePath).toBe(
+      "/cache/glasscode-updates/GlassCode-v2.5.0.apk",
+    );
   });
 
   it("marks Download only as ready without installing even after returning from background", async () => {
@@ -314,5 +355,77 @@ describe("glasscode-auto-updater", () => {
     expect(failedState.errorMessage).toBe("Network dropped");
     expect(failedState.availableUpdate?.version).toBe("2.5.0");
     expect(mocks.installDownloadedGitHubApk).not.toHaveBeenCalled();
+  });
+
+  it("records the current version on fresh install without showing What's new", async () => {
+    mocks.storedPreferences = {};
+
+    await checkForGlassCodeWhatsNewOnLaunch();
+
+    expect(mocks.fetchGitHubReleaseNotesForVersion).not.toHaveBeenCalled();
+    expect(mocks.savePreferencesPatch).toHaveBeenCalledWith({
+      lastSeenGlassCodeVersion: "2.4.0",
+    });
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet).toBeNull();
+  });
+
+  it("shows What's new once after an update and skips silently on offline failure without marking seen", async () => {
+    mocks.storedPreferences = { lastSeenGlassCodeVersion: "2.3.9" };
+    mocks.fetchGitHubReleaseNotesForVersion.mockResolvedValueOnce({ kind: "unavailable" });
+
+    // Offline launch: skips silently and does NOT mark 2.4.0 as seen.
+    await checkForGlassCodeWhatsNewOnLaunch();
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet).toBeNull();
+    expect(mocks.savePreferencesPatch).not.toHaveBeenCalled();
+
+    // Next launch while online: fetches notes, displays What's new, and persists 2.4.0.
+    mocks.fetchGitHubReleaseNotesForVersion.mockResolvedValueOnce({
+      kind: "loaded",
+      notes: {
+        version: "2.4.0",
+        tagName: "v2.4.0",
+        releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.0",
+        changelog: "- **New**: In-app release notes.",
+      },
+    });
+    await checkForGlassCodeWhatsNewOnLaunch();
+
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
+      version: "2.4.0",
+      changelog: "- **New**: In-app release notes.",
+      releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.0",
+      loading: false,
+      errorMessage: null,
+    });
+    expect(mocks.savePreferencesPatch).toHaveBeenCalledWith({
+      lastSeenGlassCodeVersion: "2.4.0",
+    });
+
+    // Subsequent launch: already seen, does not fetch or show again.
+    resetGlassCodeAutoUpdaterForTest();
+    mocks.fetchGitHubReleaseNotesForVersion.mockClear();
+    await checkForGlassCodeWhatsNewOnLaunch();
+    expect(mocks.fetchGitHubReleaseNotesForVersion).not.toHaveBeenCalled();
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet).toBeNull();
+  });
+
+  it("loads and caches current version release notes when opened manually from About", async () => {
+    mocks.fetchGitHubReleaseNotesForVersion.mockResolvedValueOnce({
+      kind: "loaded",
+      notes: {
+        version: "2.4.0",
+        tagName: "v2.4.0",
+        releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.0",
+        changelog: "- **Dark mode**: Forced dark appearance.",
+      },
+    });
+
+    await openCurrentVersionWhatsNewSheet();
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet?.changelog).toBe(
+      "- **Dark mode**: Forced dark appearance.",
+    );
+
+    await openCurrentVersionWhatsNewSheet();
+    expect(mocks.fetchGitHubReleaseNotesForVersion).toHaveBeenCalledTimes(1);
   });
 });

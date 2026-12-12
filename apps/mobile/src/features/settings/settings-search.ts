@@ -219,6 +219,9 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsAbout: [
     msg("version", { $context: "settings search keyword" }),
+    msg("what's new", { $context: "settings search keyword" }),
+    msg("changelog", { $context: "settings search keyword" }),
+    msg("release notes", { $context: "settings search keyword" }),
     msg("diagnostics", { $context: "settings search keyword" }),
     msg("client storage", { $context: "settings search keyword" }),
     msg("cache", { $context: "settings search keyword" }),
