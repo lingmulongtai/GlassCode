@@ -49,6 +49,10 @@ function areSubscriptionUsageTextEqual(
   if (left === right) return true;
   if (!left || !right) return false;
   if (
+    left.usageTitle !== right.usageTitle ||
+    left.updated !== right.updated ||
+    left.resetsIn !== right.resetsIn ||
+    left.resetsAt !== right.resetsAt ||
     left.refresh !== right.refresh ||
     left.noSessionLimit !== right.noSessionLimit ||
     left.noWeeklyLimit !== right.noWeeklyLimit ||
@@ -177,16 +181,23 @@ export function SubscriptionUsageCoordinator() {
     androidAppearance,
   ]);
   const republishActivity = useEffectEvent(() => {
-    republishAgentActivityWidget(resolve).catch((error: unknown) => {
+    const widgetTheme = appearanceReady
+      ? createWidgetTheme(themeMode, themeVariablesByAppearance)
+      : undefined;
+    republishAgentActivityWidget(resolve, widgetTheme).catch((error: unknown) => {
       console.warn("Could not update agent activity widget", error);
     });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- republishes the agent activity widget's copy in the new UI language
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- republishes the agent activity widget's copy and Android theme
   useEffect(
     () => republishActivity(),
     [
-      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the widget's copy follows the UI language.
+      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the widget's copy and Android colors follow UI language and appearance.
       locale,
+      appearanceReady,
+      themeMode,
+      themeVariablesByAppearance,
+      androidAppearance,
     ],
   );
   return null;

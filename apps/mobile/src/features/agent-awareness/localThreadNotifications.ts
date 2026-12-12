@@ -14,6 +14,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
+import { publishAndroidAgentActivitySources } from "../../widgets/publishAgentActivityWidget";
 import {
   stopAndroidLocalBackgroundMonitor,
   syncAndroidAlertSound,
@@ -181,6 +182,16 @@ export function installLocalThreadNotifications(): () => void {
     });
 
     syncMonitor(batch.runningThreads);
+
+    if (Platform.OS === "android") {
+      publishAndroidAgentActivitySources(
+        sources.map(({ environmentId, shell }) => ({
+          environmentId,
+          threads: Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : null,
+          projects: Option.isSome(shell.snapshot) ? shell.snapshot.value.projects : null,
+        })),
+      );
+    }
 
     if (
       evaluateThreadNotificationSweepTrigger({
