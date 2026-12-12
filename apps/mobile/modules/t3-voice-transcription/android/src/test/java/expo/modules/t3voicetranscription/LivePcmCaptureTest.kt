@@ -80,16 +80,16 @@ class LivePcmCaptureTest {
     try {
       capture.start(this, 300.0, previewOnly = true) { finished.complete(it) }
       source.chunks.send(chunk)
-      source.chunks.send(chunk)
-      source.reading.receive()
       source.reading.receive()
       source.reading.receive()
       val stopped = async(start = CoroutineStart.UNDISPATCHED) { capture.stop() }
+      source.chunks.send(chunk)
       stopped.await()
       capture.awaitFinished()
       assertEquals(null, finished.await())
       assertEquals(3200L, file.length())
     } finally {
+      capture.cancel()
       file.delete()
     }
   }
