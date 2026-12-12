@@ -36,6 +36,7 @@ import {
   PullRequestRouteScreen,
   PullRequestFileRouteScreen,
 } from "./features/pull-requests/PullRequestRouteScreen";
+import { ActionsRunRouteScreen } from "./features/pull-requests/ActionsRunRouteScreen";
 import { PullRequestFilesSheet } from "./features/pull-requests/PullRequestFiles";
 import { PullRequestReviewSheet } from "./features/pull-requests/PullRequestReviewSheet";
 import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen";
@@ -226,6 +227,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg("Run", { $context: "noun, page title for one workflow run" }),
+  ActionsRun: msg("Actions run"),
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg("Set up {product}", { product: "T3 Connect" }),
   Connections: msg("Environments"),
@@ -642,6 +644,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
         parse: { number: Number },
       },
       options: pageRoute({ duoMinimize: "never" }),
+    }),
+    ActionsRun: createNativeStackScreen({
+      screen: ActionsRunRouteScreen,
+      options: pageRoute(),
     }),
     PullRequestGuideStop: createNativeStackScreen({
       screen: PullRequestGuideStopScreen,

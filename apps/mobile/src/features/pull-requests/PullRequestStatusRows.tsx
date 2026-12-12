@@ -11,6 +11,7 @@ import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
@@ -126,6 +127,12 @@ export function PullRequestChecksRow(props: RowProps) {
   const m = useMessages();
   const checks = pullRequestChecksSummary(props.pr, m);
   const action = usePullRequestAction(props.params, props.pr);
+  const openPullRequest = useOpenPullRequest({
+    context: {
+      environmentId: props.params.environmentId,
+      projectId: props.params.projectId,
+    },
+  });
   const definition = sourceControlClients.get(props.pr.provider);
   return (
     <Animated.View layout={PR_ROW_LAYOUT}>
@@ -184,7 +191,7 @@ export function PullRequestChecksRow(props: RowProps) {
                   tint={status.tint}
                   value={status.label}
                   detail={check.description ?? undefined}
-                  onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
+                  onPress={url ? () => void openPullRequest(url) : undefined}
                 />
               );
             })}

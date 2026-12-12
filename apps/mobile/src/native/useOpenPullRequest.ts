@@ -1,6 +1,7 @@
 import { useNavigation, useRoute, StackActions } from "@react-navigation/native";
 import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import {
+  nativeActionsRunDestination,
   nativePullRequestDestination,
   pullRequestCandidateForIssueLink,
 } from "../lib/pullRequestNavigation";
@@ -18,7 +19,10 @@ import { withKnownPullRequestSummary } from "../state/use-thread-pr";
 let linkNavigationId = 0;
 const nextLinkNavigationId = () => ++linkNavigationId;
 
-type PullRequestContext = { readonly environmentId: string; readonly projectId: string };
+type PullRequestContext = {
+  readonly environmentId: string;
+  readonly projectId?: string;
+};
 
 // Avoid useRoute so layouts without route context can open any thread's pull requests.
 export function useNavigateToPullRequest(options?: { readonly replace?: boolean }) {
@@ -36,9 +40,14 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
   return async (url: string, context: PullRequestContext | null) => {
     // Read at press time so a config push does not hand every link a new handler.
     const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
-    const destination = nativePullRequestDestination(url, context, projects, (environmentId) =>
-      serverConfigs.has(environmentId),
-    );
+    const configLoaded = (environmentId: EnvironmentId) => serverConfigs.has(environmentId);
+    const actionsRun = nativeActionsRunDestination(url, context, projects, configLoaded);
+    if (actionsRun) {
+      if (replace) navigation.dispatch(StackActions.replace("ActionsRun", actionsRun));
+      else navigation.dispatch(StackActions.push("ActionsRun", actionsRun));
+      return true;
+    }
+    const destination = nativePullRequestDestination(url, context, projects, configLoaded);
     if (!destination) {
       // An issue link from the same text opens the issue; anything else leaves for the browser.
       const environmentId = context && EnvironmentId.make(context.environmentId);
@@ -51,7 +60,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
           ? await readTrackerConnections({ environmentId, input: {} })
           : null;
       const issue =
-        issuesEnabled && context !== null
+        issuesEnabled && context?.projectId
           ? resolveIssueLinkTarget({
               url,
               projects: projects.filter((project) => project.environmentId === environmentId),
@@ -129,8 +138,11 @@ export function useOpenPullRequest(options?: {
   return (url: string) =>
     navigateToPullRequest(
       url,
-      environmentId && projectId
-        ? { environmentId: String(environmentId), projectId: String(projectId) }
+      environmentId
+        ? {
+            environmentId: String(environmentId),
+            ...(projectId ? { projectId: String(projectId) } : {}),
+          }
         : null,
     );
 }

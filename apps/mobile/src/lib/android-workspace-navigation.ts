@@ -77,6 +77,7 @@ const COMPACT_FADE_PUSH_ROUTES = new Set([
   "ThreadSettingsSheet",
   "SettingsScheduledTaskModel",
   "PullRequest",
+  "ActionsRun",
   "Issue",
   "WorkflowRun",
 ]);

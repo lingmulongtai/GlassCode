@@ -1,6 +1,10 @@
 import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { nativePullRequestDestination as destination } from "../../lib/pullRequestNavigation";
+import {
+  nativeActionsRunDestination,
+  nativePullRequestDestination as destination,
+  parseGitHubActionsRunUrl,
+} from "../../lib/pullRequestNavigation";
 
 const context = { environmentId: "remote", projectId: "project" };
 const project = (id: string, canonicalKey: string, provider: string, remoteUrl: string) => ({
@@ -74,6 +78,140 @@ describe("native PR entry points", () => {
     ).toBeNull();
     expect(
       nativePullRequestDestination("https://github.com/org/repo/pull/12", null, projects),
+    ).toBeNull();
+  });
+});
+
+describe("GitHub Actions run URL parsing and routing", () => {
+  it("parses run, job, jobs, attempt, and combined URL variants", () => {
+    expect(
+      parseGitHubActionsRunUrl("https://github.com/org/repo/actions/runs/24365229297"),
+    ).toEqual({
+      host: "github.com",
+      owner: "org",
+      repo: "repo",
+      runId: 24365229297,
+      url: "https://github.com/org/repo/actions/runs/24365229297",
+    });
+    expect(
+      parseGitHubActionsRunUrl(
+        "https://github.com/org/repo/actions/runs/24365229297/job/71158300101#step:4:1",
+      ),
+    ).toEqual({
+      host: "github.com",
+      owner: "org",
+      repo: "repo",
+      runId: 24365229297,
+      jobId: 71158300101,
+      url: "https://github.com/org/repo/actions/runs/24365229297/job/71158300101#step:4:1",
+    });
+    expect(
+      parseGitHubActionsRunUrl(
+        "https://github.com/org/repo/actions/runs/24365229297/jobs/71158300102?pr=5",
+      ),
+    ).toEqual({
+      host: "github.com",
+      owner: "org",
+      repo: "repo",
+      runId: 24365229297,
+      jobId: 71158300102,
+      url: "https://github.com/org/repo/actions/runs/24365229297/jobs/71158300102?pr=5",
+    });
+    expect(
+      parseGitHubActionsRunUrl("https://github.com/org/repo/actions/runs/24365229297/attempts/2"),
+    ).toEqual({
+      host: "github.com",
+      owner: "org",
+      repo: "repo",
+      runId: 24365229297,
+      attempt: 2,
+      url: "https://github.com/org/repo/actions/runs/24365229297/attempts/2",
+    });
+    expect(
+      parseGitHubActionsRunUrl(
+        "https://github.com/org/repo/actions/runs/24365229297/attempts/2/job/71158300101/",
+      ),
+    ).toEqual({
+      host: "github.com",
+      owner: "org",
+      repo: "repo",
+      runId: 24365229297,
+      attempt: 2,
+      jobId: 71158300101,
+      url: "https://github.com/org/repo/actions/runs/24365229297/attempts/2/job/71158300101/",
+    });
+  });
+
+  it("leaves non-matching URLs untouched", () => {
+    expect(parseGitHubActionsRunUrl("https://github.com/org/repo/pull/12")).toBeNull();
+    expect(parseGitHubActionsRunUrl("https://github.com/org/repo/actions")).toBeNull();
+    expect(
+      parseGitHubActionsRunUrl("https://github.com/org/repo/actions/workflows/ci.yml"),
+    ).toBeNull();
+    expect(parseGitHubActionsRunUrl("https://github.com/org/repo/actions/runs/abc")).toBeNull();
+    expect(
+      parseGitHubActionsRunUrl("https://github.com/org/repo/actions/runs/123/usage"),
+    ).toBeNull();
+    expect(parseGitHubActionsRunUrl("not a url")).toBeNull();
+  });
+
+  it("resolves destination against the active environment and falls back without context", () => {
+    expect(
+      nativeActionsRunDestination(
+        "https://github.com/org/repo/actions/runs/51/job/99",
+        context,
+        projects,
+        () => true,
+      ),
+    ).toEqual({
+      environmentId: "remote",
+      projectId: "project",
+      host: "github.com",
+      owner: "org",
+      repo: "repo",
+      runId: 51,
+      jobId: 99,
+      url: "https://github.com/org/repo/actions/runs/51/job/99",
+    });
+    expect(
+      nativeActionsRunDestination(
+        "https://github.com/other/repo/actions/runs/51",
+        { environmentId: "remote" },
+        projects,
+        () => true,
+      ),
+    ).toEqual({
+      environmentId: "remote",
+      projectId: "project",
+      host: "github.com",
+      owner: "other",
+      repo: "repo",
+      runId: 51,
+      url: "https://github.com/other/repo/actions/runs/51",
+    });
+    expect(
+      nativeActionsRunDestination(
+        "https://example.com/org/repo/actions/runs/51",
+        context,
+        projects,
+        () => true,
+      ),
+    ).toBeNull();
+    expect(
+      nativeActionsRunDestination(
+        "https://github.com/org/repo/actions/runs/51",
+        null,
+        projects,
+        () => true,
+      ),
+    ).toBeNull();
+    expect(
+      nativeActionsRunDestination(
+        "https://github.com/org/repo/actions/runs/51",
+        context,
+        projects,
+        () => false,
+      ),
     ).toBeNull();
   });
 });
