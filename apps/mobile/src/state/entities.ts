@@ -169,6 +169,30 @@ const threadChipIconsAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`mobile-thread-chip-icons:${key}`));
 });
 
+/** Resolves the thread's project icon (data: or remote URL), or null if none appears in time. */
+export function waitForThreadProjectIcon(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  timeoutMs = 3_000,
+): Promise<string | null> {
+  const atom = threadProjectChipIconAtom(threadKey(scopeThreadRef(environmentId, threadId)));
+  return new Promise((resolve) => {
+    let unsubscribe: (() => void) | null = null;
+    const timeout = setTimeout(() => {
+      unsubscribe?.();
+      resolve(null);
+    }, timeoutMs);
+    const finish = (icon: string | null) => {
+      if (icon === null) return;
+      clearTimeout(timeout);
+      unsubscribe?.();
+      resolve(icon);
+    };
+    unsubscribe = appAtomRegistry.subscribe(atom, finish);
+    finish(appAtomRegistry.get(atom));
+  });
+}
+
 export function waitForProject(
   ref: ScopedProjectRef,
   timeoutMs = 10_000,

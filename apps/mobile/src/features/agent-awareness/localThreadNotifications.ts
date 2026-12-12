@@ -15,7 +15,9 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
 import { publishAndroidAgentActivitySources } from "../../widgets/publishAgentActivityWidget";
+import { waitForThreadProjectIcon } from "../../state/entities";
 import {
+  setAndroidNotificationLargeIcon,
   stopAndroidLocalBackgroundMonitor,
   syncAndroidAlertSound,
   updateAndroidLocalBackgroundMonitor,
@@ -47,6 +49,17 @@ const localThreadSourcesAtom = Atom.make((get) =>
     shell: get(environmentShell.stateValueAtom(environmentId)),
   })),
 );
+
+async function attachProjectIcon(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  identifier: string,
+  postedSince: number,
+): Promise<void> {
+  const icon = await waitForThreadProjectIcon(environmentId, threadId);
+  if (icon === null) return;
+  await setAndroidNotificationLargeIcon(identifier, icon, postedSince).catch(() => false);
+}
 
 const titles = {
   approval: msg("Agent needs approval"),
@@ -210,18 +223,23 @@ export function installLocalThreadNotifications(): () => void {
       lastAlertPresentedAt = now;
     }
     for (const alert of batch.alerts) {
+      const identifier = threadNotificationIdentifier(alert.environmentId, alert.threadId);
+      const postedSince = Date.now();
       void presentLocalNotification(
         {
           title: m(titles[alert.kind]),
           body: alert.title,
           data: { environmentId: alert.environmentId, threadId: alert.threadId },
         },
-        { identifier: threadNotificationIdentifier(alert.environmentId, alert.threadId) },
+        { identifier },
       )
         .then((presented) => {
           if (!presented || disposed) return;
           lastAlertPresentedAt = Date.now();
           scheduleSweep();
+          if (Platform.OS === "android") {
+            void attachProjectIcon(alert.environmentId, alert.threadId, identifier, postedSince);
+          }
         })
         .catch(() => console.warn("Could not display thread notification"));
     }

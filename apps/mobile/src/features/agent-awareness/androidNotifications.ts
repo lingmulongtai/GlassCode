@@ -20,6 +20,7 @@ interface AndroidAgentNotifications {
     dismissLabel: string,
   ): boolean;
   stopLocalMonitor?(): void;
+  setNotificationLargeIcon?(tag: string, uri: string, postedSinceMs: number): Promise<boolean>;
   setAlertSound?(soundId: string): string;
   getActiveAlertChannelId?(): string;
   previewAlertSound?(soundId: string): boolean;
@@ -98,6 +99,14 @@ export function updateAndroidLocalBackgroundMonitor(input: {
 export function stopAndroidLocalBackgroundMonitor(): void {
   if (Platform.OS !== "android") return;
   native?.stopLocalMonitor?.();
+}
+
+export async function setAndroidNotificationLargeIcon(
+  tag: string,
+  uri: string,
+  postedSinceMs: number,
+): Promise<boolean> {
+  return (await native?.setNotificationLargeIcon?.(tag, uri, postedSinceMs)) ?? false;
 }
 
 export function supportsAndroidCustomNotificationSounds(): boolean {
