@@ -20,6 +20,7 @@ import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText } from "./AppText";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { BottomSheetContext } from "./BottomSheetContext";
+import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
 import { GlassSurface } from "./GlassSurface";
 import { buildAndroidOverflowMenu, splitAndroidHeaderActions } from "./headerMenu.android";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
@@ -321,7 +322,8 @@ export function AndroidScreenHeader(props: {
   const ink = isDark ? "#FFFFFF" : "#000000";
   const inFormSheet = use(RoutedFormSheetContext);
   const inBottomSheet = use(BottomSheetContext);
-  const inSheet = Boolean(props.embedded || inFormSheet || inBottomSheet);
+  const inPaneSheet = use(PaneSheetChromeContext);
+  const inSheet = Boolean(props.embedded || inFormSheet || inBottomSheet || inPaneSheet);
   const corners = useAndroidSplitHeaderRadii({ isolatedSurface: inFormSheet });
   const compactTop = inSheet;
   const [headerWidth, setHeaderWidth] = useState(0);

@@ -5,6 +5,7 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { useToolbarLayout } from "./useToolbarLayout";
 import { BottomSheetContext } from "./BottomSheetContext";
+import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
@@ -88,7 +89,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const { search, searchState } = props;
   const inFormSheet = use(RoutedFormSheetContext);
   // A bottom sheet owns the pull at its top, so refresh needs a button there.
-  const inBottomSheet = use(BottomSheetContext);
+  const inBottomSheet = use(BottomSheetContext) || use(PaneSheetChromeContext);
   const inSheet = Boolean(props.sheet || inFormSheet || inBottomSheet);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(inSheet);
   const { themeAppearance, themeVariables } = useAppearancePreferences();

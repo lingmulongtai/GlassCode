@@ -76,6 +76,7 @@ vi.mock("./splitHeaderCorners", () => ({
 
 import { AndroidScreenHeader } from "./AndroidScreenHeader.android";
 import { BottomSheetContext } from "./BottomSheetContext";
+import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 const roots: Root[] = [];
@@ -129,6 +130,20 @@ it("omits the header GlassSurface inside RoutedFormSheetContext (GitOverview / F
     <RoutedFormSheetContext value>
       <AndroidScreenHeader title="main" />
     </RoutedFormSheetContext>,
+  );
+
+  expect(
+    glassSurfaceSpy.mock.calls.filter(([props]) => props.tuningGroup === "header"),
+  ).toHaveLength(0);
+});
+
+it("omits the header GlassSurface inside PaneSheetChromeContext even when BottomSheetContext is reset", () => {
+  renderNode(
+    <BottomSheetContext value={false}>
+      <PaneSheetChromeContext value>
+        <AndroidScreenHeader title="Thread" />
+      </PaneSheetChromeContext>
+    </BottomSheetContext>,
   );
 
   expect(

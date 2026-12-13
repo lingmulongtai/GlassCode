@@ -14,6 +14,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { PaneSheet } from "../../components/ui/PaneSheet";
@@ -73,8 +74,10 @@ function UpdateSheetFrame(props: {
       }}
     >
       <RoutedFormSheetContext value={false}>
-        <AppBar sheet title={props.title} onBack={props.onRequestClose} hideBottomBorder />
-        <ScreenContent>{props.children}</ScreenContent>
+        <BottomSheetContext value>
+          <AppBar sheet title={props.title} onBack={props.onRequestClose} hideBottomBorder />
+          <ScreenContent>{props.children}</ScreenContent>
+        </BottomSheetContext>
       </RoutedFormSheetContext>
     </PaneSheet>
   );

@@ -1,10 +1,15 @@
-import { use, useEffect } from "react";
+import { useEffect } from "react";
 import { StyleSheet, View } from "react-native";
 import { FormSheet } from "react-native-screens";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { BottomSheetContext } from "./BottomSheetContext";
+import {
+  GlassBackdropScopeHostedContext,
+  PaneSheetChromeContext,
+} from "./GlassHeaderOverlayContext";
+import { GlassPanelDepthContext } from "./GlassPanelDepthContext";
 import { GlassSurface } from "./GlassSurface";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { resolveAndroidSheetGlassScrimColor } from "./sheetGlassScrim";
@@ -20,7 +25,6 @@ export function PaneSheet({ children, ...props }: PaneSheetProps) {
   const isDark = themeAppearance === "dark";
   const radius = useHeaderCornerRadius();
   const scrimColor = resolveAndroidSheetGlassScrimColor(isDark);
-  const inRoutedFormSheet = use(RoutedFormSheetContext);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling while the sheet slides open or closed
   useEffect(() => {
@@ -33,7 +37,9 @@ export function PaneSheet({ children, ...props }: PaneSheetProps) {
       preferredCornerRadius={radius}
       nativeContainerStyle={TRANSPARENT_PANE_CONTAINER}
     >
-      {/* Android FormSheet does not bound flex children; clear sheet contexts on the outer slab so it refracts live content beneath. */}
+      {/* Clear sheet contexts on the outer slab so it refracts live content beneath; reset scope
+          and panel-depth contexts inside so hosted screens (e.g. ThreadRouteScreen) own their own
+          backdrop scope and live content-channel glass, while PaneSheetChromeContext keeps sheet bars compact. */}
       <BottomSheetContext value={false}>
         <RoutedFormSheetContext value={false}>
           <GlassSurface
@@ -50,28 +56,30 @@ export function PaneSheet({ children, ...props }: PaneSheetProps) {
             tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
             style={StyleSheet.absoluteFill}
           >
-            <BottomSheetContext value>
-              <RoutedFormSheetContext value={inRoutedFormSheet}>
-                {scrimColor ? (
+            <GlassPanelDepthContext value={0}>
+              <GlassBackdropScopeHostedContext value={false}>
+                <PaneSheetChromeContext value>
+                  {scrimColor ? (
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        StyleSheet.absoluteFill,
+                        {
+                          backgroundColor: scrimColor,
+                          borderTopLeftRadius: radius,
+                          borderTopRightRadius: radius,
+                        },
+                      ]}
+                    />
+                  ) : null}
+                  {children}
                   <View
                     pointerEvents="none"
-                    style={[
-                      StyleSheet.absoluteFill,
-                      {
-                        backgroundColor: scrimColor,
-                        borderTopLeftRadius: radius,
-                        borderTopRightRadius: radius,
-                      },
-                    ]}
+                    className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
                   />
-                ) : null}
-                {children}
-                <View
-                  pointerEvents="none"
-                  className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
-                />
-              </RoutedFormSheetContext>
-            </BottomSheetContext>
+                </PaneSheetChromeContext>
+              </GlassBackdropScopeHostedContext>
+            </GlassPanelDepthContext>
           </GlassSurface>
         </RoutedFormSheetContext>
       </BottomSheetContext>

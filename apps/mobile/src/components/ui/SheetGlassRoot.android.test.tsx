@@ -38,6 +38,7 @@ vi.mock("./ScreenContent", () => ({
 }));
 vi.mock("./GlassSurface", async () => {
   const { BottomSheetContext: BSC } = await import("./BottomSheetContext");
+  const { GlassPanelDepthContext: GPDC } = await import("./GlassPanelDepthContext");
   const { RoutedFormSheetContext: RFSC } = await import("./RoutedFormSheetContext");
   return {
     GlassSurface: (props: Record<string, unknown> & { readonly children?: ReactNode }) => {
@@ -46,12 +47,22 @@ vi.mock("./GlassSurface", async () => {
         inBottomSheet: use(BSC),
         inRoutedFormSheet: use(RFSC),
       });
-      return <div data-glass="sheet">{props.children}</div>;
+      const nextDepth = use(GPDC) + 1;
+      return (
+        <GPDC value={nextDepth}>
+          <div data-glass="sheet">{props.children}</div>
+        </GPDC>
+      );
     },
   };
 });
 
 import { BottomSheetContext } from "./BottomSheetContext";
+import {
+  GlassBackdropScopeHostedContext,
+  PaneSheetChromeContext,
+} from "./GlassHeaderOverlayContext";
+import { GlassPanelDepthContext } from "./GlassPanelDepthContext";
 import { PaneSheet } from "./PaneSheet.android";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { Sheet } from "./Sheet.android";
@@ -91,15 +102,23 @@ it("renders SheetGlassRoot outside sheet contexts with live content backdrop whi
   expect(childInRoutedFormSheet).toBe(true);
 });
 
-it("renders Sheet and PaneSheet with live content backdrop outside sheet contexts", () => {
+it("renders Sheet with BottomSheetContext for children and resets scope/depth contexts in PaneSheet for hosted screens", () => {
   let sheetChildInBottom = false;
-  let paneChildInBottom = false;
+  let paneChildInBottom = true;
+  let paneChildInRouted = true;
+  let paneChildDepth = -1;
+  let paneChildBackdropHosted = true;
+  let paneChildSheetChrome = false;
   function SheetProbe() {
     sheetChildInBottom = use(BottomSheetContext);
     return null;
   }
   function PaneProbe() {
     paneChildInBottom = use(BottomSheetContext);
+    paneChildInRouted = use(RoutedFormSheetContext);
+    paneChildDepth = use(GlassPanelDepthContext);
+    paneChildBackdropHosted = use(GlassBackdropScopeHostedContext);
+    paneChildSheetChrome = use(PaneSheetChromeContext);
     return null;
   }
 
@@ -108,9 +127,17 @@ it("renders Sheet and PaneSheet with live content backdrop outside sheet context
       <Sheet title="Update" onClose={() => {}}>
         <SheetProbe />
       </Sheet>
-      <PaneSheet isOpen onDismiss={() => {}}>
-        <PaneProbe />
-      </PaneSheet>
+      <GlassPanelDepthContext value={2}>
+        <GlassBackdropScopeHostedContext value={true}>
+          <BottomSheetContext value>
+            <RoutedFormSheetContext value>
+              <PaneSheet isOpen onDismiss={() => {}}>
+                <PaneProbe />
+              </PaneSheet>
+            </RoutedFormSheetContext>
+          </BottomSheetContext>
+        </GlassBackdropScopeHostedContext>
+      </GlassPanelDepthContext>
     </>,
   );
 
@@ -124,5 +151,10 @@ it("renders Sheet and PaneSheet with live content backdrop outside sheet context
     expect(call.inRoutedFormSheet).toBe(false);
   }
   expect(sheetChildInBottom).toBe(true);
-  expect(paneChildInBottom).toBe(true);
+  // Hosted screens inside PaneSheet (e.g. ThreadRouteScreen) must own their own backdrop scope and live glass.
+  expect(paneChildInBottom).toBe(false);
+  expect(paneChildInRouted).toBe(false);
+  expect(paneChildDepth).toBe(0);
+  expect(paneChildBackdropHosted).toBe(false);
+  expect(paneChildSheetChrome).toBe(true);
 });
