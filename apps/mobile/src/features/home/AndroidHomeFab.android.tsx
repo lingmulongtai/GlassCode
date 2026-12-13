@@ -1,10 +1,5 @@
 import { useRef, useState, type ComponentProps } from "react";
-import {
-  useWindowDimensions,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from "react-native";
+import { View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScrollComposeButton } from "../../components/ScrollComposeButton.android";
 import {
@@ -21,16 +16,11 @@ import {
 } from "../layout/workspace/WorkspaceTabsContext";
 import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
-import {
-  useAppearancePreferences,
-  useAndroidFloatingTabs,
-} from "../settings/appearance/AppearancePreferencesProvider";
+import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 
 export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidHomeFabLayout>) {
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const insets = useSafeAreaInsets();
-  const { appearance } = useAppearancePreferences();
-  const { fontScale } = useWindowDimensions();
   const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
   const { state } = useWorkspaceState();
   const [expanded, setExpanded] = useState(true);
@@ -73,7 +63,6 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   // Floating navigation already reports its row, FAB included, through bottomClearance.
   const fabTop = showFab && !floatingTabsEnabled ? fabPosition.bottom + fabSize : undefined;
 
-  // Remount only the FAB when its font or pane changes to clear the cached expanded width.
   // Keep the floating tab bar full-width across tabs and float New thread standalone above Settings.
   return (
     <View className="flex-1" onLayout={(event) => setLayoutWidth(event.nativeEvent.layout.width)}>
@@ -84,7 +73,6 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
       </WorkspaceTabsContext>
       {showFab ? (
         <ScrollComposeButton
-          key={`${appearance.baseFontSize}:${fontScale}:${layoutWidth}`}
           size={fabSize}
           expanded={floatingTabsEnabled ? false : expanded}
           onPress={props.onStartNewTask}

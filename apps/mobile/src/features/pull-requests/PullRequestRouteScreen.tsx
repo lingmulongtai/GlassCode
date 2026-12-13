@@ -990,10 +990,14 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                 <Animated.View
                   key={item.key}
                   entering={
-                    listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_ENTER : undefined
+                    Platform.OS !== "android" && listAnimationsReady && item.key !== `${tab}:body`
+                      ? PR_ROW_ENTER
+                      : undefined
                   }
                   exiting={
-                    listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_EXIT : undefined
+                    Platform.OS !== "android" && listAnimationsReady && item.key !== `${tab}:body`
+                      ? PR_ROW_EXIT
+                      : undefined
                   }
                 >
                   <PullRequestMediaVisibleContext value={section === tab}>

@@ -234,9 +234,11 @@ export function SystemMonitorSection(props: {
         <View className="gap-4">
           {picker}
           <Animated.View
-            key={`${environmentId ?? "none"}:message:${status}`}
-            entering={MONITOR_CONTENT_ENTER}
-            exiting={MONITOR_CONTENT_EXIT}
+            key={
+              Platform.OS === "android" ? undefined : `${environmentId ?? "none"}:message:${status}`
+            }
+            entering={Platform.OS === "android" ? undefined : MONITOR_CONTENT_ENTER}
+            exiting={Platform.OS === "android" ? undefined : MONITOR_CONTENT_EXIT}
           >
             <MonitorCard>
               <Text className="text-base text-foreground-muted">{message}</Text>
@@ -249,9 +251,9 @@ export function SystemMonitorSection(props: {
       <View className="gap-4">
         {picker}
         <Animated.View
-          key={`${environmentId}:connecting`}
-          entering={MONITOR_CONTENT_ENTER}
-          exiting={MONITOR_CONTENT_EXIT}
+          key={Platform.OS === "android" ? undefined : `${environmentId}:connecting`}
+          entering={Platform.OS === "android" ? undefined : MONITOR_CONTENT_ENTER}
+          exiting={Platform.OS === "android" ? undefined : MONITOR_CONTENT_EXIT}
         >
           <ConnectingCard
             computer={selectedEnvironment?.label ?? gt("this computer")}
@@ -386,9 +388,9 @@ export function SystemMonitorSection(props: {
     <View className="gap-4">
       {picker}
       <Animated.View
-        key={`${environmentId ?? "none"}:live`}
-        entering={MONITOR_CONTENT_ENTER}
-        exiting={MONITOR_CONTENT_EXIT}
+        key={Platform.OS === "android" ? undefined : `${environmentId ?? "none"}:live`}
+        entering={Platform.OS === "android" ? undefined : MONITOR_CONTENT_ENTER}
+        exiting={Platform.OS === "android" ? undefined : MONITOR_CONTENT_EXIT}
         className="gap-4"
       >
         <View className="gap-1">

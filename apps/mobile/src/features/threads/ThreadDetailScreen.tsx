@@ -199,6 +199,7 @@ import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
+import { AndroidGlassDockReveal } from "./AndroidGlassDockReveal";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
@@ -1859,7 +1860,23 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
-                    {usageLimitsReport && activeUserInputRequestId === null ? (
+                    {Platform.OS === "android" ? (
+                      <AndroidGlassDockReveal
+                        visible={Boolean(usageLimitsReport && activeUserInputRequestId === null)}
+                        className="shrink-0 px-4"
+                        style={{ paddingBottom: USAGE_LIMITS_PANEL_GAP }}
+                        onLayout={handleUsageLimitsLayout}
+                      >
+                        {usageLimitsReport && activeUserInputRequestId === null ? (
+                          <ComposerUsageLimits
+                            report={usageLimitsReport}
+                            environmentId={props.environmentId}
+                            maxHeight={usageLimitsMaxHeight}
+                            onClose={dismissUsageLimits}
+                          />
+                        ) : null}
+                      </AndroidGlassDockReveal>
+                    ) : usageLimitsReport && activeUserInputRequestId === null ? (
                       <Animated.View
                         className="shrink-0 px-4"
                         style={{ paddingBottom: USAGE_LIMITS_PANEL_GAP }}
@@ -1875,7 +1892,20 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
-                    {props.creationState?.kind === "failed" ? (
+                    {Platform.OS === "android" ? (
+                      <AndroidGlassDockReveal
+                        visible={props.creationState?.kind === "failed"}
+                        className="shrink-0 px-4"
+                        style={{ paddingBottom: composerBottomInset }}
+                      >
+                        {props.creationState?.kind === "failed" ? (
+                          <ThreadCreationFailedCard
+                            reason={props.creationState.reason}
+                            onEditTask={props.creationState.onEditTask}
+                          />
+                        ) : null}
+                      </AndroidGlassDockReveal>
+                    ) : props.creationState?.kind === "failed" ? (
                       <Animated.View
                         className="shrink-0 px-4"
                         style={{ paddingBottom: composerBottomInset }}
@@ -1888,7 +1918,61 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
-                    {props.activePendingApproval || props.activePendingUserInput ? (
+                    {Platform.OS === "android" ? (
+                      <AndroidGlassDockReveal
+                        visible={Boolean(
+                          props.activePendingApproval || props.activePendingUserInput,
+                        )}
+                        className="shrink-0 gap-3 px-4 pb-3"
+                        style={
+                          activeUserInputRequestId !== null
+                            ? { paddingBottom: composerBottomInset }
+                            : undefined
+                        }
+                      >
+                        {props.activePendingApproval || props.activePendingUserInput ? (
+                          <>
+                            {props.activePendingApproval ? (
+                              <Animated.ScrollView
+                                style={approvalHeightStyle}
+                                keyboardShouldPersistTaps="handled"
+                                nestedScrollEnabled
+                              >
+                                <PendingApprovalCard
+                                  canOperateThread={props.canOperateThread}
+                                  approval={props.activePendingApproval}
+                                  respondingApprovalId={props.respondingApprovalId}
+                                  onRespond={props.onRespondToApproval}
+                                />
+                              </Animated.ScrollView>
+                            ) : null}
+                            {props.activePendingUserInput ? (
+                              <PendingUserInputCard
+                                environmentId={props.environmentId}
+                                threadId={props.selectedThread.id}
+                                workspaceRoot={props.threadCwd}
+                                canOperateThread={props.canOperateThread}
+                                pendingUserInput={props.activePendingUserInput}
+                                maxHeight={pendingUserInputMaxHeight}
+                                collapsed={userInputCollapsed}
+                                onToggleCollapsed={handleToggleUserInputCollapsed}
+                                onStopThread={props.onStopThread}
+                                cardProgress={userInputCardProgress}
+                                cardCoverage={userInputCardCoverage}
+                                onInputFocusChange={handleOwnedInputFocusChange}
+                                drafts={props.activePendingUserInputDrafts}
+                                answers={props.activePendingUserInputAnswers}
+                                respondingUserInputId={props.respondingUserInputId}
+                                onSelectOption={props.onSelectUserInputOption}
+                                onChangeCustomAnswer={props.onChangeUserInputCustomAnswer}
+                                onSubmit={props.onSubmitUserInput}
+                                onDismiss={props.onDismissUserInput}
+                              />
+                            ) : null}
+                          </>
+                        ) : null}
+                      </AndroidGlassDockReveal>
+                    ) : props.activePendingApproval || props.activePendingUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"
                         style={

@@ -10,11 +10,22 @@ import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navi
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { msg, T, useGT } from "gt-react-native";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import * as Haptics from "expo-haptics";
 import { Accelerometer } from "expo-sensors";
-import { Pressable, View } from "react-native";
-import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  FadeIn,
+  FadeOut,
+  ReduceMotion,
+  useAnimatedProps,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -22,6 +33,7 @@ import { AppText } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { GLASS_MORPH_CONSTANTS } from "../../components/ui/glassMorph";
 import {
   findAppBarMenuItem,
   menuActionsFromAppBarItems,
@@ -30,7 +42,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { m } from "../../i18n/messages";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { useAppForeground } from "../../lib/appState";
+import { useAppForeground, useReduceMotionEnabled } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -49,6 +61,19 @@ import { createShakeDetector } from "./shakeDetector";
 
 const OVERLAY_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const OVERLAY_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
+const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
+const DEVICE_BAR_MARGIN_X = 12;
+const DEVICE_BAR_CORNER_RADIUS = 24;
+const DEVICE_BAR_MOTION = {
+  openSpring: {
+    ...GLASS_MORPH_CONSTANTS.openSpring,
+    reduceMotion: ReduceMotion.Never,
+  },
+  closeSpring: {
+    ...GLASS_MORPH_CONSTANTS.closeSpring,
+    reduceMotion: ReduceMotion.Never,
+  },
+} as const;
 
 type DevicePreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
@@ -317,7 +342,20 @@ export function DevicePreviewScreen({
           ) : null}
         </View>
       )}
-      {embedded ? null : controlsVisible ? (
+      {embedded ? null : Platform.OS === "android" ? (
+        <AndroidDeviceControlsOverlay
+          controlsVisible={controlsVisible}
+          inputConnected={inputConnected}
+          topInset={Math.max(insets.top, 12)}
+          centerOffsetX={(handleBounds.left - handleBounds.right) / 2}
+          title={preview?.name ?? gt("Devices", { $context: "screen title" })}
+          menuItems={menuItems}
+          onClose={onClose}
+          onHideControls={() => setControlsVisible(false)}
+          onShowControls={() => setControlsVisible(true)}
+          onPressHome={pressHome}
+        />
+      ) : controlsVisible ? (
         <Animated.View
           entering={OVERLAY_ENTERING}
           exiting={OVERLAY_EXITING}
@@ -366,6 +404,240 @@ export function DevicePreviewScreen({
           </GlassSurface>
         </View>
       )}
+    </View>
+  );
+}
+
+/** Single persistent Android Liquid Glass bar that morphs its frame between pill and full bar without FadeIn or remount. */
+function AndroidDeviceControlsOverlay(props: {
+  readonly controlsVisible: boolean;
+  readonly inputConnected: boolean;
+  readonly topInset: number;
+  readonly centerOffsetX: number;
+  readonly title: string;
+  readonly menuItems: ReadonlyArray<AppBarMenuItem>;
+  readonly onClose: () => void;
+  readonly onHideControls: () => void;
+  readonly onShowControls: () => void;
+  readonly onPressHome: () => void;
+}) {
+  const gt = useGT();
+  const reduceMotion = useReduceMotionEnabled();
+  const [hostWidth, setHostWidth] = useState(0);
+  const [collapsedSize, setCollapsedSize] = useState<{
+    readonly width: number;
+    readonly height: number;
+  }>({
+    width: 96,
+    height: 48,
+  });
+
+  const expandedWidth = Math.max(collapsedSize.width, hostWidth - DEVICE_BAR_MARGIN_X * 2);
+  const maxCollapsedLeft = Math.max(
+    DEVICE_BAR_MARGIN_X,
+    hostWidth - DEVICE_BAR_MARGIN_X - collapsedSize.width,
+  );
+  const collapsedLeft = Math.min(
+    maxCollapsedLeft,
+    Math.max(DEVICE_BAR_MARGIN_X, (hostWidth - collapsedSize.width) * 0.5 + props.centerOffsetX),
+  );
+  const expandedLeft = DEVICE_BAR_MARGIN_X;
+
+  const targetLeft = props.controlsVisible ? expandedLeft : collapsedLeft;
+  const targetWidth = props.controlsVisible ? expandedWidth : collapsedSize.width;
+  const targetHeight = Math.max(44, collapsedSize.height);
+  const targetRadius = Math.min(DEVICE_BAR_CORNER_RADIUS, targetHeight * 0.5);
+
+  const frameLeft = useSharedValue(targetLeft);
+  const frameWidth = useSharedValue(targetWidth);
+  const frameHeight = useSharedValue(targetHeight);
+  const frameRadius = useSharedValue(targetRadius);
+  const expandProgress = useSharedValue(props.controlsVisible ? 1 : 0);
+  const hasMeasuredRef = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active device bar morph springs on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(frameLeft);
+      cancelAnimation(frameWidth);
+      cancelAnimation(frameHeight);
+      cancelAnimation(frameRadius);
+      cancelAnimation(expandProgress);
+    },
+    [expandProgress, frameHeight, frameLeft, frameRadius, frameWidth],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- morphs the persistent Android Liquid Glass bar geometry between collapsed pill and expanded bar
+  useLayoutEffect(() => {
+    if (hostWidth <= 0) return;
+    frameHeight.set(targetHeight);
+    frameRadius.set(targetRadius);
+    if (!hasMeasuredRef.current) {
+      hasMeasuredRef.current = true;
+      frameLeft.set(targetLeft);
+      frameWidth.set(targetWidth);
+      expandProgress.set(props.controlsVisible ? 1 : 0);
+      return;
+    }
+    if (reduceMotion) {
+      cancelAnimation(frameLeft);
+      cancelAnimation(frameWidth);
+      frameLeft.set(targetLeft);
+      frameWidth.set(targetWidth);
+      expandProgress.set(
+        withTiming(props.controlsVisible ? 1 : 0, {
+          duration: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+          easing: Easing.out(Easing.quad),
+          reduceMotion: ReduceMotion.Never,
+        }),
+      );
+      return;
+    }
+    const springConfig = props.controlsVisible
+      ? DEVICE_BAR_MOTION.openSpring
+      : DEVICE_BAR_MOTION.closeSpring;
+    frameLeft.set(withSpring(targetLeft, springConfig));
+    frameWidth.set(withSpring(targetWidth, springConfig));
+    expandProgress.set(withSpring(props.controlsVisible ? 1 : 0, springConfig));
+  }, [
+    expandProgress,
+    frameHeight,
+    frameLeft,
+    frameRadius,
+    frameWidth,
+    hostWidth,
+    props.controlsVisible,
+    reduceMotion,
+    targetHeight,
+    targetLeft,
+    targetRadius,
+    targetWidth,
+  ]);
+
+  const scrimStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(0, Math.min(1, expandProgress.value)),
+  }));
+  const barStyle = useAnimatedStyle(() => {
+    const w = Math.max(1, frameWidth.value);
+    const h = Math.max(1, frameHeight.value);
+    const r = Math.max(0, Math.min(frameRadius.value, w * 0.5, h * 0.5));
+    return {
+      left: frameLeft.value,
+      width: w,
+      height: h,
+      borderRadius: r,
+    };
+  });
+  const glassAnimatedProps = useAnimatedProps<{ cornerRadius?: number }>(() => {
+    const w = Math.max(1, frameWidth.value);
+    const h = Math.max(1, frameHeight.value);
+    const r = Math.max(0, Math.min(frameRadius.value, w * 0.5, h * 0.5));
+    return { cornerRadius: r };
+  });
+  const expandedContentStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(0, Math.min(1, expandProgress.value)),
+  }));
+  const collapsedContentStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(0, Math.min(1, 1 - expandProgress.value)),
+  }));
+
+  return (
+    <View
+      pointerEvents="box-none"
+      className="absolute inset-0"
+      onLayout={(event) => {
+        const nextWidth = event.nativeEvent.layout.width;
+        if (nextWidth > 0 && Math.abs(nextWidth - hostWidth) >= 0.5) {
+          setHostWidth(nextWidth);
+        }
+      }}
+    >
+      {props.inputConnected ? (
+        <Animated.View
+          pointerEvents={props.controlsVisible ? "auto" : "none"}
+          style={[StyleSheet.absoluteFill, scrimStyle]}
+        >
+          <Pressable
+            accessibilityLabel={gt("Hide device controls")}
+            className="flex-1 bg-black/30"
+            onPress={props.onHideControls}
+          />
+        </Animated.View>
+      ) : null}
+      {hostWidth > 0 ? (
+        <AnimatedGlassSurface
+          backdropChannel="beneath"
+          cornerRadius={targetRadius}
+          animatedProps={glassAnimatedProps}
+          style={[
+            {
+              position: "absolute",
+              top: props.topInset,
+              overflow: "hidden",
+            },
+            barStyle,
+          ]}
+        >
+          <Animated.View
+            pointerEvents={props.controlsVisible ? "auto" : "none"}
+            accessibilityElementsHidden={!props.controlsVisible}
+            importantForAccessibility={props.controlsVisible ? "auto" : "no-hide-descendants"}
+            className="flex-row items-center gap-1 p-1"
+            style={[
+              {
+                position: "absolute",
+                left: 0,
+                top: 0,
+                width: expandedWidth,
+                height: targetHeight,
+              },
+              expandedContentStyle,
+            ]}
+          >
+            <SheetCloseButton
+              accessibilityLabel={gt("Close device preview")}
+              onClose={props.onClose}
+            />
+            <AppText numberOfLines={1} className="flex-1 text-center font-t3-medium text-base">
+              {props.title}
+            </AppText>
+            <ControlPill
+              accessibilityLabel={gt("Home", { $context: "device home button" })}
+              icon="house"
+              disabled={!props.inputConnected}
+              onPress={props.onPressHome}
+            />
+            <DeviceOptionsMenu items={props.menuItems} />
+          </Animated.View>
+          <Animated.View
+            pointerEvents={props.controlsVisible ? "none" : "auto"}
+            accessibilityElementsHidden={props.controlsVisible}
+            importantForAccessibility={props.controlsVisible ? "no-hide-descendants" : "auto"}
+            className="flex-row items-center gap-1 p-1"
+            onLayout={(event) => {
+              const { width, height } = event.nativeEvent.layout;
+              if (width > 0 && height > 0) {
+                setCollapsedSize((current) =>
+                  Math.abs(current.width - width) < 0.5 && Math.abs(current.height - height) < 0.5
+                    ? current
+                    : { width, height },
+                );
+              }
+            }}
+            style={[{ position: "absolute", left: 0, top: 0 }, collapsedContentStyle]}
+          >
+            <SheetCloseButton
+              accessibilityLabel={gt("Close device preview")}
+              onClose={props.onClose}
+            />
+            <ControlPill
+              accessibilityLabel={gt("Show device controls")}
+              icon="chevron.down"
+              onPress={props.onShowControls}
+            />
+          </Animated.View>
+        </AnimatedGlassSurface>
+      ) : null}
     </View>
   );
 }

@@ -555,8 +555,8 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
           onLoad={() => setAnimationsReady(true)}
           renderItem={({ item }) => (
             <Animated.View
-              entering={animationsReady ? PR_ROW_ENTER : undefined}
-              exiting={animationsReady ? PR_ROW_EXIT : undefined}
+              entering={Platform.OS !== "android" && animationsReady ? PR_ROW_ENTER : undefined}
+              exiting={Platform.OS !== "android" && animationsReady ? PR_ROW_EXIT : undefined}
             >
               {item.kind === "directory" ? (
                 <DirectoryRow

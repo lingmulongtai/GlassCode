@@ -362,8 +362,20 @@ function UsageScreen(props: {
               />
             )}
             <Animated.View
-              key={showingSystem ? "system" : showingLimits ? "limits" : "usage"}
-              entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
+              key={
+                Platform.OS === "android"
+                  ? undefined
+                  : showingSystem
+                    ? "system"
+                    : showingLimits
+                      ? "limits"
+                      : "usage"
+              }
+              entering={
+                Platform.OS === "android"
+                  ? undefined
+                  : FadeIn.duration(160).reduceMotion(ReduceMotion.System)
+              }
               className="gap-6"
             >
               {showingSystem ? (

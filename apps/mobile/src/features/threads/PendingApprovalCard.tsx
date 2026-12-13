@@ -44,7 +44,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
-  const [explanationOpen, setExplanationOpen] = useState(false);
+  const [expandedRequestId, setExpandedRequestId] = useState<RuntimeRequestId | null>(null);
+  const explanationOpen = expandedRequestId === props.approval.requestId;
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const detail =
@@ -99,7 +100,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: explanationOpen }}
-          onPress={() => setExplanationOpen((open) => !open)}
+          onPress={() =>
+            setExpandedRequestId((current) =>
+              current === props.approval.requestId ? null : props.approval.requestId,
+            )
+          }
         >
           <Text className="font-t3-bold text-xs text-foreground-secondary underline">
             {m(FULL_ACCESS_OVERRIDE_QUESTION)}
