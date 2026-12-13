@@ -11,6 +11,8 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
+import android.util.Log
+import android.view.ViewTreeObserver
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import java.io.File
@@ -60,7 +62,16 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   private var lastW: Int = 0
   private var lastH: Int = 0
   private var notifyPosted: Boolean = false
+  private var preDrawRegistered: Boolean = false
   private val backdropInvalidator: () -> Unit = { post { markBackdropDirty() } }
+
+  private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+    if (dirty && isAttachedToWindow && width > 0 && height > 0) {
+      // Invalidate overlapping glass views before performDraw so wallpaper updates land on the same frame.
+      T3GlassBackdropRegistry.notifyWallpaperChangingBeforeDraw()
+    }
+    true
+  }
 
   private val notifyRunnable = Runnable {
     notifyPosted = false
@@ -129,6 +140,13 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    if (!preDrawRegistered) {
+      val observer = viewTreeObserver
+      if (observer.isAlive) {
+        observer.addOnPreDrawListener(preDrawListener)
+        preDrawRegistered = true
+      }
+    }
     T3GlassBackdropRegistry.wallpaper.activeInvalidator = backdropInvalidator
     val uri = imageUri
     if (decodedBitmap == null && !uri.isNullOrBlank() && loadingUri != uri) {
@@ -144,6 +162,13 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   override fun onDetachedFromWindow() {
+    if (preDrawRegistered) {
+      val observer = viewTreeObserver
+      if (observer.isAlive) {
+        observer.removeOnPreDrawListener(preDrawListener)
+      }
+      preDrawRegistered = false
+    }
     ++loadGeneration
     loadingUri = null
     removeCallbacks(notifyRunnable)
@@ -185,6 +210,8 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
             h = height,
           )
           true
+        }.onFailure {
+          Log.e("T3GlassWallpaper", "Failed to record wallpaper RenderNode", it)
         }.getOrDefault(false)
         if (recordedOk) {
           scheduleNotifyPublished()
