@@ -479,7 +479,9 @@ ${cmakeOverride}        if (isNodeModule) {
   }
   plugins.withId("com.android.application") {
     androidComponents.finalizeDsl { ext ->
-      if (ext.externalNativeBuild.cmake.path != null) {
+${cmakeOverride}    }
+    plugins.withId("com.facebook.react") {
+      androidComponents.finalizeDsl { ext ->
 ${cmakeOverride}      }
     }
   }
@@ -488,6 +490,24 @@ ${cmakeOverride}      }
     "utf8",
   );
   return initScriptPath;
+}
+
+async function cxxDirUsesLegacyCmake(dir: string): Promise<boolean> {
+  const entries = await NodeFSP.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const full = NodePath.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "3.22.1") return true;
+      if (await cxxDirUsesLegacyCmake(full)) return true;
+    } else if (
+      entry.name === "metadata_generation_command.txt" ||
+      entry.name === "build_model.json"
+    ) {
+      const text = await NodeFSP.readFile(full, "utf8").catch(() => "");
+      if (text.includes("3.22.1")) return true;
+    }
+  }
+  return false;
 }
 
 async function cleanStaleWindowsCxxDirs(): Promise<void> {
@@ -501,9 +521,11 @@ async function cleanStaleWindowsCxxDirs(): Promise<void> {
     }
   }
   await Promise.all(
-    candidates.map((dir) =>
-      NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined),
-    ),
+    candidates.map(async (dir) => {
+      if (await cxxDirUsesLegacyCmake(dir)) {
+        await NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }),
   );
 }
 
