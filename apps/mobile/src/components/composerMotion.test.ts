@@ -1,0 +1,263 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+
+vi.mock("react-native-reanimated", () => ({
+  ReduceMotion: { System: "system" },
+}));
+
+import {
+  COMPOSER_SPRING_CONFIG,
+  DICTATION_SPRING_CONFIG,
+  GLASS_BUBBLE_SPRING_CONFIG,
+  computeCompactEditorMetrics,
+  computeComposerCornerRadius,
+  computeComposerSurfaceHeight,
+  computeExpandedEditorFrame,
+  computeGlassBubbleFrame,
+  computeSwipeRevealWidth,
+  computeToolbarReveal,
+  shouldPulseKeyboardBackdrop,
+} from "./composerMotion";
+
+describe("composerMotion", () => {
+  it("configures interruptible overshoot-clamped springs respecting system reduce motion", () => {
+    for (const config of [
+      COMPOSER_SPRING_CONFIG,
+      GLASS_BUBBLE_SPRING_CONFIG,
+      DICTATION_SPRING_CONFIG,
+    ]) {
+      expect(config.overshootClamping).toBe(true);
+      expect(config.reduceMotion).toBe("system");
+      expect(config.stiffness).toBeGreaterThan(200);
+      expect(config.damping).toBeGreaterThan(15);
+    }
+  });
+
+  it("computes total composer surface height from one unified sum without negative drift", () => {
+    expect(
+      computeComposerSurfaceHeight({
+        paddingVertical: 2,
+        accessoryHeight: 0,
+        editorRowHeight: 44,
+      }),
+    ).toBe(48);
+
+    expect(
+      computeComposerSurfaceHeight({
+        paddingVertical: 2,
+        accessoryHeight: 90,
+        editorRowHeight: 108,
+      }),
+    ).toBe(202);
+
+    expect(
+      computeComposerSurfaceHeight({
+        paddingVertical: -4,
+        accessoryHeight: -10,
+        editorRowHeight: 44,
+      }),
+    ).toBe(44);
+  });
+
+  it("morphs corner radius monotonically from capsule pill to rounded rect without bulging", () => {
+    // 48dp compact phone pill (half-height 24) with base pill radius 27 -> expanded 22.
+    const samples = [0, 0.25, 0.5, 0.75, 1].map((expansion) =>
+      computeComposerCornerRadius({
+        currentHeight: 48 + (112 - 48) * expansion,
+        compactHeight: 48,
+        compactRadius: 27,
+        expandedRadius: 22,
+        expansion,
+      }),
+    );
+
+    expect(samples[0]).toBe(24);
+    expect(samples[samples.length - 1]).toBe(22);
+    for (let i = 1; i < samples.length; i += 1) {
+      expect(samples[i]!).toBeLessThanOrEqual(samples[i - 1]!);
+    }
+
+    // Never exceeds half the current height even on very small frames.
+    expect(
+      computeComposerCornerRadius({
+        currentHeight: 20,
+        compactHeight: 48,
+        compactRadius: 27,
+        expandedRadius: 22,
+        expansion: 0.5,
+      }),
+    ).toBe(10);
+  });
+
+  it("resets effective content height when draft is cleared so compact placeholder stays centered", () => {
+    const cleared = computeCompactEditorMetrics({
+      lineHeight: 22,
+      inlineEditorMinHeight: 36,
+      inset: 6,
+      contentHeight: 88, // stale 4-line height from the message just sent
+      contentWidth: 260,
+      valueLength: 0,
+      compactWidth: 160,
+      expandedEditorBottom: 52,
+    });
+
+    expect(cleared.isExpanded).toBe(false);
+    expect(cleared.editorHeight).toBe(36);
+    expect(cleared.compactRowHeight).toBe(44);
+    expect(cleared.compactBottom).toBe(4);
+    expect(cleared.targetRowHeight).toBe(44);
+  });
+
+  it("expands when text overflows compact width or wraps past 1.5 lines", () => {
+    const singleLineOverflow = computeCompactEditorMetrics({
+      lineHeight: 22,
+      inlineEditorMinHeight: 36,
+      inset: 6,
+      contentHeight: 22,
+      contentWidth: 180,
+      valueLength: 24,
+      compactWidth: 150,
+      expandedEditorBottom: 52,
+    });
+    expect(singleLineOverflow.isExpanded).toBe(true);
+    expect(singleLineOverflow.targetRowHeight).toBe(36 + 52);
+
+    const fourLineClamped = computeCompactEditorMetrics({
+      lineHeight: 22,
+      inlineEditorMinHeight: 36,
+      inset: 6,
+      contentHeight: 200,
+      contentWidth: 120,
+      valueLength: 300,
+      compactWidth: 150,
+      expandedEditorBottom: 52,
+    });
+    expect(fourLineClamped.isExpanded).toBe(true);
+    expect(fourLineClamped.editorHeight).toBe(22 * 4 + 12);
+    expect(fourLineClamped.expandedRowHeight).toBe(22 * 4 + 12 + 52);
+  });
+
+  it("keeps editor text riding the growing top edge and snaps far edge to prevent rewrap", () => {
+    const start = computeExpandedEditorFrame({
+      compactLeft: 48,
+      compactRight: 112,
+      compactBottom: 4,
+      expandedInset: 14,
+      expansion: 0,
+      isExpanded: true,
+      currentRowHeight: 44,
+      targetEditorHeight: 60,
+      minimumEditorHeight: 36,
+      expandedEditorBottom: 52,
+    });
+    const mid = computeExpandedEditorFrame({
+      compactLeft: 48,
+      compactRight: 112,
+      compactBottom: 4,
+      expandedInset: 14,
+      expansion: 0.5,
+      isExpanded: true,
+      currentRowHeight: 78,
+      targetEditorHeight: 60,
+      minimumEditorHeight: 36,
+      expandedEditorBottom: 52,
+    });
+    const end = computeExpandedEditorFrame({
+      compactLeft: 48,
+      compactRight: 112,
+      compactBottom: 4,
+      expandedInset: 14,
+      expansion: 1,
+      isExpanded: true,
+      currentRowHeight: 112,
+      targetEditorHeight: 60,
+      minimumEditorHeight: 36,
+      expandedEditorBottom: 52,
+    });
+
+    // Far edge snaps immediately so lines never rewrap mid-motion.
+    expect(start.right).toBe(14);
+    expect(mid.right).toBe(14);
+    expect(end.right).toBe(14);
+
+    // Top rides smoothly from compactBottom -> 0, left glides from 48 -> 14.
+    expect(start.top).toBe(4);
+    expect(mid.top).toBe(2);
+    expect(end.top).toBe(0);
+    expect(mid.left).toBe(31);
+    expect(end.left).toBe(14);
+
+    // Editor clip stays above the bottom toolbar throughout expansion and settles at target height.
+    expect(start.height).toBe(44);
+    expect(mid.height).toBe(52);
+    expect(end.height).toBe(60);
+  });
+
+  it("reveals toolbar controls by moving clip width and falls back to cross-fade under reduce motion", () => {
+    expect(computeToolbarReveal({ progress: 0, naturalWidth: 140, reducedMotion: false })).toEqual({
+      width: 0,
+      opacity: 0,
+    });
+    const mid = computeToolbarReveal({ progress: 0.56, naturalWidth: 140, reducedMotion: false });
+    expect(mid.width).toBeCloseTo(70, 5);
+    expect(mid.opacity).toBe(1);
+
+    const reduced = computeToolbarReveal({
+      progress: 0.5,
+      naturalWidth: 140,
+      reducedMotion: true,
+    });
+    expect(reduced).toEqual({ width: 140, opacity: 0.5 });
+  });
+
+  it("grows glass bubbles from their edge with matching per-frame corner radius", () => {
+    const closed = computeGlassBubbleFrame({
+      progress: 0,
+      targetWidth: 44,
+      targetHeight: 44,
+      reducedMotion: false,
+    });
+    expect(closed).toEqual({ width: 0, height: 0, borderRadius: 0, opacity: 0 });
+
+    const half = computeGlassBubbleFrame({
+      progress: 0.5,
+      targetWidth: 44,
+      targetHeight: 44,
+      reducedMotion: false,
+    });
+    expect(half.width).toBe(22);
+    expect(half.height).toBe(22);
+    expect(half.borderRadius).toBe(11);
+    expect(half.opacity).toBe(1);
+
+    const horizontal = computeGlassBubbleFrame({
+      progress: 0.5,
+      targetWidth: 156,
+      targetHeight: 56,
+      reducedMotion: false,
+      mode: "horizontal-edge",
+    });
+    expect(horizontal.width).toBe(78);
+    expect(horizontal.height).toBe(56);
+    expect(horizontal.borderRadius).toBe(28);
+
+    const reduced = computeGlassBubbleFrame({
+      progress: 0.4,
+      targetWidth: 44,
+      targetHeight: 44,
+      reducedMotion: true,
+    });
+    expect(reduced).toEqual({ width: 44, height: 44, borderRadius: 22, opacity: 0.4 });
+  });
+
+  it("computes smooth swipe reveal width and edge-only keyboard backdrop pulses", () => {
+    expect(computeSwipeRevealWidth({ progress: -0.2, actionWidth: 76 })).toBe(0);
+    expect(computeSwipeRevealWidth({ progress: 0.5, actionWidth: 76 })).toBe(38);
+    expect(computeSwipeRevealWidth({ progress: 1.4, actionWidth: 76 })).toBe(76);
+
+    expect(shouldPulseKeyboardBackdrop(0, 0.05)).toBe(true);
+    expect(shouldPulseKeyboardBackdrop(1, 0.92)).toBe(true);
+    expect(shouldPulseKeyboardBackdrop(0.2, 0.4)).toBe(false);
+    expect(shouldPulseKeyboardBackdrop(0.95, 1)).toBe(false);
+    expect(shouldPulseKeyboardBackdrop(0, 0)).toBe(false);
+  });
+});
