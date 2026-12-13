@@ -7,11 +7,11 @@ export const WORKSPACE_PANE_TIMING = {
   reduceMotion: ReduceMotion.System,
 } as const;
 
-/** Critically-damped UI-thread spring for interactive pane resize settle, reset, and snap-collapse. */
+/** Spring equivalent for synchronized pane width/slide motion on Android split layouts. */
 export const WORKSPACE_PANE_SPRING = {
-  stiffness: 420,
-  damping: 38,
-  mass: 1,
+  damping: 28,
+  stiffness: 320,
+  mass: 0.9,
   overshootClamping: true,
   reduceMotion: ReduceMotion.System,
 } as const;
