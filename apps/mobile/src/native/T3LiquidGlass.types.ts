@@ -57,11 +57,12 @@ export interface NativeGlassBackdropScopeProps extends ViewProps {
 
 export interface NativeGlassSurfaceProps extends ViewProps {
   readonly tuningGroup?: GlassSurfaceGroup;
-  readonly backdropChannel?: "wallpaper" | "content" | "none";
+  readonly backdropChannel?: "beneath" | "wallpaper" | "content" | "none";
   readonly nested?: boolean;
   readonly sampleSiblingScopes?: boolean;
   readonly headerScrim?: boolean;
   readonly allowAsymmetricCorners?: boolean;
+  readonly followStyleBorderRadius?: boolean;
   readonly cornerRadius?: number;
   readonly topLeftRadius?: number;
   readonly topRightRadius?: number;

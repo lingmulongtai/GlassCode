@@ -1,5 +1,5 @@
 import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
-import { use, type ReactNode, type Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import {
   Platform,
   StyleSheet,
@@ -16,10 +16,8 @@ import { cn } from "../../lib/cn";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import type { GlassSurfaceGroup } from "../../lib/liquidGlass";
 import { nativeArgbColor, T3GlassSurfaceView } from "../../native/T3LiquidGlass";
-import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassBackdrop } from "./GlassBackdrop";
 import { GlassPanelDepthContext, useGlassPanelDepth } from "./GlassPanelDepthContext";
-import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 // Explicit mappings keep the native glassEffectStyle enum out of style-array conversion.
 const ThemedGlassView = withUniwind(GlassView, {
@@ -39,7 +37,7 @@ interface GlassSurfaceProps extends ViewProps {
   readonly fallbackClassName?: string;
   readonly rimColor?: ColorValue;
   readonly tuningGroup?: GlassSurfaceGroup;
-  readonly backdropChannel?: "wallpaper" | "content" | "none";
+  readonly backdropChannel?: "beneath" | "wallpaper" | "content" | "none";
   readonly cornerRadius?: number;
   readonly topLeftRadius?: number;
   readonly topRightRadius?: number;
@@ -58,6 +56,7 @@ interface GlassSurfaceProps extends ViewProps {
   readonly sampleSiblingScopes?: boolean;
 }
 
+/** Native Liquid Glass surface; on Android, animating borderRadius via Reanimated style on Animated.createAnimatedComponent(GlassSurface) updates lens, clip, and rim per frame without React re-renders. */
 export function GlassSurface({
   ref,
   children,
@@ -69,7 +68,7 @@ export function GlassSurface({
   fallbackClassName,
   rimColor,
   tuningGroup = "containers",
-  backdropChannel = "wallpaper",
+  backdropChannel = "beneath",
   cornerRadius,
   topLeftRadius,
   topRightRadius,
@@ -91,13 +90,11 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const { asciiAnimalsEnabled, themeAppearance, themeVariables } = useAppearancePreferences();
   const depth = useGlassPanelDepth();
-  const inSheet = use(BottomSheetContext) || use(RoutedFormSheetContext);
   const isDarkMode = themeAppearance === "dark";
   const asciiEnabled = Boolean(asciiAnimalsEnabled);
 
   if (Platform.OS === "android") {
-    // Inside a sheet, content-channel controls must not sample the page behind the sheet.
-    const nested = (forceNested ?? depth > 0) || (inSheet && backdropChannel === "content");
+    const nested = forceNested ?? depth > 0;
     const flatStyle = StyleSheet.flatten(style);
     const resolvedRadius =
       cornerRadius ?? (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);
@@ -130,18 +127,24 @@ export function GlassSurface({
           : isDarkMode
             ? "rgba(255, 255, 255, 0.20)"
             : "rgba(255, 255, 255, 0.72)";
-    const containerRadiusStyle: ViewStyle = allowAsymmetricCorners
-      ? {
-          borderTopLeftRadius: topLeftRadius ?? resolvedRadius,
-          borderTopRightRadius: topRightRadius ?? resolvedRadius,
-          borderBottomRightRadius: bottomRightRadius ?? resolvedRadius,
-          borderBottomLeftRadius: bottomLeftRadius ?? resolvedRadius,
-          overflow: "hidden",
-        }
-      : {
-          borderRadius: resolvedRadius,
-          overflow: "hidden",
-        };
+    const hasPerCornerProp =
+      topLeftRadius !== undefined ||
+      topRightRadius !== undefined ||
+      bottomRightRadius !== undefined ||
+      bottomLeftRadius !== undefined;
+    const containerRadiusStyle: ViewStyle =
+      allowAsymmetricCorners || hasPerCornerProp
+        ? {
+            borderTopLeftRadius: topLeftRadius ?? resolvedRadius,
+            borderTopRightRadius: topRightRadius ?? resolvedRadius,
+            borderBottomRightRadius: bottomRightRadius ?? resolvedRadius,
+            borderBottomLeftRadius: bottomLeftRadius ?? resolvedRadius,
+            overflow: "hidden",
+          }
+        : {
+            borderRadius: resolvedRadius,
+            overflow: "hidden",
+          };
     const nextDepth = headerScrim ? depth : depth + 1;
 
     return (
@@ -156,6 +159,7 @@ export function GlassSurface({
             sampleSiblingScopes={sampleSiblingScopes}
             headerScrim={headerScrim}
             allowAsymmetricCorners={allowAsymmetricCorners}
+            followStyleBorderRadius
             cornerRadius={resolvedRadius}
             topLeftRadius={topLeftRadius}
             topRightRadius={topRightRadius}
