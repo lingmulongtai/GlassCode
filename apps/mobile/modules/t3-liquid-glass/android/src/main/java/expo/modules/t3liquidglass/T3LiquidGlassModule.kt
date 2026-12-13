@@ -190,7 +190,17 @@ class T3LiquidGlassModule : Module() {
       Prop("followStyleBorderRadius") { view: T3GlassSurfaceView, value: Boolean ->
         view.followStyleBorderRadius = value
       }
-      Prop("cornerRadius") { view: T3GlassSurfaceView, value: Float -> view.cornerRadiusDp = value }
+      Prop("overflow") { view: T3GlassSurfaceView, value: String? ->
+        view.clipChildrenToRoundedBounds = value != "visible"
+      }
+      Prop("pointerEvents") { view: T3GlassSurfaceView, value: String? ->
+        view.pointerEventsMode = value ?: "auto"
+      }
+      Prop("cornerRadius") { view: T3GlassSurfaceView, value: Float? ->
+        if (value != null && value.isFinite()) {
+          view.cornerRadiusDp = value
+        }
+      }
       Prop("topLeftRadius") { view: T3GlassSurfaceView, value: Float? -> view.topLeftRadiusDp = value }
       Prop("topRightRadius") { view: T3GlassSurfaceView, value: Float? -> view.topRightRadiusDp = value }
       Prop("bottomRightRadius") { view: T3GlassSurfaceView, value: Float? -> view.bottomRightRadiusDp = value }

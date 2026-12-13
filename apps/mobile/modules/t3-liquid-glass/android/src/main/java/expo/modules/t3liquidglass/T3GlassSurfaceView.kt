@@ -27,6 +27,7 @@ import java.lang.reflect.Method
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -162,11 +163,16 @@ internal fun resolveGlassCornerRadiiPx(
   styleTopRightDp: Float? = null,
   styleBottomRightDp: Float? = null,
   styleBottomLeftDp: Float? = null,
+  preferPropOverStyle: Boolean = false,
 ): GlassCornerRadiiPx {
   val maxCorner = min(widthPx, heightPx).coerceAtLeast(0f) * 0.5f
   val safeDensity = density.coerceAtLeast(0f)
   fun toPx(styleDp: Float?, propDp: Float?): Float {
-    val dp = styleDp ?: propDp ?: fallbackCornerDp
+    val dp = if (preferPropOverStyle) {
+      propDp ?: fallbackCornerDp
+    } else {
+      styleDp ?: propDp ?: fallbackCornerDp
+    }
     if (!dp.isFinite()) return 0f
     return (dp * safeDensity).coerceIn(0f, maxCorner)
   }
@@ -176,6 +182,103 @@ internal fun resolveGlassCornerRadiiPx(
     bottomRight = toPx(styleBottomRightDp, propBottomRightDp),
     bottomLeft = toPx(styleBottomLeftDp, propBottomLeftDp),
   )
+}
+
+/**
+ * Tracks whether explicit `cornerRadius` props (including Reanimated `animatedProps`) or CSS
+ * `borderRadius` style changed most recently so either animation path wins over static defaults.
+ */
+internal class GlassCornerRadiusTracker(initialUniformDp: Float = 24f) {
+  var hasInitializedProp: Boolean = false
+    private set
+  private var lastPropUniformDp: Float = initialUniformDp
+  private var lastPropTl: Float? = null
+  private var lastPropTr: Float? = null
+  private var lastPropBr: Float? = null
+  private var lastPropBl: Float? = null
+  private var hasObservedStyle: Boolean = false
+  private val lastObservedStyleDp = FloatArray(4) { Float.NaN }
+
+  var preferPropOverStyle: Boolean = false
+    private set
+
+  fun onPropUniformCornerRadius(valueDp: Float) {
+    val sanitized = if (valueDp.isFinite()) valueDp.coerceAtLeast(0f) else return
+    if (!hasInitializedProp) {
+      hasInitializedProp = true
+      lastPropUniformDp = sanitized
+      return
+    }
+    if (abs(sanitized - lastPropUniformDp) > RADIUS_EPSILON_DP) {
+      lastPropUniformDp = sanitized
+      preferPropOverStyle = true
+    }
+  }
+
+  fun onPropPerCornerRadius(index: Int, valueDp: Float?) {
+    val sanitized = valueDp?.takeIf { it.isFinite() }?.coerceAtLeast(0f)
+    val previous = when (index) {
+      0 -> lastPropTl
+      1 -> lastPropTr
+      2 -> lastPropBr
+      3 -> lastPropBl
+      else -> return
+    }
+    if (nullableDpEquals(previous, sanitized)) return
+    when (index) {
+      0 -> lastPropTl = sanitized
+      1 -> lastPropTr = sanitized
+      2 -> lastPropBr = sanitized
+      3 -> lastPropBl = sanitized
+    }
+    if (hasObservedStyle || sanitized != null) {
+      preferPropOverStyle = true
+    }
+  }
+
+  fun observeStyleRadii(tl: Float?, tr: Float?, br: Float?, bl: Float?): Boolean {
+    val nextTl = tl ?: Float.NaN
+    val nextTr = tr ?: Float.NaN
+    val nextBr = br ?: Float.NaN
+    val nextBl = bl ?: Float.NaN
+    if (!hasObservedStyle) {
+      hasObservedStyle = true
+      lastObservedStyleDp[0] = nextTl
+      lastObservedStyleDp[1] = nextTr
+      lastObservedStyleDp[2] = nextBr
+      lastObservedStyleDp[3] = nextBl
+      return false
+    }
+    val changed =
+      !styleDpEquals(lastObservedStyleDp[0], nextTl) ||
+        !styleDpEquals(lastObservedStyleDp[1], nextTr) ||
+        !styleDpEquals(lastObservedStyleDp[2], nextBr) ||
+        !styleDpEquals(lastObservedStyleDp[3], nextBl)
+    if (changed) {
+      lastObservedStyleDp[0] = nextTl
+      lastObservedStyleDp[1] = nextTr
+      lastObservedStyleDp[2] = nextBr
+      lastObservedStyleDp[3] = nextBl
+      preferPropOverStyle = false
+    }
+    return changed
+  }
+
+  private fun nullableDpEquals(a: Float?, b: Float?): Boolean {
+    if (a == null && b == null) return true
+    if (a == null || b == null) return false
+    return abs(a - b) <= RADIUS_EPSILON_DP
+  }
+
+  private fun styleDpEquals(a: Float, b: Float): Boolean {
+    if (a.isNaN() && b.isNaN()) return true
+    if (a.isNaN() || b.isNaN()) return false
+    return abs(a - b) <= RADIUS_EPSILON_DP
+  }
+
+  private companion object {
+    const val RADIUS_EPSILON_DP = 0.01f
+  }
 }
 
 internal fun shouldUseAgslLens(material: GlassMaterial): Boolean =
@@ -349,48 +452,76 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       markVisualDirty()
     }
 
-  /** Reads live style borderRadius from this view or its container parent on every draw/pre-draw. */
+  /** Reads live style borderRadius from this view on every draw/pre-draw. */
   var followStyleBorderRadius: Boolean = false
     set(value) {
       if (field == value) return
       field = value
       updatePreDrawTracking()
-      markVisualDirty()
+      markCornerGeometryDirty()
     }
 
-  var cornerRadiusDp: Float = 24f
+  var clipChildrenToRoundedBounds: Boolean = true
     set(value) {
       if (field == value) return
       field = value
-      markVisualDirty()
+      invalidate()
+    }
+
+  var pointerEventsMode: String = "auto"
+    set(value) {
+      if (field == value) return
+      field = value
+      isEnabled = value != "none" && value != "box-none"
+    }
+
+  private val cornerRadiusTracker = GlassCornerRadiusTracker(24f)
+
+  var cornerRadiusDp: Float = 24f
+    set(value) {
+      if (!value.isFinite()) return
+      val clamped = value.coerceAtLeast(0f)
+      val wasInitialized = cornerRadiusTracker.hasInitializedProp
+      cornerRadiusTracker.onPropUniformCornerRadius(clamped)
+      if (field == clamped && wasInitialized) return
+      field = clamped
+      markCornerGeometryDirty()
     }
 
   var topLeftRadiusDp: Float? = null
     set(value) {
-      if (field == value) return
-      field = value
-      markVisualDirty()
+      val sanitized = value?.takeIf { it.isFinite() }?.coerceAtLeast(0f)
+      cornerRadiusTracker.onPropPerCornerRadius(0, sanitized)
+      if (field == sanitized) return
+      field = sanitized
+      markCornerGeometryDirty()
     }
 
   var topRightRadiusDp: Float? = null
     set(value) {
-      if (field == value) return
-      field = value
-      markVisualDirty()
+      val sanitized = value?.takeIf { it.isFinite() }?.coerceAtLeast(0f)
+      cornerRadiusTracker.onPropPerCornerRadius(1, sanitized)
+      if (field == sanitized) return
+      field = sanitized
+      markCornerGeometryDirty()
     }
 
   var bottomRightRadiusDp: Float? = null
     set(value) {
-      if (field == value) return
-      field = value
-      markVisualDirty()
+      val sanitized = value?.takeIf { it.isFinite() }?.coerceAtLeast(0f)
+      cornerRadiusTracker.onPropPerCornerRadius(2, sanitized)
+      if (field == sanitized) return
+      field = sanitized
+      markCornerGeometryDirty()
     }
 
   var bottomLeftRadiusDp: Float? = null
     set(value) {
-      if (field == value) return
-      field = value
-      markVisualDirty()
+      val sanitized = value?.takeIf { it.isFinite() }?.coerceAtLeast(0f)
+      cornerRadiusTracker.onPropPerCornerRadius(3, sanitized)
+      if (field == sanitized) return
+      field = sanitized
+      markCornerGeometryDirty()
     }
 
   var tintColor: Int = Color.argb(188, 28, 28, 30)
@@ -485,7 +616,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val siblingWorkValues = FloatArray(9)
   private val workOutline = Outline()
   private val ownStyleRadiiDp = FloatArray(4)
-  private val parentStyleRadiiDp = FloatArray(4)
   private val priorSiblings = ArrayList<PriorSiblingDrawItem>(4)
 
   private var lastDrawnTransformKey: GlassTransformKey? = null
@@ -561,6 +691,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     invalidate()
   }
 
+  private fun markCornerGeometryDirty() {
+    cachedEffectValid = false
+    cachedRenderEffect = null
+    invalidate()
+  }
+
   private fun isConsumerVisible(): Boolean =
     isAttachedToWindow && isShown && windowVisibility == View.VISIBLE
 
@@ -610,31 +746,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     var styleTr: Float? = null
     var styleBr: Float? = null
     var styleBl: Float? = null
-    if (ReactBorderRadiusReader.readViewBorderRadiiDp(this, w, h, density, workOutline, ownStyleRadiiDp)) {
+    if (
+      followStyleBorderRadius &&
+      ReactBorderRadiusReader.readViewBorderRadiiDp(this, w, h, density, workOutline, ownStyleRadiiDp)
+    ) {
       styleTl = ownStyleRadiiDp[0].takeIf { !it.isNaN() }
       styleTr = ownStyleRadiiDp[1].takeIf { !it.isNaN() }
       styleBr = ownStyleRadiiDp[2].takeIf { !it.isNaN() }
       styleBl = ownStyleRadiiDp[3].takeIf { !it.isNaN() }
     }
-    if (followStyleBorderRadius && (styleTl == null || styleTr == null || styleBr == null || styleBl == null)) {
-      val parentView = parent as? View
-      if (
-        parentView != null &&
-        ReactBorderRadiusReader.readViewBorderRadiiDp(
-          parentView,
-          parentView.width.toFloat().takeIf { it > 0f } ?: w,
-          parentView.height.toFloat().takeIf { it > 0f } ?: h,
-          density,
-          workOutline,
-          parentStyleRadiiDp,
-        )
-      ) {
-        if (styleTl == null) styleTl = parentStyleRadiiDp[0].takeIf { !it.isNaN() }
-        if (styleTr == null) styleTr = parentStyleRadiiDp[1].takeIf { !it.isNaN() }
-        if (styleBr == null) styleBr = parentStyleRadiiDp[2].takeIf { !it.isNaN() }
-        if (styleBl == null) styleBl = parentStyleRadiiDp[3].takeIf { !it.isNaN() }
-      }
-    }
+    cornerRadiusTracker.observeStyleRadii(styleTl, styleTr, styleBr, styleBl)
     return resolveGlassCornerRadiiPx(
       widthPx = w,
       heightPx = h,
@@ -648,11 +769,15 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       styleTopRightDp = styleTr,
       styleBottomRightDp = styleBr,
       styleBottomLeftDp = styleBl,
+      preferPropOverStyle = cornerRadiusTracker.preferPropOverStyle,
     )
   }
 
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
-    if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE || width <= 0 || height <= 0) {
+    if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) {
+      return@OnPreDrawListener true
+    }
+    if (width <= 0 || height <= 0) {
       return@OnPreDrawListener true
     }
     val density = resources.displayMetrics.density
@@ -725,6 +850,40 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   init {
     setWillNotDraw(false)
+  }
+
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    setMeasuredDimension(
+      MeasureSpec.getSize(widthMeasureSpec),
+      MeasureSpec.getSize(heightMeasureSpec),
+    )
+  }
+
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+    // Yoga/Fabric lays out React children directly; keep LinearLayout from stacking children.
+  }
+
+  override fun clipToPaddingBox(canvas: Canvas) {
+    // Handled in dispatchDraw via clipPath so animated cornerRadius props and borderRadius stay synced.
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    if (childCount == 0 || width <= 0 || height <= 0 || !clipChildrenToRoundedBounds) {
+      super.dispatchDraw(canvas)
+      return
+    }
+    val density = resources.displayMetrics.density
+    val w = width.toFloat()
+    val h = height.toFloat()
+    val corners = resolveCurrentCornerRadiiPx(w, h, density)
+    updateClipPath(w, h, corners.topLeft, corners.topRight, corners.bottomRight, corners.bottomLeft)
+    val save = canvas.save()
+    canvas.clipPath(clipPath)
+    try {
+      super.dispatchDraw(canvas)
+    } finally {
+      canvas.restoreToCount(save)
+    }
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -1005,7 +1164,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           node != null &&
           cachedLensValid &&
           node.hasDisplayList()
-      if (drewCached && node != null) {
+      if (drewCached) {
         canvas.save()
         canvas.clipPath(clipPath)
         if (cachedSliceTop != 0) {

@@ -892,7 +892,7 @@ object T3GlassBackdropRegistry {
           if (consumer != null && isDescendantOf(scope, consumer)) continue
         } else {
           if (!insideScope || !entry.needsInScopeUpdates) continue
-          if (consumer != null && dirtySource != null) {
+          if (dirtySource != null) {
             if (
               dirtySource === consumer ||
               isDescendantOf(dirtySource, consumer) ||
