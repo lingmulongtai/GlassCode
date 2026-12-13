@@ -1784,7 +1784,6 @@ function ThreadSettingsChoiceScreen() {
 
   return (
     <ThreadSettingsGlassFrame
-      inlineSearch
       header={
         <AppBar title={route.params.title} onBack={() => navigation.goBack()} hideBottomBorder />
       }
