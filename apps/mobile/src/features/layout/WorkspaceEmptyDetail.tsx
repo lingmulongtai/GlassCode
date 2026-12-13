@@ -20,7 +20,7 @@ export function WorkspaceEmptyDetail(props: {
   const issues = props.tab === "issues";
   const settings = props.tab === "settings";
   if (props.tab !== undefined && props.tab !== "settings" && !workspaceUsesColumns(props.tab))
-    return <View className="flex-1 bg-screen" />;
+    return <View className="flex-1 bg-screen android:bg-transparent" />;
   return (
     <ScreenContent surface="screen">
       <View

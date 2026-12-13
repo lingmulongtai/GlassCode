@@ -956,7 +956,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                 });
               }}
               contentContainerStyle={{
-                paddingHorizontal: 16,
+                paddingHorizontal: layout.usesSplitView ? 24 : 16,
                 paddingTop: Platform.OS === "android" ? prHeaderInset + 12 : 8,
                 paddingBottom: 36 + (Platform.OS === "android" ? toolbarHeight : 0),
                 // Short tabs must still be tall enough to preserve the collapsed header.
@@ -989,6 +989,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
               renderItem={({ item }) => (
                 <Animated.View
                   key={item.key}
+                  className="w-full self-center"
+                  style={layout.usesSplitView ? { maxWidth: 920 } : undefined}
                   entering={
                     Platform.OS !== "android" && listAnimationsReady && item.key !== `${tab}:body`
                       ? PR_ROW_ENTER
@@ -1009,7 +1011,10 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
               estimatedItemSize={tab === "overview" ? 64 : 220}
               maintainVisibleContentPosition={false}
               ListHeaderComponent={
-                <>
+                <View
+                  className="w-full self-center"
+                  style={layout.usesSplitView ? { maxWidth: 920 } : undefined}
+                >
                   <PullRequestReadStatus
                     pending={result.isPending && !identity}
                     error={result.error}
@@ -1050,9 +1055,18 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                       )}
                     </View>
                   ) : null}
-                </>
+                </View>
               }
-              ListFooterComponent={tab === "overview" ? filesContent.footer : null}
+              ListFooterComponent={
+                tab === "overview" && filesContent.footer ? (
+                  <View
+                    className="w-full self-center"
+                    style={layout.usesSplitView ? { maxWidth: 920 } : undefined}
+                  >
+                    {filesContent.footer}
+                  </View>
+                ) : null
+              }
             />
           </View>
         ))}

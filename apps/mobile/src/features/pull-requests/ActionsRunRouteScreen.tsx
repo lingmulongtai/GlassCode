@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -27,6 +27,12 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+  useHasHostedGlassHeaderOverlay,
+} from "../../components/ui/GlassHeaderOverlayContext";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -259,8 +265,17 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
   const params = route.params;
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const hostedOverlay = useHasHostedGlassHeaderOverlay();
   const gt = useGT();
   const appActive = useAppActive();
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const headerInset =
+    Platform.OS === "android" && !hostedOverlay
+      ? headerHeight > 0
+        ? headerHeight
+        : insets.top + 64
+      : 0;
   const environmentId = EnvironmentId.make(params.environmentId);
   const connected = usePullRequestConnected(environmentId);
 
@@ -349,124 +364,162 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
     }
   };
 
+  const appBar = (
+    <AppBar
+      title={title}
+      subtitle={subtitle}
+      onBack={() => {
+        if (navigation.canGoBack()) navigation.goBack();
+      }}
+      actions={[
+        {
+          accessibilityLabel: gt("Open on GitHub"),
+          icon: "arrow.up.right",
+          onPress: openOnGitHub,
+        },
+      ]}
+      refresh={{
+        accessibilityLabel: gt("Refresh"),
+        disabled: !connected,
+        onPress: () => {
+          setNowMs(Date.now());
+          void pullRefresh.onRefresh();
+        },
+      }}
+    />
+  );
+
+  const runContent = (
+    <ScreenContent surface="canvas">
+      <ScreenScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefresh.refreshing}
+            onRefresh={() => {
+              setNowMs(Date.now());
+              void pullRefresh.onRefresh();
+            }}
+          />
+        }
+        contentContainerStyle={{
+          gap: 16,
+          paddingHorizontal: layout.usesSplitView ? 24 : 16,
+          paddingTop: headerInset + 12,
+          paddingBottom: insets.bottom + 28,
+          width: "100%",
+          maxWidth: layout.usesSplitView ? 920 : undefined,
+          alignSelf: layout.usesSplitView ? "center" : undefined,
+        }}
+      >
+        {result.isPending && run === null ? (
+          <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
+        ) : run === null ? (
+          <View className="gap-3">
+            <EmptyState
+              variant="plain"
+              title={gt("Couldn't load this workflow run")}
+              detail={result.error ?? subtitle}
+            />
+            <View className="flex-row justify-center gap-2">
+              <Button
+                label={gt("Try again")}
+                tone="secondary"
+                disabled={!connected}
+                onPress={() => void pullRefresh.onRefresh()}
+              />
+              <Button label={gt("Open on GitHub")} tone="primary" onPress={openOnGitHub} />
+            </View>
+          </View>
+        ) : null}
+
+        {run !== null ? (
+          <>
+            {result.error !== null ? (
+              <Text className="px-1 text-xs text-danger-foreground">{result.error}</Text>
+            ) : null}
+
+            <ActionsRunHeaderCard run={run} nowMs={nowMs} />
+
+            {showRerunButton ? (
+              <Button
+                label={gt("Re-run failed jobs")}
+                tone="secondary"
+                fullWidth
+                disabled={!connected || rerunning}
+                loading={rerunning}
+                onPress={() => void handleRerunFailed()}
+              />
+            ) : null}
+
+            <View className="gap-2">
+              <View className="flex-row items-center justify-between px-1">
+                <Text className="text-xs font-t3-medium uppercase tracking-wide text-foreground-muted">
+                  {gt("{count, plural, one {{count} job} other {{count} jobs}}", {
+                    count: run.jobs.length,
+                  })}
+                </Text>
+                {liveActive ? (
+                  <Text className="text-2xs text-foreground-muted">
+                    <T>Refreshing automatically</T>
+                  </Text>
+                ) : null}
+              </View>
+
+              {run.jobs.length > 0 ? (
+                <PullRequestCardGroup>
+                  {run.jobs.map((job, index) => (
+                    <JobRow
+                      key={job.id}
+                      job={job}
+                      expanded={resolvedExpanded.has(job.id)}
+                      last={index === run.jobs.length - 1}
+                      nowMs={nowMs}
+                      onToggle={() => toggleJob(job.id)}
+                    />
+                  ))}
+                </PullRequestCardGroup>
+              ) : (
+                <PullRequestCardGroup>
+                  <Text className="px-4 py-4 text-sm text-foreground-muted">
+                    <T>No jobs reported yet.</T>
+                  </Text>
+                </PullRequestCardGroup>
+              )}
+            </View>
+          </>
+        ) : null}
+      </ScreenScrollView>
+    </ScreenContent>
+  );
+
   return (
     <View className="flex-1 android:bg-transparent ios:bg-screen">
-      <AppBar
-        title={title}
-        subtitle={subtitle}
-        onBack={() => {
-          if (navigation.canGoBack()) navigation.goBack();
-        }}
-        actions={[
-          {
-            accessibilityLabel: gt("Open on GitHub"),
-            icon: "arrow.up.right",
-            onPress: openOnGitHub,
-          },
-        ]}
-        refresh={{
-          accessibilityLabel: gt("Refresh"),
-          disabled: !connected,
-          onPress: () => {
-            setNowMs(Date.now());
-            void pullRefresh.onRefresh();
-          },
-        }}
-      />
-      <ScreenContent surface="canvas">
-        <ScreenScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          refreshControl={
-            <RefreshControl
-              refreshing={pullRefresh.refreshing}
-              onRefresh={() => {
-                setNowMs(Date.now());
-                void pullRefresh.onRefresh();
-              }}
-            />
-          }
-          contentContainerClassName="gap-4 px-4 pt-3"
-          contentContainerStyle={{ paddingBottom: insets.bottom + 28 }}
-        >
-          {result.isPending && run === null ? (
-            <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
-          ) : run === null ? (
-            <View className="gap-3">
-              <EmptyState
-                variant="plain"
-                title={gt("Couldn't load this workflow run")}
-                detail={result.error ?? subtitle}
-              />
-              <View className="flex-row justify-center gap-2">
-                <Button
-                  label={gt("Try again")}
-                  tone="secondary"
-                  disabled={!connected}
-                  onPress={() => void pullRefresh.onRefresh()}
-                />
-                <Button label={gt("Open on GitHub")} tone="primary" onPress={openOnGitHub} />
+      {Platform.OS === "android" && !hostedOverlay ? (
+        <GlassHeaderOverlayHostedContext value>
+          <GlassHeaderTopInsetContext value={headerInset}>
+            <View className="relative flex-1">
+              {runContent}
+              <View
+                pointerEvents="box-none"
+                className="absolute inset-x-0 top-0"
+                style={{ zIndex: 10 }}
+                onLayout={(event) => {
+                  const nextHeight = Math.round(event.nativeEvent.layout.height);
+                  if (nextHeight > 0) setHeaderHeight(nextHeight);
+                }}
+              >
+                {appBar}
               </View>
             </View>
-          ) : null}
-
-          {run !== null ? (
-            <>
-              {result.error !== null ? (
-                <Text className="px-1 text-xs text-danger-foreground">{result.error}</Text>
-              ) : null}
-
-              <ActionsRunHeaderCard run={run} nowMs={nowMs} />
-
-              {showRerunButton ? (
-                <Button
-                  label={gt("Re-run failed jobs")}
-                  tone="secondary"
-                  fullWidth
-                  disabled={!connected || rerunning}
-                  loading={rerunning}
-                  onPress={() => void handleRerunFailed()}
-                />
-              ) : null}
-
-              <View className="gap-2">
-                <View className="flex-row items-center justify-between px-1">
-                  <Text className="text-xs font-t3-medium uppercase tracking-wide text-foreground-muted">
-                    {gt("{count, plural, one {{count} job} other {{count} jobs}}", {
-                      count: run.jobs.length,
-                    })}
-                  </Text>
-                  {liveActive ? (
-                    <Text className="text-2xs text-foreground-muted">
-                      <T>Refreshing automatically</T>
-                    </Text>
-                  ) : null}
-                </View>
-
-                {run.jobs.length > 0 ? (
-                  <PullRequestCardGroup>
-                    {run.jobs.map((job, index) => (
-                      <JobRow
-                        key={job.id}
-                        job={job}
-                        expanded={resolvedExpanded.has(job.id)}
-                        last={index === run.jobs.length - 1}
-                        nowMs={nowMs}
-                        onToggle={() => toggleJob(job.id)}
-                      />
-                    ))}
-                  </PullRequestCardGroup>
-                ) : (
-                  <PullRequestCardGroup>
-                    <Text className="px-4 py-4 text-sm text-foreground-muted">
-                      <T>No jobs reported yet.</T>
-                    </Text>
-                  </PullRequestCardGroup>
-                )}
-              </View>
-            </>
-          ) : null}
-        </ScreenScrollView>
-      </ScreenContent>
+          </GlassHeaderTopInsetContext>
+        </GlassHeaderOverlayHostedContext>
+      ) : (
+        <>
+          {appBar}
+          {runContent}
+        </>
+      )}
     </View>
   );
 }

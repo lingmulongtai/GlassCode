@@ -14,6 +14,8 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { nativeArgbColor, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { BottomSheetContext } from "./BottomSheetContext";
+import { ChatPaneVeil } from "./ChatPaneVeil";
+import { resolveScreenContentHorizontalInset } from "./chatPaneVeilMath";
 import {
   GlassBackdropScopeHostedContext,
   useHasHostedGlassBackdropScope,
@@ -68,9 +70,24 @@ const SURFACE_CLASS_NAMES = {
  * wallpaper and publish their live content RenderNode so pinned headers and floating tabs refract
  * scrolling cards in real time. Conversation canvases apply a subtle reading veil for legibility.
  */
-type DeferredBackdropScope = { readonly active: boolean; readonly veil: string };
+type DeferredBackdropScope = {
+  readonly active: boolean;
+  readonly veil: string;
+  readonly surface: keyof typeof SURFACE_CLASS_NAMES;
+  readonly inSheet: boolean;
+};
 
 const DeferredBackdropScopeContext = createContext<DeferredBackdropScope | null>(null);
+
+/**
+ * Renders the deferred chat veil behind in-flow siblings outside `GlassBackdropScope`
+ * (e.g. Android's in-flow pending question sheet) so wallpaper never leaks beneath them.
+ */
+export function DeferredChatPaneVeil() {
+  const deferred = use(DeferredBackdropScopeContext);
+  if (Platform.OS !== "android" || !deferred || deferred.surface !== "canvas") return null;
+  return <ChatPaneVeil veil={deferred.veil} isolatedSurface={deferred.inSheet} />;
+}
 
 /**
  * Publishes only its children as the CONTENT backdrop. Glass that must refract this content
@@ -79,6 +96,7 @@ const DeferredBackdropScopeContext = createContext<DeferredBackdropScope | null>
 export function GlassBackdropScope({ children }: { readonly children: ReactNode }) {
   const deferred = use(DeferredBackdropScopeContext);
   if (!deferred) return children;
+  const usesSoftVeil = deferred.surface === "canvas";
   return (
     <T3GlassBackdropScopeView
       active={deferred.active}
@@ -86,7 +104,13 @@ export function GlassBackdropScope({ children }: { readonly children: ReactNode 
       style={{ flex: 1 }}
     >
       <GlassBackdropScopeHostedContext value={true}>
-        <View collapsable={false} style={{ flex: 1, backgroundColor: deferred.veil }}>
+        <View
+          collapsable={false}
+          style={{ flex: 1, backgroundColor: usesSoftVeil ? "transparent" : deferred.veil }}
+        >
+          {usesSoftVeil ? (
+            <ChatPaneVeil veil={deferred.veil} isolatedSurface={deferred.inSheet} />
+          ) : null}
           {children}
         </View>
       </GlassBackdropScopeHostedContext>
@@ -148,6 +172,12 @@ export function ScreenContent({
   // Deferred scopes mount even inside a pane-wide scope: the composer can only refract a scope
   // that does not contain it.
   const defers = deferBackdropScope && !fitToContents && !inSheet;
+  const usesSoftCanvasVeil = surface === "canvas" && !defers;
+  const marginHorizontal = resolveScreenContentHorizontalInset({
+    insetHorizontal,
+    usesSplitView: layout.usesSplitView,
+    surface,
+  });
   const content = (
     <View
       collapsable={false}
@@ -156,10 +186,13 @@ export function ScreenContent({
         flexShrink: 1,
         flexGrow: fitToContents ? 0 : 1,
         flexBasis: fitToContents ? "auto" : 0,
-        marginHorizontal: (insetHorizontal ?? layout.usesSplitView) ? 4 : 0,
-        backgroundColor: defers ? "transparent" : androidSurfaceBackground,
+        marginHorizontal,
+        backgroundColor: defers || usesSoftCanvasVeil ? "transparent" : androidSurfaceBackground,
       }}
     >
+      {usesSoftCanvasVeil ? (
+        <ChatPaneVeil veil={androidSurfaceBackground} isolatedSurface={inSheet} />
+      ) : null}
       {children}
     </View>
   );
@@ -167,7 +200,12 @@ export function ScreenContent({
   if (defers) {
     return (
       <DeferredBackdropScopeContext
-        value={{ active: isScreenFocused && isTabActive, veil: androidSurfaceBackground }}
+        value={{
+          active: isScreenFocused && isTabActive,
+          veil: androidSurfaceBackground,
+          surface,
+          inSheet,
+        }}
       >
         {content}
       </DeferredBackdropScopeContext>

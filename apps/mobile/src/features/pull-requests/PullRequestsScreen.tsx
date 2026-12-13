@@ -95,6 +95,7 @@ export function PullRequestsScreen(
   props: {
     readonly sidebar?: boolean;
     readonly selectedPullRequestKey?: string | null;
+    readonly listHeaderTop?: ReactNode;
     /**
      * Places the list under a header that opens the full filter menu (the Android toolbar). The
      * filters live here, so the header gets them in the same render as the list.
@@ -341,6 +342,7 @@ export function PullRequestsScreen(
         ListHeaderComponentStyle={{ zIndex: 1 }}
         ListHeaderComponent={
           <>
+            {props.listHeaderTop}
             <PullRequestListFilters
               sidebar={sidebar}
               savedViewsMenu={

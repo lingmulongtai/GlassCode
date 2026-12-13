@@ -2,8 +2,17 @@ import type { GitHubDashboardRepository } from "@t3tools/contracts";
 import { isGitHubRepositoryUrl } from "@t3tools/shared/githubProfileParsers";
 import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";
-import { use, useMemo, useState, type ReactNode } from "react";
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { use, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+  type ScrollViewInstance,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -29,6 +38,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useRegisterWorkspaceSectionNavigation } from "../layout/workspace/workspace-section-navigation";
 import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -91,8 +101,16 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const parentGlassHeaderInset = useGlassHeaderTopInset();
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   const [containerWidth, setContainerWidth] = useState(0);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
+  const usesSidebarSections =
+    Platform.OS === "android" && workspaceLayout.usesSplitView && props.workspace === true;
 
   const [subpage, setSubpage] = useState<GitHubSubpage>("profile");
+  const selectSubpage = (next: GitHubSubpage) => {
+    setRepoSearch("");
+    setSubpage(next);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  };
   const [editingWidgets, setEditingWidgets] = useState(false);
   const [repoSearch, setRepoSearch] = useState("");
   const [repoSort, setRepoSort] = useState<GitHubRepositorySort>("updated");
@@ -119,6 +137,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const calendar =
     data?.contributions?.rollingCalendar ?? data?.contributions?.yearCalendar ?? null;
   const wide = workspaceLayout.usesSplitView || containerWidth >= 700;
+  const twoColumnDashboard = containerWidth >= 760;
   const twoColumns = containerWidth >= 340;
   const compactCommits = containerWidth > 0 && containerWidth < 330;
 
@@ -155,9 +174,13 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           ? gt("Widgets")
           : subpage === "pins"
             ? gt("Pinned repositories")
-            : gt("GitHub");
+            : usesSidebarSections
+              ? authenticated && data?.profile?.login
+                ? `@${data.profile.login}`
+                : gt("Overview")
+              : gt("GitHub");
 
-  const headerActions = useMemo<ReadonlyArray<AppBarAction>>(() => {
+  const headerActions: ReadonlyArray<AppBarAction> = (() => {
     if (subpage === "widgets") {
       return [
         {
@@ -234,7 +257,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
       });
     }
     return actions;
-  }, [authenticated, dashboard, editingWidgets, gt, props.onOpenSettings, subpage]);
+  })();
 
   const moveWidget = (index: number, delta: -1 | 1) => {
     const nextIndex = index + delta;
@@ -329,10 +352,111 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     void tryOpenExternalUrl(repo.htmlUrl, "external-link");
   };
 
+  const quickSidebarRepos = useMemo(() => {
+    if (!authenticated || !data?.repositories.length)
+      return [] as ReadonlyArray<GitHubDashboardRepository>;
+    const pinnedSet = new Set(pinnedIds);
+    const pinnedFirst = [
+      ...data.repositories.filter((repo) => pinnedSet.has(repo.id)),
+      ...sortGitHubRepositories(
+        data.repositories.filter((repo) => !pinnedSet.has(repo.id)),
+        "pushed",
+        data.repositoryActivity,
+      ),
+    ];
+    return pinnedFirst.slice(0, 6);
+  }, [authenticated, data, pinnedIds]);
+
+  useRegisterWorkspaceSectionNavigation(
+    "github",
+    usesSidebarSections
+      ? {
+          title: gt("GitHub"),
+          subtitle: authenticated && data?.profile?.login ? `@${data.profile.login}` : undefined,
+          groups: [
+            {
+              id: "github-sections",
+              title: gt("Dashboard"),
+              items: [
+                {
+                  id: "profile",
+                  label: gt("Overview"),
+                  subtitle:
+                    authenticated && data?.profile
+                      ? (data.profile.name ?? `@${data.profile.login}`)
+                      : gt("Profile & activity"),
+                  icon: "person.crop.circle",
+                  selected: subpage === "profile",
+                  onPress: () => selectSubpage("profile"),
+                },
+                {
+                  id: "repositories",
+                  label: gt("Repositories"),
+                  badge: authenticated && data ? String(data.repositories.length) : null,
+                  icon: "folder",
+                  selected: subpage === "repositories",
+                  onPress: () => selectSubpage("repositories"),
+                },
+                {
+                  id: "starred",
+                  label: gt("Starred"),
+                  badge: authenticated && data?.starred ? String(data.starred.length) : null,
+                  icon: "star",
+                  selected: subpage === "starred",
+                  onPress: () => selectSubpage("starred"),
+                },
+                {
+                  id: "pins",
+                  label: gt("Pinned repositories"),
+                  badge: authenticated && pinnedIds.length > 0 ? String(pinnedIds.length) : null,
+                  icon: "pin",
+                  selected: subpage === "pins",
+                  onPress: () => selectSubpage("pins"),
+                },
+                {
+                  id: "widgets",
+                  label: gt("Widgets"),
+                  badge: String(layout.widgets.length),
+                  icon: "square.grid.2x2",
+                  selected: subpage === "widgets",
+                  onPress: () => selectSubpage("widgets"),
+                },
+              ],
+            },
+            ...(quickSidebarRepos.length > 0
+              ? [
+                  {
+                    id: "github-quick-repos",
+                    title: gt("Quick repositories"),
+                    items: quickSidebarRepos.map((repo) => {
+                      const shortName = repo.fullName.includes("/")
+                        ? repo.fullName.split("/").slice(1).join("/") || repo.fullName
+                        : repo.fullName;
+                      const metaParts = [
+                        repo.language,
+                        repo.stars > 0 ? `★ ${repo.stars.toLocaleString()}` : null,
+                      ].filter(Boolean);
+                      return {
+                        id: `repo-${repo.id}`,
+                        label: shortName,
+                        subtitle: metaParts.length > 0 ? metaParts.join(" · ") : repo.fullName,
+                        icon: "chevron.left.forwardslash.chevron.right" as const,
+                        selected: false,
+                        onPress: () => openRepository(repo),
+                      };
+                    }),
+                  },
+                ]
+              : []),
+          ],
+        }
+      : null,
+  );
+
   const appBar = (
     <AppBar
       title={headerTitle}
-      titleContent={subpage === "profile" ? props.titleContent : undefined}
+      titleContent={subpage === "profile" && !usesSidebarSections ? props.titleContent : undefined}
       actions={headerActions}
       refresh={
         subpage === "profile"
@@ -343,7 +467,9 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             }
           : undefined
       }
-      onBack={subpage !== "profile" ? () => setSubpage("profile") : undefined}
+      onBack={
+        subpage !== "profile" && !usesSidebarSections ? () => setSubpage("profile") : undefined
+      }
       guardBack={subpage !== "profile"}
       hideBottomBorder
     />
@@ -638,7 +764,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               }
             />
           ) : (
-            <View className="gap-2.5">
+            <View className={twoColumnDashboard ? "flex-row flex-wrap gap-3" : "gap-2.5"}>
               {listSourceRepos.map((repo) => {
                 const counts =
                   subpage === "repositories"
@@ -648,7 +774,11 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                   <Pressable
                     key={repo.id}
                     onPress={() => openRepository(repo)}
-                    className="active:opacity-75"
+                    className={
+                      twoColumnDashboard
+                        ? "min-w-[280px] flex-1 basis-[47%] active:opacity-75"
+                        : "active:opacity-75"
+                    }
                   >
                     <GlassSurface cornerRadius={20} className="gap-1.5 p-4">
                       <View className="flex-row items-center justify-between gap-2">
@@ -866,64 +996,82 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           </GlassSurface>
         ) : null}
 
-        {layout.widgets.map((widget, index) => {
-          const content = renderWidget(widget);
-          if (!content) return null;
-          const label = widget.kind !== "REPOSITORY" ? widgetLabels[widget.kind] : gt("Repository");
-          return (
-            <View key={githubWidgetKey(widget)} className="gap-2">
-              {editingWidgets ? (
-                <View className="flex-row items-center justify-between px-1">
-                  <Text textRole="caption" className="font-t3-semibold text-foreground">
-                    {label}
-                  </Text>
-                  <View className="flex-row items-center gap-1.5">
-                    <Pressable
-                      disabled={index === 0}
-                      onPress={() => moveWidget(index, -1)}
-                      className={index === 0 ? "opacity-35" : "active:opacity-70"}
-                    >
-                      <GlassSurface
-                        cornerRadius={14}
-                        className="h-7 w-7 items-center justify-center"
-                      >
-                        <SymbolView name="arrow.up" size={14} tintColor={ink} />
-                      </GlassSurface>
-                    </Pressable>
-                    <Pressable
-                      disabled={index === layout.widgets.length - 1}
-                      onPress={() => moveWidget(index, 1)}
-                      className={
-                        index === layout.widgets.length - 1 ? "opacity-35" : "active:opacity-70"
-                      }
-                    >
-                      <GlassSurface
-                        cornerRadius={14}
-                        className="h-7 w-7 items-center justify-center"
-                      >
-                        <SymbolView name="arrow.down" size={14} tintColor={ink} />
-                      </GlassSurface>
-                    </Pressable>
-                    {layout.widgets.length > 1 ? (
+        <View
+          className={
+            twoColumnDashboard && !editingWidgets ? "flex-row flex-wrap items-start gap-4" : "gap-4"
+          }
+        >
+          {layout.widgets.map((widget, index) => {
+            const content = renderWidget(widget);
+            if (!content) return null;
+            const label =
+              widget.kind !== "REPOSITORY" ? widgetLabels[widget.kind] : gt("Repository");
+            const fullWidthWidget =
+              editingWidgets ||
+              !twoColumnDashboard ||
+              widget.kind === "CALENDAR" ||
+              widget.kind === "PINNED_REPOSITORIES" ||
+              widget.kind === "PROFILE";
+            return (
+              <View
+                key={githubWidgetKey(widget)}
+                className={
+                  fullWidthWidget ? "w-full gap-2" : "min-w-[300px] flex-1 basis-[47%] gap-2"
+                }
+              >
+                {editingWidgets ? (
+                  <View className="flex-row items-center justify-between px-1">
+                    <Text textRole="caption" className="font-t3-semibold text-foreground">
+                      {label}
+                    </Text>
+                    <View className="flex-row items-center gap-1.5">
                       <Pressable
-                        onPress={() => removeWidgetAt(index)}
-                        className="active:opacity-70"
+                        disabled={index === 0}
+                        onPress={() => moveWidget(index, -1)}
+                        className={index === 0 ? "opacity-35" : "active:opacity-70"}
                       >
                         <GlassSurface
                           cornerRadius={14}
                           className="h-7 w-7 items-center justify-center"
                         >
-                          <SymbolView name="trash" size={14} tintColor={ink} />
+                          <SymbolView name="arrow.up" size={14} tintColor={ink} />
                         </GlassSurface>
                       </Pressable>
-                    ) : null}
+                      <Pressable
+                        disabled={index === layout.widgets.length - 1}
+                        onPress={() => moveWidget(index, 1)}
+                        className={
+                          index === layout.widgets.length - 1 ? "opacity-35" : "active:opacity-70"
+                        }
+                      >
+                        <GlassSurface
+                          cornerRadius={14}
+                          className="h-7 w-7 items-center justify-center"
+                        >
+                          <SymbolView name="arrow.down" size={14} tintColor={ink} />
+                        </GlassSurface>
+                      </Pressable>
+                      {layout.widgets.length > 1 ? (
+                        <Pressable
+                          onPress={() => removeWidgetAt(index)}
+                          className="active:opacity-70"
+                        >
+                          <GlassSurface
+                            cornerRadius={14}
+                            className="h-7 w-7 items-center justify-center"
+                          >
+                            <SymbolView name="trash" size={14} tintColor={ink} />
+                          </GlassSurface>
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-              ) : null}
-              {content}
-            </View>
-          );
-        })}
+                ) : null}
+                {content}
+              </View>
+            );
+          })}
+        </View>
       </View>
     );
   };
@@ -931,6 +1079,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const scrollBody = (
     <ScreenContent surface={Platform.OS === "android" ? "sheet" : "screen"}>
       <NativeScrollView
+        ref={scrollViewRef}
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
@@ -948,7 +1097,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           />
         }
       >
-        <View className="w-full gap-4 self-center" style={{ maxWidth: wide ? 880 : 760 }}>
+        <View className="w-full gap-4 self-center" style={{ maxWidth: wide ? 1040 : 760 }}>
           {renderContent()}
           <WallpaperAttributionFooter />
         </View>

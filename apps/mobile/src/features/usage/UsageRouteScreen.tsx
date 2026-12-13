@@ -27,10 +27,12 @@ import { formatUsageContractMismatch } from "@t3tools/shared/usageFormatCopy";
 import { usageSourceMessages } from "@t3tools/shared/usageFormat";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { memo, use, useMemo, useRef, useState, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { Platform, View, type ScrollViewInstance } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useRegisterWorkspaceSectionNavigation } from "../layout/workspace/workspace-section-navigation";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 
@@ -119,11 +121,15 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
+  const { layout: workspaceLayout } = useAdaptiveWorkspaceLayout();
   const workspaceControls = useWorkspaceTabControls();
   const glassHeaderTopInset = useGlassHeaderTopInset();
   const tabActivity = use(NativeWorkspaceTabActivityContext);
   const headerOnly = tabActivity?.headerOnly === true;
   const tabActive = tabActivity?.active ?? true;
+  const usesSidebarSections =
+    Platform.OS === "android" && workspaceLayout.usesSplitView && props.workspace === true;
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
@@ -135,7 +141,11 @@ function UsageScreen(props: {
     });
   }
   const { view } = selection;
-  const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
+  const setView = (nextView: UsageView) => setSelection({ params: props.tabParam, view: nextView });
+  const selectSectionView = (nextView: UsageView) => {
+    setView(nextView);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  };
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;
@@ -289,14 +299,86 @@ function UsageScreen(props: {
     ],
   };
 
+  const activeSectionTitle =
+    viewOptions.find((option) => option.value === view)?.label ??
+    gt("Usage", { $context: "screen title" });
+
+  useRegisterWorkspaceSectionNavigation(
+    "usage",
+    usesSidebarSections
+      ? {
+          title: gt("Usage", { $context: "screen title" }),
+          groups: [
+            {
+              id: "usage-sections",
+              title: gt("Sections"),
+              items: [
+                {
+                  id: "cost",
+                  label: viewOptions[0]?.label ?? gt("Cost", { $context: "usage view tab" }),
+                  subtitle:
+                    !isPending && canReadDiagnostics && selectedEnvironments.length > 0
+                      ? formatUsd(merged.costUsd)
+                      : gt("Spend & daily breakdown"),
+                  icon: "chart.bar.xaxis",
+                  selected: view === "cost",
+                  onPress: () => selectSectionView("cost"),
+                },
+                {
+                  id: "tokens",
+                  label: viewOptions[1]?.label ?? gt("Tokens", { $context: "usage view tab" }),
+                  subtitle:
+                    !isPending && canReadDiagnostics && selectedEnvironments.length > 0
+                      ? formatTokens(merged.totalTokens)
+                      : gt("Processed token volume"),
+                  icon: "list.number",
+                  selected: view === "tokens",
+                  onPress: () => selectSectionView("tokens"),
+                },
+                {
+                  id: "limits",
+                  label:
+                    viewOptions[2]?.label ??
+                    gt("Limits", { $context: "usage view tab, subscription limits" }),
+                  subtitle: gt("Subscription quotas"),
+                  icon: "clock",
+                  selected: view === "limits",
+                  onPress: () => selectSectionView("limits"),
+                },
+                {
+                  id: "system",
+                  label:
+                    viewOptions[3]?.label ??
+                    gt("System", { $context: "usage view tab, live computer stats" }),
+                  subtitle:
+                    environments.length > 0
+                      ? gt(
+                          "{count, plural, one {{count} environment} other {{count} environments}}",
+                          {
+                            count: environments.length,
+                          },
+                        )
+                      : gt("Live computer stats"),
+                  icon: "desktopcomputer",
+                  selected: view === "system",
+                  onPress: () => selectSectionView("system"),
+                },
+              ],
+            },
+          ],
+        }
+      : null,
+  );
+
   return (
     <SettingsScreen
-      title={gt("Usage", { $context: "screen title" })}
+      title={usesSidebarSections ? activeSectionTitle : gt("Usage", { $context: "screen title" })}
       menus={showEnvironmentFilter ? [environmentMenu] : undefined}
       workspaceRoot={props.workspace}
     >
       {headerOnly ? null : (
         <ScrollView
+          ref={scrollViewRef}
           contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}
           className="flex-1"
@@ -323,7 +405,18 @@ function UsageScreen(props: {
           }
         >
           <View className="w-full gap-6 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
-            {wide ? (
+            {usesSidebarSections ? (
+              showingLimits || showingSystem ? null : (
+                <View className="w-full max-w-[460px]">
+                  <SegmentedControl
+                    options={windowOptions}
+                    selected={windowDays}
+                    onSelect={selectWindow}
+                    size="compact"
+                  />
+                </View>
+              )
+            ) : wide ? (
               showingLimits || showingSystem ? (
                 <View className="w-full max-w-[420px] self-center">
                   <SegmentedControl
@@ -398,7 +491,7 @@ function UsageScreen(props: {
                 />
               ) : (
                 <>
-                  {wide ? null : (
+                  {wide || usesSidebarSections ? null : (
                     <SegmentedControl
                       options={windowOptions}
                       selected={windowDays}
@@ -529,7 +622,7 @@ function UsageScreen(props: {
                         <TotalsSection
                           merged={merged}
                           isPast24Hours={isPast24Hours}
-                          columns={width >= 900 ? 6 : wide ? 3 : 2}
+                          columns={width >= 1040 ? 6 : wide ? 3 : 2}
                         />
                         <CostSection merged={merged} wide={wide} />
                         <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />

@@ -20,6 +20,7 @@ import { useContext, useState } from "react";
 import { Platform, Pressable, Share, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -29,12 +30,16 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+} from "../../components/ui/GlassHeaderOverlayContext";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
-import { ScreenContent } from "../../components/ui/ScreenContent";
+import { GlassBackdropScope, ScreenContent } from "../../components/ui/ScreenContent";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
-import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
+import { androidReadingMaxWidth, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
 import { relativeTime } from "../../lib/time";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
@@ -531,6 +536,10 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const navigation = useNavigation();
   const returnToList = useAndroidWorkspaceBack();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const insets = useSafeAreaInsets();
+  const [issueHeaderHeight, setIssueHeaderHeight] = useState(0);
+  const issueHeaderInset =
+    issueHeaderHeight > 0 ? issueHeaderHeight : Math.max(insets.top, 12) + 84;
   const composerBottomInset = useComposerBottomInset();
   const deviceType = useDeviceType();
   // The thread screen's composer host: the same metrics, so the same reserved regions and insets.
@@ -611,11 +620,232 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     access?.comment === true ? null : (access?.blocked ?? gt("You cannot comment here."));
   const contentMaxWidth =
     Platform.OS === "android"
-      ? ANDROID_READING_MAX_WIDTH
+      ? androidReadingMaxWidth(layout.variant)
       : layout.usesSplitView
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
   const url = issue?.url;
+  const issueAppBar = (
+    <AppBar
+      title={issue?.displayKey ?? params.issueKey}
+      subtitle={connected ? params.scope : gt("{scope} · Offline", { scope: params.scope })}
+      onBack={layout.usesSplitView ? undefined : returnToList}
+      menus={[
+        {
+          title: gt("Issue actions"),
+          icon: "ellipsis",
+          items: [
+            ...(access?.edit
+              ? [
+                  {
+                    id: "edit-title",
+                    title: gt("Edit title"),
+                    icon: "pencil",
+                    onPress: () =>
+                      navigation.navigate("IssueEdit", { ...identity, field: "title" }),
+                  },
+                  {
+                    id: "edit-description",
+                    title: gt("Edit description"),
+                    icon: "doc.text",
+                    onPress: () => navigation.navigate("IssueEdit", { ...identity, field: "body" }),
+                  },
+                ]
+              : []),
+            ...(url
+              ? [
+                  {
+                    id: "open-on-host",
+                    title: gt("Open on the tracker"),
+                    icon: "arrow.up.right",
+                    onPress: () => void tryOpenExternalUrl(url),
+                  },
+                  {
+                    id: "copy-link",
+                    title: gt("Copy link"),
+                    icon: "link",
+                    onPress: () => copyTextWithHaptic(url, { target: "issue link" }),
+                  },
+                  {
+                    id: "share",
+                    title: gt("Share…"),
+                    icon: "square.and.arrow.up",
+                    onPress: () =>
+                      // Android ignores `url`; iOS shows a `message` URL as plain text.
+                      void Share.share(Platform.OS === "ios" ? { url } : { message: url }).catch(
+                        () => undefined,
+                      ),
+                  },
+                ]
+              : []),
+          ],
+        },
+      ]}
+    />
+  );
+  const issueFeed = (
+    <NativeScrollView
+      className="flex-1"
+      contentInsetAdjustmentBehavior="automatic"
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      refreshControl={
+        <RefreshControl
+          refreshing={pullRefresh.refreshing}
+          progressViewOffset={Platform.OS === "android" ? issueHeaderInset : undefined}
+          onRefresh={() =>
+            void pager.refresh(registry, () =>
+              pullRefresh.onRefresh(async () =>
+                issueEnvironment.oweDetailRefresh(registry, detailAtom),
+              ),
+            )
+          }
+        />
+      }
+      contentContainerStyle={{
+        paddingHorizontal: layout.usesSplitView ? 24 : 16,
+        paddingTop: Platform.OS === "android" ? issueHeaderInset + 8 : 8,
+        paddingBottom: showComposer ? composerHeight + 16 : 24,
+      }}
+    >
+      <View
+        className="w-full self-center"
+        style={contentMaxWidth !== undefined ? { maxWidth: contentMaxWidth } : undefined}
+      >
+        {!issue ? (
+          detailQuery.error && !detailQuery.isPending ? (
+            <EmptyState
+              title={gt("Couldn't load this issue")}
+              detail={detailQuery.error}
+              variant="plain"
+            />
+          ) : (
+            <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
+          )
+        ) : (
+          <View className="gap-5">
+            <IssueIdentity
+              issue={issue}
+              access={access}
+              busy={busy === "state"}
+              onMove={moveTo}
+              onEditLabels={() => navigation.navigate("IssueLabels", identity)}
+              onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
+            />
+            {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
+              <Text selectable className="text-sm text-danger-foreground">
+                {mutationError ?? olderCommentsError ?? detailQuery.error}
+              </Text>
+            ) : null}
+            {!detail ? (
+              detailQuery.error && !detailQuery.isPending ? (
+                <EmptyState
+                  title={gt("Couldn't load this issue")}
+                  detail={detailQuery.error}
+                  variant="plain"
+                />
+              ) : (
+                <IssueLoadingBody />
+              )
+            ) : (
+              <>
+                <PullRequestDescription
+                  markdown={detail.body}
+                  footer={
+                    detail.reactions !== undefined ? (
+                      <IssueReactions
+                        params={params}
+                        reactions={detail.reactions}
+                        canReact={access?.react === true}
+                      />
+                    ) : undefined
+                  }
+                />
+                {detail.linkedPullRequests.length > 0 ? (
+                  <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
+                ) : null}
+                <LinkedThreads params={params} host={detail.host} />
+                <WorkflowRunsAbout
+                  environmentId={issueTarget(params).environmentId}
+                  item={{
+                    subject: detail.url,
+                    issue: {
+                      ...issueTarget(params).input,
+                      host: params.host ?? detail.host,
+                    },
+                  }}
+                />
+                <View className="gap-3">
+                  <PullRequestSectionHeading>
+                    {detail.commentCount > 0
+                      ? gt(
+                          "{count, plural, one {Activity · {count} comment} other {Activity · {count} comments}}",
+                          { count: detail.commentCount },
+                        )
+                      : gt("Activity")}
+                  </PullRequestSectionHeading>
+                  {nextCursor !== null ? (
+                    <Button
+                      label={loadingOlder ? gt("Loading…") : gt("Load older comments")}
+                      disabled={busy !== null || !canLoadOlder}
+                      onPress={() => void loadOlder()}
+                    />
+                  ) : null}
+                  {timeline.length === 0 ? (
+                    <Text className="text-sm text-foreground-muted">
+                      <T>Nothing has happened here yet.</T>
+                    </Text>
+                  ) : null}
+                  {timeline.map((item) => (
+                    <View key={item.key}>{item.content}</View>
+                  ))}
+                </View>
+              </>
+            )}
+          </View>
+        )}
+      </View>
+    </NativeScrollView>
+  );
+  const issueScreenContent = (
+    <ScreenContent surface="canvas" deferBackdropScope={showComposer}>
+      {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
+      {/* Publish only the feed as CONTENT backdrop so IssueCommentComposer refracts it cleanly. */}
+      {showComposer ? <GlassBackdropScope>{issueFeed}</GlassBackdropScope> : issueFeed}
+      {showComposer ? (
+        <KeyboardStickyView
+          // On the unfolded Duo the sidebar's search shares the keyboard; follow it only for ours.
+          enabled={deviceType !== "duo-unfolded" || composerFocused}
+          pointerEvents="box-none"
+          style={{ position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }}
+          offset={{ closed: 0, opened: composerBottomInset }}
+        >
+          <View
+            pointerEvents="box-none"
+            style={{
+              position: "absolute",
+              bottom: controlInsets.bottom,
+              left: controlInsets.left,
+              right: controlInsets.right,
+            }}
+          >
+            <IssueCommentComposer
+              ownerKey={`issue-comment:${issueParamsKey(params)}`}
+              label={issue?.displayKey ?? params.issueKey}
+              blocked={commentBlocked}
+              posting={busy === "comment"}
+              audiences={detail?.commentAudiences === true}
+              bottomInset={composerBottomInset}
+              contentMaxWidth={contentMaxWidth}
+              onSubmit={submitComment}
+              onHeightChange={setComposerHeight}
+              onFocusChange={setComposerFocused}
+            />
+          </View>
+        </KeyboardStickyView>
+      ) : null}
+    </ScreenContent>
+  );
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -626,218 +856,32 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       }}
       changeRequest={detail ? { provider: detail.tracker, url: detail.url } : null}
     >
-      <View className="flex-1 bg-screen">
-        <AppBar
-          title={issue?.displayKey ?? params.issueKey}
-          subtitle={connected ? params.scope : gt("{scope} · Offline", { scope: params.scope })}
-          onBack={layout.usesSplitView ? undefined : returnToList}
-          menus={[
-            {
-              title: gt("Issue actions"),
-              icon: "ellipsis",
-              items: [
-                ...(access?.edit
-                  ? [
-                      {
-                        id: "edit-title",
-                        title: gt("Edit title"),
-                        icon: "pencil",
-                        onPress: () =>
-                          navigation.navigate("IssueEdit", { ...identity, field: "title" }),
-                      },
-                      {
-                        id: "edit-description",
-                        title: gt("Edit description"),
-                        icon: "doc.text",
-                        onPress: () =>
-                          navigation.navigate("IssueEdit", { ...identity, field: "body" }),
-                      },
-                    ]
-                  : []),
-                ...(url
-                  ? [
-                      {
-                        id: "open-on-host",
-                        title: gt("Open on the tracker"),
-                        icon: "arrow.up.right",
-                        onPress: () => void tryOpenExternalUrl(url),
-                      },
-                      {
-                        id: "copy-link",
-                        title: gt("Copy link"),
-                        icon: "link",
-                        onPress: () => copyTextWithHaptic(url, { target: "issue link" }),
-                      },
-                      {
-                        id: "share",
-                        title: gt("Share…"),
-                        icon: "square.and.arrow.up",
-                        onPress: () =>
-                          // Android ignores `url`; iOS shows a `message` URL as plain text.
-                          void Share.share(
-                            Platform.OS === "ios" ? { url } : { message: url },
-                          ).catch(() => undefined),
-                      },
-                    ]
-                  : []),
-              ],
-            },
-          ]}
-        />
-        <ScreenContent>
-          {!usesNativeWorkspaceColumns ? (
-            <NativeLayoutObserver onChange={setScreenMetrics} />
-          ) : null}
-          {/* Not a bare marker: Android wraps a refreshable scroll view, which the marker rejects. */}
-          <NativeScrollView
-            className="flex-1"
-            contentInsetAdjustmentBehavior="automatic"
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive"
-            refreshControl={
-              <RefreshControl
-                refreshing={pullRefresh.refreshing}
-                onRefresh={() =>
-                  void pager.refresh(registry, () =>
-                    pullRefresh.onRefresh(async () =>
-                      issueEnvironment.oweDetailRefresh(registry, detailAtom),
-                    ),
-                  )
-                }
-              />
-            }
-            contentContainerStyle={{
-              paddingHorizontal: 16,
-              paddingTop: 8,
-              paddingBottom: showComposer ? composerHeight + 16 : 24,
-            }}
-          >
-            {!issue ? (
-              detailQuery.error && !detailQuery.isPending ? (
-                <EmptyState
-                  title={gt("Couldn't load this issue")}
-                  detail={detailQuery.error}
-                  variant="plain"
-                />
-              ) : (
-                <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
-              )
-            ) : (
-              <View className="gap-5">
-                <IssueIdentity
-                  issue={issue}
-                  access={access}
-                  busy={busy === "state"}
-                  onMove={moveTo}
-                  onEditLabels={() => navigation.navigate("IssueLabels", identity)}
-                  onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
-                />
-                {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
-                  <Text selectable className="text-sm text-danger-foreground">
-                    {mutationError ?? olderCommentsError ?? detailQuery.error}
-                  </Text>
-                ) : null}
-                {!detail ? (
-                  detailQuery.error && !detailQuery.isPending ? (
-                    <EmptyState
-                      title={gt("Couldn't load this issue")}
-                      detail={detailQuery.error}
-                      variant="plain"
-                    />
-                  ) : (
-                    <IssueLoadingBody />
-                  )
-                ) : (
-                  <>
-                    <PullRequestDescription
-                      markdown={detail.body}
-                      footer={
-                        detail.reactions !== undefined ? (
-                          <IssueReactions
-                            params={params}
-                            reactions={detail.reactions}
-                            canReact={access?.react === true}
-                          />
-                        ) : undefined
-                      }
-                    />
-                    {detail.linkedPullRequests.length > 0 ? (
-                      <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
-                    ) : null}
-                    <LinkedThreads params={params} host={detail.host} />
-                    <WorkflowRunsAbout
-                      environmentId={issueTarget(params).environmentId}
-                      item={{
-                        subject: detail.url,
-                        issue: {
-                          ...issueTarget(params).input,
-                          host: params.host ?? detail.host,
-                        },
-                      }}
-                    />
-                    <View className="gap-3">
-                      <PullRequestSectionHeading>
-                        {detail.commentCount > 0
-                          ? gt(
-                              "{count, plural, one {Activity · {count} comment} other {Activity · {count} comments}}",
-                              { count: detail.commentCount },
-                            )
-                          : gt("Activity")}
-                      </PullRequestSectionHeading>
-                      {nextCursor !== null ? (
-                        <Button
-                          label={loadingOlder ? gt("Loading…") : gt("Load older comments")}
-                          disabled={busy !== null || !canLoadOlder}
-                          onPress={() => void loadOlder()}
-                        />
-                      ) : null}
-                      {timeline.length === 0 ? (
-                        <Text className="text-sm text-foreground-muted">
-                          <T>Nothing has happened here yet.</T>
-                        </Text>
-                      ) : null}
-                      {timeline.map((item) => (
-                        <View key={item.key}>{item.content}</View>
-                      ))}
-                    </View>
-                  </>
-                )}
+      <View className="flex-1 android:bg-transparent ios:bg-screen">
+        {Platform.OS === "android" ? (
+          <GlassHeaderOverlayHostedContext value>
+            <GlassHeaderTopInsetContext value={issueHeaderInset}>
+              <View className="relative flex-1">
+                {issueScreenContent}
+                <View
+                  pointerEvents="box-none"
+                  className="absolute inset-x-0 top-0"
+                  style={{ zIndex: 10 }}
+                  onLayout={(event) => {
+                    const nextHeight = Math.round(event.nativeEvent.layout.height);
+                    if (nextHeight > 0) setIssueHeaderHeight(nextHeight);
+                  }}
+                >
+                  {issueAppBar}
+                </View>
               </View>
-            )}
-          </NativeScrollView>
-          {showComposer ? (
-            <KeyboardStickyView
-              // On the unfolded Duo the sidebar's search shares the keyboard; follow it only for ours.
-              enabled={deviceType !== "duo-unfolded" || composerFocused}
-              pointerEvents="box-none"
-              style={{ position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }}
-              offset={{ closed: 0, opened: composerBottomInset }}
-            >
-              <View
-                pointerEvents="box-none"
-                style={{
-                  position: "absolute",
-                  bottom: controlInsets.bottom,
-                  left: controlInsets.left,
-                  right: controlInsets.right,
-                }}
-              >
-                <IssueCommentComposer
-                  ownerKey={`issue-comment:${issueParamsKey(params)}`}
-                  label={issue?.displayKey ?? params.issueKey}
-                  blocked={commentBlocked}
-                  posting={busy === "comment"}
-                  audiences={detail?.commentAudiences === true}
-                  bottomInset={composerBottomInset}
-                  contentMaxWidth={contentMaxWidth}
-                  onSubmit={submitComment}
-                  onHeightChange={setComposerHeight}
-                  onFocusChange={setComposerFocused}
-                />
-              </View>
-            </KeyboardStickyView>
-          ) : null}
-        </ScreenContent>
+            </GlassHeaderTopInsetContext>
+          </GlassHeaderOverlayHostedContext>
+        ) : (
+          <>
+            {issueAppBar}
+            {issueScreenContent}
+          </>
+        )}
       </View>
     </PullRequestMarkdownRepository>
   );

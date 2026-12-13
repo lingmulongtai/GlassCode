@@ -2,7 +2,6 @@ import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePref
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
-import { workspaceUsesColumns } from "./workspace-tabs-state";
 import { useNavigationState } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
@@ -23,6 +22,8 @@ import {
   useWorkspaceTabsSelector,
 } from "./WorkspaceTabsContext";
 import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
+import { WorkspaceSectionSidebar } from "./WorkspaceSectionSidebar";
+import { GitHubSlotSwitcher } from "./GitHubSlotSwitcher";
 import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 
@@ -37,9 +38,8 @@ export function AndroidWorkspaceSidebar() {
   const { revealPrimarySidebar, startNewTask } = useAdaptiveWorkspaceLayout();
   const selectedPullRequest = useNavigationState(selectedPullRequestKey);
   const selectedIssue = useNavigationState(selectedIssueKey);
-  // Settings and the one-page tabs cover the sidebar.
-  const coveredByPage =
-    (useAndroidWorkspaceRoot()?.settingsOpen ?? false) || !workspaceUsesColumns(selectedTab);
+  // Settings replaces the workspace with its own two-pane shell; top-level tabs keep the sidebar.
+  const coveredByPage = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
     : 16;
@@ -56,12 +56,13 @@ export function AndroidWorkspaceSidebar() {
               <WorkspaceThreadSidebar />
             </AndroidHomeFabLayout>
           ) : tab === "usage" || tab === "workflows" || tab === "github" ? (
-            <View className="flex-1 bg-transparent" />
+            <WorkspaceSectionSidebar tab={tab} />
           ) : tab === "issues" ? (
             <WorkspaceTabsContext value={context}>
               <IssuesScreen
                 sidebar
                 selectedIssueKey={selectedIssue}
+                listHeaderTop={<GitHubSlotSwitcher active="issues" className="px-3 pt-1.5" />}
                 renderFrame={(filters, list) => (
                   <View className="flex-1 bg-transparent">
                     <ListSearchToolbar
@@ -79,6 +80,7 @@ export function AndroidWorkspaceSidebar() {
               <PullRequestsScreen
                 sidebar
                 selectedPullRequestKey={selectedPullRequest}
+                listHeaderTop={<GitHubSlotSwitcher active="pullRequests" className="px-3 pt-1.5" />}
                 renderFrame={(filters, list) => (
                   <View className="flex-1 bg-transparent">
                     <ListSearchToolbar

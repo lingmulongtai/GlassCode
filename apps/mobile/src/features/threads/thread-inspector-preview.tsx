@@ -84,7 +84,7 @@ export function ThreadInspectorPreview(props: {
             onMaximize={maximizeDevice}
           />
         ) : (
-          <View className="flex-1 bg-screen">
+          <View className="flex-1 bg-screen android:bg-transparent">
             <ThreadPreviewRoute environmentId={target.environmentId} threadId={target.threadId}>
               {(route) =>
                 props.renderThread({

@@ -5,7 +5,9 @@ import {
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
 import {
+  SplitHeaderAdjacentInspectorContext,
   SplitHeaderAdjacentSidebarContext,
+  SplitHeaderSidebarFloatsContext,
   SplitHeaderSidebarSideContext,
 } from "../../components/ui/splitHeaderCorners";
 import {
@@ -54,6 +56,7 @@ import Animated, {
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { AsyncResult } from "effect/reactivity";
@@ -69,12 +72,13 @@ import {
   isWorkspaceListPath,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
-import type { ThreadListFilters } from "../../persistence/mobile-preferences";
+import type { TabletPaneWidths, ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
-import { mobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { savedConnectionsByIdAtom } from "../../state/use-remote-environment-registry";
 import { workspaceConnections } from "../../state/workspace";
 import {
@@ -109,9 +113,17 @@ import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/h
 import { newTaskDestination, newTaskFilteredProject } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
-import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
+import { WORKSPACE_PANE_SPRING, WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
+import {
+  clampResizedPaneWidth,
+  readPersistedPaneWidth,
+  resolveSidebarResizeBounds,
+  tabletOrientationOf,
+  updatePersistedPaneWidth,
+} from "./tablet-pane-sizing";
 import { WorkspaceInspectorPane } from "./workspace-inspector-pane";
 import { WorkspaceInspectorSheet } from "./workspace-inspector-sheet";
+import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import type { InspectorContent } from "./inspector-panes";
 import {
   WorkspaceContentWidthContext,
@@ -136,8 +148,8 @@ import {
   workspaceTabNavigationState,
 } from "./workspace/workspace-tab-navigation";
 import {
+  workspaceHasSectionSidebar,
   workspaceTabOf,
-  workspaceUsesColumns,
   type WorkspaceTab,
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
@@ -244,6 +256,9 @@ function useStableActions(actions: Required<AdaptiveWorkspaceActions>): Adaptive
     setPrimarySidebarVisible: (visible) => latest.current.setPrimarySidebarVisible(visible),
     openWorkspaceTab: (tab, options) => latest.current.openWorkspaceTab(tab, options),
     setAuxiliaryPaneWidth: (width) => latest.current.setAuxiliaryPaneWidth(width),
+    resetAuxiliaryPaneWidth: () => latest.current.resetAuxiliaryPaneWidth(),
+    setPrimarySidebarWidth: (width) => latest.current.setPrimarySidebarWidth(width),
+    resetPrimarySidebarWidth: () => latest.current.resetPrimarySidebarWidth(),
     setNativeInspectorWidth: (width) => latest.current.setNativeInspectorWidth(width),
   }));
   return stable;
@@ -270,6 +285,7 @@ export function AdaptiveWorkspaceLayout(props: {
       {...props}
       projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
       savedThreadListFilters={preferencesResult.value.threadListFilters}
+      savedTabletPaneWidths={preferencesResult.value.tabletPaneWidths}
     />
   );
 }
@@ -283,6 +299,7 @@ function AdaptiveWorkspaceLayoutContent(
   } & {
     readonly projectGroupingMode: SidebarProjectGroupingMode;
     readonly savedThreadListFilters?: ThreadListFilters | undefined;
+    readonly savedTabletPaneWidths?: TabletPaneWidths | undefined;
   },
 ) {
   const gt = useGT();
@@ -296,15 +313,15 @@ function AdaptiveWorkspaceLayoutContent(
   const { width: viewportWidth, height } = nativeMetrics ?? windowDimensions;
   const pathname = props.pathname;
   const workspace = useWorkspaceTabControls();
-  const selectedTabUsesColumns = useWorkspaceTabsSelector((state) =>
-    workspaceUsesColumns(state.selectedTab),
+  const selectedTabHasSectionSidebar = useWorkspaceTabsSelector(
+    (state) => Platform.OS === "android" && workspaceHasSectionSidebar(state.selectedTab),
   );
-  // Settings and Usage occupy the workspace rather than a list/detail pair.
+  // Only Android Settings replaces the workspace sidebar with its own two-pane layout;
+  // GitHub, Usage, and Workflows keep their section navigation sidebar visible on wide screens.
   const androidRoot = useAndroidWorkspaceRoot();
   const androidSettingsOpen = androidRoot?.settingsOpen ?? false;
   const safeAreaInsets = useSafeAreaInsets();
-  const workspacePage =
-    Platform.OS === "android" && (androidSettingsOpen || selectedTabUsesColumns === false);
+  const workspacePage = Platform.OS === "android" && androidSettingsOpen;
   const navigation = useNavigation();
   const [primarySidebarPreferredVisible, setPrimarySidebarPreferredVisible] = useState(true);
   const [fileInspectorPreferredVisible, setFileInspectorPreferredVisible] = useState(true);
@@ -314,9 +331,21 @@ function AdaptiveWorkspaceLayoutContent(
   const inspectorWidthFor = (fraction: number) =>
     nativeInspectorColumnWidth({ viewportWidth, horizontalSafeArea, fraction });
   const nativeInspectorWidth = inspectorWidthFor(nativeInspectorWidthFraction);
-  const [fileInspectorPreferredWidth, setFileInspectorPreferredWidth] = useState<number | null>(
-    null,
+  const orientation = tabletOrientationOf(viewportWidth, height);
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const [paneWidthOverrides, setPaneWidthOverrides] = useState<TabletPaneWidths | undefined>(
+    () => props.savedTabletPaneWidths,
   );
+  const effectivePaneWidths = paneWidthOverrides ?? props.savedTabletPaneWidths;
+  const persistedSidebarWidth = readPersistedPaneWidth(effectivePaneWidths, "sidebar", orientation);
+  const persistedInspectorWidth = readPersistedPaneWidth(
+    effectivePaneWidths,
+    "inspector",
+    orientation,
+  );
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+  const [inspectorResizing, setInspectorResizing] = useState(false);
+  const anyPaneResizing = sidebarResizing || inspectorResizing;
   const [primarySidebarSearchQuery, setPrimarySidebarSearchQuery] = useState("");
   const [railOverlay, setRailOverlay] = useState(false);
   // The compiler can't memoize these derivations: they stay live across later hook calls. Fresh
@@ -351,11 +380,13 @@ function AdaptiveWorkspaceLayoutContent(
   }
   const preferredSidebarVisible =
     baseLayout.variant === "medium" ? overlaySidebar.visible : primarySidebarPreferredVisible;
-  const primarySidebarPinned = isPrimarySidebarPinned({
-    pathname,
-    nativeWorkspace,
-    usesSplitView: baseLayout.usesSplitView,
-  });
+  const primarySidebarPinned =
+    !selectedTabHasSectionSidebar &&
+    isPrimarySidebarPinned({
+      pathname,
+      nativeWorkspace,
+      usesSplitView: baseLayout.usesSplitView,
+    });
   const showPrimarySidebar = !workspacePage && (primarySidebarPinned || preferredSidebarVisible);
   // Medium windows float the sidebar over a page; beside a list it keeps its room.
   const sidebarFloats =
@@ -374,7 +405,9 @@ function AdaptiveWorkspaceLayoutContent(
     setHinge(next);
     setWindowHinge(nextWindow);
   };
-  const layout = useMemo(() => {
+  // The rail keeps its room even while the sidebar floats; only the list pane overlays the page.
+  const width = viewportWidth - navigationRailWidth;
+  const alignedBaseLayout = useMemo(() => {
     const aligned = alignListPaneToHinge({
       layout: baseLayout,
       hinge,
@@ -399,8 +432,34 @@ function AdaptiveWorkspaceLayoutContent(
     floatingTabs.row,
     floatingTabsEnabled,
   ]);
-  // The rail keeps its room even while the sidebar floats; only the list pane overlays the page.
-  const width = viewportWidth - navigationRailWidth;
+  const sidebarResizeBounds = useMemo(
+    () =>
+      alignedBaseLayout.usesSplitView &&
+      alignedBaseLayout.listPaneGap === undefined &&
+      alignedBaseLayout.listPaneWidth !== null
+        ? resolveSidebarResizeBounds({
+            availableWidth: width,
+            defaultWidth: alignedBaseLayout.listPaneWidth,
+            minContentFloor: floatingTabsEnabled ? floatingTabs.row : undefined,
+          })
+        : null,
+    [alignedBaseLayout, floatingTabs.row, floatingTabsEnabled, width],
+  );
+  const layout = useMemo(() => {
+    if (
+      !alignedBaseLayout.usesSplitView ||
+      alignedBaseLayout.listPaneGap !== undefined ||
+      alignedBaseLayout.listPaneWidth === null ||
+      sidebarResizeBounds === null ||
+      persistedSidebarWidth === null
+    ) {
+      return alignedBaseLayout;
+    }
+    const clampedWidth = clampResizedPaneWidth(persistedSidebarWidth, sidebarResizeBounds);
+    return clampedWidth === alignedBaseLayout.listPaneWidth
+      ? alignedBaseLayout
+      : { ...alignedBaseLayout, listPaneWidth: clampedWidth };
+  }, [alignedBaseLayout, persistedSidebarWidth, sidebarResizeBounds]);
   // The sidebar stays mounted under a workspace page, so its list is ready on the way back.
   const shouldRenderPrimarySidebar = layout.usesSplitView;
   const fileInspector = useMemo(
@@ -408,14 +467,31 @@ function AdaptiveWorkspaceLayoutContent(
       deriveFileInspectorPaneLayout({
         layout,
         viewportWidth: width,
-        preferredWidth: fileInspectorPreferredWidth ?? undefined,
+        preferredWidth: persistedInspectorWidth ?? undefined,
       }),
-    [fileInspectorPreferredWidth, layout, width],
+    [persistedInspectorWidth, layout, width],
   );
-  const setInspectorWidth = (preferredWidth: number) =>
-    setFileInspectorPreferredWidth(
+  const persistPaneWidth = (pane: "sidebar" | "inspector", nextWidth: number | null) => {
+    const nextWidths = updatePersistedPaneWidth(effectivePaneWidths, pane, orientation, nextWidth);
+    setPaneWidthOverrides(nextWidths);
+    void savePreferences({ tabletPaneWidths: nextWidths });
+  };
+  const setPrimarySidebarWidth = (preferredWidth: number) => {
+    if (!sidebarResizeBounds) return;
+    persistPaneWidth("sidebar", clampResizedPaneWidth(preferredWidth, sidebarResizeBounds));
+  };
+  const resetPrimarySidebarWidth = () => {
+    persistPaneWidth("sidebar", null);
+  };
+  const setInspectorWidth = (preferredWidth: number) => {
+    persistPaneWidth(
+      "inspector",
       constrainAuxiliaryPaneWidth({ preferredWidth, viewportWidth: width }),
     );
+  };
+  const resetInspectorWidth = () => {
+    persistPaneWidth("inspector", null);
+  };
   const [workspaceInspector, setWorkspaceInspector] = useState<{
     readonly content: InspectorContent;
     readonly active: boolean;
@@ -443,14 +519,14 @@ function AdaptiveWorkspaceLayoutContent(
         // Only a column a screen fills makes room, so a stale preference can't hide the sidebar.
         auxiliaryPanePreferredVisible:
           !workspacePage && inspectorActive && fileInspectorPreferredVisible,
-        auxiliaryPanePreferredWidth: fileInspectorPreferredWidth ?? undefined,
+        auxiliaryPanePreferredWidth: persistedInspectorWidth ?? undefined,
         nativeInspectorWidth,
       }),
     [
       nativeInspectorWidth,
       horizontalSafeArea,
       fileInspectorPreferredVisible,
-      fileInspectorPreferredWidth,
+      persistedInspectorWidth,
       inspectorActive,
       layout,
       nativeWorkspace,
@@ -709,13 +785,15 @@ function AdaptiveWorkspaceLayoutContent(
   // Android's split content is a rounded card: keep it off the screen edge like the list card.
   const contentEndGap = 0;
   // Android's split is one strip: a sidebar slot of fixed width, then the detail pane. The
-  // sidebar never resizes; both slide by one offset, so together they always fill the width.
+  // sidebar never resizes on toggle; both slide by one offset. During interactive divider drags,
+  // disable the strip so both panes track the pointer 1:1 on the UI thread.
   const stripSidebar =
     Platform.OS === "android" &&
     layout.usesSplitView &&
     layout.listPaneWidth !== null &&
     !workspacePage &&
-    !sidebarFloats;
+    !sidebarFloats &&
+    !anyPaneResizing;
   const sidebarSlotWidth = (layout.listPaneWidth ?? 0) + (layout.listPaneGap ?? 0);
   // The pane takes its new width in the commit that starts the sidebar moving, so it rewraps as
   // the strip starts to slide rather than after it lands.
@@ -728,18 +806,19 @@ function AdaptiveWorkspaceLayoutContent(
           inspectorColumnTargetWidth -
           contentEndGap,
       );
-  // A workspace page (Usage) lays out at this width even while hidden behind another tab, so
-  // opening it widens nothing it measured.
-  const workspacePageWidth = !layout.usesSplitView
-    ? null
-    : workspacePage
-      ? contentTargetWidth
-      : Math.max(
-          0,
-          viewportWidth -
-            (shouldRenderNavigationRail ? ANDROID_WORKSPACE_RAIL_WIDTH : 0) -
-            contentEndGap,
-        );
+  // Android section-sidebar tabs (GitHub, Usage, Workflows) size naturally inside contentColumn
+  // so they follow live 1:1 sidebar resizing; iOS keeps pre-measured workspacePageWidth.
+  const workspacePageWidth =
+    !layout.usesSplitView || Platform.OS === "android"
+      ? null
+      : workspacePage
+        ? contentTargetWidth
+        : Math.max(
+            0,
+            viewportWidth -
+              (shouldRenderNavigationRail ? ANDROID_WORKSPACE_RAIL_WIDTH : 0) -
+              contentEndGap,
+          );
   const [listPaneSizing, setListPaneSizing] = useState({
     viewportWidth,
     workspacePage,
@@ -851,6 +930,7 @@ function AdaptiveWorkspaceLayoutContent(
       leavingWorkspacePage.current = true;
       return;
     }
+    if (sidebarResizing) return;
     const snap = leavingWorkspacePage.current;
     leavingWorkspacePage.current = false;
     const targetWidth = panes.primarySidebarVisible
@@ -858,12 +938,14 @@ function AdaptiveWorkspaceLayoutContent(
       : 0;
     // The content beside it already took its final width when the page closed.
     renderedSidebarWidth.set(
-      withTiming(targetWidth, snap ? { duration: 0 } : WORKSPACE_PANE_TIMING, (finished) => {
-        // Only a hinge resize widens the list's span; a toggle has nothing to settle.
-        if (finished && Platform.OS === "android" && listPaneFloor !== listPaneCeiling) {
-          runOnJS(settleListPane)(listPaneRevision);
-        }
-      }),
+      snap
+        ? targetWidth
+        : withSpring(targetWidth, WORKSPACE_PANE_SPRING, (finished) => {
+            // Only a hinge resize widens the list's span; a toggle has nothing to settle.
+            if (finished && Platform.OS === "android" && listPaneFloor !== listPaneCeiling) {
+              runOnJS(settleListPane)(listPaneRevision);
+            }
+          }),
     );
   }, [
     nativeWorkspace,
@@ -877,6 +959,7 @@ function AdaptiveWorkspaceLayoutContent(
     listPaneFloor,
     listPaneCeiling,
     listPaneRevision,
+    sidebarResizing,
     workspacePage,
   ]);
   const railAnimatedStyle = useAnimatedStyle(() => ({ width: renderedRailWidth.value }));
@@ -913,14 +996,17 @@ function AdaptiveWorkspaceLayoutContent(
   // Showing or hiding the sidebar clips a fixed-width list. A hinge resize instead tracks the
   // animated edge, so the header actions slide with it rather than jumping or being covered.
   const listPaneGap = layout.listPaneGap ?? 0;
+  const sidebarMinWidth = sidebarResizeBounds?.minWidth ?? 240;
   const listPaneAnimatedStyle = useAnimatedStyle(() => ({
-    width: Math.min(
-      listPaneCeiling,
-      Math.max(
-        listPaneFloor,
-        (stripSidebar ? sidebarSlotWidth : renderedSidebarWidth.value) - listPaneGap,
-      ),
-    ),
+    width: sidebarResizing
+      ? Math.max(sidebarMinWidth, renderedSidebarWidth.value - listPaneGap)
+      : Math.min(
+          listPaneCeiling,
+          Math.max(
+            listPaneFloor,
+            (stripSidebar ? sidebarSlotWidth : renderedSidebarWidth.value) - listPaneGap,
+          ),
+        ),
   }));
   // How far the strip has slid: 0 with the sidebar shown, minus its width with it gone.
   const stripOffset = useDerivedValue(() =>
@@ -931,9 +1017,11 @@ function AdaptiveWorkspaceLayoutContent(
     // Hide the retained sidebar under transparent Android workspace pages (Settings, Usage, Workflows).
     opacity: workspacePage
       ? 0
-      : stripSidebar || Platform.OS === "ios" || floatingTabsEnabled
-        ? 1
-        : Math.min(1, renderedSidebarWidth.value / 80),
+      : sidebarResizing
+        ? Math.min(1, Math.max(0.5, renderedSidebarWidth.value / Math.max(1, sidebarMinWidth)))
+        : stripSidebar || Platform.OS === "ios" || floatingTabsEnabled
+          ? 1
+          : Math.min(1, renderedSidebarWidth.value / 80),
     width: stripSidebar ? sidebarSlotWidth : renderedSidebarWidth.value,
     flexShrink: stripSidebar ? 0 : 1,
     transform: [{ translateX: rightSidebarSv.value ? -stripOffset.value : stripOffset.value }],
@@ -986,11 +1074,13 @@ function AdaptiveWorkspaceLayoutContent(
   const androidNavigatorLimit = useAnimatedStyle(() => ({
     maxWidth: stripSidebar
       ? viewportWidth
-      : androidSplit &&
-          contentTargetWidth !== null &&
-          renderedContentWidth.value < contentTargetWidth
-        ? contentTargetWidth
-        : ("100%" as const),
+      : anyPaneResizing
+        ? ("100%" as const)
+        : androidSplit &&
+            contentTargetWidth !== null &&
+            renderedContentWidth.value < contentTargetWidth
+          ? contentTargetWidth
+          : ("100%" as const),
   }));
 
   // Rotating flips the overlay; until the new size reaches JS, predict the reset above.
@@ -1022,12 +1112,15 @@ function AdaptiveWorkspaceLayoutContent(
     setPrimarySidebarVisible,
     openWorkspaceTab,
     setAuxiliaryPaneWidth: setInspectorWidth,
+    resetAuxiliaryPaneWidth: resetInspectorWidth,
+    setPrimarySidebarWidth,
+    resetPrimarySidebarWidth,
     setNativeInspectorWidth: (width: number) =>
       setNativeInspectorWidthFraction(inspectorWidthFor(width / viewportWidth) / viewportWidth),
   });
   const contextValue = useMemo(
-    () => ({ ...actions, layout, nativeInspectorWidth, workspacePageWidth }),
-    [actions, layout, nativeInspectorWidth, workspacePageWidth],
+    () => ({ ...actions, layout, nativeInspectorWidth, sidebarResizeBounds, workspacePageWidth }),
+    [actions, layout, nativeInspectorWidth, sidebarResizeBounds, workspacePageWidth],
   );
   const sidebarToggleable = layout.usesSplitView && !primarySidebarPinned && !workspacePage;
   const paneState = useMemo(
@@ -1157,7 +1250,7 @@ function AdaptiveWorkspaceLayoutContent(
         <Animated.View
           collapsable={false}
           style={[
-            contentTargetWidth !== null
+            contentTargetWidth !== null && !anyPaneResizing
               ? {
                   flex: 1,
                   width: contentTargetWidth,
@@ -1167,7 +1260,7 @@ function AdaptiveWorkspaceLayoutContent(
                   marginRight:
                     contentAnchor.end && !stripSidebar && !rightSidebar ? contentEndGap : 0,
                 }
-              : { flex: 1 },
+              : { flex: 1, width: "100%" as const },
             Platform.OS === "android" ? androidNavigatorLimit : undefined,
           ]}
         >
@@ -1200,10 +1293,20 @@ function AdaptiveWorkspaceLayoutContent(
                         Platform.OS === "android" &&
                         layout.usesSplitView &&
                         !workspacePage &&
+                        !sidebarFloats &&
                         panes.primarySidebarVisible
                       }
                     >
-                      <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
+                      <SplitHeaderAdjacentInspectorContext
+                        value={
+                          Platform.OS === "android" &&
+                          layout.usesSplitView &&
+                          !workspacePage &&
+                          inspectorColumnTargetWidth > 0
+                        }
+                      >
+                        <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
+                      </SplitHeaderAdjacentInspectorContext>
                     </SplitHeaderAdjacentSidebarContext>
                   </PaneContext>
                 </View>
@@ -1224,85 +1327,133 @@ function AdaptiveWorkspaceLayoutContent(
       </Animated.View>
     );
 
+    const sidebarDivider =
+      layout.usesSplitView &&
+      !workspacePage &&
+      !sidebarFloats &&
+      panes.primarySidebarVisible &&
+      layout.listPaneWidth !== null &&
+      sidebarResizeBounds !== null ? (
+        <WorkspacePaneDivider
+          key="primary-sidebar-divider"
+          testID="workspace-sidebar-divider"
+          accessibilityLabel={gt("Resize sidebar")}
+          currentWidth={layout.listPaneWidth}
+          renderedWidth={renderedSidebarWidth}
+          bounds={sidebarResizeBounds}
+          resizeDirection={rightSidebar ? -1 : 1}
+          collapsible={!primarySidebarPinned}
+          onDragActiveChange={setSidebarResizing}
+          onCommitWidth={setPrimarySidebarWidth}
+          onResetWidth={resetPrimarySidebarWidth}
+          onCollapse={() => setPrimarySidebarVisible(false)}
+        />
+      ) : null;
+
+    const inspectorColumn = (
+      <PaneContext value="inspector">
+        <SplitHeaderAdjacentSidebarContext
+          value={
+            Platform.OS === "android" &&
+            layout.usesSplitView &&
+            !workspacePage &&
+            !sidebarFloats &&
+            panes.primarySidebarVisible
+          }
+        >
+          <WorkspaceInspectorPane
+            renderedInspectorWidth={renderedInspectorWidth}
+            availableWidth={width}
+            active={workspaceInspector?.active ?? false}
+            panes={panes}
+            content={workspaceInspector?.content}
+            setAuxiliaryPaneWidth={setInspectorWidth}
+            onResetAuxiliaryPaneWidth={resetInspectorWidth}
+            onResizeActiveChange={setInspectorResizing}
+            onClose={() => setFileInspectorPreferredVisible(false)}
+            onClosed={handleWorkspaceInspectorClosed}
+          />
+        </SplitHeaderAdjacentSidebarContext>
+      </PaneContext>
+    );
+
     const railSpacer = shouldRenderNavigationRail ? (
       <Animated.View key="rail-spacer" className="shrink self-stretch" style={railAnimatedStyle} />
     ) : null;
 
     return (
       <SplitHeaderSidebarSideContext value={rightSidebar ? "right" : "left"}>
-        <View
-          testID="adaptive-workspace-layout"
-          className={
-            Platform.OS === "android" ? "flex-1 flex-row bg-transparent" : "flex-1 flex-row"
-          }
-        >
-          <AndroidHingeObserver onChange={handleHingeChange} />
-          {rightSidebar ? (
-            <>
-              {contentColumn}
-              {sidebarColumn}
-              {railSpacer}
-            </>
-          ) : (
-            <>
-              {railSpacer}
-              {sidebarColumn}
-              {contentColumn}
-            </>
-          )}
-          {sidebarFloats ? (
-            <Animated.View
-              className="absolute inset-0 bg-black"
-              pointerEvents={floatingSidebarOpen ? "auto" : "none"}
-              style={[{ zIndex: 1 }, scrimAnimatedStyle]}
-            >
-              <Pressable
-                accessibilityLabel={gt("Hide sidebar")}
-                className="flex-1"
-                onPress={() => setPrimarySidebarVisible(false)}
-              />
-            </Animated.View>
-          ) : null}
-          <PaneContext value="inspector">
-            <WorkspaceInspectorPane
-              renderedInspectorWidth={renderedInspectorWidth}
-              active={workspaceInspector?.active ?? false}
-              panes={panes}
-              content={workspaceInspector?.content}
-              setAuxiliaryPaneWidth={setInspectorWidth}
-              onClose={() => setFileInspectorPreferredVisible(false)}
-              onClosed={handleWorkspaceInspectorClosed}
-            />
-          </PaneContext>
-          {inspectorSheet}
-          {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
-            // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
-            <View
-              className={
-                rightSidebar
-                  ? "absolute inset-y-0 right-0 overflow-hidden"
-                  : "absolute inset-y-0 left-0 overflow-hidden"
-              }
-              style={[
-                rightSidebar
-                  ? railOverlay
-                    ? { left: 0 }
-                    : { left: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth }
-                  : railOverlay
-                    ? { right: 0 }
-                    : { right: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth },
-                sidebarFloats ? { zIndex: 3, elevation: 8 } : null,
-              ]}
-            >
-              <AndroidWorkspaceNavigation
-                onNewThread={handleStartNewTask}
-                rail
-                onSelect={revealPrimarySidebar}
-                onOverlayChange={setRailOverlay}
-              />
-            </View>
-          ) : null}
-        </View>
+        <SplitHeaderSidebarFloatsContext value={sidebarFloats}>
+          <View
+            testID="adaptive-workspace-layout"
+            className={
+              Platform.OS === "android" ? "flex-1 flex-row bg-transparent" : "flex-1 flex-row"
+            }
+          >
+            <AndroidHingeObserver onChange={handleHingeChange} />
+            {rightSidebar ? (
+              <>
+                {contentColumn}
+                {inspectorColumn}
+                {sidebarDivider}
+                {sidebarColumn}
+                {railSpacer}
+              </>
+            ) : (
+              <>
+                {railSpacer}
+                {sidebarColumn}
+                {sidebarDivider}
+                {contentColumn}
+                {inspectorColumn}
+              </>
+            )}
+            {sidebarFloats ? (
+              <Animated.View
+                className="absolute inset-0 bg-black"
+                pointerEvents={floatingSidebarOpen ? "auto" : "none"}
+                style={[{ zIndex: 1 }, scrimAnimatedStyle]}
+              >
+                <Pressable
+                  accessibilityLabel={gt("Hide sidebar")}
+                  className="flex-1"
+                  onPress={() => setPrimarySidebarVisible(false)}
+                />
+              </Animated.View>
+            ) : null}
+            {inspectorSheet}
+            {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
+              // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
+              <View
+                className={
+                  rightSidebar
+                    ? "absolute inset-y-0 right-0 overflow-hidden"
+                    : "absolute inset-y-0 left-0 overflow-hidden"
+                }
+                style={[
+                  rightSidebar
+                    ? railOverlay
+                      ? { left: 0 }
+                      : { left: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth }
+                    : railOverlay
+                      ? { right: 0 }
+                      : {
+                          right: viewportWidth - navigationRailWidth,
+                          maxWidth: navigationRailWidth,
+                        },
+                  sidebarFloats ? { zIndex: 3, elevation: 8 } : null,
+                ]}
+              >
+                <AndroidWorkspaceNavigation
+                  onNewThread={handleStartNewTask}
+                  rail
+                  onSelect={revealPrimarySidebar}
+                  onOverlayChange={setRailOverlay}
+                />
+              </View>
+            ) : null}
+          </View>
+        </SplitHeaderSidebarFloatsContext>
       </SplitHeaderSidebarSideContext>
     );
   };

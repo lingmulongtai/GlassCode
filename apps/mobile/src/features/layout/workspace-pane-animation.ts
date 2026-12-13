@@ -6,3 +6,12 @@ export const WORKSPACE_PANE_TIMING = {
   easing: Easing.inOut(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 } as const;
+
+/** Spring equivalent for synchronized pane width/slide motion on Android split layouts. */
+export const WORKSPACE_PANE_SPRING = {
+  damping: 28,
+  stiffness: 320,
+  mass: 0.9,
+  overshootClamping: true,
+  reduceMotion: ReduceMotion.System,
+} as const;

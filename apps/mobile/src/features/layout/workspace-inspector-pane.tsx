@@ -1,46 +1,47 @@
 import { useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Animated, {
-  cubicBezier,
   runOnJS,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 
 import type { WorkspacePaneLayout } from "../../lib/layout";
-import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
+import { resolveInspectorResizeBounds } from "./tablet-pane-sizing";
+import { WORKSPACE_PANE_SPRING, WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
 
-// CSS form of WORKSPACE_PANE_TIMING's Easing.inOut(Easing.cubic).
-const PANE_EASING = cubicBezier(0.65, 0, 0.35, 1);
-
 /** Pass layout props to avoid an import cycle with AdaptiveWorkspaceLayout. */
 export function WorkspaceInspectorPane(props: {
   readonly renderedInspectorWidth: SharedValue<number>;
+  readonly availableWidth: number;
   readonly active?: boolean;
   readonly onClose: () => void;
   readonly onClosed?: () => void;
+  readonly onResizeActiveChange?: (active: boolean) => void;
   readonly panes: WorkspacePaneLayout;
   readonly content: InspectorContent | undefined;
   readonly setAuxiliaryPaneWidth: (width: number) => void;
+  readonly onResetAuxiliaryPaneWidth?: () => void;
 }) {
   const gt = useGT();
-  const { panes, setAuxiliaryPaneWidth } = props;
+  const { panes, setAuxiliaryPaneWidth, renderedInspectorWidth } = props;
   const inspectorWidth = panes.auxiliaryPaneWidth;
   const inspectorSupported = props.content !== undefined && inspectorWidth !== null;
   const inspectorVisible =
     inspectorSupported && panes.auxiliaryPaneVisible && (props.active ?? true);
-  const resizeStartWidth = useRef(0);
   const [resizing, setResizing] = useState(false);
 
+  const bounds = useMemo(
+    () => resolveInspectorResizeBounds({ availableWidth: props.availableWidth }),
+    [props.availableWidth],
+  );
   const inspectorProgress = useSharedValue(inspectorVisible ? 1 : 0);
-  const { renderedInspectorWidth } = props;
-  const reduceMotion = useReducedMotion();
 
   const onClosed = props.onClosed;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated inspector progress and width shared values when visibility or width changes
@@ -52,10 +53,9 @@ export function WorkspaceInspectorPane(props: {
         }
       }),
     );
+    if (resizing) return;
     const targetWidth = inspectorVisible ? (inspectorWidth ?? 0) : 0;
-    renderedInspectorWidth.set(
-      resizing ? targetWidth : withTiming(targetWidth, WORKSPACE_PANE_TIMING),
-    );
+    renderedInspectorWidth.set(withSpring(targetWidth, WORKSPACE_PANE_SPRING));
   }, [
     inspectorProgress,
     inspectorVisible,
@@ -73,35 +73,35 @@ export function WorkspaceInspectorPane(props: {
     }),
     [],
   );
-  // A hidden or resizing pane takes its width at once; a visible one eases with the column.
-  const inspectorContentStyle = {
-    width: inspectorWidth ?? 0,
-    transitionProperty: "width",
-    transitionDuration:
-      !inspectorVisible || resizing || reduceMotion ? 0 : WORKSPACE_PANE_TIMING.duration,
-    transitionTimingFunction: PANE_EASING,
-  } as const;
-  const beginResize = () => {
-    resizeStartWidth.current = inspectorWidth ?? 0;
-    setResizing(true);
-  };
-  const resizeBy = (delta: number) => {
-    setAuxiliaryPaneWidth(resizeStartWidth.current + delta);
-  };
-  const endResize = () => {
-    setResizing(false);
+
+  // Track renderedInspectorWidth 1:1 on the UI thread down to minWidth, clipping cleanly during collapse preview.
+  const inspectorContentAnimatedStyle = useAnimatedStyle(
+    () => ({
+      width: Math.max(bounds.minWidth, renderedInspectorWidth.value),
+    }),
+    [bounds.minWidth],
+  );
+
+  const handleDragActiveChange = (active: boolean) => {
+    setResizing(active);
+    props.onResizeActiveChange?.(active);
   };
 
   return (
     <>
       {inspectorVisible ? (
         <WorkspacePaneDivider
+          testID="workspace-inspector-divider"
           accessibilityLabel={gt("Resize detail pane")}
-          currentWidth={inspectorWidth ?? 0}
+          currentWidth={inspectorWidth ?? bounds.defaultWidth}
+          renderedWidth={renderedInspectorWidth}
+          bounds={bounds}
           resizeDirection={-1}
-          onResizeStart={beginResize}
-          onResizeBy={resizeBy}
-          onResizeEnd={endResize}
+          collapsible
+          onDragActiveChange={handleDragActiveChange}
+          onCommitWidth={setAuxiliaryPaneWidth}
+          onResetWidth={props.onResetAuxiliaryPaneWidth}
+          onCollapse={props.onClose}
         />
       ) : null}
       {inspectorSupported ? (
@@ -113,7 +113,7 @@ export function WorkspaceInspectorPane(props: {
           pointerEvents={inspectorVisible ? "auto" : "none"}
           style={inspectorStyle}
         >
-          <Animated.View className="flex-1" style={inspectorContentStyle}>
+          <Animated.View className="flex-1" style={inspectorContentAnimatedStyle}>
             <InspectorPanes content={props.content} onClose={props.onClose} />
           </Animated.View>
         </Animated.View>

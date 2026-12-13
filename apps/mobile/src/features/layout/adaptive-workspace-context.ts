@@ -1,6 +1,7 @@
 import type { WorkspaceTab } from "./workspace/workspace-tabs-state";
 import { createContext, use } from "react";
 import type { InspectorContent } from "./inspector-panes";
+import type { PaneResizeBounds } from "./tablet-pane-sizing";
 import type { WorkspaceDetail, WorkspaceDetailSheet } from "./workspace/workspace-detail-selection";
 import {
   deriveFileInspectorPaneLayout,
@@ -35,6 +36,9 @@ export interface AdaptiveWorkspaceActions {
     options?: { readonly columns?: boolean },
   ) => void;
   readonly setAuxiliaryPaneWidth: (width: number) => void;
+  readonly resetAuxiliaryPaneWidth?: () => void;
+  readonly setPrimarySidebarWidth?: (width: number) => void;
+  readonly resetPrimarySidebarWidth?: () => void;
   readonly setNativeInspectorWidth: (width: number) => void;
 }
 
@@ -42,6 +46,7 @@ export interface AdaptiveWorkspaceActions {
 interface AdaptiveWorkspaceLayoutValue extends AdaptiveWorkspaceActions {
   readonly layout: Layout;
   readonly nativeInspectorWidth: number;
+  readonly sidebarResizeBounds?: PaneResizeBounds | null;
   /** Android split: the width a workspace page (Usage) opens at; null without columns. */
   readonly workspacePageWidth?: number | null;
 }

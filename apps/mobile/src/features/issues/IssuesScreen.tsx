@@ -110,6 +110,7 @@ export function IssuesScreen(
   props: {
     readonly sidebar?: boolean;
     readonly selectedIssueKey?: string | null;
+    readonly listHeaderTop?: ReactNode;
     /** Places the list under a header of the caller's (the Android toolbar). */
     readonly renderFrame?: (filters: PullRequestFilterMenu | null, list: ReactNode) => ReactNode;
   } = {},
@@ -376,6 +377,7 @@ export function IssuesScreen(
         ListHeaderComponentStyle={{ zIndex: 1 }}
         ListHeaderComponent={
           <>
+            {props.listHeaderTop}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}

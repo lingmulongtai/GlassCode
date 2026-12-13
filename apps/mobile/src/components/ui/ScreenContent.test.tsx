@@ -12,7 +12,32 @@ vi.mock("react-native", () => ({
       return harness.os;
     },
   },
+  StyleSheet: {
+    absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+    create: <T,>(styles: T) => styles,
+  },
   View: (props: { readonly children?: ReactNode }) => <div data-view="true">{props.children}</div>,
+}));
+
+vi.mock("react-native-svg", () => ({
+  default: (props: { readonly children?: ReactNode }) => <svg>{props.children}</svg>,
+  Defs: (props: { readonly children?: ReactNode }) => <defs>{props.children}</defs>,
+  LinearGradient: (props: { readonly children?: ReactNode }) => (
+    <linearGradient>{props.children}</linearGradient>
+  ),
+  Rect: () => <rect />,
+  Stop: () => <stop />,
+}));
+
+vi.mock("./splitHeaderCorners", () => ({
+  useAndroidSplitHeaderEdges: () => ({
+    topLeftRadius: 24,
+    topRightRadius: 24,
+    bottomLeftRadius: 24,
+    bottomRightRadius: 24,
+    touchingLeftEdge: false,
+    touchingRightEdge: false,
+  }),
 }));
 
 vi.mock("@react-navigation/native", () => ({

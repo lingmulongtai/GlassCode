@@ -71,6 +71,17 @@ import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-sto
 const PREFERENCES_KEY = "t3code.preferences";
 
 export type TabletNavigationSide = "left" | "right";
+export type TabletPaneOrientation = "portrait" | "landscape";
+
+export interface TabletPaneWidthByOrientation {
+  readonly portrait?: number;
+  readonly landscape?: number;
+}
+
+export interface TabletPaneWidths {
+  readonly sidebar?: TabletPaneWidthByOrientation;
+  readonly inspector?: TabletPaneWidthByOrientation;
+}
 const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -217,6 +228,7 @@ export interface Preferences {
   readonly accentColor?: string | null;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly tabletNavigationSide?: TabletNavigationSide;
+  readonly tabletPaneWidths?: TabletPaneWidths;
   readonly githubDashboardLayouts?: Readonly<Record<string, StoredGitHubDashboardLayout>>;
   readonly lastGitHubLogin?: string;
   readonly baseFontSize?: number;
@@ -356,6 +368,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     themeMode?: MobileThemeMode;
     androidNavigationStyle?: AndroidNavigationStyle;
     tabletNavigationSide?: TabletNavigationSide;
+    tabletPaneWidths?: TabletPaneWidths;
     githubDashboardLayouts?: Readonly<Record<string, StoredGitHubDashboardLayout>>;
     lastGitHubLogin?: string;
     baseFontSize?: number;
@@ -508,6 +521,36 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (parsed.tabletNavigationSide === "left" || parsed.tabletNavigationSide === "right") {
     preferences.tabletNavigationSide = parsed.tabletNavigationSide;
+  }
+  if (typeof parsed.tabletPaneWidths === "object" && parsed.tabletPaneWidths !== null) {
+    const sanitizeOrientationWidths = (
+      value: unknown,
+    ): TabletPaneWidthByOrientation | undefined => {
+      if (typeof value !== "object" || value === null) return undefined;
+      const record = value as Record<string, unknown>;
+      const portrait =
+        typeof record.portrait === "number" && Number.isFinite(record.portrait)
+          ? Math.min(960, Math.max(160, Math.round(record.portrait)))
+          : undefined;
+      const landscape =
+        typeof record.landscape === "number" && Number.isFinite(record.landscape)
+          ? Math.min(960, Math.max(160, Math.round(record.landscape)))
+          : undefined;
+      if (portrait === undefined && landscape === undefined) return undefined;
+      return {
+        ...(portrait !== undefined ? { portrait } : {}),
+        ...(landscape !== undefined ? { landscape } : {}),
+      };
+    };
+    const rawWidths = parsed.tabletPaneWidths as Record<string, unknown>;
+    const sidebar = sanitizeOrientationWidths(rawWidths.sidebar);
+    const inspector = sanitizeOrientationWidths(rawWidths.inspector);
+    if (sidebar !== undefined || inspector !== undefined) {
+      preferences.tabletPaneWidths = {
+        ...(sidebar !== undefined ? { sidebar } : {}),
+        ...(inspector !== undefined ? { inspector } : {}),
+      };
+    }
   }
   if (typeof parsed.githubDashboardLayouts === "object" && parsed.githubDashboardLayouts !== null) {
     const layouts: Record<string, StoredGitHubDashboardLayout> = {};

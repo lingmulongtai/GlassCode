@@ -14,8 +14,13 @@ const SPLIT_SIDEBAR_MIN_WIDTH = 280;
 const SPLIT_SIDEBAR_DEFAULT_MAX_WIDTH = 380;
 
 export const CHAT_CONTENT_MAX_WIDTH = 960;
-// Limit Android reading width for wide foldables and keyboard-open split views.
+// Limit Android reading width for foldables/narrow splits; expand comfortably on full tablets.
 export const ANDROID_READING_MAX_WIDTH = 640;
+export const ANDROID_TABLET_READING_MAX_WIDTH = 860;
+
+export function androidReadingMaxWidth(variant: LayoutVariant): number {
+  return variant === "expanded" ? ANDROID_TABLET_READING_MAX_WIDTH : ANDROID_READING_MAX_WIDTH;
+}
 // min-h-8 uses the 14px rem configured in metro.config.js.
 export const THREAD_WORK_ROW_MIN_HEIGHT = 28;
 

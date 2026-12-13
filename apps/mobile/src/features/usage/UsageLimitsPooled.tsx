@@ -775,59 +775,132 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
               ) : null}
             </View>
-            <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
-              <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
-              <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                <T>
-                  <Var>{remainingPercent(window)}</Var>% left
-                </T>
-              </Text>
-              {window.resetsAt ? (
-                <Text selectable className="text-sm text-foreground-muted">
+            {Platform.OS === "android" ? (
+              <GlassSurface
+                tuningGroup="containers"
+                backdropChannel="wallpaper"
+                cornerRadius={24}
+                blurRadius={16}
+                refraction={0.18}
+                className="gap-3 p-4"
+              >
+                <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
+                <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
                   <T>
-                    Resets{" "}
-                    <Var>
-                      {new Date(window.resetsAt).toLocaleString(undefined, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}
-                    </Var>
+                    <Var>{remainingPercent(window)}</Var>% left
                   </T>
                 </Text>
-              ) : null}
-              {evenPace !== null ? (
-                <Text className="text-sm text-foreground-muted">
-                  <T>
-                    Even pace: <Var>{evenPace}</Var>% left by now
-                  </T>
-                </Text>
-              ) : null}
-              {reset && reset.restoresPercent > 0 ? (
-                <Text className="text-sm text-foreground-muted">
-                  <T>
-                    Restores <Var>{reset.restoresPercent}</Var>% of the pool
-                  </T>
-                </Text>
-              ) : null}
-            </View>
-            <View className="gap-2 rounded-[24px] border-continuous bg-grouped-card p-4">
-              <Text className="text-sm font-t3-medium text-foreground">
-                {account.environments.length
-                  ? gt("Signed in", {
-                      $context: "heading for environments signed in to the account",
-                    })
-                  : gt("Source", { $context: "heading for where account limits come from" })}
-              </Text>
-              {account.environments.length ? (
-                account.environments.map((environment) => (
-                  <Text key={environment.environmentId} className="text-sm text-foreground-muted">
-                    {environment.label}
+                {window.resetsAt ? (
+                  <Text selectable className="text-sm text-foreground-muted">
+                    <T>
+                      Resets{" "}
+                      <Var>
+                        {new Date(window.resetsAt).toLocaleString(undefined, {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </Var>
+                    </T>
                   </Text>
-                ))
-              ) : (
-                <Text className="text-sm text-foreground-muted">{account.sourceLabel}</Text>
-              )}
-            </View>
+                ) : null}
+                {evenPace !== null ? (
+                  <Text className="text-sm text-foreground-muted">
+                    <T>
+                      Even pace: <Var>{evenPace}</Var>% left by now
+                    </T>
+                  </Text>
+                ) : null}
+                {reset && reset.restoresPercent > 0 ? (
+                  <Text className="text-sm text-foreground-muted">
+                    <T>
+                      Restores <Var>{reset.restoresPercent}</Var>% of the pool
+                    </T>
+                  </Text>
+                ) : null}
+              </GlassSurface>
+            ) : (
+              <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+                <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
+                <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
+                  <T>
+                    <Var>{remainingPercent(window)}</Var>% left
+                  </T>
+                </Text>
+                {window.resetsAt ? (
+                  <Text selectable className="text-sm text-foreground-muted">
+                    <T>
+                      Resets{" "}
+                      <Var>
+                        {new Date(window.resetsAt).toLocaleString(undefined, {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </Var>
+                    </T>
+                  </Text>
+                ) : null}
+                {evenPace !== null ? (
+                  <Text className="text-sm text-foreground-muted">
+                    <T>
+                      Even pace: <Var>{evenPace}</Var>% left by now
+                    </T>
+                  </Text>
+                ) : null}
+                {reset && reset.restoresPercent > 0 ? (
+                  <Text className="text-sm text-foreground-muted">
+                    <T>
+                      Restores <Var>{reset.restoresPercent}</Var>% of the pool
+                    </T>
+                  </Text>
+                ) : null}
+              </View>
+            )}
+            {Platform.OS === "android" ? (
+              <GlassSurface
+                tuningGroup="containers"
+                backdropChannel="wallpaper"
+                cornerRadius={24}
+                blurRadius={16}
+                refraction={0.18}
+                className="gap-2 p-4"
+              >
+                <Text className="text-sm font-t3-medium text-foreground">
+                  {account.environments.length
+                    ? gt("Signed in", {
+                        $context: "heading for environments signed in to the account",
+                      })
+                    : gt("Source", { $context: "heading for where account limits come from" })}
+                </Text>
+                {account.environments.length ? (
+                  account.environments.map((environment) => (
+                    <Text key={environment.environmentId} className="text-sm text-foreground-muted">
+                      {environment.label}
+                    </Text>
+                  ))
+                ) : (
+                  <Text className="text-sm text-foreground-muted">{account.sourceLabel}</Text>
+                )}
+              </GlassSurface>
+            ) : (
+              <View className="gap-2 rounded-[24px] border-continuous bg-grouped-card p-4">
+                <Text className="text-sm font-t3-medium text-foreground">
+                  {account.environments.length
+                    ? gt("Signed in", {
+                        $context: "heading for environments signed in to the account",
+                      })
+                    : gt("Source", { $context: "heading for where account limits come from" })}
+                </Text>
+                {account.environments.length ? (
+                  account.environments.map((environment) => (
+                    <Text key={environment.environmentId} className="text-sm text-foreground-muted">
+                      {environment.label}
+                    </Text>
+                  ))
+                ) : (
+                  <Text className="text-sm text-foreground-muted">{account.sourceLabel}</Text>
+                )}
+              </View>
+            )}
             {account.redeem && account.limits.resetCredits ? (
               <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
                 <Text className="text-sm font-t3-medium text-foreground">
