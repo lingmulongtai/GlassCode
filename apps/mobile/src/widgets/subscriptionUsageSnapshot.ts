@@ -1,5 +1,10 @@
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  PROVIDER_DISPLAY_NAMES,
+  type ProviderDriverKind,
+  type UsageProviderKind,
+} from "@t3tools/contracts";
+import {
   collectLimitAccounts,
   collectLimitPools,
   remainingPercent,
@@ -30,6 +35,7 @@ export interface SubscriptionUsageText {
   percentLeft: string;
   windowPercentLeft: string;
   left: string;
+  used?: string;
   notApplicable: string;
   openApp: string;
   noLimits: string;
@@ -57,7 +63,9 @@ export interface SubscriptionUsageSnapshot {
   openUrls?: Readonly<Record<string, string>>;
   text?: SubscriptionUsageText;
   checkedAt: number;
+  publishedAt?: number;
   providers: Array<{
+    driver?: string;
     name: string;
     colors?: { light: string; dark: string };
     detail: string;
@@ -187,6 +195,7 @@ function subscriptionUsageText(
       msg("{window} · {remaining}% left", { window: "{window}", remaining: "{remaining}" }),
     ),
     left: resolve(msg("left", { $context: "follows a bold percentage, as in 40% left" })),
+    used: resolve(msg("used", { $context: "follows a bold percentage, as in 60% used" })),
     notApplicable: resolve(msg("N/A", { $context: "no usage limit for the chosen period" })),
     openApp: resolve(msg("Open {app}", { app: "T3" })),
     noLimits: resolve(msg("No subscription limits available.")),
@@ -220,6 +229,42 @@ function subscriptionUsageText(
   };
 }
 
+const CANONICAL_USAGE_DRIVERS = [
+  "codex",
+  "claudeAgent",
+  "antigravity",
+  "cursor",
+  "opencode",
+  "grok",
+  "pi",
+  "muse",
+] as const;
+
+function driverColorKind(driver: string): UsageProviderKind | null {
+  switch (driver) {
+    case "claudeAgent":
+      return "claude";
+    case "codex":
+    case "antigravity":
+    case "cursor":
+    case "opencode":
+    case "grok":
+    case "pi":
+    case "muse":
+      return driver;
+    default:
+      return null;
+  }
+}
+
+function driverDisplayName(driver: string): string {
+  const known = PROVIDER_DISPLAY_NAMES[driver as ProviderDriverKind];
+  if (known) return known;
+  if (driver === "codex") return "Codex";
+  if (driver === "claudeAgent") return "Claude";
+  return driver.length > 0 ? `${driver.charAt(0).toUpperCase()}${driver.slice(1)}` : driver;
+}
+
 function subscriptionUsageProps(
   accounts: readonly LimitAccount[],
   now: number,
@@ -228,83 +273,95 @@ function subscriptionUsageProps(
   resolve: MessageResolver,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
+  const discoveredDrivers = new Set<string>();
+  for (const driver of CANONICAL_USAGE_DRIVERS) {
+    if (configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver)) {
+      discoveredDrivers.add(driver);
+    }
+  }
+  for (const driver of configuredDrivers) {
+    discoveredDrivers.add(driver);
+  }
+  for (const account of accounts) {
+    discoveredDrivers.add(account.driver);
+  }
+  const orderedDrivers = [...discoveredDrivers];
   const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
+    .filter((account) => discoveredDrivers.has(account.driver))
     .map((account) => Date.parse(account.limits.checkedAt));
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const)
-      .filter(
-        (driver) =>
-          configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
-      )
-      .map((driver) => {
-        const pool = pools.find((candidate) => candidate.driver === driver);
-        const name = driver === "codex" ? "Codex" : "Claude";
-        const kind = driver === "codex" ? "codex" : "claude";
-        const colors = { light: providerColors("light")[kind], dark: providerColors("dark")[kind] };
-        if (!pool)
-          return {
-            name,
-            colors,
-            detail: resolve(msg("No limits available")),
-            windows: [],
-            expiresAt: 0,
-            totalWindows: 0,
-          };
-        const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
-        const expiresAt = Math.min(
-          checkedAt + SNAPSHOT_MAX_AGE,
-          ...pool.windows.flatMap((window) =>
-            window.resets.filter(isUpcoming).map((reset) => reset.at),
-          ),
-        );
-        const fresh = Number.isFinite(expiresAt) && expiresAt > now;
-        const sortedWindows = [...pool.windows].sort(
-          (a, b) => a.remainingPercent - b.remainingPercent,
-        );
-        const selectedWindows = [
-          ...new Set([
-            sortedWindows.find((window) => window.kind === "session"),
-            sortedWindows.find((window) => window.kind === "weekly"),
-            ...sortedWindows,
-          ]),
-        ]
-          .filter((window) => window !== undefined)
-          .slice(0, maxWindowsPerProvider)
-          .sort((a, b) => a.remainingPercent - b.remainingPercent);
+    providers: orderedDrivers.map((driver) => {
+      const pool = pools.find((candidate) => candidate.driver === driver);
+      const name = driverDisplayName(driver);
+      const colorKind = driverColorKind(driver);
+      const colors = colorKind
+        ? { light: providerColors("light")[colorKind], dark: providerColors("dark")[colorKind] }
+        : { light: "#2f6bff", dark: "#6e9bff" };
+      if (!pool)
         return {
+          driver,
           name,
           colors,
-          detail: !fresh
-            ? resolve(msg("Open {app} to refresh", { app: "T3" }))
-            : pool.accounts.length > 1
-              ? resolve(
-                  msg(
-                    "{count, plural, one {{count} account · pooled} other {{count} accounts · pooled}}",
-                    {
-                      count: pool.accounts.length,
-                    },
-                  ),
-                )
-              : resolve(msg("Subscription remaining")),
-          expiresAt: fresh ? expiresAt : 0,
-          totalWindows: fresh ? pool.windows.length : 0,
-          windows: fresh
-            ? selectedWindows.map((window) => ({
-                kind: window.kind,
-                label: window.label,
-                remaining: Math.round(window.remainingPercent),
-                reset: window.resets[0]
-                  ? isUpcoming(window.resets[0])
-                    ? resolve(msg("Next reset {time}", { time: resetTime(window.resets[0].at) }))
-                    : resolve(msg("Reset {time}", { time: resetTime(window.resets[0].at) }))
-                  : resolve(msg("Reset time unavailable")),
-                accounts: widgetAccounts(window, resolve),
-              }))
-            : [],
+          detail: resolve(msg("No limits available")),
+          windows: [],
+          expiresAt: 0,
+          totalWindows: 0,
         };
-      }),
+      const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
+      const expiresAt = Math.min(
+        checkedAt + SNAPSHOT_MAX_AGE,
+        ...pool.windows.flatMap((window) =>
+          window.resets.filter(isUpcoming).map((reset) => reset.at),
+        ),
+      );
+      const fresh = Number.isFinite(expiresAt) && expiresAt > now;
+      const sortedWindows = [...pool.windows].sort(
+        (a, b) => a.remainingPercent - b.remainingPercent,
+      );
+      const selectedWindows = [
+        ...new Set([
+          sortedWindows.find((window) => window.kind === "session"),
+          sortedWindows.find((window) => window.kind === "weekly"),
+          ...sortedWindows,
+        ]),
+      ]
+        .filter((window) => window !== undefined)
+        .slice(0, maxWindowsPerProvider)
+        .sort((a, b) => a.remainingPercent - b.remainingPercent);
+      return {
+        driver,
+        name,
+        colors,
+        detail: !fresh
+          ? resolve(msg("Open {app} to refresh", { app: "T3" }))
+          : pool.accounts.length > 1
+            ? resolve(
+                msg(
+                  "{count, plural, one {{count} account · pooled} other {{count} accounts · pooled}}",
+                  {
+                    count: pool.accounts.length,
+                  },
+                ),
+              )
+            : resolve(msg("Subscription remaining")),
+        expiresAt: fresh ? expiresAt : 0,
+        totalWindows: fresh ? pool.windows.length : 0,
+        windows: fresh
+          ? selectedWindows.map((window) => ({
+              kind: window.kind,
+              label: window.label,
+              remaining: Math.round(window.remainingPercent),
+              reset: window.resets[0]
+                ? isUpcoming(window.resets[0])
+                  ? resolve(msg("Next reset {time}", { time: resetTime(window.resets[0].at) }))
+                  : resolve(msg("Reset {time}", { time: resetTime(window.resets[0].at) }))
+                : resolve(msg("Reset time unavailable")),
+              accounts: widgetAccounts(window, resolve),
+            }))
+          : [],
+      };
+    }),
   };
 }
 

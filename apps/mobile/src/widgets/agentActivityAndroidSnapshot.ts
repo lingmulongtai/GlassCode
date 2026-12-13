@@ -12,6 +12,7 @@ import { AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS } from "./agentActivityWidgetTimel
 import type { WidgetTheme } from "./widgetTheme";
 
 export const MAX_ANDROID_AGENT_WIDGET_ROWS = 7;
+export const MAX_ANDROID_AGENT_STORED_ROWS = 16;
 export const ANDROID_AGENT_RECENT_OUTCOME_WINDOW_MS = 2 * 60 * 60_000;
 
 export type AndroidAgentThreadRow = Pick<
@@ -39,6 +40,7 @@ export type AndroidAgentProjectRow = Pick<OrchestrationProjectShell, "id" | "tit
 
 export interface AndroidAgentActivitySource {
   readonly environmentId: EnvironmentId;
+  readonly environmentLabel?: string;
   readonly threads: ReadonlyArray<AndroidAgentThreadRow> | null;
   readonly projects?: ReadonlyArray<AndroidAgentProjectRow> | null;
 }
@@ -46,14 +48,19 @@ export interface AndroidAgentActivitySource {
 export interface AndroidAgentActivityRow {
   readonly id: string;
   readonly environmentId: string;
+  readonly environmentLabel?: string;
   readonly threadId: string;
+  readonly projectKey?: string;
   readonly projectTitle: string;
   readonly threadTitle: string;
   readonly phase: AgentActivityPhase;
   readonly status: string;
+  readonly model?: string;
+  readonly provider?: string;
   readonly updatedAtMs: number;
   readonly relativeTime: string;
   readonly deepLink: string;
+  readonly launchUrl?: string;
 }
 
 export interface AndroidAgentActivityCounts {
@@ -184,16 +191,20 @@ export function buildAndroidAgentActivitySnapshot(input: {
     input.recentOutcomeWindowMs ?? ANDROID_AGENT_RECENT_OUTCOME_WINDOW_MS;
   const maxRows = Math.max(
     1,
-    Math.min(MAX_ANDROID_AGENT_WIDGET_ROWS, input.maxRows ?? MAX_ANDROID_AGENT_WIDGET_ROWS),
+    Math.min(MAX_ANDROID_AGENT_STORED_ROWS, input.maxRows ?? MAX_ANDROID_AGENT_WIDGET_ROWS),
   );
 
   const candidates: Array<{
     readonly environmentId: string;
+    readonly environmentLabel: string;
     readonly threadId: string;
+    readonly projectKey: string;
     readonly projectTitle: string;
     readonly threadTitle: string;
     readonly phase: AgentActivityPhase;
     readonly status: string;
+    readonly model: string;
+    readonly provider: string;
     readonly updatedAtMs: number;
     readonly relativeTime: string;
     readonly deepLink: string;
@@ -236,13 +247,19 @@ export function buildAndroidAgentActivitySnapshot(input: {
         continue;
       }
 
+      const model = thread.modelSelection?.model ?? "";
+      const provider = thread.modelSelection?.instanceId ?? "";
       candidates.push({
         environmentId: source.environmentId,
+        environmentLabel: source.environmentLabel ?? "",
         threadId: thread.id,
+        projectKey: `${source.environmentId}:${thread.projectId}`,
         projectTitle,
         threadTitle: thread.title.trim() || resolve(msg("Untitled thread")),
         phase: awareness.phase,
         status: phaseStatusLabel(awareness.phase, resolve),
+        model,
+        provider,
         updatedAtMs,
         relativeTime: formatRelativeWidgetTime(updatedAtMs, input.now, resolve),
         deepLink: awareness.deepLink,
@@ -320,8 +337,9 @@ export function buildAndroidAgentActivitySnapshot(input: {
   const openUrls: Record<string, string> = { "*": input.appUrl };
   const rows: AndroidAgentActivityRow[] = candidates.slice(0, maxRows).map((row, index) => {
     const id = `row-${index}`;
-    openUrls[id] = buildThreadLaunchUrl(input.appUrl, row.environmentId, row.threadId);
-    return { id, ...row };
+    const launchUrl = buildThreadLaunchUrl(input.appUrl, row.environmentId, row.threadId);
+    openUrls[id] = launchUrl;
+    return { id, ...row, launchUrl };
   });
 
   const hasInFlight = rows.some((row) => isInFlightPhase(row.phase));
@@ -423,11 +441,15 @@ export function areAndroidAgentActivitySnapshotsEqual(
     if (
       a.id !== b.id ||
       a.environmentId !== b.environmentId ||
+      a.environmentLabel !== b.environmentLabel ||
       a.threadId !== b.threadId ||
+      a.projectKey !== b.projectKey ||
       a.projectTitle !== b.projectTitle ||
       a.threadTitle !== b.threadTitle ||
       a.phase !== b.phase ||
       a.status !== b.status ||
+      a.model !== b.model ||
+      a.provider !== b.provider ||
       a.relativeTime !== b.relativeTime ||
       a.deepLink !== b.deepLink
     ) {

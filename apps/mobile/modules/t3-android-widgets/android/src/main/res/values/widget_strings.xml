@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glasscode_usage_widget_label">Subscription usage</string>
+  <string name="glasscode_usage_widget_description">Track Claude, Codex, Antigravity, and other quotas at a glance.</string>
+  <string name="glasscode_agents_widget_label">Agents</string>
+  <string name="glasscode_agents_widget_description">Monitor running, waiting, and recently finished GlassCode agents.</string>
+</resources>

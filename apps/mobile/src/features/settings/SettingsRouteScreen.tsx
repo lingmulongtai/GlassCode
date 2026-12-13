@@ -308,7 +308,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page("SettingsOrganization", "gearshape", gt("General")),
         page("SettingsAppearance", "paintbrush", gt("Appearance")),
         ...(Platform.OS === "android"
-          ? [page("SettingsDevGlass", "slider.horizontal.3", gt("Dev glass tuning"))]
+          ? [
+              page("SettingsWidgets", "square.grid.2x2", gt("Widgets")),
+              page("SettingsDevGlass", "slider.horizontal.3", gt("Dev glass tuning")),
+            ]
           : []),
         page("SettingsThreadRows", "text.alignleft", gt("Thread rows")),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Chat")),

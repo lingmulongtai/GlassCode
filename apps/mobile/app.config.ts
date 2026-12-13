@@ -157,7 +157,9 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
     enablePushNotifications: true,
     // Frequent updates need the iOS entitlement to avoid early throttling.
     frequentUpdates: true,
-    enableAndroid: true,
+    // Android widgets are rendered natively via modules/t3-android-widgets (Glance) so each
+    // appWidgetId supports independent styling, One UI sizing, and long-press configuration.
+    enableAndroid: false,
     widgets: [
       {
         name: "SubscriptionUsage",
@@ -518,6 +520,7 @@ const config: ExpoConfig = {
     ["expo-sensors", { motionPermission: false }],
     // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
+    "./plugins/withAndroidGlassWidgets.cjs",
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
     "./plugins/withAndroidInputBackground.cjs",

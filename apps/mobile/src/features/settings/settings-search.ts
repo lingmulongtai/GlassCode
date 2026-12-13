@@ -71,6 +71,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg("animation speed", { $context: "settings search keyword" }),
     msg("glass tuning", { $context: "settings search keyword" }),
   ],
+  SettingsWidgets: [
+    msg("home screen widgets", { $context: "settings search keyword" }),
+    msg("widget style", { $context: "settings search keyword" }),
+    msg("widget opacity", { $context: "settings search keyword" }),
+    msg("usage widget", { $context: "settings search keyword" }),
+    msg("agents widget", { $context: "settings search keyword" }),
+    "one ui",
+  ],
   SettingsThreadRows: [
     msg("thread list", { $context: "settings search keyword" }),
     msg("layout", { $context: "settings search keyword" }),

@@ -1,7 +1,14 @@
 import type { MessageResolver } from "../i18n/messages";
-import type { AndroidAgentActivitySource } from "./agentActivityAndroidSnapshot";
+import type {
+  AndroidAgentActivitySnapshot,
+  AndroidAgentActivitySource,
+} from "./agentActivityAndroidSnapshot";
 import type { AgentActivityWidgetSource } from "./agentActivityWidgetTimeline";
 import type { WidgetTheme } from "./widgetTheme";
+
+export function getLatestAndroidAgentSnapshot(): AndroidAgentActivitySnapshot | null {
+  return null;
+}
 
 export async function publishAgentActivityWidget(
   _source: AgentActivityWidgetSource,

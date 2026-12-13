@@ -26,9 +26,14 @@ import type {
   WidgetLimitAccount,
 } from "./subscriptionUsageSnapshot";
 
-export function SubscriptionUsage(props: SubscriptionUsageProps, environment: WidgetEnvironment) {
+export function SubscriptionUsage(
+  publishedProps: SubscriptionUsageProps,
+  environment: WidgetEnvironment,
+) {
   "widget";
   // The widget runtime evaluates this function without the app's module scope.
+  // Before the app publishes its first snapshot, expo-widgets passes `undefined`.
+  const props = (publishedProps ?? {}) as Partial<SubscriptionUsageProps>;
   const now = Date.now();
   const mode = props.theme?.mode;
   const appearance =
@@ -95,13 +100,11 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
 
   const sections: ProviderSection[] = providers.map((provider) => {
     const color = provider.colors?.[appearance] ?? colors.onSurface;
-    const stale =
-      provider.windows.length > 0 && provider.expiresAt > 0 && now >= provider.expiresAt;
-    if (stale || provider.windows.length === 0) {
+    if (provider.windows.length === 0) {
       return {
         name: provider.name,
         color,
-        note: stale ? text.refresh : provider.detail,
+        note: provider.detail,
         windows: [],
         dropped: 0,
       };

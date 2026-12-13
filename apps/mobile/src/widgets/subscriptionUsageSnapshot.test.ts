@@ -217,6 +217,32 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
+  it("includes Antigravity and other configured providers with limits beyond Codex and Claude", () => {
+    const antigravity = provider({
+      instanceId: ProviderInstanceId.make("antigravity-1"),
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, usedPercent: 18 }],
+      },
+    });
+    const cursor = provider({
+      instanceId: ProviderInstanceId.make("cursor-1"),
+      driver: ProviderDriverKind.make("cursor"),
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, usedPercent: 35 }],
+      },
+    });
+    const snapshot = buildSubscriptionUsageSnapshot(presentations([antigravity, cursor]), deepLink);
+    expect(snapshot.checkedAt).toBe(now);
+    expect(snapshot.providers.map((entry) => [entry.driver, entry.name])).toEqual([
+      ["antigravity", "Antigravity"],
+      ["cursor", "Cursor"],
+    ]);
+    expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(82);
+    expect(snapshot.text?.used).toBe("used");
+  });
 });
 
 describe("subscription widget expiry", () => {
