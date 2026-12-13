@@ -224,4 +224,72 @@ describe("SubscriptionUsage.android", () => {
     expect(collectGlanceViolations(small)).toEqual([]);
     expect(JSON.stringify(small)).toContain("more in T3");
   });
+
+  it("handles undefined props before first publish and preserves windows after expiry", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now + 60 * 60_000);
+
+    const beforeFirstPublish = SubscriptionUsage(
+      undefined as unknown as Parameters<typeof SubscriptionUsage>[0],
+      {
+        colorScheme: "dark",
+        width: 250,
+        height: 180,
+        configuration: undefined,
+      },
+    );
+    expect(collectGlanceViolations(beforeFirstPublish)).toEqual([]);
+    expect(JSON.stringify(beforeFirstPublish)).toContain('"Usage"');
+
+    const snapshot = buildSubscriptionUsageSnapshot(
+      new Map([
+        [
+          EnvironmentId.make("env-1"),
+          {
+            entry: { target: { label: "Local" } },
+            serverConfig: {
+              providers: [
+                {
+                  instanceId: ProviderInstanceId.make("antigravity-1"),
+                  driver: ProviderDriverKind.make("antigravity"),
+                  enabled: true,
+                  installed: true,
+                  version: null,
+                  status: "ready" as const,
+                  auth: { status: "authenticated" as const, email: "a@example.com" },
+                  checkedAt,
+                  models: [],
+                  slashCommands: [],
+                  skills: [],
+                  usageLimits: {
+                    checkedAt,
+                    windows: [
+                      {
+                        id: "session",
+                        kind: "session" as const,
+                        label: "Session",
+                        usedPercent: 25,
+                        resetsAt: "2026-09-05T15:00:00.000Z",
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      ]),
+      "glasscode://settings/usage?tab=limits",
+    );
+
+    const staleTree = SubscriptionUsage(snapshot, {
+      colorScheme: "dark",
+      width: 320,
+      height: 200,
+      configuration: undefined,
+    });
+    const serialized = JSON.stringify(staleTree);
+    expect(serialized).toContain("Antigravity");
+    expect(serialized).toContain("75%");
+  });
 });
