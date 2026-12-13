@@ -363,5 +363,53 @@ class GlassMotionMathTest {
       styleBottomLeftDp = 10f, // 20px
     )
     assertEquals(GlassCornerRadiiPx(40f, 36f, 0f, 20f), animated)
+
+    // When animatedProps updates cornerRadius, preferPropOverStyle wins over static style.borderRadius.
+    val fromAnimatedProp = resolveGlassCornerRadiiPx(
+      widthPx = 200f,
+      heightPx = 100f,
+      density = 2f,
+      fallbackCornerDp = 14f,
+      propTopLeftDp = null,
+      propTopRightDp = null,
+      propBottomRightDp = null,
+      propBottomLeftDp = null,
+      styleTopLeftDp = 24f,
+      styleTopRightDp = 24f,
+      styleBottomRightDp = 24f,
+      styleBottomLeftDp = 24f,
+      preferPropOverStyle = true,
+    )
+    assertEquals(GlassCornerRadiiPx(28f, 28f, 28f, 28f), fromAnimatedProp)
+  }
+
+  @Test
+  fun cornerRadiusTrackerLetsMostRecentPropOrStyleAnimationWin() {
+    val tracker = GlassCornerRadiusTracker(24f)
+
+    // Initial mount: prop initializes to 24dp, style has 20dp -> style wins on mount.
+    tracker.onPropUniformCornerRadius(24f)
+    tracker.observeStyleRadii(20f, 20f, 20f, 20f)
+    assertFalse(tracker.preferPropOverStyle)
+
+    // Reanimated animatedProps drives cornerRadius -> 14dp while static style stays 20dp.
+    tracker.onPropUniformCornerRadius(14f)
+    assertTrue(tracker.preferPropOverStyle)
+    tracker.observeStyleRadii(20f, 20f, 20f, 20f)
+    assertTrue(tracker.preferPropOverStyle)
+
+    // Subsequent animatedStyle updates borderRadius -> 18dp -> live style takes priority.
+    tracker.observeStyleRadii(18f, 18f, 18f, 18f)
+    assertFalse(tracker.preferPropOverStyle)
+
+    // Next animatedProps tick drives cornerRadius -> 22dp -> prop takes priority again.
+    tracker.onPropUniformCornerRadius(22f)
+    assertTrue(tracker.preferPropOverStyle)
+
+    // Non-finite values are ignored without flipping priority.
+    tracker.observeStyleRadii(16f, 16f, 16f, 16f)
+    assertFalse(tracker.preferPropOverStyle)
+    tracker.onPropUniformCornerRadius(Float.NaN)
+    assertFalse(tracker.preferPropOverStyle)
   }
 }
