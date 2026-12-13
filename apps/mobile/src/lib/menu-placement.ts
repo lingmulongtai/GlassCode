@@ -24,6 +24,12 @@ export function deriveMenuHorizontalPlacement(input: {
   return { left, width };
 }
 
+export type MenuVerticalPlacement = {
+  readonly maxHeight: number;
+  readonly top?: number;
+  readonly bottom?: number;
+};
+
 /** In the overlay's coordinates; `bottom` is measured up from the overlay's bottom edge. */
 export function deriveMenuVerticalPlacement(input: {
   readonly anchorY: number;
@@ -33,7 +39,7 @@ export function deriveMenuVerticalPlacement(input: {
   readonly gap: number;
   readonly margin: number;
   readonly minHeight: number;
-}) {
+}): MenuVerticalPlacement {
   const usableBottom = input.overlayHeight - input.keyboardInset;
   const spaceBelow = usableBottom - (input.anchorY + input.anchorHeight) - input.gap - input.margin;
   const spaceAbove = input.anchorY - input.gap - input.margin;
@@ -57,7 +63,7 @@ export type MenuTransformOrigin = {
   readonly y: number;
 };
 
-/** Normalized [0..1] scale pivot aligned with the anchor corner or edge the menu opens from. */
+/** Normalized [0..1] anchor alignment along the menu's width and emergence edge. */
 export function deriveMenuTransformOrigin(input: {
   readonly anchorX: number;
   readonly anchorY: number;
@@ -65,11 +71,7 @@ export function deriveMenuTransformOrigin(input: {
   readonly anchorHeight: number;
   readonly menuLeft: number;
   readonly menuWidth: number;
-  readonly verticalPlacement: {
-    readonly maxHeight: number;
-    readonly top?: number;
-    readonly bottom?: number;
-  };
+  readonly verticalPlacement: MenuVerticalPlacement;
 }): MenuTransformOrigin {
   const anchorCenterX = input.anchorX + input.anchorWidth / 2;
   const x =
