@@ -1,0 +1,12 @@
+-keep class expo.modules.t3androidwidgets.T3AndroidWidgetsModule { *; }
+-keep class expo.modules.t3androidwidgets.GlassCodeUsageWidgetReceiver { *; }
+-keep class expo.modules.t3androidwidgets.GlassCodeAgentsWidgetReceiver { *; }
+-keep class * extends expo.modules.t3androidwidgets.GlassCodeUsageWidgetReceiver { <init>(); }
+-keep class * extends expo.modules.t3androidwidgets.GlassCodeAgentsWidgetReceiver { <init>(); }
+-keep class expo.modules.t3androidwidgets.RefreshWidgetAction { *; }
+-keep class expo.modules.t3androidwidgets.WidgetConfigureActivity { *; }
+-keep class expo.modules.t3androidwidgets.WidgetHeadlessRefreshService { *; }
+-keep class expo.modules.t3androidwidgets.WidgetBootReceiver { *; }
+-keep class expo.modules.t3androidwidgets.WidgetRefreshWorker { *; }
+-keep class * extends androidx.glance.appwidget.action.ActionCallback { <init>(); }
+-keep class * extends androidx.work.CoroutineWorker { <init>(android.content.Context, androidx.work.WorkerParameters); }

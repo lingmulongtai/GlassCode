@@ -1,0 +1,44 @@
+buildscript {
+  repositories { mavenCentral() }
+  dependencies {
+    classpath("org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:${kotlinVersion}")
+  }
+}
+
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+group = 'com.lingmulongtai.glasscode.androidwidgets'
+version = '0.1.0'
+
+android {
+  namespace 'expo.modules.t3androidwidgets'
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+
+  buildFeatures {
+    compose true
+  }
+
+  testOptions {
+    unitTests.includeAndroidResources = true
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation 'com.facebook.react:react-android'
+  implementation 'androidx.core:core-ktx:1.15.0'
+  implementation 'androidx.compose.ui:ui-android:1.10.6'
+  implementation 'androidx.glance:glance:1.2.0'
+  implementation 'androidx.glance:glance-appwidget:1.2.0'
+  implementation 'androidx.work:work-runtime-ktx:2.10.5'
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.robolectric:robolectric:4.16.1'
+}
