@@ -6,7 +6,7 @@ const RECEIVERS = [
   {
     className: "SubscriptionUsageProvider",
     superClass: "GlassCodeUsageWidgetReceiver",
-    labelRes: "@string/glasscode_widget_usage_name",
+    labelRes: "@string/glasscode_usage_widget_label",
     xmlName: "glasscode_usage_widget_info",
     kind: "usage",
     xmlContent: `<?xml version="1.0" encoding="utf-8"?>
@@ -21,7 +21,7 @@ const RECEIVERS = [
   android:initialLayout="@layout/glasscode_widget_initial_loading"
   android:previewLayout="@layout/glasscode_widget_preview_usage"
   android:previewImage="@drawable/glasscode_widget_preview_usage_img"
-  android:description="@string/glasscode_widget_usage_description"
+  android:description="@string/glasscode_usage_widget_description"
   android:configure="expo.modules.t3androidwidgets.WidgetConfigureActivity"
   android:widgetFeatures="reconfigurable|configuration_optional"
   android:resizeMode="horizontal|vertical"
@@ -31,7 +31,7 @@ const RECEIVERS = [
   {
     className: "AgentActivityProvider",
     superClass: "GlassCodeAgentsWidgetReceiver",
-    labelRes: "@string/glasscode_widget_agents_name",
+    labelRes: "@string/glasscode_agents_widget_label",
     xmlName: "glasscode_agents_widget_info",
     kind: "agents",
     xmlContent: `<?xml version="1.0" encoding="utf-8"?>
@@ -46,7 +46,7 @@ const RECEIVERS = [
   android:initialLayout="@layout/glasscode_widget_initial_loading"
   android:previewLayout="@layout/glasscode_widget_preview_agents"
   android:previewImage="@drawable/glasscode_widget_preview_agents_img"
-  android:description="@string/glasscode_widget_agents_description"
+  android:description="@string/glasscode_agents_widget_description"
   android:configure="expo.modules.t3androidwidgets.WidgetConfigureActivity"
   android:widgetFeatures="reconfigurable|configuration_optional"
   android:resizeMode="horizontal|vertical"
