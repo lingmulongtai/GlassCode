@@ -352,7 +352,9 @@ function UsageScreen(props: {
                     gt("System", { $context: "usage view tab, live computer stats" }),
                   subtitle:
                     environments.length > 0
-                      ? gt("{count} environments", { count: environments.length })
+                      ? gt("{count, plural, one {{count} environment} other {{count} environments}}", {
+                          count: environments.length,
+                        })
                       : gt("Live computer stats"),
                   icon: "desktopcomputer",
                   selected: view === "system",
