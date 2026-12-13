@@ -3,10 +3,17 @@ import { Atom } from "effect/reactivity";
 import { useLocale, useMessages } from "gt-react-native";
 import * as Linking from "expo-linking";
 import { useEffect, useEffectEvent } from "react";
-import { Platform } from "react-native";
+import { AppRegistry, Platform } from "react-native";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { environmentCatalog } from "../connection/catalog";
+import { m, type MessageResolver } from "../i18n/messages";
+import { appAtomRegistry } from "../state/atom-registry";
 import { environmentPresentations } from "../state/presentation";
+import {
+  refreshNativeWidget,
+  subscribeAndroidWidgetRefreshRequests,
+  syncNativeWidgetAppContext,
+} from "./androidWidgetBridge";
 import { republishAgentActivityWidget } from "./publishAgentActivityWidget";
 import { publishSubscriptionUsage } from "./publishSubscriptionUsage";
 import {
@@ -15,8 +22,40 @@ import {
   type SubscriptionUsageText,
   type WidgetLimitAccount,
 } from "./subscriptionUsageSnapshot";
+import { triggerImmediateSubscriptionUsageRefresh } from "./useSubscriptionUsage";
 import { createWidgetTheme } from "./widgetTheme";
-import type { MessageResolver } from "../i18n/messages";
+
+const ANDROID_HEADLESS_WIDGET_REFRESH_TASK = "GlassCodeWidgetRefresh";
+let headlessTaskRegistered = false;
+
+function registerAndroidWidgetHeadlessRefreshTask(): void {
+  if (headlessTaskRegistered || Platform.OS !== "android") return;
+  if (typeof AppRegistry?.registerHeadlessTask !== "function") return;
+  headlessTaskRegistered = true;
+  AppRegistry.registerHeadlessTask(
+    ANDROID_HEADLESS_WIDGET_REFRESH_TASK,
+    () => async (data?: { kind?: string; appWidgetId?: number }) => {
+      try {
+        await triggerImmediateSubscriptionUsageRefresh();
+        const usageSnapshot = buildSubscriptionUsageSnapshot(
+          appAtomRegistry.get(environmentPresentations.presentationsWithProvidersAtom),
+          Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
+          Infinity,
+          m,
+        );
+        await publishSubscriptionUsage(usageSnapshot);
+        await republishAgentActivityWidget(m);
+        if (typeof data?.appWidgetId === "number" && data.appWidgetId > 0) {
+          await refreshNativeWidget(data.appWidgetId, data.kind === "usage" ? "usage" : "agents");
+        }
+      } catch (error: unknown) {
+        console.warn("Headless Android widget refresh failed", error);
+      }
+    },
+  );
+}
+
+registerAndroidWidgetHeadlessRefreshTask();
 
 function areWidgetAccountsEqual(
   left: ReadonlyArray<WidgetLimitAccount> | undefined,
@@ -60,6 +99,7 @@ function areSubscriptionUsageTextEqual(
     left.percentLeft !== right.percentLeft ||
     left.windowPercentLeft !== right.windowPercentLeft ||
     left.left !== right.left ||
+    left.used !== right.used ||
     left.notApplicable !== right.notApplicable ||
     left.openApp !== right.openApp ||
     left.noLimits !== right.noLimits ||
@@ -95,6 +135,7 @@ function areSubscriptionUsageSnapshotsEqual(
     const lp = left.providers[p]!;
     const rp = right.providers[p]!;
     if (
+      lp.driver !== rp.driver ||
       lp.name !== rp.name ||
       lp.detail !== rp.detail ||
       lp.expiresAt !== rp.expiresAt ||
@@ -200,5 +241,45 @@ export function SubscriptionUsageCoordinator() {
       androidAppearance,
     ],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs app deep-link scheme and primary accent color to native Android widgets
+  useEffect(() => {
+    if (Platform.OS !== "android" || !appearanceReady) return;
+    const rawUrl = Linking.createURL("/");
+    const scheme = rawUrl.split("://")[0] || "glasscode";
+    const accentHex = themeVariablesByAppearance[themeAppearance]["--color-primary"];
+    void syncNativeWidgetAppContext(scheme, accentHex).catch(() => {});
+  }, [appearanceReady, themeAppearance, themeVariablesByAppearance]);
+
+  const handleWidgetRefreshRequest = useEffectEvent(() => {
+    void triggerImmediateSubscriptionUsageRefresh()
+      .then(async () => {
+        const widgetTheme = appearanceReady
+          ? createWidgetTheme(themeMode, themeVariablesByAppearance)
+          : undefined;
+        const freshSnapshot = buildSubscriptionUsageSnapshot(
+          appAtomRegistry.get(environmentPresentations.presentationsWithProvidersAtom),
+          Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
+          Infinity,
+          resolve,
+        );
+        await publishSubscriptionUsage({
+          ...freshSnapshot,
+          publishedAt: Date.now(),
+          ...(widgetTheme ? { theme: widgetTheme } : {}),
+        });
+        await republishAgentActivityWidget(resolve, widgetTheme);
+      })
+      .catch((error: unknown) => {
+        console.warn("Could not refresh Android widgets on demand", error);
+      });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- responds to native tap-to-refresh events emitted by Android home-screen widgets
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    return subscribeAndroidWidgetRefreshRequests(() => {
+      handleWidgetRefreshRequest();
+    });
+  }, []);
   return null;
 }

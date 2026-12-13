@@ -1,11 +1,15 @@
 import { requireOptionalNativeModule } from "expo";
 import * as Linking from "expo-linking";
 
+import { environmentCatalog } from "../connection/catalog";
 import { m, type MessageResolver } from "../i18n/messages";
+import { appAtomRegistry } from "../state/atom-registry";
+import { publishNativeAgentsSnapshot } from "./androidWidgetBridge";
 import type { AgentActivityWidgetSource } from "./agentActivityWidgetTimeline";
 import {
   areAndroidAgentActivitySnapshotsEqual,
   buildAndroidAgentActivitySnapshot,
+  MAX_ANDROID_AGENT_STORED_ROWS,
   type AndroidAgentActivitySnapshot,
   type AndroidAgentActivitySource,
 } from "./agentActivityAndroidSnapshot";
@@ -14,37 +18,86 @@ import type { WidgetTheme } from "./widgetTheme";
 let latestSources: ReadonlyArray<AndroidAgentActivitySource> = [];
 let latestTheme: WidgetTheme | undefined;
 let latestResolve: MessageResolver = m;
+let latestSnapshot: AndroidAgentActivitySnapshot | null = null;
+let lastPublished: AndroidAgentActivitySnapshot | null = null;
+let publishGeneration = 0;
+
+export function getLatestAndroidAgentSnapshot(): AndroidAgentActivitySnapshot | null {
+  return latestSnapshot;
+}
+
+export function resetAndroidAgentPublishStateForTests(): void {
+  latestSources = [];
+  latestTheme = undefined;
+  latestResolve = m;
+  latestSnapshot = null;
+  lastPublished = null;
+  publishGeneration = 0;
+}
 
 async function writeAndroidAgentActivityWidget(snapshot: AndroidAgentActivitySnapshot) {
+  const publishedNatively = await publishNativeAgentsSnapshot(snapshot);
+  if (publishedNatively) return;
+
   if (!requireOptionalNativeModule("ExpoWidgets")) return;
   const { default: widget } = await import("./AgentActivityWidget.android");
   widget.updateSnapshot(snapshot);
-  // Android lacks timelines; alarms re-render snapshots at staleness to mark working rows out of date.
   requireOptionalNativeModule<{ schedule: (name: string, deadlines: number[]) => void }>(
     "T3WidgetExpiry",
   )?.schedule("AgentActivity", snapshot.staleAt > 0 ? [snapshot.staleAt] : []);
 }
 
-let lastPublished: AndroidAgentActivitySnapshot | null = null;
-
 // No timer throttle: RN Android timers stall in the background, which would drop the final
-// "done" update. Content equality already limits writes to real changes.
-function publishIfChanged(snapshot: AndroidAgentActivitySnapshot) {
-  if (lastPublished !== null && areAndroidAgentActivitySnapshotsEqual(lastPublished, snapshot)) {
+// "done" update. Only mark lastPublished after the native write actually succeeds so transient
+// startup/binder errors never wedge future retries.
+async function publishIfChanged(
+  snapshot: AndroidAgentActivitySnapshot,
+  force = false,
+): Promise<void> {
+  latestSnapshot = snapshot;
+  if (
+    !force &&
+    lastPublished !== null &&
+    areAndroidAgentActivitySnapshotsEqual(lastPublished, snapshot)
+  ) {
     return;
   }
-  lastPublished = snapshot;
-  void writeAndroidAgentActivityWidget(snapshot).catch((error: unknown) => {
+  const generation = ++publishGeneration;
+  try {
+    await writeAndroidAgentActivityWidget(snapshot);
+    if (generation === publishGeneration) {
+      lastPublished = snapshot;
+    }
+  } catch (error: unknown) {
     console.warn("Could not update Android agent activity widget", error);
-  });
+  }
+}
+
+function enrichSourcesWithEnvironmentLabels(
+  sources: ReadonlyArray<AndroidAgentActivitySource>,
+): ReadonlyArray<AndroidAgentActivitySource> {
+  const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+  const labelByEnv = new Map<string, string>();
+  for (const [environmentId, entry] of catalog.entries ?? []) {
+    labelByEnv.set(environmentId, entry.target.label);
+  }
+  return sources.map((source) =>
+    source.environmentLabel
+      ? source
+      : {
+          ...source,
+          environmentLabel: labelByEnv.get(source.environmentId) ?? "",
+        },
+  );
 }
 
 function buildCurrentSnapshot(): AndroidAgentActivitySnapshot {
   return buildAndroidAgentActivitySnapshot({
-    sources: latestSources,
+    sources: enrichSourcesWithEnvironmentLabels(latestSources),
     now: Date.now(),
     appUrl: Linking.createURL("/"),
     resolve: latestResolve,
+    maxRows: MAX_ANDROID_AGENT_STORED_ROWS,
     ...(latestTheme ? { theme: latestTheme } : {}),
   });
 }
@@ -57,7 +110,7 @@ export function publishAndroidAgentActivitySources(
   sources: ReadonlyArray<AndroidAgentActivitySource>,
 ): void {
   latestSources = sources;
-  publishIfChanged(buildCurrentSnapshot());
+  void publishIfChanged(buildCurrentSnapshot());
 }
 
 /** No-op on Android: the Android Agents widget is driven by local thread shells. */
@@ -66,14 +119,15 @@ export async function publishAgentActivityWidget(
   _resolve?: MessageResolver,
 ): Promise<void> {}
 
-/** Re-renders the Android Agents widget when the UI language or theme changes. */
+/** Re-renders the Android Agents widget when the UI language, theme, or manual refresh fires. */
 export async function republishAgentActivityWidget(
   resolve: MessageResolver,
   theme?: WidgetTheme,
+  force = false,
 ): Promise<void> {
   latestResolve = resolve;
   if (theme !== undefined) {
     latestTheme = theme;
   }
-  publishIfChanged(buildCurrentSnapshot());
+  await publishIfChanged(buildCurrentSnapshot(), force);
 }

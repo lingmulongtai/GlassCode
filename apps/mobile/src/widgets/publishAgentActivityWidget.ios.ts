@@ -1,7 +1,14 @@
 import { requireOptionalNativeModule } from "expo";
 
 import { m, type MessageResolver } from "../i18n/messages";
-import type { AndroidAgentActivitySource } from "./agentActivityAndroidSnapshot";
+import type {
+  AndroidAgentActivitySnapshot,
+  AndroidAgentActivitySource,
+} from "./agentActivityAndroidSnapshot";
+
+export function getLatestAndroidAgentSnapshot(): AndroidAgentActivitySnapshot | null {
+  return null;
+}
 import {
   agentActivityWidgetTimeline,
   type AgentActivityWidgetSource,

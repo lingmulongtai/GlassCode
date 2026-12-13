@@ -33,6 +33,25 @@ const refreshableEnvironmentsAtom = Atom.make((get) =>
 );
 
 /**
+ * Forces an immediate limits-only provider refresh for every connected environment,
+ * bypassing the periodic 5-minute widget throttle (used by widget tap-to-refresh and headless sync).
+ */
+export async function triggerImmediateSubscriptionUsageRefresh(): Promise<void> {
+  if (!appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady) return;
+  const environments = appAtomRegistry.get(refreshableEnvironmentsAtom);
+  await Promise.allSettled(
+    environments.map((environmentId) =>
+      runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.refreshProviders,
+        { environmentId, input: { limitsOnly: true } },
+        { label: serverEnvironment.refreshProviders.label, reportFailure: false },
+      ),
+    ),
+  );
+}
+
+/**
  * App-lifetime worker that keeps provider quotas fresh for the usage widget:
  * on resume, on every connection change, and on a fixed interval while active.
  * Each environment is refreshed at most once per interval.
