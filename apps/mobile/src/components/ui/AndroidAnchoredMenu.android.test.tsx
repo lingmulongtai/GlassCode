@@ -1059,3 +1059,33 @@ it("dismisses an open keyboard-anchored menu via effect when the soft keyboard h
   act(() => closeCall?.callback?.(true));
   expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
 });
+
+it("forwards pointerEvents and notifies onOpenChange for external triggers like SplitButton", () => {
+  const onOpenChange = vi.fn();
+  let triggerOpen: (() => void) | null = null;
+  const { container } = mountMenu(
+    <AndroidAnchoredMenu
+      actions={[{ id: "squash", title: "Squash and merge" }]}
+      onOpenChange={onOpenChange}
+      pointerEvents="none"
+    >
+      {(open) => {
+        triggerOpen = open;
+        return null;
+      }}
+    </AndroidAnchoredMenu>,
+  );
+
+  const anchorHost = container.firstElementChild as HTMLElement | null;
+  expect(anchorHost?.getAttribute("data-pointer-events")).toBe("none");
+  expect(onOpenChange).not.toHaveBeenCalled();
+
+  act(() => triggerOpen?.());
+  expect(onOpenChange).toHaveBeenCalledWith(true);
+  expect(container.querySelector("[data-glass-surface='true']")).not.toBeNull();
+
+  // Selecting an action transitions to closing and notifies onOpenChange(false).
+  const item = container.querySelector("[data-menu-item='squash']") as HTMLButtonElement;
+  act(() => item.click());
+  expect(onOpenChange).toHaveBeenLastCalledWith(false);
+});

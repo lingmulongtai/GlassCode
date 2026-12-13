@@ -6,6 +6,7 @@ import type {
   PressableProps,
   StyleProp,
   ViewInstance,
+  ViewProps,
   ViewStyle,
 } from "react-native";
 import { Pressable, View } from "react-native";
@@ -77,10 +78,12 @@ export type AndroidAnchoredMenuProps = {
   readonly actions: readonly MenuAction[];
   readonly title?: string;
   readonly onPressAction?: MenuComponentProps["onPressAction"];
+  readonly onOpenChange?: (open: boolean) => void;
   readonly accessibilityLabel?: AccessibilityProps["accessibilityLabel"];
   readonly accessibilityHint?: AccessibilityProps["accessibilityHint"];
   readonly accessibilityState?: AccessibilityProps["accessibilityState"];
   readonly hitSlop?: PressableProps["hitSlop"];
+  readonly pointerEvents?: ViewProps["pointerEvents"];
   readonly className?: string;
   readonly style?: StyleProp<ViewStyle>;
   readonly children: ReactNode | ((open: () => void) => ReactNode);
@@ -236,6 +239,16 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
         : current,
     );
   }, []);
+  const onOpenChange = props.onOpenChange;
+  const isMenuOpen = menu.phase === "pending" || menu.phase === "open";
+  const prevIsMenuOpenRef = useRef(isMenuOpen);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notifies external triggers (such as SplitButton's trailing chevron) when anchored menu visibility transitions
+  useEffect(() => {
+    if (prevIsMenuOpenRef.current === isMenuOpen) return;
+    prevIsMenuOpenRef.current = isMenuOpen;
+    onOpenChange?.(isMenuOpen);
+  }, [isMenuOpen, onOpenChange]);
+
   const shouldCloseForKeyboardDismiss =
     menu.phase === "open" && menu.anchor.keyboardWasVisible && !keyboardVisible;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses an open menu pinned above the keyboard once the OS hides the soft keyboard
@@ -400,6 +413,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
         <View
           ref={setAnchorNode}
           collapsable={false}
+          pointerEvents={props.pointerEvents}
           className={props.className}
           style={props.style}
         >
