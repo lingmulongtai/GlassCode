@@ -260,16 +260,35 @@ function minutesBefore(now: number, minutes: number): string {
   return new Date(now - minutes * 60_000).toISOString();
 }
 
+let cachedHasGitIdentity: Promise<boolean> | null = null;
+
+function hasConfiguredGitIdentity(): Promise<boolean> {
+  if (!cachedHasGitIdentity) {
+    cachedHasGitIdentity = Promise.all([
+      execFile("git", ["config", "--get", "user.name"])
+        .then((result) => result.stdout.trim())
+        .catch(() => ""),
+      execFile("git", ["config", "--get", "user.email"])
+        .then((result) => result.stdout.trim())
+        .catch(() => ""),
+    ]).then(([name, email]) => name.length > 0 && email.length > 0);
+  }
+  return cachedHasGitIdentity;
+}
+
 async function runGit(workspaceRoot: string, args: ReadonlyArray<string>): Promise<void> {
+  const useConfiguredIdentity = await hasConfiguredGitIdentity();
   await execFile("git", [...args], {
     cwd: workspaceRoot,
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Alex Rivera",
-      GIT_AUTHOR_EMAIL: "alex@lumen.test",
-      GIT_COMMITTER_NAME: "Alex Rivera",
-      GIT_COMMITTER_EMAIL: "alex@lumen.test",
-    },
+    env: useConfiguredIdentity
+      ? process.env
+      : {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Alex Rivera",
+          GIT_AUTHOR_EMAIL: "alex@lumen.test",
+          GIT_COMMITTER_NAME: "Alex Rivera",
+          GIT_COMMITTER_EMAIL: "alex@lumen.test",
+        },
   });
 }
 
