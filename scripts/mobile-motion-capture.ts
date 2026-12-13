@@ -449,7 +449,7 @@ async function createWindowsCmakeInitScript(
   const initScriptPath = NodePath.join(tempDir, "windows-android-fixes.gradle");
   const cmakeOverride = has331 ? `        ext.externalNativeBuild.cmake.version = "3.31.6"\n` : "";
 
-  // Relocate deep pnpm node_modules subproject build/cxx outputs under a short temp root to avoid
+  // Relocate deep pnpm node_modules CMake subprojects under a short temp root to avoid
   // Windows 260-char MAX_PATH failures on prefab_command.bat, and force CMake 3.31.6 when installed.
   await NodeFSP.writeFile(
     initScriptPath,
@@ -457,7 +457,8 @@ async function createWindowsCmakeInitScript(
 
 gradle.beforeProject { proj ->
   def absPath = proj.projectDir.absolutePath.replace("\\\\", "/")
-  if (proj.path != ":app" && absPath.contains("/node_modules/")) {
+  def buildText = proj.buildFile.exists() ? proj.buildFile.text : ""
+  if (proj.path != ":app" && absPath.contains("/node_modules/") && buildText.contains("externalNativeBuild")) {
     def safeName = proj.name.replaceAll("[^A-Za-z0-9._-]", "_")
     proj.layout.buildDirectory.set(new File(shortBuildRoot, safeName + "/b"))
   }

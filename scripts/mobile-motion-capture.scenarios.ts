@@ -1000,7 +1000,9 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       const target =
         findUiNode(nodes, { scrollable: true }) ??
         findUiNode(nodes, { textOrDesc: SHOWCASE_THREAD_TITLE_PREFIX });
-      const cx = safeCenterX(driver.screenSize);
+      const cx = driver.isTablet
+        ? Math.round(driver.screenSize.width * 0.68)
+        : safeCenterX(driver.screenSize);
       const topY = Math.round(driver.screenSize.height * 0.3);
       const bottomY = Math.round(driver.screenSize.height * 0.74);
 
@@ -1594,6 +1596,16 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       });
       if (backBtn) {
         await driver.tap(backBtn.bounds.cx, backBtn.bounds.cy);
+      } else if (driver.isTablet) {
+        const alternateRow = findUiNode(threadNodes, {
+          textOrDesc: SHOWCASE_SECONDARY_THREAD_PREFIX,
+          maxX: Math.round(driver.screenSize.width * 0.42),
+        });
+        if (alternateRow) {
+          await driver.tap(alternateRow.bounds.cx, alternateRow.bounds.cy);
+        } else {
+          await driver.keyevent("KEYCODE_BACK");
+        }
       } else {
         await driver.keyevent("KEYCODE_BACK");
       }
