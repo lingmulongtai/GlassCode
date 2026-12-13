@@ -5,7 +5,9 @@ import {
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
 import {
+  SplitHeaderAdjacentInspectorContext,
   SplitHeaderAdjacentSidebarContext,
+  SplitHeaderSidebarFloatsContext,
   SplitHeaderSidebarSideContext,
 } from "../../components/ui/splitHeaderCorners";
 import {
@@ -1200,10 +1202,20 @@ function AdaptiveWorkspaceLayoutContent(
                         Platform.OS === "android" &&
                         layout.usesSplitView &&
                         !workspacePage &&
+                        !sidebarFloats &&
                         panes.primarySidebarVisible
                       }
                     >
-                      <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
+                      <SplitHeaderAdjacentInspectorContext
+                        value={
+                          Platform.OS === "android" &&
+                          layout.usesSplitView &&
+                          !workspacePage &&
+                          inspectorColumnTargetWidth > 0
+                        }
+                      >
+                        <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
+                      </SplitHeaderAdjacentInspectorContext>
                     </SplitHeaderAdjacentSidebarContext>
                   </PaneContext>
                 </View>
@@ -1224,85 +1236,105 @@ function AdaptiveWorkspaceLayoutContent(
       </Animated.View>
     );
 
+    const inspectorColumn = (
+      <PaneContext value="inspector">
+        <SplitHeaderAdjacentSidebarContext
+          value={
+            Platform.OS === "android" &&
+            layout.usesSplitView &&
+            !workspacePage &&
+            !sidebarFloats &&
+            panes.primarySidebarVisible
+          }
+        >
+          <WorkspaceInspectorPane
+            renderedInspectorWidth={renderedInspectorWidth}
+            active={workspaceInspector?.active ?? false}
+            panes={panes}
+            content={workspaceInspector?.content}
+            setAuxiliaryPaneWidth={setInspectorWidth}
+            onClose={() => setFileInspectorPreferredVisible(false)}
+            onClosed={handleWorkspaceInspectorClosed}
+          />
+        </SplitHeaderAdjacentSidebarContext>
+      </PaneContext>
+    );
+
     const railSpacer = shouldRenderNavigationRail ? (
       <Animated.View key="rail-spacer" className="shrink self-stretch" style={railAnimatedStyle} />
     ) : null;
 
     return (
       <SplitHeaderSidebarSideContext value={rightSidebar ? "right" : "left"}>
-        <View
-          testID="adaptive-workspace-layout"
-          className={
-            Platform.OS === "android" ? "flex-1 flex-row bg-transparent" : "flex-1 flex-row"
-          }
-        >
-          <AndroidHingeObserver onChange={handleHingeChange} />
-          {rightSidebar ? (
-            <>
-              {contentColumn}
-              {sidebarColumn}
-              {railSpacer}
-            </>
-          ) : (
-            <>
-              {railSpacer}
-              {sidebarColumn}
-              {contentColumn}
-            </>
-          )}
-          {sidebarFloats ? (
-            <Animated.View
-              className="absolute inset-0 bg-black"
-              pointerEvents={floatingSidebarOpen ? "auto" : "none"}
-              style={[{ zIndex: 1 }, scrimAnimatedStyle]}
-            >
-              <Pressable
-                accessibilityLabel={gt("Hide sidebar")}
-                className="flex-1"
-                onPress={() => setPrimarySidebarVisible(false)}
-              />
-            </Animated.View>
-          ) : null}
-          <PaneContext value="inspector">
-            <WorkspaceInspectorPane
-              renderedInspectorWidth={renderedInspectorWidth}
-              active={workspaceInspector?.active ?? false}
-              panes={panes}
-              content={workspaceInspector?.content}
-              setAuxiliaryPaneWidth={setInspectorWidth}
-              onClose={() => setFileInspectorPreferredVisible(false)}
-              onClosed={handleWorkspaceInspectorClosed}
-            />
-          </PaneContext>
-          {inspectorSheet}
-          {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
-            // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
-            <View
-              className={
-                rightSidebar
-                  ? "absolute inset-y-0 right-0 overflow-hidden"
-                  : "absolute inset-y-0 left-0 overflow-hidden"
-              }
-              style={[
-                rightSidebar
-                  ? railOverlay
-                    ? { left: 0 }
-                    : { left: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth }
-                  : railOverlay
-                    ? { right: 0 }
-                    : { right: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth },
-                sidebarFloats ? { zIndex: 3, elevation: 8 } : null,
-              ]}
-            >
-              <AndroidWorkspaceNavigation
-                onNewThread={handleStartNewTask}
-                rail
-                onSelect={revealPrimarySidebar}
-                onOverlayChange={setRailOverlay}
-              />
-            </View>
-          ) : null}
-        </View>
+        <SplitHeaderSidebarFloatsContext value={sidebarFloats}>
+          <View
+            testID="adaptive-workspace-layout"
+            className={
+              Platform.OS === "android" ? "flex-1 flex-row bg-transparent" : "flex-1 flex-row"
+            }
+          >
+            <AndroidHingeObserver onChange={handleHingeChange} />
+            {rightSidebar ? (
+              <>
+                {contentColumn}
+                {inspectorColumn}
+                {sidebarColumn}
+                {railSpacer}
+              </>
+            ) : (
+              <>
+                {railSpacer}
+                {sidebarColumn}
+                {contentColumn}
+                {inspectorColumn}
+              </>
+            )}
+            {sidebarFloats ? (
+              <Animated.View
+                className="absolute inset-0 bg-black"
+                pointerEvents={floatingSidebarOpen ? "auto" : "none"}
+                style={[{ zIndex: 1 }, scrimAnimatedStyle]}
+              >
+                <Pressable
+                  accessibilityLabel={gt("Hide sidebar")}
+                  className="flex-1"
+                  onPress={() => setPrimarySidebarVisible(false)}
+                />
+              </Animated.View>
+            ) : null}
+            {inspectorSheet}
+            {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
+              // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
+              <View
+                className={
+                  rightSidebar
+                    ? "absolute inset-y-0 right-0 overflow-hidden"
+                    : "absolute inset-y-0 left-0 overflow-hidden"
+                }
+                style={[
+                  rightSidebar
+                    ? railOverlay
+                      ? { left: 0 }
+                      : { left: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth }
+                    : railOverlay
+                      ? { right: 0 }
+                      : {
+                          right: viewportWidth - navigationRailWidth,
+                          maxWidth: navigationRailWidth,
+                        },
+                  sidebarFloats ? { zIndex: 3, elevation: 8 } : null,
+                ]}
+              >
+                <AndroidWorkspaceNavigation
+                  onNewThread={handleStartNewTask}
+                  rail
+                  onSelect={revealPrimarySidebar}
+                  onOverlayChange={setRailOverlay}
+                />
+              </View>
+            ) : null}
+          </View>
+        </SplitHeaderSidebarFloatsContext>
       </SplitHeaderSidebarSideContext>
     );
   };
