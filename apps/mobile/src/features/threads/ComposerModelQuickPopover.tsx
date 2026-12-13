@@ -46,11 +46,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import {
   AndroidAnchoredMenuContent,
+  AndroidAnchoredMenuGlass,
   AndroidAnchoredMenuSurface,
+  type AndroidAnchoredMenuCloseReason,
 } from "../../components/ui/AndroidAnchoredMenuMotion.android";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { GlassSurface } from "../../components/ui/GlassSurface";
+import { GLASS_MORPH_CONSTANTS } from "../../components/ui/glassMorph";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -75,6 +77,8 @@ import { selectableChoices } from "./thread-settings-options";
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 8;
 const POPOVER_DESIRED_WIDTH = 312;
+const POPOVER_CORNER_RADIUS = GLASS_MORPH_CONSTANTS.defaultMenuCornerRadius;
+const ALL_MODELS_HIGHLIGHT_KEY = "__all_models__";
 const FALLBACK_MODEL_LIMIT = 6;
 const EFFORT_THUMB_SIZE = 20;
 const EFFORT_THUMB_RADIUS = EFFORT_THUMB_SIZE / 2;
@@ -116,6 +120,8 @@ type PopoverState =
       readonly sessionId: number;
       readonly anchor: AnchorSnapshot;
       readonly overlay: OverlayFrame | null;
+      readonly closeReason: AndroidAnchoredMenuCloseReason;
+      readonly highlightedKey: string | null;
     };
 
 export type QuickPopoverModelsResolution = {
@@ -609,16 +615,28 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
 
-  const close = useCallback(() => {
-    const nextSessionId = allocatePopoverSessionId();
-    setMenu((current) => {
-      if (current.phase === "closed" || current.phase === "closing") return current;
-      if (current.phase === "pending" || current.overlay === null) {
-        return { phase: "closed", sessionId: nextSessionId };
-      }
-      return { ...current, phase: "closing", sessionId: nextSessionId };
-    });
-  }, []);
+  const close = useCallback(
+    (reason: AndroidAnchoredMenuCloseReason = "dismiss", highlightedKey: string | null = null) => {
+      const nextSessionId = allocatePopoverSessionId();
+      setMenu((current) => {
+        if (current.phase === "closed" || current.phase === "closing") return current;
+        if (current.phase === "pending" || current.overlay === null) {
+          return { phase: "closed", sessionId: nextSessionId };
+        }
+        return {
+          ...current,
+          phase: "closing",
+          sessionId: nextSessionId,
+          closeReason: reason,
+          highlightedKey,
+        };
+      });
+    },
+    [],
+  );
+  const dismissPopover = useCallback(() => {
+    close("dismiss", null);
+  }, [close]);
 
   const finishClose = useCallback((closingSessionId: number) => {
     setMenu((current) =>
@@ -650,7 +668,13 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
     setMenu((current) =>
       current.phase === "closed" || current.phase === "pending"
         ? { phase: "pending", sessionId: requestSessionId }
-        : { ...current, phase: "open", sessionId: requestSessionId },
+        : {
+            ...current,
+            phase: "open",
+            sessionId: requestSessionId,
+            closeReason: "dismiss",
+            highlightedKey: null,
+          },
     );
     anchorNode.measureInWindow((x, y, width, height) => {
       setMenu((current) => {
@@ -660,6 +684,8 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
           sessionId: requestSessionId,
           anchor: { x, y, width, height, keyboardWasVisible: keyboardVisible },
           overlay: current.phase === "open" || current.phase === "closing" ? current.overlay : null,
+          closeReason: "dismiss",
+          highlightedKey: null,
         };
       });
     });
@@ -769,7 +795,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
       option.selection.instanceId === props.currentModelSelection.instanceId &&
       option.selection.model === props.currentModelSelection.model;
     if (isSelected) {
-      close();
+      close("select", option.key);
       return;
     }
     void Haptics.selectionAsync();
@@ -779,7 +805,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
   const handleOpenFullSettings = () => {
     if (menu.phase !== "open") return;
     void Haptics.selectionAsync();
-    close();
+    close("select", ALL_MODELS_HIGHLIGHT_KEY);
     props.onOpenFullSettings();
   };
 
@@ -831,12 +857,15 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
   const primaryColor = colors["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
   const primaryTextColor = colors["--color-primary-text"] ?? primaryColor;
   const pressedFill = isDark ? "rgba(3, 6, 14, 0.48)" : "rgba(0, 0, 0, 0.06)";
+  const highlightFill = isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(0, 0, 0, 0.09)";
   const selectedFill = themeColorWithAlpha(primaryColor, isDark ? 0.22 : 0.14);
   const dividerColor = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.10)";
   const rowMinHeight = Math.max(40, Math.round(menuItemHeight * 0.84));
   const modelsMaxHeight = verticalPlacement
     ? Math.min(220, Math.floor(verticalPlacement.maxHeight * 0.48))
     : 220;
+  const highlightedKey =
+    menu.phase === "open" || menu.phase === "closing" ? menu.highlightedKey : null;
 
   const popoverBody = (
     <AndroidAnchoredMenuContent>
@@ -862,6 +891,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               option.selection.instanceId === props.currentModelSelection.instanceId &&
               option.selection.model === props.currentModelSelection.model;
             const disabled = option.isUnavailable === true || option.isHidden === true;
+            const highlighted = highlightedKey === option.key;
             return (
               <Pressable
                 key={option.key}
@@ -880,7 +910,13 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                   paddingHorizontal: 10,
                   paddingVertical: 7,
                   opacity: disabled ? 0.45 : 1,
-                  backgroundColor: pressed ? pressedFill : selected ? selectedFill : "transparent",
+                  backgroundColor: highlighted
+                    ? highlightFill
+                    : pressed
+                      ? pressedFill
+                      : selected
+                        ? selectedFill
+                        : "transparent",
                 })}
               >
                 <View className="shrink-0">
@@ -1074,7 +1110,12 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               gap: 10,
               paddingHorizontal: 10,
               paddingVertical: 7,
-              backgroundColor: pressed ? pressedFill : "transparent",
+              backgroundColor:
+                highlightedKey === ALL_MODELS_HIGHLIGHT_KEY
+                  ? highlightFill
+                  : pressed
+                    ? pressedFill
+                    : "transparent",
             })}
           >
             <SymbolView
@@ -1119,8 +1160,9 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
             className="absolute inset-0"
             onLayout={measureOverlay}
           >
-            <Pressable accessible={false} className="absolute inset-0" onPress={close} />
+            <Pressable accessible={false} className="absolute inset-0" onPress={dismissPopover} />
             {local === null ||
+            overlay === null ||
             origin === null ||
             verticalPlacement === null ||
             (menu.phase !== "open" && menu.phase !== "closing") ? null : (
@@ -1128,51 +1170,43 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                 phase={menu.phase}
                 sessionId={menu.sessionId}
                 levelKey="model-quick-popover"
+                closeReason={menu.closeReason}
+                highlightedActionKey={menu.highlightedKey}
+                anchor={local}
+                overlayHeight={overlay.height}
+                menuLeft={left}
+                menuWidth={menuWidth}
+                verticalPlacement={verticalPlacement}
                 origin={origin}
+                cornerRadius={POPOVER_CORNER_RADIUS}
                 reduceMotion={reduceMotion}
-                style={{
-                  position: "absolute",
-                  left,
-                  width: menuWidth,
-                  ...verticalPlacement,
-                }}
                 onCloseComplete={finishClose}
               >
                 {isAndroid ? (
-                  <GlassSurface
+                  <AndroidAnchoredMenuGlass
                     tuningGroup="containers"
                     backdropChannel="content"
                     forceNested={false}
-                    cornerRadius={22}
+                    cornerRadius={POPOVER_CORNER_RADIUS}
                     tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
                     fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
                     rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+                    selectionWashColor={
+                      isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.24)"
+                    }
                     blurRadius={20}
                     refraction={0.26}
-                    style={{ width: "100%", maxHeight: verticalPlacement.maxHeight }}
                   >
-                    <ScrollView
-                      bounces={false}
-                      keyboardShouldPersistTaps="always"
-                      showsVerticalScrollIndicator={false}
-                    >
-                      {popoverBody}
-                    </ScrollView>
-                  </GlassSurface>
+                    {popoverBody}
+                  </AndroidAnchoredMenuGlass>
                 ) : (
-                  <GlassSurface
-                    cornerRadius={22}
+                  <AndroidAnchoredMenuGlass
+                    animateCornerRadius={false}
+                    cornerRadius={POPOVER_CORNER_RADIUS}
                     fallbackClassName="bg-popover"
-                    style={{ width: "100%", maxHeight: verticalPlacement.maxHeight }}
                   >
-                    <ScrollView
-                      bounces={false}
-                      keyboardShouldPersistTaps="always"
-                      showsVerticalScrollIndicator={false}
-                    >
-                      {popoverBody}
-                    </ScrollView>
-                  </GlassSurface>
+                    {popoverBody}
+                  </AndroidAnchoredMenuGlass>
                 )}
               </AndroidAnchoredMenuSurface>
             )}

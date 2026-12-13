@@ -8,7 +8,7 @@ import type {
   ViewInstance,
   ViewStyle,
 } from "react-native";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -23,15 +23,18 @@ import {
 import { WindowHingeContext } from "../../native/window-hinge-context";
 import {
   AndroidAnchoredMenuContent,
+  AndroidAnchoredMenuGlass,
   AndroidAnchoredMenuSurface,
+  type AndroidAnchoredMenuCloseReason,
 } from "./AndroidAnchoredMenuMotion.android";
-import { GlassSurface } from "./GlassSurface";
+import { GLASS_MORPH_CONSTANTS } from "./glassMorph";
 import { OverlayPortal } from "./OverlayPortal";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { MenuPopup } from "./MenuPopup";
 
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 6;
+const MENU_CORNER_RADIUS = GLASS_MORPH_CONSTANTS.defaultMenuCornerRadius;
 const EMPTY_PATH: readonly MenuAction[] = [];
 
 let nextMenuSessionId = 0;
@@ -66,6 +69,8 @@ type MenuState =
       readonly anchor: AnchorSnapshot;
       readonly overlay: OverlayFrame | null;
       readonly path: readonly MenuAction[];
+      readonly closeReason: AndroidAnchoredMenuCloseReason;
+      readonly highlightedActionKey: string | null;
     };
 
 export type AndroidAnchoredMenuProps = {
@@ -199,16 +204,31 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
 
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
-  const close = useCallback(() => {
-    const nextSessionId = allocateMenuSessionId();
-    setMenu((current) => {
-      if (current.phase === "closed" || current.phase === "closing") return current;
-      if (current.phase === "pending" || current.overlay === null) {
-        return { phase: "closed", sessionId: nextSessionId };
-      }
-      return { ...current, phase: "closing", sessionId: nextSessionId };
-    });
-  }, []);
+  const close = useCallback(
+    (
+      reason: AndroidAnchoredMenuCloseReason = "dismiss",
+      highlightedActionKey: string | null = null,
+    ) => {
+      const nextSessionId = allocateMenuSessionId();
+      setMenu((current) => {
+        if (current.phase === "closed" || current.phase === "closing") return current;
+        if (current.phase === "pending" || current.overlay === null) {
+          return { phase: "closed", sessionId: nextSessionId };
+        }
+        return {
+          ...current,
+          phase: "closing",
+          sessionId: nextSessionId,
+          closeReason: reason,
+          highlightedActionKey,
+        };
+      });
+    },
+    [],
+  );
+  const dismissMenu = useCallback(() => {
+    close("dismiss", null);
+  }, [close]);
   const finishClose = useCallback((closingSessionId: number) => {
     setMenu((current) =>
       current.phase === "closing" && current.sessionId === closingSessionId
@@ -238,7 +258,14 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
     setMenu((current) =>
       current.phase === "closed" || current.phase === "pending"
         ? { phase: "pending", sessionId: requestSessionId }
-        : { ...current, phase: "open", sessionId: requestSessionId, path: [] },
+        : {
+            ...current,
+            phase: "open",
+            sessionId: requestSessionId,
+            path: [],
+            closeReason: "dismiss",
+            highlightedActionKey: null,
+          },
     );
     anchorNode.measureInWindow((x, y, width, height) => {
       setMenu((current) => {
@@ -249,6 +276,8 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           anchor: { x, y, width, height, keyboardWasVisible: keyboardVisible },
           overlay: current.phase === "open" || current.phase === "closing" ? current.overlay : null,
           path: [],
+          closeReason: "dismiss",
+          highlightedActionKey: null,
         };
       });
     });
@@ -349,7 +378,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
       );
       return;
     }
-    close();
+    close("select", action.id ?? action.title);
     if (action.id !== undefined) {
       props.onPressAction?.({
         nativeEvent: { event: action.id },
@@ -408,8 +437,9 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
             className="absolute inset-0"
             onLayout={measureOverlay}
           >
-            <Pressable accessible={false} className="absolute inset-0" onPress={close} />
+            <Pressable accessible={false} className="absolute inset-0" onPress={dismissMenu} />
             {local === null ||
+            overlay === null ||
             origin === null ||
             verticalPlacement === null ||
             (menu.phase !== "open" && menu.phase !== "closing") ? null : (
@@ -417,49 +447,47 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
                 phase={menu.phase}
                 sessionId={menu.sessionId}
                 levelKey={levelKey}
+                levelDepth={path.length}
+                closeReason={menu.closeReason}
+                highlightedActionKey={menu.highlightedActionKey}
+                anchor={local}
+                overlayHeight={overlay.height}
+                menuLeft={left}
+                menuWidth={menuWidth}
+                verticalPlacement={verticalPlacement}
                 origin={origin}
+                cornerRadius={MENU_CORNER_RADIUS}
                 reduceMotion={reduceMotion}
-                style={{
-                  position: "absolute",
-                  left,
-                  width: menuWidth,
-                  ...verticalPlacement,
-                }}
                 onCloseComplete={finishClose}
               >
-                <GlassSurface
+                <AndroidAnchoredMenuGlass
                   tuningGroup="containers"
                   backdropChannel="content"
                   forceNested={false}
-                  cornerRadius={22}
+                  cornerRadius={MENU_CORNER_RADIUS}
                   tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
                   fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
                   rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+                  selectionWashColor={
+                    isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.24)"
+                  }
                   blurRadius={20}
                   refraction={0.26}
-                  style={{ width: "100%", maxHeight: verticalPlacement.maxHeight }}
                 >
-                  {/* Keep the soft keyboard open for composer attachment/command menus and allow direct first-tap item clicks. */}
-                  <ScrollView
-                    bounces={false}
-                    keyboardShouldPersistTaps="always"
-                    showsVerticalScrollIndicator={false}
-                  >
-                    <AndroidAnchoredMenuContent>
-                      <MenuPopup
-                        inline
-                        anchor={local}
-                        menuWidth={menuWidth}
-                        actions={levelActions}
-                        title={props.title}
-                        parent={parent}
-                        onPress={onPressItem}
-                        onBack={popPath}
-                        onClose={close}
-                      />
-                    </AndroidAnchoredMenuContent>
-                  </ScrollView>
-                </GlassSurface>
+                  <AndroidAnchoredMenuContent>
+                    <MenuPopup
+                      inline
+                      anchor={local}
+                      menuWidth={menuWidth}
+                      actions={levelActions}
+                      title={props.title}
+                      parent={parent}
+                      onPress={onPressItem}
+                      onBack={popPath}
+                      onClose={dismissMenu}
+                    />
+                  </AndroidAnchoredMenuContent>
+                </AndroidAnchoredMenuGlass>
               </AndroidAnchoredMenuSurface>
             )}
           </View>

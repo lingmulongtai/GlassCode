@@ -1,65 +1,274 @@
-import { createContext, use, useLayoutEffect, useRef, type ReactNode } from "react";
-import type { StyleProp, ViewStyle } from "react-native";
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
+import {
+  ScrollView,
+  StyleSheet,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
   ReduceMotion,
   runOnJS,
+  useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
+  withSequence,
   withSpring,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 
-import type { MenuTransformOrigin } from "../../lib/menu-placement";
+import type { MenuTransformOrigin, MenuVerticalPlacement } from "../../lib/menu-placement";
+import { GlassSurface } from "./GlassSurface";
+import {
+  GLASS_MORPH_CONSTANTS,
+  deriveAnchorCornerRadius,
+  deriveContentRevealOffset,
+  deriveGlassMorphAnchorPin,
+  deriveGlassMorphStartFrame,
+  deriveOpenContentDelayMs,
+  resolveMenuFinalRect,
+  selectDominantMorphAxis,
+  type GlassMorphAnchorRect,
+  type GlassMorphFrame,
+} from "./glassMorph";
 
 export type AndroidAnchoredMenuPhase = "open" | "closing";
+export type AndroidAnchoredMenuCloseReason = "dismiss" | "select";
 
-// Tuned to match iOS context menu popovers: ~310ms spring open with ~1.6% overshoot,
-// 165ms ease-out dismiss with no overshoot, and a short opacity-only fade under reduce-motion.
 export const ANDROID_MENU_MOTION = {
-  openInitialScale: 0.76,
-  submenuInitialScale: 0.86,
-  closeTargetScale: 0.8,
   openSpring: {
-    mass: 1,
-    stiffness: 400,
-    damping: 26,
+    ...GLASS_MORPH_CONSTANTS.openSpring,
     reduceMotion: ReduceMotion.Never,
   },
-  openOpacityDurationMs: 150,
-  contentFadeDurationMs: 180,
-  closeDurationMs: 165,
-  closeOpacityDurationMs: 145,
-  closeContentDurationMs: 120,
-  reducedMotionOpenDurationMs: 120,
-  reducedMotionCloseDurationMs: 100,
+  closeSpring: {
+    ...GLASS_MORPH_CONSTANTS.closeSpring,
+    reduceMotion: ReduceMotion.Never,
+  },
+  resizeSpring: {
+    ...GLASS_MORPH_CONSTANTS.resizeSpring,
+    reduceMotion: ReduceMotion.Never,
+  },
+  openMaterializeDurationMs: GLASS_MORPH_CONSTANTS.openMaterializeDurationMs,
+  openContentDelayMs: GLASS_MORPH_CONSTANTS.openContentDelayMs,
+  openContentFadeDurationMs: GLASS_MORPH_CONSTANTS.openContentFadeDurationMs,
+  openContentOffsetDurationMs: GLASS_MORPH_CONSTANTS.openContentOffsetDurationMs,
+  closeContentFadeDurationMs: GLASS_MORPH_CONSTANTS.closeContentFadeDurationMs,
+  closeDematerializeDelayMs: GLASS_MORPH_CONSTANTS.closeDematerializeDelayMs,
+  closeDematerializeDurationMs: GLASS_MORPH_CONSTANTS.closeDematerializeDurationMs,
+  selectionHighlightHoldMs: GLASS_MORPH_CONSTANTS.selectionHighlightHoldMs,
+  selectionFlashInDurationMs: GLASS_MORPH_CONSTANTS.selectionFlashInDurationMs,
+  selectionFlashOutDurationMs: GLASS_MORPH_CONSTANTS.selectionFlashOutDurationMs,
+  submenuContentFadeDurationMs: GLASS_MORPH_CONSTANTS.submenuContentFadeDurationMs,
+  submenuContentSlideDurationMs: GLASS_MORPH_CONSTANTS.submenuContentSlideDurationMs,
+  reducedMotionFadeDurationMs: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
 } as const;
 
-export function formatMenuTransformOrigin(
-  origin: MenuTransformOrigin,
-): [`${number}%`, `${number}%`, number] {
-  return [`${Math.round(origin.x * 100)}%`, `${Math.round(origin.y * 100)}%`, 0];
+const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
+
+type MenuMotionContextValue = {
+  readonly frameWidth: SharedValue<number>;
+  readonly frameHeight: SharedValue<number>;
+  readonly frameRadius: SharedValue<number>;
+  readonly targetWidth: SharedValue<number>;
+  readonly targetHeight: SharedValue<number>;
+  readonly pinX: SharedValue<number>;
+  readonly pinY: SharedValue<number>;
+  readonly contentOpacity: SharedValue<number>;
+  readonly contentOffsetX: SharedValue<number>;
+  readonly contentOffsetY: SharedValue<number>;
+  readonly selectionWash: SharedValue<number>;
+  readonly menuWidth: number;
+  readonly maxHeight: number;
+  readonly finalHeight: number | null;
+  readonly cornerRadius: number;
+  readonly highlightedActionKey: string | null;
+  readonly reportContentHeight: (height: number) => void;
+};
+
+const MenuMotionContext = createContext<MenuMotionContextValue | null>(null);
+
+export function useAndroidAnchoredMenuHighlightedActionKey(): string | null {
+  return use(MenuMotionContext)?.highlightedActionKey ?? null;
 }
 
-const MenuContentOpacityContext = createContext<SharedValue<number> | null>(null);
+export type AndroidAnchoredMenuGlassProps = Omit<ComponentProps<typeof GlassSurface>, "style"> & {
+  readonly style?: StyleProp<ViewStyle>;
+  readonly selectionWashColor?: string;
+  readonly animateCornerRadius?: boolean;
+};
+
+/**
+ * Glass surface wrapper driven directly by `AndroidAnchoredMenuSurface`'s UI-thread geometry morph.
+ * Drives `borderRadius` style + Android `cornerRadius` animatedProp every frame so native AGSL
+ * refraction tracks the live frame bounds and corner curvature without scaling.
+ */
+export function AndroidAnchoredMenuGlass({
+  children,
+  cornerRadius,
+  selectionWashColor,
+  animateCornerRadius = true,
+  style,
+  ...glassProps
+}: AndroidAnchoredMenuGlassProps) {
+  const motion = use(MenuMotionContext);
+  const fallbackWidth = useSharedValue(1);
+  const fallbackHeight = useSharedValue(1);
+  const fallbackRadius = useSharedValue(
+    cornerRadius ?? GLASS_MORPH_CONSTANTS.defaultMenuCornerRadius,
+  );
+  const fallbackWash = useSharedValue(0);
+
+  const frameWidth = motion?.frameWidth ?? fallbackWidth;
+  const frameHeight = motion?.frameHeight ?? fallbackHeight;
+  const frameRadius = motion?.frameRadius ?? fallbackRadius;
+  const selectionWash = motion?.selectionWash ?? fallbackWash;
+
+  const glassRadiusStyle = useAnimatedStyle(() => {
+    const w = Math.max(1, frameWidth.value);
+    const h = Math.max(1, frameHeight.value);
+    const r = Math.max(0, Math.min(frameRadius.value, w * 0.5, h * 0.5));
+    return { borderRadius: r };
+  });
+
+  // Workstream A wires per-frame native radius via the `cornerRadius` prop on GlassSurface.
+  const glassAnimatedProps = useAnimatedProps<{ cornerRadius?: number }>(() => {
+    const w = Math.max(1, frameWidth.value);
+    const h = Math.max(1, frameHeight.value);
+    const r = Math.max(0, Math.min(frameRadius.value, w * 0.5, h * 0.5));
+    return { cornerRadius: r };
+  });
+
+  const washStyle = useAnimatedStyle(() => ({
+    opacity: selectionWash.value,
+  }));
+
+  const resolvedCornerRadius =
+    cornerRadius ?? motion?.cornerRadius ?? GLASS_MORPH_CONSTANTS.defaultMenuCornerRadius;
+
+  return (
+    <AnimatedGlassSurface
+      {...glassProps}
+      cornerRadius={resolvedCornerRadius}
+      animatedProps={animateCornerRadius ? glassAnimatedProps : undefined}
+      style={[StyleSheet.absoluteFill, styles.glassFill, glassRadiusStyle, style]}
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: selectionWashColor ?? "rgba(255, 255, 255, 0.14)" },
+          washStyle,
+        ]}
+      />
+      {children}
+    </AnimatedGlassSurface>
+  );
+}
 
 export function AndroidAnchoredMenuContent(props: { readonly children: ReactNode }) {
-  const contentOpacity = use(MenuContentOpacityContext);
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity === null ? 1 : contentOpacity.value,
+  const motion = use(MenuMotionContext);
+  const fallbackNumber = useSharedValue(0);
+  const fallbackOpacity = useSharedValue(1);
+
+  const frameWidth = motion?.frameWidth ?? fallbackNumber;
+  const frameHeight = motion?.frameHeight ?? fallbackNumber;
+  const targetWidth = motion?.targetWidth ?? fallbackNumber;
+  const targetHeight = motion?.targetHeight ?? fallbackNumber;
+  const pinX = motion?.pinX ?? fallbackNumber;
+  const pinY = motion?.pinY ?? fallbackNumber;
+  const contentOpacity = motion?.contentOpacity ?? fallbackOpacity;
+  const contentOffsetX = motion?.contentOffsetX ?? fallbackNumber;
+  const contentOffsetY = motion?.contentOffsetY ?? fallbackNumber;
+
+  const pinAnimatedStyle = useAnimatedStyle(() => {
+    const translateX = pinX.value === 0 ? 0 : (frameWidth.value - targetWidth.value) * pinX.value;
+    const translateY = pinY.value === 0 ? 0 : (frameHeight.value - targetHeight.value) * pinY.value;
+    return {
+      transform: [{ translateX }, { translateY }],
+    };
+  });
+
+  const contentRevealStyle = useAnimatedStyle(() => ({
+    opacity: contentOpacity.value,
+    transform: [{ translateX: contentOffsetX.value }, { translateY: contentOffsetY.value }],
   }));
-  return <Animated.View style={animatedStyle}>{props.children}</Animated.View>;
+
+  const handleLayout = (event?: LayoutChangeEvent) => {
+    const height = event?.nativeEvent?.layout?.height;
+    if (typeof height === "number" && Number.isFinite(height) && height > 0) {
+      motion?.reportContentHeight(height);
+    }
+  };
+
+  const handleContentSizeChange = (_width: number, height: number) => {
+    if (Number.isFinite(height) && height > 0) {
+      motion?.reportContentHeight(height);
+    }
+  };
+
+  if (motion === null) {
+    return <Animated.View style={contentRevealStyle}>{props.children}</Animated.View>;
+  }
+
+  return (
+    <Animated.View
+      collapsable={false}
+      style={[
+        styles.contentPinHost,
+        {
+          width: motion.menuWidth,
+          ...(motion.finalHeight !== null ? { height: motion.finalHeight } : {}),
+          maxHeight: motion.maxHeight,
+        },
+        pinAnimatedStyle,
+      ]}
+    >
+      {/* Keep the soft keyboard open for composer menus and allow direct first-tap item clicks. */}
+      <ScrollView
+        bounces={false}
+        keyboardShouldPersistTaps="always"
+        showsVerticalScrollIndicator={false}
+        onContentSizeChange={handleContentSizeChange}
+        style={{ width: motion.menuWidth, maxHeight: motion.maxHeight }}
+      >
+        <Animated.View collapsable={false} onLayout={handleLayout} style={contentRevealStyle}>
+          {props.children}
+        </Animated.View>
+      </ScrollView>
+    </Animated.View>
+  );
 }
 
 export type AndroidAnchoredMenuSurfaceProps = {
   readonly phase: AndroidAnchoredMenuPhase;
   readonly sessionId: number;
   readonly levelKey: string;
+  readonly levelDepth?: number;
+  readonly closeReason?: AndroidAnchoredMenuCloseReason;
+  readonly highlightedActionKey?: string | null;
+  readonly anchor: GlassMorphAnchorRect;
+  readonly overlayHeight: number;
+  readonly menuLeft: number;
+  readonly menuWidth: number;
+  readonly verticalPlacement: MenuVerticalPlacement;
   readonly origin: MenuTransformOrigin;
+  readonly cornerRadius?: number;
+  readonly anchorCornerRadius?: number;
   readonly reduceMotion: boolean;
-  readonly style: StyleProp<ViewStyle>;
   readonly onCloseComplete: (sessionId: number) => void;
   readonly children: ReactNode;
 };
@@ -68,49 +277,204 @@ type TransitionSnapshot = {
   readonly phase: AndroidAnchoredMenuPhase;
   readonly sessionId: number;
   readonly levelKey: string;
+  readonly levelDepth: number;
+  readonly finalFrame: GlassMorphFrame;
 };
 
+function framesMatch(a: GlassMorphFrame, b: GlassMorphFrame): boolean {
+  return (
+    Math.abs(a.left - b.left) < 0.5 &&
+    Math.abs(a.top - b.top) < 0.5 &&
+    Math.abs(a.width - b.width) < 0.5 &&
+    Math.abs(a.height - b.height) < 0.5 &&
+    Math.abs(a.cornerRadius - b.cornerRadius) < 0.5
+  );
+}
+
 export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProps) {
-  const { phase, sessionId, levelKey, origin, reduceMotion, onCloseComplete } = props;
-  const panelScale = useSharedValue(reduceMotion ? 1 : ANDROID_MENU_MOTION.openInitialScale);
+  const {
+    phase,
+    sessionId,
+    levelKey,
+    levelDepth = 0,
+    closeReason = "dismiss",
+    highlightedActionKey = null,
+    anchor,
+    overlayHeight,
+    menuLeft,
+    menuWidth,
+    verticalPlacement,
+    origin,
+    cornerRadius = GLASS_MORPH_CONSTANTS.defaultMenuCornerRadius,
+    anchorCornerRadius,
+    reduceMotion,
+    onCloseComplete,
+  } = props;
+
+  const [measuredContentHeight, setMeasuredContentHeight] = useState<number | null>(null);
+  const measuredHeightRef = useRef<number | null>(null);
+  const reportContentHeight = useCallback((nextHeight: number) => {
+    measuredHeightRef.current = nextHeight;
+    setMeasuredContentHeight((current) => {
+      if (current !== null && Math.abs(current - nextHeight) < 0.5) {
+        return current;
+      }
+      return nextHeight;
+    });
+  }, []);
+
+  const initialWidth = Math.max(
+    GLASS_MORPH_CONSTANTS.minStartDimension,
+    Math.min(anchor.width, menuWidth),
+  );
+  const initialHeight = Math.max(
+    GLASS_MORPH_CONSTANTS.minStartDimension,
+    Math.min(anchor.height, GLASS_MORPH_CONSTANTS.maxAnchorMorphHeight),
+  );
+  const initialRadius = deriveAnchorCornerRadius({
+    width: initialWidth,
+    height: initialHeight,
+    ...(anchorCornerRadius !== undefined ? { anchorCornerRadius } : {}),
+  });
+
+  const frameLeft = useSharedValue(anchor.x);
+  const frameTop = useSharedValue(anchor.y);
+  const frameWidth = useSharedValue(initialWidth);
+  const frameHeight = useSharedValue(initialHeight);
+  const frameRadius = useSharedValue(initialRadius);
+  const morphProgress = useSharedValue(0);
+  const targetWidth = useSharedValue(menuWidth);
+  const targetHeight = useSharedValue(initialHeight);
+  const initialPin = deriveGlassMorphAnchorPin(origin);
+  const pinX = useSharedValue<number>(initialPin.pinX);
+  const pinY = useSharedValue<number>(initialPin.pinY);
   const panelOpacity = useSharedValue(0);
   const contentOpacity = useSharedValue(0);
-  const prevTransitionRef = useRef<TransitionSnapshot | null>(null);
+  const contentOffsetX = useSharedValue(0);
+  const contentOffsetY = useSharedValue(0);
+  const selectionWash = useSharedValue(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Reanimated menu transitions on unmount
+  const prevTransitionRef = useRef<TransitionSnapshot | null>(null);
+  const hasOpenedRef = useRef(false);
+
+  const finalRect =
+    measuredContentHeight === null
+      ? null
+      : resolveMenuFinalRect({
+          left: menuLeft,
+          width: menuWidth,
+          contentHeight: measuredContentHeight,
+          overlayHeight,
+          verticalPlacement,
+        });
+  const finalFrame: GlassMorphFrame | null =
+    finalRect === null ? null : { ...finalRect, cornerRadius };
+  const startFrame: GlassMorphFrame | null =
+    finalRect === null
+      ? null
+      : deriveGlassMorphStartFrame({
+          anchor,
+          finalRect,
+          origin,
+          finalCornerRadius: cornerRadius,
+          ...(anchorCornerRadius !== undefined ? { anchorCornerRadius } : {}),
+        });
+  const anchorPin = deriveGlassMorphAnchorPin(origin);
+  const revealOffset = deriveContentRevealOffset(origin);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Reanimated menu morph animations on unmount
   useLayoutEffect(
     () => () => {
-      cancelAnimation(panelScale);
+      cancelAnimation(frameLeft);
+      cancelAnimation(frameTop);
+      cancelAnimation(frameWidth);
+      cancelAnimation(frameHeight);
+      cancelAnimation(frameRadius);
+      cancelAnimation(morphProgress);
       cancelAnimation(panelOpacity);
       cancelAnimation(contentOpacity);
+      cancelAnimation(contentOffsetX);
+      cancelAnimation(contentOffsetY);
+      cancelAnimation(selectionWash);
     },
-    [contentOpacity, panelOpacity, panelScale],
+    [
+      contentOffsetX,
+      contentOffsetY,
+      contentOpacity,
+      frameHeight,
+      frameLeft,
+      frameRadius,
+      frameTop,
+      frameWidth,
+      morphProgress,
+      panelOpacity,
+      selectionWash,
+    ],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread Reanimated open, submenu, and dismiss transitions when menu state changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- completes dismissal without stalling if a menu closes before initial content layout measures
+  useEffect(() => {
+    if (phase === "closing" && finalFrame === null && measuredHeightRef.current === null) {
+      onCloseComplete(sessionId);
+    }
+  }, [finalFrame, onCloseComplete, phase, sessionId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread Reanimated geometry morph, submenu resize, selection highlight, and dismiss transitions
   useLayoutEffect(() => {
+    pinX.set(anchorPin.pinX);
+    pinY.set(anchorPin.pinY);
+
+    if (finalFrame === null || startFrame === null) {
+      return;
+    }
+
+    targetWidth.set(finalFrame.width);
+    targetHeight.set(finalFrame.height);
+
     const prev = prevTransitionRef.current;
     if (
       prev !== null &&
       prev.phase === phase &&
       prev.sessionId === sessionId &&
-      prev.levelKey === levelKey
+      prev.levelKey === levelKey &&
+      framesMatch(prev.finalFrame, finalFrame)
     ) {
       return;
     }
-    prevTransitionRef.current = { phase, sessionId, levelKey };
-
-    cancelAnimation(panelScale);
-    cancelAnimation(panelOpacity);
-    cancelAnimation(contentOpacity);
+    prevTransitionRef.current = {
+      phase,
+      sessionId,
+      levelKey,
+      levelDepth,
+      finalFrame,
+    };
 
     if (phase === "closing") {
       const closingSessionId = sessionId;
+      cancelAnimation(panelOpacity);
+      cancelAnimation(contentOpacity);
+      cancelAnimation(contentOffsetX);
+      cancelAnimation(contentOffsetY);
+      cancelAnimation(selectionWash);
+
       if (reduceMotion) {
-        panelScale.set(1);
+        cancelAnimation(frameLeft);
+        cancelAnimation(frameTop);
+        cancelAnimation(frameWidth);
+        cancelAnimation(frameHeight);
+        cancelAnimation(frameRadius);
+        cancelAnimation(morphProgress);
+        frameLeft.set(finalFrame.left);
+        frameTop.set(finalFrame.top);
+        frameWidth.set(finalFrame.width);
+        frameHeight.set(finalFrame.height);
+        frameRadius.set(finalFrame.cornerRadius);
+        morphProgress.set(0);
+        contentOffsetX.set(0);
+        contentOffsetY.set(0);
         contentOpacity.set(
           withTiming(0, {
-            duration: ANDROID_MENU_MOTION.reducedMotionCloseDurationMs,
+            duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
@@ -119,7 +483,7 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
           withTiming(
             0,
             {
-              duration: ANDROID_MENU_MOTION.reducedMotionCloseDurationMs,
+              duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
               easing: Easing.out(Easing.quad),
               reduceMotion: ReduceMotion.Never,
             },
@@ -131,114 +495,350 @@ export function AndroidAnchoredMenuSurface(props: AndroidAnchoredMenuSurfaceProp
         return;
       }
 
-      contentOpacity.set(
-        withTiming(0, {
-          duration: ANDROID_MENU_MOTION.closeContentDurationMs,
-          easing: Easing.out(Easing.quad),
-          reduceMotion: ReduceMotion.Never,
-        }),
-      );
+      const isSelectionClose = closeReason === "select";
+      const holdMs = isSelectionClose ? ANDROID_MENU_MOTION.selectionHighlightHoldMs : 0;
+
+      if (isSelectionClose) {
+        selectionWash.set(
+          withSequence(
+            withTiming(1, {
+              duration: ANDROID_MENU_MOTION.selectionFlashInDurationMs,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withTiming(0, {
+              duration: ANDROID_MENU_MOTION.selectionFlashOutDurationMs,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            }),
+          ),
+        );
+      } else {
+        selectionWash.set(0);
+      }
+
+      const fadeTimingConfig = {
+        duration: ANDROID_MENU_MOTION.closeContentFadeDurationMs,
+        easing: Easing.out(Easing.quad),
+        reduceMotion: ReduceMotion.Never,
+      };
+      const delayIfHeld = (animation: number) =>
+        holdMs > 0 ? withDelay(holdMs, animation) : animation;
+
+      contentOpacity.set(delayIfHeld(withTiming(0, fadeTimingConfig)));
+      contentOffsetX.set(delayIfHeld(withTiming(revealOffset.x * 0.5, fadeTimingConfig)));
+      contentOffsetY.set(delayIfHeld(withTiming(revealOffset.y * 0.5, fadeTimingConfig)));
       panelOpacity.set(
-        withTiming(0, {
-          duration: ANDROID_MENU_MOTION.closeOpacityDurationMs,
-          easing: Easing.out(Easing.quad),
-          reduceMotion: ReduceMotion.Never,
-        }),
-      );
-      panelScale.set(
-        withTiming(
-          ANDROID_MENU_MOTION.closeTargetScale,
-          {
-            duration: ANDROID_MENU_MOTION.closeDurationMs,
-            easing: Easing.out(Easing.cubic),
+        withDelay(
+          holdMs + ANDROID_MENU_MOTION.closeDematerializeDelayMs,
+          withTiming(0, {
+            duration: ANDROID_MENU_MOTION.closeDematerializeDurationMs,
+            easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
-          },
-          (finished) => {
-            if (finished) runOnJS(onCloseComplete)(closingSessionId);
-          },
+          }),
         ),
       );
+
+      const currentFrame: GlassMorphFrame = hasOpenedRef.current
+        ? {
+            left: frameLeft.get(),
+            top: frameTop.get(),
+            width: frameWidth.get(),
+            height: frameHeight.get(),
+            cornerRadius: frameRadius.get(),
+          }
+        : finalFrame;
+      if (!hasOpenedRef.current) {
+        frameLeft.set(finalFrame.left);
+        frameTop.set(finalFrame.top);
+        frameWidth.set(finalFrame.width);
+        frameHeight.set(finalFrame.height);
+        frameRadius.set(finalFrame.cornerRadius);
+        morphProgress.set(1);
+        hasOpenedRef.current = true;
+      }
+
+      const dominantAxis = selectDominantMorphAxis(currentFrame, startFrame);
+      const handleCloseSettled = (finished?: boolean) => {
+        "worklet";
+        if (finished) runOnJS(onCloseComplete)(closingSessionId);
+      };
+      const springClose = (target: number, attachCallback: boolean) => {
+        const anim = attachCallback
+          ? withSpring(target, ANDROID_MENU_MOTION.closeSpring, handleCloseSettled)
+          : withSpring(target, ANDROID_MENU_MOTION.closeSpring);
+        return holdMs > 0 ? withDelay(holdMs, anim) : anim;
+      };
+
+      // Assign springs without cancelAnimation so live velocity carries smoothly into the close morph.
+      frameLeft.set(springClose(startFrame.left, dominantAxis === "left"));
+      frameTop.set(springClose(startFrame.top, dominantAxis === "top"));
+      frameWidth.set(springClose(startFrame.width, dominantAxis === "width"));
+      frameHeight.set(springClose(startFrame.height, dominantAxis === "height"));
+      frameRadius.set(springClose(startFrame.cornerRadius, dominantAxis === "cornerRadius"));
+      morphProgress.set(springClose(0, dominantAxis === "progress"));
       return;
     }
 
+    // phase === "open"
     const isSubmenuTransition =
       prev !== null &&
       prev.phase === "open" &&
       prev.sessionId === sessionId &&
       prev.levelKey !== levelKey;
+    const isDynamicResize =
+      prev !== null &&
+      prev.phase === "open" &&
+      prev.sessionId === sessionId &&
+      prev.levelKey === levelKey &&
+      !framesMatch(prev.finalFrame, finalFrame);
+
+    cancelAnimation(selectionWash);
+    selectionWash.set(0);
 
     if (reduceMotion) {
-      panelScale.set(1);
+      cancelAnimation(frameLeft);
+      cancelAnimation(frameTop);
+      cancelAnimation(frameWidth);
+      cancelAnimation(frameHeight);
+      cancelAnimation(frameRadius);
+      cancelAnimation(morphProgress);
+      cancelAnimation(panelOpacity);
+      cancelAnimation(contentOpacity);
+      cancelAnimation(contentOffsetX);
+      cancelAnimation(contentOffsetY);
+
+      frameLeft.set(finalFrame.left);
+      frameTop.set(finalFrame.top);
+      frameWidth.set(finalFrame.width);
+      frameHeight.set(finalFrame.height);
+      frameRadius.set(finalFrame.cornerRadius);
+      morphProgress.set(1);
+      contentOffsetX.set(0);
+      contentOffsetY.set(0);
+      hasOpenedRef.current = true;
+
       if (isSubmenuTransition) {
         panelOpacity.set(1);
         contentOpacity.set(0);
+        contentOpacity.set(
+          withTiming(1, {
+            duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        );
+      } else if (isDynamicResize) {
+        panelOpacity.set(1);
+        contentOpacity.set(1);
       } else {
         panelOpacity.set(
           withTiming(1, {
-            duration: ANDROID_MENU_MOTION.reducedMotionOpenDurationMs,
+            duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        );
+        contentOpacity.set(
+          withTiming(1, {
+            duration: ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
             easing: Easing.out(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           }),
         );
       }
+      return;
+    }
+
+    if (isSubmenuTransition) {
+      const direction = levelDepth >= prev.levelDepth ? 1 : -1;
+      cancelAnimation(contentOpacity);
+      cancelAnimation(contentOffsetX);
+      cancelAnimation(contentOffsetY);
+      panelOpacity.set(1);
+      contentOpacity.set(0);
+      contentOffsetY.set(0);
+      contentOffsetX.set(direction * GLASS_MORPH_CONSTANTS.submenuSlideOffsetDp);
+
+      frameLeft.set(withSpring(finalFrame.left, ANDROID_MENU_MOTION.resizeSpring));
+      frameTop.set(withSpring(finalFrame.top, ANDROID_MENU_MOTION.resizeSpring));
+      frameWidth.set(withSpring(finalFrame.width, ANDROID_MENU_MOTION.resizeSpring));
+      frameHeight.set(withSpring(finalFrame.height, ANDROID_MENU_MOTION.resizeSpring));
+      frameRadius.set(withSpring(finalFrame.cornerRadius, ANDROID_MENU_MOTION.resizeSpring));
+      morphProgress.set(1);
+
       contentOpacity.set(
         withTiming(1, {
-          duration: ANDROID_MENU_MOTION.reducedMotionOpenDurationMs,
-          easing: Easing.out(Easing.quad),
+          duration: ANDROID_MENU_MOTION.submenuContentFadeDurationMs,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.Never,
+        }),
+      );
+      contentOffsetX.set(
+        withTiming(0, {
+          duration: ANDROID_MENU_MOTION.submenuContentSlideDurationMs,
+          easing: Easing.out(Easing.cubic),
           reduceMotion: ReduceMotion.Never,
         }),
       );
       return;
     }
 
-    if (isSubmenuTransition) {
-      panelScale.set(ANDROID_MENU_MOTION.submenuInitialScale);
-      panelOpacity.set(1);
-      contentOpacity.set(0);
-    } else {
-      panelOpacity.set(
-        withTiming(1, {
-          duration: ANDROID_MENU_MOTION.openOpacityDurationMs,
-          easing: Easing.out(Easing.quad),
-          reduceMotion: ReduceMotion.Never,
-        }),
-      );
+    if (isDynamicResize) {
+      frameLeft.set(withSpring(finalFrame.left, ANDROID_MENU_MOTION.resizeSpring));
+      frameTop.set(withSpring(finalFrame.top, ANDROID_MENU_MOTION.resizeSpring));
+      frameWidth.set(withSpring(finalFrame.width, ANDROID_MENU_MOTION.resizeSpring));
+      frameHeight.set(withSpring(finalFrame.height, ANDROID_MENU_MOTION.resizeSpring));
+      frameRadius.set(withSpring(finalFrame.cornerRadius, ANDROID_MENU_MOTION.resizeSpring));
+      return;
     }
-    panelScale.set(withSpring(1, ANDROID_MENU_MOTION.openSpring));
-    contentOpacity.set(
+
+    cancelAnimation(panelOpacity);
+    cancelAnimation(contentOpacity);
+    cancelAnimation(contentOffsetX);
+    cancelAnimation(contentOffsetY);
+
+    const isFirstOpen = !hasOpenedRef.current;
+    if (isFirstOpen) {
+      frameLeft.set(startFrame.left);
+      frameTop.set(startFrame.top);
+      frameWidth.set(startFrame.width);
+      frameHeight.set(startFrame.height);
+      frameRadius.set(startFrame.cornerRadius);
+      morphProgress.set(0);
+      contentOpacity.set(0);
+      contentOffsetX.set(revealOffset.x);
+      contentOffsetY.set(revealOffset.y);
+      hasOpenedRef.current = true;
+    }
+
+    // Omit cancelAnimation on frame SharedValues so mid-close reopens keep live velocity continuous.
+    frameLeft.set(withSpring(finalFrame.left, ANDROID_MENU_MOTION.openSpring));
+    frameTop.set(withSpring(finalFrame.top, ANDROID_MENU_MOTION.openSpring));
+    frameWidth.set(withSpring(finalFrame.width, ANDROID_MENU_MOTION.openSpring));
+    frameHeight.set(withSpring(finalFrame.height, ANDROID_MENU_MOTION.openSpring));
+    frameRadius.set(withSpring(finalFrame.cornerRadius, ANDROID_MENU_MOTION.openSpring));
+    morphProgress.set(withSpring(1, ANDROID_MENU_MOTION.openSpring));
+
+    panelOpacity.set(
       withTiming(1, {
-        duration: ANDROID_MENU_MOTION.contentFadeDurationMs,
-        easing: Easing.out(Easing.cubic),
+        duration: ANDROID_MENU_MOTION.openMaterializeDurationMs,
+        easing: Easing.out(Easing.quad),
         reduceMotion: ReduceMotion.Never,
       }),
     );
+
+    const revealDelayMs = isFirstOpen
+      ? ANDROID_MENU_MOTION.openContentDelayMs
+      : deriveOpenContentDelayMs(morphProgress.get());
+    const delayReveal = (animation: number) =>
+      revealDelayMs > 0 ? withDelay(revealDelayMs, animation) : animation;
+    const offsetTimingConfig = {
+      duration: ANDROID_MENU_MOTION.openContentOffsetDurationMs,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.Never,
+    };
+
+    contentOpacity.set(
+      delayReveal(
+        withTiming(1, {
+          duration: ANDROID_MENU_MOTION.openContentFadeDurationMs,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.Never,
+        }),
+      ),
+    );
+    contentOffsetX.set(delayReveal(withTiming(0, offsetTimingConfig)));
+    contentOffsetY.set(delayReveal(withTiming(0, offsetTimingConfig)));
   }, [
+    anchorPin.pinX,
+    anchorPin.pinY,
+    closeReason,
+    contentOffsetX,
+    contentOffsetY,
     contentOpacity,
+    finalFrame,
+    frameHeight,
+    frameLeft,
+    frameRadius,
+    frameTop,
+    frameWidth,
+    levelDepth,
     levelKey,
+    morphProgress,
     onCloseComplete,
     panelOpacity,
-    panelScale,
     phase,
+    pinX,
+    pinY,
     reduceMotion,
+    revealOffset.x,
+    revealOffset.y,
+    selectionWash,
     sessionId,
+    startFrame,
+    targetHeight,
+    targetWidth,
   ]);
 
-  const panelAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: panelOpacity.value,
-    transform: [{ scale: panelScale.value }],
-  }));
+  const panelAnimatedStyle = useAnimatedStyle(() => {
+    const w = Math.max(1, frameWidth.value);
+    const h = Math.max(1, frameHeight.value);
+    const r = Math.max(0, Math.min(frameRadius.value, w * 0.5, h * 0.5));
+    return {
+      left: frameLeft.value,
+      top: frameTop.value,
+      width: w,
+      height: h,
+      borderRadius: r,
+      opacity: panelOpacity.value,
+    };
+  });
 
-  const transformOrigin = formatMenuTransformOrigin(origin);
+  const contextValue: MenuMotionContextValue = {
+    frameWidth,
+    frameHeight,
+    frameRadius,
+    targetWidth,
+    targetHeight,
+    pinX,
+    pinY,
+    contentOpacity,
+    contentOffsetX,
+    contentOffsetY,
+    selectionWash,
+    menuWidth,
+    maxHeight: verticalPlacement.maxHeight,
+    finalHeight: finalRect?.height ?? null,
+    cornerRadius,
+    highlightedActionKey,
+    reportContentHeight,
+  };
 
   return (
-    <MenuContentOpacityContext value={contentOpacity}>
+    <MenuMotionContext value={contextValue}>
       <Animated.View
         collapsable={false}
         pointerEvents={phase === "closing" ? "none" : "auto"}
-        style={[props.style, { transformOrigin }, panelAnimatedStyle]}
+        style={[styles.morphClip, panelAnimatedStyle]}
       >
         {props.children}
       </Animated.View>
-    </MenuContentOpacityContext>
+    </MenuMotionContext>
   );
 }
+
+const styles = StyleSheet.create({
+  morphClip: {
+    position: "absolute",
+    overflow: "hidden",
+  },
+  glassFill: {
+    overflow: "hidden",
+  },
+  contentPinHost: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+  },
+});
