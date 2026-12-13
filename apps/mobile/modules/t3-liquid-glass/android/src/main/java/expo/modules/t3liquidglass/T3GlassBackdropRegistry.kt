@@ -784,8 +784,9 @@ object T3GlassBackdropRegistry {
       return false
     }
 
-    fun hasVisibleSnapshotListenersForScope(scope: View): Boolean {
+    fun hasVisibleSnapshotListenersForScope(scope: T3GlassBackdropScopeView): Boolean {
       val scopeToken = scope.windowToken
+      val scopeBounds = scope.publishedWindowBounds
       for (entry in listeners) {
         if (!entry.visible || !entry.needsScopeSnapshot) continue
         if (scopeToken != null && entry.windowToken != null && entry.windowToken != scopeToken) {
@@ -793,6 +794,18 @@ object T3GlassBackdropRegistry {
         }
         val consumer = entry.consumerView
         if (consumer != null && (isDescendantOf(consumer, scope) || isDescendantOf(scope, consumer))) {
+          continue
+        }
+        if (
+          !scopeBounds.isEmpty &&
+          entry.hasBounds &&
+          (
+            scopeBounds.left >= entry.right ||
+              scopeBounds.right <= entry.left ||
+              scopeBounds.top >= entry.bottom ||
+              scopeBounds.bottom <= entry.top
+            )
+        ) {
           continue
         }
         return true

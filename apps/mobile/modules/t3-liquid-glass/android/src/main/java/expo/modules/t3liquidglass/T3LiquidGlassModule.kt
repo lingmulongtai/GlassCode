@@ -187,6 +187,9 @@ class T3LiquidGlassModule : Module() {
       Prop("allowAsymmetricCorners") { view: T3GlassSurfaceView, value: Boolean ->
         view.allowAsymmetricCorners = value
       }
+      Prop("followStyleBorderRadius") { view: T3GlassSurfaceView, value: Boolean ->
+        view.followStyleBorderRadius = value
+      }
       Prop("cornerRadius") { view: T3GlassSurfaceView, value: Float -> view.cornerRadiusDp = value }
       Prop("topLeftRadius") { view: T3GlassSurfaceView, value: Float? -> view.topLeftRadiusDp = value }
       Prop("topRightRadius") { view: T3GlassSurfaceView, value: Float? -> view.topRightRadiusDp = value }
