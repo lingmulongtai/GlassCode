@@ -1,5 +1,13 @@
-import { useState } from "react";
+import { useLayoutEffect } from "react";
 import { Pressable } from "react-native";
+import Animated, {
+  cancelAnimation,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -12,12 +20,30 @@ import { GlassSurface } from "./GlassSurface";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useControlTheme } from "./useControlTheme";
 
-/** CodexBar-android Liquid Glass button with Yoga-native sizing, press lift, and SegmentTick haptics. */
+const BUTTON_PRESS_SPRING = {
+  damping: 20,
+  stiffness: 420,
+  mass: 0.7,
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+/** CodexBar-android Liquid Glass button with Yoga-native sizing, UI-thread spring press lift, and SegmentTick haptics. */
 export function Button(props: ButtonProps) {
   const { colors } = useControlTheme();
   const { themeAppearance } = useAppearancePreferences();
   const { mediumIconSize } = useAndroidControlSizing();
-  const [pressed, setPressed] = useState(false);
+  const reduceMotion = useReducedMotion();
+  const pressScale = useSharedValue(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the button press spring on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+    },
+    [pressScale],
+  );
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
   const isDark = themeAppearance === "dark";
   const tone = props.tone ?? "secondary";
   const disabled = Boolean(props.disabled || props.loading);
@@ -76,58 +102,59 @@ export function Button(props: ButtonProps) {
       disabled={disabled}
       onPressIn={() => {
         if (!disabled) {
-          setPressed(true);
+          if (!reduceMotion) pressScale.set(withSpring(1.03, BUTTON_PRESS_SPRING));
           triggerGlassSegmentTick();
         }
       }}
-      onPressOut={() => setPressed(false)}
+      onPressOut={() => {
+        if (!reduceMotion) pressScale.set(withSpring(1, BUTTON_PRESS_SPRING));
+      }}
       onPress={props.onPress}
-      style={[
-        props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" },
-        { transform: [{ scale: pressed ? 1.03 : 1 }] },
-      ]}
+      style={props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" }}
     >
-      <GlassSurface
-        tuningGroup="controls"
-        backdropChannel={tone === "text" ? "none" : "content"}
-        forceNested={false}
-        cornerRadius={24}
-        tintColor={tone === "text" ? null : containerColor}
-        fallbackColor={fallbackColor}
-        rimColor={rimColor}
-        blurRadius={tone === "text" ? 0 : 10}
-        refraction={tone === "text" ? 0 : 0.32}
-        shaderRimShine={tone === "text" ? 0 : 0.26}
-        style={{
-          minHeight: 46,
-          minWidth: tone === "text" ? 44 : 88,
-          paddingHorizontal: tone === "text" ? 12 : 20,
-          paddingVertical: 10,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 8,
-          opacity: disabled ? 0.5 : 1,
-        }}
-      >
-        {props.loading ? (
-          <AppActivityIndicator colorClassName="accent-foreground-muted" />
-        ) : props.icon ? (
-          <SymbolView
-            name={props.icon}
-            size={mediumIconSize}
-            tintColor={disabled ? colors["--color-foreground-muted"] : contentColor}
-          />
-        ) : null}
-        <AppText
-          textRole="footnote"
-          className="font-t3-medium"
-          numberOfLines={1}
-          style={{ color: disabled ? colors["--color-foreground-muted"] : contentColor }}
+      <Animated.View collapsable={false} style={pressStyle}>
+        <GlassSurface
+          tuningGroup="controls"
+          backdropChannel={tone === "text" ? "none" : "content"}
+          forceNested={false}
+          cornerRadius={24}
+          tintColor={tone === "text" ? null : containerColor}
+          fallbackColor={fallbackColor}
+          rimColor={rimColor}
+          blurRadius={tone === "text" ? 0 : 10}
+          refraction={tone === "text" ? 0 : 0.32}
+          shaderRimShine={tone === "text" ? 0 : 0.26}
+          style={{
+            minHeight: 46,
+            minWidth: tone === "text" ? 44 : 88,
+            paddingHorizontal: tone === "text" ? 12 : 20,
+            paddingVertical: 10,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
+            opacity: disabled ? 0.5 : 1,
+          }}
         >
-          {props.label}
-        </AppText>
-      </GlassSurface>
+          {props.loading ? (
+            <AppActivityIndicator colorClassName="accent-foreground-muted" />
+          ) : props.icon ? (
+            <SymbolView
+              name={props.icon}
+              size={mediumIconSize}
+              tintColor={disabled ? colors["--color-foreground-muted"] : contentColor}
+            />
+          ) : null}
+          <AppText
+            textRole="footnote"
+            className="font-t3-medium"
+            numberOfLines={1}
+            style={{ color: disabled ? colors["--color-foreground-muted"] : contentColor }}
+          >
+            {props.label}
+          </AppText>
+        </GlassSurface>
+      </Animated.View>
     </Pressable>
   );
 }

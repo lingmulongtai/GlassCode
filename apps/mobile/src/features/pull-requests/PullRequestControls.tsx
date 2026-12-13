@@ -1,12 +1,20 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import Animated from "react-native-reanimated";
+import Animated, {
+  Easing,
+  ReduceMotion,
+  runOnJS,
+  useReducedMotion,
+  withSpring,
+  withTiming,
+  type EntryAnimationsValues,
+} from "react-native-reanimated";
 import { PR_ROW_LAYOUT } from "./pullRequestAnimations";
 import { useNavigation } from "@react-navigation/native";
 import type { PullRequestDetail } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -18,6 +26,7 @@ import { Toolbar } from "../../components/ui/Toolbar";
 import { Menu } from "../../components/ui/Menu";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { createNativeHeaderMenu } from "../../components/ui/nativeHeaderMenu.ios";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { type PullRequestParams } from "./usePullRequestDiff";
@@ -132,6 +141,20 @@ export function usePullRequestVerticalControls() {
   return nativeMetrics !== null && nativeMetrics.verticalBarEdge !== "none";
 }
 
+function pulsePullRequestBarBackdrop(durationMs: number) {
+  if (Platform.OS === "android") {
+    pulseNativeGlassBackdrop(durationMs);
+  }
+}
+
+const ANDROID_PR_BAR_SPRING = {
+  damping: 26,
+  stiffness: 330,
+  mass: 0.85,
+  overshootClamping: false,
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
 export function PullRequestActionToolbar(props: {
   readonly pr: PullRequestDetail | null;
   readonly params: PullRequestParams;
@@ -145,6 +168,7 @@ export function PullRequestActionToolbar(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const reduceMotion = useReducedMotion();
   const { draft } = usePullRequestReviewDraft(props.params);
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
@@ -165,6 +189,13 @@ export function PullRequestActionToolbar(props: {
   const primaryLabel = pendingReview
     ? gt("Submit review · {count}", { count: draft.comments.length })
     : threadLabel;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling when the floating Android PR bar appears or changes actions
+  useEffect(() => {
+    if (Platform.OS === "android" && props.pr !== null) {
+      pulseNativeGlassBackdrop(showAgentControls && primaryLabel.length > 0 ? 420 : 360);
+    }
+  }, [primaryLabel, props.pr, showAgentControls]);
   const agentActionsLabel = gt(
     "{term, select, mr {MR} cr {change request} other {PR}} agent actions",
     { term },
@@ -196,8 +227,29 @@ export function PullRequestActionToolbar(props: {
         onPress={primaryPress}
       />
     );
+    const barEntering = (values: EntryAnimationsValues) => {
+      "worklet";
+      runOnJS(pulsePullRequestBarBackdrop)(420);
+      if (reduceMotion) {
+        return {
+          initialValues: { opacity: 0 },
+          animations: {
+            opacity: withTiming(1, {
+              duration: 130,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            }),
+          },
+        };
+      }
+      return {
+        initialValues: { originY: values.targetOriginY + values.targetHeight + 20 },
+        animations: { originY: withSpring(values.targetOriginY, ANDROID_PR_BAR_SPRING) },
+      };
+    };
     return (
-      <View
+      <Animated.View
+        entering={barEntering}
         pointerEvents="box-none"
         className="absolute inset-x-0 bottom-0 z-10 items-center px-4 pt-2"
         style={{ paddingBottom: insets.bottom + 16 }}
@@ -206,6 +258,7 @@ export function PullRequestActionToolbar(props: {
         <GlassSurface
           cornerRadius={999}
           backdropChannel="content"
+          forceNested={false}
           tintColor={isDark ? "rgba(16, 26, 48, 0.78)" : "rgba(255, 255, 255, 0.86)"}
           rimColor={isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.12)"}
           fallbackColor={isDark ? "rgba(16, 26, 48, 0.90)" : "rgba(255, 255, 255, 0.92)"}
@@ -249,7 +302,7 @@ export function PullRequestActionToolbar(props: {
             />
           </View>
         </GlassSurface>
-      </View>
+      </Animated.View>
     );
   }
   const primaryControl = showPrimary ? (

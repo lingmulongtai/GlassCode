@@ -1,13 +1,18 @@
 import { BlurView } from "expo-blur";
 import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
 import { useNavigation } from "@react-navigation/native";
-import { use, useEffect, useState, type ReactNode } from "react";
+import { use, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import Animated, {
+  cancelAnimation,
+  Easing,
   interpolate,
+  ReduceMotion,
   useAnimatedStyle,
   useDerivedValue,
   useReducedMotion,
+  useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -126,16 +131,35 @@ function BrowserBar(
   const expandedHeight = layout.height;
   const pillTop = props.compactHidesStatusBar ? 0 : layout.statusTop;
   const compactHeight = pillTop + PILL_ROW_HEIGHT;
+  const isAndroid = Platform.OS === "android";
   // One bar whose height follows the scroll, so nothing under it jumps between two layouts.
-  const progress = useDerivedValue(() =>
-    withTiming(compact ? 1 : 0, { duration: reduceMotion ? 0 : 280 }),
-  );
+  const progress = useDerivedValue(() => {
+    if (isAndroid) {
+      if (reduceMotion) {
+        return withTiming(compact ? 1 : 0, {
+          duration: 120,
+          easing: Easing.out(Easing.quad),
+          reduceMotion: ReduceMotion.Never,
+        });
+      }
+      return withSpring(compact ? 1 : 0, {
+        damping: 28,
+        stiffness: 320,
+        mass: 0.88,
+        overshootClamping: true,
+        reduceMotion: ReduceMotion.Never,
+      });
+    }
+    return withTiming(compact ? 1 : 0, { duration: reduceMotion ? 0 : 280 });
+  });
   const barStyle = useAnimatedStyle(() => ({
     height: interpolate(progress.value, [0, 1], [expandedHeight, compactHeight]),
   }));
   const controlsStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.5], [1, 0], "clamp"),
-    transform: [{ scale: interpolate(progress.value, [0, 1], [1, 0.92]) }],
+    transform: isAndroid
+      ? [{ translateY: interpolate(progress.value, [0, 1], [0, -10]) }]
+      : [{ scale: interpolate(progress.value, [0, 1], [1, 0.92]) }],
   }));
   const pillStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0.4, 1], [0, 1], "clamp"),
@@ -339,21 +363,58 @@ type Ink = "light" | "dark";
 
 const StyledGlassView = withUniwind(GlassView, { style: { fromClassName: "className" } });
 
+const ANDROID_BROWSER_PRESS_SPRING = {
+  damping: 20,
+  stiffness: 420,
+  mass: 0.7,
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
 function RoundButton(props: {
   readonly icon: AppSymbolName;
   readonly label: string;
   readonly ink: Ink;
   readonly onPress: () => void;
 }) {
+  const isAndroid = Platform.OS === "android";
+  const reduceMotion = useReducedMotion();
+  const pressScale = useSharedValue(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels browser button press spring on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+    },
+    [pressScale],
+  );
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
+  const content = (
+    <Glass ink={props.ink} className="size-10 items-center justify-center rounded-full">
+      <SymbolView
+        name={props.icon}
+        size={17}
+        tintColor={props.ink === "light" ? "#ffffff" : "#000000"}
+      />
+    </Glass>
+  );
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={props.label} onPress={props.onPress}>
-      <Glass ink={props.ink} className="size-10 items-center justify-center rounded-full">
-        <SymbolView
-          name={props.icon}
-          size={17}
-          tintColor={props.ink === "light" ? "#ffffff" : "#000000"}
-        />
-      </Glass>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      onPressIn={() => {
+        if (isAndroid && !reduceMotion) {
+          pressScale.set(withSpring(1.04, ANDROID_BROWSER_PRESS_SPRING));
+        }
+      }}
+      onPressOut={() => {
+        if (isAndroid && !reduceMotion) {
+          pressScale.set(withSpring(1, ANDROID_BROWSER_PRESS_SPRING));
+        }
+      }}
+      onPress={props.onPress}
+    >
+      {isAndroid ? <Animated.View style={pressStyle}>{content}</Animated.View> : content}
     </Pressable>
   );
 }

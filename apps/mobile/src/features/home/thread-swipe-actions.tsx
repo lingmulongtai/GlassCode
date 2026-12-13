@@ -41,6 +41,7 @@ import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 
@@ -67,6 +68,13 @@ const THREAD_SWIPE_SPRING = {
   overshootClamping: true,
   stiffness: 330,
 };
+const ANDROID_SWIPE_DISMISS_SPRING = {
+  damping: 28,
+  mass: 0.8,
+  overshootClamping: true,
+  reduceMotion: ReduceMotion.System,
+  stiffness: 340,
+} as const;
 
 interface ThreadSwipeAction {
   readonly accessibilityLabel: string;
@@ -356,6 +364,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     }
   }, [actionsFor, props.dormant, restoreRow]);
 
+  const isAndroid = Platform.OS === "android";
   const dismiss = useCallback(
     (translation: SharedValue<number>, id: number) => {
       "worklet";
@@ -366,22 +375,35 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
         easing: Easing.out(Easing.cubic),
         reduceMotion: ReduceMotion.System,
       };
-      actionOpacity.set(withTiming(0, timing));
-      translation.set(
-        withTiming(Math.min(translation.value, -rowWidth.value), timing, (finished) => {
-          if (!finished) return;
-          // LegendList re-measures rows only on React commits, so a UI-thread height animation
-          // reaches it in late jumps. Collapse through React and let its transition move rows.
-          if (listAnimatesLayout) {
-            runOnJS(collapseInList)(id);
-            return;
-          }
+      const finishSlide = (finished?: boolean) => {
+        "worklet";
+        if (!finished) return;
+        // LegendList re-measures rows only on React commits, so a UI-thread height animation
+        // reaches it in late jumps. Collapse through React and let its transition move rows.
+        if (listAnimatesLayout) {
+          runOnJS(collapseInList)(id);
+          return;
+        }
+        if (isAndroid) {
           collapse.set(
-            withTiming(1, { ...timing, duration: 180 }, (collapsed) => {
+            withSpring(1, ANDROID_SWIPE_DISMISS_SPRING, (collapsed) => {
               if (collapsed) runOnJS(finishDismiss)(id);
             }),
           );
-        }),
+          return;
+        }
+        collapse.set(
+          withTiming(1, { ...timing, duration: 180 }, (collapsed) => {
+            if (collapsed) runOnJS(finishDismiss)(id);
+          }),
+        );
+      };
+      actionOpacity.set(withTiming(0, timing));
+      const slideTarget = Math.min(translation.value, -rowWidth.value);
+      translation.set(
+        isAndroid
+          ? withSpring(slideTarget, ANDROID_SWIPE_DISMISS_SPRING, finishSlide)
+          : withTiming(slideTarget, timing, finishSlide),
       );
     },
     [
@@ -390,6 +412,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       collapseInList,
       dismissing,
       finishDismiss,
+      isAndroid,
       listAnimatesLayout,
       rowWidth,
     ],
@@ -645,6 +668,7 @@ function SwipeActionButton(props: {
         ? (labelLineHeight * ACTION_LABEL_MAX_FONT_SCALE) / fontScale
         : labelLineHeight,
   };
+  const isAndroid = Platform.OS === "android";
   const actionStyle = useAnimatedStyle(() => {
     const reveal = Math.max(-translation.value, 0);
     const entryProgress = interpolate(
@@ -661,6 +685,18 @@ function SwipeActionButton(props: {
       Extrapolation.CLAMP,
     );
 
+    if (isAndroid) {
+      return {
+        opacity: stretchesOnFullSwipe ? entryProgress : entryProgress * (1 - fullSwipeProgress),
+        transform: [
+          {
+            translateX:
+              interpolate(entryProgress, [0, 1], [18, 0]) - (stretchesOnFullSwipe ? 0 : stretch),
+          },
+        ],
+      };
+    }
+
     return {
       opacity: stretchesOnFullSwipe ? entryProgress : entryProgress * (1 - fullSwipeProgress),
       transform: [
@@ -675,6 +711,26 @@ function SwipeActionButton(props: {
   const circleStyle = useAnimatedStyle(() => {
     const reveal = Math.max(-translation.value, 0);
     const stretch = stretchesOnFullSwipe ? Math.max(reveal - actionsWidth, 0) : 0;
+    if (isAndroid) {
+      const entryProgress = interpolate(
+        reveal,
+        [entryRangeStart, entryRangeEnd],
+        [0, 1],
+        Extrapolation.CLAMP,
+      );
+      const pillSize = interpolate(
+        entryProgress,
+        [0, 1],
+        [Math.max(12, circleSize * 0.72), circleSize],
+        Extrapolation.CLAMP,
+      );
+      const centerOffset = (circleSize - pillSize) * 0.5;
+      return {
+        transform: [{ translateX: centerOffset - stretch }, { translateY: centerOffset }],
+        width: pillSize + stretch,
+        height: pillSize,
+      };
+    }
 
     return {
       transform: [{ translateX: -stretch }],
