@@ -1,5 +1,6 @@
 import type { ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
+import type { SharedValue } from "react-native-reanimated";
 import {
   buildTraitsTriggerDisplay,
   getPromptControlledTraits,
@@ -20,6 +21,7 @@ export function ComposerModelControl(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
+  readonly revealProgress?: SharedValue<number>;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
@@ -87,6 +89,7 @@ export function ComposerModelControl(props: {
       label={providerNameLabel ?? shortLabel}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
+      revealProgress={props.revealProgress}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
         providerNameLabel ? (

@@ -1,12 +1,16 @@
 import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { I18nManager, Platform, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
   ReduceMotion,
+  type SharedValue,
+  useAnimatedProps,
   useAnimatedStyle,
   useDerivedValue,
+  useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 
@@ -27,6 +31,13 @@ import {
 import type { ScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
+import {
+  COMPOSER_SPRING_CONFIG,
+  REDUCED_MOTION_FADE_MS,
+  computeCompactEditorMetrics,
+  computeComposerCornerRadius,
+  computeExpandedEditorFrame,
+} from "./composerMotion";
 import { GlassSurface } from "./ui/GlassSurface";
 
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
@@ -47,38 +58,62 @@ const EXPANDED_EDITOR_INSET = 14;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
 
-export function useCompactComposerEditor(text: ScaledTextRole, value: string, animate: boolean) {
+export function useCompactComposerEditor(
+  text: ScaledTextRole,
+  value: string,
+  animate: boolean,
+  overrideRowHeight?: number | null,
+) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
   const contentHeight = contentSize.height;
   const rowWidth = useSharedValue(0);
   const editorX = useSharedValue(0);
   const editorWidth = useSharedValue(0);
-  const inset =
-    Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
-  const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
-  const height = Math.max(
-    minimum,
-    Math.min(text.lineHeight * 4 + 2 * inset, contentHeight + 2 * inset),
-  );
-  // A line that fits the expanded editor may still overflow its compact slot.
-  // Compare its measured width too so widening cannot trigger a collapse loop.
-  const isExpanded =
-    value.length > 0 &&
-    (contentHeight > text.lineHeight * 1.5 ||
-      (compactWidth > 0 && contentSize.width > compactWidth));
-  const compactRowHeight = Math.max(44, minimum);
-  const compactBottom = (compactRowHeight - minimum) / 2;
+  const reducedMotion = useReducedMotion();
+  const isAndroid = Platform.OS === "android";
+  const inset = isAndroid ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
+  const metrics = computeCompactEditorMetrics({
+    lineHeight: text.lineHeight,
+    inlineEditorMinHeight: INLINE_EDITOR_HEIGHT,
+    inset,
+    contentHeight,
+    contentWidth: contentSize.width,
+    valueLength: value.length,
+    compactWidth,
+    expandedEditorBottom: EXPANDED_EDITOR_BOTTOM,
+  });
+  const {
+    minimumEditorHeight: minimum,
+    editorHeight: height,
+    isExpanded,
+    compactRowHeight,
+    compactBottom,
+    expandedRowHeight,
+    targetRowHeight,
+  } = metrics;
   const isRTL = I18nManager.isRTL;
-  const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
-  const expansion = useDerivedValue(() => {
-    const target = isExpanded ? 1 : 0;
-    return animate
-      ? withTiming(target, {
-          duration: COMPOSER_TRANSITION_DURATION_MS,
-          reduceMotion: ReduceMotion.System,
-        })
-      : target;
+  const expansion = useDerivedValue<number>(() => {
+    const target: number = isExpanded ? 1 : 0;
+    if (!animate) return target;
+    if (isAndroid) {
+      return reducedMotion
+        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
+        : withSpring(target, COMPOSER_SPRING_CONFIG);
+    }
+    return withTiming(target, {
+      duration: COMPOSER_TRANSITION_DURATION_MS,
+      reduceMotion: ReduceMotion.System,
+    });
+  });
+  const resolvedTargetRowHeight =
+    isAndroid && typeof overrideRowHeight === "number" ? overrideRowHeight : targetRowHeight;
+  const animatedRowHeight = useDerivedValue(() => {
+    if (!isAndroid) {
+      return compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value;
+    }
+    if (!animate || reducedMotion) return resolvedTargetRowHeight;
+    return withSpring(resolvedTargetRowHeight, COMPOSER_SPRING_CONFIG);
   });
   const editorStyle = useAnimatedStyle(() => {
     const compactInsets = compactEditorInsets({
@@ -91,6 +126,30 @@ export function useCompactComposerEditor(text: ScaledTextRole, value: string, an
     // Hanging from the row top lets the text ride the growing edge and ignore the stale
     // height measured while it still wrapped in the compact slot. Layout props only:
     // Reanimated applies transforms frames ahead of layout, which tore the text from its frame.
+    if (isAndroid) {
+      const frame = computeExpandedEditorFrame({
+        compactLeft: compactInsets.left,
+        compactRight: compactInsets.right,
+        compactBottom,
+        expandedInset: EXPANDED_EDITOR_INSET,
+        expansion: reducedMotion ? (isExpanded ? 1 : 0) : progress,
+        isExpanded,
+        currentRowHeight: animatedRowHeight.value,
+        targetEditorHeight: height,
+        minimumEditorHeight: minimum,
+        expandedEditorBottom: EXPANDED_EDITOR_BOTTOM,
+      });
+      return {
+        position: "absolute",
+        overflow: "hidden",
+        // The compact slot is unknown until its first layout, so the editor would draw over the + button.
+        opacity: isExpanded || editorWidth.value > 0 ? 1 : 0,
+        height: frame.height,
+        top: frame.top,
+        left: frame.left,
+        right: frame.right,
+      };
+    }
     return {
       position: "absolute",
       overflow: "hidden",
@@ -104,15 +163,20 @@ export function useCompactComposerEditor(text: ScaledTextRole, value: string, an
     };
   });
   const containerStyle = useAnimatedStyle(() => ({
-    height: compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
+    height: animatedRowHeight.value,
   }));
   return {
     isExpanded,
+    expansion,
+    animatedRowHeight,
+    compactRowHeight,
+    expandedRowHeight,
+    targetRowHeight,
     containerStyle,
-    // The expanded toolbar takes the row the text is leaving; reveal it once the text has lifted.
-    // An entering animation hides it from its first frame, which a shared-value opacity cannot.
+    // On iOS, the expanded toolbar fades in once the text has lifted. On Android, toolbar controls
+    // are revealed directly by the moving clip edge driven by `expansion` (no delayed FadeIn pop).
     toolbarControlsEntering:
-      animate && isExpanded
+      !isAndroid && animate && isExpanded
         ? FadeIn.delay(COMPOSER_TRANSITION_DURATION_MS / 2)
             .duration(COMPOSER_TRANSITION_DURATION_MS / 2)
             .reduceMotion(ReduceMotion.System)
@@ -132,7 +196,7 @@ export function useCompactComposerEditor(text: ScaledTextRole, value: string, an
     },
     editorProps: {
       singleLineCentered: !isExpanded,
-      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * 4,
+      scrollEnabled: isAndroid || (value.length > 0 && contentHeight >= text.lineHeight * 4),
       contentInsetVertical: inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);
@@ -177,35 +241,152 @@ export function ComposerSurface(props: {
   readonly style: ViewStyle;
   readonly animateLayout?: boolean;
   readonly tone?: "warning";
+  /** Android: single UI-thread height driving clip, glass lens, and inner content together. */
+  readonly animatedHeight?: SharedValue<number>;
+  /** Android: expansion progress (0 = compact pill, 1 = expanded rounded rect). */
+  readonly expansion?: SharedValue<number>;
+  /** Android: compact pill height used to clamp capsule radius monotonically. */
+  readonly compactHeight?: number;
+  /** Android: rounded-rect corner radius when expanded. */
+  readonly expandedBorderRadius?: number;
 }) {
   const colors = useUniwindTheme();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const reducedMotion = useReducedMotion();
+  const isAndroid = Platform.OS === "android";
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false;
-  const animatedBorderRadius = useDerivedValue(() =>
-    shouldAnimate
+  const compactRadius = targetBorderRadius || 27;
+  const expandedRadius = props.expandedBorderRadius ?? compactRadius;
+  const compactHeight = props.compactHeight ?? compactRadius * 2;
+  const externalHeight = props.animatedHeight;
+  const externalExpansion = props.expansion;
+
+  // Fallback height measurement for Android callers that do not pass an external geometry value
+  // (e.g. IssueCommentComposer). First layout snaps; later changes spring on the UI thread.
+  const [hasMeasuredFallback, setHasMeasuredFallback] = useState(false);
+  const measuredHeight = useSharedValue(-1);
+  const handleFallbackContentLayout = (event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    if (nextHeight <= 0) return;
+    if (measuredHeight.get() <= 0) {
+      measuredHeight.set(nextHeight);
+      if (!hasMeasuredFallback) setHasMeasuredFallback(true);
+      return;
+    }
+    if (Math.abs(measuredHeight.get() - nextHeight) < 0.5) return;
+    measuredHeight.set(
+      shouldAnimate && !reducedMotion ? withSpring(nextHeight, COMPOSER_SPRING_CONFIG) : nextHeight,
+    );
+  };
+
+  const animatedBorderRadius = useDerivedValue(() => {
+    if (isAndroid) {
+      const currentH = externalHeight ? externalHeight.value : measuredHeight.value;
+      const heightForRadius = currentH > 0 ? currentH : compactHeight;
+      const progress = externalExpansion
+        ? externalExpansion.value
+        : currentH > compactHeight + 1
+          ? 1
+          : 0;
+      return computeComposerCornerRadius({
+        currentHeight: heightForRadius,
+        compactHeight,
+        compactRadius,
+        expandedRadius,
+        expansion: progress,
+      });
+    }
+    return shouldAnimate
       ? withTiming(targetBorderRadius, {
           duration: COMPOSER_TRANSITION_DURATION_MS,
           reduceMotion: ReduceMotion.System,
         })
-      : targetBorderRadius,
-  );
+      : targetBorderRadius;
+  });
   const borderCurve = props.style.borderCurve;
   const animatedShapeStyle = useAnimatedStyle(() => ({
     borderRadius: animatedBorderRadius.value,
     ...(borderCurve ? { borderCurve } : {}),
   }));
-  const layoutTransition =
-    shouldAnimate && Platform.OS !== "android" ? COMPOSER_LAYOUT_TRANSITION : undefined;
+  const androidClipStyle = useAnimatedStyle(() => {
+    const h = externalHeight ? externalHeight.value : measuredHeight.value;
+    return {
+      borderRadius: animatedBorderRadius.value,
+      ...(h > 0 ? { height: h } : {}),
+    };
+  });
+  const androidGlassStyle = useAnimatedStyle(() => {
+    const h = externalHeight ? externalHeight.value : measuredHeight.value;
+    return {
+      borderRadius: animatedBorderRadius.value,
+      ...(h > 0 ? { height: h, bottom: undefined } : { bottom: 0 }),
+    };
+  });
+  const androidGlassAnimatedProps = useAnimatedProps(() => ({
+    cornerRadius: animatedBorderRadius.value,
+  }));
+  const layoutTransition = shouldAnimate && !isAndroid ? COMPOSER_LAYOUT_TRANSITION : undefined;
+
+  if (isAndroid) {
+    const usesExternalHeight = externalHeight !== undefined;
+    const usesMeasuredClip = !usesExternalHeight && hasMeasuredFallback;
+    return (
+      <Animated.View
+        collapsable={false}
+        style={[
+          {
+            overflow: "hidden",
+          },
+          androidClipStyle,
+        ]}
+      >
+        <AnimatedGlassSurface
+          chrome="none"
+          tuningGroup="controls"
+          backdropChannel="content"
+          forceNested={false}
+          sampleSiblingScopes
+          cornerRadius={compactRadius}
+          animatedProps={androidGlassAnimatedProps}
+          blurRadius={4}
+          refraction={0.45}
+          dispersion={0.4}
+          bendReachScale={3.5}
+          shaderRimShine={0.34}
+          tintColor={isDark ? "rgba(18, 24, 38, 0.18)" : "rgba(255, 255, 255, 0.40)"}
+          fallbackColor={colors["--color-composer-surface"]}
+          rimColor={isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
+          fallbackClassName="border border-composer-border"
+          glassEffectStyle="regular"
+          pointerEvents="none"
+          style={[{ position: "absolute", top: 0, left: 0, right: 0 }, androidGlassStyle]}
+        >
+          {null}
+        </AnimatedGlassSurface>
+        <Animated.View
+          collapsable={false}
+          className={props.tone === "warning" ? "bg-warning" : undefined}
+          onLayout={usesExternalHeight ? undefined : handleFallbackContentLayout}
+          style={[
+            props.style,
+            { overflow: "hidden" },
+            usesExternalHeight ? androidClipStyle : animatedShapeStyle,
+            usesMeasuredClip ? { position: "absolute", top: 0, left: 0, right: 0 } : undefined,
+          ]}
+        >
+          {props.children}
+        </Animated.View>
+      </Animated.View>
+    );
+  }
 
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
     <Animated.View
-      className={
-        Platform.OS === "android" ? undefined : "shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
-      }
+      className="shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
       layout={layoutTransition}
       style={[
         animatedShapeStyle,
@@ -226,13 +407,7 @@ export function ComposerSurface(props: {
         dispersion={0.4}
         bendReachScale={3.5}
         shaderRimShine={0.34}
-        tintColor={
-          Platform.OS === "android"
-            ? isDark
-              ? "rgba(18, 24, 38, 0.18)"
-              : "rgba(255, 255, 255, 0.40)"
-            : "transparent"
-        }
+        tintColor="transparent"
         fallbackColor={colors["--color-composer-surface"]}
         rimColor={isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
         fallbackClassName="border border-composer-border"
@@ -269,6 +444,7 @@ export function useComposerChrome() {
     usesLargeControls,
     controlSize: usesLargeControls ? ("large" as const) : ("regular" as const),
     borderRadius: usesLargeControls ? 31 : 27,
+    expandedBorderRadius: usesLargeControls ? 26 : 22,
     paddingVertical: usesLargeControls ? 9 : floatingSidebarComposer ? 6 : 2,
   };
 }

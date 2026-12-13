@@ -22,7 +22,12 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
-import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  type SharedValue,
+} from "react-native-reanimated";
+import { clamp01, computeSwipeRevealWidth } from "../../components/composerMotion";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -444,9 +449,24 @@ function QueueRowRemoveAction(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const revealStyle = useAnimatedStyle(() => ({
-    opacity: props.progress.value > 0.01 ? 1 : 0,
-  }));
+  const reducedMotion = useReducedMotion();
+  const revealStyle = useAnimatedStyle(() => {
+    const p = clamp01(props.progress.value);
+    if (reducedMotion) {
+      return {
+        width: REMOVE_ACTION_WIDTH,
+        opacity: p,
+      };
+    }
+    const width = computeSwipeRevealWidth({
+      progress: p,
+      actionWidth: REMOVE_ACTION_WIDTH,
+    });
+    return {
+      width,
+      opacity: width > 0.5 ? 1 : 0,
+    };
+  });
   const action = (
     <Pressable
       accessibilityRole="button"
@@ -463,7 +483,13 @@ function QueueRowRemoveAction(props: {
     </Pressable>
   );
   if (Platform.OS !== "android") return action;
-  return <Animated.View style={[{ height: "100%" }, revealStyle]}>{action}</Animated.View>;
+  return (
+    <Animated.View
+      style={[{ height: "100%", overflow: "hidden", alignItems: "flex-end" }, revealStyle]}
+    >
+      {action}
+    </Animated.View>
+  );
 }
 
 function QueueRowSwipeable(props: {

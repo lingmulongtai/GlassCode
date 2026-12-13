@@ -122,6 +122,7 @@ import Animated, {
   FadeInDown,
   FadeOut,
   ReduceMotion,
+  runOnJS,
   useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
@@ -129,6 +130,8 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import { shouldPulseKeyboardBackdrop } from "../../components/composerMotion";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
@@ -421,8 +424,12 @@ const threadVisitTracker = createThreadVisitTracker({
   visit: threadEnvironment.visit,
 });
 
-// Past the composer's 180 ms height animation.
-const COMPOSER_HEIGHT_SETTLE_MS = 220;
+// Past the composer's height animation (spring on Android, 180 ms timing on iOS).
+const COMPOSER_HEIGHT_SETTLE_MS = Platform.OS === "android" ? 320 : 220;
+const KEYBOARD_BACKDROP_PULSE_MS = 340;
+function pulseKeyboardGlassBackdrop() {
+  pulseNativeGlassBackdrop(KEYBOARD_BACKDROP_PULSE_MS);
+}
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -1125,7 +1132,22 @@ function ThreadDetailBody(
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
   // view translates, so it gets the full height while the keyboard is closed and never crosses
   // the header while the keyboard moves.
-  const { height: keyboardTranslation } = useReanimatedKeyboardAnimation();
+  const { height: keyboardTranslation, progress: keyboardProgress } =
+    useReanimatedKeyboardAnimation();
+  // Pulse the Android content backdrop registry once when IME open/close motion starts so
+  // the composer refracts live scrolling feed pixels on every frame without idle repaints.
+  useAnimatedReaction(
+    () => keyboardProgress.value,
+    (current, previous) => {
+      if (
+        Platform.OS === "android" &&
+        previous !== null &&
+        shouldPulseKeyboardBackdrop(previous, current)
+      ) {
+        runOnJS(pulseKeyboardGlassBackdrop)();
+      }
+    },
+  );
   const pendingUserInputMaxHeight = useDerivedValue(() =>
     derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,

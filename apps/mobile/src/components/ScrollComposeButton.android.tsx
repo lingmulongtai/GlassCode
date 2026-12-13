@@ -1,13 +1,31 @@
 import { useGT } from "gt-react-native";
-import { View, type StyleProp, type ViewStyle } from "react-native";
+import { useEffect, useState } from "react";
+import { type StyleProp, type ViewStyle } from "react-native";
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useDerivedValue,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { nativeArgbColor, T3GlassFabView } from "../native/T3LiquidGlass";
+import {
+  GLASS_BUBBLE_SPRING_CONFIG,
+  REDUCED_MOTION_FADE_MS,
+  computeGlassBubbleFrame,
+} from "./composerMotion";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
+
+const EXPANDED_FAB_WIDTH = 156;
 
 /** Floating Liquid Glass Compose FAB aligned beside the floating GlassNavigationBar. */
 export function ScrollComposeButton(props: {
   readonly expanded: boolean;
+  readonly visible?: boolean;
   readonly onPress: () => void;
   readonly size?: number;
   readonly className?: string;
@@ -16,28 +34,79 @@ export function ScrollComposeButton(props: {
   const gt = useGT();
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { fabSize: scaledFabSize } = useAndroidControlSizing();
+  const reducedMotion = useReducedMotion();
   const fabSize = props.size ?? scaledFabSize;
+  const visible = props.visible !== false;
   const label = gt("New thread");
   const accentColor =
     themeVariables?.["--color-prominent-action"] ??
     (themeAppearance === "dark" ? "#6E9BFF" : "#2F6BFF");
   const accentContentColor = themeVariables?.["--color-prominent-action-foreground"] ?? "#FFFFFF";
 
+  const [mounted, setMounted] = useState(visible);
+  if (visible && !mounted) {
+    setMounted(true);
+  }
+
+  const targetWidth = props.expanded ? EXPANDED_FAB_WIDTH : fabSize;
+  const animatedWidth = useDerivedValue(() =>
+    reducedMotion ? targetWidth : withSpring(targetWidth, GLASS_BUBBLE_SPRING_CONFIG),
+  );
+  // Start from zero edge geometry when visible so the bubble grows from its own anchor edge.
+  const presence = useSharedValue(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread glass bubble emergence/collapse from its edge on mount and visibility changes
+  useEffect(() => {
+    const target = visible ? 1 : 0;
+    const onComplete = (finished?: boolean) => {
+      if (finished && !visible) {
+        setMounted(false);
+      }
+    };
+    presence.set(
+      reducedMotion
+        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
+            runOnJS(onComplete)(finished);
+          })
+        : withSpring(target, GLASS_BUBBLE_SPRING_CONFIG, (finished) => {
+            runOnJS(onComplete)(finished);
+          }),
+    );
+  }, [presence, reducedMotion, visible]);
+
+  const bubbleStyle = useAnimatedStyle(() => {
+    const frame = computeGlassBubbleFrame({
+      progress: presence.value,
+      targetWidth: animatedWidth.value,
+      targetHeight: fabSize,
+      reducedMotion: Boolean(reducedMotion),
+      mode: "radial-edge",
+    });
+    return {
+      width: frame.width,
+      height: frame.height,
+      borderRadius: frame.borderRadius,
+      opacity: frame.opacity,
+      overflow: "hidden",
+    };
+  });
+
+  if (!mounted) {
+    return null;
+  }
+
   return (
-    <View
-      accessible
+    <Animated.View
+      accessible={visible}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityActions={[{ name: "activate" }]}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
+      pointerEvents={visible ? "auto" : "none"}
       onAccessibilityAction={props.onPress}
       className={props.className}
-      style={[
-        props.style,
-        {
-          height: fabSize,
-          width: props.expanded ? 156 : fabSize,
-        },
-      ]}
+      style={[props.style, bubbleStyle]}
     >
       <T3GlassFabView
         label={label}
@@ -48,6 +117,6 @@ export function ScrollComposeButton(props: {
         onPress={props.onPress}
         style={{ width: "100%", height: "100%" }}
       />
-    </View>
+    </Animated.View>
   );
 }

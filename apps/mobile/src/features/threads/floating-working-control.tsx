@@ -2,24 +2,41 @@ import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-s
 import { GlassContainer, GlassView } from "expo-glass-effect";
 import { useGT } from "gt-react-native";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
-import { type LayoutChangeEvent, Pressable, useWindowDimensions, View } from "react-native";
+import {
+  type LayoutChangeEvent,
+  Platform,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Animated, {
   Easing,
   FadeIn,
   FadeOut,
   ReduceMotion,
+  runOnJS,
   type SharedValue,
+  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { withUniwind } from "uniwind";
 
+import {
+  COMPOSER_SPRING_CONFIG,
+  GLASS_BUBBLE_SPRING_CONFIG,
+  REDUCED_MOTION_FADE_MS,
+  computeGlassBubbleFrame,
+} from "../../components/composerMotion";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ControlPill } from "../../components/ui/ControlPill";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
@@ -50,6 +67,8 @@ const UniwindGlassContainer = withUniwind(GlassContainer, {
   style: { fromClassName: "className" },
 });
 const AnimatedGlassView = Animated.createAnimatedComponent(UniwindGlassView);
+const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
+const ANDROID_CONTROL_HEIGHT = 44;
 
 // Segment widths feed back into labelWidth; ignore sub-point changes to avoid rounding-driven ellipsis loops.
 function settleWidth(next: number) {
@@ -76,6 +95,8 @@ export function FloatingWorkingControl(props: {
   const gt = useGT();
   const { width: windowWidth } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
+  const isAndroid = Platform.OS === "android";
+  const isDark = props.colorScheme === "dark";
   const [overlayWidth, setOverlayWidth] = useState(windowWidth);
   const [queueWidth, setQueueWidth] = useState(0);
   const [actionWidth, setActionWidth] = useState(0);
@@ -114,8 +135,15 @@ export function FloatingWorkingControl(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated separation value when scroll-to-end visibility changes
   useEffect(() => {
-    separationProgress.set(withTiming(props.showScrollToEnd ? 1 : 0, CONTROL_TIMING));
-  }, [props.showScrollToEnd, separationProgress]);
+    const target = props.showScrollToEnd ? 1 : 0;
+    separationProgress.set(
+      isAndroid
+        ? reducedMotion
+          ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
+          : withSpring(target, GLASS_BUBBLE_SPRING_CONFIG)
+        : withTiming(target, CONTROL_TIMING),
+    );
+  }, [isAndroid, props.showScrollToEnd, reducedMotion, separationProgress]);
 
   const lift = props.lift;
   const liftStyle = useAnimatedStyle(() => ({
@@ -138,7 +166,15 @@ export function FloatingWorkingControl(props: {
     }
     const first = measuredWidthRef.current === null;
     measuredWidthRef.current = width;
-    capsuleWidth.set(first ? width : withTiming(width, CONTROL_TIMING));
+    capsuleWidth.set(
+      first
+        ? width
+        : isAndroid
+          ? reducedMotion
+            ? width
+            : withSpring(width, COMPOSER_SPRING_CONFIG)
+          : withTiming(width, CONTROL_TIMING),
+    );
   };
   const hasStatus = props.status !== null;
   const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
@@ -156,9 +192,131 @@ export function FloatingWorkingControl(props: {
     width: capsuleWidth.value ?? 0,
   }));
 
+  // Android: keep glass surfaces mounted while collapsing back into their bottom edge, then
+  // unmount cleanly so no idle backdrop consumers remain registered.
+  const [androidCapsuleMounted, setAndroidCapsuleMounted] = useState(hasCapsule);
+  if (isAndroid && hasCapsule && !androidCapsuleMounted) {
+    setAndroidCapsuleMounted(true);
+  }
+  const [androidScrollMounted, setAndroidScrollMounted] = useState(props.showScrollToEnd);
+  if (isAndroid && props.showScrollToEnd && !androidScrollMounted) {
+    setAndroidScrollMounted(true);
+  }
+  const androidCapsulePresence = useSharedValue(0);
+  const androidScrollPresence = useSharedValue(0);
+  const androidCapsuleMeasuredWidth = useSharedValue(0);
+  const showAndroidCapsuleMargin = useSharedValue(hasCapsule ? 1 : 0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks whether the Android capsule is present so the scroll bubble gap animates smoothly with its width
+  useEffect(() => {
+    if (!isAndroid) return;
+    showAndroidCapsuleMargin.set(hasCapsule || androidCapsuleMounted ? 1 : 0);
+  }, [androidCapsuleMounted, hasCapsule, isAndroid, showAndroidCapsuleMargin]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs Android floating capsule emergence/collapse from its bottom edge
+  useEffect(() => {
+    if (!isAndroid) return;
+    const target = hasCapsule ? 1 : 0;
+    const onDone = (finished?: boolean) => {
+      if (finished && !hasCapsule) setAndroidCapsuleMounted(false);
+    };
+    androidCapsulePresence.set(
+      reducedMotion
+        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
+            runOnJS(onDone)(finished);
+          })
+        : withSpring(target, COMPOSER_SPRING_CONFIG, (finished) => {
+            runOnJS(onDone)(finished);
+          }),
+    );
+  }, [androidCapsulePresence, hasCapsule, isAndroid, reducedMotion]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs Android scroll-to-bottom glass bubble emergence/collapse from its own edge
+  useEffect(() => {
+    if (!isAndroid) return;
+    const target = props.showScrollToEnd ? 1 : 0;
+    const onDone = (finished?: boolean) => {
+      if (finished && !props.showScrollToEnd) setAndroidScrollMounted(false);
+    };
+    androidScrollPresence.set(
+      reducedMotion
+        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
+            runOnJS(onDone)(finished);
+          })
+        : withSpring(target, GLASS_BUBBLE_SPRING_CONFIG, (finished) => {
+            runOnJS(onDone)(finished);
+          }),
+    );
+  }, [androidScrollPresence, isAndroid, props.showScrollToEnd, reducedMotion]);
+
+  const androidCapsuleClipStyle = useAnimatedStyle(() => {
+    const p = androidCapsulePresence.value;
+    const w = androidCapsuleMeasuredWidth.value;
+    const frame = computeGlassBubbleFrame({
+      progress: p,
+      targetWidth: w,
+      targetHeight: ANDROID_CONTROL_HEIGHT,
+      reducedMotion: Boolean(reducedMotion),
+      mode: "vertical-edge",
+    });
+    return {
+      // Keep the last measured width while collapsing after capsuleContent empties so it
+      // retracts cleanly into its bottom edge instead of snapping horizontally to 0.
+      ...(w > 0 && !hasCapsule ? { width: w } : null),
+      height: frame.height,
+      borderRadius: frame.borderRadius,
+      opacity: frame.opacity,
+      overflow: "hidden",
+    };
+  });
+  const androidCapsuleGlassProps = useAnimatedProps(() => {
+    const frame = computeGlassBubbleFrame({
+      progress: androidCapsulePresence.value,
+      targetWidth: androidCapsuleMeasuredWidth.value || ANDROID_CONTROL_HEIGHT,
+      targetHeight: ANDROID_CONTROL_HEIGHT,
+      reducedMotion: Boolean(reducedMotion),
+      mode: "vertical-edge",
+    });
+    return { cornerRadius: frame.borderRadius };
+  });
+  const androidScrollBubbleStyle = useAnimatedStyle(() => {
+    const frame = computeGlassBubbleFrame({
+      progress: androidScrollPresence.value,
+      targetWidth: ANDROID_CONTROL_HEIGHT,
+      targetHeight: ANDROID_CONTROL_HEIGHT,
+      reducedMotion: Boolean(reducedMotion),
+      mode: "radial-edge",
+    });
+    return {
+      width: frame.width,
+      height: frame.height,
+      borderRadius: frame.borderRadius,
+      opacity: frame.opacity,
+      overflow: "hidden",
+    };
+  });
+  const androidScrollSlotStyle = useAnimatedStyle(() => ({
+    marginLeft:
+      showAndroidCapsuleMargin.value * 12 * Math.max(0, Math.min(1, androidScrollPresence.value)),
+  }));
+  const androidScrollGlassProps = useAnimatedProps(() => {
+    const frame = computeGlassBubbleFrame({
+      progress: androidScrollPresence.value,
+      targetWidth: ANDROID_CONTROL_HEIGHT,
+      targetHeight: ANDROID_CONTROL_HEIGHT,
+      reducedMotion: Boolean(reducedMotion),
+      mode: "radial-edge",
+    });
+    return { cornerRadius: frame.borderRadius };
+  });
+
   // Pressing "Scroll to end" hides it, so it must act on release, not press-in: React Native's
   // responder stays on a view removed mid-touch, and the next tap (often Send) is lost.
-  if (!hasCapsule && !props.showScrollToEnd) {
+  if (
+    isAndroid
+      ? !hasCapsule && !androidCapsuleMounted && !props.showScrollToEnd && !androidScrollMounted
+      : !hasCapsule && !props.showScrollToEnd
+  ) {
     return null;
   }
 
@@ -302,6 +460,115 @@ export function FloatingWorkingControl(props: {
       ) : null}
     </View>
   );
+
+  if (isAndroid) {
+    const glassTint = isDark ? "rgba(18, 24, 38, 0.24)" : "rgba(255, 255, 255, 0.48)";
+    const glassRim = isDark ? "rgba(255, 255, 255, 0.30)" : "rgba(17, 17, 20, 0.16)";
+    const showAndroidCapsule = hasCapsule || androidCapsuleMounted;
+    const showAndroidScroll = props.showScrollToEnd || androidScrollMounted;
+    return (
+      <Animated.View
+        pointerEvents="box-none"
+        className="absolute left-0 right-0 z-20 items-center"
+        style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
+        onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
+      >
+        <View pointerEvents="box-none" className="h-11 flex-row items-end">
+          {showAndroidCapsule ? (
+            <View pointerEvents="box-none" className="h-11 justify-end">
+              <Animated.View
+                pointerEvents={hasCapsule && capsuleInteractive ? "box-none" : "none"}
+                accessibilityElementsHidden={!hasCapsule}
+                importantForAccessibility={hasCapsule ? "auto" : "no-hide-descendants"}
+                onLayout={(event) => {
+                  const nextW = event.nativeEvent.layout.width;
+                  if (hasCapsule && nextW > 0) androidCapsuleMeasuredWidth.set(nextW);
+                }}
+                style={androidCapsuleClipStyle}
+              >
+                <AnimatedGlassSurface
+                  chrome="none"
+                  tuningGroup="controls"
+                  backdropChannel="content"
+                  forceNested={false}
+                  sampleSiblingScopes
+                  cornerRadius={ANDROID_CONTROL_HEIGHT / 2}
+                  animatedProps={androidCapsuleGlassProps}
+                  blurRadius={4}
+                  refraction={0.45}
+                  dispersion={0.4}
+                  bendReachScale={3.5}
+                  shaderRimShine={0.34}
+                  tintColor={glassTint}
+                  fallbackClassName="border border-border bg-glass-fallback"
+                  rimColor={glassRim}
+                  pointerEvents="none"
+                  style={StyleSheet.absoluteFill}
+                >
+                  {null}
+                </AnimatedGlassSurface>
+                <View className="h-11 items-center justify-center">{capsuleContent}</View>
+              </Animated.View>
+            </View>
+          ) : null}
+
+          {showAndroidScroll ? (
+            <Animated.View
+              pointerEvents="box-none"
+              className="h-11 items-center justify-end"
+              style={androidScrollSlotStyle}
+            >
+              <Animated.View
+                pointerEvents={props.showScrollToEnd ? "auto" : "none"}
+                accessibilityElementsHidden={!props.showScrollToEnd}
+                importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
+                style={[
+                  { alignItems: "center", justifyContent: "center" },
+                  androidScrollBubbleStyle,
+                ]}
+              >
+                <AnimatedGlassSurface
+                  chrome="none"
+                  tuningGroup="controls"
+                  backdropChannel="content"
+                  forceNested={false}
+                  sampleSiblingScopes
+                  cornerRadius={ANDROID_CONTROL_HEIGHT / 2}
+                  animatedProps={androidScrollGlassProps}
+                  blurRadius={4}
+                  refraction={0.45}
+                  dispersion={0.4}
+                  bendReachScale={3.5}
+                  shaderRimShine={0.34}
+                  tintColor={glassTint}
+                  fallbackClassName="border border-border bg-glass-fallback"
+                  rimColor={glassRim}
+                  pointerEvents="none"
+                  style={StyleSheet.absoluteFill}
+                >
+                  {null}
+                </AnimatedGlassSurface>
+                <View
+                  style={{
+                    position: "absolute",
+                    width: ANDROID_CONTROL_HEIGHT,
+                    height: ANDROID_CONTROL_HEIGHT,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <ScrollToEndButton
+                    disabled={!props.showScrollToEnd}
+                    onPress={props.onScrollToEnd}
+                  />
+                </View>
+              </Animated.View>
+            </Animated.View>
+          ) : null}
+        </View>
+      </Animated.View>
+    );
+  }
 
   return (
     <Animated.View

@@ -45,7 +45,17 @@ import {
   cancelPreparingComposerAttachment,
   usePreparingComposerAttachments,
 } from "../../state/composer-preparing-attachments";
-import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  ReduceMotion,
+  runOnJS,
+  useAnimatedStyle,
+  useDerivedValue,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -82,6 +92,10 @@ import {
   useComposerChrome,
   useCompactComposerEditor,
 } from "../../components/ComposerSurface";
+import {
+  COMPOSER_SPRING_CONFIG,
+  computeComposerSurfaceHeight,
+} from "../../components/composerMotion";
 import { fileRoutePathSegments } from "../files/filePath";
 import {
   ComposerActionButton,
@@ -236,27 +250,61 @@ const FOLLOW_UP_ACTION_SUBTITLE = {
   restart: msg("Start the turn over with this message"),
 } as const;
 
-function SendActionButton(props: {
+function PrimaryComposerAction(props: {
   readonly size?: "regular" | "large";
-  readonly accessibilityLabel: string;
+  readonly showStopAction: boolean;
+  readonly showResumeAction: boolean;
+  readonly stopDisabled: boolean;
+  readonly resumeDisabled: boolean;
+  readonly sendDisabled: boolean;
+  readonly sendAccessibilityLabel: string;
   readonly presentation: ComposerSendPresentation;
-  readonly disabled: boolean;
+  readonly onStop: () => void;
+  readonly onResume: () => void;
   readonly onSend: (followUp?: ActiveTurnComposerAction) => void;
 }) {
-  const { presentation } = props;
   const gt = useGT();
   const m = useMessages();
+  const { presentation } = props;
+  const icon = props.showStopAction
+    ? "stop.fill"
+    : props.showResumeAction
+      ? "play"
+      : presentation.icon;
+  const variant = props.showStopAction ? ("danger" as const) : ("primary" as const);
+  const disabled = props.showStopAction
+    ? props.stopDisabled
+    : props.showResumeAction
+      ? props.resumeDisabled
+      : props.sendDisabled;
+  const accessibilityLabel = props.showStopAction
+    ? gt("Stop agent")
+    : props.showResumeAction
+      ? gt("Resume thread")
+      : props.sendAccessibilityLabel;
+  const onPress = props.showStopAction
+    ? props.onStop
+    : props.showResumeAction
+      ? props.onResume
+      : () => props.onSend();
+
   const button = (
     <ComposerActionButton
-      accessibilityLabel={props.accessibilityLabel}
+      accessibilityLabel={accessibilityLabel}
       size={props.size}
-      icon={presentation.icon}
-      variant="primary"
-      disabled={props.disabled}
-      onPress={() => props.onSend()}
+      icon={icon}
+      variant={variant}
+      disabled={disabled}
+      onPress={onPress}
     />
   );
-  if (!presentation.offersFollowUpChoice || presentation.action === null || props.disabled) {
+  if (
+    props.showStopAction ||
+    props.showResumeAction ||
+    !presentation.offersFollowUpChoice ||
+    presentation.action === null ||
+    props.sendDisabled
+  ) {
     return button;
   }
   const actions = [presentation.action, presentation.alternate].filter(
@@ -293,6 +341,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const reducedMotion = useReducedMotion();
+  const isAndroid = Platform.OS === "android";
   const pendingPastedTextAttachmentCountRef = useRef(0);
   const pendingNativeImagePasteCountRef = useRef(0);
   const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
@@ -630,22 +681,98 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
-  const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
+  const {
+    usesLargeControls,
+    borderRadius: pillBorderRadius,
+    expandedBorderRadius,
+    paddingVertical: surfacePaddingVertical,
+  } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
-  // Animate only while typing; a thread switch or restored draft lands in place.
+  const showsCompactDictation = isVoiceInputPresented;
+  const isToolbarVisible = isVoiceInputPresented;
+  const androidAnimate = isAndroid && (isFocused || hasInteracted);
+  // Animate only after user interaction; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
     draftMessage,
-    Platform.OS === "ios" && isFocused,
+    isAndroid ? androidAnimate : isFocused,
+    showsCompactDictation ? 44 : null,
   );
-  const showsCompactDictation = isVoiceInputPresented;
-  const isToolbarVisible = isVoiceInputPresented;
   const hasEditingAttachments =
     (queuedEdit !== null && queuedEdit.existingAttachments.length > 0) ||
     stripAttachments.length > 0 ||
     preparingAttachments.length > 0 ||
     pendingNativeImageCount > 0;
+  const hasActiveTopAccessory =
+    Boolean(voiceInput.errorMessage) ||
+    (hasEditingAttachments && (isExpanded || isVoiceInputPresented)) ||
+    isVoiceInputPresented ||
+    attachmentBlockReason !== null;
+  const [naturalTopAccessoryHeight, setNaturalTopAccessoryHeight] = useState(0);
+  const [topAccessoryCollapseState, setTopAccessoryCollapseState] = useState<{
+    readonly wasActive: boolean;
+    readonly collapsing: boolean;
+  }>({ wasActive: hasActiveTopAccessory, collapsing: false });
+  if (topAccessoryCollapseState.wasActive !== hasActiveTopAccessory) {
+    setTopAccessoryCollapseState({
+      wasActive: hasActiveTopAccessory,
+      collapsing:
+        isAndroid &&
+        !hasActiveTopAccessory &&
+        naturalTopAccessoryHeight > 0 &&
+        androidAnimate &&
+        !reducedMotion,
+    });
+  } else if (
+    topAccessoryCollapseState.collapsing &&
+    (!isAndroid || !androidAnimate || reducedMotion)
+  ) {
+    setTopAccessoryCollapseState({ wasActive: hasActiveTopAccessory, collapsing: false });
+    if (naturalTopAccessoryHeight !== 0) setNaturalTopAccessoryHeight(0);
+  }
+  const renderTopAccessory =
+    hasActiveTopAccessory || (isAndroid && topAccessoryCollapseState.collapsing);
+  const targetTopAccessoryHeight = hasActiveTopAccessory ? naturalTopAccessoryHeight : 0;
+  const accessoryHeightSv = useSharedValue(targetTopAccessoryHeight);
+  const finishTopAccessoryCollapse = useEffectEvent(() => {
+    setTopAccessoryCollapseState((current) =>
+      current.collapsing ? { ...current, collapsing: false } : current,
+    );
+    setNaturalTopAccessoryHeight(0);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Android top accessory clip height with the same UI-thread spring as the editor row
+  useEffect(() => {
+    if (!isAndroid) return;
+    if (!androidAnimate || reducedMotion) {
+      accessoryHeightSv.set(targetTopAccessoryHeight);
+      return;
+    }
+    accessoryHeightSv.set(
+      withSpring(targetTopAccessoryHeight, COMPOSER_SPRING_CONFIG, (finished) => {
+        if (finished && targetTopAccessoryHeight === 0) {
+          runOnJS(finishTopAccessoryCollapse)();
+        }
+      }),
+    );
+  }, [accessoryHeightSv, androidAnimate, isAndroid, reducedMotion, targetTopAccessoryHeight]);
+  const topAccessoryClipStyle = useAnimatedStyle(() => ({
+    height: Math.max(0, accessoryHeightSv.value),
+    overflow: "hidden",
+  }));
+  const compactSurfaceHeight = surfacePaddingVertical * 2 + compactEditor.compactRowHeight;
+  const totalSurfaceHeight = useDerivedValue(() =>
+    computeComposerSurfaceHeight({
+      paddingVertical: surfacePaddingVertical,
+      accessoryHeight: accessoryHeightSv.value,
+      editorRowHeight: compactEditor.animatedRowHeight.value,
+    }),
+  );
+  const surfaceExpansion = useDerivedValue(() => {
+    const extra = Math.max(0, totalSurfaceHeight.value - compactSurfaceHeight);
+    const accessoryProgress = extra >= 36 ? 1 : extra / 36;
+    return Math.max(compactEditor.expansion.value, accessoryProgress);
+  });
   const canSendAfterDictation =
     (props.canOperateThread || props.connectionState !== "connected") &&
     !contextImports[composerDraftKey] &&
@@ -696,6 +823,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const onEditorFocusChange = props.onEditorFocusChange;
   const handleFocus = () => {
     setIsFocused(true);
+    setHasInteracted(true);
     settingsSheetPresentation.onEditorFocusChange(true);
     onEditorFocusChange?.(true);
   };
@@ -810,8 +938,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       {queuedEdit !== null && queuedEdit.existingAttachments.length > 0 ? (
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
-          entering={COMPOSER_ATTACHMENT_ENTERING}
-          exiting={FadeOut.duration(120)}
+          entering={isAndroid ? undefined : COMPOSER_ATTACHMENT_ENTERING}
+          exiting={isAndroid ? undefined : FadeOut.duration(120)}
         >
           <ComposerQueuedEditAttachments
             environmentId={props.environmentId}
@@ -826,8 +954,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       pendingNativeImageCount > 0 ? (
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
-          entering={COMPOSER_ATTACHMENT_ENTERING}
-          exiting={FadeOut.duration(120)}
+          entering={isAndroid ? undefined : COMPOSER_ATTACHMENT_ENTERING}
+          exiting={isAndroid ? undefined : FadeOut.duration(120)}
         >
           <ComposerAttachmentStrip
             environmentId={props.environmentId}
@@ -885,6 +1013,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           prompt={draftMessage}
           surfaceColor={composerPanel}
           iconOnly={!compactEditor.isExpanded}
+          revealProgress={isAndroid ? compactEditor.expansion : undefined}
           onPress={openQuickPopover}
         />
       )}
@@ -1007,47 +1136,115 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
 
         <ComposerSurface
-          animateLayout={false}
+          animateLayout={isAndroid ? androidAnimate : false}
+          animatedHeight={isAndroid ? totalSurfaceHeight : undefined}
+          expansion={isAndroid ? surfaceExpansion : undefined}
+          compactHeight={isAndroid ? compactSurfaceHeight : undefined}
+          expandedBorderRadius={isAndroid ? expandedBorderRadius : undefined}
           style={{
-            borderRadius: usesLargeControls ? 31 : 27,
+            borderRadius: pillBorderRadius,
             borderCurve: "circular",
             overflow: "hidden",
             paddingVertical: surfacePaddingVertical,
           }}
         >
-          <ComposerDictationError error={voiceInput.errorMessage} onDismiss={voiceInput.cancel} />
-          {isExpanded || (isVoiceInputPresented && hasEditingAttachments)
-            ? editingAttachments
-            : null}
-          {isVoiceInputPresented ? (
-            <ComposerDictationLiveDraft
-              draftMessage={draftMessage}
-              isRecording={voiceInput.state.phase === "recording"}
-              textStyle={{ ...bodyText, color: foregroundColor }}
-            />
-          ) : null}
-          {attachmentBlockReason !== null ? (
-            <View className="flex-row items-center gap-1.5 px-4 py-1.5">
-              <SymbolView
-                name="exclamationmark.triangle"
-                size={13}
-                tintColorClassName="accent-warning-foreground"
-                type="monochrome"
+          {isAndroid ? (
+            <Animated.View
+              pointerEvents={hasActiveTopAccessory ? "auto" : "none"}
+              style={topAccessoryClipStyle}
+            >
+              {renderTopAccessory ? (
+                <View
+                  collapsable={false}
+                  style={{ position: "absolute", top: 0, left: 0, right: 0 }}
+                  onLayout={(event) => {
+                    const nextHeight = Math.round(event.nativeEvent.layout.height);
+                    if (hasActiveTopAccessory && nextHeight !== naturalTopAccessoryHeight) {
+                      setNaturalTopAccessoryHeight(nextHeight);
+                    }
+                  }}
+                >
+                  <ComposerDictationError
+                    error={voiceInput.errorMessage}
+                    onDismiss={voiceInput.cancel}
+                  />
+                  {isExpanded ||
+                  (isVoiceInputPresented && hasEditingAttachments) ||
+                  topAccessoryCollapseState.collapsing
+                    ? editingAttachments
+                    : null}
+                  {isVoiceInputPresented ? (
+                    <ComposerDictationLiveDraft
+                      draftMessage={draftMessage}
+                      isRecording={voiceInput.state.phase === "recording"}
+                      textStyle={{ ...bodyText, color: foregroundColor }}
+                    />
+                  ) : null}
+                  {attachmentBlockReason !== null ? (
+                    <View className="flex-row items-center gap-1.5 px-4 py-1.5">
+                      <SymbolView
+                        name="exclamationmark.triangle"
+                        size={13}
+                        tintColorClassName="accent-warning-foreground"
+                        type="monochrome"
+                      />
+                      <Text
+                        accessibilityRole="alert"
+                        className="min-w-0 flex-1 text-xs text-warning-foreground"
+                      >
+                        {attachmentBlockReason}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+            </Animated.View>
+          ) : (
+            <>
+              <ComposerDictationError
+                error={voiceInput.errorMessage}
+                onDismiss={voiceInput.cancel}
               />
-              <Text
-                accessibilityRole="alert"
-                className="min-w-0 flex-1 text-xs text-warning-foreground"
-              >
-                {attachmentBlockReason}
-              </Text>
-            </View>
-          ) : null}
+              {isExpanded || (isVoiceInputPresented && hasEditingAttachments)
+                ? editingAttachments
+                : null}
+              {isVoiceInputPresented ? (
+                <ComposerDictationLiveDraft
+                  draftMessage={draftMessage}
+                  isRecording={voiceInput.state.phase === "recording"}
+                  textStyle={{ ...bodyText, color: foregroundColor }}
+                />
+              ) : null}
+              {attachmentBlockReason !== null ? (
+                <View className="flex-row items-center gap-1.5 px-4 py-1.5">
+                  <SymbolView
+                    name="exclamationmark.triangle"
+                    size={13}
+                    tintColorClassName="accent-warning-foreground"
+                    type="monochrome"
+                  />
+                  <Text
+                    accessibilityRole="alert"
+                    className="min-w-0 flex-1 text-xs text-warning-foreground"
+                  >
+                    {attachmentBlockReason}
+                  </Text>
+                </View>
+              ) : null}
+            </>
+          )}
           <View
             onLayout={(event) => {
               compactEditor.onRowLayout(event);
               setCompactRowWidth(event.nativeEvent.layout.width);
             }}
-            style={showsCompactDictation ? { height: 44, overflow: "hidden" } : undefined}
+            style={
+              showsCompactDictation
+                ? isAndroid
+                  ? { overflow: "hidden" }
+                  : { height: 44, overflow: "hidden" }
+                : undefined
+            }
           >
             <ComposerDictationDraftContent
               className="flex-row items-end"
@@ -1058,8 +1255,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isSubmissionLocked}
                 supportsFiles={props.serverConfig !== null}
-                onPickMedia={props.onPickDraftMedia}
-                onPickFiles={props.onPickDraftFiles}
+                onPickMedia={() => {
+                  setHasInteracted(true);
+                  return props.onPickDraftMedia();
+                }}
+                onPickFiles={() => {
+                  setHasInteracted(true);
+                  return props.onPickDraftFiles();
+                }}
               />
               <Animated.View
                 className="min-w-0 flex-1"
@@ -1269,7 +1472,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 }
               >
                 <Animated.View
-                  key={compactEditor.isExpanded ? "expanded" : "compact"}
+                  key={
+                    isAndroid
+                      ? "toolbar-controls"
+                      : compactEditor.isExpanded
+                        ? "expanded"
+                        : "compact"
+                  }
                   className="min-w-0 shrink flex-row items-center"
                   entering={compactEditor.toolbarControlsEntering}
                 >
@@ -1281,35 +1490,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   state={voiceInput.state}
                   isAvailable={voiceInput.isAvailable}
                   disabled={isSubmissionLocked}
-                  onStart={voiceInput.start}
+                  onStart={() => {
+                    setHasInteracted(true);
+                    voiceInput.start();
+                  }}
                   onCancel={voiceInput.cancel}
                 />
-                {showStopAction ? (
-                  <ComposerActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={gt("Stop agent")}
-                    icon="stop.fill"
-                    variant="danger"
-                    disabled={!props.canOperateThread}
-                    onPress={props.onStopThread}
-                  />
-                ) : showResumeAction ? (
-                  <ComposerActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={gt("Resume thread")}
-                    icon="play"
-                    disabled={!props.canOperateThread || resumingQueue}
-                    onPress={() => void handleResumeQueue()}
-                  />
-                ) : (
-                  <SendActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={sendBlockedReason ?? sendLabel}
-                    presentation={sendPresentation}
-                    disabled={!canSend}
-                    onSend={handleSend}
-                  />
-                )}
+                <PrimaryComposerAction
+                  size={usesLargeControls ? "large" : "regular"}
+                  showStopAction={showStopAction}
+                  showResumeAction={showResumeAction}
+                  stopDisabled={!props.canOperateThread}
+                  resumeDisabled={!props.canOperateThread || resumingQueue}
+                  sendDisabled={!canSend}
+                  sendAccessibilityLabel={sendBlockedReason ?? sendLabel}
+                  presentation={sendPresentation}
+                  onStop={props.onStopThread}
+                  onResume={() => void handleResumeQueue()}
+                  onSend={handleSend}
+                />
               </View>
             </ComposerDictationDraftContent>
           </View>
@@ -1363,29 +1562,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       : {})}
                     onCancel={voiceInput.cancel}
                   />
-                  {showStopAction ? (
-                    <ComposerActionButton
+                  {showStopAction || voicePresentation.showsSend ? (
+                    <PrimaryComposerAction
                       size={usesLargeControls ? "large" : "regular"}
-                      accessibilityLabel={gt("Stop agent")}
-                      icon="stop.fill"
-                      variant="danger"
-                      disabled={!props.canOperateThread}
-                      onPress={props.onStopThread}
-                    />
-                  ) : showResumeAction && voicePresentation.showsSend ? (
-                    <ComposerActionButton
-                      size={usesLargeControls ? "large" : "regular"}
-                      accessibilityLabel={gt("Resume thread")}
-                      icon="play"
-                      disabled={!props.canOperateThread || resumingQueue}
-                      onPress={() => void handleResumeQueue()}
-                    />
-                  ) : voicePresentation.showsSend ? (
-                    <SendActionButton
-                      size={usesLargeControls ? "large" : "regular"}
-                      accessibilityLabel={sendBlockedReason ?? sendLabel}
+                      showStopAction={showStopAction}
+                      showResumeAction={showResumeAction && voicePresentation.showsSend}
+                      stopDisabled={!props.canOperateThread}
+                      resumeDisabled={!props.canOperateThread || resumingQueue}
+                      sendDisabled={!canSend}
+                      sendAccessibilityLabel={sendBlockedReason ?? sendLabel}
                       presentation={sendPresentation}
-                      disabled={!canSend}
+                      onStop={props.onStopThread}
+                      onResume={() => void handleResumeQueue()}
                       onSend={handleSend}
                     />
                   ) : null}

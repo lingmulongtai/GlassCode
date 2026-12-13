@@ -1,0 +1,392 @@
+import type { ComponentType, ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+type AnimatedStyleResult = Record<string, unknown>;
+type AnimatedPropsResult = Record<string, unknown>;
+
+const harness = vi.hoisted(() => ({
+  os: "android" as "android" | "ios",
+  reducedMotion: false,
+  glassPropsList: [] as Array<Record<string, unknown>>,
+  fabPropsList: [] as Array<Record<string, unknown>>,
+  animatedViewStyles: [] as Array<unknown>,
+}));
+
+function flattenStyle(style: unknown): Record<string, unknown> {
+  if (!style) return {};
+  if (Array.isArray(style)) {
+    return Object.assign({}, ...style.map(flattenStyle));
+  }
+  if (typeof style === "object") {
+    return style as Record<string, unknown>;
+  }
+  return {};
+}
+
+vi.mock("react-native", () => ({
+  Platform: {
+    get OS() {
+      return harness.os;
+    },
+    isPad: false,
+  },
+  I18nManager: { isRTL: false },
+  StyleSheet: {
+    absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+    flatten: flattenStyle,
+  },
+  useWindowDimensions: () => ({ width: 412, height: 915 }),
+  View: (props: { readonly children?: ReactNode; readonly style?: unknown }) => (
+    <div data-rn="view" data-style={JSON.stringify(flattenStyle(props.style))}>
+      {props.children}
+    </div>
+  ),
+  Pressable: (props: { readonly children?: ReactNode; readonly accessibilityLabel?: string }) => (
+    <button type="button" aria-label={props.accessibilityLabel}>
+      {props.children}
+    </button>
+  ),
+}));
+
+vi.mock("react-native-reanimated", () => {
+  const makeShared = <T,>(initial: T) => {
+    const sv = {
+      value: initial,
+      get: () => sv.value,
+      set: (next: T) => {
+        sv.value = next;
+      },
+    };
+    return sv;
+  };
+
+  function createAnimatedComponent<P extends Record<string, unknown>>(Component: ComponentType<P>) {
+    return function AnimatedWrapped(
+      props: P & {
+        readonly animatedProps?: { readonly __animatedProps?: AnimatedPropsResult };
+        readonly layout?: unknown;
+      },
+    ) {
+      const { animatedProps, ...rest } = props;
+      const merged = {
+        ...rest,
+        __resolvedAnimatedProps: animatedProps?.__animatedProps ?? null,
+      };
+      return <Component {...(merged as unknown as P)} />;
+    };
+  }
+
+  const AnimatedView = (props: {
+    readonly children?: ReactNode;
+    readonly style?: unknown;
+    readonly layout?: unknown;
+  }) => {
+    const flat = flattenStyle(props.style);
+    harness.animatedViewStyles.push(flat);
+    return (
+      <div
+        data-animated-view="true"
+        data-has-layout={props.layout ? "true" : "false"}
+        data-style={JSON.stringify(flat)}
+      >
+        {props.children}
+      </div>
+    );
+  };
+
+  return {
+    default: {
+      View: AnimatedView,
+      createAnimatedComponent,
+    },
+    FadeIn: {
+      duration: () => ({
+        delay: () => ({ reduceMotion: () => ({}) }),
+        reduceMotion: () => ({}),
+      }),
+    },
+    FadeOut: {
+      duration: () => ({
+        reduceMotion: () => ({}),
+      }),
+    },
+    Easing: {
+      out: () => () => 0,
+      cubic: () => 0,
+    },
+    ReduceMotion: { System: "system" },
+    runOnJS: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+    useReducedMotion: () => harness.reducedMotion,
+    useSharedValue: makeShared,
+    useDerivedValue: <T,>(updater: () => T) => makeShared(updater()),
+    useAnimatedStyle: (updater: () => AnimatedStyleResult) => updater(),
+    useAnimatedProps: (updater: () => AnimatedPropsResult) => ({
+      __animatedProps: updater(),
+    }),
+    withSpring: <T,>(toValue: T) => toValue,
+    withTiming: <T,>(toValue: T) => toValue,
+  };
+});
+
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 24, left: 0 }),
+}));
+
+vi.mock("expo-glass-effect", () => ({
+  GlassView: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  GlassContainer: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+}));
+
+vi.mock("uniwind", () => ({
+  withUniwind: <T,>(component: T) => component,
+}));
+
+vi.mock("./ui/GlassSurface", () => ({
+  GlassSurface: (props: Record<string, unknown>) => {
+    harness.glassPropsList.push(props);
+    return (
+      <div
+        data-glass-surface="true"
+        data-backdrop-channel={String(props.backdropChannel ?? "")}
+        data-sibling-scopes={String(Boolean(props.sampleSiblingScopes))}
+        data-force-nested={String(props.forceNested)}
+        data-animated-props={JSON.stringify(props.__resolvedAnimatedProps ?? null)}
+        data-style={JSON.stringify(flattenStyle(props.style))}
+      >
+        {props.children as ReactNode}
+      </div>
+    );
+  },
+}));
+
+vi.mock("./ui/AppActivityIndicator", () => ({
+  AppActivityIndicator: () => <span data-spinner="true" />,
+}));
+vi.mock("./ui/AppText", () => ({
+  AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
+}));
+vi.mock("./ui/AppSymbol", () => ({
+  SymbolView: (props: { readonly name: string }) => <span data-symbol={props.name} />,
+}));
+vi.mock("./ui/ControlPill", () => ({
+  ControlPill: (props: { readonly accessibilityLabel?: string }) => (
+    <button type="button" aria-label={props.accessibilityLabel} />
+  ),
+}));
+vi.mock("./ui/useAndroidControlSizing", () => ({
+  useAndroidControlSizing: () => ({ fabSize: 56, scale: 1, smallIconSize: 16 }),
+}));
+
+vi.mock("../features/layout/AdaptiveWorkspaceLayout", () => ({
+  useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
+}));
+vi.mock("../features/layout/workspace/useSystemWorkspaceTabBar", () => ({
+  useSidebarWorkspaceTabs: () => "none",
+}));
+vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
+  useAndroidFloatingTabs: () => true,
+  useAppearancePreferences: () => ({
+    themeAppearance: "dark",
+    themeVariables: {
+      "--color-prominent-action": "#6E9BFF",
+      "--color-prominent-action-foreground": "#FFFFFF",
+    },
+  }),
+}));
+vi.mock("../lib/useUniwindTheme", () => ({
+  useUniwindTheme: () => ({
+    "--color-composer-surface": "#121826",
+    "--color-foreground": "#FFFFFF",
+  }),
+}));
+vi.mock("../native/native-layout-metrics", () => ({
+  useDeviceType: () => "phone",
+  useDuoBottomBarInset: () => undefined,
+  useNativeLayoutMetrics: () => null,
+}));
+vi.mock("../native/native-glass", () => ({
+  NATIVE_LIQUID_GLASS_SUPPORTED: false,
+}));
+vi.mock("../native/T3LiquidGlass", () => ({
+  nativeArgbColor: (value: string) => value,
+  T3GlassFabView: (props: Record<string, unknown>) => {
+    harness.fabPropsList.push(props);
+    return <div data-glass-fab="true" data-expanded={String(Boolean(props.expanded))} />;
+  },
+}));
+vi.mock("../features/browser/browser-preview-button", () => ({
+  BrowserPreviewButton: () => null,
+}));
+vi.mock("../features/devices/device-preview-button", () => ({
+  DevicePreviewButton: () => null,
+}));
+vi.mock("../features/threads/thread-work-log", () => ({
+  ShimmeringWorkContent: (props: { readonly children?: ReactNode }) => (
+    <span>{props.children}</span>
+  ),
+}));
+
+import type { SharedValue } from "react-native-reanimated";
+import { ComposerSurface } from "./ComposerSurface";
+import { ScrollComposeButton } from "./ScrollComposeButton.android";
+import { FloatingWorkingControl } from "../features/threads/floating-working-control";
+
+function sharedValue<T>(value: T): SharedValue<T> {
+  return {
+    value,
+    get: () => value,
+    set: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    modify: () => {},
+  };
+}
+
+afterEach(() => {
+  harness.os = "android";
+  harness.reducedMotion = false;
+  harness.glassPropsList.length = 0;
+  harness.fabPropsList.length = 0;
+  harness.animatedViewStyles.length = 0;
+});
+
+describe("ComposerSurface Android Liquid Glass geometry", () => {
+  it("drives outer clip, GlassSurface, animated cornerRadius, and content from one UI-thread geometry", () => {
+    const heightSv = sharedValue(132);
+    const expansionSv = sharedValue(1);
+
+    renderToStaticMarkup(
+      <ComposerSurface
+        style={{ borderRadius: 27, overflow: "hidden", paddingVertical: 2 }}
+        animatedHeight={heightSv}
+        expansion={expansionSv}
+        compactHeight={54}
+        expandedBorderRadius={22}
+      >
+        <span>Composer content</span>
+      </ComposerSurface>,
+    );
+
+    expect(harness.glassPropsList).toHaveLength(1);
+    const glass = harness.glassPropsList[0]!;
+    expect(glass.backdropChannel).toBe("content");
+    expect(glass.sampleSiblingScopes).toBe(true);
+    expect(glass.forceNested).toBe(false);
+    expect(glass.tuningGroup).toBe("controls");
+    expect(glass.__resolvedAnimatedProps).toEqual({ cornerRadius: 22 });
+
+    const glassStyle = flattenStyle(glass.style);
+    expect(glassStyle.position).toBe("absolute");
+    expect(glassStyle.top).toBe(0);
+    expect(glassStyle.left).toBe(0);
+    expect(glassStyle.right).toBe(0);
+    expect(glassStyle.height).toBe(132);
+    expect(glassStyle.borderRadius).toBe(22);
+
+    // Outer clip and inner content share the exact same height and radius.
+    expect(harness.animatedViewStyles).toHaveLength(2);
+    for (const viewStyle of harness.animatedViewStyles as Array<Record<string, unknown>>) {
+      expect(viewStyle.height).toBe(132);
+      expect(viewStyle.borderRadius).toBe(22);
+      expect(viewStyle.overflow).toBe("hidden");
+    }
+  });
+
+  it("keeps compact pill geometry synchronized when collapsed on Android", () => {
+    renderToStaticMarkup(
+      <ComposerSurface
+        style={{ borderRadius: 27, overflow: "hidden", paddingVertical: 2 }}
+        animatedHeight={sharedValue(54)}
+        expansion={sharedValue(0)}
+        compactHeight={54}
+        expandedBorderRadius={22}
+      >
+        <span>Compact</span>
+      </ComposerSurface>,
+    );
+
+    const glass = harness.glassPropsList[0]!;
+    expect(glass.__resolvedAnimatedProps).toEqual({ cornerRadius: 27 });
+    expect(flattenStyle(glass.style)).toMatchObject({ height: 54, borderRadius: 27 });
+  });
+
+  it("preserves iOS ComposerSurface rendering without Android animatedProps overrides", () => {
+    harness.os = "ios";
+    const markup = renderToStaticMarkup(
+      <ComposerSurface style={{ borderRadius: 27, overflow: "hidden", paddingVertical: 2 }}>
+        <span>iOS Composer</span>
+      </ComposerSurface>,
+    );
+
+    expect(harness.glassPropsList).toHaveLength(1);
+    const glass = harness.glassPropsList[0]!;
+    expect(glass.tintColor).toBe("transparent");
+    expect(glass.__resolvedAnimatedProps).toBeNull();
+    expect(markup).toContain("iOS Composer");
+  });
+});
+
+describe("ScrollComposeButton.android", () => {
+  it("renders real edge-emerging bubble geometry without scale transforms", () => {
+    renderToStaticMarkup(
+      <ScrollComposeButton expanded={false} visible={true} onPress={() => {}} size={56} />,
+    );
+
+    expect(harness.fabPropsList).toHaveLength(1);
+    expect(harness.animatedViewStyles).toHaveLength(1);
+    const style = harness.animatedViewStyles[0] as Record<string, unknown>;
+    expect(style.overflow).toBe("hidden");
+    expect(style.transform).toBeUndefined();
+    expect(typeof style.width).toBe("number");
+    expect(typeof style.height).toBe("number");
+  });
+
+  it("does not mount when initially hidden", () => {
+    const markup = renderToStaticMarkup(
+      <ScrollComposeButton expanded={false} visible={false} onPress={() => {}} size={56} />,
+    );
+    expect(markup).toBe("");
+    expect(harness.fabPropsList).toHaveLength(0);
+  });
+});
+
+describe("FloatingWorkingControl Android Liquid Glass chrome", () => {
+  it("renders both status capsule and scroll-to-end button as live content-refracting GlassSurfaces without scale transforms", () => {
+    renderToStaticMarkup(
+      <FloatingWorkingControl
+        colorScheme="dark"
+        status={{ kind: "preparing", label: "Thinking" }}
+        devicePreview={null}
+        browserPreview={null}
+        showScrollToEnd={true}
+        onScrollToEnd={() => {}}
+        agents={null}
+        onOpenAgents={() => {}}
+        queuedCount={1}
+        onOpenQueue={() => {}}
+      />,
+    );
+
+    expect(harness.glassPropsList).toHaveLength(2);
+    for (const glass of harness.glassPropsList) {
+      expect(glass.backdropChannel).toBe("content");
+      expect(glass.sampleSiblingScopes).toBe(true);
+      expect(glass.forceNested).toBe(false);
+      expect(glass.tuningGroup).toBe("controls");
+      expect(glass.__resolvedAnimatedProps).toEqual(
+        expect.objectContaining({ cornerRadius: expect.any(Number) }),
+      );
+    }
+
+    for (const style of harness.animatedViewStyles as Array<Record<string, unknown>>) {
+      const transforms = Array.isArray(style.transform)
+        ? (style.transform as Array<Record<string, unknown>>)
+        : [];
+      const hasScale = transforms.some(
+        (entry) => "scale" in entry || "scaleX" in entry || "scaleY" in entry,
+      );
+      expect(hasScale).toBe(false);
+    }
+  });
+});
