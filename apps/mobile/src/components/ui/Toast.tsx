@@ -19,14 +19,30 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useDerivedValue,
+  useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
   type EntryAnimationsValues,
+  type ExitAnimationsValues,
 } from "react-native-reanimated";
 
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { AppText } from "./AppText";
 import { Button } from "./Button";
 import { GlassSurface } from "./GlassSurface";
+import {
+  ANDROID_TOAST_EDGE_OFFSET,
+  ANDROID_TOAST_ENTER_SPRING,
+  ANDROID_TOAST_EXIT_SPRING,
+  ANDROID_TOAST_EXPAND_SPRING,
+  ANDROID_TOAST_REDUCED_ENTER_DURATION_MS,
+  ANDROID_TOAST_REDUCED_EXIT_DURATION_MS,
+  ANDROID_TOAST_SWIPE_SPRING,
+  clampToastReleaseVelocity,
+  shouldDismissToastSwipe,
+  toastSwipeDismissTarget,
+} from "./toastMotion.android";
 import { useControlTheme } from "./useControlTheme";
 import { IconButton } from "./IconButton";
 import { AppActivityIndicator } from "./AppActivityIndicator";
@@ -48,6 +64,12 @@ export type ToastProps = {
   | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
 );
 
+function pulseToastBackdrop(durationMs: number) {
+  if (Platform.OS === "android") {
+    pulseNativeGlassBackdrop(durationMs);
+  }
+}
+
 export function Toast(props: ToastProps) {
   return props.dismissMode === "swipe" ? (
     <SwipeableToast {...props} />
@@ -60,6 +82,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   const gt = useGT();
   const { fontScale } = useWindowDimensions();
   const { colorScheme } = useControlTheme();
+  const isAndroid = Platform.OS === "android";
   const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_SHAPE.toast;
   // Explicit single-line notices reserve the action's width and truncate the text.
   const inlineAction = props.singleLine || (!props.description && fontScale < 1.5);
@@ -78,9 +101,21 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   useEffect(() => {
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
   }, [props.message]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Android live backdrop fresh when toast content or expansion changes
+  useEffect(() => {
+    if (!isAndroid) return;
+    if (props.expanded || props.description || props.message) {
+      pulseNativeGlassBackdrop(props.expanded ? 460 : 380);
+    }
+  }, [isAndroid, props.expanded, props.message, props.description]);
+
   const surface = (
     <GlassSurface
-      key={props.glassReady === false ? "entering" : "settled"}
+      key={
+        Platform.OS === "ios" ? (props.glassReady === false ? "entering" : "settled") : undefined
+      }
+      backdropChannel={isAndroid ? "content" : undefined}
+      forceNested={isAndroid ? false : undefined}
       chrome={Platform.OS === "ios" && colorScheme === "dark" ? "none" : undefined}
       tintColor={Platform.OS === "ios" ? null : undefined}
       className={Platform.OS === "ios" ? "bg-transparent p-2" : "p-3"}
@@ -176,9 +211,17 @@ function Disclosure(props: {
 }) {
   const gt = useGT();
   const { expanded } = props;
-  const turn = useDerivedValue(() =>
-    withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING),
-  );
+  const isAndroid = Platform.OS === "android";
+  const reduceMotion = useReducedMotion();
+  const turn = useDerivedValue(() => {
+    if (isAndroid && !reduceMotion) {
+      return withSpring(expanded ? 1 : 0, {
+        ...ANDROID_TOAST_EXPAND_SPRING,
+        reduceMotion: ReduceMotion.Never,
+      });
+    }
+    return withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING);
+  });
   const chevronStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${turn.value * 180}deg` }],
   }));
@@ -220,18 +263,52 @@ const COLLAPSE_TIMING = {
  */
 function ToastExpansion(props: { readonly expanded: boolean; readonly children: ReactNode }) {
   const { expanded } = props;
+  const isAndroid = Platform.OS === "android";
+  const reduceMotion = useReducedMotion();
   const [mounted, setMounted] = useState(expanded);
   if (expanded && !mounted) setMounted(true);
   const contentHeight = useSharedValue(0);
-  const progress = useDerivedValue(() =>
-    withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING, (finished) => {
+  const progress = useDerivedValue(() => {
+    const onFinished = (finished?: boolean) => {
+      "worklet";
       if (finished && !expanded) runOnJS(setMounted)(false);
-    }),
-  );
-  const clipStyle = useAnimatedStyle(() => ({
-    height: contentHeight.value * progress.value,
-    opacity: progress.value,
-  }));
+    };
+    if (isAndroid) {
+      if (reduceMotion) {
+        return withTiming(
+          expanded ? 1 : 0,
+          {
+            duration: expanded
+              ? ANDROID_TOAST_REDUCED_ENTER_DURATION_MS
+              : ANDROID_TOAST_REDUCED_EXIT_DURATION_MS,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          },
+          onFinished,
+        );
+      }
+      return withSpring(
+        expanded ? 1 : 0,
+        {
+          ...ANDROID_TOAST_EXPAND_SPRING,
+          overshootClamping: !expanded,
+          reduceMotion: ReduceMotion.Never,
+        },
+        onFinished,
+      );
+    }
+    return withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING, onFinished);
+  });
+  const clipStyle = useAnimatedStyle(() => {
+    const clampedProgress = Math.max(0, progress.value);
+    return {
+      height: Math.max(0, contentHeight.value * clampedProgress),
+      opacity:
+        isAndroid && !reduceMotion
+          ? Math.min(1, clampedProgress * 1.45)
+          : Math.min(1, clampedProgress),
+    };
+  });
   if (!mounted) return null;
   return (
     <Animated.View style={[{ overflow: "hidden" }, clipStyle]}>
@@ -250,11 +327,45 @@ function ToastExpansion(props: { readonly expanded: boolean; readonly children: 
 }
 function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) {
   const gt = useGT();
+  const isAndroid = Platform.OS === "android";
+  const reduceMotion = useReducedMotion();
   const [glassReady, setGlassReady] = useState(Platform.OS !== "ios");
   const finishEntering = useCallback(() => setGlassReady(true), []);
-  // UIKit can skip glass on a moving host; remount the surface after entry so its blur installs.
+  const reduceMotionSv = useSharedValue(reduceMotion);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps reduce-motion flag synced for UI-thread swipe gesture worklets
+  useLayoutEffect(() => {
+    reduceMotionSv.set(reduceMotion);
+  }, [reduceMotion, reduceMotionSv]);
+
+  // UIKit can skip glass on a moving host; remount the surface after entry on iOS only.
   const toastEntering = (values: EntryAnimationsValues) => {
     "worklet";
+    if (isAndroid) {
+      runOnJS(pulseToastBackdrop)(460);
+      if (reduceMotion) {
+        return {
+          initialValues: { opacity: 0 },
+          animations: {
+            opacity: withTiming(1, {
+              duration: ANDROID_TOAST_REDUCED_ENTER_DURATION_MS,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            }),
+          },
+        };
+      }
+      return {
+        initialValues: {
+          originY: values.targetOriginY + values.targetHeight + ANDROID_TOAST_EDGE_OFFSET,
+        },
+        animations: {
+          originY: withSpring(values.targetOriginY, {
+            ...ANDROID_TOAST_ENTER_SPRING,
+            reduceMotion: ReduceMotion.Never,
+          }),
+        },
+      };
+    }
     return {
       initialValues: { originY: values.targetOriginY + values.targetHeight + 12 },
       animations: { originY: withTiming(values.targetOriginY, ENTER_TIMING) },
@@ -263,8 +374,39 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
       },
     };
   };
+
+  const androidToastExiting = (values: ExitAnimationsValues) => {
+    "worklet";
+    runOnJS(pulseToastBackdrop)(360);
+    if (reduceMotion) {
+      return {
+        initialValues: { opacity: 1 },
+        animations: {
+          opacity: withTiming(0, {
+            duration: ANDROID_TOAST_REDUCED_EXIT_DURATION_MS,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        },
+      };
+    }
+    return {
+      initialValues: { originY: values.currentOriginY },
+      animations: {
+        originY: withSpring(
+          values.currentOriginY + values.currentHeight + ANDROID_TOAST_EDGE_OFFSET,
+          {
+            ...ANDROID_TOAST_EXIT_SPRING,
+            reduceMotion: ReduceMotion.Never,
+          },
+        ),
+      },
+    };
+  };
+
   const { onDismiss } = props;
   const translation = useSharedValue(0);
+  const dragStartX = useSharedValue(0);
   const width = useSharedValue(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation on unmount
   useLayoutEffect(
@@ -276,10 +418,89 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
   const gesture = usePanGesture({
     activeOffsetX: [-10, 10],
     failOffsetY: [-12, 12],
+    onActivate: () => {
+      "worklet";
+      if (isAndroid) {
+        cancelAnimation(translation);
+        dragStartX.set(translation.get());
+        runOnJS(pulseToastBackdrop)(520);
+      }
+    },
     onUpdate: (event) => {
-      translation.set(event.translationX);
+      "worklet";
+      if (isAndroid) {
+        translation.set(dragStartX.get() + event.translationX);
+      } else {
+        translation.set(event.translationX);
+      }
     },
     onDeactivate: (event) => {
+      "worklet";
+      if (isAndroid) {
+        const currentTranslation = translation.get();
+        const shouldDismiss = shouldDismissToastSwipe({
+          translationX: currentTranslation,
+          velocityX: event.velocityX,
+          width: width.value,
+          canceled: event.canceled,
+        });
+        runOnJS(pulseToastBackdrop)(420);
+        if (shouldDismiss) {
+          const target = toastSwipeDismissTarget({
+            translationX: currentTranslation,
+            velocityX: event.velocityX,
+            width: width.value,
+          });
+          if (reduceMotionSv.get()) {
+            translation.set(
+              withTiming(
+                target,
+                {
+                  duration: ANDROID_TOAST_REDUCED_EXIT_DURATION_MS,
+                  easing: Easing.out(Easing.quad),
+                  reduceMotion: ReduceMotion.Never,
+                },
+                (finished) => {
+                  if (finished) runOnJS(onDismiss)();
+                },
+              ),
+            );
+          } else {
+            translation.set(
+              withSpring(
+                target,
+                {
+                  ...ANDROID_TOAST_SWIPE_SPRING,
+                  velocity: clampToastReleaseVelocity(event.velocityX),
+                  overshootClamping: true,
+                  reduceMotion: ReduceMotion.Never,
+                },
+                (finished) => {
+                  if (finished) runOnJS(onDismiss)();
+                },
+              ),
+            );
+          }
+        } else if (reduceMotionSv.get()) {
+          translation.set(
+            withTiming(0, {
+              duration: ANDROID_TOAST_REDUCED_EXIT_DURATION_MS,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            }),
+          );
+        } else {
+          translation.set(
+            withSpring(0, {
+              ...ANDROID_TOAST_SWIPE_SPRING,
+              velocity: clampToastReleaseVelocity(event.velocityX),
+              reduceMotion: ReduceMotion.Never,
+            }),
+          );
+        }
+        return;
+      }
+
       if (
         !event.canceled &&
         (Math.abs(event.translationX) > width.value * 0.25 ||
@@ -303,7 +524,7 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
     <Animated.View
       className={Platform.OS === "android" ? "overflow-hidden" : undefined}
       pointerEvents="box-none"
-      exiting={TOAST_EXITING}
+      exiting={Platform.OS === "android" ? androidToastExiting : TOAST_EXITING}
       onAccessibilityEscape={onDismiss}
       onLayout={(event) => {
         width.set(event.nativeEvent.layout.width);
