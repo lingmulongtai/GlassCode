@@ -151,8 +151,8 @@ import {
   workspaceTabNavigationState,
 } from "./workspace/workspace-tab-navigation";
 import {
+  workspaceHasSectionSidebar,
   workspaceTabOf,
-  workspaceUsesColumns,
   type WorkspaceTab,
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
@@ -316,15 +316,15 @@ function AdaptiveWorkspaceLayoutContent(
   const { width: viewportWidth, height } = nativeMetrics ?? windowDimensions;
   const pathname = props.pathname;
   const workspace = useWorkspaceTabControls();
-  const selectedTabUsesColumns = useWorkspaceTabsSelector((state) =>
-    workspaceUsesColumns(state.selectedTab),
+  const selectedTabHasSectionSidebar = useWorkspaceTabsSelector(
+    (state) => Platform.OS === "android" && workspaceHasSectionSidebar(state.selectedTab),
   );
-  // Settings and Usage occupy the workspace rather than a list/detail pair.
+  // Only Android Settings replaces the workspace sidebar with its own two-pane layout;
+  // GitHub, Usage, and Workflows keep their section navigation sidebar visible on wide screens.
   const androidRoot = useAndroidWorkspaceRoot();
   const androidSettingsOpen = androidRoot?.settingsOpen ?? false;
   const safeAreaInsets = useSafeAreaInsets();
-  const workspacePage =
-    Platform.OS === "android" && (androidSettingsOpen || selectedTabUsesColumns === false);
+  const workspacePage = Platform.OS === "android" && androidSettingsOpen;
   const navigation = useNavigation();
   const [primarySidebarPreferredVisible, setPrimarySidebarPreferredVisible] = useState(true);
   const [fileInspectorPreferredVisible, setFileInspectorPreferredVisible] = useState(true);
@@ -387,11 +387,13 @@ function AdaptiveWorkspaceLayoutContent(
   }
   const preferredSidebarVisible =
     baseLayout.variant === "medium" ? overlaySidebar.visible : primarySidebarPreferredVisible;
-  const primarySidebarPinned = isPrimarySidebarPinned({
-    pathname,
-    nativeWorkspace,
-    usesSplitView: baseLayout.usesSplitView,
-  });
+  const primarySidebarPinned =
+    !selectedTabHasSectionSidebar &&
+    isPrimarySidebarPinned({
+      pathname,
+      nativeWorkspace,
+      usesSplitView: baseLayout.usesSplitView,
+    });
   const showPrimarySidebar = !workspacePage && (primarySidebarPinned || preferredSidebarVisible);
   // Medium windows float the sidebar over a page; beside a list it keeps its room.
   const sidebarFloats =
@@ -811,18 +813,19 @@ function AdaptiveWorkspaceLayoutContent(
           inspectorColumnTargetWidth -
           contentEndGap,
       );
-  // A workspace page (Usage) lays out at this width even while hidden behind another tab, so
-  // opening it widens nothing it measured.
-  const workspacePageWidth = !layout.usesSplitView
-    ? null
-    : workspacePage
-      ? contentTargetWidth
-      : Math.max(
-          0,
-          viewportWidth -
-            (shouldRenderNavigationRail ? ANDROID_WORKSPACE_RAIL_WIDTH : 0) -
-            contentEndGap,
-        );
+  // Android section-sidebar tabs (GitHub, Usage, Workflows) size naturally inside contentColumn
+  // so they follow live 1:1 sidebar resizing; iOS keeps pre-measured workspacePageWidth.
+  const workspacePageWidth =
+    !layout.usesSplitView || Platform.OS === "android"
+      ? null
+      : workspacePage
+        ? contentTargetWidth
+        : Math.max(
+            0,
+            viewportWidth -
+              (shouldRenderNavigationRail ? ANDROID_WORKSPACE_RAIL_WIDTH : 0) -
+              contentEndGap,
+          );
   const [listPaneSizing, setListPaneSizing] = useState({
     viewportWidth,
     workspacePage,

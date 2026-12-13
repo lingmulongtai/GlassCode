@@ -12,6 +12,7 @@ import {
   resolveWorkspaceTabOrder,
   workspaceSearchBottomClearance,
   workspaceDockBottomClearance,
+  workspaceHasSectionSidebar,
   workspaceUsesColumns,
   type WorkspaceTab,
   type WorkspaceTabsState,
@@ -65,6 +66,12 @@ describe("workspace root navigation", () => {
     expect(workspaceUsesColumns("usage", true)).toBe(true);
     expect(workspaceUsesColumns("threads")).toBe(true);
     expect(workspaceUsesColumns("pullRequests")).toBe(true);
+    expect(workspaceHasSectionSidebar("github")).toBe(true);
+    expect(workspaceHasSectionSidebar("usage")).toBe(true);
+    expect(workspaceHasSectionSidebar("workflows")).toBe(true);
+    expect(workspaceHasSectionSidebar("threads")).toBe(false);
+    expect(workspaceHasSectionSidebar("pullRequests")).toBe(false);
+    expect(workspaceHasSectionSidebar("issues")).toBe(false);
   });
 
   it("keeps the registered defaults while customization is unavailable", () => {

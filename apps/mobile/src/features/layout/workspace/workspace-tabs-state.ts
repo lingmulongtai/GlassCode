@@ -24,6 +24,11 @@ export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
   return settingsOpen || (tab !== "usage" && tab !== "workflows" && tab !== "github");
 }
 
+/** Top-level destinations that keep a section-navigation sidebar open on Android split layouts. */
+export function workspaceHasSectionSidebar(tab: WorkspaceTab): boolean {
+  return tab === "github" || tab === "usage" || tab === "workflows";
+}
+
 export interface WorkspaceTabState {
   readonly query: string;
   readonly searchMode: WorkspaceSearchMode;

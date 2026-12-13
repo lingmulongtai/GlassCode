@@ -1,14 +1,22 @@
-import { createContext, use } from "react";
+import { use } from "react";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { useOptionalLiquidGlass } from "../../features/liquid-glass/LiquidGlassProvider";
 import { HEADER_CORNER_RADIUS } from "../../lib/liquidGlass";
 import { usePaneRole } from "./Pane";
+import {
+  SplitHeaderAdjacentInspectorContext,
+  SplitHeaderAdjacentSidebarContext,
+  SplitHeaderSidebarFloatsContext,
+  SplitHeaderSidebarSideContext,
+} from "./splitHeaderContexts";
 import { resolveAndroidSplitHeaderRadii } from "./splitHeaderRadii";
 
-export const SplitHeaderAdjacentSidebarContext = createContext(false);
-export const SplitHeaderAdjacentInspectorContext = createContext(false);
-export const SplitHeaderSidebarSideContext = createContext<"left" | "right">("left");
-export const SplitHeaderSidebarFloatsContext = createContext(false);
+export {
+  SplitHeaderAdjacentInspectorContext,
+  SplitHeaderAdjacentSidebarContext,
+  SplitHeaderSidebarFloatsContext,
+  SplitHeaderSidebarSideContext,
+};
 
 /** The user's Appearance radius for headers and the sheet edges they sit on. */
 export function useHeaderCornerRadius() {
