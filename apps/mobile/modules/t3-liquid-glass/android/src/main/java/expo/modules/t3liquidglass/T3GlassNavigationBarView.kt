@@ -2,12 +2,14 @@ package expo.modules.t3liquidglass
 
 import android.content.Context
 import android.os.SystemClock
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -111,6 +113,11 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
   private val onNewThread by EventDispatcher()
   private val onOverlayChange by EventDispatcher()
 
+  override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+    if (!barVisible) return false
+    return super.dispatchTouchEvent(ev)
+  }
+
   init {
     clipChildren = false
     clipToPadding = false
@@ -147,16 +154,21 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val lifted = activeTabPressed || dragPosition != null
     GlassLiftHaptics(lifted)
 
-    // Slide the floating bar in/out as live refracting glass (never a fade).
+    // Slide the floating bar in/out as live refracting glass (cross-fade under reduce-motion).
     val slideAnim = remember {
-      Animatable(if (reduceMotion) (if (barVisible) 1f else 0f) else 0f)
+      Animatable(if (reduceMotion) 1f else if (barVisible) 0f else 0f)
     }
     val targetBarShown = barVisible && hostVisible
+    val reduceMotionAlpha by animateFloatAsState(
+      targetValue = if (!reduceMotion || targetBarShown) 1f else 0f,
+      animationSpec = tween(durationMillis = 120),
+      label = "glass_tab_reduce_motion_alpha",
+    )
     LaunchedEffect(targetBarShown, speed, reduceMotion) {
-      val target = if (targetBarShown) 1f else 0f
       if (reduceMotion) {
-        slideAnim.snapTo(target)
+        slideAnim.snapTo(1f)
       } else {
+        val target = if (targetBarShown) 1f else 0f
         T3GlassBackdropRegistry.pulseTransitionFrames(420L)
         slideAnim.animateTo(
           targetValue = target,
@@ -167,10 +179,10 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
         )
       }
     }
-    if (!targetBarShown && slideAnim.value <= 0.001f && !slideAnim.isRunning) {
+    if (!targetBarShown && ((reduceMotion && reduceMotionAlpha <= 0.001f) || (!reduceMotion && slideAnim.value <= 0.001f && !slideAnim.isRunning))) {
       return
     }
-    val isBarSliding = slideAnim.isRunning || abs(slideAnim.value - 1f) > 0.002f
+    val isBarSliding = !reduceMotion && (slideAnim.isRunning || abs(slideAnim.value - 1f) > 0.002f)
 
     var lastPulsedTab by remember { mutableStateOf(selectedTab) }
     LaunchedEffect(selectedTab) {
@@ -398,7 +410,8 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     Box(
       Modifier
         .fillMaxSize()
-        .offset { IntOffset(0, slideOffsetYPx.roundToInt()) }
+        .offset { IntOffset(0, if (reduceMotion) 0 else slideOffsetYPx.roundToInt()) }
+        .alpha(if (reduceMotion) reduceMotionAlpha else 1f)
         .padding(8.dp)
         .onSizeChanged { measured ->
           pillWidthPx = measured.width

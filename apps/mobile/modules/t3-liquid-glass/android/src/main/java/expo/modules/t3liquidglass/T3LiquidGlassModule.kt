@@ -292,6 +292,7 @@ class T3LiquidGlassModule : Module() {
       Prop("useLivePager") { view: T3GlassNavigationBarView, value: Boolean -> view.useLivePager = value }
       Prop("actionColor") { view: T3GlassNavigationBarView, value: Int -> view.actionColor = value }
       Prop("actionContentColor") { view: T3GlassNavigationBarView, value: Int -> view.actionContentColor = value }
+      Prop("visible") { view: T3GlassNavigationBarView, value: Boolean -> view.barVisible = value }
       Events("onTabSelected", "onNewThread", "onOverlayChange")
       OnViewDestroys { view: T3GlassNavigationBarView -> view.disposeHostedComposition() }
     }

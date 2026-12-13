@@ -89,14 +89,20 @@ export function AndroidWorkspaceNavigation(props: {
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, paneSpan, props.fillWidth);
   const pillWidth = Math.max(0, paneSpan - leftEdge - rightEdge);
 
-  if (!rail && keyboardVisible) return null;
-
+  const barVisible = rail || !keyboardVisible;
   const floatingHeight = Math.max(60, metrics.height);
 
   return (
-    <View collapsable={false} style={rail ? { flex: 1 } : undefined}>
+    <View
+      collapsable={false}
+      pointerEvents={barVisible ? "auto" : "none"}
+      accessibilityElementsHidden={!barVisible}
+      importantForAccessibility={barVisible ? "auto" : "no-hide-descendants"}
+      style={rail ? { flex: 1 } : undefined}
+    >
       <T3GlassNavigationBarView
         rail={rail}
+        visible={barVisible}
         tabs={tabs}
         tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
         expandedTabTitles={{ pullRequests: gt("Pull requests") }}

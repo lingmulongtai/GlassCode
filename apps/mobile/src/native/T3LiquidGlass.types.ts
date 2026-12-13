@@ -147,6 +147,7 @@ export interface NativeGlassNavigationBarProps extends ViewProps {
   readonly useLivePager?: boolean;
   readonly actionColor: number;
   readonly actionContentColor: number;
+  readonly visible?: boolean;
   readonly onTabSelected?: (event: NativeSyntheticEvent<{ readonly tab: string }>) => void;
   readonly onNewThread?: () => void;
   readonly onOverlayChange?: (event: NativeSyntheticEvent<{ readonly overlay: boolean }>) => void;
