@@ -20,7 +20,7 @@ import {
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
 } from "./android-workspace-tabs";
-import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
+import { FLOATING_TABS, floatingTabsEdge, floatingTabsMetrics } from "./floating-workspace-tabs";
 import {
   NAVIGATION_TAB_LABELS,
   selectedNavigationTab,
@@ -80,10 +80,9 @@ export function AndroidWorkspaceNavigation(props: {
     rail ? 5 : 4,
   );
   const constrainedPane = props.paneWidth !== undefined;
-  const leftEdge =
-    constrainedPane && rightSide ? FLOATING_TABS.edge : Math.max(insets.left, FLOATING_TABS.edge);
-  const rightEdge =
-    constrainedPane && !rightSide ? FLOATING_TABS.edge : Math.max(insets.right, FLOATING_TABS.edge);
+  const edge = floatingTabsEdge(props.paneWidth);
+  const leftEdge = constrainedPane && rightSide ? edge : Math.max(insets.left, edge);
+  const rightEdge = constrainedPane && !rightSide ? edge : Math.max(insets.right, edge);
   const windowWidth = window.width > 0 ? window.width : Dimensions.get("window").width;
   const paneSpan = props.paneWidth ?? windowWidth;
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, paneSpan, props.fillWidth);
@@ -98,7 +97,13 @@ export function AndroidWorkspaceNavigation(props: {
       pointerEvents={barVisible ? "auto" : "none"}
       accessibilityElementsHidden={!barVisible}
       importantForAccessibility={barVisible ? "auto" : "no-hide-descendants"}
-      style={rail ? { flex: 1 } : undefined}
+      style={
+        rail
+          ? { flex: 1 }
+          : floating
+            ? { width: "100%", maxWidth: pillWidth + 2 * FLOATING_TABS.shadow }
+            : undefined
+      }
     >
       <T3GlassNavigationBarView
         rail={rail}
@@ -158,7 +163,7 @@ export function AndroidWorkspaceNavigation(props: {
             ? { flex: 1 }
             : floating
               ? {
-                  width: pillWidth + 2 * FLOATING_TABS.shadow,
+                  width: "100%",
                   height: floatingHeight + 2 * FLOATING_TABS.shadow,
                 }
               : { height: 76 }
@@ -179,10 +184,9 @@ export function FloatingWorkspaceTabs(props: {
   const tabletSide = useTabletNavigationSide();
   const rightSide = layout.usesSplitView && tabletSide === "right";
   const constrainedPane = props.paneWidth !== undefined;
-  const leftEdge =
-    constrainedPane && rightSide ? FLOATING_TABS.edge : Math.max(insets.left, FLOATING_TABS.edge);
-  const rightEdge =
-    constrainedPane && !rightSide ? FLOATING_TABS.edge : Math.max(insets.right, FLOATING_TABS.edge);
+  const edge = floatingTabsEdge(props.paneWidth);
+  const leftEdge = constrainedPane && rightSide ? edge : Math.max(insets.left, edge);
+  const rightEdge = constrainedPane && !rightSide ? edge : Math.max(insets.right, edge);
   return (
     <View
       collapsable={false}

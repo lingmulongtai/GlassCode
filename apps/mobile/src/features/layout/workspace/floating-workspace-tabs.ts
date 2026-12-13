@@ -1,5 +1,11 @@
 // Keep the native drawing inset out of the visible size and edge margins.
-export const FLOATING_TABS = { edge: 16, bottom: 6, gap: 12, shadow: 8 };
+export const FLOATING_TABS = { edge: 16, narrowEdge: 10, narrowPaneThreshold: 300, bottom: 6, gap: 12, shadow: 8 };
+
+export function floatingTabsEdge(paneWidth?: number) {
+  return paneWidth !== undefined && paneWidth <= FLOATING_TABS.narrowPaneThreshold
+    ? FLOATING_TABS.narrowEdge
+    : FLOATING_TABS.edge;
+}
 
 export function floatingTabsMetrics(
   count: number,

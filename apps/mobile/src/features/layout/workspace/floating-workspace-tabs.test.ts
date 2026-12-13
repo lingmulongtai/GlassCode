@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { floatingTabsMetrics } from "./floating-workspace-tabs";
+import { floatingTabsEdge, floatingTabsMetrics } from "./floating-workspace-tabs";
 import { resolveAndroidNavigationStyle } from "../../../lib/androidNavigationStyle";
 
 it.each([
@@ -38,3 +38,10 @@ it.each([
     expect(metrics.pill / count).toBeGreaterThanOrEqual(metrics.height - 0.001);
   },
 );
+
+it("reduces horizontal edge margin inside narrow tablet sidebars", () => {
+  expect(floatingTabsEdge(undefined)).toBe(16);
+  expect(floatingTabsEdge(340)).toBe(16);
+  expect(floatingTabsEdge(300)).toBe(10);
+  expect(floatingTabsEdge(240)).toBe(10);
+});

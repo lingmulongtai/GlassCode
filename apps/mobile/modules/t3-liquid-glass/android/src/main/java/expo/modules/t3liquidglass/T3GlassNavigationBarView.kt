@@ -318,9 +318,15 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     val resolvedHeightPx = if (pillHeightPx > 0) pillHeightPx else (this@T3GlassNavigationBarView.height - outerPadPx * 2).coerceAtLeast(1)
     val pillWidthDp = with(density) { resolvedWidthPx.toDp() }
     val pillHeightDp = with(density) { resolvedHeightPx.toDp() }
-    val cell = ((pillWidthDp - 8.dp) / tabs.size).coerceAtLeast(1.dp)
+    val tabDensity = resolveFloatingTabDensity(
+      pillWidthDp = pillWidthDp.value,
+      tabCount = tabs.size,
+      textScale = textScale,
+    )
+    val rowPadH = tabDensity.rowHorizontalPaddingDp.dp
+    val cell = ((pillWidthDp - rowPadH * 2) / tabs.size).coerceAtLeast(1.dp)
     val cellDp = cell.value
-    val insetPx = with(density) { 4.dp.toPx() }
+    val insetPx = with(density) { rowPadH.toPx() }
     val cellPx = with(density) { cell.toPx() }
     val pillBaseHeightPx = with(density) { (pillHeightDp - 8.dp).coerceAtLeast(1.dp).toPx() }
     val liftWidthAddPx = with(density) { 24.dp.toPx() }
@@ -418,11 +424,11 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           pillHeightPx = measured.height
         }
         .selectableGroup()
-        .pointerInput(tabs.size, rtl) {
+        .pointerInput(tabs.size, rtl, rowPadH) {
           awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             if (latestTabs.isEmpty() || !latestBarVisible) return@awaitEachGesture
-            val inset = 4.dp.toPx()
+            val inset = rowPadH.toPx()
             fun fingerTabPos(x: Float): Float {
               val trackWidth = (size.width - 2f * inset).coerceAtLeast(1f)
               return glassTabPosition(x - inset, trackWidth, latestTabs.size, rtl)
@@ -548,7 +554,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           elevation = if (dark) 2.dp else 4.dp,
           isMoving = isBarSliding,
         ) {}
-        Row(Modifier.fillMaxSize().padding(4.dp)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = rowPadH, vertical = 4.dp)) {
           val highlightedIndex = resolveGlassTabHighlightIndex(logical, tabs.size)
           tabs.forEachIndexed { index, tab ->
             val highlighted = index == highlightedIndex
@@ -578,24 +584,29 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
               contentAlignment = Alignment.Center,
             ) {
               Column(
+                modifier = Modifier.padding(horizontal = tabDensity.cellHorizontalPaddingDp.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+                verticalArrangement = Arrangement.spacedBy(tabDensity.iconLabelSpacingDp.dp),
               ) {
                 Icon(
                   painter = tabIconPainter(tab),
                   contentDescription = null,
                   tint = tint,
-                  modifier = Modifier.size((23 * textScale.coerceIn(0.9f, 1.2f)).dp),
+                  modifier = Modifier.size(tabDensity.iconSizeDp.dp),
                 )
-                Text(
-                  text = tabTitle(tab),
-                  color = tint,
-                  fontSize = (10 * textScale.coerceIn(0.9f, 1.15f)).sp,
-                  lineHeight = 13.sp,
-                  fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
+                if (tabDensity.showLabels) {
+                  Text(
+                    text = tabTitle(tab),
+                    color = tint,
+                    fontSize = tabDensity.labelFontSp.sp,
+                    lineHeight = tabDensity.labelLineHeightSp.sp,
+                    letterSpacing = tabDensity.letterSpacingSp.sp,
+                    fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
               }
             }
           }
@@ -969,5 +980,65 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     const val INACTIVE_HOLD_TO_SCRUB_MS = 170L
 
     fun labelAlpha(fraction: Float) = ((fraction - 0.5f) / 0.5f).coerceIn(0f, 1f)
+  }
+}
+
+internal data class FloatingTabDensitySpec(
+  val showLabels: Boolean,
+  val rowHorizontalPaddingDp: Float,
+  val cellHorizontalPaddingDp: Float,
+  val iconSizeDp: Float,
+  val labelFontSp: Float,
+  val labelLineHeightSp: Float,
+  val letterSpacingSp: Float,
+  val iconLabelSpacingDp: Float,
+)
+
+/**
+ * Adapts the floating glass tab bar to tight sidebar widths (240–340dp) so outer labels like
+ * "Settings" stay clear of the semicircular pill ends instead of clipping.
+ */
+internal fun resolveFloatingTabDensity(
+  pillWidthDp: Float,
+  tabCount: Int,
+  textScale: Float,
+): FloatingTabDensitySpec {
+  val safeCount = tabCount.coerceAtLeast(1)
+  val clampedScale = textScale.coerceIn(0.9f, 1.25f)
+  val rowPadH = if (pillWidthDp > 0f && pillWidthDp < 240f) 4f else 6f
+  val usableWidth = (pillWidthDp - rowPadH * 2f).coerceAtLeast(0f)
+  val rawCellDp = if (pillWidthDp > 1f) usableWidth / safeCount else 72f
+  val effectiveCellDp = rawCellDp / clampedScale
+  return when {
+    effectiveCellDp < 52f -> FloatingTabDensitySpec(
+      showLabels = false,
+      rowHorizontalPaddingDp = rowPadH,
+      cellHorizontalPaddingDp = 1f,
+      iconSizeDp = 22f * textScale.coerceIn(0.9f, 1.15f),
+      labelFontSp = 9f,
+      labelLineHeightSp = 11f,
+      letterSpacingSp = -0.2f,
+      iconLabelSpacingDp = 0f,
+    )
+    effectiveCellDp < 68f -> FloatingTabDensitySpec(
+      showLabels = true,
+      rowHorizontalPaddingDp = rowPadH,
+      cellHorizontalPaddingDp = 2f,
+      iconSizeDp = 20f * textScale.coerceIn(0.88f, 1.1f),
+      labelFontSp = 9f * textScale.coerceIn(0.88f, 1.05f),
+      labelLineHeightSp = 11f,
+      letterSpacingSp = -0.2f,
+      iconLabelSpacingDp = 0.5f,
+    )
+    else -> FloatingTabDensitySpec(
+      showLabels = true,
+      rowHorizontalPaddingDp = rowPadH,
+      cellHorizontalPaddingDp = 2f,
+      iconSizeDp = 23f * textScale.coerceIn(0.9f, 1.2f),
+      labelFontSp = 10f * textScale.coerceIn(0.9f, 1.15f),
+      labelLineHeightSp = 13f,
+      letterSpacingSp = 0f,
+      iconLabelSpacingDp = 1f,
+    )
   }
 }
