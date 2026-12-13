@@ -695,22 +695,24 @@ export async function startShowcaseEnvironments(
     });
     // Legacy fixture threads are imported into V2 during server startup.
     await stopProcess(server);
+    // Reserve a fresh port for the restarted server so Windows TCP teardown never collides with it.
+    const seededPort = await reserveAvailablePort();
     const seededServer = startShowcaseServer(
       baseDir,
       workspaceRoot,
-      port,
+      seededPort,
       shellPath,
       labelProbeDirectory,
     );
     track(seededServer);
-    await waitForPort(port, `${environment.label} seeded server`);
+    await waitForPort(seededPort, `${environment.label} seeded server`);
     // The server begins listening before the ServerEnvironment layer
     // persists the environment id, so poll rather than read once.
     const environmentId = await waitForFileContent(
       NodePath.join(baseDir, "userdata", "environment-id"),
       `${environment.label} environment id`,
     );
-    started.push({ baseDir, environmentId, label: environment.label, port });
+    started.push({ baseDir, environmentId, label: environment.label, port: seededPort });
   }
   return started;
 }
