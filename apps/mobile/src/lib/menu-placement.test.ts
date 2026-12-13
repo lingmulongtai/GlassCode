@@ -1,8 +1,60 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveMenuTransformOrigin, deriveMenuVerticalPlacement } from "./menu-placement";
+import {
+  deriveMenuHorizontalPlacement,
+  deriveMenuTransformOrigin,
+  deriveMenuVerticalPlacement,
+} from "./menu-placement";
 
 const base = { gap: 6, margin: 12, minHeight: 110 };
+
+describe("deriveMenuHorizontalPlacement", () => {
+  it("aligns left/right edges to the anchor and stays on the anchor side of a foldable hinge", () => {
+    expect(
+      deriveMenuHorizontalPlacement({
+        anchorX: 16,
+        anchorWidth: 44,
+        overlayWidth: 400,
+        desiredWidth: 220,
+        margin: 12,
+        hinge: null,
+      }),
+    ).toEqual({ left: 16, width: 220 });
+
+    expect(
+      deriveMenuHorizontalPlacement({
+        anchorX: 340,
+        anchorWidth: 48,
+        overlayWidth: 400,
+        desiredWidth: 220,
+        margin: 12,
+        hinge: null,
+      }),
+    ).toEqual({ left: 168, width: 220 });
+
+    expect(
+      deriveMenuHorizontalPlacement({
+        anchorX: 320,
+        anchorWidth: 48,
+        overlayWidth: 800,
+        desiredWidth: 220,
+        margin: 12,
+        hinge: { x: 390, width: 20 },
+      }),
+    ).toEqual({ left: 148, width: 220 });
+
+    expect(
+      deriveMenuHorizontalPlacement({
+        anchorX: 430,
+        anchorWidth: 48,
+        overlayWidth: 800,
+        desiredWidth: 220,
+        margin: 12,
+        hinge: { x: 390, width: 20 },
+      }),
+    ).toEqual({ left: 430, width: 220 });
+  });
+});
 
 describe("deriveMenuVerticalPlacement", () => {
   it.each([

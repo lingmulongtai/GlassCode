@@ -6,6 +6,7 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { resolveScaledTextRole } from "../../lib/appearancePreferences";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
+import { useAndroidAnchoredMenuHighlightedActionKey } from "./AndroidAnchoredMenuMotion.android";
 import { isAppSymbolName, SymbolView } from "./AppSymbol.android";
 import { AppText } from "./AppText";
 import { GlassSurface } from "./GlassSurface";
@@ -159,6 +160,7 @@ function GlassMenuRows(
 ) {
   const { appearance, themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, menuItemHeight, iconSize } = useAndroidControlSizing();
+  const highlightedActionKey = useAndroidAnchoredMenuHighlightedActionKey();
   const isDark = themeAppearance === "dark";
   const body = resolveScaledTextRole("body", appearance.baseFontSize);
   const caption = resolveScaledTextRole("caption", appearance.baseFontSize);
@@ -166,6 +168,7 @@ function GlassMenuRows(
   const muted = colors["--color-foreground-muted"];
   const danger = colors["--color-danger-foreground"];
   const pressedFill = isDark ? "rgba(3, 6, 14, 0.48)" : "rgba(0, 0, 0, 0.06)";
+  const highlightFill = isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(0, 0, 0, 0.09)";
   const primaryColor = colors?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
   const selectedFill = themeColorWithAlpha(primaryColor, isDark ? 0.22 : 0.14);
   const dividerColor = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.10)";
@@ -175,6 +178,8 @@ function GlassMenuRows(
     const disabled = action.attributes?.disabled === true;
     const destructive = action.attributes?.destructive === true;
     const selected = action.state === "on";
+    const highlighted =
+      highlightedActionKey !== null && (action.id ?? action.title) === highlightedActionKey;
     const hasSubmenu = !action.displayInline && (action.subactions?.length ?? 0) > 0;
     const itemColor = disabled ? muted : destructive ? danger : foreground;
     const iconTint =
@@ -198,7 +203,13 @@ function GlassMenuRows(
           paddingHorizontal: 12 * scale,
           paddingVertical: 8 * scale,
           opacity: disabled ? 0.45 : 1,
-          backgroundColor: pressed ? pressedFill : selected ? selectedFill : "transparent",
+          backgroundColor: highlighted
+            ? highlightFill
+            : pressed
+              ? pressedFill
+              : selected
+                ? selectedFill
+                : "transparent",
         })}
       >
         {action.image && isAppSymbolName(action.image) ? (

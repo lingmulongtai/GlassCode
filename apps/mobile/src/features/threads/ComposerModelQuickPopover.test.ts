@@ -39,6 +39,7 @@ vi.mock("../../components/ProviderIcon", () => ({
 }));
 vi.mock("../../components/ui/AndroidAnchoredMenuMotion.android", () => ({
   AndroidAnchoredMenuContent: () => null,
+  AndroidAnchoredMenuGlass: () => null,
   AndroidAnchoredMenuSurface: () => null,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({
