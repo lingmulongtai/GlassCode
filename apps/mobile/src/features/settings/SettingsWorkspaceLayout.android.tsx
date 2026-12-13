@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { NavigationRouteContext } from "@react-navigation/native";
 import { Activity, useEffect, useState, type ReactNode } from "react";
 import { I18nManager, StyleSheet, View } from "react-native";
@@ -9,6 +10,7 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
@@ -27,6 +29,8 @@ import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { pulseNativeGlassBackdrop, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { WORKSPACE_PANE_SPRING } from "../layout/workspace-pane-animation";
+import { WorkspacePaneDivider } from "../layout/workspace-pane-divider";
 import { useAndroidWorkspaceRoot } from "../layout/workspace/AndroidWorkspaceTabsProvider";
 import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
@@ -330,8 +334,14 @@ function AndroidSettingsStackStage(props: {
 }
 
 export function SettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
+  const gt = useGT();
   const root = useAndroidWorkspaceRoot();
-  const { layout } = useAdaptiveWorkspaceLayout();
+  const {
+    layout,
+    sidebarResizeBounds,
+    setPrimarySidebarWidth,
+    resetPrimarySidebarWidth,
+  } = useAdaptiveWorkspaceLayout();
   const tabletSide = useTabletNavigationSide();
   const rightSidebar = tabletSide === "right";
   const settingsStack = useAndroidSettingsStack();
@@ -343,6 +353,19 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
   const split = root?.settingsOpen === true && layout.usesSplitView;
   const [visited, setVisited] = useState(split);
   if (split && !visited) setVisited(true);
+  const targetSidebarWidth = layout.listPaneWidth ?? 0;
+  const renderedSettingsSidebarWidth = useSharedValue(targetSidebarWidth);
+  const [settingsSidebarResizing, setSettingsSidebarResizing] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Settings split sidebar width synced with workspace layout changes
+  useEffect(() => {
+    if (settingsSidebarResizing) return;
+    renderedSettingsSidebarWidth.set(withSpring(targetSidebarWidth, WORKSPACE_PANE_SPRING));
+  }, [renderedSettingsSidebarWidth, settingsSidebarResizing, targetSidebarWidth]);
+
+  const settingsSidebarAnimatedStyle = useAnimatedStyle(() => ({
+    width: renderedSettingsSidebarWidth.value,
+  }));
 
   if (!layout.usesSplitView) {
     const onHomeOrSettings =
@@ -371,25 +394,45 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
   const detailEntries = settingsStack.entries.filter((entry) => entry.name !== "Settings");
   const emptyDetail = split && detailEntries.length === 0 && root.settingsPage === null;
   const route = root?.settingsRoute ?? SETTINGS_LIST_ROUTE;
+  const showSettingsDivider =
+    split &&
+    layout.listPaneGap === undefined &&
+    sidebarResizeBounds !== null &&
+    sidebarResizeBounds !== undefined &&
+    setPrimarySidebarWidth !== undefined;
 
   return (
     <View className={rightSidebar ? "flex-1 flex-row-reverse" : "flex-1 flex-row"}>
       {visited ? (
         <Activity mode={split ? "visible" : "hidden"}>
-          <View
-            style={
+          <Animated.View
+            style={[
+              settingsSidebarAnimatedStyle,
               rightSidebar
-                ? { width: layout.listPaneWidth ?? 0, marginLeft: layout.listPaneGap ?? 0 }
-                : { width: layout.listPaneWidth ?? 0, marginRight: layout.listPaneGap ?? 0 }
-            }
+                ? { marginLeft: layout.listPaneGap ?? 0 }
+                : { marginRight: layout.listPaneGap ?? 0 },
+            ]}
           >
             <PaneContext value="sidebar">
               <NavigationRouteContext value={route}>
                 <SettingsListScreen sidebar selected={root?.settingsPage ?? null} />
               </NavigationRouteContext>
             </PaneContext>
-          </View>
+          </Animated.View>
         </Activity>
+      ) : null}
+      {showSettingsDivider ? (
+        <WorkspacePaneDivider
+          testID="settings-sidebar-divider"
+          accessibilityLabel={gt("Resize settings sidebar")}
+          currentWidth={targetSidebarWidth}
+          renderedWidth={renderedSettingsSidebarWidth}
+          bounds={sidebarResizeBounds}
+          resizeDirection={rightSidebar ? -1 : 1}
+          onDragActiveChange={setSettingsSidebarResizing}
+          onCommitWidth={setPrimarySidebarWidth}
+          onResetWidth={resetPrimarySidebarWidth}
+        />
       ) : null}
       {/* A push slides the page underneath to the left; keep it out of the list beside it. */}
       <View className="flex-1 overflow-hidden">
