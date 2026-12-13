@@ -1,8 +1,9 @@
 import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import {
   Linking,
+  Platform,
   Pressable,
   Text as SystemText,
   useWindowDimensions,
@@ -12,16 +13,24 @@ import {
 import Animated, {
   Easing,
   ReduceMotion,
+  runOnJS,
   useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
   useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
   type EntryExitAnimationFunction,
   type SharedValue,
 } from "react-native-reanimated";
 
+import {
+  DICTATION_SPRING_CONFIG,
+  GLASS_BUBBLE_SPRING_CONFIG,
+  REDUCED_MOTION_FADE_MS,
+  clamp01,
+} from "../../components/composerMotion";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -103,18 +112,37 @@ export function ComposerDictationDraftContent(props: {
   readonly hidden: boolean;
 }) {
   const hidden = props.hidden;
-  const rotation = useDerivedValue(() => withTiming(hidden ? 1 : 0, TOOLBAR_FLIP_TIMING));
+  const reducedMotion = useReducedMotion();
+  const isAndroid = Platform.OS === "android";
+  const rotation = useDerivedValue(() => {
+    const target = hidden ? 1 : 0;
+    if (isAndroid) {
+      return reducedMotion
+        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
+        : withSpring(target, DICTATION_SPRING_CONFIG);
+    }
+    return withTiming(target, TOOLBAR_FLIP_TIMING);
+  });
   const compact = props.compact;
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: compact ? 1 - rotation.value : 1,
-    transform: compact
-      ? [
-          { perspective: TOOLBAR_PERSPECTIVE },
-          { translateY: -TOOLBAR_HALF_HEIGHT * Math.sin((rotation.value * Math.PI) / 2) },
-          { rotateX: `${rotation.value * 90}deg` },
-        ]
-      : [],
-  }));
+  const animatedStyle = useAnimatedStyle(() => {
+    if (isAndroid) {
+      const p = clamp01(rotation.value);
+      return {
+        opacity: compact ? 1 - p : 1,
+        transform: compact && !reducedMotion ? [{ translateY: -10 * p }] : [],
+      };
+    }
+    return {
+      opacity: compact ? 1 - rotation.value : 1,
+      transform: compact
+        ? [
+            { perspective: TOOLBAR_PERSPECTIVE },
+            { translateY: -TOOLBAR_HALF_HEIGHT * Math.sin((rotation.value * Math.PI) / 2) },
+            { rotateX: `${rotation.value * 90}deg` },
+          ]
+        : [],
+    };
+  });
 
   return (
     <Animated.View
@@ -123,7 +151,7 @@ export function ComposerDictationDraftContent(props: {
       collapsable={false}
       className={props.className}
       pointerEvents={props.hidden ? "none" : "auto"}
-      style={[animatedStyle, { backfaceVisibility: "hidden" }]}
+      style={[animatedStyle, isAndroid ? undefined : { backfaceVisibility: "hidden" }]}
     >
       {props.children}
     </Animated.View>
@@ -137,12 +165,70 @@ export function ComposerDictationToolbar(props: {
 }) {
   // Android can drop the reduced-motion flip's final frame, leaving the toolbar invisible.
   const reducedMotion = useReducedMotion();
+  const isAndroid = Platform.OS === "android";
+  const isVisible = props.visible !== false;
+  const [androidMounted, setAndroidMounted] = useState(isVisible);
+  if (isAndroid && isVisible && !androidMounted) {
+    setAndroidMounted(true);
+  }
+  const androidReveal = useSharedValue(isVisible ? 1 : 0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Android dictation toolbar edge reveal on the UI thread without key remounts
+  useEffect(() => {
+    if (!isAndroid) return;
+    const target = isVisible ? 1 : 0;
+    const onComplete = (finished?: boolean) => {
+      if (finished && !isVisible) setAndroidMounted(false);
+    };
+    androidReveal.set(
+      reducedMotion
+        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
+            runOnJS(onComplete)(finished);
+          })
+        : withSpring(target, DICTATION_SPRING_CONFIG, (finished) => {
+            runOnJS(onComplete)(finished);
+          }),
+    );
+  }, [androidReveal, isAndroid, isVisible, reducedMotion]);
+
+  const androidToolbarStyle = useAnimatedStyle(() => {
+    const p = clamp01(androidReveal.value);
+    if (reducedMotion) {
+      return {
+        height: 44,
+        opacity: p,
+      };
+    }
+    return {
+      height: 44 * p,
+      opacity: p <= 0.001 ? 0 : Math.min(1, p / 0.35),
+    };
+  });
+
+  if (isAndroid) {
+    return (
+      <View className="relative h-[44px] justify-end overflow-hidden">
+        {isVisible || androidMounted ? (
+          <Animated.View
+            className="w-full overflow-hidden"
+            pointerEvents={isVisible ? "auto" : "none"}
+            style={androidToolbarStyle}
+          >
+            <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 44 }}>
+              {props.children}
+            </View>
+          </Animated.View>
+        ) : null}
+      </View>
+    );
+  }
+
   const entering = props.showsDictation ? DICTATION_TOOLBAR_ENTERING : DRAFT_TOOLBAR_ENTERING;
   const exiting = props.showsDictation ? DICTATION_TOOLBAR_EXITING : DRAFT_TOOLBAR_EXITING;
 
   return (
     <View className="relative h-[44px] overflow-hidden">
-      {props.visible !== false ? (
+      {isVisible ? (
         <Animated.View
           key={props.showsDictation ? "dictation" : "draft"}
           className="absolute inset-0"
@@ -298,6 +384,8 @@ function VoiceActionButton(props: {
   readonly variant?: "plain" | "primary";
 }) {
   const { scale } = useAndroidControlSizing();
+  const reducedMotion = useReducedMotion();
+  const isAndroid = Platform.OS === "android";
   const variant = props.variant ?? "plain";
   const loading = props.loading === true;
   const large = props.size === "large";
@@ -305,18 +393,71 @@ function VoiceActionButton(props: {
   const iconSize = Math.round(
     (variant === "primary" ? (large ? 20 : 16) : large ? 24 : 20) * scale,
   );
+  const [spinnerMounted, setSpinnerMounted] = useState(loading);
+  if (isAndroid && loading && !spinnerMounted) {
+    setSpinnerMounted(true);
+  }
+  const loadingProgress = useSharedValue(loading ? 1 : 0);
+  const pressScale = useSharedValue(1);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- morphs Android dictation action button between icon and spinner without popping
+  useEffect(() => {
+    if (!isAndroid) return;
+    const target = loading ? 1 : 0;
+    const onDone = (finished?: boolean) => {
+      if (finished && !loading) setSpinnerMounted(false);
+    };
+    loadingProgress.set(
+      reducedMotion
+        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
+            runOnJS(onDone)(finished);
+          })
+        : withSpring(target, DICTATION_SPRING_CONFIG, (finished) => {
+            runOnJS(onDone)(finished);
+          }),
+    );
+  }, [isAndroid, loading, loadingProgress, reducedMotion]);
+
   const primaryStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(loading ? 0 : 1, DICTATION_TIMING),
+    opacity: isAndroid
+      ? 1 - clamp01(loadingProgress.value)
+      : withTiming(loading ? 0 : 1, DICTATION_TIMING),
   }));
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
+  const iconMorphStyle = useAnimatedStyle(() => {
+    const p = clamp01(loadingProgress.value);
+    const s = reducedMotion ? 1 : 1 - 0.22 * p;
+    return { opacity: 1 - p, transform: [{ scale: s }] };
+  });
+  const spinnerMorphStyle = useAnimatedStyle(() => {
+    const p = clamp01(loadingProgress.value);
+    const s = reducedMotion ? 1 : 0.78 + 0.22 * p;
+    return { opacity: p, transform: [{ scale: s }] };
+  });
 
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ busy: props.loading, disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+      className={cn(
+        "size-[44px] shrink-0 items-center justify-center",
+        !isAndroid && "active:opacity-70",
+      )}
       disabled={props.disabled}
       onPress={props.onPress}
+      onPressIn={() => {
+        if (isAndroid && !reducedMotion && !props.disabled) {
+          pressScale.set(withSpring(0.93, GLASS_BUBBLE_SPRING_CONFIG));
+        }
+      }}
+      onPressOut={() => {
+        if (isAndroid && !reducedMotion) {
+          pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+        }
+      }}
       style={{
         opacity: props.disabled && !props.loading ? 0.4 : 1,
         // Matches ComposerActionButton so the circle stays concentric with the large composer corner.
@@ -324,12 +465,15 @@ function VoiceActionButton(props: {
         ...(variant === "primary" && large ? { width: 62 } : null),
       }}
     >
-      <View
+      <Animated.View
         className={cn(
           "items-center justify-center",
           variant === "primary" ? "rounded-full bg-subtle" : "size-[44px]",
         )}
-        style={variant === "primary" ? { width: circleSize, height: circleSize } : undefined}
+        style={[
+          variant === "primary" ? { width: circleSize, height: circleSize } : undefined,
+          isAndroid ? pressStyle : undefined,
+        ]}
       >
         {variant === "primary" ? (
           <Animated.View
@@ -337,22 +481,51 @@ function VoiceActionButton(props: {
             style={primaryStyle}
           />
         ) : null}
-        <View className="absolute inset-0 items-center justify-center">
-          {props.loading ? (
-            <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-          ) : (
-            <SymbolView
-              name={props.icon}
-              size={iconSize}
-              weight={variant === "primary" ? "semibold" : "regular"}
-              tintColorClassName={
-                variant === "primary" ? "accent-primary-foreground" : "accent-icon"
-              }
-              type="monochrome"
-            />
-          )}
-        </View>
-      </View>
+        {isAndroid ? (
+          <>
+            <Animated.View
+              pointerEvents="none"
+              className="absolute inset-0 items-center justify-center"
+              style={iconMorphStyle}
+            >
+              <SymbolView
+                name={props.icon}
+                size={iconSize}
+                weight={variant === "primary" ? "semibold" : "regular"}
+                tintColorClassName={
+                  variant === "primary" ? "accent-primary-foreground" : "accent-icon"
+                }
+                type="monochrome"
+              />
+            </Animated.View>
+            {loading || spinnerMounted ? (
+              <Animated.View
+                pointerEvents="none"
+                className="absolute inset-0 items-center justify-center"
+                style={spinnerMorphStyle}
+              >
+                <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+              </Animated.View>
+            ) : null}
+          </>
+        ) : (
+          <View className="absolute inset-0 items-center justify-center">
+            {props.loading ? (
+              <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+            ) : (
+              <SymbolView
+                name={props.icon}
+                size={iconSize}
+                weight={variant === "primary" ? "semibold" : "regular"}
+                tintColorClassName={
+                  variant === "primary" ? "accent-primary-foreground" : "accent-icon"
+                }
+                type="monochrome"
+              />
+            )}
+          </View>
+        )}
+      </Animated.View>
     </Pressable>
   );
 }
@@ -428,13 +601,24 @@ export function ComposerDictationStatus(props: {
   readonly onSkipCleanup?: () => void;
 }) {
   const gt = useGT();
+  const reducedMotion = useReducedMotion();
+  const isAndroid = Platform.OS === "android";
   const recording = props.phase === "recording";
   const showSkipCleanup = props.phase === "post-processing" && props.onSkipCleanup !== undefined;
+  const recordingProgress = useDerivedValue(() => {
+    const target = recording ? 1 : 0;
+    if (isAndroid) {
+      return reducedMotion
+        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
+        : withSpring(target, DICTATION_SPRING_CONFIG);
+    }
+    return withTiming(target, DICTATION_TIMING);
+  });
   const waveformStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(recording ? 1 : 0, DICTATION_TIMING),
+    opacity: clamp01(recordingProgress.value),
   }));
   const labelStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(recording ? 0 : 1, DICTATION_TIMING),
+    opacity: 1 - clamp01(recordingProgress.value),
   }));
 
   if (!props.presentation.statusLabel || props.presentation.statusKind === "error") return null;
