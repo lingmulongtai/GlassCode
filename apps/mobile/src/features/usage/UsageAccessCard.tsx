@@ -98,7 +98,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   };
 
   return (
-    <View>
+    <View className="w-full max-w-[540px] self-center">
       <EmptyState
         variant="plain"
         title={gt("Show agent usage?")}

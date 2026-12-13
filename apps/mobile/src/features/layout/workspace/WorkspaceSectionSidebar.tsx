@@ -137,6 +137,8 @@ export function WorkspaceSectionSidebar(props: { readonly tab: WorkspaceSectionT
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { layout, setPrimarySidebarVisible } = useAdaptiveWorkspaceLayout();
   const { fabSize } = useAndroidControlSizing();
@@ -179,7 +181,17 @@ export function WorkspaceSectionSidebar(props: { readonly tab: WorkspaceSectionT
                 config.groups.map((group) => (
                   <View key={group.id} className="gap-1.5">
                     {group.title ? (
-                      <Text className="px-3 font-t3-semibold text-xs uppercase tracking-wider text-foreground-muted">
+                      <Text
+                        className="px-3 font-t3-semibold text-xs uppercase tracking-wider text-foreground"
+                        style={{
+                          opacity: 0.86,
+                          textShadowColor: isDark
+                            ? "rgba(0, 0, 0, 0.55)"
+                            : "rgba(255, 255, 255, 0.55)",
+                          textShadowOffset: { width: 0, height: 1 },
+                          textShadowRadius: 3,
+                        }}
+                      >
                         {group.title}
                       </Text>
                     ) : null}

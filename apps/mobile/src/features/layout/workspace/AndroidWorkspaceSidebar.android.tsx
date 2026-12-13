@@ -62,6 +62,7 @@ export function AndroidWorkspaceSidebar() {
               <IssuesScreen
                 sidebar
                 selectedIssueKey={selectedIssue}
+                listHeaderTop={<GitHubSlotSwitcher active="issues" className="px-3 pt-1.5" />}
                 renderFrame={(filters, list) => (
                   <View className="flex-1 bg-transparent">
                     <ListSearchToolbar
@@ -69,7 +70,6 @@ export function AndroidWorkspaceSidebar() {
                       filters={filters}
                       onRequestVisibility={revealPrimarySidebar}
                     />
-                    <GitHubSlotSwitcher active="issues" className="px-2.5 pb-1 pt-2" />
                     <ScreenContent insetHorizontal>{list}</ScreenContent>
                   </View>
                 )}
@@ -80,6 +80,7 @@ export function AndroidWorkspaceSidebar() {
               <PullRequestsScreen
                 sidebar
                 selectedPullRequestKey={selectedPullRequest}
+                listHeaderTop={<GitHubSlotSwitcher active="pullRequests" className="px-3 pt-1.5" />}
                 renderFrame={(filters, list) => (
                   <View className="flex-1 bg-transparent">
                     <ListSearchToolbar
@@ -87,7 +88,6 @@ export function AndroidWorkspaceSidebar() {
                       filters={filters}
                       onRequestVisibility={revealPrimarySidebar}
                     />
-                    <GitHubSlotSwitcher active="pullRequests" className="px-2.5 pb-1 pt-2" />
                     <ScreenContent insetHorizontal>{list}</ScreenContent>
                   </View>
                 )}
