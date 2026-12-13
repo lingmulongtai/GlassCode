@@ -9,7 +9,6 @@ import type {
   ApkDownloadProgressEvent,
   ApkInstallStatusEvent,
   DownloadedAndroidApk,
-  GlassSurfaceOpenEdges,
   LiquidGlassCapabilities,
   NativeGlassBackdropScopeProps,
   NativeGlassButtonProps,
