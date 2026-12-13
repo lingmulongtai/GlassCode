@@ -107,6 +107,8 @@ import { SettingsNavigationRouteScreen } from "./features/settings/SettingsNavig
 import { SettingsThreadRowsRouteScreen } from "./features/settings/SettingsThreadRowsRouteScreen";
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsDevGlassRouteScreen } from "./features/settings/SettingsDevGlassRouteScreen";
+import { SettingsWidgetsRouteScreen } from "./features/settings/SettingsWidgetsRouteScreen";
+import { SettingsWidgetConfigRouteScreen } from "./features/settings/SettingsWidgetConfigRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
@@ -200,6 +202,8 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsNavigation: msg("Navigation tabs"),
   SettingsThreadRows: msg("Thread rows"),
   SettingsAppearance: msg("Appearance"),
+  SettingsWidgets: msg("Widgets"),
+  SettingsWidgetConfig: msg("Widget settings"),
   SettingsDevGlass: msg("Dev glass tuning"),
   SettingsProjectGrouping: msg("General"),
   SettingsOrganization: msg("General"),
@@ -353,6 +357,16 @@ const SETTINGS_SCREENS = {
   SettingsAppearance: createNativeStackScreen({
     screen: SettingsAppearanceRouteScreen,
     linking: "settings/appearance",
+    options: settingsPage(),
+  }),
+  SettingsWidgets: createNativeStackScreen({
+    screen: SettingsWidgetsRouteScreen,
+    linking: "settings/widgets",
+    options: settingsPage(),
+  }),
+  SettingsWidgetConfig: createNativeStackScreen({
+    screen: SettingsWidgetConfigRouteScreen,
+    linking: "settings/widgets/:appWidgetId",
     options: settingsPage(),
   }),
   SettingsDevGlass: createNativeStackScreen({
