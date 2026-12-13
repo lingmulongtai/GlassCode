@@ -63,9 +63,9 @@ export interface ShowcaseConfig {
   readonly devices: ReadonlyArray<ShowcaseDevice>;
 }
 
-const ANDROID_ABIS = ["arm64-v8a", "x86_64", "x86", "armeabi-v7a"] as const;
+export const ANDROID_ABIS = ["arm64-v8a", "x86_64", "x86", "armeabi-v7a"] as const;
 
-function resolveShowcaseAndroidAbi(
+export function resolveShowcaseAndroidAbi(
   value: string | undefined,
 ): NonNullable<ShowcaseAndroidDevice["abi"]> {
   if (!value) return "arm64-v8a";
