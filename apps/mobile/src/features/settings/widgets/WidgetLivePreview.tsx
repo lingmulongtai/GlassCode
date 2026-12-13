@@ -345,15 +345,7 @@ function UsagePreviewBody(props: {
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-            <View
-              style={{
-                width: 14,
-                height: 14,
-                borderRadius: 4,
-                backgroundColor: visual.accent,
-                opacity: 0.9,
-              }}
-            />
+            <SymbolView name="terminal" size={13} tintColor={visual.foreground} />
             <Text
               style={{
                 color: visual.foreground,
@@ -660,15 +652,7 @@ function AgentsPreviewBody(props: {
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-            <View
-              style={{
-                width: 14,
-                height: 14,
-                borderRadius: 4,
-                backgroundColor: visual.accent,
-                opacity: 0.9,
-              }}
-            />
+            <SymbolView name="terminal" size={13} tintColor={visual.foreground} />
             <Text
               style={{
                 color: visual.foreground,

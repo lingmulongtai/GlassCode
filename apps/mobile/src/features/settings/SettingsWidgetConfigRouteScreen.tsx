@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { Pressable, View } from "react-native";
+import { BackHandler, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -180,8 +180,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
   };
 
   const appAccentHex = themeVariables?.["--color-primary"] ?? "#6E9BFF";
-  const screenTitle =
-    config.kind === "usage" ? gt("Usage widget settings") : gt("Agents widget settings");
+  const screenTitle = config.kind === "usage" ? gt("Usage") : gt("Agents");
 
   const availableEnvironments = (() => {
     const map = new Map<string, string>();
@@ -244,7 +243,11 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
             tone="primary"
             size="compact"
             onPress={() => {
-              if (navigation.canGoBack()) navigation.goBack();
+              if (Platform.OS === "android") {
+                BackHandler.exitApp();
+              } else if (navigation.canGoBack()) {
+                navigation.goBack();
+              }
             }}
           />
         ) : undefined
