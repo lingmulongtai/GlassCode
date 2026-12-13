@@ -1,5 +1,5 @@
 import { msg, useGT } from "gt-react-native";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Pressable,
   ScrollView,
@@ -8,17 +8,41 @@ import {
   View,
   type Alert,
   type AlertButton,
+  type LayoutChangeEvent,
 } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  runOnJS,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 import { m } from "../../i18n/messages";
 import { useHardwareBack } from "../../lib/backHandler";
 import { themeColorWithContrast } from "../../lib/mobileTheme";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
+import {
+  computeDialogMorphFrame,
+  DIALOG_CLOSE_SPRING,
+  DIALOG_CORNER_RADIUS,
+  DIALOG_OPEN_SPRING,
+  DIALOG_REDUCED_CLOSE_DURATION_MS,
+  DIALOG_REDUCED_OPEN_DURATION_MS,
+  DIALOG_RESIZE_SPRING,
+  DIALOG_SCRIM_CLOSE_DURATION_MS,
+  DIALOG_SCRIM_OPEN_DURATION_MS,
+} from "./dialogMotion.android";
 import { GlassSurface } from "./GlassSurface";
 
 export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
@@ -36,6 +60,10 @@ type DialogRequest =
   | { readonly kind: "text-input"; readonly request: TextInputDialogRequest };
 
 type PresentedDialog = DialogRequest & { readonly id: number };
+type RenderedDialog = {
+  readonly dialog: PresentedDialog;
+  readonly phase: "open" | "closing";
+};
 
 // App services raise dialogs before the root mounts, so the request lives in
 // the module and the Host renders whatever is current. One dialog shows at a
@@ -100,35 +128,62 @@ export function prompt(request: TextInputDialogRequest): void {
 
 export function Host() {
   const gt = useGT();
-  const presented = useSyncExternalStore(subscribe, getPresented, getPresented);
+  const current = useSyncExternalStore(subscribe, getPresented, getPresented);
+  const [rendered, setRendered] = useState<RenderedDialog | null>(() =>
+    current ? { dialog: current, phase: "open" } : null,
+  );
+
+  if (current !== null) {
+    if (rendered === null || rendered.dialog.id !== current.id || rendered.phase !== "open") {
+      setRendered({ dialog: current, phase: "open" });
+    }
+  } else if (rendered !== null && rendered.phase !== "closing") {
+    setRendered({ dialog: rendered.dialog, phase: "closing" });
+  }
+
+  const handleCloseComplete = (closedId: number) => {
+    setRendered((snapshot) =>
+      snapshot !== null && snapshot.dialog.id === closedId && snapshot.phase === "closing"
+        ? null
+        : snapshot,
+    );
+  };
+
+  if (!rendered) return null;
+  const activeDialog = rendered.dialog;
+  const closing = rendered.phase === "closing";
 
   const handleCancel = () => {
-    if (!presented || !dismiss(presented.id)) return;
-    closeUnanswered(presented);
+    if (closing || !dismiss(activeDialog.id)) return;
+    closeUnanswered(activeDialog);
   };
 
   const handleConfirm = (inputValue?: string) => {
-    if (!presented || !dismiss(presented.id)) return;
-    if (presented.kind === "confirm") {
-      presented.request.onConfirm();
-    } else if (presented.kind === "text-input") {
-      presented.request.onConfirm(inputValue ?? presented.request.initialValue);
+    if (closing || !dismiss(activeDialog.id)) return;
+    if (activeDialog.kind === "confirm") {
+      activeDialog.request.onConfirm();
+    } else if (activeDialog.kind === "text-input") {
+      activeDialog.request.onConfirm(inputValue ?? activeDialog.request.initialValue);
     }
   };
 
-  if (presented?.kind === "alert") {
+  if (activeDialog.kind === "alert") {
     return (
       <DialogPresentation
-        key={presented.id}
+        key={activeDialog.id}
+        dialogId={activeDialog.id}
+        closing={closing}
+        onCloseComplete={handleCloseComplete}
         request={{
-          title: presented.request.title ?? "",
-          message: presented.request.message ?? undefined,
+          title: activeDialog.request.title ?? "",
+          message: activeDialog.request.message ?? undefined,
           confirmText: "",
         }}
-        alertActions={presented.request.buttons ?? [{ text: gt("OK") }]}
-        dismissable={presented.request.options?.cancelable ?? false}
+        alertActions={activeDialog.request.buttons ?? [{ text: gt("OK") }]}
+        dismissable={activeDialog.request.options?.cancelable ?? false}
         onAlertAction={(action) => {
-          dismiss(presented.id);
+          if (closing) return;
+          dismiss(activeDialog.id);
           action.onPress?.();
         }}
         onCancel={handleCancel}
@@ -137,19 +192,26 @@ export function Host() {
     );
   }
 
-  return presented ? (
+  return (
     <DialogPresentation
-      key={presented.id}
-      request={presented.request}
+      key={activeDialog.id}
+      dialogId={activeDialog.id}
+      closing={closing}
+      onCloseComplete={handleCloseComplete}
+      request={activeDialog.request}
       inputInitialValue={
-        presented.kind === "text-input" ? presented.request.initialValue : undefined
+        activeDialog.kind === "text-input" ? activeDialog.request.initialValue : undefined
       }
-      inputPlaceholder={presented.kind === "text-input" ? presented.request.placeholder : undefined}
-      inputCanConfirm={presented.kind === "text-input" ? presented.request.canConfirm : undefined}
+      inputPlaceholder={
+        activeDialog.kind === "text-input" ? activeDialog.request.placeholder : undefined
+      }
+      inputCanConfirm={
+        activeDialog.kind === "text-input" ? activeDialog.request.canConfirm : undefined
+      }
       onCancel={handleCancel}
       onConfirm={handleConfirm}
     />
-  ) : null;
+  );
 }
 
 function DialogPresentation(props: DialogPresentationProps) {
@@ -161,12 +223,213 @@ function DialogPresentation(props: DialogPresentationProps) {
   const inputTypography = useScaledTextRole("body");
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
+  const reduceMotion = useReducedMotion();
   const [inputValue, setInputValue] = useState(props.inputInitialValue ?? "");
+  const [containerWidth, setContainerWidth] = useState(0);
   const dismissable = props.dismissable ?? true;
+  const closing = props.closing;
+  const dialogId = props.dialogId;
+  const onCloseCompleteRef = useRef(props.onCloseComplete);
 
-  useHardwareBack(true, () => {
+  const progress = useSharedValue(0);
+  const scrimOpacity = useSharedValue(0);
+  const finalWidthSv = useSharedValue(0);
+  const finalHeightSv = useSharedValue(0);
+  const keyboardOffsetSv = useSharedValue(keyboardVisible ? keyboardHeight : 0);
+  const reduceMotionSv = useSharedValue(reduceMotion);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps close completion callback and reduce-motion flag synced for UI-thread worklets
+  useLayoutEffect(() => {
+    onCloseCompleteRef.current = props.onCloseComplete;
+    reduceMotionSv.set(reduceMotion);
+  }, [props.onCloseComplete, reduceMotion, reduceMotionSv]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active dialog morph and scrim animations on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(progress);
+      cancelAnimation(scrimOpacity);
+      cancelAnimation(finalWidthSv);
+      cancelAnimation(finalHeightSv);
+      cancelAnimation(keyboardOffsetSv);
+    },
+    [finalHeightSv, finalWidthSv, keyboardOffsetSv, progress, scrimOpacity],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives center-anchored geometry morph and independent scrim fade on open/close
+  useLayoutEffect(() => {
+    pulseNativeGlassBackdrop(420);
+    cancelAnimation(progress);
+    cancelAnimation(scrimOpacity);
+    const notifyCloseComplete = () => onCloseCompleteRef.current(dialogId);
+
+    if (!closing) {
+      scrimOpacity.set(
+        withTiming(1, {
+          duration: reduceMotion ? DIALOG_REDUCED_OPEN_DURATION_MS : DIALOG_SCRIM_OPEN_DURATION_MS,
+          easing: Easing.out(Easing.quad),
+          reduceMotion: ReduceMotion.Never,
+        }),
+      );
+      if (reduceMotion) {
+        progress.set(
+          withTiming(1, {
+            duration: DIALOG_REDUCED_OPEN_DURATION_MS,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        );
+      } else {
+        progress.set(
+          withSpring(1, {
+            ...DIALOG_OPEN_SPRING,
+            reduceMotion: ReduceMotion.Never,
+          }),
+        );
+      }
+      return;
+    }
+
+    scrimOpacity.set(
+      withTiming(0, {
+        duration: reduceMotion ? DIALOG_REDUCED_CLOSE_DURATION_MS : DIALOG_SCRIM_CLOSE_DURATION_MS,
+        easing: Easing.out(Easing.quad),
+        reduceMotion: ReduceMotion.Never,
+      }),
+    );
+    const onComplete = (finished?: boolean) => {
+      "worklet";
+      if (finished) runOnJS(notifyCloseComplete)();
+    };
+    if (reduceMotion) {
+      progress.set(
+        withTiming(
+          0,
+          {
+            duration: DIALOG_REDUCED_CLOSE_DURATION_MS,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          },
+          onComplete,
+        ),
+      );
+      return;
+    }
+    progress.set(
+      withSpring(
+        0,
+        {
+          ...DIALOG_CLOSE_SPRING,
+          reduceMotion: ReduceMotion.Never,
+        },
+        onComplete,
+      ),
+    );
+  }, [closing, dialogId, progress, reduceMotion, scrimOpacity]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- smoothly adjusts dialog vertical offset when the keyboard opens or closes
+  useEffect(() => {
+    const target = keyboardVisible ? keyboardHeight : 0;
+    pulseNativeGlassBackdrop(340);
+    if (reduceMotion) {
+      keyboardOffsetSv.set(target);
+      return;
+    }
+    keyboardOffsetSv.set(
+      withSpring(target, {
+        ...DIALOG_RESIZE_SPRING,
+        reduceMotion: ReduceMotion.Never,
+      }),
+    );
+  }, [keyboardHeight, keyboardOffsetSv, keyboardVisible, reduceMotion]);
+
+  useHardwareBack(!closing, () => {
     if (dismissable) props.onCancel();
     return true;
+  });
+
+  const handleContainerLayout = (event: LayoutChangeEvent) => {
+    const nextW = Math.round(event.nativeEvent.layout.width);
+    if (nextW <= 0) return;
+    if (containerWidth === 0) {
+      setContainerWidth(nextW);
+      finalWidthSv.set(nextW);
+      return;
+    }
+    if (nextW !== containerWidth) {
+      setContainerWidth(nextW);
+      finalWidthSv.set(
+        reduceMotion
+          ? nextW
+          : withSpring(nextW, { ...DIALOG_RESIZE_SPRING, reduceMotion: ReduceMotion.Never }),
+      );
+    }
+  };
+
+  const handleContentLayout = (event: LayoutChangeEvent) => {
+    const nextW = Math.round(event.nativeEvent.layout.width);
+    const nextH = Math.round(event.nativeEvent.layout.height);
+    if (nextW <= 0 || nextH <= 0) return;
+    if (finalWidthSv.get() <= 0) {
+      finalWidthSv.set(nextW);
+    }
+    if (finalHeightSv.get() <= 0) {
+      finalHeightSv.set(nextH);
+      return;
+    }
+    if (Math.abs(finalHeightSv.get() - nextH) >= 1) {
+      pulseNativeGlassBackdrop(320);
+      finalHeightSv.set(
+        reduceMotion
+          ? nextH
+          : withSpring(nextH, { ...DIALOG_RESIZE_SPRING, reduceMotion: ReduceMotion.Never }),
+      );
+    }
+  };
+
+  const containerAnimatedStyle = useAnimatedStyle(() => ({
+    paddingBottom: keyboardOffsetSv.value,
+  }));
+
+  const scrimAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: scrimOpacity.value,
+  }));
+
+  const frameAnimatedStyle = useAnimatedStyle(() => {
+    const w = finalWidthSv.value;
+    const h = finalHeightSv.value;
+    const morph = computeDialogMorphFrame({
+      progress: progress.value,
+      finalWidth: w,
+      finalHeight: h,
+      finalRadius: DIALOG_CORNER_RADIUS,
+      reduceMotion: reduceMotionSv.value,
+    });
+    if (w <= 0 || h <= 0) {
+      return {
+        borderRadius: morph.borderRadius,
+        opacity: morph.frameOpacity,
+      };
+    }
+    return {
+      width: morph.width,
+      height: morph.height,
+      borderRadius: morph.borderRadius,
+      opacity: morph.frameOpacity,
+    };
+  });
+
+  const contentAnimatedStyle = useAnimatedStyle(() => {
+    const morph = computeDialogMorphFrame({
+      progress: progress.value,
+      finalWidth: finalWidthSv.value,
+      finalHeight: finalHeightSv.value,
+      finalRadius: DIALOG_CORNER_RADIUS,
+      reduceMotion: reduceMotionSv.value,
+    });
+    return {
+      opacity: morph.contentOpacity,
+    };
   });
 
   const confirmDisabled =
@@ -174,7 +437,7 @@ function DialogPresentation(props: DialogPresentationProps) {
     props.inputCanConfirm !== undefined &&
     !props.inputCanConfirm(inputValue);
   const confirmAction = () => {
-    if (confirmDisabled) return;
+    if (confirmDisabled || closing) return;
     const value = props.inputInitialValue === undefined ? undefined : inputValue;
     props.onConfirm(value);
   };
@@ -194,7 +457,7 @@ function DialogPresentation(props: DialogPresentationProps) {
   const renderAction = (action: DialogActionButton, index: number) => {
     const isDestructive = action.style === "destructive";
     const isPrimary = isDestructive || index === actions.length - 1;
-    const isDisabled = action.disabled === true;
+    const isDisabled = action.disabled === true || closing;
     const label = action.text ?? "";
     const handlePress = () => {
       if (isDisabled) return;
@@ -259,8 +522,8 @@ function DialogPresentation(props: DialogPresentationProps) {
   };
 
   return (
-    <View
-      pointerEvents="box-none"
+    <Animated.View
+      pointerEvents={closing ? "none" : "box-none"}
       accessibilityViewIsModal
       style={[
         StyleSheet.absoluteFill,
@@ -269,115 +532,166 @@ function DialogPresentation(props: DialogPresentationProps) {
           justifyContent: "center",
           alignItems: "center",
           paddingHorizontal: 24,
-          paddingBottom: keyboardVisible ? keyboardHeight : 0,
         },
+        containerAnimatedStyle,
       ]}
     >
-      <Pressable
-        accessible={false}
-        onPress={() => {
-          if (dismissable) props.onCancel();
-        }}
+      <Animated.View
+        pointerEvents={closing ? "none" : "auto"}
         style={[
           StyleSheet.absoluteFill,
           {
             backgroundColor: isDark ? "rgba(2, 5, 12, 0.62)" : "rgba(6, 12, 24, 0.28)",
           },
+          scrimAnimatedStyle,
         ]}
-      />
-      <GlassSurface
-        tuningGroup="containers"
-        backdropChannel="content"
-        forceNested={false}
-        cornerRadius={28}
-        tintColor={isDark ? "rgba(22, 26, 38, 0.58)" : "rgba(248, 250, 255, 0.78)"}
-        fallbackColor={isDark ? "rgba(18, 22, 34, 0.92)" : "rgba(255, 255, 255, 0.96)"}
-        rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
-        blurRadius={20}
-        refraction={0.26}
-        style={{
-          width: "100%",
-          maxWidth: 360,
-          padding: 24,
-          gap: 16,
-        }}
       >
-        <View className="gap-3">
-          {destructive ? (
-            <SymbolView
-              name="trash"
-              size={24}
-              tintColor={colors["--color-danger-foreground"]}
-              type="monochrome"
-            />
-          ) : null}
-          <AppText
-            accessibilityRole="header"
-            style={[titleTypography, { color: colors["--color-foreground"], fontWeight: "600" }]}
-          >
-            {props.request.title}
-          </AppText>
-        </View>
-
-        {props.inputInitialValue !== undefined ? (
-          <View className="gap-3">
-            {props.request.message ? (
-              <AppText style={[bodyTypography, { color: colors["--color-foreground-secondary"] }]}>
-                {props.request.message}
-              </AppText>
-            ) : null}
-            <TextInput
-              autoFocus
-              value={inputValue}
-              onChangeText={setInputValue}
-              placeholder={props.inputPlaceholder}
-              placeholderTextColor={isDark ? "rgba(255, 255, 255, 0.50)" : "rgba(0, 0, 0, 0.45)"}
-              returnKeyType="done"
-              onSubmitEditing={confirmAction}
-              selectTextOnFocus
-              accessibilityLabel={props.request.title}
-              style={[
-                inputTypography,
-                {
-                  color: colors["--color-foreground"],
-                  backgroundColor: isDark ? "rgba(3, 6, 14, 0.56)" : "rgba(0, 0, 0, 0.05)",
-                  borderWidth: 1,
-                  borderColor: colors["--color-focus"],
-                  borderRadius: 14,
-                  borderCurve: "continuous",
-                  paddingHorizontal: 14,
-                  paddingVertical: 11,
-                },
-              ]}
-            />
-          </View>
-        ) : props.request.message ? (
-          <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
-            <AppText style={[bodyTypography, { color: colors["--color-foreground-secondary"] }]}>
-              {props.request.message}
-            </AppText>
-          </ScrollView>
-        ) : null}
-
-        <View
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            justifyContent: "flex-end",
-            gap: 10,
-            paddingTop: 4,
+        <Pressable
+          accessible={false}
+          onPress={() => {
+            if (dismissable && !closing) props.onCancel();
           }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+      <View
+        pointerEvents="box-none"
+        onLayout={handleContainerLayout}
+        style={{ width: "100%", maxWidth: 360, alignItems: "center", justifyContent: "center" }}
+      >
+        <Animated.View
+          collapsable={false}
+          style={[
+            {
+              width: "100%",
+              maxWidth: 360,
+              overflow: "hidden",
+              borderRadius: DIALOG_CORNER_RADIUS,
+            },
+            frameAnimatedStyle,
+          ]}
         >
-          {actions.map(renderAction)}
-        </View>
-      </GlassSurface>
-    </View>
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="content"
+            forceNested={false}
+            cornerRadius={DIALOG_CORNER_RADIUS}
+            tintColor={isDark ? "rgba(22, 26, 38, 0.58)" : "rgba(248, 250, 255, 0.78)"}
+            fallbackColor={isDark ? "rgba(18, 22, 34, 0.92)" : "rgba(255, 255, 255, 0.96)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+            blurRadius={20}
+            refraction={0.26}
+            style={{
+              width: "100%",
+              height: containerWidth > 0 ? "100%" : undefined,
+              justifyContent: "center",
+              alignItems: "center",
+            }}
+          >
+            {/* Content stays at final width inside the morphing clip so it reveals without reflow or scaling. */}
+            <Animated.View
+              collapsable={false}
+              onLayout={handleContentLayout}
+              style={[
+                {
+                  width: containerWidth > 0 ? containerWidth : "100%",
+                  padding: 24,
+                  gap: 16,
+                },
+                contentAnimatedStyle,
+              ]}
+            >
+              <View className="gap-3">
+                {destructive ? (
+                  <SymbolView
+                    name="trash"
+                    size={24}
+                    tintColor={colors["--color-danger-foreground"]}
+                    type="monochrome"
+                  />
+                ) : null}
+                <AppText
+                  accessibilityRole="header"
+                  style={[
+                    titleTypography,
+                    { color: colors["--color-foreground"], fontWeight: "600" },
+                  ]}
+                >
+                  {props.request.title}
+                </AppText>
+              </View>
+
+              {props.inputInitialValue !== undefined ? (
+                <View className="gap-3">
+                  {props.request.message ? (
+                    <AppText
+                      style={[bodyTypography, { color: colors["--color-foreground-secondary"] }]}
+                    >
+                      {props.request.message}
+                    </AppText>
+                  ) : null}
+                  <TextInput
+                    autoFocus
+                    value={inputValue}
+                    onChangeText={setInputValue}
+                    placeholder={props.inputPlaceholder}
+                    placeholderTextColor={
+                      isDark ? "rgba(255, 255, 255, 0.50)" : "rgba(0, 0, 0, 0.45)"
+                    }
+                    returnKeyType="done"
+                    onSubmitEditing={confirmAction}
+                    selectTextOnFocus
+                    accessibilityLabel={props.request.title}
+                    style={[
+                      inputTypography,
+                      {
+                        color: colors["--color-foreground"],
+                        backgroundColor: isDark ? "rgba(3, 6, 14, 0.56)" : "rgba(0, 0, 0, 0.05)",
+                        borderWidth: 1,
+                        borderColor: colors["--color-focus"],
+                        borderRadius: 14,
+                        borderCurve: "continuous",
+                        paddingHorizontal: 14,
+                        paddingVertical: 11,
+                      },
+                    ]}
+                  />
+                </View>
+              ) : props.request.message ? (
+                <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+                  <AppText
+                    style={[bodyTypography, { color: colors["--color-foreground-secondary"] }]}
+                  >
+                    {props.request.message}
+                  </AppText>
+                </ScrollView>
+              ) : null}
+
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  justifyContent: "flex-end",
+                  gap: 10,
+                  paddingTop: 4,
+                }}
+              >
+                {actions.map(renderAction)}
+              </View>
+            </Animated.View>
+          </GlassSurface>
+        </Animated.View>
+      </View>
+    </Animated.View>
   );
 }
 
 type DialogActionButton = AlertButton & { readonly disabled?: boolean };
 
 interface DialogPresentationProps {
+  readonly dialogId: number;
+  readonly closing: boolean;
+  readonly onCloseComplete: (dialogId: number) => void;
   readonly alertActions?: readonly AlertButton[];
   readonly onAlertAction?: (action: AlertButton) => void;
   readonly dismissable?: boolean;
