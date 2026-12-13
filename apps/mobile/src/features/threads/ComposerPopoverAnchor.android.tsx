@@ -1,19 +1,592 @@
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
-import { View, type ViewInstance } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { StyleSheet, View, type LayoutChangeEvent, type ViewInstance } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  runOnJS,
+  useAnimatedProps,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
+import {
+  GLASS_MORPH_CONSTANTS,
+  deriveAnchorCornerRadius,
+  deriveContentRevealOffset,
+  deriveGlassMorphAnchorPin,
+  deriveOpenContentDelayMs,
+  selectDominantMorphAxis,
+  type GlassMorphFrame,
+} from "../../components/ui/glassMorph";
+import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useReduceMotionEnabled } from "../../lib/appState";
+import { ComposerCommandPopoverHostedGlassContext } from "./ComposerCommandPopover";
 import { useComposerPopoverHost } from "./ComposerPopoverHost";
+import {
+  COMPOSER_ANCHOR_CORNER_RADIUS,
+  COMPOSER_POPOVER_CORNER_RADIUS,
+  COMPOSER_POPOVER_GAP,
+  COMPOSER_POPOVER_ORIGIN,
+  resolveComposerPopoverMorphFrames,
+} from "./composerPopoverMotion";
 
-const COMPOSER_GAP = 8;
+const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
 
-type Frame = { readonly x: number; readonly y: number; readonly width: number };
+const POPOVER_MOTION = {
+  openSpring: {
+    ...GLASS_MORPH_CONSTANTS.openSpring,
+    reduceMotion: ReduceMotion.Never,
+  },
+  closeSpring: {
+    ...GLASS_MORPH_CONSTANTS.closeSpring,
+    reduceMotion: ReduceMotion.Never,
+  },
+  resizeSpring: {
+    ...GLASS_MORPH_CONSTANTS.resizeSpring,
+    reduceMotion: ReduceMotion.Never,
+  },
+} as const;
+
+type AnchorFrame = { readonly x: number; readonly y: number; readonly width: number };
+type PopoverPhase = "open" | "closing";
+
+type PopoverSession = {
+  readonly phase: "closed" | PopoverPhase;
+  readonly sessionId: number;
+  readonly retainedChildren: ReactNode;
+};
+
+type TransitionSnapshot = {
+  readonly phase: PopoverPhase;
+  readonly sessionId: number;
+  readonly finalFrame: GlassMorphFrame;
+};
+
+let nextPopoverSessionId = 0;
+
+function allocatePopoverSessionId() {
+  nextPopoverSessionId += 1;
+  return nextPopoverSessionId;
+}
+
+function framesMatch(a: GlassMorphFrame, b: GlassMorphFrame): boolean {
+  return (
+    Math.abs(a.left - b.left) < 0.5 &&
+    Math.abs(a.top - b.top) < 0.5 &&
+    Math.abs(a.width - b.width) < 0.5 &&
+    Math.abs(a.height - b.height) < 0.5 &&
+    Math.abs(a.cornerRadius - b.cornerRadius) < 0.5
+  );
+}
+
+function AndroidComposerPopoverSurface(props: {
+  readonly phase: PopoverPhase;
+  readonly sessionId: number;
+  readonly frame: AnchorFrame;
+  readonly reduceMotion: boolean;
+  readonly onTargetHeightChange: (height: number) => void;
+  readonly onCloseComplete: (sessionId: number) => void;
+  readonly children: ReactNode;
+}) {
+  const { phase, sessionId, frame, reduceMotion, onTargetHeightChange, onCloseComplete, children } =
+    props;
+
+  const [measuredContentHeight, setMeasuredContentHeight] = useState<number | null>(null);
+  const measuredHeightRef = useRef<number | null>(null);
+  const handleContentLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    if (!Number.isFinite(nextHeight) || nextHeight <= 0) return;
+    measuredHeightRef.current = nextHeight;
+    setMeasuredContentHeight((current) => {
+      if (current !== null && Math.abs(current - nextHeight) < 0.5) {
+        return current;
+      }
+      return nextHeight;
+    });
+  }, []);
+
+  const availableHeight = Math.max(0, frame.y - COMPOSER_POPOVER_GAP);
+  const initialHeight = Math.max(
+    1,
+    Math.min(
+      GLASS_MORPH_CONSTANTS.minStartDimension,
+      availableHeight || GLASS_MORPH_CONSTANTS.minStartDimension,
+    ),
+  );
+  const initialRadius = deriveAnchorCornerRadius({
+    width: frame.width,
+    height: initialHeight,
+    anchorCornerRadius: COMPOSER_ANCHOR_CORNER_RADIUS,
+  });
+
+  const frameLeft = useSharedValue(frame.x);
+  const frameTop = useSharedValue(Math.max(0, frame.y - initialHeight));
+  const frameWidth = useSharedValue(Math.max(1, frame.width));
+  const frameHeight = useSharedValue(initialHeight);
+  const frameRadius = useSharedValue(initialRadius);
+  const morphProgress = useSharedValue(0);
+  const targetWidth = useSharedValue(Math.max(1, frame.width));
+  const targetHeight = useSharedValue(initialHeight);
+  const anchorPin = deriveGlassMorphAnchorPin(COMPOSER_POPOVER_ORIGIN);
+  const revealOffset = deriveContentRevealOffset(COMPOSER_POPOVER_ORIGIN);
+  const pinX = useSharedValue<number>(anchorPin.pinX);
+  const pinY = useSharedValue<number>(anchorPin.pinY);
+  const panelOpacity = useSharedValue(0);
+  const contentOpacity = useSharedValue(0);
+  const contentOffsetY = useSharedValue(0);
+
+  const prevTransitionRef = useRef<TransitionSnapshot | null>(null);
+  const hasOpenedRef = useRef(false);
+
+  const resolvedFrames =
+    measuredContentHeight === null
+      ? null
+      : resolveComposerPopoverMorphFrames({
+          anchorX: frame.x,
+          anchorY: frame.y,
+          anchorWidth: frame.width,
+          contentHeight: measuredContentHeight,
+        });
+  const startFrame = resolvedFrames?.startFrame ?? null;
+  const finalFrame = resolvedFrames?.finalFrame ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Reanimated popover morph animations on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(frameLeft);
+      cancelAnimation(frameTop);
+      cancelAnimation(frameWidth);
+      cancelAnimation(frameHeight);
+      cancelAnimation(frameRadius);
+      cancelAnimation(morphProgress);
+      cancelAnimation(panelOpacity);
+      cancelAnimation(contentOpacity);
+      cancelAnimation(contentOffsetY);
+    },
+    [
+      contentOffsetY,
+      contentOpacity,
+      frameHeight,
+      frameLeft,
+      frameRadius,
+      frameTop,
+      frameWidth,
+      morphProgress,
+      panelOpacity,
+    ],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- completes close immediately if dismissed before initial content layout measures
+  useEffect(() => {
+    if (phase === "closing" && finalFrame === null && measuredHeightRef.current === null) {
+      onTargetHeightChange(0);
+      onCloseComplete(sessionId);
+    }
+  }, [finalFrame, onCloseComplete, onTargetHeightChange, phase, sessionId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread glass morph, dynamic filter resize, and reverse-morph close
+  useLayoutEffect(() => {
+    pinX.set(anchorPin.pinX);
+    pinY.set(anchorPin.pinY);
+
+    if (finalFrame === null || startFrame === null) {
+      return;
+    }
+
+    targetWidth.set(finalFrame.width);
+    targetHeight.set(finalFrame.height);
+    onTargetHeightChange(phase === "open" ? finalFrame.height : 0);
+
+    const prev = prevTransitionRef.current;
+    if (
+      prev !== null &&
+      prev.phase === phase &&
+      prev.sessionId === sessionId &&
+      framesMatch(prev.finalFrame, finalFrame)
+    ) {
+      return;
+    }
+    prevTransitionRef.current = {
+      phase,
+      sessionId,
+      finalFrame,
+    };
+
+    if (phase === "closing") {
+      const closingSessionId = sessionId;
+      cancelAnimation(panelOpacity);
+      cancelAnimation(contentOpacity);
+      cancelAnimation(contentOffsetY);
+
+      if (reduceMotion) {
+        cancelAnimation(frameLeft);
+        cancelAnimation(frameTop);
+        cancelAnimation(frameWidth);
+        cancelAnimation(frameHeight);
+        cancelAnimation(frameRadius);
+        cancelAnimation(morphProgress);
+        frameLeft.set(finalFrame.left);
+        frameTop.set(finalFrame.top);
+        frameWidth.set(finalFrame.width);
+        frameHeight.set(finalFrame.height);
+        frameRadius.set(finalFrame.cornerRadius);
+        morphProgress.set(0);
+        contentOffsetY.set(0);
+        contentOpacity.set(
+          withTiming(0, {
+            duration: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        );
+        panelOpacity.set(
+          withTiming(
+            0,
+            {
+              duration: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            },
+            (finished) => {
+              if (finished) runOnJS(onCloseComplete)(closingSessionId);
+            },
+          ),
+        );
+        return;
+      }
+
+      const fadeTiming = {
+        duration: GLASS_MORPH_CONSTANTS.closeContentFadeDurationMs,
+        easing: Easing.out(Easing.quad),
+        reduceMotion: ReduceMotion.Never,
+      };
+      contentOpacity.set(withTiming(0, fadeTiming));
+      contentOffsetY.set(withTiming(revealOffset.y * 0.5, fadeTiming));
+      panelOpacity.set(
+        withDelay(
+          GLASS_MORPH_CONSTANTS.closeDematerializeDelayMs,
+          withTiming(0, {
+            duration: GLASS_MORPH_CONSTANTS.closeDematerializeDurationMs,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        ),
+      );
+
+      const currentFrame: GlassMorphFrame = hasOpenedRef.current
+        ? {
+            left: frameLeft.get(),
+            top: frameTop.get(),
+            width: frameWidth.get(),
+            height: frameHeight.get(),
+            cornerRadius: frameRadius.get(),
+          }
+        : finalFrame;
+      if (!hasOpenedRef.current) {
+        frameLeft.set(finalFrame.left);
+        frameTop.set(finalFrame.top);
+        frameWidth.set(finalFrame.width);
+        frameHeight.set(finalFrame.height);
+        frameRadius.set(finalFrame.cornerRadius);
+        morphProgress.set(1);
+        hasOpenedRef.current = true;
+      }
+
+      const dominantAxis = selectDominantMorphAxis(currentFrame, startFrame);
+      const handleCloseSettled = (finished?: boolean) => {
+        "worklet";
+        if (finished) runOnJS(onCloseComplete)(closingSessionId);
+      };
+      const springClose = (target: number, attachCallback: boolean) =>
+        attachCallback
+          ? withSpring(target, POPOVER_MOTION.closeSpring, handleCloseSettled)
+          : withSpring(target, POPOVER_MOTION.closeSpring);
+
+      frameLeft.set(springClose(startFrame.left, dominantAxis === "left"));
+      frameTop.set(springClose(startFrame.top, dominantAxis === "top"));
+      frameWidth.set(springClose(startFrame.width, dominantAxis === "width"));
+      frameHeight.set(springClose(startFrame.height, dominantAxis === "height"));
+      frameRadius.set(springClose(startFrame.cornerRadius, dominantAxis === "cornerRadius"));
+      morphProgress.set(springClose(0, dominantAxis === "progress"));
+      return;
+    }
+
+    // phase === "open"
+    const isDynamicResize =
+      prev !== null &&
+      prev.phase === "open" &&
+      prev.sessionId === sessionId &&
+      !framesMatch(prev.finalFrame, finalFrame);
+
+    if (reduceMotion) {
+      cancelAnimation(frameLeft);
+      cancelAnimation(frameTop);
+      cancelAnimation(frameWidth);
+      cancelAnimation(frameHeight);
+      cancelAnimation(frameRadius);
+      cancelAnimation(morphProgress);
+      cancelAnimation(panelOpacity);
+      cancelAnimation(contentOpacity);
+      cancelAnimation(contentOffsetY);
+
+      frameLeft.set(finalFrame.left);
+      frameTop.set(finalFrame.top);
+      frameWidth.set(finalFrame.width);
+      frameHeight.set(finalFrame.height);
+      frameRadius.set(finalFrame.cornerRadius);
+      morphProgress.set(1);
+      contentOffsetY.set(0);
+      hasOpenedRef.current = true;
+
+      if (isDynamicResize) {
+        panelOpacity.set(1);
+        contentOpacity.set(1);
+      } else {
+        const reducedTiming = {
+          duration: GLASS_MORPH_CONSTANTS.reducedMotionFadeDurationMs,
+          easing: Easing.out(Easing.quad),
+          reduceMotion: ReduceMotion.Never,
+        };
+        panelOpacity.set(withTiming(1, reducedTiming));
+        contentOpacity.set(withTiming(1, reducedTiming));
+      }
+      return;
+    }
+
+    if (isDynamicResize) {
+      frameLeft.set(withSpring(finalFrame.left, POPOVER_MOTION.resizeSpring));
+      frameTop.set(withSpring(finalFrame.top, POPOVER_MOTION.resizeSpring));
+      frameWidth.set(withSpring(finalFrame.width, POPOVER_MOTION.resizeSpring));
+      frameHeight.set(withSpring(finalFrame.height, POPOVER_MOTION.resizeSpring));
+      frameRadius.set(withSpring(finalFrame.cornerRadius, POPOVER_MOTION.resizeSpring));
+      return;
+    }
+
+    cancelAnimation(panelOpacity);
+    cancelAnimation(contentOpacity);
+    cancelAnimation(contentOffsetY);
+
+    const isFirstOpen = !hasOpenedRef.current;
+    if (isFirstOpen) {
+      frameLeft.set(startFrame.left);
+      frameTop.set(startFrame.top);
+      frameWidth.set(startFrame.width);
+      frameHeight.set(startFrame.height);
+      frameRadius.set(startFrame.cornerRadius);
+      morphProgress.set(0);
+      contentOpacity.set(0);
+      contentOffsetY.set(revealOffset.y);
+      hasOpenedRef.current = true;
+    }
+
+    // Omit cancelAnimation on frame SharedValues so interrupted reopens carry velocity smoothly.
+    frameLeft.set(withSpring(finalFrame.left, POPOVER_MOTION.openSpring));
+    frameTop.set(withSpring(finalFrame.top, POPOVER_MOTION.openSpring));
+    frameWidth.set(withSpring(finalFrame.width, POPOVER_MOTION.openSpring));
+    frameHeight.set(withSpring(finalFrame.height, POPOVER_MOTION.openSpring));
+    frameRadius.set(withSpring(finalFrame.cornerRadius, POPOVER_MOTION.openSpring));
+    morphProgress.set(withSpring(1, POPOVER_MOTION.openSpring));
+
+    panelOpacity.set(
+      withTiming(1, {
+        duration: GLASS_MORPH_CONSTANTS.openMaterializeDurationMs,
+        easing: Easing.out(Easing.quad),
+        reduceMotion: ReduceMotion.Never,
+      }),
+    );
+
+    const revealDelayMs = isFirstOpen
+      ? GLASS_MORPH_CONSTANTS.openContentDelayMs
+      : deriveOpenContentDelayMs(morphProgress.get());
+    const delayReveal = (animation: number) =>
+      revealDelayMs > 0 ? withDelay(revealDelayMs, animation) : animation;
+
+    contentOpacity.set(
+      delayReveal(
+        withTiming(1, {
+          duration: GLASS_MORPH_CONSTANTS.openContentFadeDurationMs,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.Never,
+        }),
+      ),
+    );
+    contentOffsetY.set(
+      delayReveal(
+        withTiming(0, {
+          duration: GLASS_MORPH_CONSTANTS.openContentOffsetDurationMs,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.Never,
+        }),
+      ),
+    );
+  }, [
+    anchorPin.pinX,
+    anchorPin.pinY,
+    contentOffsetY,
+    contentOpacity,
+    finalFrame,
+    frameHeight,
+    frameLeft,
+    frameRadius,
+    frameTop,
+    frameWidth,
+    morphProgress,
+    onCloseComplete,
+    onTargetHeightChange,
+    panelOpacity,
+    phase,
+    pinX,
+    pinY,
+    reduceMotion,
+    revealOffset.y,
+    sessionId,
+    startFrame,
+    targetHeight,
+    targetWidth,
+  ]);
+
+  const panelAnimatedStyle = useAnimatedStyle(() => {
+    const w = Math.max(1, frameWidth.value);
+    const h = Math.max(1, frameHeight.value);
+    const r = Math.max(0, Math.min(frameRadius.value, w * 0.5, h * 0.5));
+    return {
+      left: frameLeft.value,
+      top: frameTop.value,
+      width: w,
+      height: h,
+      borderRadius: r,
+      opacity: panelOpacity.value,
+    };
+  });
+
+  const glassRadiusStyle = useAnimatedStyle(() => {
+    const w = Math.max(1, frameWidth.value);
+    const h = Math.max(1, frameHeight.value);
+    const r = Math.max(0, Math.min(frameRadius.value, w * 0.5, h * 0.5));
+    return { borderRadius: r };
+  });
+
+  const glassAnimatedProps = useAnimatedProps<{ cornerRadius?: number }>(() => {
+    const w = Math.max(1, frameWidth.value);
+    const h = Math.max(1, frameHeight.value);
+    const r = Math.max(0, Math.min(frameRadius.value, w * 0.5, h * 0.5));
+    return { cornerRadius: r };
+  });
+
+  const pinAnimatedStyle = useAnimatedStyle(() => {
+    const translateX = pinX.value === 0 ? 0 : (frameWidth.value - targetWidth.value) * pinX.value;
+    const translateY = pinY.value === 0 ? 0 : (frameHeight.value - targetHeight.value) * pinY.value;
+    return {
+      transform: [{ translateX }, { translateY }],
+    };
+  });
+
+  const contentRevealStyle = useAnimatedStyle(() => ({
+    opacity: contentOpacity.value,
+    transform: [{ translateY: contentOffsetY.value }],
+  }));
+
+  return (
+    <Animated.View
+      collapsable={false}
+      pointerEvents={phase === "closing" ? "none" : "auto"}
+      style={[styles.morphClip, panelAnimatedStyle]}
+    >
+      <AnimatedGlassSurface
+        tuningGroup="containers"
+        backdropChannel="beneath"
+        forceNested={false}
+        glassEffectStyle="clear"
+        tintColorClassName="accent-glass-surface"
+        cornerRadius={COMPOSER_POPOVER_CORNER_RADIUS}
+        animatedProps={glassAnimatedProps}
+        style={[StyleSheet.absoluteFill, styles.glassFill, glassRadiusStyle]}
+      >
+        <Animated.View
+          collapsable={false}
+          style={[
+            styles.contentPinHost,
+            {
+              width: frame.width,
+              ...(finalFrame !== null ? { height: finalFrame.height } : {}),
+              maxHeight: availableHeight > 0 ? availableHeight : undefined,
+            },
+            pinAnimatedStyle,
+          ]}
+        >
+          <Animated.View
+            collapsable={false}
+            onLayout={handleContentLayout}
+            style={contentRevealStyle}
+          >
+            <ComposerCommandPopoverHostedGlassContext value={true}>
+              {children}
+            </ComposerCommandPopoverHostedGlassContext>
+          </Animated.View>
+        </Animated.View>
+      </AnimatedGlassSurface>
+    </Animated.View>
+  );
+}
 
 /** Android only delivers drags inside parent bounds; bottom-full popover lists cannot scroll. */
-export function ComposerPopoverAnchor(props: { readonly children: ReactNode }) {
+export function ComposerPopoverAnchor(props: {
+  readonly visible?: boolean;
+  readonly children: ReactNode;
+}) {
+  const visible = props.visible !== false;
   const host = useComposerPopoverHost();
+  const reduceMotion = useReduceMotionEnabled();
   const anchorRef = useRef<ViewInstance>(null);
-  const [frame, setFrame] = useState<Frame | null>(null);
+  const [frame, setFrame] = useState<AnchorFrame | null>(null);
   const popoverHeight = host?.popoverHeight;
+
+  const [session, setSession] = useState<PopoverSession>(() => ({
+    phase: visible && props.children != null ? "open" : "closed",
+    sessionId: visible && props.children != null ? allocatePopoverSessionId() : 0,
+    retainedChildren: visible ? props.children : null,
+  }));
+
+  if (visible && props.children != null) {
+    if (session.phase !== "open" || session.retainedChildren !== props.children) {
+      setSession({
+        phase: "open",
+        sessionId: session.phase === "open" ? session.sessionId : allocatePopoverSessionId(),
+        retainedChildren: props.children,
+      });
+    }
+  } else if (session.phase === "open") {
+    const nextSessionId = allocatePopoverSessionId();
+    setSession(
+      frame === null
+        ? { phase: "closed", sessionId: nextSessionId, retainedChildren: null }
+        : {
+            phase: "closing",
+            sessionId: nextSessionId,
+            retainedChildren: session.retainedChildren,
+          },
+    );
+  }
+
+  const finishClose = useCallback((closingSessionId: number) => {
+    setSession((current) =>
+      current.phase === "closing" && current.sessionId === closingSessionId
+        ? { phase: "closed", sessionId: closingSessionId, retainedChildren: null }
+        : current,
+    );
+  }, []);
+
+  const handleTargetHeightChange = useCallback(
+    (height: number) => {
+      popoverHeight?.set(height);
+    },
+    [popoverHeight],
+  );
 
   const measure = () => {
     const hostView = host?.hostRef.current;
@@ -27,26 +600,34 @@ export function ComposerPopoverAnchor(props: { readonly children: ReactNode }) {
     });
   };
 
-  // Measure every render: composer padding or expansion can move the anchor without resizing it.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the anchor view after every commit and hands its popover content to the composer popover host
+  const activePhase = session.phase;
+  const activeSessionId = session.sessionId;
+  const renderedChildren = activePhase === "open" ? props.children : session.retainedChildren;
+
+  // Measure while active: composer padding or expansion can move the anchor without resizing it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the anchor view and hands the morphing popover surface to the composer popover host
   useEffect(() => {
+    if (activePhase === "closed") {
+      host?.setContent(null);
+      popoverHeight?.set(0);
+      return;
+    }
     measure();
+    if (frame === null || renderedChildren == null) {
+      host?.setContent(null);
+      return;
+    }
     host?.setContent(
-      frame === null ? null : (
-        <View
-          pointerEvents="box-none"
-          className="absolute top-0 justify-end"
-          style={{ left: frame.x, width: frame.width, height: frame.y - COMPOSER_GAP }}
-        >
-          <View
-            onLayout={(event) => {
-              popoverHeight?.set(event.nativeEvent.layout.height);
-            }}
-          >
-            {props.children}
-          </View>
-        </View>
-      ),
+      <AndroidComposerPopoverSurface
+        phase={activePhase}
+        sessionId={activeSessionId}
+        frame={frame}
+        reduceMotion={reduceMotion}
+        onTargetHeightChange={handleTargetHeightChange}
+        onCloseComplete={finishClose}
+      >
+        {renderedChildren}
+      </AndroidComposerPopoverSurface>,
     );
   });
 
@@ -61,7 +642,10 @@ export function ComposerPopoverAnchor(props: { readonly children: ReactNode }) {
   );
 
   if (host === null) {
-    return <View className="absolute inset-x-0 bottom-full z-10 mb-2">{props.children}</View>;
+    if (activePhase === "closed" || renderedChildren == null) {
+      return null;
+    }
+    return <View className="absolute inset-x-0 bottom-full z-10 mb-2">{renderedChildren}</View>;
   }
 
   return (
@@ -74,3 +658,18 @@ export function ComposerPopoverAnchor(props: { readonly children: ReactNode }) {
     />
   );
 }
+
+const styles = StyleSheet.create({
+  morphClip: {
+    position: "absolute",
+    overflow: "hidden",
+  },
+  glassFill: {
+    overflow: "hidden",
+  },
+  contentPinHost: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+  },
+});

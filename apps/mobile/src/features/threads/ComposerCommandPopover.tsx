@@ -13,7 +13,7 @@ import type {
 import type { ComposerTriggerKind } from "@t3tools/shared/composerTrigger";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { msg, useMessages } from "gt-react-native";
-import { memo } from "react";
+import { createContext, memo, use } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -94,12 +94,20 @@ interface ComposerCommandPopoverProps {
   readonly onSelect: (item: ComposerCommandItem) => void;
 }
 
+/** True when an ancestor morphing GlassSurface already hosts the popover's live backdrop. */
+export const ComposerCommandPopoverHostedGlassContext = createContext(false);
+
 function PopoverSurface(props: { readonly children: React.ReactNode; readonly style?: ViewStyle }) {
+  const hostedGlass = use(ComposerCommandPopoverHostedGlassContext);
   const baseStyle: ViewStyle = {
     borderRadius: 16,
     overflow: "hidden",
     ...props.style,
   };
+
+  if (hostedGlass) {
+    return <View style={props.style}>{props.children}</View>;
+  }
 
   return (
     <GlassSurface

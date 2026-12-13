@@ -1092,10 +1092,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
-        {!isSubmissionLocked &&
-        composerMenu.trigger &&
-        (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request") ? (
-          <ComposerPopoverAnchor>
+        <ComposerPopoverAnchor
+          visible={Boolean(
+            !isSubmissionLocked &&
+            composerMenu.trigger &&
+            (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request"),
+          )}
+        >
+          {!isSubmissionLocked &&
+          composerMenu.trigger &&
+          (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request") ? (
             <ComposerCommandPopover
               items={composerMenu.items}
               triggerKind={composerMenu.trigger.kind}
@@ -1103,8 +1109,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               error={composerMenu.error}
               onSelect={composerMenu.onSelect}
             />
-          </ComposerPopoverAnchor>
-        ) : null}
+          ) : null}
+        </ComposerPopoverAnchor>
 
         {selectedProviderStatus?.compatibilityAdvisory?.message &&
         (selectedProviderStatus.compatibilityAdvisory.status === "unsupported" ||
