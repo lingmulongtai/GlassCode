@@ -4,6 +4,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import {
   createContext,
   use,
+  useEffect,
   useLayoutEffect,
   useState,
   useSyncExternalStore,
@@ -20,6 +21,7 @@ import {
 } from "../../features/settings/android-settings-stack-context";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useHardwareBack } from "../../lib/backHandler";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import {
@@ -349,7 +351,9 @@ export function WorkspaceAppBarScope(props: {
   const insets = useSafeAreaInsets();
   const [measuredHeight, setMeasuredHeight] = useState(0);
   const estimatedHeight = Math.max(insets.top, 12) + 84;
-  const headerInset = overlayVisible ? (measuredHeight > 0 ? measuredHeight : estimatedHeight) : 0;
+  // Reserve the bar's height from frame 0 whenever hosted so content below never jumps by 1 frame
+  // while the active screen registers its bar in useLayoutEffect.
+  const headerInset = enabled ? (measuredHeight > 0 ? measuredHeight : estimatedHeight) : 0;
 
   return (
     <WorkspaceAppBarScopeMountedContext value>
@@ -381,6 +385,14 @@ export function WorkspaceAppBarScope(props: {
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
   const content = useSyncExternalStore(store.subscribe, store.get, store.get);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stationary header glass refracting live content across tab and route transitions
+  useEffect(() => {
+    if (content !== null) {
+      pulseNativeGlassBackdrop(380);
+    }
+  }, [content]);
+
   return <WorkspaceAppBarView {...(content ?? { title: "" })} />;
 }
 

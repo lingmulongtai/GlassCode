@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Freeze } from "react-freeze";
 import { I18nManager, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -16,7 +9,9 @@ import Animated, {
   runOnJS,
   useAnimatedReaction,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 
@@ -35,6 +30,13 @@ import {
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../../home/home-launch-splash";
 import { useOptionalLiquidGlass } from "../../liquid-glass/LiquidGlassProvider";
+import {
+  resolveMountedTrackTabIndices,
+  resolveWorkspaceTabSpring,
+  resolveWorkspaceTabSwipeTarget,
+  WORKSPACE_TAB_REDUCED_FADE_DURATION_MS,
+  workspaceTabSpringVelocity,
+} from "./workspace-tab-panes-motion";
 
 const PRELOAD_FALLBACK_MS = 2_000;
 
@@ -53,10 +55,8 @@ function pulseTabBackdrop(durationMs: number) {
 }
 
 /**
- * CodexBar-android continuous horizontal workspace track:
- * adjacent tabs slide smoothly with the finger, support reversal/cancellation,
- * preserve each tab's vertical scroll position, and stream live pagerPosition to
- * the floating GlassNavigationBar lens.
+ * Continuous horizontal workspace track: slides mounted panes on a velocity-preserving spring
+ * inside T3GlassBackdropScopeView so headers and floating bars refract live content every frame.
  */
 export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly tabs: readonly Tab[];
@@ -68,6 +68,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
 }) {
   const glass = useOptionalLiquidGlass();
   const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
+  const reduceMotion = useReducedMotion();
+  const tabSpring = resolveWorkspaceTabSpring(animationSpeed);
   const baseTrackTabs =
     props.swipeTabs && props.swipeTabs.length > 0 ? props.swipeTabs : props.tabs;
   const selectedInTrack = baseTrackTabs.indexOf(props.selected);
@@ -80,40 +82,6 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     setVisited([...visited, props.selected]);
   }
   const [preloadAdjacent, setPreloadAdjacent] = useState(false);
-  // Only the panes a transition shows are unfrozen: revealing every visited tab at once
-  // re-mounts their native views in one frame and stalls the slide.
-  const [transitioningState, setTransitioningState] = useState<{
-    readonly selected: Tab;
-    readonly active: boolean;
-    readonly from: Tab | null;
-    readonly swiping: boolean;
-  }>(() => ({ selected: props.selected, active: false, from: null, swiping: false }));
-  if (transitioningState.selected !== props.selected) {
-    setTransitioningState({
-      selected: props.selected,
-      active: true,
-      from: transitioningState.selected,
-      swiping: transitioningState.swiping,
-    });
-  }
-  const isTransitioning = transitioningState.active;
-  const fromIndex =
-    transitioningState.from === null ? -1 : trackTabs.indexOf(transitioningState.from);
-  const isShownInTransition = (index: number) =>
-    isTransitioning &&
-    ((transitioningState.swiping && Math.abs(index - selectedIndex) <= 1) ||
-      (index === fromIndex && Math.abs(fromIndex - selectedIndex) === 1));
-  const beginTransition = () => {
-    setTransitioningState((current) =>
-      current.active && current.swiping ? current : { ...current, active: true, swiping: true },
-    );
-  };
-  const endTransition = () => {
-    setTransitioningState((current) =>
-      current.active ? { ...current, active: false, from: null, swiping: false } : current,
-    );
-  };
-  const finishProgrammaticTransition = useEffectEvent(endTransition);
 
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const isScreenFocused = useOptionalScreenFocused();
@@ -127,14 +95,34 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const isSwipingSv = useSharedValue(false);
   const hasBarSyncSv = useSharedValue(hasBarSync);
   const tabCountSv = useSharedValue(trackTabs.length);
+  const reduceMotionSv = useSharedValue(reduceMotion);
   const isRtl = I18nManager.isRTL;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps shared tab metrics synced for gesture worklet clamping
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps shared tab metrics synced for gesture worklets
   useEffect(() => {
     tabCountSv.set(trackTabs.length);
     selectedIndexSv.set(selectedIndex);
     hasBarSyncSv.set(hasBarSync);
-  }, [hasBarSync, hasBarSyncSv, selectedIndex, selectedIndexSv, tabCountSv, trackTabs.length]);
+    reduceMotionSv.set(reduceMotion);
+  }, [
+    hasBarSync,
+    hasBarSyncSv,
+    reduceMotion,
+    reduceMotionSv,
+    selectedIndex,
+    selectedIndexSv,
+    tabCountSv,
+    trackTabs.length,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active tab track animations on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(progressSv);
+      cancelAnimation(trackOpacitySv);
+    },
+    [progressSv, trackOpacitySv],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets native pager position when a swipeable workspace pager unmounts
   useEffect(() => {
@@ -144,54 +132,60 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     };
   }, [props.swipeEnabled]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates continuous horizontal track when a tab is tapped
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes backdrop sampling on split-view non-swipe tab switches
   useEffect(() => {
+    if (props.swipeEnabled) return;
+    if (props.selected.length > 0) pulseNativeGlassBackdrop(360);
+  }, [props.selected, props.swipeEnabled]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives continuous spring slide on programmatic tab switches (or cross-fade under reduce-motion)
+  useEffect(() => {
+    if (!props.swipeEnabled) return;
     if (pendingSwipeTargetSv.get() === selectedIndex) {
       pendingSwipeTargetSv.set(-1);
       return;
     }
     pendingSwipeTargetSv.set(-1);
     const distance = Math.abs(progressSv.get() - selectedIndex);
-    if (distance === 0) {
-      const timer = setTimeout(() => finishProgrammaticTransition(), 0);
-      return () => clearTimeout(timer);
-    }
-    if (distance > 1.5) {
-      // Sliding across several tabs would reveal (and re-mount) every pane in between.
-      const duration = scaleAnimationDuration(180, animationSpeed);
+    if (distance === 0) return;
+
+    const pulseDuration = scaleAnimationDuration(
+      Math.min(720, Math.max(420, Math.round(distance * 240 + 200))),
+      animationSpeed,
+    );
+    pulseNativeGlassBackdrop(pulseDuration);
+
+    if (reduceMotion) {
       cancelAnimation(progressSv);
       progressSv.set(selectedIndex);
-      pulseNativeGlassBackdrop(duration + 140);
-      trackOpacitySv.set(0.35);
+      trackOpacitySv.set(0.72);
       trackOpacitySv.set(
-        withTiming(
-          1,
-          { duration, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System },
-          (finished) => {
-            if (finished) runOnJS(finishProgrammaticTransition)();
-          },
-        ),
+        withTiming(1, {
+          duration: WORKSPACE_TAB_REDUCED_FADE_DURATION_MS,
+          easing: Easing.out(Easing.quad),
+          reduceMotion: ReduceMotion.Never,
+        }),
       );
       return;
     }
-    const duration = scaleAnimationDuration(220, animationSpeed);
-    pulseNativeGlassBackdrop(duration + 140);
+
+    trackOpacitySv.set(1);
     progressSv.set(
-      withTiming(
-        selectedIndex,
-        {
-          duration,
-          easing: Easing.out(Easing.cubic),
-          reduceMotion: ReduceMotion.System,
-        },
-        (finished) => {
-          if (finished) {
-            runOnJS(finishProgrammaticTransition)();
-          }
-        },
-      ),
+      withSpring(selectedIndex, {
+        ...tabSpring,
+        reduceMotion: ReduceMotion.Never,
+      }),
     );
-  }, [animationSpeed, pendingSwipeTargetSv, progressSv, selectedIndex, trackOpacitySv]);
+  }, [
+    animationSpeed,
+    pendingSwipeTargetSv,
+    progressSv,
+    props.swipeEnabled,
+    reduceMotion,
+    selectedIndex,
+    tabSpring,
+    trackOpacitySv,
+  ]);
 
   const publishPosition = (value: number) => {
     if (props.swipeEnabled) {
@@ -199,8 +193,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     }
   };
 
-  // Stream progress only while an active horizontal finger swipe owns the pager so programmatic
-  // tab-tap animations never pull the floating glass pill rightward during Settings transitions.
+  // Stream progress while an active horizontal finger swipe (including its post-release spring
+  // settle) owns the pager so the floating glass pill tracks 1:1 without pulling during Settings pushes.
   useAnimatedReaction(
     () => (hasBarSyncSv.value && isSwipingSv.value ? progressSv.value : -1),
     (current, previous) => {
@@ -256,7 +250,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       setPreloadAdjacent(true);
     }
   };
-  const snapDuration = scaleAnimationDuration(240, animationSpeed);
+
+  const swipePulseDuration = scaleAnimationDuration(520, animationSpeed);
   const panGesture = createPanGesture()
     .enabled(canSwipe)
     .activeOffsetX([-24, 24])
@@ -270,7 +265,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       dragStartProgress.set(progressSv.get());
       pendingSwipeTargetSv.set(-1);
       isSwipingSv.set(true);
-      runOnJS(beginTransition)();
+      runOnJS(pulseTabBackdrop)(640);
     })
     .onUpdate((event) => {
       const width = widthSv.get();
@@ -281,40 +276,75 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       progressSv.set(Math.min(maxIndex, Math.max(0, next)));
     })
     .onEnd((event) => {
-      const maxIndex = Math.max(0, tabCountSv.get() - 1);
-      const direction = isRtl ? 1 : -1;
-      const velocityBoost =
-        Math.abs(event.velocityX) > 480 ? Math.sign(event.velocityX) * direction * 0.35 : 0;
-      const targetIndex = Math.min(
-        maxIndex,
-        Math.max(0, Math.round(progressSv.get() + velocityBoost)),
-      );
+      const targetIndex = resolveWorkspaceTabSwipeTarget({
+        progress: progressSv.get(),
+        velocityX: event.velocityX,
+        tabCount: tabCountSv.get(),
+        isRtl,
+      });
       pendingSwipeTargetSv.set(targetIndex !== selectedIndexSv.get() ? targetIndex : -1);
-      progressSv.set(
-        withTiming(
-          targetIndex,
-          {
-            duration: snapDuration,
-            easing: Easing.out(Easing.cubic),
-            reduceMotion: ReduceMotion.System,
-          },
-          (finished) => {
-            if (finished) {
-              isSwipingSv.set(false);
-              runOnJS(publishPosition)(-1);
-              runOnJS(endTransition)();
-            }
-          },
-        ),
-      );
-      runOnJS(pulseTabBackdrop)(snapDuration + 140);
+      const onSettled = (finished?: boolean) => {
+        "worklet";
+        if (finished) {
+          isSwipingSv.set(false);
+          runOnJS(publishPosition)(-1);
+        }
+      };
+      if (reduceMotionSv.get()) {
+        progressSv.set(
+          withTiming(
+            targetIndex,
+            {
+              duration: WORKSPACE_TAB_REDUCED_FADE_DURATION_MS,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            },
+            onSettled,
+          ),
+        );
+      } else {
+        const velocity = workspaceTabSpringVelocity(event.velocityX, widthSv.get(), isRtl);
+        progressSv.set(
+          withSpring(
+            targetIndex,
+            {
+              ...tabSpring,
+              velocity,
+              reduceMotion: ReduceMotion.Never,
+            },
+            onSettled,
+          ),
+        );
+      }
+      runOnJS(pulseTabBackdrop)(swipePulseDuration);
       runOnJS(commitTabIndex)(targetIndex);
     })
     .onFinalize((_, success) => {
       if (!success && isSwipingSv.get()) {
-        isSwipingSv.set(false);
-        runOnJS(publishPosition)(-1);
-        runOnJS(endTransition)();
+        const fallbackTarget = selectedIndexSv.get();
+        const onSettled = (finished?: boolean) => {
+          "worklet";
+          if (finished) {
+            isSwipingSv.set(false);
+            runOnJS(publishPosition)(-1);
+          }
+        };
+        if (reduceMotionSv.get()) {
+          progressSv.set(fallbackTarget);
+          isSwipingSv.set(false);
+          runOnJS(publishPosition)(-1);
+        } else {
+          progressSv.set(
+            withSpring(
+              fallbackTarget,
+              {
+                ...tabSpring,
+                reduceMotion: ReduceMotion.Never,
+              },
+              onSettled,
+            ),
+          );
+        }
       }
     });
 
@@ -370,15 +400,16 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     );
   }
 
-  // Mount neighboring swipe tabs after post-splash idle (or immediately on gesture begin) so cold start only renders the active tab.
-  const visibleTrackIndices = new Set<number>(
-    canSwipe && preloadAdjacent
-      ? [
-          selectedIndex,
-          Math.max(0, selectedIndex - 1),
-          Math.min(trackTabs.length - 1, selectedIndex + 1),
-        ]
-      : [selectedIndex],
+  // Mount neighboring swipe tabs after post-splash idle (or immediately on gesture begin) so cold
+  // start renders only the active tab. Once mounted, keep track panes live (unfrozen, not hidden)
+  // so every swipe and tap slides over real content without native remount stalls or blank glass.
+  const preloadedIndices = new Set<number>(
+    resolveMountedTrackTabIndices({
+      selectedIndex,
+      tabCount: trackTabs.length,
+      canSwipe,
+      preloadAdjacent,
+    }),
   );
 
   return wrapBackdropScope(
@@ -404,9 +435,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
           ]}
         >
           {trackTabs.map((tab, index) => {
-            const mounted = visited.includes(tab) || visibleTrackIndices.has(index);
+            const mounted = visited.includes(tab) || preloadedIndices.has(index);
             const isActive = tab === props.selected;
-            const isRestingHidden = !isActive && !isShownInTransition(index);
             return (
               <View
                 key={tab}
@@ -420,8 +450,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
                   <WorkspaceTabPane
                     tab={tab}
                     active={isActive}
-                    frozen={isRestingHidden}
-                    hidden={isRestingHidden}
+                    frozen={false}
+                    hidden={false}
                     renderTab={props.renderTab}
                   />
                 ) : null}

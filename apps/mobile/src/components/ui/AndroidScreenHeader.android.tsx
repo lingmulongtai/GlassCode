@@ -1,12 +1,20 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
-import { use, useState, type ReactNode } from "react";
+import { use, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
-import { triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
+import { pulseNativeGlassBackdrop, triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText } from "./AppText";
@@ -39,9 +47,16 @@ export interface AndroidHeaderAction {
   };
 }
 
+const HEADER_PRESS_SPRING = {
+  damping: 20,
+  stiffness: 420,
+  mass: 0.7,
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
 /**
  * CodexBar-android circular Liquid Glass header action button (CodexBarControls.kt CodexBarIconButton):
- * 48dp accessible touch target with a circular frosted/refracting glass pill and subtle press lift.
+ * 48dp accessible touch target with a circular frosted/refracting glass pill and UI-thread spring press lift.
  */
 export function AndroidHeaderIconButton(props: {
   readonly accessibilityLabel: string;
@@ -53,7 +68,18 @@ export function AndroidHeaderIconButton(props: {
 }) {
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { iconSize } = useAndroidControlSizing();
-  const [pressed, setPressed] = useState(false);
+  const reduceMotion = useReducedMotion();
+  const pressScale = useSharedValue(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the press spring on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+    },
+    [pressScale],
+  );
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
   const isDark = themeAppearance === "dark";
   const selectedAction = themeVariables?.["--color-prominent-action"] ?? "#2F6BFF";
   const selectedPrimary = themeVariables?.["--color-primary"] ?? "#6E9BFF";
@@ -72,11 +98,13 @@ export function AndroidHeaderIconButton(props: {
       disabled={disabled}
       onPressIn={() => {
         if (!disabled) {
-          setPressed(true);
+          if (!reduceMotion) pressScale.set(withSpring(1.04, HEADER_PRESS_SPRING));
           triggerGlassSegmentTick();
         }
       }}
-      onPressOut={() => setPressed(false)}
+      onPressOut={() => {
+        if (!reduceMotion) pressScale.set(withSpring(1, HEADER_PRESS_SPRING));
+      }}
       onPress={props.onPress}
       style={{
         width: 48,
@@ -84,56 +112,57 @@ export function AndroidHeaderIconButton(props: {
         alignItems: "center",
         justifyContent: "center",
         opacity: disabled ? 0.42 : 1,
-        transform: [{ scale: pressed ? 1.08 : 1 }],
       }}
     >
-      <GlassSurface
-        tuningGroup="controls"
-        backdropChannel="content"
-        forceNested={false}
-        cornerRadius={buttonDiameter / 2}
-        tintColor={
-          props.selected
-            ? themeColorWithAlpha(selectedAction, 0.86)
-            : isDark
-              ? "rgba(36, 36, 40, 0.52)"
-              : "rgba(255, 255, 255, 0.60)"
-        }
-        fallbackColor={
-          props.selected
-            ? themeColorWithAlpha(selectedAction, 0.9)
-            : isDark
-              ? "rgba(28, 28, 32, 0.62)"
-              : "rgba(255, 255, 255, 0.84)"
-        }
-        rimColor={
-          props.selected
-            ? themeColorWithAlpha(selectedPrimary, 0.72)
-            : isDark
-              ? "rgba(255, 255, 255, 0.16)"
-              : "rgba(17, 17, 20, 0.12)"
-        }
-        blurRadius={3}
-        refraction={0.45}
-        dispersion={0.42}
-        bendReachScale={1.4}
-        shaderRimShine={0.14}
-        style={{
-          width: buttonDiameter,
-          height: buttonDiameter,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <View pointerEvents="none" className="items-center justify-center">
-          <SymbolView
-            name={resolvedIcon}
-            size={Math.round(iconSize * 0.9 * (props.iconScale ?? 1))}
-            tintColor={props.selected ? selectedFg : isDark ? "#FFFFFF" : "#000000"}
-            type="monochrome"
-          />
-        </View>
-      </GlassSurface>
+      <Animated.View collapsable={false} style={pressStyle}>
+        <GlassSurface
+          tuningGroup="controls"
+          backdropChannel="content"
+          forceNested={false}
+          cornerRadius={buttonDiameter / 2}
+          tintColor={
+            props.selected
+              ? themeColorWithAlpha(selectedAction, 0.86)
+              : isDark
+                ? "rgba(36, 36, 40, 0.52)"
+                : "rgba(255, 255, 255, 0.60)"
+          }
+          fallbackColor={
+            props.selected
+              ? themeColorWithAlpha(selectedAction, 0.9)
+              : isDark
+                ? "rgba(28, 28, 32, 0.62)"
+                : "rgba(255, 255, 255, 0.84)"
+          }
+          rimColor={
+            props.selected
+              ? themeColorWithAlpha(selectedPrimary, 0.72)
+              : isDark
+                ? "rgba(255, 255, 255, 0.16)"
+                : "rgba(17, 17, 20, 0.12)"
+          }
+          blurRadius={3}
+          refraction={0.45}
+          dispersion={0.42}
+          bendReachScale={1.4}
+          shaderRimShine={0.14}
+          style={{
+            width: buttonDiameter,
+            height: buttonDiameter,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <View pointerEvents="none" className="items-center justify-center">
+            <SymbolView
+              name={resolvedIcon}
+              size={Math.round(iconSize * 0.9 * (props.iconScale ?? 1))}
+              tintColor={props.selected ? selectedFg : isDark ? "#FFFFFF" : "#000000"}
+              type="monochrome"
+            />
+          </View>
+        </GlassSurface>
+      </Animated.View>
     </Pressable>
   );
 }
@@ -149,7 +178,18 @@ export function AndroidHeaderPillButton(props: {
 }) {
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
-  const [pressed, setPressed] = useState(false);
+  const reduceMotion = useReducedMotion();
+  const pressScale = useSharedValue(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the press spring on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+    },
+    [pressScale],
+  );
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
   const isDark = themeAppearance === "dark";
   const selectedAction = themeVariables?.["--color-prominent-action"] ?? "#2F6BFF";
   const selectedPrimary = themeVariables?.["--color-primary"] ?? "#6E9BFF";
@@ -172,86 +212,89 @@ export function AndroidHeaderPillButton(props: {
       disabled={disabled}
       onPressIn={() => {
         if (!disabled) {
-          setPressed(true);
+          if (!reduceMotion) pressScale.set(withSpring(1.02, HEADER_PRESS_SPRING));
           triggerGlassSegmentTick();
         }
       }}
-      onPressOut={() => setPressed(false)}
+      onPressOut={() => {
+        if (!reduceMotion) pressScale.set(withSpring(1, HEADER_PRESS_SPRING));
+      }}
       onPress={props.onPress}
       style={{
         minHeight: 48,
         justifyContent: "center",
         opacity: disabled ? 0.42 : 1,
-        transform: [{ scale: pressed ? 1.04 : 1 }],
       }}
     >
-      <GlassSurface
-        tuningGroup="controls"
-        backdropChannel="content"
-        forceNested={false}
-        cornerRadius={pillHeight / 2}
-        tintColor={
-          props.selected
-            ? themeColorWithAlpha(selectedAction, 0.86)
-            : isDark
-              ? "rgba(36, 36, 40, 0.52)"
-              : "rgba(255, 255, 255, 0.60)"
-        }
-        fallbackColor={
-          props.selected
-            ? themeColorWithAlpha(selectedAction, 0.9)
-            : isDark
-              ? "rgba(28, 28, 32, 0.62)"
-              : "rgba(255, 255, 255, 0.84)"
-        }
-        rimColor={
-          props.selected
-            ? themeColorWithAlpha(selectedPrimary, 0.72)
-            : isDark
-              ? "rgba(255, 255, 255, 0.16)"
-              : "rgba(17, 17, 20, 0.12)"
-        }
-        blurRadius={3}
-        refraction={0.45}
-        dispersion={0.42}
-        bendReachScale={1.4}
-        shaderRimShine={0.14}
-        style={{
-          height: pillHeight,
-          maxWidth: Math.round(132 * scale),
-          paddingHorizontal: Math.round(10 * scale),
-          flexDirection: "row",
-          alignItems: "center",
-          gap: Math.round(5 * scale),
-        }}
-      >
-        <View pointerEvents="none" className="min-w-0 flex-row items-center gap-1.5">
-          <SymbolView
-            name={props.icon}
-            size={Math.round(14 * scale)}
-            tintColor={fg}
-            type="monochrome"
-          />
-          <AppText
-            numberOfLines={1}
-            className="font-t3-medium"
-            style={{
-              color: fg,
-              fontSize: Math.round(13 * scale),
-              lineHeight: Math.round(16 * scale),
-              flexShrink: 1,
-            }}
-          >
-            {props.label}
-          </AppText>
-          <SymbolView
-            name="arrow.left.arrow.right"
-            size={Math.round(11 * scale)}
-            tintColor={mutedFg}
-            type="monochrome"
-          />
-        </View>
-      </GlassSurface>
+      <Animated.View collapsable={false} style={pressStyle}>
+        <GlassSurface
+          tuningGroup="controls"
+          backdropChannel="content"
+          forceNested={false}
+          cornerRadius={pillHeight / 2}
+          tintColor={
+            props.selected
+              ? themeColorWithAlpha(selectedAction, 0.86)
+              : isDark
+                ? "rgba(36, 36, 40, 0.52)"
+                : "rgba(255, 255, 255, 0.60)"
+          }
+          fallbackColor={
+            props.selected
+              ? themeColorWithAlpha(selectedAction, 0.9)
+              : isDark
+                ? "rgba(28, 28, 32, 0.62)"
+                : "rgba(255, 255, 255, 0.84)"
+          }
+          rimColor={
+            props.selected
+              ? themeColorWithAlpha(selectedPrimary, 0.72)
+              : isDark
+                ? "rgba(255, 255, 255, 0.16)"
+                : "rgba(17, 17, 20, 0.12)"
+          }
+          blurRadius={3}
+          refraction={0.45}
+          dispersion={0.42}
+          bendReachScale={1.4}
+          shaderRimShine={0.14}
+          style={{
+            height: pillHeight,
+            maxWidth: Math.round(132 * scale),
+            paddingHorizontal: Math.round(10 * scale),
+            flexDirection: "row",
+            alignItems: "center",
+            gap: Math.round(5 * scale),
+          }}
+        >
+          <View pointerEvents="none" className="min-w-0 flex-row items-center gap-1.5">
+            <SymbolView
+              name={props.icon}
+              size={Math.round(14 * scale)}
+              tintColor={fg}
+              type="monochrome"
+            />
+            <AppText
+              numberOfLines={1}
+              className="font-t3-medium"
+              style={{
+                color: fg,
+                fontSize: Math.round(13 * scale),
+                lineHeight: Math.round(16 * scale),
+                flexShrink: 1,
+              }}
+            >
+              {props.label}
+            </AppText>
+            <SymbolView
+              name="arrow.left.arrow.right"
+              size={Math.round(11 * scale)}
+              tintColor={mutedFg}
+              type="monochrome"
+            />
+          </View>
+        </GlassSurface>
+      </Animated.View>
     </Pressable>
   );
 }
@@ -291,6 +334,13 @@ export function AndroidScreenHeader(props: {
   const hasLeading = Boolean(props.onBack || props.leading);
   const topInset = compactTop ? 12 : Math.max(insets.top, 12) + 12;
   const headerHeight = topInset + (compactTop ? 56 : 72);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling immediately when a non-sheet screen header mounts
+  useEffect(() => {
+    if (!inSheet) {
+      pulseNativeGlassBackdrop(360);
+    }
+  }, [inSheet]);
 
   const headerContent = (
     <>

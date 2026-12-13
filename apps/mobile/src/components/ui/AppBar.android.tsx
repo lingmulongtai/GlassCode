@@ -1,7 +1,8 @@
 import { useGT } from "gt-react-native";
-import { type RefObject, use, useRef, useState } from "react";
+import { type RefObject, use, useEffect, useRef, useState } from "react";
 import { Keyboard, type TextInputInstance, View } from "react-native";
 import { useHardwareBack } from "../../lib/backHandler";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { useToolbarLayout } from "./useToolbarLayout";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
@@ -103,6 +104,13 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     props.onClose === undefined;
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling when toggling search header surface
+  useEffect(() => {
+    if (search && !inSheet) {
+      pulseNativeGlassBackdrop(searching ? 400 : 340);
+    }
+  }, [inSheet, search, searching]);
   const baseActions: AndroidHeaderAction[] = props.refresh
     ? [
         ...(props.actions ?? []),
