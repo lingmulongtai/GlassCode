@@ -2,7 +2,6 @@ package expo.modules.t3liquidglass
 
 import android.content.Context
 import android.os.SystemClock
-import android.view.ViewGroup
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,8 +28,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -43,11 +39,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,13 +55,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -76,18 +74,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
-import expo.modules.kotlin.views.ExpoView
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-/** Native Glisse Liquid Glass switch with elongated refracting pressed lens and horizontal drag. */
+/** Native Glisse Liquid Glass switch with velocity-stretched refracting lens and horizontal drag. */
 class T3GlassSwitchView(context: Context, appContext: AppContext) :
   BaseGlassComposeView(context, appContext) {
   var checked by mutableStateOf(false)
@@ -107,6 +104,13 @@ class T3GlassSwitchView(context: Context, appContext: AppContext) :
   }
 }
 
+private const val SWITCH_TRACK_WIDTH_DP = 60f
+private const val SWITCH_TRACK_HEIGHT_DP = 25.125f
+private const val SWITCH_THUMB_WIDTH_DP = 35.6f
+private const val SWITCH_THUMB_HEIGHT_DP = 22.4f
+private const val SWITCH_THUMB_INSET_DP = 1.35f
+private const val SWITCH_TRAVEL_DP = 21.7f
+
 @Composable
 private fun GlassSwitchComposable(
   checked: Boolean,
@@ -115,30 +119,144 @@ private fun GlassSwitchComposable(
   onCheckedChange: (Boolean) -> Unit,
 ) {
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val density = LocalDensity.current
   val speed = T3GlassRuntimeState.animationSpeed
+  val reduceMotion = LocalGlassReduceMotion.current
   val latestChecked by rememberUpdatedState(checked)
   val latestChange by rememberUpdatedState(onCheckedChange)
   val interaction = remember { MutableInteractionSource() }
   val pressed by interaction.collectIsPressedAsState()
   var dragPosition by remember { mutableStateOf<Float?>(null) }
+  var pendingTarget by remember { mutableStateOf<Boolean?>(null) }
+  var releaseStartPosition by remember { mutableStateOf<Float?>(null) }
+  var releaseVelocityNorm by remember { mutableFloatStateOf(0f) }
+  var dragSpeedDpPerSec by remember { mutableFloatStateOf(0f) }
+  val dragVelocity = remember { GlassDragVelocityEstimator() }
   GlassLiftHaptics(enabled && (pressed || dragPosition != null))
   var downX by remember { mutableFloatStateOf(0f) }
   var from by remember { mutableFloatStateOf(0f) }
-  val settled by animateFloatAsState(
-    targetValue = dragPosition ?: if (checked) 1f else 0f,
-    animationSpec = if (dragPosition != null) {
+
+  LaunchedEffect(checked, pendingTarget) {
+    val target = pendingTarget ?: return@LaunchedEffect
+    if (checked == target) {
+      pendingTarget = null
+    } else {
+      delay(350L)
+      pendingTarget = null
+    }
+  }
+
+  val effectiveChecked = pendingTarget ?: checked
+  val positionAnim = remember { Animatable(if (effectiveChecked) 1f else 0f) }
+  val isDragging = dragPosition != null
+  val targetPosition = if (effectiveChecked) 1f else 0f
+
+  LaunchedEffect(isDragging, targetPosition, speed, reduceMotion) {
+    if (isDragging) {
+      snapshotFlow { dragPosition }
+        .collect { pos ->
+          if (pos != null) {
+            positionAnim.snapTo(pos)
+          }
+        }
+    } else {
+      val initialVelocity = releaseVelocityNorm
+      releaseVelocityNorm = 0f
+      releaseStartPosition?.let { start ->
+        releaseStartPosition = null
+        positionAnim.snapTo(start)
+      }
+      if (reduceMotion) {
+        positionAnim.snapTo(targetPosition)
+      } else {
+        positionAnim.animateTo(
+          targetValue = targetPosition,
+          animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = AppAnimationSpeed.stiffness(900f, speed),
+          ),
+          initialVelocity = initialVelocity,
+        )
+      }
+    }
+  }
+
+  // Decay drag velocity while holding still so stretch relaxes smoothly without idle frame loops.
+  LaunchedEffect(isDragging) {
+    if (!isDragging) {
+      dragSpeedDpPerSec = 0f
+      return@LaunchedEffect
+    }
+    while (true) {
+      withFrameMillis {
+        dragSpeedDpPerSec = abs(dragVelocity.currentVelocity(SystemClock.uptimeMillis()))
+      }
+    }
+  }
+
+  val lift by animateFloatAsState(
+    targetValue = if (pressed || isDragging) 1f else 0f,
+    animationSpec = if (reduceMotion) {
       snap()
     } else {
-      spring(dampingRatio = 1f, stiffness = AppAnimationSpeed.stiffness(1000f, speed))
+      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
     },
-    label = "switch_pos",
-  )
-  val lift by animateFloatAsState(
-    targetValue = if (pressed || dragPosition != null) 1f else 0f,
-    animationSpec = spring(dampingRatio = 0.89f, stiffness = AppAnimationSpeed.stiffness(2000f, speed)),
     label = "switch_lift",
   )
-  val position = dragPosition ?: settled
+
+  val position = (dragPosition ?: positionAnim.value).coerceIn(0f, 1f)
+  val liveSpeedDpPerSec = if (isDragging) {
+    dragSpeedDpPerSec
+  } else {
+    abs(positionAnim.velocity) * SWITCH_TRAVEL_DP
+  }
+  val targetStretch = computeGlassStretchFromVelocity(
+    velocityDpPerSec = liveSpeedDpPerSec,
+    maxStretch = 0.24f,
+    velocityReferenceDpPerSec = 900f,
+    reduceMotion = reduceMotion,
+  )
+  val stretchScaleX by animateFloatAsState(
+    targetValue = targetStretch.scaleX,
+    animationSpec = if (reduceMotion) {
+      snap()
+    } else {
+      spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+    },
+    label = "switch_stretch_x",
+  )
+  val stretchScaleY by animateFloatAsState(
+    targetValue = targetStretch.scaleY,
+    animationSpec = if (reduceMotion) {
+      snap()
+    } else {
+      spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+    },
+    label = "switch_stretch_y",
+  )
+  val travelLens by animateFloatAsState(
+    targetValue = computeTravelLensActivity(
+      velocityDpPerSec = liveSpeedDpPerSec,
+      activationVelocityDpPerSec = 520f,
+      maxActivity = 0.72f,
+      reduceMotion = reduceMotion,
+    ),
+    animationSpec = if (reduceMotion) {
+      snap()
+    } else {
+      spring(dampingRatio = 0.86f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+    },
+    label = "switch_travel_lens",
+  )
+
+  val lensStrength = max(lift, travelLens).coerceIn(0f, 1f)
+  val activeLens = lensStrength > 0.005f
+  val isMoving = isDragging ||
+    positionAnim.isRunning ||
+    abs(stretchScaleX - 1f) > 0.003f ||
+    (lift > 0.005f && lift < 0.995f) ||
+    travelLens > 0.005f
+
   val green = if (dark) Color(0xFF30D158) else Color(0xFF34C759)
   val grey = if (dark) Color(0xFFEBEBF5).copy(alpha = 0.3f) else Color(0xFF3B3B42).copy(alpha = 0.3f)
   val trackBackdrop = rememberComposeGlassBackdrop()
@@ -152,7 +270,10 @@ private fun GlassSwitchComposable(
         role = Role.Switch,
         interactionSource = interaction,
         indication = null,
-        onValueChange = onCheckedChange,
+        onValueChange = { next ->
+          pendingTarget = next
+          latestChange(next)
+        },
       )
       .pointerInput(enabled) {
         if (!enabled) return@pointerInput
@@ -165,66 +286,103 @@ private fun GlassSwitchComposable(
         if (!enabled) return@pointerInput
         detectHorizontalDragGestures(
           onDragStart = {
-            from = if (latestChecked) 1f else 0f
+            // Capture the live animated position so mid-flight grabs stay interruptible with zero jump.
+            pendingTarget = null
+            from = positionAnim.value.coerceIn(0f, 1f)
             dragPosition = from
+            dragVelocity.reset(from * SWITCH_TRAVEL_DP, SystemClock.uptimeMillis())
+            dragSpeedDpPerSec = 0f
           },
           onHorizontalDrag = { change, _ ->
             change.consume()
-            dragPosition = glassSwitchPosition(from, change.position.x - downX, 21.7.dp.toPx(), rtl)
+            val nextPos = glassSwitchPosition(from, change.position.x - downX, SWITCH_TRAVEL_DP.dp.toPx(), rtl)
+            dragPosition = nextPos
+            dragSpeedDpPerSec = abs(dragVelocity.addSample(nextPos * SWITCH_TRAVEL_DP, SystemClock.uptimeMillis()))
           },
           onDragEnd = {
-            val next = dragPosition?.let { it > 0.5f }
+            val endPos = dragPosition ?: positionAnim.value.coerceIn(0f, 1f)
+            val velDp = dragVelocity.currentVelocity(SystemClock.uptimeMillis())
+            val velNorm = (velDp / SWITCH_TRAVEL_DP).coerceIn(-14f, 14f)
+            val next = resolveGlassSwitchTarget(endPos, velNorm, latestChecked)
+            pendingTarget = next
+            releaseStartPosition = endPos
+            releaseVelocityNorm = velNorm
             dragPosition = null
-            if (next != null && next != latestChecked) latestChange(next)
+            dragVelocity.clear()
+            if (next != latestChecked) latestChange(next)
           },
-          onDragCancel = { dragPosition = null },
+          onDragCancel = {
+            releaseStartPosition = dragPosition
+            releaseVelocityNorm = 0f
+            dragPosition = null
+            dragVelocity.clear()
+          },
         )
       },
     contentAlignment = Alignment.Center,
   ) {
-    val track = lerp(grey, green, position.coerceIn(0f, 1f))
-    val activeLens = lift > 0.01f
-    Box(Modifier.size(60.dp, 25.125.dp).graphicsLayer { alpha = if (enabled) 1f else 0.35f }) {
+    val track = lerp(grey, green, position)
+    val thumbBaseWidthPx = with(density) { SWITCH_THUMB_WIDTH_DP.dp.toPx() }
+    val thumbBaseHeightPx = with(density) { SWITCH_THUMB_HEIGHT_DP.dp.toPx() }
+    val insetPx = with(density) { SWITCH_THUMB_INSET_DP.dp.toPx() }
+    val travelPx = with(density) { SWITCH_TRAVEL_DP.dp.toPx() }
+    val trackHeightPx = with(density) { SWITCH_TRACK_HEIGHT_DP.dp.toPx() }
+    val visual = if (rtl) 1f - position else position
+    val thumbCenterX = insetPx + thumbBaseWidthPx * 0.5f + travelPx * visual
+    val thumbCenterY = trackHeightPx * 0.5f
+    val visualLift = max(lift, travelLens * 0.25f)
+
+    Box(
+      Modifier
+        .size(SWITCH_TRACK_WIDTH_DP.dp, SWITCH_TRACK_HEIGHT_DP.dp)
+        .graphicsLayer { alpha = if (enabled) 1f else 0.35f },
+    ) {
       Box(
         Modifier
           .matchParentSize()
-          .then(if (activeLens) Modifier.composeGlassBackdropSource(trackBackdrop) else Modifier)
+          .composeGlassBackdropSource(trackBackdrop, active = activeLens)
           .background(track, CircleShape),
       )
-      val visual = if (rtl) 1f - position else position
       ComposeGlassSurface(
         localBackdrop = if (activeLens) trackBackdrop else null,
-        nativeChannel = GlassBackdropChannel.NONE,
+        nativeChannel = if (activeLens) GlassBackdropChannel.CONTENT else GlassBackdropChannel.NONE,
         shape = CircleShape,
-        tint = Color.White.copy(alpha = 0.94f - lift * 0.48f),
+        tint = Color.White.copy(alpha = 0.94f - lensStrength * 0.50f),
         fallback = Color.White,
         rim = Color.White.copy(alpha = 0.95f),
-        blurRadius = if (activeLens) 2.dp else 0.dp,
-        refraction = if (activeLens) 0.45f + lift * 0.35f else 0f,
+        blurRadius = 2.dp,
+        refraction = 0.50f + lift * 0.30f,
         elevation = 2.dp,
+        lensStrength = lensStrength,
+        isMoving = isMoving,
+        compositeNativeBehindLocal = true,
         modifier = Modifier
           .align(AbsoluteAlignment.TopLeft)
-          .size(35.6.dp, 22.4.dp)
-          .absoluteOffset {
-            IntOffset((1.35.dp.toPx() + 21.7.dp.toPx() * visual).roundToInt(), 1.35.dp.roundToPx())
-          }
-          .graphicsLayer {
-            scaleX = 1f + lift * 0.385f
-            scaleY = 1f + lift * 0.385f
+          .liquidLensLayout {
+            computeLiquidLensFrame(
+              centerX = thumbCenterX,
+              centerY = thumbCenterY,
+              baseWidth = thumbBaseWidthPx,
+              baseHeight = thumbBaseHeightPx,
+              lift = visualLift,
+              liftWidthAdd = thumbBaseWidthPx * 0.385f,
+              liftHeightAdd = thumbBaseHeightPx * 0.385f,
+              stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
+            )
           },
       ) {
         Box(
           Modifier
             .fillMaxWidth(0.90f)
             .height(18.dp)
-            .background(track.copy(alpha = lift * 0.25f), CircleShape),
+            .background(track.copy(alpha = lensStrength * 0.16f), CircleShape),
         )
       }
     }
   }
 }
 
-/** Native Glisse Liquid Glass slider with slim track and stretched refracting thumb lens. */
+/** Native Glisse Liquid Glass slider with slim track and velocity-stretched refracting thumb lens. */
 class T3GlassSliderView(context: Context, appContext: AppContext) :
   BaseGlassComposeView(context, appContext) {
   var value by mutableFloatStateOf(0f)
@@ -262,6 +420,7 @@ private fun GlassSliderComposable(
   onFinished: (Float) -> Unit,
 ) {
   val speed = T3GlassRuntimeState.animationSpeed
+  val reduceMotion = LocalGlassReduceMotion.current
   val density = LocalDensity.current
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   val latestValue by rememberUpdatedState(value)
@@ -272,19 +431,88 @@ private fun GlassSliderComposable(
   var dragged by remember { mutableStateOf(false) }
   val interacting = pressed || dragged
   GlassLiftHaptics(enabled && interacting)
+
+  val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
+  var pendingCommittedValue by remember(range, steps) { mutableStateOf<Float?>(null) }
+  LaunchedEffect(value, pendingCommittedValue, span) {
+    val pending = pendingCommittedValue ?: return@LaunchedEffect
+    if (abs(value - pending) <= span * 0.001f) {
+      pendingCommittedValue = null
+    } else {
+      delay(350L)
+      pendingCommittedValue = null
+    }
+  }
+  val effectiveValue = (pendingCommittedValue ?: value).coerceIn(range.start, range.endInclusive)
+  val committedFraction = ((effectiveValue - range.start) / span).coerceIn(0f, 1f)
+  var rawValue by remember(range, steps) { mutableFloatStateOf(value) }
+  var dragFraction by remember { mutableStateOf<Float?>(null) }
+  var releaseStartFraction by remember { mutableStateOf<Float?>(null) }
+  var releaseVelocityFraction by remember { mutableFloatStateOf(0f) }
+  var dragSpeedDpPerSec by remember { mutableFloatStateOf(0f) }
+  val dragVelocity = remember { GlassDragVelocityEstimator() }
+  val fractionAnim = remember { Animatable(committedFraction) }
+
+  LaunchedEffect(value, interacting) {
+    if (!interacting) rawValue = value
+  }
+
+  val isDragging = dragged && dragFraction != null
+  LaunchedEffect(isDragging, committedFraction, speed, reduceMotion) {
+    if (isDragging) {
+      snapshotFlow { dragFraction }
+        .collect { frac ->
+          if (frac != null) {
+            fractionAnim.snapTo(frac)
+          }
+        }
+    } else {
+      val initialVelocity = releaseVelocityFraction
+      releaseVelocityFraction = 0f
+      releaseStartFraction?.let { start ->
+        releaseStartFraction = null
+        fractionAnim.snapTo(start)
+      }
+      if (reduceMotion) {
+        fractionAnim.snapTo(committedFraction)
+      } else {
+        fractionAnim.animateTo(
+          targetValue = committedFraction,
+          animationSpec = spring(
+            dampingRatio = 0.82f,
+            stiffness = AppAnimationSpeed.stiffness(1100f, speed),
+          ),
+          initialVelocity = initialVelocity,
+        )
+      }
+    }
+  }
+
+  LaunchedEffect(isDragging) {
+    if (!isDragging) {
+      dragSpeedDpPerSec = 0f
+      return@LaunchedEffect
+    }
+    while (true) {
+      withFrameMillis {
+        dragSpeedDpPerSec = abs(dragVelocity.currentVelocity(SystemClock.uptimeMillis()))
+      }
+    }
+  }
+
   val lift by animateFloatAsState(
     targetValue = if (interacting) 1f else 0f,
-    animationSpec = spring(dampingRatio = 0.89f, stiffness = AppAnimationSpeed.stiffness(2000f, speed)),
+    animationSpec = if (reduceMotion) {
+      snap()
+    } else {
+      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+    },
     label = "slider_lift",
   )
-  var rawValue by remember(range, steps) { mutableFloatStateOf(value) }
-  LaunchedEffect(value, interacting) { if (!interacting) rawValue = value }
-  val visualValue = (if (interacting) rawValue else value).coerceIn(range.start, range.endInclusive)
+
   val onSurface = if (dark) Color.White else Color.Black
   val fill = if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
   val trackBackdrop = rememberComposeGlassBackdrop()
-  val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
-  val fraction = ((visualValue - range.start) / span).coerceIn(0f, 1f)
 
   BoxWithConstraints(
     modifier = Modifier
@@ -314,16 +542,21 @@ private fun GlassSliderComposable(
     val heightPx = with(density) { 48.dp.toPx() }
     val trackStartPx = thumbWidthPx * 0.5f
     val trackSpanPx = (maxWidthPx - thumbWidthPx).coerceAtLeast(1f)
+    val trackSpanDp = with(density) { trackSpanPx.toDp().value }.coerceAtLeast(1f)
 
-    fun xToRaw(x: Float): Float {
+    fun xToFraction(x: Float): Float {
       val normalized = ((x - trackStartPx) / trackSpanPx).coerceIn(0f, 1f)
-      val directed = if (rtl) 1f - normalized else normalized
-      return range.start + span * directed
+      return if (rtl) 1f - normalized else normalized
     }
 
-    fun moveTo(x: Float) {
-      val nextRaw = xToRaw(x)
+    fun moveTo(x: Float, trackVelocitySample: Boolean) {
+      val nextFrac = xToFraction(x)
+      val nextRaw = range.start + span * nextFrac
       rawValue = nextRaw
+      if (trackVelocitySample) {
+        dragFraction = nextFrac
+        dragSpeedDpPerSec = abs(dragVelocity.addSample(nextFrac * trackSpanDp, SystemClock.uptimeMillis()))
+      }
       val selected = glassSliderValue(nextRaw, range, steps)
       if (selected != latestValue) latestOnValueChange(selected)
     }
@@ -345,33 +578,100 @@ private fun GlassSliderComposable(
             val tapped = end != null && !end.isConsumed &&
               abs(end.position.y - down.position.y) < viewConfiguration.touchSlop / 2
             if (drag != null) {
+              pendingCommittedValue = null
               dragged = true
               moved = true
-              moveTo(drag.position.x)
+              val startFrac = xToFraction(drag.position.x)
+              dragVelocity.reset(startFrac * trackSpanDp, SystemClock.uptimeMillis())
+              moveTo(drag.position.x, trackVelocitySample = true)
               horizontalDrag(drag.id) { change ->
                 change.consume()
-                moveTo(change.position.x)
+                moveTo(change.position.x, trackVelocitySample = true)
               }
             } else if (tapped) {
               moved = true
-              moveTo(down.position.x)
+              moveTo(down.position.x, trackVelocitySample = false)
             }
           } finally {
+            if (dragged) {
+              val endFrac = dragFraction ?: fractionAnim.value
+              val velDp = dragVelocity.currentVelocity(SystemClock.uptimeMillis())
+              releaseStartFraction = endFrac
+              releaseVelocityFraction = (velDp / trackSpanDp).coerceIn(-10f, 10f)
+            }
             pressed = false
             dragged = false
-            if (moved) latestOnFinished(glassSliderValue(rawValue, range, steps))
+            dragFraction = null
+            dragVelocity.clear()
+            if (moved) {
+              val finalSelected = glassSliderValue(rawValue, range, steps)
+              pendingCommittedValue = finalSelected
+              latestOnFinished(finalSelected)
+            }
           }
         }
       }
 
-    val activeLens = lift > 0.01f
+    val fraction = (dragFraction ?: fractionAnim.value).coerceIn(0f, 1f)
+    val liveSpeedDpPerSec = if (isDragging) {
+      dragSpeedDpPerSec
+    } else {
+      abs(fractionAnim.velocity) * trackSpanDp
+    }
+    val targetStretch = computeGlassStretchFromVelocity(
+      velocityDpPerSec = liveSpeedDpPerSec,
+      maxStretch = 0.24f,
+      velocityReferenceDpPerSec = 1000f,
+      reduceMotion = reduceMotion,
+    )
+    val stretchScaleX by animateFloatAsState(
+      targetValue = targetStretch.scaleX,
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+      },
+      label = "slider_stretch_x",
+    )
+    val stretchScaleY by animateFloatAsState(
+      targetValue = targetStretch.scaleY,
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+      },
+      label = "slider_stretch_y",
+    )
+    val travelLens by animateFloatAsState(
+      targetValue = computeTravelLensActivity(
+        velocityDpPerSec = liveSpeedDpPerSec,
+        activationVelocityDpPerSec = 650f,
+        maxActivity = 0.72f,
+        reduceMotion = reduceMotion,
+      ),
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.86f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+      },
+      label = "slider_travel_lens",
+    )
+    val lensStrength = max(lift, travelLens).coerceIn(0f, 1f)
+    val activeLens = lensStrength > 0.005f
+    val isMoving = isDragging ||
+      fractionAnim.isRunning ||
+      abs(stretchScaleX - 1f) > 0.003f ||
+      (lift > 0.005f && lift < 0.995f) ||
+      travelLens > 0.005f
+    val visualLift = max(lift, travelLens * 0.30f)
+
     Box(gestureModifier) {
       Canvas(
         Modifier
           .fillMaxWidth()
           .height(40.dp)
           .align(Alignment.Center)
-          .then(if (activeLens) Modifier.composeGlassBackdropSource(trackBackdrop) else Modifier),
+          .composeGlassBackdropSource(trackBackdrop, active = activeLens),
       ) {
         val middle = size.height / 2f
         val left = (thumbWidthPx * 0.5f).coerceAtMost(size.width * 0.5f)
@@ -395,55 +695,42 @@ private fun GlassSliderComposable(
       }
 
       val visualFraction = if (rtl) 1f - fraction else fraction
-      val thumbLeftPx = (trackSpanPx * visualFraction).roundToInt()
-      val thumbTopPx = ((heightPx - thumbHeightPx) * 0.5f).roundToInt()
+      val thumbCenterX = trackStartPx + trackSpanPx * visualFraction
+      val thumbCenterY = heightPx * 0.5f
+      val disabledScale = if (enabled) 1f else 0.5f
       ComposeGlassSurface(
         localBackdrop = if (activeLens) trackBackdrop else null,
-        nativeChannel = GlassBackdropChannel.NONE,
+        nativeChannel = if (activeLens) GlassBackdropChannel.CONTENT else GlassBackdropChannel.NONE,
         shape = CircleShape,
-        tint = Color.White.copy(alpha = 0.94f - lift * 0.70f),
-        fallback = Color.White,
-        rim = Color.White.copy(alpha = 0.95f),
-        blurRadius = if (activeLens) 2.dp else 0.dp,
-        refraction = if (activeLens) 0.45f + lift * 0.35f else 0f,
+        tint = Color.White.copy(alpha = (0.94f - lensStrength * 0.70f) * disabledScale),
+        fallback = Color.White.copy(alpha = disabledScale),
+        rim = Color.White.copy(alpha = 0.95f * disabledScale),
+        blurRadius = 2.dp,
+        refraction = 0.50f + lift * 0.30f,
         elevation = 3.dp,
+        lensStrength = lensStrength,
+        isMoving = isMoving,
+        compositeNativeBehindLocal = true,
         modifier = Modifier
           .align(AbsoluteAlignment.TopLeft)
-          .size(thumbWidth, thumbHeight)
-          .absoluteOffset { IntOffset(thumbLeftPx, thumbTopPx) }
-          .graphicsLayer {
-            scaleX = 1f + lift * 0.667f
-            scaleY = 1f + lift * 0.667f
-            alpha = if (enabled) 1f else 0.5f
-          },
-      ) {
-        Canvas(Modifier.fillMaxSize()) {
-          val middle = size.height / 2f
-          val inset = 3.dp.toPx()
-          drawLine(
-            onSurface.copy(alpha = 0.18f * lift),
-            Offset(inset, middle),
-            Offset(size.width - inset, middle),
-            8.dp.toPx(),
-            StrokeCap.Round,
-          )
-          if (visualValue > range.start) {
-            val from = if (rtl) size.width - inset else inset
-            drawLine(
-              fill.copy(alpha = 0.25f * lift),
-              Offset(from, middle),
-              Offset(size.width / 2f, middle),
-              8.dp.toPx(),
-              StrokeCap.Round,
+          .liquidLensLayout {
+            computeLiquidLensFrame(
+              centerX = thumbCenterX,
+              centerY = thumbCenterY,
+              baseWidth = thumbWidthPx,
+              baseHeight = thumbHeightPx,
+              lift = visualLift,
+              liftWidthAdd = thumbWidthPx * 0.667f,
+              liftHeightAdd = thumbHeightPx * 0.667f,
+              stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
             )
-          }
-        }
-      }
+          },
+      ) {}
     }
   }
 }
 
-/** Native Glisse segmented control with press-and-drag refracting glass pill. */
+/** Native Glisse segmented control with press-and-drag morphing refracting glass pill. */
 class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
   BaseGlassComposeView(context, appContext) {
   var labels by mutableStateOf<List<String>>(emptyList())
@@ -480,7 +767,9 @@ private fun GlassSegmentedComposable(
 ) {
   if (labels.isEmpty()) return
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val density = LocalDensity.current
   val speed = T3GlassRuntimeState.animationSpeed
+  val reduceMotion = LocalGlassReduceMotion.current
   val hostView = LocalView.current
   val haptic by rememberUpdatedState(LocalHapticFeedback.current)
   val latestLabels by rememberUpdatedState(labels)
@@ -489,8 +778,11 @@ private fun GlassSegmentedComposable(
   val lensBackdrop = rememberComposeGlassBackdrop()
   var dragPosition by remember { mutableStateOf<Float?>(null) }
   var releaseStartPosition by remember { mutableStateOf<Float?>(null) }
+  var releaseVelocitySlots by remember { mutableFloatStateOf(0f) }
   var releasedSegment by remember { mutableStateOf<Int?>(null) }
   var activeSegmentPressed by remember { mutableStateOf(false) }
+  var dragSpeedSlotsPerSec by remember { mutableFloatStateOf(0f) }
+  val dragVelocity = remember { GlassDragVelocityEstimator() }
   val lifted = activeSegmentPressed || dragPosition != null
   GlassLiftHaptics(lifted)
 
@@ -499,7 +791,7 @@ private fun GlassSegmentedComposable(
   val isDragging = dragPosition != null
   val settleTarget = (releasedSegment ?: selectedIndex).toFloat()
 
-  LaunchedEffect(isDragging, settleTarget, speed) {
+  LaunchedEffect(isDragging, settleTarget, speed, reduceMotion) {
     if (isDragging) {
       snapshotFlow { dragPosition }
         .collect { pos ->
@@ -508,17 +800,36 @@ private fun GlassSegmentedComposable(
           }
         }
     } else {
+      val initialVelocity = releaseVelocitySlots
+      releaseVelocitySlots = 0f
       releaseStartPosition?.let { start ->
         releaseStartPosition = null
         animPosition.snapTo(start)
       }
-      animPosition.animateTo(
-        targetValue = settleTarget,
-        animationSpec = spring(
-          dampingRatio = 0.9f,
-          stiffness = AppAnimationSpeed.stiffness(1200f, speed),
-        ),
-      )
+      if (reduceMotion) {
+        animPosition.snapTo(settleTarget)
+      } else {
+        animPosition.animateTo(
+          targetValue = settleTarget,
+          animationSpec = spring(
+            dampingRatio = 0.80f,
+            stiffness = AppAnimationSpeed.stiffness(900f, speed),
+          ),
+          initialVelocity = initialVelocity,
+        )
+      }
+    }
+  }
+
+  LaunchedEffect(isDragging) {
+    if (!isDragging) {
+      dragSpeedSlotsPerSec = 0f
+      return@LaunchedEffect
+    }
+    while (true) {
+      withFrameMillis {
+        dragSpeedSlotsPerSec = abs(dragVelocity.currentVelocity(SystemClock.uptimeMillis()))
+      }
     }
   }
 
@@ -548,9 +859,19 @@ private fun GlassSegmentedComposable(
   val latestLogical by rememberUpdatedState(logical)
   val lift by animateFloatAsState(
     targetValue = if (lifted) 1f else 0f,
-    animationSpec = spring(dampingRatio = 0.88f, stiffness = AppAnimationSpeed.stiffness(1800f, speed)),
+    animationSpec = if (reduceMotion) {
+      snap()
+    } else {
+      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+    },
     label = "seg_lift",
   )
+
+  val measuredSpans = remember(labels.size) {
+    mutableStateListOf<GlassPillSpan?>().apply {
+      repeat(labels.size) { add(null) }
+    }
+  }
 
   BoxWithConstraints(
     Modifier
@@ -576,6 +897,7 @@ private fun GlassSegmentedComposable(
           fun applyScrubPosition(fingerPos: Float, offset: Float) {
             val nextPos = glassTabClampedDragPosition(fingerPos, offset, latestLabels.size)
             dragPosition = nextPos
+            dragSpeedSlotsPerSec = abs(dragVelocity.addSample(nextPos, SystemClock.uptimeMillis()))
             val nextHighlight = resolveGlassTabHighlightIndex(nextPos, latestLabels.size)
             if (nextHighlight != lastHapticIndex) {
               lastHapticIndex = nextHighlight
@@ -601,6 +923,12 @@ private fun GlassSegmentedComposable(
                 releasedSegment = null
                 hostView.parent?.requestDisallowInterceptTouchEvent(true)
                 if (!startedOnActive) grabOffset = 0f
+                val startPos = if (!startedOnActive && !hasMovedHorizontally) {
+                  tappedIdx.toFloat()
+                } else {
+                  glassTabClampedDragPosition(currentFingerPos, grabOffset, latestLabels.size)
+                }
+                dragVelocity.reset(startPos, SystemClock.uptimeMillis())
                 applyScrubPosition(
                   if (!startedOnActive && !hasMovedHorizontally) tappedIdx.toFloat() else currentFingerPos,
                   grabOffset,
@@ -613,8 +941,10 @@ private fun GlassSegmentedComposable(
                 if (wasReleased) {
                   val finalIdx = if (isScrubbing) {
                     val finalPos = dragPosition ?: fingerSegmentPos(change.position.x)
+                    val velSlots = dragVelocity.currentVelocity(SystemClock.uptimeMillis())
                     releaseStartPosition = finalPos
-                    finalPos.roundToInt().coerceIn(0, latestLabels.lastIndex)
+                    releaseVelocitySlots = velSlots.coerceIn(-18f, 18f)
+                    resolveGlassSegmentReleaseTarget(finalPos, velSlots, latestLabels.size)
                   } else {
                     tappedIdx
                   }
@@ -644,6 +974,8 @@ private fun GlassSegmentedComposable(
                 releasedSegment = null
                 hostView.parent?.requestDisallowInterceptTouchEvent(true)
                 if (!startedOnActive) grabOffset = 0f
+                val startPos = glassTabClampedDragPosition(currentFingerPos, grabOffset, latestLabels.size)
+                dragVelocity.reset(startPos, SystemClock.uptimeMillis())
               }
               if (isScrubbing) {
                 change.consume()
@@ -654,22 +986,91 @@ private fun GlassSegmentedComposable(
             hostView.parent?.requestDisallowInterceptTouchEvent(false)
             activeSegmentPressed = false
             dragPosition = null
+            dragVelocity.clear()
           }
         }
       },
   ) {
     if (maxWidth <= 8.dp) return@BoxWithConstraints
     val cell = ((maxWidth - 4.dp) / labels.size).coerceAtLeast(4.dp)
-    val visual = if (rtl) labels.lastIndex - logical else logical
+    val cellDp = cell.value
+    val insetPx = with(density) { 2.dp.toPx() }
+    val cellPx = with(density) { cell.toPx() }
+    val pillBaseHeightPx = with(density) { 32.dp.toPx() }
+    val controlHeightPx = with(density) { 48.dp.toPx() }
+    val liftWidthAddPx = with(density) { 20.dp.toPx() }
+    val liftHeightAddPx = with(density) { 14.dp.toPx() }
+
+    val slotSpans = List(labels.size) { index ->
+      measuredSpans.getOrNull(index) ?: run {
+        val visualIdx = if (rtl) labels.lastIndex - index else index
+        GlassPillSpan(left = insetPx + cellPx * visualIdx, width = cellPx)
+      }
+    }
+    val pillSpan = interpolateGlassPillSpan(logical, slotSpans)
+
+    val liveSpeedDpPerSec = if (isDragging) {
+      dragSpeedSlotsPerSec * cellDp
+    } else {
+      abs(animPosition.velocity) * cellDp
+    }
+    val targetStretch = computeGlassStretchFromVelocity(
+      velocityDpPerSec = liveSpeedDpPerSec,
+      maxStretch = 0.18f,
+      velocityReferenceDpPerSec = 1050f,
+      reduceMotion = reduceMotion,
+    )
+    val stretchScaleX by animateFloatAsState(
+      targetValue = targetStretch.scaleX,
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+      },
+      label = "seg_stretch_x",
+    )
+    val stretchScaleY by animateFloatAsState(
+      targetValue = targetStretch.scaleY,
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+      },
+      label = "seg_stretch_y",
+    )
+    val travelLens by animateFloatAsState(
+      targetValue = computeTravelLensActivity(
+        velocityDpPerSec = liveSpeedDpPerSec,
+        activationVelocityDpPerSec = 680f,
+        maxActivity = 0.80f,
+        reduceMotion = reduceMotion,
+      ),
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+      },
+      label = "seg_travel_lens",
+    )
+
+    val lensStrength = max(lift, travelLens).coerceIn(0f, 1f)
+    val activeLens = lensStrength > 0.005f
+    val backingAlpha = (1f - lensStrength).coerceIn(0f, 1f)
+    val isMoving = isDragging ||
+      animPosition.isRunning ||
+      abs(stretchScaleX - 1f) > 0.003f ||
+      (lift > 0.005f && lift < 0.995f) ||
+      travelLens > 0.005f
+    val visualLift = max(lift, travelLens * 0.38f)
+
     val foreground = if (dark) Color.White else Color.Black
     val trackFallback = if (nested) {
       if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
     } else {
       if (dark) Color(0xFF202430).copy(alpha = 0.72f) else Color(0xFFE9E9EE).copy(alpha = 0.84f)
     }
-    val activeLens = lift > 0.01f
-    val liftHeight = 14.dp * lift
     val highlightedIndex = resolveGlassTabHighlightIndex(logical, labels.size)
+    val trackChannel = if (nested) GlassBackdropChannel.NONE else GlassBackdropChannel.CONTENT
 
     Box(
       Modifier
@@ -678,7 +1079,8 @@ private fun GlassSegmentedComposable(
     ) {
       ComposeGlassSurface(
         tuningGroup = GlassSurfaceGroup.NAVIGATION,
-        nativeChannel = if (nested) GlassBackdropChannel.NONE else GlassBackdropChannel.WALLPAPER,
+        nativeChannel = trackChannel,
+        enclosingLocalBackdrop = lensBackdrop,
         shape = CircleShape,
         tint = if (dark) Color(0xFF181D2B).copy(alpha = 0.44f) else Color(0xFF767680).copy(alpha = 0.14f),
         fallback = trackFallback,
@@ -689,8 +1091,8 @@ private fun GlassSegmentedComposable(
         shaderRimShine = 0.20f,
         elevation = if (dark) 0.dp else 1.dp,
       ) {}
-      if (!activeLens) {
-        // Draw the resting selection capsule behind the label row so text stays readable in both themes.
+      if (backingAlpha > 0.005f) {
+        // Non-refracting resting pill dissolves smoothly as the foreground lens materializes (zero pop).
         ComposeGlassSurface(
           tuningGroup = GlassSurfaceGroup.NAVIGATION,
           nativeChannel = GlassBackdropChannel.NONE,
@@ -698,17 +1100,24 @@ private fun GlassSegmentedComposable(
           tint = if (dark) Color(0xFFEBEBF5).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.96f),
           fallback = if (dark) Color(0xFF4A4E5C).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.96f),
           rim = Color.White.copy(alpha = if (dark) 0.28f else 0.76f),
-          blurRadius = 4.dp,
+          blurRadius = 0.dp,
           refraction = 0f,
           shaderRimShine = 0.22f,
-          elevation = if (dark) 0.dp else 1.dp,
+          elevation = if (dark) 0.dp else 1.dp * backingAlpha,
+          lensStrength = 0f,
           modifier = Modifier
             .align(AbsoluteAlignment.TopLeft)
-            .absoluteOffset {
-              IntOffset((2.dp.toPx() + cell.toPx() * visual).roundToInt(), 8.dp.toPx().roundToInt())
+            .liquidLensLayout {
+              computeLiquidLensFrame(
+                centerX = pillSpan.center,
+                centerY = controlHeightPx * 0.5f,
+                baseWidth = pillSpan.width.coerceAtLeast(1f),
+                baseHeight = pillBaseHeightPx,
+                lift = 0f,
+                stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
+              )
             }
-            .width(cell.coerceAtLeast(1.dp))
-            .height(32.dp),
+            .graphicsLayer { alpha = backingAlpha },
         ) {}
       }
       Row(Modifier.fillMaxSize().padding(horizontal = 2.dp)) {
@@ -718,6 +1127,15 @@ private fun GlassSegmentedComposable(
             Modifier
               .weight(1f)
               .fillMaxHeight()
+              .onPlaced { coords ->
+                val width = coords.size.width.toFloat()
+                if (width > 0f && index < measuredSpans.size) {
+                  val span = GlassPillSpan(left = insetPx + coords.positionInParent().x, width = width)
+                  if (measuredSpans[index] != span) {
+                    measuredSpans[index] = span
+                  }
+                }
+              }
               .semantics(mergeDescendants = true) {
                 role = Role.Tab
                 this.selected = index == selectedIndex
@@ -746,35 +1164,42 @@ private fun GlassSegmentedComposable(
       ComposeGlassSurface(
         tuningGroup = GlassSurfaceGroup.NAVIGATION,
         localBackdrop = lensBackdrop,
+        nativeChannel = trackChannel,
+        compositeNativeBehindLocal = false,
         shape = CircleShape,
         tint = if (dark) {
-          Color(0xFFEBEBF5).copy(alpha = 0.14f)
+          Color(0xFFEBEBF5).copy(alpha = 0.14f * lensStrength)
         } else {
-          Color.White.copy(alpha = 0.16f)
+          Color.White.copy(alpha = 0.16f * lensStrength)
         },
-        fallback = Color.White.copy(alpha = if (dark) 0.16f else 0.22f),
-        rim = Color.White.copy(alpha = if (dark) 0.34f else 0.65f),
+        fallback = Color.White.copy(alpha = (if (dark) 0.16f else 0.22f) * lensStrength),
+        rim = Color.White.copy(alpha = (if (dark) 0.34f else 0.65f) * lensStrength),
         blurRadius = 0.1.dp,
-        refraction = 0.55f * lift,
+        refraction = 0.55f,
         shaderRimShine = 0.32f,
-        elevation = lift.dp * if (dark) 0 else 5,
+        elevation = visualLift.dp * if (dark) 0 else 5,
+        lensStrength = lensStrength,
+        isMoving = isMoving,
         modifier = Modifier
           .align(AbsoluteAlignment.TopLeft)
-          .absoluteOffset {
-            IntOffset(
-              (2.dp.toPx() + cell.toPx() * visual - 10.dp.toPx() * lift).roundToInt(),
-              (8.dp.toPx() - liftHeight.toPx() / 2f).roundToInt(),
+          .liquidLensLayout {
+            computeLiquidLensFrame(
+              centerX = pillSpan.center,
+              centerY = controlHeightPx * 0.5f,
+              baseWidth = pillSpan.width.coerceAtLeast(1f),
+              baseHeight = pillBaseHeightPx,
+              lift = visualLift,
+              liftWidthAdd = liftWidthAddPx,
+              liftHeightAdd = liftHeightAddPx,
+              stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
             )
-          }
-          .width((cell + 20.dp * lift).coerceAtLeast(1.dp))
-          .wrapContentHeight(Alignment.Top, unbounded = true)
-          .height((32.dp + liftHeight).coerceAtLeast(1.dp)),
+          },
       ) {}
     }
   }
 }
 
-/** Native Glisse Liquid Glass button with press-widening lens spring physics. */
+/** Native Glisse Liquid Glass button with screen-locked press-widening geometry spring physics. */
 class T3GlassButtonView(context: Context, appContext: AppContext) :
   BaseGlassComposeView(context, appContext) {
   var label by mutableStateOf("")
@@ -819,11 +1244,18 @@ private fun GlassButtonComposable(
   val interaction = remember { MutableInteractionSource() }
   val pressed by interaction.collectIsPressedAsState()
   val speed = T3GlassRuntimeState.animationSpeed
+  val reduceMotion = LocalGlassReduceMotion.current
+  val density = LocalDensity.current
   GlassLiftHaptics(enabled && pressed)
   var widthPx by remember { mutableIntStateOf(0) }
+  var heightPx by remember { mutableIntStateOf(0) }
   val lift by animateFloatAsState(
     targetValue = if (pressed && enabled) 1f else 0f,
-    animationSpec = spring(dampingRatio = 0.89f, stiffness = AppAnimationSpeed.stiffness(2000f, speed)),
+    animationSpec = if (reduceMotion) {
+      snap()
+    } else {
+      spring(dampingRatio = 0.82f, stiffness = AppAnimationSpeed.stiffness(1800f, speed))
+    },
     label = "btn_lift",
   )
   val isText = tone == "text"
@@ -842,11 +1274,16 @@ private fun GlassButtonComposable(
     else -> if (dark) Color.White else Color.Black
   }
   val widthModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier
+  val extraWidthPx = with(density) { 10.dp.toPx() }
+  val isMoving = lift > 0.005f && lift < 0.995f
 
   Box(
     modifier = widthModifier
       .heightIn(min = 48.dp)
-      .onSizeChanged { widthPx = it.width }
+      .onSizeChanged {
+        widthPx = it.width
+        heightPx = it.height
+      }
       .clickable(
         enabled = enabled,
         role = Role.Button,
@@ -857,8 +1294,25 @@ private fun GlassButtonComposable(
     contentAlignment = Alignment.Center,
   ) {
     if (!isText) {
+      val surfaceModifier = if (widthPx > 0 && heightPx > 0) {
+        Modifier
+          .align(AbsoluteAlignment.TopLeft)
+          .liquidLensLayout {
+            computeLiquidLensFrame(
+              centerX = widthPx * 0.5f,
+              centerY = heightPx * 0.5f,
+              baseWidth = widthPx.toFloat(),
+              baseHeight = heightPx.toFloat(),
+              lift = lift,
+              liftWidthAdd = extraWidthPx,
+              liftHeightAdd = heightPx * 0.08f,
+            )
+          }
+      } else {
+        Modifier.matchParentSize()
+      }
       ComposeGlassSurface(
-        nativeChannel = GlassBackdropChannel.WALLPAPER,
+        nativeChannel = GlassBackdropChannel.CONTENT,
         shape = CircleShape,
         tint = tint.copy(alpha = tint.alpha * (1f - lift * 0.25f) * if (enabled) 1f else 0.45f),
         fallback = tint.copy(alpha = if (enabled) 0.92f else 0.45f),
@@ -866,14 +1320,8 @@ private fun GlassButtonComposable(
         blurRadius = 6.dp,
         refraction = 0.35f + lift * 0.30f,
         elevation = if (enabled) 3.dp else 0.dp,
-        modifier = Modifier
-          .matchParentSize()
-          .graphicsLayer {
-            val extra = 10.dp.toPx()
-            val w = widthPx.toFloat().coerceAtLeast(1f)
-            scaleX = 1f + lift * (extra / w)
-            scaleY = 1f + lift * 0.08f
-          },
+        isMoving = isMoving,
+        modifier = surfaceModifier,
       ) {}
     }
     Row(
@@ -937,18 +1385,30 @@ private fun GlassFabComposable(
   val interaction = remember { MutableInteractionSource() }
   val pressed by interaction.collectIsPressedAsState()
   val speed = T3GlassRuntimeState.animationSpeed
+  val reduceMotion = LocalGlassReduceMotion.current
   GlassLiftHaptics(pressed)
+  var fabWidthPx by remember { mutableIntStateOf(0) }
+  var fabHeightPx by remember { mutableIntStateOf(0) }
   val lift by animateFloatAsState(
     targetValue = if (pressed) 1f else 0f,
-    animationSpec = spring(dampingRatio = 0.89f, stiffness = AppAnimationSpeed.stiffness(2000f, speed)),
+    animationSpec = if (reduceMotion) {
+      snap()
+    } else {
+      spring(dampingRatio = 0.82f, stiffness = AppAnimationSpeed.stiffness(1800f, speed))
+    },
     label = "fab_lift",
   )
   val fill = if (accentColor != 0) Color(accentColor) else Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF)
   val fg = if (contentColor != 0) Color(contentColor) else Color.White
+  val isMoving = lift > 0.005f && lift < 0.995f
 
   Box(
     modifier = Modifier
       .fillMaxSize()
+      .onSizeChanged {
+        fabWidthPx = it.width
+        fabHeightPx = it.height
+      }
       .clickable(
         role = Role.Button,
         interactionSource = interaction,
@@ -957,6 +1417,23 @@ private fun GlassFabComposable(
       ),
     contentAlignment = Alignment.Center,
   ) {
+    val surfaceModifier = if (fabWidthPx > 0 && fabHeightPx > 0) {
+      Modifier
+        .align(AbsoluteAlignment.TopLeft)
+        .liquidLensLayout {
+          computeLiquidLensFrame(
+            centerX = fabWidthPx * 0.5f,
+            centerY = fabHeightPx * 0.5f,
+            baseWidth = fabWidthPx.toFloat(),
+            baseHeight = fabHeightPx.toFloat(),
+            lift = lift,
+            liftWidthAdd = fabWidthPx * 0.08f,
+            liftHeightAdd = fabHeightPx * 0.08f,
+          )
+        }
+    } else {
+      Modifier.fillMaxSize()
+    }
     ComposeGlassSurface(
       nativeChannel = GlassBackdropChannel.CONTENT,
       shape = CircleShape,
@@ -967,12 +1444,8 @@ private fun GlassFabComposable(
       refraction = 0.45f + lift * 0.30f,
       elevation = if (dark) 4.dp else 8.dp,
       tuningGroup = GlassSurfaceGroup.NAVIGATION,
-      modifier = Modifier
-        .fillMaxSize()
-        .graphicsLayer {
-          scaleX = 1f + lift * 0.08f
-          scaleY = 1f + lift * 0.08f
-        },
+      isMoving = isMoving,
+      modifier = surfaceModifier,
     ) {
       Row(
         modifier = Modifier.padding(horizontal = if (expanded) 18.dp else 0.dp),
