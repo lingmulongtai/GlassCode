@@ -1,5 +1,15 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { act, createContext, useLayoutEffect, type ReactNode, type Ref } from "react";
+import {
+  act,
+  createContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -14,6 +24,7 @@ type TimingCall = {
   readonly toValue: number;
   readonly config?: { readonly duration?: number };
   readonly callback?: (finished?: boolean) => void;
+  delayMs?: number;
 };
 
 type SpringCall = {
@@ -24,22 +35,34 @@ type SpringCall = {
     readonly damping?: number;
   };
   readonly callback?: (finished?: boolean) => void;
+  delayMs?: number;
+};
+
+type DelayCall = {
+  readonly delayMs: number;
+  readonly innerValue: number;
 };
 
 const harness = vi.hoisted(() => ({
   anchorRect: { x: 340, y: 46, width: 48, height: 48 } as Rect,
   overlayRect: { x: 0, y: 0, width: 400, height: 800 } as Rect,
+  contentHeight: 240,
   deferAnchorMeasure: false,
   deferOverlayMeasure: false,
+  deferContentLayout: false,
   pendingAnchorMeasures: [] as Array<() => void>,
   pendingOverlayMeasures: [] as Array<() => void>,
+  pendingContentLayouts: [] as Array<() => void>,
   reduceMotion: false,
   keyboardVisible: false,
   backActive: false,
   backHandler: null as (() => boolean) | null,
   springCalls: [] as SpringCall[],
   timingCalls: [] as TimingCall[],
+  delayCalls: [] as DelayCall[],
+  sequenceCount: 0,
   cancelledValues: [] as Array<{ value: number }>,
+  lastGlassAnimatedProps: null as Record<string, unknown> | null,
   lastMenuPopupProps: null as {
     readonly actions: readonly MenuAction[];
     readonly parent: MenuAction | null;
@@ -76,7 +99,59 @@ function measureWithQueue(
   run();
 }
 
+function emitContentLayout(
+  onLayout: (event: {
+    nativeEvent: { layout: { x: number; y: number; width: number; height: number } };
+  }) => void,
+) {
+  const run = () => {
+    onLayout({
+      nativeEvent: {
+        layout: { x: 0, y: 0, width: 220, height: harness.contentHeight },
+      },
+    });
+  };
+  if (harness.deferContentLayout) {
+    harness.pendingContentLayouts.push(run);
+    return;
+  }
+  run();
+}
+
+function flattenStyle(style: unknown): Record<string, unknown> {
+  if (!style) return {};
+  if (typeof style === "function") {
+    return flattenStyle((style as () => unknown)());
+  }
+  if (Array.isArray(style)) {
+    const merged: Record<string, unknown> = {};
+    for (const item of style) {
+      Object.assign(merged, flattenStyle(item));
+    }
+    return merged;
+  }
+  if (typeof style === "object" && "__factory" in (style as Record<string, unknown>)) {
+    return flattenStyle((style as { __factory: () => unknown }).__factory());
+  }
+  return typeof style === "object" ? (style as Record<string, unknown>) : {};
+}
+
+function hasScaleTransform(transform: unknown): boolean {
+  if (!Array.isArray(transform)) return false;
+  return transform.some(
+    (entry) =>
+      typeof entry === "object" &&
+      entry !== null &&
+      ("scale" in entry || "scaleX" in entry || "scaleY" in entry),
+  );
+}
+
 vi.mock("react-native", () => ({
+  Platform: { OS: "android" },
+  StyleSheet: {
+    absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 },
+    create: <T extends Record<string, unknown>>(styles: T) => styles,
+  },
   View: (props: {
     readonly ref?: Ref<unknown>;
     readonly children?: ReactNode;
@@ -134,16 +209,43 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("react-native-reanimated", () => {
-  function flattenStyle(style: unknown): Record<string, unknown> {
-    if (!style) return {};
-    if (Array.isArray(style)) {
-      const merged: Record<string, unknown> = {};
-      for (const item of style) {
-        Object.assign(merged, flattenStyle(item));
-      }
-      return merged;
+  const delayedCalls = new WeakMap<object, SpringCall | TimingCall>();
+  const sharedListeners = new Set<() => void>();
+  let lastCreatedCall: SpringCall | TimingCall | null = null;
+
+  function notifySharedValueChange() {
+    for (const listener of sharedListeners) listener();
+  }
+
+  function resolveAnimatedProps(
+    animatedProps: Record<string, unknown> | undefined,
+  ): Record<string, unknown> | undefined {
+    if (!animatedProps) return undefined;
+    if ("__factory" in animatedProps && typeof animatedProps.__factory === "function") {
+      return (animatedProps.__factory as () => Record<string, unknown>)();
     }
-    return typeof style === "object" ? (style as Record<string, unknown>) : {};
+    return animatedProps;
+  }
+
+  function applyAnimatedAttributes(el: HTMLElement | null, style: unknown) {
+    if (!el) return;
+    const flat = flattenStyle(style);
+    const isMorphClip = flat.overflow === "hidden" && flat.position === "absolute";
+    const setAttr = (name: string, value: string | undefined) => {
+      if (value === undefined) el.removeAttribute(name);
+      else el.setAttribute(name, value);
+    };
+    setAttr("data-morph-clip", isMorphClip ? "true" : undefined);
+    setAttr("data-left", typeof flat.left === "number" ? String(flat.left) : undefined);
+    setAttr("data-top", typeof flat.top === "number" ? String(flat.top) : undefined);
+    setAttr("data-width", typeof flat.width === "number" ? String(flat.width) : undefined);
+    setAttr("data-height", typeof flat.height === "number" ? String(flat.height) : undefined);
+    setAttr(
+      "data-border-radius",
+      typeof flat.borderRadius === "number" ? String(flat.borderRadius) : undefined,
+    );
+    setAttr("data-opacity", typeof flat.opacity === "number" ? String(flat.opacity) : undefined);
+    setAttr("data-has-scale", hasScaleTransform(flat.transform) ? "true" : "false");
   }
 
   return {
@@ -152,19 +254,71 @@ vi.mock("react-native-reanimated", () => {
         readonly children?: ReactNode;
         readonly pointerEvents?: string;
         readonly style?: unknown;
+        readonly onLayout?: (event: {
+          nativeEvent: { layout: { x: number; y: number; width: number; height: number } };
+        }) => void;
       }) => {
-        const flat = flattenStyle(props.style);
-        const origin = flat.transformOrigin;
+        const { onLayout, style } = props;
+        const measuredHeight = harness.contentHeight;
+        const elRef = useRef<HTMLDivElement | null>(null);
+        const styleRef = useRef<unknown>(style);
+        styleRef.current = style;
+        useLayoutEffect(() => {
+          applyAnimatedAttributes(elRef.current, styleRef.current);
+          if (onLayout) emitContentLayout(onLayout);
+        }, [measuredHeight, onLayout]);
+        useEffect(() => {
+          const sync = () => applyAnimatedAttributes(elRef.current, styleRef.current);
+          sharedListeners.add(sync);
+          sync();
+          return () => {
+            sharedListeners.delete(sync);
+          };
+        }, []);
+        const flat = flattenStyle(style);
+        const isMorphClip = flat.overflow === "hidden" && flat.position === "absolute";
         return (
           <div
+            ref={elRef}
             data-animated-view="true"
+            data-morph-clip={isMorphClip ? "true" : undefined}
             data-pointer-events={props.pointerEvents}
-            data-transform-origin={Array.isArray(origin) ? origin.join(",") : undefined}
+            data-left={typeof flat.left === "number" ? String(flat.left) : undefined}
+            data-top={typeof flat.top === "number" ? String(flat.top) : undefined}
+            data-width={typeof flat.width === "number" ? String(flat.width) : undefined}
+            data-height={typeof flat.height === "number" ? String(flat.height) : undefined}
+            data-border-radius={
+              typeof flat.borderRadius === "number" ? String(flat.borderRadius) : undefined
+            }
             data-opacity={typeof flat.opacity === "number" ? String(flat.opacity) : undefined}
+            data-has-scale={hasScaleTransform(flat.transform) ? "true" : "false"}
           >
             {props.children}
           </div>
         );
+      },
+      createAnimatedComponent: <P extends Record<string, unknown>>(Component: ComponentType<P>) => {
+        return function AnimatedWrapped(
+          props: P & { readonly animatedProps?: Record<string, unknown> },
+        ) {
+          const [, bump] = useState(0);
+          useEffect(() => {
+            const sync = () => {
+              const resolved = resolveAnimatedProps(props.animatedProps);
+              if (resolved) harness.lastGlassAnimatedProps = resolved;
+              bump((n) => n + 1);
+            };
+            sharedListeners.add(sync);
+            return () => {
+              sharedListeners.delete(sync);
+            };
+          }, [props.animatedProps]);
+          const resolvedProps = resolveAnimatedProps(props.animatedProps);
+          if (resolvedProps) {
+            harness.lastGlassAnimatedProps = resolvedProps;
+          }
+          return <Component {...props} animatedProps={resolvedProps} />;
+        };
       },
     },
     Easing: {
@@ -184,21 +338,48 @@ vi.mock("react-native-reanimated", () => {
       (...args: Args) =>
         fn(...args),
     useSharedValue: (initial: number) => {
-      const box = {
-        value: initial,
-        set(next: number) {
-          box.value = next;
-        },
-      };
-      return box;
+      const boxRef = useRef<{
+        value: number;
+        get: () => number;
+        set: (next: number) => void;
+      } | null>(null);
+      if (boxRef.current === null) {
+        const box = {
+          value: initial,
+          get() {
+            return box.value;
+          },
+          set(next: number) {
+            box.value = next;
+            notifySharedValueChange();
+          },
+        };
+        boxRef.current = box;
+      }
+      return boxRef.current;
     },
-    useAnimatedStyle: (factory: () => Record<string, unknown>) => factory(),
+    useAnimatedStyle: (factory: () => Record<string, unknown>) => ({ __factory: factory }),
+    useAnimatedProps: (factory: () => Record<string, unknown>) => ({ __factory: factory }),
+    withDelay: (delayMs: number, nextValue: number) => {
+      harness.delayCalls.push({ delayMs, innerValue: nextValue });
+      if (lastCreatedCall) {
+        lastCreatedCall.delayMs = delayMs;
+        delayedCalls.set(lastCreatedCall, lastCreatedCall);
+      }
+      return nextValue;
+    },
+    withSequence: (...values: number[]) => {
+      harness.sequenceCount += 1;
+      return values[values.length - 1] ?? 0;
+    },
     withSpring: (
       toValue: number,
       config?: SpringCall["config"],
       callback?: (finished?: boolean) => void,
     ) => {
-      harness.springCalls.push({ toValue, config, callback });
+      const call: SpringCall = { toValue, config, callback };
+      lastCreatedCall = call;
+      harness.springCalls.push(call);
       return toValue;
     },
     withTiming: (
@@ -206,7 +387,9 @@ vi.mock("react-native-reanimated", () => {
       config?: TimingCall["config"],
       callback?: (finished?: boolean) => void,
     ) => {
-      harness.timingCalls.push({ toValue, config, callback });
+      const call: TimingCall = { toValue, config, callback };
+      lastCreatedCall = call;
+      harness.timingCalls.push(call);
       return toValue;
     },
   };
@@ -226,9 +409,31 @@ vi.mock("../../lib/appState", () => ({
   useReduceMotionEnabled: () => harness.reduceMotion,
 }));
 vi.mock("./GlassSurface", () => ({
-  GlassSurface: (props: { readonly children?: ReactNode }) => (
-    <div data-glass-surface="true">{props.children}</div>
-  ),
+  GlassSurface: (props: {
+    readonly children?: ReactNode;
+    readonly cornerRadius?: number;
+    readonly animatedProps?: Record<string, unknown>;
+    readonly style?: unknown;
+  }) => {
+    const flat = flattenStyle(props.style);
+    const animatedRadius = props.animatedProps?.cornerRadius;
+    return (
+      <div
+        data-glass-surface="true"
+        data-corner-radius={
+          props.cornerRadius !== undefined ? String(props.cornerRadius) : undefined
+        }
+        data-animated-corner-radius={
+          typeof animatedRadius === "number" ? String(animatedRadius) : undefined
+        }
+        data-border-radius={
+          typeof flat.borderRadius === "number" ? String(flat.borderRadius) : undefined
+        }
+      >
+        {props.children}
+      </div>
+    );
+  },
 }));
 vi.mock("../../lib/backHandler", () => ({
   useHardwareBack: (active: boolean, handler: () => boolean) => {
@@ -277,6 +482,7 @@ import { Pressable, View } from "react-native";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import {
   ANDROID_MENU_MOTION,
+  AndroidAnchoredMenuContent,
   AndroidAnchoredMenuSurface,
 } from "./AndroidAnchoredMenuMotion.android";
 
@@ -287,17 +493,23 @@ afterEach(() => {
   document.body.innerHTML = "";
   harness.anchorRect = { x: 340, y: 46, width: 48, height: 48 };
   harness.overlayRect = { x: 0, y: 0, width: 400, height: 800 };
+  harness.contentHeight = 240;
   harness.deferAnchorMeasure = false;
   harness.deferOverlayMeasure = false;
+  harness.deferContentLayout = false;
   harness.pendingAnchorMeasures = [];
   harness.pendingOverlayMeasures = [];
+  harness.pendingContentLayouts = [];
   harness.reduceMotion = false;
   harness.keyboardVisible = false;
   harness.backActive = false;
   harness.backHandler = null;
   harness.springCalls = [];
   harness.timingCalls = [];
+  harness.delayCalls = [];
+  harness.sequenceCount = 0;
   harness.cancelledValues = [];
+  harness.lastGlassAnimatedProps = null;
   harness.lastMenuPopupProps = null;
 });
 
@@ -363,7 +575,7 @@ it("resolves missing accessibility fields past hitSlop wrappers and across sibli
   expect(innerButton?.getAttribute("data-label")).toBeNull();
 });
 
-it("springs open from the anchor corner and shrinks back on dismiss before unmounting", () => {
+it("morphs glass geometry from the anchor rect to the exact final rect without scale and reverse-morphs on dismiss", () => {
   const { container } = mountMenu(
     <AndroidAnchoredMenu actions={[{ id: "review", title: "Review changes" }]}>
       <span>Menu</span>
@@ -373,19 +585,42 @@ it("springs open from the anchor corner and shrinks back on dismiss before unmou
   const trigger = container.firstElementChild as HTMLButtonElement;
   act(() => trigger.click());
 
-  const panelWrapper = container.querySelector(
-    "[data-animated-view='true'][data-transform-origin]",
-  ) as HTMLElement | null;
-  expect(panelWrapper).not.toBeNull();
-  // Anchor at x=340, w=48 -> center 364; menu left=168, width=220 -> ~89% X, 0% Y.
-  expect(panelWrapper?.getAttribute("data-transform-origin")).toBe("89%,0%,0");
-  expect(harness.springCalls).toHaveLength(1);
-  expect(harness.springCalls[0]?.toValue).toBe(1);
-  expect(harness.springCalls[0]?.config).toEqual(ANDROID_MENU_MOTION.openSpring);
+  const morphClip = container.querySelector("[data-morph-clip='true']") as HTMLElement | null;
+  expect(morphClip).not.toBeNull();
+  // Exact final rect for anchor {340, 46, 48, 48} on 400x800 overlay with 220x240 menu.
+  expect(morphClip?.getAttribute("data-left")).toBe("168");
+  expect(morphClip?.getAttribute("data-top")).toBe("100");
+  expect(morphClip?.getAttribute("data-width")).toBe("220");
+  expect(morphClip?.getAttribute("data-height")).toBe("240");
+  expect(morphClip?.getAttribute("data-border-radius")).toBe("22");
+
+  // Zero scale transforms anywhere on the animated views.
+  const animatedViews = [...container.querySelectorAll("[data-animated-view='true']")];
+  expect(animatedViews.every((el) => el.getAttribute("data-has-scale") === "false")).toBe(true);
+
+  // Glass drives both borderRadius style and cornerRadius animatedProp for Workstream A.
+  const glass = container.querySelector("[data-glass-surface='true']") as HTMLElement | null;
+  expect(glass?.getAttribute("data-border-radius")).toBe("22");
+  expect(glass?.getAttribute("data-animated-corner-radius")).toBe("22");
+  expect(harness.lastGlassAnimatedProps).toEqual({ cornerRadius: 22 });
+
+  // Open uses openSpring across frame geometry + morph progress (6 springs).
+  const openSprings = harness.springCalls.filter(
+    (call) => call.config === ANDROID_MENU_MOTION.openSpring,
+  );
+  expect(openSprings.map((call) => call.toValue)).toEqual([168, 100, 220, 240, 22, 1]);
+
+  // Content reveal starts at ~35% progress (70ms delay) over 120ms.
+  const contentFadeCall = harness.timingCalls.find(
+    (call) =>
+      call.toValue === 1 && call.config?.duration === ANDROID_MENU_MOTION.openContentFadeDurationMs,
+  );
+  expect(contentFadeCall?.delayMs).toBe(ANDROID_MENU_MOTION.openContentDelayMs);
 
   // Tapping backdrop enters closing state without immediately unmounting the glass panel.
   harness.springCalls = [];
   harness.timingCalls = [];
+  harness.delayCalls = [];
   const backdrop = container.querySelector("[data-backdrop='true']") as HTMLButtonElement;
   act(() => backdrop.click());
 
@@ -393,20 +628,37 @@ it("springs open from the anchor corner and shrinks back on dismiss before unmou
   expect(
     container.querySelector("[data-overlay-root='true']")?.getAttribute("data-pointer-events"),
   ).toBe("none");
-  expect(harness.springCalls).toHaveLength(0);
-  const closeScaleCall = harness.timingCalls.find(
-    (call) => call.toValue === ANDROID_MENU_MOTION.closeTargetScale,
-  );
-  expect(closeScaleCall?.config?.duration).toBe(ANDROID_MENU_MOTION.closeDurationMs);
-  expect(closeScaleCall?.callback).toBeTypeOf("function");
 
-  // Completing the dismiss timing unmounts the overlay cleanly.
-  act(() => closeScaleCall?.callback?.(true));
+  // Dismiss springs reverse-morph back to exact anchor rect + radius (48x48, r=24) with no overshoot.
+  const closeSprings = harness.springCalls.filter(
+    (call) => call.config === ANDROID_MENU_MOTION.closeSpring,
+  );
+  expect(closeSprings.map((call) => call.toValue)).toEqual([340, 46, 48, 48, 24, 0]);
+  const closeCompletionSpring = closeSprings.find((call) => call.callback !== undefined);
+  expect(closeCompletionSpring?.callback).toBeTypeOf("function");
+
+  // Content fades first before the panel dematerializes.
+  const closeContentFade = harness.timingCalls.find(
+    (call) =>
+      call.toValue === 0 &&
+      call.config?.duration === ANDROID_MENU_MOTION.closeContentFadeDurationMs,
+  );
+  const closePanelDematerialize = harness.timingCalls.find(
+    (call) =>
+      call.toValue === 0 &&
+      call.config?.duration === ANDROID_MENU_MOTION.closeDematerializeDurationMs,
+  );
+  expect(closeContentFade?.delayMs).toBeUndefined();
+  expect(closePanelDematerialize?.delayMs).toBe(ANDROID_MENU_MOTION.closeDematerializeDelayMs);
+
+  // Completing the dismiss spring unmounts the overlay cleanly.
+  act(() => closeCompletionSpring?.callback?.(true));
   expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
 });
 
-it("anchors bottom-left composer menus to the bottom edge", () => {
+it("morphs bottom-left composer menus upward from the anchor button with left edge pinned", () => {
   harness.anchorRect = { x: 16, y: 716, width: 44, height: 44 };
+  harness.contentHeight = 112;
   const { container } = mountMenu(
     <AndroidAnchoredMenu actions={[{ id: "photo", title: "Photo Library" }]}>
       <span>+</span>
@@ -415,13 +667,15 @@ it("anchors bottom-left composer menus to the bottom edge", () => {
 
   act(() => (container.firstElementChild as HTMLButtonElement).click());
 
-  const panelWrapper = container.querySelector(
-    "[data-animated-view='true'][data-transform-origin]",
-  ) as HTMLElement | null;
-  expect(panelWrapper?.getAttribute("data-transform-origin")).toBe("10%,100%,0");
+  const morphClip = container.querySelector("[data-morph-clip='true']") as HTMLElement | null;
+  // Overlay bottom=800, anchorY=716, gap=6 -> menu bottom=710, top=710-112=598.
+  expect(morphClip?.getAttribute("data-left")).toBe("16");
+  expect(morphClip?.getAttribute("data-top")).toBe("598");
+  expect(morphClip?.getAttribute("data-width")).toBe("220");
+  expect(morphClip?.getAttribute("data-height")).toBe("112");
 });
 
-it("fires item actions while playing dismiss and ignores duplicate taps while closing", () => {
+it("highlights a selected row on the glass, holds briefly, then close-morphs and ignores duplicate taps", () => {
   const onPressAction = vi.fn();
   const { container } = mountMenu(
     <AndroidAnchoredMenu
@@ -435,23 +689,29 @@ it("fires item actions while playing dismiss and ignores duplicate taps while cl
   act(() => (container.firstElementChild as HTMLButtonElement).click());
   const item = container.querySelector("[data-menu-item='commit']") as HTMLButtonElement;
 
+  harness.springCalls = [];
   harness.timingCalls = [];
+  harness.sequenceCount = 0;
   act(() => item.click());
 
   expect(onPressAction).toHaveBeenCalledTimes(1);
   expect(onPressAction).toHaveBeenCalledWith({ nativeEvent: { event: "commit" } });
   expect(container.querySelector("[data-glass-surface='true']")).not.toBeNull();
+  // Quick highlight flash on the glass before reverse-morphing into the anchor.
+  expect(harness.sequenceCount).toBe(1);
+  const closeSpring = harness.springCalls.find((call) => call.callback !== undefined);
+  expect(closeSpring?.config).toEqual(ANDROID_MENU_MOTION.closeSpring);
+  expect(closeSpring?.delayMs).toBe(ANDROID_MENU_MOTION.selectionHighlightHoldMs);
 
   // Second tap while closing must not fire the action again.
   act(() => item.click());
   expect(onPressAction).toHaveBeenCalledTimes(1);
 
-  const closeCall = harness.timingCalls.find((call) => call.callback !== undefined);
-  act(() => closeCall?.callback?.(true));
+  act(() => closeSpring?.callback?.(true));
   expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
 });
 
-it("reopens smoothly when the anchor is tapped mid-close and ignores the stale close callback", () => {
+it("reopens smoothly mid-close with velocity continuity and ignores stale close callbacks", () => {
   const { container } = mountMenu(
     <AndroidAnchoredMenu actions={[{ id: "open", title: "Open" }]}>
       <span>Trigger</span>
@@ -461,20 +721,23 @@ it("reopens smoothly when the anchor is tapped mid-close and ignores the stale c
   const trigger = container.firstElementChild as HTMLButtonElement;
   act(() => trigger.click());
 
-  harness.timingCalls = [];
+  harness.springCalls = [];
   const backdrop = container.querySelector("[data-backdrop='true']") as HTMLButtonElement;
   act(() => backdrop.click());
 
-  const staleCloseCallback = harness.timingCalls.find(
+  const staleCloseCallback = harness.springCalls.find(
     (call) => call.callback !== undefined,
   )?.callback;
   expect(staleCloseCallback).toBeTypeOf("function");
 
-  // Second tap on the anchor while closing interrupts the close and springs back open.
+  // Second tap on the anchor while closing interrupts the close and springs directly back to final rect.
   harness.springCalls = [];
+  harness.cancelledValues = [];
   act(() => trigger.click());
-  expect(harness.springCalls).toHaveLength(1);
-  expect(harness.springCalls[0]?.toValue).toBe(1);
+  const reopenSprings = harness.springCalls.filter(
+    (call) => call.config === ANDROID_MENU_MOTION.openSpring,
+  );
+  expect(reopenSprings.map((call) => call.toValue)).toEqual([168, 100, 220, 240, 22, 1]);
   expect(
     container.querySelector("[data-overlay-root='true']")?.getAttribute("data-pointer-events"),
   ).toBe("auto");
@@ -520,7 +783,8 @@ it("does not get stuck when closed before the overlay finishes measuring or when
   expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
 });
 
-it("animates nested submenus with the same spring and pops submenus before closing on hardware back", () => {
+it("morphs smoothly between submenu heights without re-popping and pops submenus before closing on hardware back", () => {
+  harness.contentHeight = 240;
   const { container } = mountMenu(
     <AndroidAnchoredMenu
       actions={[
@@ -536,40 +800,63 @@ it("animates nested submenus with the same spring and pops submenus before closi
   );
 
   act(() => (container.firstElementChild as HTMLButtonElement).click());
-  expect(harness.springCalls).toHaveLength(1);
+  expect(container.querySelector("[data-morph-clip='true']")?.getAttribute("data-height")).toBe(
+    "240",
+  );
 
-  // Drill into nested submenu.
+  // Drill into nested submenu with a different content height.
   harness.springCalls = [];
+  harness.timingCalls = [];
+  harness.contentHeight = 148;
   const snoozeItem = container.querySelector("[data-menu-item='snooze']") as HTMLButtonElement;
   act(() => snoozeItem.click());
 
   expect(container.querySelector("[data-menu-popup='true']")?.getAttribute("data-parent")).toBe(
     "Snooze",
   );
-  expect(harness.springCalls).toHaveLength(1);
-  expect(harness.springCalls[0]?.toValue).toBe(1);
+  expect(container.querySelector("[data-morph-clip='true']")?.getAttribute("data-height")).toBe(
+    "148",
+  );
+  const submenuResizeSprings = harness.springCalls.filter(
+    (call) => call.config === ANDROID_MENU_MOTION.resizeSpring,
+  );
+  expect(submenuResizeSprings.some((call) => call.toValue === 148)).toBe(true);
+  // Zero scale transforms on submenu switch.
+  expect(
+    [...container.querySelectorAll("[data-animated-view='true']")].every(
+      (el) => el.getAttribute("data-has-scale") === "false",
+    ),
+  ).toBe(true);
 
-  // First hardware back returns to parent level with animation, keeping menu open.
+  // First hardware back returns to parent level with height morph, keeping menu open.
   harness.springCalls = [];
+  harness.contentHeight = 240;
   act(() => {
     expect(harness.backHandler?.()).toBe(true);
   });
   expect(container.querySelector("[data-menu-popup='true']")?.getAttribute("data-parent")).toBe("");
-  expect(harness.springCalls).toHaveLength(1);
+  expect(container.querySelector("[data-morph-clip='true']")?.getAttribute("data-height")).toBe(
+    "240",
+  );
+  expect(
+    harness.springCalls.some(
+      (call) => call.config === ANDROID_MENU_MOTION.resizeSpring && call.toValue === 240,
+    ),
+  ).toBe(true);
 
-  // Second hardware back at root closes with dismiss animation.
-  harness.timingCalls = [];
+  // Second hardware back at root closes with reverse-morph spring.
+  harness.springCalls = [];
   act(() => {
     expect(harness.backHandler?.()).toBe(true);
   });
   expect(harness.backActive).toBe(false);
-  const closeCall = harness.timingCalls.find((call) => call.callback !== undefined);
-  expect(closeCall?.config?.duration).toBe(ANDROID_MENU_MOTION.closeDurationMs);
+  const closeCall = harness.springCalls.find((call) => call.callback !== undefined);
+  expect(closeCall?.config).toEqual(ANDROID_MENU_MOTION.closeSpring);
   act(() => closeCall?.callback?.(true));
   expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
 });
 
-it("falls back to a short opacity fade without spring scaling when reduce-motion is enabled", () => {
+it("uses final rect and a 120ms cross-fade with zero springs when reduce-motion is enabled", () => {
   harness.reduceMotion = true;
   const { container } = mountMenu(
     <AndroidAnchoredMenu actions={[{ id: "open", title: "Open" }]}>
@@ -579,9 +866,14 @@ it("falls back to a short opacity fade without spring scaling when reduce-motion
 
   act(() => (container.firstElementChild as HTMLButtonElement).click());
   expect(harness.springCalls).toHaveLength(0);
+  const morphClip = container.querySelector("[data-morph-clip='true']") as HTMLElement | null;
+  expect(morphClip?.getAttribute("data-left")).toBe("168");
+  expect(morphClip?.getAttribute("data-top")).toBe("100");
+  expect(morphClip?.getAttribute("data-width")).toBe("220");
+  expect(morphClip?.getAttribute("data-height")).toBe("240");
   expect(
     harness.timingCalls.every(
-      (call) => call.config?.duration === ANDROID_MENU_MOTION.reducedMotionOpenDurationMs,
+      (call) => call.config?.duration === ANDROID_MENU_MOTION.reducedMotionFadeDurationMs,
     ),
   ).toBe(true);
 
@@ -592,7 +884,7 @@ it("falls back to a short opacity fade without spring scaling when reduce-motion
   expect(harness.springCalls).toHaveLength(0);
   const closeCall = harness.timingCalls.find((call) => call.callback !== undefined);
   expect(closeCall?.toValue).toBe(0);
-  expect(closeCall?.config?.duration).toBe(ANDROID_MENU_MOTION.reducedMotionCloseDurationMs);
+  expect(closeCall?.config?.duration).toBe(ANDROID_MENU_MOTION.reducedMotionFadeDurationMs);
 
   act(() => closeCall?.callback?.(true));
   expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
@@ -649,18 +941,19 @@ it("drills into nested submenus and preserves inline section groups while filter
   expect(submenuPopup.parent?.id).toBe("snooze");
   expect(submenuPopup.actions.map((action) => action.id)).toEqual(["snooze:1h"]);
 
-  const closeCallBeforePress = harness.timingCalls.length;
+  const closeSpringsBeforePress = harness.springCalls.length;
   act(() => submenuPopup.onPress(submenuPopup.actions[0]!));
   expect(onPressAction).toHaveBeenCalledWith({ nativeEvent: { event: "snooze:1h" } });
-  const closeCall = harness.timingCalls
-    .slice(closeCallBeforePress)
+  const closeCall = harness.springCalls
+    .slice(closeSpringsBeforePress)
     .find((call) => call.callback !== undefined);
   act(() => closeCall?.callback?.(true));
   expect(container.querySelector("[data-overlay-portal='true']")).toBeNull();
 });
 
-it("ignores cancelled close timing callbacks in both standard and reduce-motion modes", () => {
+it("ignores cancelled close completion callbacks in both standard and reduce-motion modes", () => {
   for (const reduceMotion of [false, true]) {
+    harness.springCalls = [];
     harness.timingCalls = [];
     const onCloseComplete = vi.fn();
     const { root } = mountMenu(
@@ -668,16 +961,24 @@ it("ignores cancelled close timing callbacks in both standard and reduce-motion 
         phase="closing"
         sessionId={42}
         levelKey=""
-        origin={{ x: 0.5, y: 0 }}
+        anchor={{ x: 340, y: 46, width: 48, height: 48 }}
+        overlayHeight={800}
+        menuLeft={168}
+        menuWidth={220}
+        verticalPlacement={{ top: 100, maxHeight: 400 }}
+        origin={{ x: 0.89, y: 0 }}
         reduceMotion={reduceMotion}
-        style={{}}
         onCloseComplete={onCloseComplete}
       >
-        <span>Surface</span>
+        <AndroidAnchoredMenuContent>
+          <span>Surface</span>
+        </AndroidAnchoredMenuContent>
       </AndroidAnchoredMenuSurface>,
     );
 
-    const closeCall = harness.timingCalls.find((call) => call.callback !== undefined);
+    const closeCall = reduceMotion
+      ? harness.timingCalls.find((call) => call.callback !== undefined)
+      : harness.springCalls.find((call) => call.callback !== undefined);
     expect(closeCall?.callback).toBeTypeOf("function");
 
     act(() => closeCall?.callback?.(false));
@@ -689,6 +990,33 @@ it("ignores cancelled close timing callbacks in both standard and reduce-motion 
 
     act(() => root.unmount());
   }
+});
+
+it("completes close immediately if dismissed before initial content layout finishes", () => {
+  harness.deferContentLayout = true;
+  const onCloseComplete = vi.fn();
+  mountMenu(
+    <AndroidAnchoredMenuSurface
+      phase="closing"
+      sessionId={99}
+      levelKey=""
+      anchor={{ x: 340, y: 46, width: 48, height: 48 }}
+      overlayHeight={800}
+      menuLeft={168}
+      menuWidth={220}
+      verticalPlacement={{ top: 100, maxHeight: 400 }}
+      origin={{ x: 0.89, y: 0 }}
+      reduceMotion={false}
+      onCloseComplete={onCloseComplete}
+    >
+      <AndroidAnchoredMenuContent>
+        <span>Surface</span>
+      </AndroidAnchoredMenuContent>
+    </AndroidAnchoredMenuSurface>,
+  );
+
+  expect(onCloseComplete).toHaveBeenCalledTimes(1);
+  expect(onCloseComplete).toHaveBeenCalledWith(99);
 });
 
 it("dismisses an open keyboard-anchored menu via effect when the soft keyboard hides", async () => {
@@ -708,7 +1036,7 @@ it("dismisses an open keyboard-anchored menu via effect when the soft keyboard h
 
   // Hiding the keyboard triggers close() in useEffect rather than during render.
   harness.keyboardVisible = false;
-  harness.timingCalls = [];
+  harness.springCalls = [];
   await act(async () => {
     root.render(
       <AndroidAnchoredMenu actions={actions}>
@@ -720,7 +1048,7 @@ it("dismisses an open keyboard-anchored menu via effect when the soft keyboard h
   expect(
     container.querySelector("[data-overlay-root='true']")?.getAttribute("data-pointer-events"),
   ).toBe("none");
-  const closeCall = harness.timingCalls.find((call) => call.callback !== undefined);
+  const closeCall = harness.springCalls.find((call) => call.callback !== undefined);
   expect(closeCall?.callback).toBeTypeOf("function");
 
   // Cancelled close callback must not unmount the closing menu prematurely.
