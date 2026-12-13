@@ -1,7 +1,13 @@
 package expo.modules.t3liquidglass
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.ContextWrapper
+import android.database.ContentObserver
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
@@ -24,6 +30,19 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 
 internal val LocalGlassHostVisible = compositionLocalOf { true }
+internal val LocalGlassReduceMotion = compositionLocalOf { false }
+
+internal fun isSystemReduceMotionEnabled(context: Context): Boolean {
+  val scale = runCatching {
+    Settings.Global.getFloat(
+      context.contentResolver,
+      Settings.Global.ANIMATOR_DURATION_SCALE,
+      1f,
+    )
+  }.getOrDefault(1f)
+  if (scale <= 0f) return true
+  return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()
+}
 
 /**
  * Fabric-safe ExpoView host for Jetpack Compose Liquid Glass views.
@@ -44,10 +63,44 @@ abstract class BaseGlassComposeView(
   private var composeHostView: ComposeView? = null
   private var boundLifecycleOwner: LifecycleOwner? = null
   private var hostBackdropVisible by mutableStateOf(false)
+  private var hostReduceMotion by mutableStateOf(isSystemReduceMotionEnabled(context))
+  private var reduceMotionObserverRegistered = false
   private var needsLayoutOnAttach = false
   private var postSyncScheduled = false
   private var pendingForceSync = false
   private var frameSyncScheduled = false
+
+  private val reduceMotionObserver =
+    object : ContentObserver(Handler(Looper.getMainLooper())) {
+      override fun onChange(selfChange: Boolean) {
+        updateHostReduceMotion()
+      }
+    }
+
+  private fun updateHostReduceMotion() {
+    val next = isSystemReduceMotionEnabled(context)
+    if (hostReduceMotion != next) {
+      hostReduceMotion = next
+    }
+  }
+
+  private fun registerReduceMotionObserver() {
+    if (reduceMotionObserverRegistered) return
+    val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE) ?: return
+    val registered = runCatching {
+      context.contentResolver.registerContentObserver(uri, false, reduceMotionObserver)
+      true
+    }.getOrDefault(false)
+    reduceMotionObserverRegistered = registered
+  }
+
+  private fun unregisterReduceMotionObserver() {
+    if (!reduceMotionObserverRegistered) return
+    runCatching {
+      context.contentResolver.unregisterContentObserver(reduceMotionObserver)
+    }
+    reduceMotionObserverRegistered = false
+  }
 
   private val frameSyncCallback = Choreographer.FrameCallback {
     frameSyncScheduled = false
@@ -101,6 +154,7 @@ abstract class BaseGlassComposeView(
   fun disposeHostedComposition() {
     boundLifecycleOwner = null
     hostBackdropVisible = false
+    unregisterReduceMotionObserver()
     removeCallbacks(postSyncRunnable)
     postSyncScheduled = false
     pendingForceSync = false
@@ -204,16 +258,24 @@ abstract class BaseGlassComposeView(
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
     updateHostBackdropVisibility(visibility)
+    if (visibility == View.VISIBLE) {
+      updateHostReduceMotion()
+    }
   }
 
   override fun onVisibilityChanged(changedView: View, visibility: Int) {
     super.onVisibilityChanged(changedView, visibility)
     updateHostBackdropVisibility()
+    if (visibility == View.VISIBLE) {
+      updateHostReduceMotion()
+    }
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     updateHostBackdropVisibility()
+    updateHostReduceMotion()
+    registerReduceMotionObserver()
     composeHostView?.let(::bindCompositionLifecycle)
     needsLayoutOnAttach = false
     scheduleComposeLayoutSync(force = true)
@@ -221,6 +283,7 @@ abstract class BaseGlassComposeView(
 
   override fun onDetachedFromWindow() {
     hostBackdropVisible = false
+    unregisterReduceMotionObserver()
     removeCallbacks(postSyncRunnable)
     postSyncScheduled = false
     pendingForceSync = false
@@ -250,7 +313,10 @@ abstract class BaseGlassComposeView(
           },
         )
         setContent {
-          CompositionLocalProvider(LocalGlassHostVisible provides hostBackdropVisible) {
+          CompositionLocalProvider(
+            LocalGlassHostVisible provides hostBackdropVisible,
+            LocalGlassReduceMotion provides hostReduceMotion,
+          ) {
             MaterialTheme(colorScheme = if (isDarkProvider()) darkColorScheme() else lightColorScheme()) {
               content()
             }
