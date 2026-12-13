@@ -1,5 +1,5 @@
 import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
-import { use, type ReactNode, type Ref } from "react";
+import { useCallback, type ReactNode, type Ref } from "react";
 import {
   Platform,
   StyleSheet,
@@ -16,16 +16,22 @@ import { cn } from "../../lib/cn";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import type { GlassSurfaceGroup } from "../../lib/liquidGlass";
 import { nativeArgbColor, T3GlassSurfaceView } from "../../native/T3LiquidGlass";
-import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassBackdrop } from "./GlassBackdrop";
 import { GlassPanelDepthContext, useGlassPanelDepth } from "./GlassPanelDepthContext";
-import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 // Explicit mappings keep the native glassEffectStyle enum out of style-array conversion.
 const ThemedGlassView = withUniwind(GlassView, {
   style: { fromClassName: "className" },
   tintColor: { fromClassName: "tintColorClassName", styleProperty: "accentColor" },
 });
+
+const ThemedAndroidGlassSurfaceView = withUniwind(T3GlassSurfaceView, {
+  style: { fromClassName: "className" },
+});
+
+interface ExpoNativeViewRef {
+  readonly getNativeRef?: () => ViewInstance | null;
+}
 
 interface GlassSurfaceProps extends ViewProps {
   readonly ref?: Ref<ViewInstance>;
@@ -39,7 +45,7 @@ interface GlassSurfaceProps extends ViewProps {
   readonly fallbackClassName?: string;
   readonly rimColor?: ColorValue;
   readonly tuningGroup?: GlassSurfaceGroup;
-  readonly backdropChannel?: "wallpaper" | "content" | "none";
+  readonly backdropChannel?: "beneath" | "wallpaper" | "content" | "none";
   readonly cornerRadius?: number;
   readonly topLeftRadius?: number;
   readonly topRightRadius?: number;
@@ -58,6 +64,7 @@ interface GlassSurfaceProps extends ViewProps {
   readonly sampleSiblingScopes?: boolean;
 }
 
+/** Native Liquid Glass surface; on Android, Animated.createAnimatedComponent(GlassSurface) drives cornerRadius (via animatedProps) and style.borderRadius directly on T3GlassSurfaceView per frame on the UI thread without React re-renders. */
 export function GlassSurface({
   ref,
   children,
@@ -69,7 +76,7 @@ export function GlassSurface({
   fallbackClassName,
   rimColor,
   tuningGroup = "containers",
-  backdropChannel = "wallpaper",
+  backdropChannel = "beneath",
   cornerRadius,
   topLeftRadius,
   topRightRadius,
@@ -91,13 +98,26 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const { asciiAnimalsEnabled, themeAppearance, themeVariables } = useAppearancePreferences();
   const depth = useGlassPanelDepth();
-  const inSheet = use(BottomSheetContext) || use(RoutedFormSheetContext);
+  const handleAndroidNativeRef = useCallback(
+    (instance: (ViewInstance & ExpoNativeViewRef) | null) => {
+      if (!ref) return undefined;
+      const resolved =
+        instance && typeof instance.getNativeRef === "function"
+          ? (instance.getNativeRef() ?? instance)
+          : instance;
+      if (typeof ref === "function") {
+        return ref(resolved);
+      }
+      ref.current = resolved;
+      return undefined;
+    },
+    [ref],
+  );
   const isDarkMode = themeAppearance === "dark";
   const asciiEnabled = Boolean(asciiAnimalsEnabled);
 
   if (Platform.OS === "android") {
-    // Inside a sheet, content-channel controls must not sample the page behind the sheet.
-    const nested = (forceNested ?? depth > 0) || (inSheet && backdropChannel === "content");
+    const nested = forceNested ?? depth > 0;
     const flatStyle = StyleSheet.flatten(style);
     const resolvedRadius =
       cornerRadius ?? (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);
@@ -130,50 +150,63 @@ export function GlassSurface({
           : isDarkMode
             ? "rgba(255, 255, 255, 0.20)"
             : "rgba(255, 255, 255, 0.72)";
-    const containerRadiusStyle: ViewStyle = allowAsymmetricCorners
-      ? {
-          borderTopLeftRadius: topLeftRadius ?? resolvedRadius,
-          borderTopRightRadius: topRightRadius ?? resolvedRadius,
-          borderBottomRightRadius: bottomRightRadius ?? resolvedRadius,
-          borderBottomLeftRadius: bottomLeftRadius ?? resolvedRadius,
-          overflow: "hidden",
-        }
-      : {
-          borderRadius: resolvedRadius,
-          overflow: "hidden",
-        };
+    const hasPerCornerProp =
+      topLeftRadius !== undefined ||
+      topRightRadius !== undefined ||
+      bottomRightRadius !== undefined ||
+      bottomLeftRadius !== undefined;
+    const hasExplicitRadiusProp = cornerRadius !== undefined || hasPerCornerProp;
+    const containerRadiusStyle: ViewStyle =
+      allowAsymmetricCorners || hasPerCornerProp
+        ? {
+            borderTopLeftRadius: topLeftRadius ?? resolvedRadius,
+            borderTopRightRadius: topRightRadius ?? resolvedRadius,
+            borderBottomRightRadius: bottomRightRadius ?? resolvedRadius,
+            borderBottomLeftRadius: bottomLeftRadius ?? resolvedRadius,
+            overflow: "hidden",
+          }
+        : hasExplicitRadiusProp
+          ? {
+              borderRadius: resolvedRadius,
+              overflow: "hidden",
+            }
+          : {
+              overflow: "hidden",
+            };
     const nextDepth = headerScrim ? depth : depth + 1;
 
     return (
       <GlassPanelDepthContext value={nextDepth}>
-        <View ref={ref} {...props} className={className} style={[containerRadiusStyle, style]}>
-          <T3GlassSurfaceView
-            pointerEvents="none"
-            collapsable={false}
-            tuningGroup={tuningGroup}
-            backdropChannel={nested ? "none" : backdropChannel}
-            nested={nested}
-            sampleSiblingScopes={sampleSiblingScopes}
-            headerScrim={headerScrim}
-            allowAsymmetricCorners={allowAsymmetricCorners}
-            cornerRadius={resolvedRadius}
-            topLeftRadius={topLeftRadius}
-            topRightRadius={topRightRadius}
-            bottomRightRadius={bottomRightRadius}
-            bottomLeftRadius={bottomLeftRadius}
-            tintColor={nativeArgbColor(resolvedTint)}
-            fallbackColor={nativeArgbColor(resolvedFallback)}
-            rimColor={nativeArgbColor(resolvedRim)}
-            blurRadius={blurRadius}
-            refraction={refraction}
-            dispersion={dispersion}
-            bendReachScale={bendReachScale}
-            shaderRimShine={shaderRimShine}
-            saturation={saturation}
-            style={StyleSheet.absoluteFill}
-          />
+        <ThemedAndroidGlassSurfaceView
+          {...props}
+          ref={ref ? handleAndroidNativeRef : undefined}
+          collapsable={false}
+          className={className}
+          tuningGroup={tuningGroup}
+          backdropChannel={nested ? "none" : backdropChannel}
+          nested={nested}
+          sampleSiblingScopes={sampleSiblingScopes}
+          headerScrim={headerScrim}
+          allowAsymmetricCorners={allowAsymmetricCorners}
+          followStyleBorderRadius
+          cornerRadius={resolvedRadius}
+          topLeftRadius={topLeftRadius}
+          topRightRadius={topRightRadius}
+          bottomRightRadius={bottomRightRadius}
+          bottomLeftRadius={bottomLeftRadius}
+          tintColor={nativeArgbColor(resolvedTint)}
+          fallbackColor={nativeArgbColor(resolvedFallback)}
+          rimColor={nativeArgbColor(resolvedRim)}
+          blurRadius={blurRadius}
+          refraction={refraction}
+          dispersion={dispersion}
+          bendReachScale={bendReachScale}
+          shaderRimShine={shaderRimShine}
+          saturation={saturation}
+          style={[containerRadiusStyle, style]}
+        >
           {children}
-        </View>
+        </ThemedAndroidGlassSurfaceView>
       </GlassPanelDepthContext>
     );
   }

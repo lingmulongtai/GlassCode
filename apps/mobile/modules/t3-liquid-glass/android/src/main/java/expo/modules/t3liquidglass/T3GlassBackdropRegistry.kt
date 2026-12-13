@@ -1,6 +1,7 @@
 package expo.modules.t3liquidglass
 
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -8,8 +9,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.Choreographer
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewParent
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
@@ -18,7 +21,15 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 internal data class BlurredWallpaperKey(
   val wallpaperVersion: Long,
@@ -87,15 +98,389 @@ internal class BlurredWallpaperCache<TEntry : Any>(
   }
 }
 
+internal const val GLASS_MIN_INVERTIBLE_DET = 1e-6f
+
+internal data class GlassIntRect(
+  val left: Int = 0,
+  val top: Int = 0,
+  val right: Int = 0,
+  val bottom: Int = 0,
+) {
+  val width: Int
+    get() = (right - left).coerceAtLeast(0)
+
+  val height: Int
+    get() = (bottom - top).coerceAtLeast(0)
+
+  val isEmpty: Boolean
+    get() = right <= left || bottom <= top
+
+  fun overlaps(other: GlassIntRect): Boolean =
+    !isEmpty &&
+      !other.isEmpty &&
+      left < other.right &&
+      right > other.left &&
+      top < other.bottom &&
+      bottom > other.top
+
+  fun overlaps(ox: Int, oy: Int, ow: Int, oh: Int): Boolean =
+    !isEmpty &&
+      ow > 0 &&
+      oh > 0 &&
+      left < ox + ow &&
+      right > ox &&
+      top < oy + oh &&
+      bottom > oy
+}
+
+internal data class GlassTransformKey(
+  val m0: Int = 2048,
+  val m1: Int = 0,
+  val m2: Int = 0,
+  val m3: Int = 0,
+  val m4: Int = 2048,
+  val m5: Int = 0,
+  val m6: Int = 0,
+  val m7: Int = 0,
+  val m8: Int = 2048,
+) {
+  companion object {
+    fun fromMatrixValues(m: FloatArray): GlassTransformKey =
+      GlassTransformKey(
+        m0 = (m[0] * 2048f).roundToInt(),
+        m1 = (m[1] * 2048f).roundToInt(),
+        m2 = (m[2] * 4f).roundToInt(),
+        m3 = (m[3] * 2048f).roundToInt(),
+        m4 = (m[4] * 2048f).roundToInt(),
+        m5 = (m[5] * 4f).roundToInt(),
+        m6 = (m[6] * 4096f).roundToInt(),
+        m7 = (m[7] * 4096f).roundToInt(),
+        m8 = (m[8] * 2048f).roundToInt(),
+      )
+  }
+}
+
+internal data class GlassViewTransformNode(
+  val left: Float = 0f,
+  val top: Float = 0f,
+  val scrollX: Float = 0f,
+  val scrollY: Float = 0f,
+  val translationX: Float = 0f,
+  val translationY: Float = 0f,
+  val scaleX: Float = 1f,
+  val scaleY: Float = 1f,
+  val rotationDeg: Float = 0f,
+  val pivotX: Float = 0f,
+  val pivotY: Float = 0f,
+  val alpha: Float = 1f,
+)
+
+internal fun setIdentityMatrix3x3(out: FloatArray) {
+  out[0] = 1f; out[1] = 0f; out[2] = 0f
+  out[3] = 0f; out[4] = 1f; out[5] = 0f
+  out[6] = 0f; out[7] = 0f; out[8] = 1f
+}
+
+internal fun multiplyMatrix3x3(a: FloatArray, b: FloatArray, out: FloatArray) {
+  val r0 = a[0] * b[0] + a[1] * b[3] + a[2] * b[6]
+  val r1 = a[0] * b[1] + a[1] * b[4] + a[2] * b[7]
+  val r2 = a[0] * b[2] + a[1] * b[5] + a[2] * b[8]
+  val r3 = a[3] * b[0] + a[4] * b[3] + a[5] * b[6]
+  val r4 = a[3] * b[1] + a[4] * b[4] + a[5] * b[7]
+  val r5 = a[3] * b[2] + a[4] * b[5] + a[5] * b[8]
+  val r6 = a[6] * b[0] + a[7] * b[3] + a[8] * b[6]
+  val r7 = a[6] * b[1] + a[7] * b[4] + a[8] * b[7]
+  val r8 = a[6] * b[2] + a[7] * b[5] + a[8] * b[8]
+  out[0] = r0; out[1] = r1; out[2] = r2
+  out[3] = r3; out[4] = r4; out[5] = r5
+  out[6] = r6; out[7] = r7; out[8] = r8
+}
+
+internal fun localNodeMatrix3x3(node: GlassViewTransformNode, out: FloatArray) {
+  val rad = node.rotationDeg.toDouble() * (PI / 180.0)
+  val c = cos(rad).toFloat()
+  val s = sin(rad).toFloat()
+  val m0 = c * node.scaleX
+  val m1 = -s * node.scaleY
+  val m3 = s * node.scaleX
+  val m4 = c * node.scaleY
+  out[0] = m0
+  out[1] = m1
+  out[2] = node.translationX + node.pivotX - (m0 * node.pivotX + m1 * node.pivotY)
+  out[3] = m3
+  out[4] = m4
+  out[5] = node.translationY + node.pivotY - (m3 * node.pivotX + m4 * node.pivotY)
+  out[6] = 0f
+  out[7] = 0f
+  out[8] = 1f
+}
+
+/**
+ * Composes a root-to-leaf View hierarchy into a 3x3 view->window matrix matching Android's
+ * View.transformMatrixToGlobal, and returns the accumulated alpha product along the chain.
+ */
+internal fun composeHierarchyTransform(
+  rootToLeaf: List<GlassViewTransformNode>,
+  outMatrix: FloatArray,
+): Float {
+  setIdentityMatrix3x3(outMatrix)
+  if (rootToLeaf.isEmpty()) return 1f
+  val step = FloatArray(9)
+  val local = FloatArray(9)
+  var alphaProduct = 1f
+  for (i in rootToLeaf.indices) {
+    val node = rootToLeaf[i]
+    alphaProduct *= if (node.alpha.isFinite()) node.alpha.coerceIn(0f, 1f) else 1f
+    val tx = node.left - if (i > 0) rootToLeaf[i - 1].scrollX else 0f
+    val ty = node.top - if (i > 0) rootToLeaf[i - 1].scrollY else 0f
+    if (tx != 0f || ty != 0f) {
+      setIdentityMatrix3x3(step)
+      step[2] = tx
+      step[5] = ty
+      multiplyMatrix3x3(outMatrix, step, outMatrix)
+    }
+    localNodeMatrix3x3(node, local)
+    multiplyMatrix3x3(outMatrix, local, outMatrix)
+  }
+  return alphaProduct
+}
+
+internal fun invertMatrix3x3(src: FloatArray, dst: FloatArray): Boolean {
+  val a = src[0]; val b = src[1]; val c = src[2]
+  val d = src[3]; val e = src[4]; val f = src[5]
+  val g = src[6]; val h = src[7]; val i = src[8]
+
+  val c00 = e * i - f * h
+  val c01 = -(d * i - f * g)
+  val c02 = d * h - e * g
+  val det = a * c00 + b * c01 + c * c02
+  if (!det.isFinite() || abs(det) < GLASS_MIN_INVERTIBLE_DET) {
+    return false
+  }
+  val invDet = 1f / det
+  val r0 = c00 * invDet
+  val r1 = -(b * i - c * h) * invDet
+  val r2 = (b * f - c * e) * invDet
+  val r3 = c01 * invDet
+  val r4 = (a * i - c * g) * invDet
+  val r5 = -(a * f - c * d) * invDet
+  val r6 = c02 * invDet
+  val r7 = -(a * h - b * g) * invDet
+  val r8 = (a * e - b * d) * invDet
+  if (
+    !r0.isFinite() || !r1.isFinite() || !r2.isFinite() ||
+    !r3.isFinite() || !r4.isFinite() || !r5.isFinite() ||
+    !r6.isFinite() || !r7.isFinite() || !r8.isFinite()
+  ) {
+    return false
+  }
+  dst[0] = r0; dst[1] = r1; dst[2] = r2
+  dst[3] = r3; dst[4] = r4; dst[5] = r5
+  dst[6] = r6; dst[7] = r7; dst[8] = r8
+  return true
+}
+
+internal fun isIdentityLinearTransform(m: FloatArray): Boolean =
+  abs(m[0] - 1f) <= 0.0005f &&
+    abs(m[1]) <= 0.0005f &&
+    abs(m[3]) <= 0.0005f &&
+    abs(m[4] - 1f) <= 0.0005f &&
+    abs(m[6]) <= 0.00001f &&
+    abs(m[7]) <= 0.00001f &&
+    abs(m[8] - 1f) <= 0.0005f
+
+internal fun mapPoint3x3(m: FloatArray, x: Float, y: Float, out: FloatArray): Boolean {
+  val w = m[6] * x + m[7] * y + m[8]
+  if (!w.isFinite() || abs(w) < GLASS_MIN_INVERTIBLE_DET) return false
+  val invW = 1f / w
+  out[0] = (m[0] * x + m[1] * y + m[2]) * invW
+  out[1] = (m[3] * x + m[4] * y + m[5]) * invW
+  return out[0].isFinite() && out[1].isFinite()
+}
+
+internal fun computeTransformedWindowBounds(m: FloatArray, width: Float, height: Float): GlassIntRect {
+  if (width <= 0f || height <= 0f) return GlassIntRect()
+  val pt = FloatArray(2)
+  var minX = Float.POSITIVE_INFINITY
+  var minY = Float.POSITIVE_INFINITY
+  var maxX = Float.NEGATIVE_INFINITY
+  var maxY = Float.NEGATIVE_INFINITY
+  val xs = floatArrayOf(0f, width, width, 0f)
+  val ys = floatArrayOf(0f, 0f, height, height)
+  for (idx in 0 until 4) {
+    if (!mapPoint3x3(m, xs[idx], ys[idx], pt)) return GlassIntRect()
+    minX = min(minX, pt[0])
+    minY = min(minY, pt[1])
+    maxX = max(maxX, pt[0])
+    maxY = max(maxY, pt[1])
+  }
+  if (!minX.isFinite() || !minY.isFinite() || !maxX.isFinite() || !maxY.isFinite()) {
+    return GlassIntRect()
+  }
+  return GlassIntRect(
+    left = floor(minX.toDouble()).toInt(),
+    top = floor(minY.toDouble()).toInt(),
+    right = ceil(maxX.toDouble()).toInt(),
+    bottom = ceil(maxY.toDouble()).toInt(),
+  )
+}
+
+internal fun computeViewToWindowMatrix(
+  view: View,
+  outMatrix: Matrix,
+  outValues: FloatArray,
+  rootWindowLocation: IntArray,
+): Float {
+  outMatrix.reset()
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    view.transformMatrixToGlobal(outMatrix)
+  } else {
+    accumulateViewToWindowMatrixLegacy(view, outMatrix)
+  }
+  var alphaProduct = view.alpha.coerceIn(0f, 1f)
+  var rootView: View = view
+  while (true) {
+    val parentView = rootView.parent as? View ?: break
+    alphaProduct *= parentView.alpha.coerceIn(0f, 1f)
+    rootView = parentView
+  }
+  // Align with getLocationInWindow() if ViewRootImpl pans the window (e.g. adjustPan).
+  rootView.getLocationInWindow(rootWindowLocation)
+  val rootDeltaX = rootWindowLocation[0] - rootView.left
+  val rootDeltaY = rootWindowLocation[1] - rootView.top
+  if (rootDeltaX != 0 || rootDeltaY != 0) {
+    outMatrix.postTranslate(rootDeltaX.toFloat(), rootDeltaY.toFloat())
+  }
+  outMatrix.getValues(outValues)
+  return alphaProduct
+}
+
+private fun accumulateViewToWindowMatrixLegacy(view: View, outMatrix: Matrix) {
+  val parentView = view.parent as? View
+  if (parentView != null) {
+    accumulateViewToWindowMatrixLegacy(parentView, outMatrix)
+    outMatrix.preTranslate(-parentView.scrollX.toFloat(), -parentView.scrollY.toFloat())
+  }
+  outMatrix.preTranslate(view.left.toFloat(), view.top.toFloat())
+  val vm = view.matrix
+  if (!vm.isIdentity) {
+    outMatrix.preConcat(vm)
+  }
+}
+
+/**
+ * Orders child indices in Android ViewGroup painter's order: ascending Z (elevation + translationZ),
+ * breaking ties by child index. On React Native 0.88 Fabric, zIndex is already sorted into child order.
+ */
+internal fun resolveChildDrawingOrder(
+  childCount: Int,
+  zOf: (Int) -> Float,
+): IntArray {
+  if (childCount <= 0) return IntArray(0)
+  var sorted = true
+  var prevZ = zOf(0)
+  for (i in 1 until childCount) {
+    val z = zOf(i)
+    if (z < prevZ) {
+      sorted = false
+      break
+    }
+    prevZ = z
+  }
+  if (sorted) {
+    return IntArray(childCount) { it }
+  }
+  val indices = Array(childCount) { it }
+  indices.sortWith(compareBy<Int> { zOf(it) }.thenBy { it })
+  return IntArray(childCount) { indices[it] }
+}
+
+/**
+ * Compares painter's order of two nodes in the same tree:
+ * negative if [a] draws before [b], positive if after, 0 if identical/ancestor/unrelated.
+ */
+internal fun <TNode : Any> compareNodeDrawOrder(
+  a: TNode,
+  b: TNode,
+  parentOf: (TNode) -> TNode?,
+  childDrawingPosition: (parent: TNode, child: TNode) -> Int,
+): Int {
+  if (a === b) return 0
+  val pathA = ArrayList<TNode>(16)
+  var cur: TNode? = a
+  while (cur != null) {
+    pathA.add(cur)
+    cur = parentOf(cur)
+  }
+  val pathB = ArrayList<TNode>(16)
+  cur = b
+  while (cur != null) {
+    pathB.add(cur)
+    cur = parentOf(cur)
+  }
+  var ia = pathA.size - 1
+  var ib = pathB.size - 1
+  if (ia < 0 || ib < 0 || pathA[ia] !== pathB[ib]) return 0
+  while (ia >= 0 && ib >= 0 && pathA[ia] === pathB[ib]) {
+    ia -= 1
+    ib -= 1
+  }
+  if (ia < 0 || ib < 0) return 0
+  val lca = pathA[ia + 1]
+  val posA = childDrawingPosition(lca, pathA[ia])
+  val posB = childDrawingPosition(lca, pathB[ib])
+  if (posA < 0 || posB < 0) return 0
+  return posA.compareTo(posB)
+}
+
+internal fun childDrawingPosition(parent: ViewGroup, child: View): Int {
+  val count = parent.childCount
+  var childIndex = -1
+  for (i in 0 until count) {
+    if (parent.getChildAt(i) === child) {
+      childIndex = i
+      break
+    }
+  }
+  if (childIndex < 0) return -1
+  val targetZ = child.z
+  var position = 0
+  for (i in 0 until count) {
+    if (i == childIndex) continue
+    val other = parent.getChildAt(i) ?: continue
+    val otherZ = other.z
+    if (otherZ < targetZ || (otherZ == targetZ && i < childIndex)) {
+      position += 1
+    }
+  }
+  return position
+}
+
+internal fun compareViewDrawOrder(a: View, b: View): Int =
+  compareNodeDrawOrder(
+    a = a,
+    b = b,
+    parentOf = { it.parent as? View },
+    childDrawingPosition = { parent, child ->
+      val group = parent as? ViewGroup ?: return@compareNodeDrawOrder -1
+      childDrawingPosition(group, child)
+    },
+  )
+
 enum class GlassBackdropChannel {
   NONE,
   WALLPAPER,
-  CONTENT;
+  CONTENT,
+  BENEATH;
+
+  val samplesContent: Boolean
+    get() = this == CONTENT || this == BENEATH
 
   companion object {
     fun fromKey(key: String?): GlassBackdropChannel = when (key?.lowercase()) {
       "wallpaper" -> WALLPAPER
       "content" -> CONTENT
+      "beneath" -> BENEATH
       else -> NONE
     }
   }
@@ -193,18 +578,34 @@ internal inline fun <TNode : Any> hasAncestorNode(
 }
 
 /**
- * Scopes a CONTENT consumer may sample: never one that contains the consumer (it would record
- * itself), and never a scope nested in another sampled scope, whose snapshot already includes it.
+ * Scopes a CONTENT/BENEATH consumer may sample: never one that contains the consumer (self-sample),
+ * never one inside the consumer's own subtree, never one drawn strictly after the consumer, and
+ * never a scope nested in another sampled scope whose snapshot already includes it.
  */
 internal inline fun <TScope : Any> sampleableContentScopes(
   scopes: Iterable<TScope>,
   containsConsumer: (TScope) -> Boolean,
   isAncestorScope: (ancestor: TScope, scope: TScope) -> Boolean,
   canDraw: (TScope) -> Boolean,
+  isConsumerAncestorOfScope: (TScope) -> Boolean = { false },
+  isDrawnAfterConsumer: (TScope) -> Boolean = { false },
+  drawOrderComparator: Comparator<TScope>? = null,
 ): List<TScope> {
-  val candidates = scopes.filter { !containsConsumer(it) && canDraw(it) }
+  val candidates = scopes.filter {
+    !containsConsumer(it) &&
+      !isConsumerAncestorOfScope(it) &&
+      !isDrawnAfterConsumer(it) &&
+      canDraw(it)
+  }
   if (candidates.size < 2) return candidates
-  return candidates.filter { scope -> candidates.none { it !== scope && isAncestorScope(it, scope) } }
+  val deduped = candidates.filter { scope ->
+    candidates.none { it !== scope && isAncestorScope(it, scope) }
+  }
+  return if (drawOrderComparator != null && deduped.size > 1) {
+    deduped.sortedWith(drawOrderComparator)
+  } else {
+    deduped
+  }
 }
 
 /**
@@ -252,7 +653,11 @@ object T3GlassBackdropRegistry {
 
     internal class ListenerEntry(
       val callback: () -> Unit,
+      val beforeDrawCallback: ((dirtySource: View?) -> Unit)? = null,
+      val consumerView: View? = null,
       @Volatile var visible: Boolean = true,
+      @Volatile var needsScopeSnapshot: Boolean = true,
+      @Volatile var needsInScopeUpdates: Boolean = false,
       @Volatile var hasBounds: Boolean = false,
       @Volatile var left: Int = 0,
       @Volatile var top: Int = 0,
@@ -296,6 +701,16 @@ object T3GlassBackdropRegistry {
         }
       }
 
+      fun setSamplingRoles(needsScopeSnapshot: Boolean, needsInScopeUpdates: Boolean) {
+        if (disposed) return
+        val gainedSnapshotNeed = !entry.needsScopeSnapshot && needsScopeSnapshot
+        entry.needsScopeSnapshot = needsScopeSnapshot
+        entry.needsInScopeUpdates = needsInScopeUpdates
+        if (gainedSnapshotNeed && entry.visible) {
+          slot.onVisibleListenerAdded()
+        }
+      }
+
       fun setVisible(visible: Boolean) {
         if (disposed || entry.visible == visible) return
         entry.visible = visible
@@ -314,9 +729,23 @@ object T3GlassBackdropRegistry {
 
     private val listeners = CopyOnWriteArrayList<ListenerEntry>()
 
-    fun registerConsumer(visible: Boolean = true, listener: () -> Unit): ConsumerRegistration {
+    fun registerConsumer(
+      visible: Boolean = true,
+      consumerView: View? = null,
+      needsScopeSnapshot: Boolean = true,
+      needsInScopeUpdates: Boolean = false,
+      beforeDrawCallback: ((dirtySource: View?) -> Unit)? = null,
+      listener: () -> Unit,
+    ): ConsumerRegistration {
       val hadVisible = hasVisibleListeners()
-      val entry = ListenerEntry(callback = listener, visible = visible)
+      val entry = ListenerEntry(
+        callback = listener,
+        beforeDrawCallback = beforeDrawCallback,
+        consumerView = consumerView,
+        visible = visible,
+        needsScopeSnapshot = needsScopeSnapshot,
+        needsInScopeUpdates = needsInScopeUpdates,
+      )
       listeners.add(entry)
       if (visible) {
         if (renderNode == null && (channel != GlassBackdropChannel.CONTENT || activeContentScopes.isEmpty())) {
@@ -355,6 +784,70 @@ object T3GlassBackdropRegistry {
       return false
     }
 
+    fun hasVisibleSnapshotListenersForScope(scope: T3GlassBackdropScopeView): Boolean {
+      val scopeToken = scope.windowToken
+      val scopeBounds = scope.publishedWindowBounds
+      for (entry in listeners) {
+        if (!entry.visible || !entry.needsScopeSnapshot) continue
+        if (scopeToken != null && entry.windowToken != null && entry.windowToken != scopeToken) {
+          continue
+        }
+        val consumer = entry.consumerView
+        if (consumer != null && (isDescendantOf(consumer, scope) || isDescendantOf(scope, consumer))) {
+          continue
+        }
+        if (
+          !scopeBounds.isEmpty &&
+          entry.hasBounds &&
+          (
+            scopeBounds.left >= entry.right ||
+              scopeBounds.right <= entry.left ||
+              scopeBounds.top >= entry.bottom ||
+              scopeBounds.bottom <= entry.top
+            )
+        ) {
+          continue
+        }
+        return true
+      }
+      return false
+    }
+
+    fun hasVisibleInScopeListenersForScope(scope: View): Boolean {
+      val scopeToken = scope.windowToken
+      for (entry in listeners) {
+        if (!entry.visible || !entry.needsInScopeUpdates) continue
+        if (scopeToken != null && entry.windowToken != null && entry.windowToken != scopeToken) {
+          continue
+        }
+        val consumer = entry.consumerView ?: continue
+        if (isDescendantOf(consumer, scope)) {
+          return true
+        }
+      }
+      return false
+    }
+
+    fun hasVisibleAsyncOnlyListeners(): Boolean {
+      for (entry in listeners) {
+        if (entry.visible && entry.beforeDrawCallback == null) return true
+      }
+      return false
+    }
+
+    internal fun notifyBeforeDraw(
+      dirtySource: View? = null,
+      predicate: (ListenerEntry) -> Boolean,
+    ) {
+      for (entry in listeners) {
+        if (!entry.visible) continue
+        val beforeDraw = entry.beforeDrawCallback ?: continue
+        if (predicate(entry)) {
+          beforeDraw(dirtySource)
+        }
+      }
+    }
+
     fun intersectsVisibleConsumer(
       left: Int,
       top: Int,
@@ -367,6 +860,48 @@ object T3GlassBackdropRegistry {
         if (!entry.visible) continue
         if (scopeWindowToken != null && entry.windowToken != null && entry.windowToken != scopeWindowToken) {
           continue
+        }
+        if (!entry.hasBounds) return true
+        if (left < entry.right && right > entry.left && top < entry.bottom && bottom > entry.top) {
+          return true
+        }
+      }
+      return false
+    }
+
+    fun intersectsVisibleConsumerForScope(
+      left: Int,
+      top: Int,
+      right: Int,
+      bottom: Int,
+      scopeWindowToken: Any?,
+      scope: View,
+      dirtySource: View?,
+      snapshotOnly: Boolean,
+    ): Boolean {
+      if (right <= left || bottom <= top) return false
+      for (entry in listeners) {
+        if (!entry.visible) continue
+        if (scopeWindowToken != null && entry.windowToken != null && entry.windowToken != scopeWindowToken) {
+          continue
+        }
+        val consumer = entry.consumerView
+        val insideScope = consumer != null && isDescendantOf(consumer, scope)
+        if (snapshotOnly) {
+          if (!entry.needsScopeSnapshot || insideScope) continue
+          if (consumer != null && isDescendantOf(scope, consumer)) continue
+        } else {
+          if (!insideScope || !entry.needsInScopeUpdates) continue
+          if (dirtySource != null) {
+            if (
+              dirtySource === consumer ||
+              isDescendantOf(dirtySource, consumer) ||
+              isDescendantOf(consumer, dirtySource) ||
+              compareViewDrawOrder(dirtySource, consumer) > 0
+            ) {
+              continue
+            }
+          }
         }
         if (!entry.hasBounds) return true
         if (left < entry.right && right > entry.left && top < entry.bottom && bottom > entry.top) {
@@ -508,6 +1043,8 @@ object T3GlassBackdropRegistry {
         canvas.drawRenderNode(pair.cachedLayerNode)
         canvas.restore()
         true
+      }.onFailure {
+        Log.e(LOG_TAG, "Failed to draw pre-blurred wallpaper RenderNode", it)
       }.getOrDefault(false)
     }
 
@@ -524,6 +1061,8 @@ object T3GlassBackdropRegistry {
         canvas.drawRenderNode(node)
         canvas.restore()
         true
+      }.onFailure {
+        Log.e(LOG_TAG, "Failed to draw wallpaper RenderNode", it)
       }.getOrDefault(false)
     }
   }
@@ -536,6 +1075,10 @@ object T3GlassBackdropRegistry {
   private val mainHandler by lazy {
     Handler(Looper.getMainLooper())
   }
+
+  // Prevents nested glass views from re-recording lenses when drawn as prior-sibling backdrop.
+  @Volatile
+  internal var isRecordingPriorSiblingBackdrop: Boolean = false
 
   @Volatile
   private var contentFrameCallbackScheduled = false
@@ -673,11 +1216,59 @@ object T3GlassBackdropRegistry {
       }
     }
 
-  private fun sampleableScopes(
-    consumerWindowX: Int,
-    consumerWindowY: Int,
-    consumerWidth: Int,
-    consumerHeight: Int,
+  fun notifyWallpaperChangingBeforeDraw() {
+    wallpaper.notifyBeforeDraw { true }
+  }
+
+  fun notifyContentChangingBeforeDraw(
+    scope: T3GlassBackdropScopeView,
+    dirtySource: View? = null,
+  ) {
+    val scopeToken = scope.windowToken
+    val scopeBounds = scope.publishedWindowBounds
+    content.notifyBeforeDraw(dirtySource = dirtySource) { entry ->
+      if (scopeToken != null && entry.windowToken != null && entry.windowToken != scopeToken) {
+        return@notifyBeforeDraw false
+      }
+      if (!scopeBounds.isEmpty && entry.hasBounds) {
+        if (
+          scopeBounds.left >= entry.right ||
+          scopeBounds.right <= entry.left ||
+          scopeBounds.top >= entry.bottom ||
+          scopeBounds.bottom <= entry.top
+        ) {
+          return@notifyBeforeDraw false
+        }
+      }
+      val consumer = entry.consumerView ?: return@notifyBeforeDraw true
+      if (dirtySource === consumer || isDescendantOf(scope, consumer)) {
+        return@notifyBeforeDraw false
+      }
+      if (isDescendantOf(consumer, scope)) {
+        if (!entry.needsInScopeUpdates) return@notifyBeforeDraw false
+        if (dirtySource != null) {
+          if (
+            isDescendantOf(dirtySource, consumer) ||
+            isDescendantOf(consumer, dirtySource) ||
+            compareViewDrawOrder(dirtySource, consumer) > 0
+          ) {
+            return@notifyBeforeDraw false
+          }
+        }
+        return@notifyBeforeDraw true
+      }
+      compareViewDrawOrder(scope, consumer) <= 0
+    }
+  }
+
+  fun hasVisibleSnapshotListeners(scope: T3GlassBackdropScopeView): Boolean =
+    content.hasVisibleSnapshotListenersForScope(scope)
+
+  fun hasVisibleInScopeListeners(scope: T3GlassBackdropScopeView): Boolean =
+    content.hasVisibleInScopeListenersForScope(scope)
+
+  internal fun findSampleableScopes(
+    consumerBounds: GlassIntRect,
     consumerWindowToken: Any?,
     consumerView: View?,
   ): List<T3GlassBackdropScopeView> =
@@ -687,13 +1278,35 @@ object T3GlassBackdropRegistry {
       isAncestorScope = { ancestor, scope -> isDescendantOf(scope, ancestor) },
       canDraw = { scope ->
         scope.canDrawIntoBackdrop(
-          consumerWindowX,
-          consumerWindowY,
-          consumerWidth,
-          consumerHeight,
-          consumerWindowToken,
+          consumerWindowX = consumerBounds.left,
+          consumerWindowY = consumerBounds.top,
+          consumerWidth = consumerBounds.width,
+          consumerHeight = consumerBounds.height,
+          consumerWindowToken = consumerWindowToken,
         )
       },
+      isConsumerAncestorOfScope = { scope -> consumerView != null && isDescendantOf(scope, consumerView) },
+      isDrawnAfterConsumer = { scope -> consumerView != null && compareViewDrawOrder(scope, consumerView) > 0 },
+      drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
+    )
+
+  private fun sampleableScopes(
+    consumerWindowX: Int,
+    consumerWindowY: Int,
+    consumerWidth: Int,
+    consumerHeight: Int,
+    consumerWindowToken: Any?,
+    consumerView: View?,
+  ): List<T3GlassBackdropScopeView> =
+    findSampleableScopes(
+      consumerBounds = GlassIntRect(
+        left = consumerWindowX,
+        top = consumerWindowY,
+        right = consumerWindowX + consumerWidth,
+        bottom = consumerWindowY + consumerHeight,
+      ),
+      consumerWindowToken = consumerWindowToken,
+      consumerView = consumerView,
     )
 
   fun hasDrawableContent(
@@ -712,6 +1325,19 @@ object T3GlassBackdropRegistry {
       consumerHeight,
       consumerWindowToken,
       consumerView,
+    ).isNotEmpty()
+  }
+
+  internal fun hasDrawableContent(
+    consumerBounds: GlassIntRect,
+    consumerWindowToken: Any?,
+    consumerView: View? = null,
+  ): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    return findSampleableScopes(
+      consumerBounds = consumerBounds,
+      consumerWindowToken = consumerWindowToken,
+      consumerView = consumerView,
     ).isNotEmpty()
   }
 
@@ -750,6 +1376,22 @@ object T3GlassBackdropRegistry {
     return anyDrawn
   }
 
+  internal fun drawContentIntoWindowCanvas(
+    canvas: Canvas,
+    scopes: List<T3GlassBackdropScopeView>,
+    consumerBounds: GlassIntRect,
+    consumerWindowToken: Any?,
+  ): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || scopes.isEmpty()) return false
+    var anyDrawn = false
+    for (scope in scopes) {
+      if (scope.drawSnapshotIntoWindowCanvas(canvas, consumerBounds, consumerWindowToken)) {
+        anyDrawn = true
+      }
+    }
+    return anyDrawn
+  }
+
   @Volatile
   var activeHeaderWindowY: Int = 0
     private set
@@ -782,10 +1424,11 @@ object T3GlassBackdropRegistry {
 
   fun slotFor(channel: GlassBackdropChannel): Slot? = when (channel) {
     GlassBackdropChannel.WALLPAPER -> wallpaper
-    GlassBackdropChannel.CONTENT -> content
+    GlassBackdropChannel.CONTENT, GlassBackdropChannel.BENEATH -> content
     GlassBackdropChannel.NONE -> null
   }
 
+  private const val LOG_TAG = "T3GlassBackdrop"
   private const val MAX_CACHED_BLUR_VARIANTS = 3
   private const val MAX_CACHED_BLUR_EDGE = 4096
 }

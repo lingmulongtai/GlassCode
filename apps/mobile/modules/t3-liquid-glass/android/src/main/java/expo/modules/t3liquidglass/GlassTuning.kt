@@ -1,6 +1,7 @@
 package expo.modules.t3liquidglass
 
 import org.json.JSONObject
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 enum class GlassSurfaceGroup {
@@ -132,6 +133,43 @@ data class GlassMaterial(
   val tint: Float,
   val reach: Float,
 )
+
+internal const val GLASS_ALPHA_QUANTUM_STEPS = 64
+
+/** Quantizes accumulated view alpha [0..1] to 1/64 steps for stable cache keys. */
+internal fun quantizeGlassAlpha(alpha: Float): Int {
+  if (!alpha.isFinite()) return GLASS_ALPHA_QUANTUM_STEPS
+  return (alpha.coerceIn(0f, 1f) * GLASS_ALPHA_QUANTUM_STEPS)
+    .roundToInt()
+    .coerceIn(0, GLASS_ALPHA_QUANTUM_STEPS)
+}
+
+/** Hermite smoothstep on [0..1] with zero slope at both ends. */
+internal fun glassSmoothstep(t: Float): Float {
+  if (!t.isFinite()) return 1f
+  val c = t.coerceIn(0f, 1f)
+  return c * c * (3f - 2f * c)
+}
+
+/**
+ * Scales optical parameters by accumulated alpha so fading glass materializes cleanly from
+ * the live backdrop instead of ghosting two offset images.
+ */
+internal fun materializeGlassMaterial(material: GlassMaterial, alpha: Float): GlassMaterial {
+  val a = if (alpha.isFinite()) alpha.coerceIn(0f, 1f) else 1f
+  if (a >= 1f) return material
+  val eased = glassSmoothstep(a)
+  return GlassMaterial(
+    frost = material.frost * eased,
+    bend = material.bend * eased,
+    dispersion = material.dispersion * eased,
+    rim = material.rim * eased,
+    shine = material.shine * eased,
+    saturation = 1f + (material.saturation - 1f) * eased,
+    tint = material.tint * a,
+    reach = material.reach,
+  )
+}
 
 /** Matches CodexBar-android v0.16.6 Liquid Glass default material presets. */
 data class GlassStyle(

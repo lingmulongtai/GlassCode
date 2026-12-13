@@ -103,6 +103,8 @@ class GlassLens {
       } else {
         lens
       }
+    }.onFailure {
+      Log.e("T3GlassLens", "Failed to build AGSL lens RenderEffect; falling back to blur", it)
     }.getOrNull() ?: return if (blur > 0f) {
       RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
     } else {
