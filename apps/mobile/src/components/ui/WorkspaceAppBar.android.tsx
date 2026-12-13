@@ -37,10 +37,7 @@ import { GlassSurface } from "./GlassSurface";
 import { buildAndroidOverflowMenu, splitAndroidHeaderActions } from "./headerMenu.android";
 import { usePaneRole } from "./Pane";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
-import {
-  useAndroidSplitHeaderEdges,
-  useAndroidSplitHeaderRadii,
-} from "./splitHeaderCorners";
+import { useAndroidSplitHeaderEdges, useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
 
 const NOOP_SUBSCRIBE = () => () => {};
 

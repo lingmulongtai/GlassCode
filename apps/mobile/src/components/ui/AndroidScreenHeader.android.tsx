@@ -15,10 +15,7 @@ import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassSurface } from "./GlassSurface";
 import { buildAndroidOverflowMenu, splitAndroidHeaderActions } from "./headerMenu.android";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
-import {
-  useAndroidSplitHeaderEdges,
-  useAndroidSplitHeaderRadii,
-} from "./splitHeaderCorners";
+import { useAndroidSplitHeaderEdges, useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 export interface AndroidHeaderAction {
