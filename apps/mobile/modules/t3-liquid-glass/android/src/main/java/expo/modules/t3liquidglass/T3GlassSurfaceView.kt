@@ -27,7 +27,6 @@ import java.lang.reflect.Method
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -1228,10 +1227,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedStyleRevision == styleRevision &&
           cachedPropRevision == localPropRevision &&
           cachedVeilColor == effectiveVeilColor &&
-          (!canPreBlurWallpaper || cachedUsedPreBlurredWallpaper)
+          (canPreBlurWallpaper || !cachedUsedPreBlurredWallpaper)
 
+      var usedPreBlurredWallpaper = cachedUsedPreBlurredWallpaper
       if (!cacheMatches) {
-        var usedPreBlurredWallpaper = false
+        usedPreBlurredWallpaper = false
         node.setPosition(0, 0, width, sliceH)
         val recording = node.beginRecording(width, sliceH)
         val drawn = try {
@@ -1308,72 +1308,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           return@runCatching false
         }
 
-        val lensBlurPx = if (usedPreBlurredWallpaper) 0f else frostPx
-        val effectMatches =
-          cachedEffectValid &&
-            cachedEffectW == w &&
-            cachedEffectH == h &&
-            cachedEffectTl == corners.topLeft &&
-            cachedEffectTr == corners.topRight &&
-            cachedEffectBr == corners.bottomRight &&
-            cachedEffectBl == corners.bottomLeft &&
-            cachedEffectDensity == density &&
-            cachedEffectReach == material.reach &&
-            cachedEffectBlur == lensBlurPx &&
-            cachedEffectAlphaQuantized == quantizedAlpha &&
-            cachedEffectStyleRevision == styleRevision &&
-            cachedEffectPropRevision == localPropRevision &&
-            cachedEffectSliceH == sliceH &&
-            cachedEffectSliceTop == sliceTop
-
-        if (!effectMatches) {
-          val activeLens = lens
-          val renderEffect = if (
-            activeLens != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            shouldUseAgslLens(material)
-          ) {
-            activeLens.androidEffect(
-              width = w,
-              height = h,
-              topLeft = corners.topLeft,
-              topRight = corners.topRight,
-              bottomRight = corners.bottomRight,
-              bottomLeft = corners.bottomLeft,
-              blur = lensBlurPx,
-              bend = material.bend,
-              dispersion = material.dispersion,
-              rimShine = material.shine,
-              saturation = material.saturation,
-              density = density,
-              nodeHeight = sliceH.toFloat(),
-              coordOffsetY = sliceTop.toFloat(),
-              reach = material.reach,
-            )
-          } else if (lensBlurPx > 0f) {
-            RenderEffect.createBlurEffect(lensBlurPx, lensBlurPx, Shader.TileMode.CLAMP)
-          } else {
-            null
-          }
-          cachedRenderEffect = renderEffect
-          cachedEffectW = w
-          cachedEffectH = h
-          cachedEffectTl = corners.topLeft
-          cachedEffectTr = corners.topRight
-          cachedEffectBr = corners.bottomRight
-          cachedEffectBl = corners.bottomLeft
-          cachedEffectDensity = density
-          cachedEffectReach = material.reach
-          cachedEffectBlur = lensBlurPx
-          cachedEffectAlphaQuantized = quantizedAlpha
-          cachedEffectStyleRevision = styleRevision
-          cachedEffectPropRevision = localPropRevision
-          cachedEffectSliceH = sliceH
-          cachedEffectSliceTop = sliceTop
-          cachedEffectValid = true
-          node.setRenderEffect(renderEffect)
-        }
-
         cachedLensTransformKey = transformKey
         cachedLensAlphaQuantized = quantizedAlpha
         cachedLensW = width
@@ -1389,6 +1323,74 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedVeilColor = effectiveVeilColor
         cachedUsedPreBlurredWallpaper = usedPreBlurredWallpaper
         cachedLensValid = true
+      }
+
+      // Evaluate RenderEffect outside display-list recording so live borderRadius animations
+      // update the AGSL SDF on the same frame without re-recording the backdrop RenderNode.
+      val lensBlurPx = if (usedPreBlurredWallpaper) 0f else frostPx
+      val effectMatches =
+        cachedEffectValid &&
+          cachedEffectW == w &&
+          cachedEffectH == h &&
+          cachedEffectTl == corners.topLeft &&
+          cachedEffectTr == corners.topRight &&
+          cachedEffectBr == corners.bottomRight &&
+          cachedEffectBl == corners.bottomLeft &&
+          cachedEffectDensity == density &&
+          cachedEffectReach == material.reach &&
+          cachedEffectBlur == lensBlurPx &&
+          cachedEffectAlphaQuantized == quantizedAlpha &&
+          cachedEffectStyleRevision == styleRevision &&
+          cachedEffectPropRevision == localPropRevision &&
+          cachedEffectSliceH == sliceH &&
+          cachedEffectSliceTop == sliceTop
+
+      if (!effectMatches) {
+        val activeLens = lens
+        val renderEffect = if (
+          activeLens != null &&
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+          shouldUseAgslLens(material)
+        ) {
+          activeLens.androidEffect(
+            width = w,
+            height = h,
+            topLeft = corners.topLeft,
+            topRight = corners.topRight,
+            bottomRight = corners.bottomRight,
+            bottomLeft = corners.bottomLeft,
+            blur = lensBlurPx,
+            bend = material.bend,
+            dispersion = material.dispersion,
+            rimShine = material.shine,
+            saturation = material.saturation,
+            density = density,
+            nodeHeight = sliceH.toFloat(),
+            coordOffsetY = sliceTop.toFloat(),
+            reach = material.reach,
+          )
+        } else if (lensBlurPx > 0f) {
+          RenderEffect.createBlurEffect(lensBlurPx, lensBlurPx, Shader.TileMode.CLAMP)
+        } else {
+          null
+        }
+        cachedRenderEffect = renderEffect
+        cachedEffectW = w
+        cachedEffectH = h
+        cachedEffectTl = corners.topLeft
+        cachedEffectTr = corners.topRight
+        cachedEffectBr = corners.bottomRight
+        cachedEffectBl = corners.bottomLeft
+        cachedEffectDensity = density
+        cachedEffectReach = material.reach
+        cachedEffectBlur = lensBlurPx
+        cachedEffectAlphaQuantized = quantizedAlpha
+        cachedEffectStyleRevision = styleRevision
+        cachedEffectPropRevision = localPropRevision
+        cachedEffectSliceH = sliceH
+        cachedEffectSliceTop = sliceTop
+        cachedEffectValid = true
+        node.setRenderEffect(renderEffect)
       }
 
       canvas.save()
