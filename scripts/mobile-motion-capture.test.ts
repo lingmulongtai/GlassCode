@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest";
 
 import {
+  IDLE_FRAME_MAX_THRESHOLD,
   MOTION_SCENARIO_NAMES,
   analyzeGlassLogcat,
   buildContactSheetFfmpegArgs,
@@ -10,12 +11,15 @@ import {
   computeMotionWindow,
   decodeXmlEntities,
   describeUiNode,
+  evaluateIdleFrameProbes,
   findUiCenter,
   findUiNodes,
+  formatGfxInfoCell,
   isEmulatorLockActive,
   parseBounds,
   parseEmulatorLock,
   parseFfmpegVideoInfo,
+  parseGfxInfo,
   parseUiAutomatorXml,
   renderMotionCaptureSummary,
   scaleRoiToPixels,
@@ -204,6 +208,79 @@ it("parses shared emulator locks and respects the 45-minute TTL", () => {
   assert.equal(isEmulatorLockActive(staleOther, "V", now), false);
 });
 
+it("parses dumpsys gfxinfo metrics and flags idle repaint loops above threshold", () => {
+  const sampleGfx = [
+    "Applications Graphics Acceleration Info:",
+    "** Graphics info for pid 8123 [com.lingmulongtai.glasscode] **",
+    "Stats since: 123456789ns",
+    "Total frames rendered: 128",
+    "Janky frames: 6 (4.69%)",
+    "Janky frames (legacy): 4 (3.12%)",
+    "50th percentile: 6ms",
+    "90th percentile: 12ms",
+    "95th percentile: 15ms",
+    "99th percentile: 24ms",
+  ].join("\n");
+
+  const stats = parseGfxInfo(sampleGfx);
+  assert.deepStrictEqual(stats, {
+    parsed: true,
+    totalFrames: 128,
+    jankyFrames: 6,
+    jankyPercent: 4.69,
+    p50Ms: 6,
+    p90Ms: 12,
+    p95Ms: 15,
+    p99Ms: 24,
+  });
+  assert.equal(formatGfxInfoCell(stats), "4.7% (6/128), p90 12ms / p99 24ms");
+  assert.equal(formatGfxInfoCell(undefined), "—");
+
+  const emptyStats = parseGfxInfo("No process found");
+  assert.equal(emptyStats.parsed, false);
+  assert.equal(formatGfxInfoCell(emptyStats), "—");
+
+  const passAudit = evaluateIdleFrameProbes([
+    {
+      screen: "thread-composer",
+      status: "ok",
+      totalFrames: 0,
+      threshold: IDLE_FRAME_MAX_THRESHOLD,
+      exceeded: false,
+    },
+    {
+      screen: "home-floating-nav",
+      status: "ok",
+      totalFrames: 10,
+      threshold: IDLE_FRAME_MAX_THRESHOLD,
+      exceeded: false,
+    },
+  ]);
+  assert.equal(passAudit.repaintLoopDetected, false);
+  assert.equal(passAudit.failingScreens.length, 0);
+
+  const failAudit = evaluateIdleFrameProbes([
+    {
+      screen: "thread-composer",
+      status: "ok",
+      totalFrames: 2,
+      threshold: IDLE_FRAME_MAX_THRESHOLD,
+      exceeded: false,
+    },
+    {
+      screen: "settings-appearance-switches",
+      status: "ok",
+      totalFrames: 287,
+      threshold: IDLE_FRAME_MAX_THRESHOLD,
+      exceeded: false,
+    },
+  ]);
+  assert.equal(failAudit.repaintLoopDetected, true);
+  assert.equal(failAudit.failingScreens.length, 1);
+  assert.equal(failAudit.failingScreens[0]?.screen, "settings-appearance-switches");
+  assert.equal(failAudit.failingScreens[0]?.exceeded, true);
+});
+
 it("parses CLI options, strips JAVA_TOOL_OPTIONS, and renders summary markdown", () => {
   const opts = parseMotionCliArgs(
     [
@@ -258,7 +335,44 @@ it("parses CLI options, strips JAVA_TOOL_OPTIONS, and renders summary markdown",
     generatedAtIso: "2026-12-14T05:00:00.000Z",
     logcatFile: "logcat-glass.txt",
     logcat: analyzeGlassLogcat(""),
+    idleAudit: evaluateIdleFrameProbes([
+      {
+        screen: "thread-composer",
+        status: "ok",
+        totalFrames: 1,
+        threshold: IDLE_FRAME_MAX_THRESHOLD,
+        exceeded: false,
+      },
+      {
+        screen: "home-floating-nav",
+        status: "ok",
+        totalFrames: 42,
+        threshold: IDLE_FRAME_MAX_THRESHOLD,
+        exceeded: true,
+      },
+    ]),
     results: [
+      {
+        name: "feed-scroll",
+        status: "ok",
+        targetFound: true,
+        targetDetail: '"feed" @ (540,1200)',
+        frames: 48,
+        durationMs: 2600,
+        jank: {
+          parsed: true,
+          totalFrames: 110,
+          jankyFrames: 5,
+          jankyPercent: 4.55,
+          p50Ms: 7,
+          p90Ms: 14,
+          p95Ms: 18,
+          p99Ms: 29,
+        },
+        sheets: ["feed-scroll/sheet-01.png"],
+        slowMp4: "feed-scroll/slow.mp4",
+        rawMp4: "feed-scroll/raw.mp4",
+      },
       {
         name: "header-menu",
         status: "ok",
@@ -273,6 +387,10 @@ it("parses CLI options, strips JAVA_TOOL_OPTIONS, and renders summary markdown",
     ],
   });
   assert.equal(summary.includes("PASS — 0 AGSL lens shader compile errors"), true);
+  assert.equal(summary.includes("## Idle Frame Repaint Audit"), true);
+  assert.equal(summary.includes("Continuous repaint loop detected"), true);
+  assert.equal(summary.includes("home-floating-nav=42"), true);
+  assert.equal(summary.includes("4.5% (5/110), p90 14ms / p99 29ms"), true);
   assert.equal(summary.includes("[sheet-01.png](header-menu/sheet-01.png)"), true);
   assert.equal(summary.includes("[slow.mp4](header-menu/slow.mp4)"), true);
   assert.equal(summary.includes("[raw.mp4](header-menu/raw.mp4)"), true);

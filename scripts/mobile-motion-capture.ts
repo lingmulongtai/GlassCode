@@ -8,6 +8,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off globalFetch:off - Host-side Android emulator, ADB, and ffmpeg automation uses Node subprocess, fetch, and timing APIs directly.
 
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -46,14 +47,19 @@ import {
   buildExtractFramesFfmpegArgs,
   buildSlowMoFfmpegArgs,
   computeMotionWindow,
+  evaluateIdleFrameProbes,
   findUiNode,
+  formatGfxInfoCell,
   isEmulatorLockActive,
   parseEmulatorLock,
   parseFfmpegVideoInfo,
+  parseGfxInfo,
   parseUiAutomatorXml,
   renderMotionCaptureSummary,
   scaleRoiToPixels,
   selectMotionScenarios,
+  type GfxInfoStats,
+  type IdleFrameProbeResult,
   type MotionDriver,
   type MotionScenarioDefinition,
   type MotionScenarioName,
@@ -434,24 +440,46 @@ async function createWindowsCmakeInitScript(
     () => true,
     () => false,
   );
-  if (!has331) return null;
+  const repoHash = NodeCrypto.createHash("sha1").update(REPO_ROOT).digest("hex").slice(0, 8);
+  // Keep an `android` segment in the short root so expo-modules-autolinking's `/.android./` guard passes.
+  const shortBuildRoot = NodePath.join(NodeOS.tmpdir(), "t3gb", repoHash, "android").replace(
+    /\\/g,
+    "/",
+  );
+  const initScriptPath = NodePath.join(tempDir, "windows-android-fixes.gradle");
+  const cmakeOverride = has331 ? `        ext.externalNativeBuild.cmake.version = "3.31.6"\n` : "";
 
-  const initScriptPath = NodePath.join(tempDir, "force-cmake-3.31.6.gradle");
+  // Relocate deep pnpm node_modules subproject build/cxx outputs under a short temp root to avoid
+  // Windows 260-char MAX_PATH failures on prefab_command.bat, and force CMake 3.31.6 when installed.
   await NodeFSP.writeFile(
     initScriptPath,
-    `allprojects {
+    `def shortBuildRoot = "${shortBuildRoot}"
+
+gradle.beforeProject { proj ->
+  def absPath = proj.projectDir.absolutePath.replace("\\\\", "/")
+  if (proj.path != ":app" && absPath.contains("/node_modules/")) {
+    def safeName = proj.name.replaceAll("[^A-Za-z0-9._-]", "_")
+    proj.layout.buildDirectory.set(new File(shortBuildRoot, safeName + "/b"))
+  }
+}
+
+allprojects {
   plugins.withId("com.android.library") {
+    def absPath = project.projectDir.absolutePath.replace("\\\\", "/")
+    def isNodeModule = absPath.contains("/node_modules/")
+    def safeName = project.name.replaceAll("[^A-Za-z0-9._-]", "_")
     androidComponents.finalizeDsl { ext ->
       if (ext.externalNativeBuild.cmake.path != null) {
-        ext.externalNativeBuild.cmake.version = "3.31.6"
+${cmakeOverride}        if (isNodeModule) {
+          ext.externalNativeBuild.cmake.buildStagingDirectory = new File(shortBuildRoot, safeName + "/c")
+        }
       }
     }
   }
   plugins.withId("com.android.application") {
     androidComponents.finalizeDsl { ext ->
       if (ext.externalNativeBuild.cmake.path != null) {
-        ext.externalNativeBuild.cmake.version = "3.31.6"
-      }
+${cmakeOverride}      }
     }
   }
 }
@@ -501,18 +529,29 @@ async function buildAndroidApk(input: {
 
   await cleanStaleWindowsCxxDirs();
   const initScript = await createWindowsCmakeInitScript(input.sdkRoot, input.tempDir);
-  const gradlew = NodeProcess.platform === "win32" ? "gradlew.bat" : "./gradlew";
+  const androidDir = NodePath.join(MOBILE_ROOT, "android");
   const gradleArgs = [
     ...(initScript ? ["-I", initScript] : []),
     "app:assembleDebug",
     `-PreactNativeArchitectures=${input.abi}`,
   ];
   log(`Building Android debug APK for ABI=${input.abi}...`);
-  await runCommand(gradlew, gradleArgs, {
-    cwd: NodePath.join(MOBILE_ROOT, "android"),
-    env: buildEnv,
-    shell: NodeProcess.platform === "win32",
-  });
+  if (NodeProcess.platform === "win32") {
+    const gradlewPath = NodePath.join(androidDir, "gradlew.bat");
+    await runCommand(
+      NodeProcess.env.ComSpec ?? "cmd.exe",
+      ["/d", "/c", gradlewPath, ...gradleArgs],
+      {
+        cwd: androidDir,
+        env: buildEnv,
+      },
+    );
+  } else {
+    await runCommand("./gradlew", gradleArgs, {
+      cwd: androidDir,
+      env: buildEnv,
+    });
+  }
   return ANDROID_APK_PATH;
 }
 
@@ -548,24 +587,38 @@ async function warmAndroidMetroBundle(port: number): Promise<void> {
 
 async function acquireEmulatorLock(lockFile: string, agent: string): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(lockFile), { recursive: true });
+  const wantFile = NodePath.join(NodePath.dirname(lockFile), `emulator.want-${agent}`);
   const deadline = Date.now() + 45 * 60 * 1_000;
-  while (true) {
-    const existingText = await NodeFSP.readFile(lockFile, "utf8").catch(() => null);
-    const existing = existingText !== null ? parseEmulatorLock(existingText) : null;
-    if (!isEmulatorLockActive(existing, agent, Date.now())) {
-      await NodeFSP.writeFile(lockFile, `${agent} ${new Date().toISOString()}\n`, "utf8");
-      log(`Acquired emulator lock ${lockFile} for agent ${agent}.`);
-      return;
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(
-        `Timed out waiting for emulator lock ${lockFile} held by agent ${existing?.agent ?? "unknown"} since ${existing?.timestampIso ?? "unknown"}.`,
+  let wantCreated = false;
+  try {
+    while (true) {
+      const existingText = await NodeFSP.readFile(lockFile, "utf8").catch(() => null);
+      const existing = existingText !== null ? parseEmulatorLock(existingText) : null;
+      if (!isEmulatorLockActive(existing, agent, Date.now())) {
+        await NodeFSP.writeFile(lockFile, `${agent} ${new Date().toISOString()}\n`, "utf8");
+        log(`Acquired emulator lock ${lockFile} for agent ${agent}.`);
+        return;
+      }
+      if (!wantCreated) {
+        await NodeFSP.writeFile(wantFile, `${agent} ${new Date().toISOString()}\n`, "utf8").catch(
+          () => undefined,
+        );
+        wantCreated = true;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Timed out waiting for emulator lock ${lockFile} held by agent ${existing?.agent ?? "unknown"} since ${existing?.timestampIso ?? "unknown"}.`,
+        );
+      }
+      log(
+        `Emulator lock held by agent ${existing?.agent} (${existing?.timestampIso}); retrying in 15s...`,
       );
+      await delay(15_000);
     }
-    log(
-      `Emulator lock held by agent ${existing?.agent} (${existing?.timestampIso}); retrying in 15s...`,
-    );
-    await delay(15_000);
+  } finally {
+    if (wantCreated) {
+      await NodeFSP.rm(wantFile, { force: true }).catch(() => undefined);
+    }
   }
 }
 
@@ -742,13 +795,14 @@ async function dumpUiHierarchy(adb: string, serial: string): Promise<ReadonlyArr
 function createMotionDriver(input: {
   readonly adb: string;
   readonly serial: string;
+  readonly androidPackage: string;
   readonly screenSize: ScreenSize;
   readonly isTablet: boolean;
 }): MotionDriver {
   const runAdb = (args: ReadonlyArray<string>) =>
     execStdoutStrict(input.adb, ["-s", input.serial, ...args]).then(() => undefined);
 
-  return {
+  const driver: MotionDriver = {
     screenSize: input.screenSize,
     isTablet: input.isTablet,
     dumpUi: () => dumpUiHierarchy(input.adb, input.serial),
@@ -781,9 +835,30 @@ function createMotionDriver(input: {
       runAdb(["shell", "input", "keycombination", ...keys.map((key) => String(key))]).catch(
         () => undefined,
       ),
+    resetGfxInfo: () =>
+      execOutput(input.adb, [
+        "-s",
+        input.serial,
+        "shell",
+        "dumpsys",
+        "gfxinfo",
+        input.androidPackage,
+        "reset",
+      ]).then(() => undefined),
+    readGfxInfo: () =>
+      execOutput(input.adb, [
+        "-s",
+        input.serial,
+        "shell",
+        "dumpsys",
+        "gfxinfo",
+        input.androidPackage,
+      ]).then((result) => parseGfxInfo(result.stdout)),
+    navigateToScreen: (screen) => navigateToStartScreen(driver, screen),
     sleep: delay,
     log,
   };
+  return driver;
 }
 
 async function prepareDeviceForMotion(input: {
@@ -1221,10 +1296,10 @@ function formatDryRunPlan(options: MotionCliOptions): string {
         sampleScreen.width,
         sampleScreen.height,
       );
-      const cropLabel = crop
-        ? `crop ${crop.width}x${crop.height}+${crop.x}+${crop.y}`
-        : "full frame";
-      return `  ${String(index + 1).padStart(2, " ")}. ${scenario.name.padEnd(23)} [${scenario.startScreen.padEnd(8)}] (${cropLabel}) — ${scenario.description}`;
+      const modeLabel = scenario.skipScreenRecord
+        ? "gfxinfo idle audit"
+        : `${crop ? `crop ${crop.width}x${crop.height}+${crop.x}+${crop.y}` : "full frame"}${scenario.captureJank ? ", +gfxinfo jank" : ""}`;
+      return `  ${String(index + 1).padStart(2, " ")}. ${scenario.name.padEnd(23)} [${scenario.startScreen.padEnd(8)}] (${modeLabel}) — ${scenario.description}`;
     }),
     "",
   ];
@@ -1302,8 +1377,24 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
   let lockHeld = false;
   let displayModified = false;
   let shaderAuditFailed = false;
+  let idleAuditFailed = false;
 
   try {
+    const apkPath = options.skipBuild
+      ? await NodeFSP.access(ANDROID_APK_PATH).then(
+          () => ANDROID_APK_PATH,
+          () => {
+            throw new Error(`--skip-build specified, but ${ANDROID_APK_PATH} does not exist.`);
+          },
+        )
+      : await buildAndroidApk({
+          abi: options.abi,
+          variant: options.variant,
+          sdkRoot,
+          skipPrebuild: options.skipPrebuild,
+          tempDir: tempRoot,
+        });
+
     if (options.lockFile) {
       await acquireEmulatorLock(options.lockFile, options.agent);
       lockHeld = true;
@@ -1328,21 +1419,6 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
       await waitForPort(options.metroPort, "Metro", 90_000);
       await warmAndroidMetroBundle(options.metroPort);
     }
-
-    const apkPath = options.skipBuild
-      ? await NodeFSP.access(ANDROID_APK_PATH).then(
-          () => ANDROID_APK_PATH,
-          () => {
-            throw new Error(`--skip-build specified, but ${ANDROID_APK_PATH} does not exist.`);
-          },
-        )
-      : await buildAndroidApk({
-          abi: options.abi,
-          variant: options.variant,
-          sdkRoot,
-          skipPrebuild: options.skipPrebuild,
-          tempDir: tempRoot,
-        });
 
     const device = await ensureAndroidDevice({
       adb,
@@ -1423,16 +1499,15 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
     const driver = createMotionDriver({
       adb,
       serial: deviceSerial,
+      androidPackage: appId.androidPackage,
       screenSize,
       isTablet: options.tablet,
     });
     await waitForSeededAppReady(driver);
 
     const results: ScenarioRunResult[] = [];
+    const idleProbes: IdleFrameProbeResult[] = [];
     for (const scenario of scenarios) {
-      const scenarioDir = NodePath.join(outDir, scenario.name);
-      await NodeFSP.rm(scenarioDir, { recursive: true, force: true });
-      await NodeFSP.mkdir(scenarioDir, { recursive: true });
       log(`--- Scenario: ${scenario.name} ---`);
 
       const positioned = await navigateToStartScreen(driver, scenario.startScreen);
@@ -1470,6 +1545,92 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
         }
       }
 
+      if (scenario.skipScreenRecord) {
+        const startedAtMs = Date.now();
+        try {
+          const outcome = await scenario.run(driver, {
+            markActionStart: async () => undefined,
+            markActionEnd: async () => undefined,
+          });
+          if (scenario.cleanup) {
+            await scenario.cleanup(driver).catch(() => undefined);
+          }
+          const durationMs = Math.max(0, Date.now() - startedAtMs);
+          if (outcome.idleProbes) {
+            idleProbes.push(...outcome.idleProbes);
+          }
+          const audit = outcome.idleProbes ? evaluateIdleFrameProbes(outcome.idleProbes) : null;
+          if (outcome.status === "skipped") {
+            log(`SKIP ${scenario.name}: ${outcome.reason ?? "target missing"}`);
+            results.push({
+              name: scenario.name,
+              status: "skipped",
+              targetFound: outcome.targetFound,
+              targetDetail: outcome.targetDetail,
+              ...(outcome.reason ? { reason: outcome.reason } : {}),
+              frames: 0,
+              durationMs,
+              ...(audit ? { idleProbes: audit.probes } : {}),
+              sheets: [],
+            });
+            continue;
+          }
+          const maxIdleFrames = audit
+            ? Math.max(0, ...audit.probes.map((probe) => probe.totalFrames))
+            : 0;
+          if (audit?.repaintLoopDetected) {
+            const offenders = audit.failingScreens
+              .map((probe) => `${probe.screen}=${probe.totalFrames}`)
+              .join(", ");
+            log(`FAIL ${scenario.name}: idle repaint loop detected (${offenders}).`);
+            results.push({
+              name: scenario.name,
+              status: "failed",
+              targetFound: outcome.targetFound,
+              targetDetail: outcome.targetDetail,
+              reason: `Idle repaint loop (> ${audit.threshold} frames/5s): ${offenders}`,
+              frames: maxIdleFrames,
+              durationMs,
+              idleProbes: audit.probes,
+              sheets: [],
+            });
+          } else {
+            log(`OK ${scenario.name}: ${outcome.targetDetail} (${durationMs}ms).`);
+            results.push({
+              name: scenario.name,
+              status: "ok",
+              targetFound: outcome.targetFound,
+              targetDetail: outcome.targetDetail,
+              frames: maxIdleFrames,
+              durationMs,
+              ...(audit ? { idleProbes: audit.probes } : {}),
+              sheets: [],
+            });
+          }
+        } catch (error) {
+          if (scenario.cleanup) {
+            await scenario.cleanup(driver).catch(() => undefined);
+          }
+          const message = error instanceof Error ? error.message : String(error);
+          log(`FAIL ${scenario.name}: ${message}`);
+          results.push({
+            name: scenario.name,
+            status: "failed",
+            targetFound: false,
+            targetDetail: scenario.name,
+            reason: message,
+            frames: 0,
+            durationMs: Math.max(0, Date.now() - startedAtMs),
+            sheets: [],
+          });
+        }
+        continue;
+      }
+
+      const scenarioDir = NodePath.join(outDir, scenario.name);
+      await NodeFSP.rm(scenarioDir, { recursive: true, force: true });
+      await NodeFSP.mkdir(scenarioDir, { recursive: true });
+
       const recording = await startScreenRecording({
         adb,
         serial: deviceSerial,
@@ -1477,15 +1638,22 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
       });
       let actionStartMs = 600;
       let actionEndMs = 2_500;
+      let capturedJank: GfxInfoStats | undefined;
       const rawPath = NodePath.join(scenarioDir, "raw.mp4");
 
       try {
         const outcome = await scenario.run(driver, {
-          markActionStart: () => {
+          markActionStart: async () => {
+            if (scenario.captureJank) {
+              await driver.resetGfxInfo();
+            }
             actionStartMs = Math.max(0, Date.now() - recording.startedAtMs);
           },
-          markActionEnd: () => {
+          markActionEnd: async () => {
             actionEndMs = Math.max(actionStartMs + 200, Date.now() - recording.startedAtMs);
+            if (scenario.captureJank) {
+              capturedJank = await driver.readGfxInfo();
+            }
           },
         });
         await recording.stopAndPull(rawPath);
@@ -1519,8 +1687,9 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
           actionEndMs,
           fps: options.fps,
         });
+        const jankSummary = capturedJank?.parsed ? `, jank=${formatGfxInfoCell(capturedJank)}` : "";
         log(
-          `OK ${scenario.name}: ${processed.frames} frames across ${processed.sheets.length} sheet(s), ${processed.durationMs}ms.`,
+          `OK ${scenario.name}: ${processed.frames} frames across ${processed.sheets.length} sheet(s), ${processed.durationMs}ms${jankSummary}.`,
         );
         results.push({
           name: scenario.name,
@@ -1529,6 +1698,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
           targetDetail: outcome.targetDetail,
           frames: processed.frames,
           durationMs: processed.durationMs,
+          ...(capturedJank ? { jank: capturedJank } : {}),
           sheets: processed.sheets.map((file) => `${scenario.name}/${file}`),
           slowMp4: `${scenario.name}/slow.mp4`,
           rawMp4: `${scenario.name}/raw.mp4`,
@@ -1553,6 +1723,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
       }
     }
 
+    const idleAudit = idleProbes.length > 0 ? evaluateIdleFrameProbes(idleProbes) : null;
     const logcatRaw = await execOutput(adb, ["-s", deviceSerial, "logcat", "-d", "-v", "time"]);
     const logcatAnalysis = analyzeGlassLogcat(logcatRaw.stdout, appId.androidPackage);
     const logcatFile = "logcat-glass.txt";
@@ -1576,6 +1747,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
       results,
       logcat: logcatAnalysis,
       logcatFile,
+      idleAudit,
     });
     await NodeFSP.writeFile(NodePath.join(outDir, "summary.md"), summaryMarkdown, "utf8");
     log(`Wrote summary to ${NodePath.join(outDir, "summary.md")}`);
@@ -1587,6 +1759,17 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
           [...logcatAnalysis.shaderErrors, ...logcatAnalysis.fatalErrors]
             .slice(0, 10)
             .map((line) => `  ${line}`)
+            .join("\n") +
+          "\n",
+      );
+    }
+
+    if (idleAudit?.repaintLoopDetected) {
+      idleAuditFailed = true;
+      NodeProcess.stderr.write(
+        `\n[motion:mobile] ERROR: Idle frame repaint audit FAILED (threshold <= ${idleAudit.threshold} frames / 5s)!\n` +
+          idleAudit.failingScreens
+            .map((probe) => `  ${probe.screen}: ${probe.totalFrames} frames rendered while idle`)
             .join("\n") +
           "\n",
       );
@@ -1635,8 +1818,12 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
     }
   }
 
-  if (shaderAuditFailed) {
-    throw new Error("Glass shader/runtime audit failed; see logcat-glass.txt and summary.md.");
+  if (shaderAuditFailed || idleAuditFailed) {
+    const reasons = [
+      shaderAuditFailed ? "glass shader/runtime audit failed (see logcat-glass.txt)" : null,
+      idleAuditFailed ? "idle repaint loop detected (> 10 frames/5s; see summary.md)" : null,
+    ].filter(Boolean);
+    throw new Error(`Motion capture audit failed: ${reasons.join("; ")}.`);
   }
 }
 

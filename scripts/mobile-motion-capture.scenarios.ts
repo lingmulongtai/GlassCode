@@ -15,7 +15,10 @@ export const MOTION_SCENARIO_NAMES = [
   "tab-switch",
   "push-pop",
   "settings-scroll",
+  "idle-frames",
 ] as const;
+
+export const IDLE_FRAME_MAX_THRESHOLD = 10;
 
 export type MotionScenarioName = (typeof MOTION_SCENARIO_NAMES)[number];
 
@@ -213,6 +216,33 @@ export interface EmulatorLockInfo {
   readonly timestampMs: number;
 }
 
+export interface GfxInfoStats {
+  readonly parsed: boolean;
+  readonly totalFrames: number;
+  readonly jankyFrames: number;
+  readonly jankyPercent: number;
+  readonly p50Ms: number | null;
+  readonly p90Ms: number | null;
+  readonly p95Ms: number | null;
+  readonly p99Ms: number | null;
+}
+
+export interface IdleFrameProbeResult {
+  readonly screen: string;
+  readonly status: "ok" | "skipped";
+  readonly totalFrames: number;
+  readonly threshold: number;
+  readonly exceeded: boolean;
+  readonly reason?: string;
+}
+
+export interface IdleFramesAudit {
+  readonly threshold: number;
+  readonly probes: ReadonlyArray<IdleFrameProbeResult>;
+  readonly repaintLoopDetected: boolean;
+  readonly failingScreens: ReadonlyArray<IdleFrameProbeResult>;
+}
+
 export interface ScenarioRunResult {
   readonly name: MotionScenarioName;
   readonly status: "ok" | "skipped" | "failed";
@@ -221,6 +251,8 @@ export interface ScenarioRunResult {
   readonly reason?: string;
   readonly frames: number;
   readonly durationMs: number;
+  readonly jank?: GfxInfoStats;
+  readonly idleProbes?: ReadonlyArray<IdleFrameProbeResult>;
   readonly sheets: ReadonlyArray<string>;
   readonly slowMp4?: string;
   readonly rawMp4?: string;
@@ -239,6 +271,7 @@ export interface MotionSummaryInput {
   readonly results: ReadonlyArray<ScenarioRunResult>;
   readonly logcat: GlassLogcatAnalysis;
   readonly logcatFile: string;
+  readonly idleAudit?: IdleFramesAudit | null;
 }
 
 export interface MotionDriver {
@@ -257,13 +290,16 @@ export interface MotionDriver {
   readonly typeText: (text: string) => Promise<void>;
   readonly keyevent: (key: string | number) => Promise<void>;
   readonly keycombination: (keys: ReadonlyArray<string | number>) => Promise<void>;
+  readonly resetGfxInfo: () => Promise<void>;
+  readonly readGfxInfo: () => Promise<GfxInfoStats>;
+  readonly navigateToScreen: (screen: "home" | "thread" | "settings") => Promise<boolean>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly log: (message: string) => void;
 }
 
 export interface ScenarioRecordingSession {
-  readonly markActionStart: () => void;
-  readonly markActionEnd: () => void;
+  readonly markActionStart: () => Promise<void>;
+  readonly markActionEnd: () => Promise<void>;
 }
 
 export interface ScenarioExecutionOutcome {
@@ -271,6 +307,7 @@ export interface ScenarioExecutionOutcome {
   readonly targetFound: boolean;
   readonly targetDetail: string;
   readonly reason?: string;
+  readonly idleProbes?: ReadonlyArray<IdleFrameProbeResult>;
 }
 
 export interface MotionScenarioDefinition {
@@ -281,6 +318,8 @@ export interface MotionScenarioDefinition {
   readonly tileWidth?: number;
   readonly leadInMs?: number;
   readonly tailMs?: number;
+  readonly captureJank?: boolean;
+  readonly skipScreenRecord?: boolean;
   readonly prepare?: (driver: MotionDriver) => Promise<ScenarioExecutionOutcome>;
   readonly run: (
     driver: MotionDriver,
@@ -724,6 +763,65 @@ export function isEmulatorLockActive(
   return nowMs - lock.timestampMs < ttlMs;
 }
 
+export function parseGfxInfo(output: string): GfxInfoStats {
+  const totalMatch = /Total frames rendered:\s*(\d+)/i.exec(output);
+  if (!totalMatch) {
+    return {
+      parsed: false,
+      totalFrames: 0,
+      jankyFrames: 0,
+      jankyPercent: 0,
+      p50Ms: null,
+      p90Ms: null,
+      p95Ms: null,
+      p99Ms: null,
+    };
+  }
+  const totalFrames = Number.parseInt(totalMatch[1] ?? "0", 10);
+  const jankyMatch = /^Janky frames:\s*(\d+)\s*\(([\d.]+)%\)/im.exec(output);
+  const jankyFrames = jankyMatch ? Number.parseInt(jankyMatch[1] ?? "0", 10) : 0;
+  const jankyPercent = jankyMatch ? Number.parseFloat(jankyMatch[2] ?? "0") : 0;
+  const parsePercentile = (label: string): number | null => {
+    const match = new RegExp(`${label} percentile:\\s*(\\d+)ms`, "i").exec(output);
+    return match ? Number.parseInt(match[1] ?? "0", 10) : null;
+  };
+  return {
+    parsed: true,
+    totalFrames,
+    jankyFrames,
+    jankyPercent,
+    p50Ms: parsePercentile("50th"),
+    p90Ms: parsePercentile("90th"),
+    p95Ms: parsePercentile("95th"),
+    p99Ms: parsePercentile("99th"),
+  };
+}
+
+export function evaluateIdleFrameProbes(
+  probes: ReadonlyArray<IdleFrameProbeResult>,
+  threshold = IDLE_FRAME_MAX_THRESHOLD,
+): IdleFramesAudit {
+  const normalized = probes.map((probe) => ({
+    ...probe,
+    threshold,
+    exceeded: probe.status === "ok" && probe.totalFrames > threshold,
+  }));
+  const failingScreens = normalized.filter((probe) => probe.exceeded);
+  return {
+    threshold,
+    probes: normalized,
+    repaintLoopDetected: failingScreens.length > 0,
+    failingScreens,
+  };
+}
+
+export function formatGfxInfoCell(jank: GfxInfoStats | undefined): string {
+  if (!jank || !jank.parsed) return "—";
+  const p90 = jank.p90Ms !== null ? `${jank.p90Ms}ms` : "—";
+  const p99 = jank.p99Ms !== null ? `${jank.p99Ms}ms` : "—";
+  return `${jank.jankyPercent.toFixed(1)}% (${jank.jankyFrames}/${jank.totalFrames}), p90 ${p90} / p99 ${p99}`;
+}
+
 export function renderMotionCaptureSummary(input: MotionSummaryInput): string {
   const lines: string[] = [
     "# Android Liquid Glass Motion Capture",
@@ -762,11 +860,45 @@ export function renderMotionCaptureSummary(input: MotionSummaryInput): string {
     );
   }
 
+  if (input.idleAudit && input.idleAudit.probes.length > 0) {
+    lines.push("## Idle Frame Repaint Audit", "");
+    if (input.idleAudit.repaintLoopDetected) {
+      const offenders = input.idleAudit.failingScreens
+        .map((probe) => `${probe.screen}=${probe.totalFrames}`)
+        .join(", ");
+      lines.push(
+        `> **FAIL:** Continuous repaint loop detected (threshold <= ${input.idleAudit.threshold} frames / 5s idle): ${offenders}.`,
+        "",
+      );
+    } else {
+      lines.push(
+        `PASS — All measured idle screens rendered <= ${input.idleAudit.threshold} frames over 5s without input.`,
+        "",
+      );
+    }
+    lines.push(
+      "| Screen | Status | Total Frames (5s) | Threshold | Verdict |",
+      "| --- | --- | ---: | ---: | --- |",
+    );
+    for (const probe of input.idleAudit.probes) {
+      const verdict =
+        probe.status === "skipped"
+          ? `skipped (${probe.reason ?? "unavailable"})`
+          : probe.exceeded
+            ? "FAIL (> threshold)"
+            : "PASS";
+      lines.push(
+        `| \`${probe.screen}\` | ${probe.status} | ${probe.status === "ok" ? probe.totalFrames : "—"} | <= ${probe.threshold} | ${verdict.replace(/\|/g, "\\|")} |`,
+      );
+    }
+    lines.push("");
+  }
+
   lines.push(
     "## Scenarios",
     "",
-    "| Scenario | Status | Target Found | Frames | Duration | Artifacts |",
-    "| --- | --- | --- | ---: | ---: | --- |",
+    "| Scenario | Status | Target Found | Frames | Duration | Jank (gfxinfo) | Artifacts |",
+    "| --- | --- | --- | ---: | ---: | --- | --- |",
   );
 
   for (const result of input.results) {
@@ -785,7 +917,7 @@ export function renderMotionCaptureSummary(input: MotionSummaryInput): string {
       ? `${result.targetFound ? "yes" : "no"} — ${result.reason}`
       : `${result.targetFound ? "yes" : "no"} (${result.targetDetail})`;
     lines.push(
-      `| \`${result.name}\` | ${result.status} | ${targetText.replace(/\|/g, "\\|")} | ${result.frames} | ${result.durationMs}ms | ${links.join(", ") || "—"} |`,
+      `| \`${result.name}\` | ${result.status} | ${targetText.replace(/\|/g, "\\|")} | ${result.frames} | ${result.durationMs}ms | ${formatGfxInfoCell(result.jank)} | ${links.join(", ") || "—"} |`,
     );
   }
 
@@ -862,6 +994,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
     startScreen: "thread",
     roi: () => ({ x: 0, y: 0, width: 1, height: 1 }),
     tileWidth: 220,
+    captureJank: true,
     run: async (driver, recording) => {
       const nodes = await driver.dumpUi();
       const target =
@@ -872,13 +1005,13 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       const bottomY = Math.round(driver.screenSize.height * 0.74);
 
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       // Fling toward older messages, pause briefly, then fling back down.
       await driver.swipe(cx, topY, cx, bottomY, 120);
       await driver.sleep(650);
       await driver.swipe(cx, bottomY, cx, topY, 120);
       await driver.sleep(750);
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: target !== null,
@@ -895,6 +1028,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         ? { x: 0.25, y: 0.35, width: 0.75, height: 0.65 }
         : { x: 0, y: 0.34, width: 1, height: 0.66 },
     tileWidth: 240,
+    captureJank: true,
     prepare: async (driver) => {
       const input = await findComposerInput(driver);
       if (!input) {
@@ -924,7 +1058,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         };
       }
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       // Type wrapped multi-line prose without pressing Enter so a turn is never submitted.
       await driver.typeText("Checking Android liquid glass composer expansion ");
       await driver.sleep(280);
@@ -936,7 +1070,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       await driver.sleep(500);
       await clearFocusedInput(driver);
       await driver.sleep(700);
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -969,12 +1103,12 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         };
       }
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       await driver.tap(input.bounds.cx, input.bounds.cy);
       await driver.sleep(950);
       await driver.keyevent("KEYCODE_BACK");
       await driver.sleep(850);
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -1002,7 +1136,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         };
       }
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       await driver.tap(trigger.bounds.cx, trigger.bounds.cy);
       await driver.sleep(650);
 
@@ -1032,7 +1166,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         Math.round(driver.screenSize.height * 0.22),
       );
       await driver.sleep(650);
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -1070,7 +1204,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         };
       }
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       await driver.tap(overflow.bounds.cx, overflow.bounds.cy);
       await driver.sleep(650);
 
@@ -1089,7 +1223,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         Math.round(driver.screenSize.height * 0.52),
       );
       await driver.sleep(650);
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -1165,7 +1299,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       const dragMidY = Math.round(driver.screenSize.height * 0.56);
 
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       await driver.tap(openSheetButton.bounds.cx, openSheetButton.bounds.cy);
       await driver.sleep(850);
 
@@ -1183,7 +1317,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         await driver.keyevent("KEYCODE_BACK");
       }
       await driver.sleep(750);
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -1265,7 +1399,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       }
 
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       await driver.tap(deleteItem.bounds.cx, deleteItem.bounds.cy);
       await driver.sleep(750);
 
@@ -1281,7 +1415,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         await driver.keyevent("KEYCODE_BACK");
       }
       await driver.sleep(650);
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -1352,7 +1486,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         };
       }
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       await driver.tap(settleItem.bounds.cx, settleItem.bounds.cy);
       await driver.sleep(900);
 
@@ -1364,7 +1498,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       } else {
         await driver.sleep(450);
       }
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -1408,7 +1542,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       }
 
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       if (secondTab) {
         await driver.tap(secondTab.bounds.cx, secondTab.bounds.cy);
         await driver.sleep(700);
@@ -1417,7 +1551,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       await driver.sleep(700);
       await driver.tap(chatsTab.bounds.cx, chatsTab.bounds.cy);
       await driver.sleep(750);
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -1449,7 +1583,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       }
 
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
       await driver.tap(threadRow.bounds.cx, threadRow.bounds.cy);
       await driver.sleep(950);
 
@@ -1464,7 +1598,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         await driver.keyevent("KEYCODE_BACK");
       }
       await driver.sleep(800);
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -1500,7 +1634,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       const foundDetails: string[] = [describeUiNode(appearanceRow)];
 
       await driver.sleep(600);
-      recording.markActionStart();
+      await recording.markActionStart();
 
       // Open Appearance so we scroll under the glass header and toggle the Liquid Glass switch.
       await driver.tap(appearanceRow.bounds.cx, appearanceRow.bounds.cy);
@@ -1562,7 +1696,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         }
       }
 
-      recording.markActionEnd();
+      await recording.markActionEnd();
       return {
         status: "ok",
         targetFound: true,
@@ -1580,6 +1714,141 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         await driver.tap(backBtn.bounds.cx, backBtn.bounds.cy);
         await driver.sleep(400);
       }
+    },
+  },
+  {
+    name: "idle-frames",
+    description:
+      "Measure idle Total frames rendered over 5s (dumpsys gfxinfo) on Thread, Settings (switches/segmented), and Home",
+    startScreen: "home",
+    roi: () => null,
+    skipScreenRecord: true,
+    run: async (driver) => {
+      const probes: IdleFrameProbeResult[] = [];
+      const cx = safeCenterX(driver.screenSize);
+      const lowerY = Math.round(driver.screenSize.height * 0.72);
+      const upperY = Math.round(driver.screenSize.height * 0.34);
+
+      const measureScreen = async (
+        screen: string,
+        navigate: () => Promise<boolean>,
+        afterMeasure?: () => Promise<void>,
+      ): Promise<void> => {
+        const reached = await navigate();
+        if (!reached) {
+          probes.push({
+            screen,
+            status: "skipped",
+            totalFrames: 0,
+            threshold: IDLE_FRAME_MAX_THRESHOLD,
+            exceeded: false,
+            reason: `Could not navigate to ${screen}.`,
+          });
+          return;
+        }
+        await driver.sleep(2_000);
+        await driver.resetGfxInfo();
+        await driver.sleep(5_000);
+        const stats = await driver.readGfxInfo();
+        if (afterMeasure) {
+          await afterMeasure().catch(() => undefined);
+        }
+        if (!stats.parsed) {
+          probes.push({
+            screen,
+            status: "skipped",
+            totalFrames: 0,
+            threshold: IDLE_FRAME_MAX_THRESHOLD,
+            exceeded: false,
+            reason: "dumpsys gfxinfo did not report Total frames rendered.",
+          });
+          return;
+        }
+        probes.push({
+          screen,
+          status: "ok",
+          totalFrames: stats.totalFrames,
+          threshold: IDLE_FRAME_MAX_THRESHOLD,
+          exceeded: stats.totalFrames > IDLE_FRAME_MAX_THRESHOLD,
+        });
+        driver.log(
+          `idle-frames [${screen}]: ${stats.totalFrames} frames in 5s (threshold <= ${IDLE_FRAME_MAX_THRESHOLD})`,
+        );
+      };
+
+      const navigateBack = async (): Promise<void> => {
+        const nodes = await driver.dumpUi();
+        const backBtn = findUiNode(nodes, {
+          contentDesc: /^Navigate up$/i,
+          maxY: Math.round(driver.screenSize.height * 0.25),
+        });
+        if (backBtn) {
+          await driver.tap(backBtn.bounds.cx, backBtn.bounds.cy);
+        } else {
+          await driver.keyevent("KEYCODE_BACK");
+        }
+        await driver.sleep(550);
+      };
+
+      await measureScreen("thread-composer", () => driver.navigateToScreen("thread"));
+
+      await measureScreen(
+        "settings-appearance-switches",
+        async () => {
+          if (!(await driver.navigateToScreen("settings"))) return false;
+          const nodes = await driver.dumpUi();
+          const appearanceRow = findUiNode(nodes, { textOrDesc: /^Appearance$/i });
+          if (!appearanceRow) return false;
+          await driver.tap(appearanceRow.bounds.cx, appearanceRow.bounds.cy);
+          await driver.sleep(750);
+          // Bring the Liquid Glass switches/sliders into view before settling for 2s.
+          await driver.swipe(cx, lowerY, cx, upperY, 260);
+          await driver.sleep(450);
+          return true;
+        },
+        navigateBack,
+      );
+
+      await measureScreen(
+        "settings-usage-segmented",
+        async () => {
+          if (!(await driver.navigateToScreen("settings"))) return false;
+          const nodes = await driver.dumpUi();
+          const usageRow = findUiNode(nodes, { textOrDesc: /^Usage$/i });
+          if (!usageRow) return false;
+          await driver.tap(usageRow.bounds.cx, usageRow.bounds.cy);
+          await driver.sleep(750);
+          return true;
+        },
+        navigateBack,
+      );
+
+      await measureScreen("home-floating-nav", () => driver.navigateToScreen("home"));
+
+      const audit = evaluateIdleFrameProbes(probes);
+      const summaryDetail = audit.probes
+        .map((probe) =>
+          probe.status === "ok"
+            ? `${probe.screen}=${probe.totalFrames}`
+            : `${probe.screen}=skipped`,
+        )
+        .join(", ");
+      const anyOk = audit.probes.some((probe) => probe.status === "ok");
+      if (!anyOk) {
+        return {
+          status: "skipped",
+          targetFound: false,
+          targetDetail: summaryDetail,
+          reason: "dumpsys gfxinfo returned no frame stats on any probed screen.",
+          idleProbes: audit.probes,
+        };
+      }
+      return {
+        status: "ok",
+        targetFound: true,
+        targetDetail: summaryDetail,
+        idleProbes: audit.probes,
+      };
     },
   },
 ];
