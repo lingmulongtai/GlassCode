@@ -216,7 +216,7 @@ import {
   USER_INPUT_TOGGLE_DURATION_MS,
 } from "./pendingUserInputLayout";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
-import { GlassBackdropScope } from "../../components/ui/ScreenContent";
+import { DeferredChatPaneVeil, GlassBackdropScope } from "../../components/ui/ScreenContent";
 import {
   COMPOSER_COLLAPSED_CHROME,
   ThreadComposer,
@@ -1654,20 +1654,29 @@ function ThreadDetailBody(
       ) : null}
 
       {showContent ? (
-        <KeyboardStickyView
-          enabled={keyboardStickyEnabled}
+        <View
           pointerEvents="box-none"
           style={
             questionInFlow
-              ? {
-                  marginLeft: controlInsets.left,
-                  marginRight: controlInsets.right,
-                  marginBottom: controlInsets.bottom,
-                }
+              ? { position: "relative" }
               : { position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }
           }
-          offset={{ closed: 0, opened: composerKeyboardOffset }}
         >
+          {questionInFlow ? <DeferredChatPaneVeil /> : null}
+          <KeyboardStickyView
+            enabled={keyboardStickyEnabled}
+            pointerEvents="box-none"
+            style={
+              questionInFlow
+                ? {
+                    marginLeft: controlInsets.left,
+                    marginRight: controlInsets.right,
+                    marginBottom: controlInsets.bottom,
+                  }
+                : { flex: 1 }
+            }
+            offset={{ closed: 0, opened: composerKeyboardOffset }}
+          >
           <ComposerPopoverHost
             hidden={composerSlotHidden}
             popoverHeight={composerPopoverHeight}
@@ -2073,6 +2082,7 @@ function ThreadDetailBody(
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>
+        </View>
       ) : null}
     </View>
   );
