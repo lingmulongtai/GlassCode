@@ -37,7 +37,10 @@ import { GlassSurface } from "./GlassSurface";
 import { buildAndroidOverflowMenu, splitAndroidHeaderActions } from "./headerMenu.android";
 import { usePaneRole } from "./Pane";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
-import { useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
+import {
+  useAndroidSplitHeaderEdges,
+  useAndroidSplitHeaderRadii,
+} from "./splitHeaderCorners";
 
 const NOOP_SUBSCRIBE = () => () => {};
 
@@ -467,6 +470,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
+  const headerEdges = useAndroidSplitHeaderEdges();
   const corners = useAndroidSplitHeaderRadii();
   const isDark = themeAppearance === "dark";
   const ink = isDark ? "#FFFFFF" : "#000000";
@@ -575,6 +579,10 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       backdropChannel="content"
       headerScrim={isDark}
       allowAsymmetricCorners
+      openEdges={{
+        left: headerEdges.touchingLeftEdge,
+        right: headerEdges.touchingRightEdge,
+      }}
       {...corners}
       tintColor={isDark ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.52)"}
       fallbackColor="rgba(0, 0, 0, 0)"

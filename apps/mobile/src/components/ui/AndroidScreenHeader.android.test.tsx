@@ -42,7 +42,19 @@ vi.mock("./GlassSurface", () => ({
 vi.mock("./useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ iconSize: 24, scale: 1 }),
 }));
+const splitHeaderEdgesMock = vi.hoisted(() => ({
+  current: {
+    topLeftRadius: 24,
+    topRightRadius: 24,
+    bottomLeftRadius: 24,
+    bottomRightRadius: 24,
+    touchingLeftEdge: false,
+    touchingRightEdge: false,
+  },
+}));
+
 vi.mock("./splitHeaderCorners", () => ({
+  useAndroidSplitHeaderEdges: () => splitHeaderEdgesMock.current,
   useAndroidSplitHeaderRadii: () => ({
     topLeftRadius: 33,
     topRightRadius: 33,
@@ -61,6 +73,14 @@ afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   document.body.innerHTML = "";
   glassSurfaceSpy.mockClear();
+  splitHeaderEdgesMock.current = {
+    topLeftRadius: 24,
+    topRightRadius: 24,
+    bottomLeftRadius: 24,
+    bottomRightRadius: 24,
+    touchingLeftEdge: false,
+    touchingRightEdge: false,
+  };
 });
 
 function renderNode(node: ReactNode) {
@@ -117,4 +137,23 @@ it("omits the header GlassSurface for embedded sheet headers", () => {
   expect(
     glassSurfaceSpy.mock.calls.filter(([props]) => props.tuningGroup === "header"),
   ).toHaveLength(0);
+});
+
+it("passes openEdges from useAndroidSplitHeaderEdges onto the header GlassSurface", () => {
+  splitHeaderEdgesMock.current = {
+    topLeftRadius: 0,
+    topRightRadius: 24,
+    bottomLeftRadius: 0,
+    bottomRightRadius: 24,
+    touchingLeftEdge: true,
+    touchingRightEdge: false,
+  };
+  renderNode(<AndroidScreenHeader title="Thread" />);
+
+  expect(glassSurfaceSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      tuningGroup: "header",
+      openEdges: { left: true, right: false },
+    }),
+  );
 });

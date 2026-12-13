@@ -585,14 +585,32 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       markVisualDirty()
     }
 
+  var openLeftEdge: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      markVisualDirty()
+    }
+
+  var openRightEdge: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      markVisualDirty()
+    }
+
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val ambientFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-  private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.BUTT
+  }
   private val clipPath = Path()
   private val rimPath = Path()
   private val boundsRect = RectF()
   private val rimRect = RectF()
+  private val rimArcRect = RectF()
   private val radii = FloatArray(8)
   private val rimRadii = FloatArray(8)
   private val rootWindowLocation = IntArray(2)
@@ -661,6 +679,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedRimW: Float = -1f
   private var cachedRimH: Float = -1f
   private var cachedRimColor: Int = 0
+  private var cachedRimHasOpenEdge: Boolean = false
   private var lastConsumerBleedPx: Int = 32
   private val lensNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassSurfaceLens") else null
@@ -1521,15 +1540,25 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     if (Color.alpha(rim) <= 0) return
     val strokeWidth = 1.0f * density
     rimPaint.strokeWidth = strokeWidth
-    if (rimPaint.shader == null || cachedRimW != w || cachedRimH != h || cachedRimColor != rim) {
+    val hasOpenEdge = openLeftEdge || openRightEdge
+    if (
+      rimPaint.shader == null ||
+      cachedRimW != w ||
+      cachedRimH != h ||
+      cachedRimColor != rim ||
+      cachedRimHasOpenEdge != hasOpenEdge
+    ) {
       cachedRimW = w
       cachedRimH = h
       cachedRimColor = rim
+      cachedRimHasOpenEdge = hasOpenEdge
       val baseAlpha = Color.alpha(rim) / 255f
+      // Vertical gradient keeps top/bottom rim alpha identical across flush split pane headers.
+      val gradientEndX = if (hasOpenEdge) 0f else w
       rimPaint.shader = LinearGradient(
         0f,
         0f,
-        w,
+        gradientEndX,
         h,
         intArrayOf(
           withAlpha(rim, baseAlpha),
@@ -1542,17 +1571,60 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       )
     }
     val halfStroke = strokeWidth * 0.5f
-    rimRect.set(
-      halfStroke,
-      halfStroke,
-      (w - halfStroke).coerceAtLeast(halfStroke),
-      (h - halfStroke).coerceAtLeast(halfStroke),
-    )
+    val left = halfStroke
+    val top = halfStroke
+    val right = (w - halfStroke).coerceAtLeast(halfStroke)
+    val bottom = (h - halfStroke).coerceAtLeast(halfStroke)
+    rimRect.set(left, top, right, bottom)
     for (i in rimRadii.indices) {
       rimRadii[i] = (radii[i] - halfStroke).coerceAtLeast(0f)
     }
     rimPath.reset()
-    rimPath.addRoundRect(rimRect, rimRadii, Path.Direction.CW)
+    if (!hasOpenEdge) {
+      rimPath.addRoundRect(rimRect, rimRadii, Path.Direction.CW)
+    } else {
+      val maxCorner = minOf((right - left) * 0.5f, (bottom - top) * 0.5f).coerceAtLeast(0f)
+      val tl = if (openLeftEdge) 0f else rimRadii[0].coerceAtMost(maxCorner)
+      val tr = if (openRightEdge) 0f else rimRadii[2].coerceAtMost(maxCorner)
+      val br = if (openRightEdge) 0f else rimRadii[4].coerceAtMost(maxCorner)
+      val bl = if (openLeftEdge) 0f else rimRadii[6].coerceAtMost(maxCorner)
+      when {
+        openLeftEdge && openRightEdge -> {
+          rimPath.moveTo(0f, top)
+          rimPath.lineTo(w, top)
+          rimPath.moveTo(0f, bottom)
+          rimPath.lineTo(w, bottom)
+        }
+        openLeftEdge -> {
+          rimPath.moveTo(0f, top)
+          rimPath.lineTo(right - tr, top)
+          if (tr > 0f) {
+            rimArcRect.set(right - 2f * tr, top, right, top + 2f * tr)
+            rimPath.arcTo(rimArcRect, -90f, 90f, false)
+          }
+          rimPath.lineTo(right, bottom - br)
+          if (br > 0f) {
+            rimArcRect.set(right - 2f * br, bottom - 2f * br, right, bottom)
+            rimPath.arcTo(rimArcRect, 0f, 90f, false)
+          }
+          rimPath.lineTo(0f, bottom)
+        }
+        else -> {
+          rimPath.moveTo(w, bottom)
+          rimPath.lineTo(left + bl, bottom)
+          if (bl > 0f) {
+            rimArcRect.set(left, bottom - 2f * bl, left + 2f * bl, bottom)
+            rimPath.arcTo(rimArcRect, 90f, 90f, false)
+          }
+          rimPath.lineTo(left, top + tl)
+          if (tl > 0f) {
+            rimArcRect.set(left, top, left + 2f * tl, top + 2f * tl)
+            rimPath.arcTo(rimArcRect, 180f, 90f, false)
+          }
+          rimPath.lineTo(w, top)
+        }
+      }
+    }
     canvas.drawPath(rimPath, rimPaint)
   }
 

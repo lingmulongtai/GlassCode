@@ -56,6 +56,11 @@ export interface NativeGlassBackdropScopeProps extends ViewProps {
   readonly veilColor?: number;
 }
 
+export interface GlassSurfaceOpenEdges {
+  readonly left?: boolean;
+  readonly right?: boolean;
+}
+
 export interface NativeGlassSurfaceProps extends ViewProps {
   readonly ref?: Ref<ViewInstance>;
   readonly tuningGroup?: GlassSurfaceGroup;
@@ -65,6 +70,7 @@ export interface NativeGlassSurfaceProps extends ViewProps {
   readonly headerScrim?: boolean;
   readonly allowAsymmetricCorners?: boolean;
   readonly followStyleBorderRadius?: boolean;
+  readonly openEdges?: GlassSurfaceOpenEdges;
   readonly cornerRadius?: number;
   readonly topLeftRadius?: number;
   readonly topRightRadius?: number;

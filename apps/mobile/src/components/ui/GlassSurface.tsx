@@ -15,7 +15,11 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { cn } from "../../lib/cn";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import type { GlassSurfaceGroup } from "../../lib/liquidGlass";
-import { nativeArgbColor, T3GlassSurfaceView } from "../../native/T3LiquidGlass";
+import {
+  nativeArgbColor,
+  T3GlassSurfaceView,
+  type GlassSurfaceOpenEdges,
+} from "../../native/T3LiquidGlass";
 import { GlassBackdrop } from "./GlassBackdrop";
 import { GlassPanelDepthContext, useGlassPanelDepth } from "./GlassPanelDepthContext";
 
@@ -52,6 +56,8 @@ interface GlassSurfaceProps extends ViewProps {
   readonly bottomRightRadius?: number;
   readonly bottomLeftRadius?: number;
   readonly allowAsymmetricCorners?: boolean;
+  /** Android: skip specular rim strokes along edges flush against an adjacent glass pane. */
+  readonly openEdges?: GlassSurfaceOpenEdges;
   readonly headerScrim?: boolean;
   readonly blurRadius?: number;
   readonly refraction?: number;
@@ -83,6 +89,7 @@ export function GlassSurface({
   bottomRightRadius,
   bottomLeftRadius,
   allowAsymmetricCorners = false,
+  openEdges,
   headerScrim = false,
   blurRadius = 20,
   refraction = 0.18,
@@ -188,6 +195,7 @@ export function GlassSurface({
           sampleSiblingScopes={sampleSiblingScopes}
           headerScrim={headerScrim}
           allowAsymmetricCorners={allowAsymmetricCorners}
+          openEdges={openEdges}
           followStyleBorderRadius
           cornerRadius={resolvedRadius}
           topLeftRadius={topLeftRadius}

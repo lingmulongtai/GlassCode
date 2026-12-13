@@ -141,3 +141,17 @@ it("avoids clobbering className borderRadius when cornerRadius prop is omitted",
   const passedStyle = nativeViewSpy.mock.calls[0]?.[0]?.style as readonly unknown[];
   expect(passedStyle[0]).toEqual({ overflow: "hidden" });
 });
+
+it("forwards openEdges to T3GlassSurfaceView for seamless split headers", () => {
+  renderToStaticMarkup(
+    <GlassSurface openEdges={{ left: true, right: false }} cornerRadius={24}>
+      <span>header</span>
+    </GlassSurface>,
+  );
+
+  expect(nativeViewSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      openEdges: { left: true, right: false },
+    }),
+  );
+});

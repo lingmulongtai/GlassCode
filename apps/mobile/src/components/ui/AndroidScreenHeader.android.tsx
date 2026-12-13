@@ -15,7 +15,10 @@ import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassSurface } from "./GlassSurface";
 import { buildAndroidOverflowMenu, splitAndroidHeaderActions } from "./headerMenu.android";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
-import { useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
+import {
+  useAndroidSplitHeaderEdges,
+  useAndroidSplitHeaderRadii,
+} from "./splitHeaderCorners";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 export interface AndroidHeaderAction {
@@ -279,6 +282,7 @@ export function AndroidScreenHeader(props: {
   const inFormSheet = use(RoutedFormSheetContext);
   const inBottomSheet = use(BottomSheetContext);
   const inSheet = Boolean(props.embedded || inFormSheet || inBottomSheet);
+  const headerEdges = useAndroidSplitHeaderEdges({ isolatedSurface: inFormSheet });
   const corners = useAndroidSplitHeaderRadii({ isolatedSurface: inFormSheet });
   const compactTop = inSheet;
   const [headerWidth, setHeaderWidth] = useState(0);
@@ -464,6 +468,10 @@ export function AndroidScreenHeader(props: {
       backdropChannel="content"
       headerScrim={isDark}
       allowAsymmetricCorners
+      openEdges={{
+        left: headerEdges.touchingLeftEdge,
+        right: headerEdges.touchingRightEdge,
+      }}
       {...corners}
       tintColor={isDark ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.52)"}
       fallbackColor="rgba(0, 0, 0, 0)"
