@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { useEffectEvent, useLayoutEffect, useMemo } from "react";
+import { useEffectEvent, useLayoutEffect, useState } from "react";
 import { Platform, Pressable, StyleSheet, View, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -75,6 +75,163 @@ function pulseGlassDuringDrag() {
   if (Platform.OS === "android") {
     pulseNativeGlassBackdrop(120);
   }
+}
+
+function createDividerGesture(input: {
+  readonly isLiveSv: SharedValue<boolean>;
+  readonly resizeDirectionSv: SharedValue<1 | -1>;
+  readonly minWidthSv: SharedValue<number>;
+  readonly maxWidthSv: SharedValue<number>;
+  readonly defaultWidthSv: SharedValue<number>;
+  readonly collapseThresholdSv: SharedValue<number>;
+  readonly collapsibleSv: SharedValue<boolean>;
+  readonly renderedWidth: SharedValue<number>;
+  readonly dragStartWidthSv: SharedValue<number>;
+  readonly draggingSv: SharedValue<number>;
+  readonly pressedSv: SharedValue<number>;
+  readonly collapseArmedSv: SharedValue<number>;
+  readonly lastSnapZoneSv: SharedValue<"none" | "collapse" | "default" | "min" | "max">;
+  readonly pulseFrameSv: SharedValue<number>;
+  readonly onResizeStart: () => void;
+  readonly onCallbackResizeBy: (delta: number) => void;
+  readonly onCommitWidth: (width: number) => void;
+  readonly onResetWidth: () => void;
+  readonly onCollapse: () => void;
+  readonly onResizeFinalize: () => void;
+  readonly onSnapHaptic: () => void;
+  readonly onPulseGlass: () => void;
+}) {
+  const {
+    isLiveSv,
+    resizeDirectionSv,
+    minWidthSv,
+    maxWidthSv,
+    defaultWidthSv,
+    collapseThresholdSv,
+    collapsibleSv,
+    renderedWidth,
+    dragStartWidthSv,
+    draggingSv,
+    pressedSv,
+    collapseArmedSv,
+    lastSnapZoneSv,
+    pulseFrameSv,
+    onResizeStart,
+    onCallbackResizeBy,
+    onCommitWidth,
+    onResetWidth,
+    onCollapse,
+    onResizeFinalize,
+    onSnapHaptic,
+    onPulseGlass,
+  } = input;
+
+  const pan = Gesture.Pan()
+    .activeOffsetX([-4, 4])
+    .failOffsetY([-28, 28])
+    .onBegin(() => {
+      "worklet";
+      pressedSv.set(1);
+    })
+    .onStart(() => {
+      "worklet";
+      if (isLiveSv.get()) {
+        cancelAnimation(renderedWidth);
+        dragStartWidthSv.set(renderedWidth.get());
+      }
+      draggingSv.set(1);
+      collapseArmedSv.set(0);
+      lastSnapZoneSv.set("none");
+      pulseFrameSv.set(0);
+      runOnJS(onResizeStart)();
+    })
+    .onUpdate((event) => {
+      "worklet";
+      const signedDelta = event.translationX * resizeDirectionSv.get();
+      if (!isLiveSv.get()) {
+        runOnJS(onCallbackResizeBy)(signedDelta);
+        return;
+      }
+      const bounds: PaneResizeBounds = {
+        minWidth: minWidthSv.get(),
+        maxWidth: maxWidthSv.get(),
+        defaultWidth: defaultWidthSv.get(),
+        collapseThreshold: collapseThresholdSv.get(),
+      };
+      const rawWidth = dragStartWidthSv.get() + signedDelta;
+      const sample = evaluatePaneDragSample({
+        rawWidth,
+        bounds,
+        collapsible: collapsibleSv.get(),
+      });
+      renderedWidth.set(sample.visualWidth);
+      collapseArmedSv.set(sample.collapseArmed ? 1 : 0);
+
+      const prevZone = lastSnapZoneSv.get();
+      if (sample.snapZone !== prevZone) {
+        if (sample.snapZone !== "none" || prevZone === "collapse") {
+          runOnJS(onSnapHaptic)();
+        }
+        lastSnapZoneSv.set(sample.snapZone);
+      }
+
+      const nextTick = (pulseFrameSv.get() + 1) % 3;
+      pulseFrameSv.set(nextTick);
+      if (nextTick === 0) {
+        runOnJS(onPulseGlass)();
+      }
+    })
+    .onEnd((event) => {
+      "worklet";
+      if (!isLiveSv.get()) return;
+      const bounds: PaneResizeBounds = {
+        minWidth: minWidthSv.get(),
+        maxWidth: maxWidthSv.get(),
+        defaultWidth: defaultWidthSv.get(),
+        collapseThreshold: collapseThresholdSv.get(),
+      };
+      const rawWidth = dragStartWidthSv.get() + event.translationX * resizeDirectionSv.get();
+      const sample = evaluatePaneDragSample({
+        rawWidth,
+        bounds,
+        collapsible: collapsibleSv.get(),
+      });
+      if (collapsibleSv.get() && sample.collapseArmed) {
+        renderedWidth.set(withSpring(0, WORKSPACE_PANE_SPRING));
+        runOnJS(onCollapse)();
+        return;
+      }
+      const committed = Math.min(
+        bounds.maxWidth,
+        Math.max(bounds.minWidth, Math.round(sample.visualWidth)),
+      );
+      if (Math.abs(renderedWidth.get() - committed) > 0.5) {
+        renderedWidth.set(withSpring(committed, WORKSPACE_PANE_SPRING));
+      } else {
+        renderedWidth.set(committed);
+      }
+      runOnJS(onCommitWidth)(committed);
+    })
+    .onFinalize(() => {
+      "worklet";
+      draggingSv.set(0);
+      pressedSv.set(0);
+      collapseArmedSv.set(0);
+      runOnJS(onResizeFinalize)();
+    });
+
+  const doubleTap = Gesture.Tap()
+    .numberOfTaps(2)
+    .maxDistance(16)
+    .onEnd((_event, success) => {
+      "worklet";
+      if (!success || !isLiveSv.get()) return;
+      cancelAnimation(renderedWidth);
+      renderedWidth.set(withSpring(defaultWidthSv.get(), WORKSPACE_PANE_SPRING));
+      runOnJS(onResetWidth)();
+    });
+
+  return Gesture.Race(pan, doubleTap);
 }
 
 export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
@@ -162,129 +319,32 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
     }
   });
 
-  const gesture = useMemo(() => {
-    const pan = Gesture.Pan()
-      .activeOffsetX([-4, 4])
-      .failOffsetY([-28, 28])
-      .onBegin(() => {
-        "worklet";
-        pressedSv.set(1);
-      })
-      .onStart(() => {
-        "worklet";
-        if (isLiveSv.get()) {
-          cancelAnimation(renderedWidth);
-          dragStartWidthSv.set(renderedWidth.get());
-        }
-        draggingSv.set(1);
-        collapseArmedSv.set(0);
-        lastSnapZoneSv.set("none");
-        pulseFrameSv.set(0);
-        runOnJS(handleResizeStart)();
-      })
-      .onUpdate((event) => {
-        "worklet";
-        const signedDelta = event.translationX * resizeDirectionSv.get();
-        if (!isLiveSv.get()) {
-          runOnJS(handleCallbackResizeBy)(signedDelta);
-          return;
-        }
-        const bounds: PaneResizeBounds = {
-          minWidth: minWidthSv.get(),
-          maxWidth: maxWidthSv.get(),
-          defaultWidth: defaultWidthSv.get(),
-          collapseThreshold: collapseThresholdSv.get(),
-        };
-        const rawWidth = dragStartWidthSv.get() + signedDelta;
-        const sample = evaluatePaneDragSample({
-          rawWidth,
-          bounds,
-          collapsible: collapsibleSv.get(),
-        });
-        renderedWidth.set(sample.visualWidth);
-        collapseArmedSv.set(sample.collapseArmed ? 1 : 0);
-
-        const prevZone = lastSnapZoneSv.get();
-        if (sample.snapZone !== prevZone) {
-          if (sample.snapZone !== "none" || prevZone === "collapse") {
-            runOnJS(fireSnapHaptic)();
-          }
-          lastSnapZoneSv.set(sample.snapZone);
-        }
-
-        const nextTick = (pulseFrameSv.get() + 1) % 3;
-        pulseFrameSv.set(nextTick);
-        if (nextTick === 0) {
-          runOnJS(pulseGlassDuringDrag)();
-        }
-      })
-      .onEnd((event) => {
-        "worklet";
-        if (!isLiveSv.get()) return;
-        const bounds: PaneResizeBounds = {
-          minWidth: minWidthSv.get(),
-          maxWidth: maxWidthSv.get(),
-          defaultWidth: defaultWidthSv.get(),
-          collapseThreshold: collapseThresholdSv.get(),
-        };
-        const rawWidth = dragStartWidthSv.get() + event.translationX * resizeDirectionSv.get();
-        const sample = evaluatePaneDragSample({
-          rawWidth,
-          bounds,
-          collapsible: collapsibleSv.get(),
-        });
-        if (collapsibleSv.get() && sample.collapseArmed) {
-          renderedWidth.set(withSpring(0, WORKSPACE_PANE_SPRING));
-          runOnJS(handleCollapse)();
-          return;
-        }
-        const committed = Math.min(
-          bounds.maxWidth,
-          Math.max(bounds.minWidth, Math.round(sample.visualWidth)),
-        );
-        if (Math.abs(renderedWidth.get() - committed) > 0.5) {
-          renderedWidth.set(withSpring(committed, WORKSPACE_PANE_SPRING));
-        } else {
-          renderedWidth.set(committed);
-        }
-        runOnJS(handleCommitWidth)(committed);
-      })
-      .onFinalize(() => {
-        "worklet";
-        draggingSv.set(0);
-        pressedSv.set(0);
-        collapseArmedSv.set(0);
-        runOnJS(handleResizeFinalize)();
-      });
-
-    const doubleTap = Gesture.Tap()
-      .numberOfTaps(2)
-      .maxDistance(16)
-      .onEnd((_event, success) => {
-        "worklet";
-        if (!success || !isLiveSv.get()) return;
-        cancelAnimation(renderedWidth);
-        renderedWidth.set(withSpring(defaultWidthSv.get(), WORKSPACE_PANE_SPRING));
-        runOnJS(handleResetWidth)();
-      });
-
-    return Gesture.Race(pan, doubleTap);
-  }, [
-    collapseArmedSv,
-    collapseThresholdSv,
-    collapsibleSv,
-    defaultWidthSv,
-    dragStartWidthSv,
-    draggingSv,
-    isLiveSv,
-    lastSnapZoneSv,
-    maxWidthSv,
-    minWidthSv,
-    pressedSv,
-    pulseFrameSv,
-    renderedWidth,
-    resizeDirectionSv,
-  ]);
+  const [gesture] = useState(() =>
+    createDividerGesture({
+      isLiveSv,
+      resizeDirectionSv,
+      minWidthSv,
+      maxWidthSv,
+      defaultWidthSv,
+      collapseThresholdSv,
+      collapsibleSv,
+      renderedWidth,
+      dragStartWidthSv,
+      draggingSv,
+      pressedSv,
+      collapseArmedSv,
+      lastSnapZoneSv,
+      pulseFrameSv,
+      onResizeStart: handleResizeStart,
+      onCallbackResizeBy: handleCallbackResizeBy,
+      onCommitWidth: handleCommitWidth,
+      onResetWidth: handleResetWidth,
+      onCollapse: handleCollapse,
+      onResizeFinalize: handleResizeFinalize,
+      onSnapHaptic: fireSnapHaptic,
+      onPulseGlass: pulseGlassDuringDrag,
+    }),
+  );
 
   const restingLineColor = isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(17, 17, 20, 0.10)";
   const restingPillColor = isDark ? "rgba(255, 255, 255, 0.34)" : "rgba(17, 17, 20, 0.28)";
@@ -298,11 +358,7 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
       width,
       opacity,
       backgroundColor:
-        collapseArmedSv.value > 0
-          ? collapseTintColor
-          : active
-            ? accentColor
-            : restingLineColor,
+        collapseArmedSv.value > 0 ? collapseTintColor : active ? accentColor : restingLineColor,
     };
   }, [accentColor, headerClearance, restingLineColor]);
 
@@ -317,11 +373,7 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
       width: withSpring(targetWidth, PILL_SPRING),
       opacity: withSpring(targetOpacity, PILL_SPRING),
       backgroundColor:
-        collapseArmedSv.value > 0
-          ? collapseTintColor
-          : active > 0
-            ? accentColor
-            : restingPillColor,
+        collapseArmedSv.value > 0 ? collapseTintColor : active > 0 ? accentColor : restingPillColor,
       transform: [{ scaleX: interpolate(draggingSv.value, [0, 1], [1, 1.1]) }],
     };
   }, [accentColor, restingPillColor]);

@@ -648,8 +648,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                     id: "edit-description",
                     title: gt("Edit description"),
                     icon: "doc.text",
-                    onPress: () =>
-                      navigation.navigate("IssueEdit", { ...identity, field: "body" }),
+                    onPress: () => navigation.navigate("IssueEdit", { ...identity, field: "body" }),
                   },
                 ]
               : []),
@@ -673,9 +672,9 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                     icon: "square.and.arrow.up",
                     onPress: () =>
                       // Android ignores `url`; iOS shows a `message` URL as plain text.
-                      void Share.share(
-                        Platform.OS === "ios" ? { url } : { message: url },
-                      ).catch(() => undefined),
+                      void Share.share(Platform.OS === "ios" ? { url } : { message: url }).catch(
+                        () => undefined,
+                      ),
                   },
                 ]
               : []),
@@ -810,9 +809,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   );
   const issueScreenContent = (
     <ScreenContent surface="canvas" deferBackdropScope={showComposer}>
-      {!usesNativeWorkspaceColumns ? (
-        <NativeLayoutObserver onChange={setScreenMetrics} />
-      ) : null}
+      {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {/* Publish only the feed as CONTENT backdrop so IssueCommentComposer refracts it cleanly. */}
       {showComposer ? <GlassBackdropScope>{issueFeed}</GlassBackdropScope> : issueFeed}
       {showComposer ? (

@@ -180,7 +180,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                 : gt("Overview")
               : gt("GitHub");
 
-  const headerActions = useMemo<ReadonlyArray<AppBarAction>>(() => {
+  const headerActions: ReadonlyArray<AppBarAction> = (() => {
     if (subpage === "widgets") {
       return [
         {
@@ -257,7 +257,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
       });
     }
     return actions;
-  }, [authenticated, dashboard, editingWidgets, gt, props.onOpenSettings, subpage]);
+  })();
 
   const moveWidget = (index: number, delta: -1 | 1) => {
     const nextIndex = index + delta;
@@ -353,7 +353,8 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   };
 
   const quickSidebarRepos = useMemo(() => {
-    if (!authenticated || !data?.repositories.length) return [] as ReadonlyArray<GitHubDashboardRepository>;
+    if (!authenticated || !data?.repositories.length)
+      return [] as ReadonlyArray<GitHubDashboardRepository>;
     const pinnedSet = new Set(pinnedIds);
     const pinnedFirst = [
       ...data.repositories.filter((repo) => pinnedSet.has(repo.id)),
@@ -429,7 +430,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                     title: gt("Quick repositories"),
                     items: quickSidebarRepos.map((repo) => {
                       const shortName = repo.fullName.includes("/")
-                        ? (repo.fullName.split("/").slice(1).join("/") || repo.fullName)
+                        ? repo.fullName.split("/").slice(1).join("/") || repo.fullName
                         : repo.fullName;
                       const metaParts = [
                         repo.language,
@@ -466,7 +467,9 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             }
           : undefined
       }
-      onBack={subpage !== "profile" && !usesSidebarSections ? () => setSubpage("profile") : undefined}
+      onBack={
+        subpage !== "profile" && !usesSidebarSections ? () => setSubpage("profile") : undefined
+      }
       guardBack={subpage !== "profile"}
       hideBottomBorder
     />
@@ -761,9 +764,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               }
             />
           ) : (
-            <View
-              className={twoColumnDashboard ? "flex-row flex-wrap gap-3" : "gap-2.5"}
-            >
+            <View className={twoColumnDashboard ? "flex-row flex-wrap gap-3" : "gap-2.5"}>
               {listSourceRepos.map((repo) => {
                 const counts =
                   subpage === "repositories"
@@ -1014,7 +1015,9 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             return (
               <View
                 key={githubWidgetKey(widget)}
-                className={fullWidthWidget ? "w-full gap-2" : "min-w-[300px] flex-1 basis-[47%] gap-2"}
+                className={
+                  fullWidthWidget ? "w-full gap-2" : "min-w-[300px] flex-1 basis-[47%] gap-2"
+                }
               >
                 {editingWidgets ? (
                   <View className="flex-row items-center justify-between px-1">

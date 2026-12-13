@@ -200,7 +200,12 @@ export function ScreenContent({
   if (defers) {
     return (
       <DeferredBackdropScopeContext
-        value={{ active: isScreenFocused && isTabActive, veil: androidSurfaceBackground, surface, inSheet }}
+        value={{
+          active: isScreenFocused && isTabActive,
+          veil: androidSurfaceBackground,
+          surface,
+          inSheet,
+        }}
       >
         {content}
       </DeferredBackdropScopeContext>

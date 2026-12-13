@@ -523,7 +523,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.tabletNavigationSide = parsed.tabletNavigationSide;
   }
   if (typeof parsed.tabletPaneWidths === "object" && parsed.tabletPaneWidths !== null) {
-    const sanitizeOrientationWidths = (value: unknown): TabletPaneWidthByOrientation | undefined => {
+    const sanitizeOrientationWidths = (
+      value: unknown,
+    ): TabletPaneWidthByOrientation | undefined => {
       if (typeof value !== "object" || value === null) return undefined;
       const record = value as Record<string, unknown>;
       const portrait =

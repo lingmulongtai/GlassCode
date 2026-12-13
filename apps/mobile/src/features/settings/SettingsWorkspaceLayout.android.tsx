@@ -336,12 +336,8 @@ function AndroidSettingsStackStage(props: {
 export function SettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
   const gt = useGT();
   const root = useAndroidWorkspaceRoot();
-  const {
-    layout,
-    sidebarResizeBounds,
-    setPrimarySidebarWidth,
-    resetPrimarySidebarWidth,
-  } = useAdaptiveWorkspaceLayout();
+  const { layout, sidebarResizeBounds, setPrimarySidebarWidth, resetPrimarySidebarWidth } =
+    useAdaptiveWorkspaceLayout();
   const tabletSide = useTabletNavigationSide();
   const rightSidebar = tabletSide === "right";
   const settingsStack = useAndroidSettingsStack();

@@ -1,7 +1,4 @@
-import type {
-  TabletPaneOrientation,
-  TabletPaneWidths,
-} from "../../persistence/mobile-preferences";
+import type { TabletPaneOrientation, TabletPaneWidths } from "../../persistence/mobile-preferences";
 import { INSPECTOR_MIN_MAIN_WIDTH, constrainAuxiliaryPaneWidth } from "../../lib/layout";
 
 export const SIDEBAR_RESIZE_MIN_WIDTH = 240;

@@ -72,10 +72,7 @@ import {
   isWorkspaceListPath,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
-import type {
-  TabletPaneWidths,
-  ThreadListFilters,
-} from "../../persistence/mobile-preferences";
+import type { TabletPaneWidths, ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
@@ -340,11 +337,7 @@ function AdaptiveWorkspaceLayoutContent(
     () => props.savedTabletPaneWidths,
   );
   const effectivePaneWidths = paneWidthOverrides ?? props.savedTabletPaneWidths;
-  const persistedSidebarWidth = readPersistedPaneWidth(
-    effectivePaneWidths,
-    "sidebar",
-    orientation,
-  );
+  const persistedSidebarWidth = readPersistedPaneWidth(effectivePaneWidths, "sidebar", orientation);
   const persistedInspectorWidth = readPersistedPaneWidth(
     effectivePaneWidths,
     "inspector",

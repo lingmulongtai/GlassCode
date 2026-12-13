@@ -280,9 +280,7 @@ export function WorkflowsScreen() {
     },
     { "needs-you": 0, running: 0, all: 0 },
   );
-  const activeTabLabel =
-    TABS.find((option) => option.value === shown)?.label ??
-    TABS[0].label;
+  const activeTabLabel = TABS.find((option) => option.value === shown)?.label ?? TABS[0].label;
 
   useRegisterWorkspaceSectionNavigation(
     "workflows",

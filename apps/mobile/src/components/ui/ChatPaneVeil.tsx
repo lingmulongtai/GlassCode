@@ -9,10 +9,7 @@ import {
 } from "./chatPaneVeilMath";
 import { useAndroidSplitHeaderEdges } from "./splitHeaderCorners";
 
-export function ChatPaneVeil(props: {
-  readonly veil: string;
-  readonly isolatedSurface?: boolean;
-}) {
+export function ChatPaneVeil(props: { readonly veil: string; readonly isolatedSurface?: boolean }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const edges = useAndroidSplitHeaderEdges({ isolatedSurface: props.isolatedSurface });
   const parsed = parseVeilColor(props.veil);

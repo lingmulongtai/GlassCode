@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import type { WorkspaceTab } from "./workspace-tabs-state";
@@ -150,11 +150,7 @@ export function useRegisterWorkspaceSectionNavigation(
   tab: WorkspaceSectionTab,
   config: WorkspaceSectionNavigationConfig | null,
 ): void {
-  const ownerRef = useRef<symbol | null>(null);
-  if (ownerRef.current === null) {
-    ownerRef.current = Symbol(`workspace-section-nav:${tab}`);
-  }
-  const owner = ownerRef.current;
+  const [owner] = useState(() => Symbol(`workspace-section-nav:${tab}`));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes the destination's live section items with the workspace sidebar store
   useLayoutEffect(() => {
