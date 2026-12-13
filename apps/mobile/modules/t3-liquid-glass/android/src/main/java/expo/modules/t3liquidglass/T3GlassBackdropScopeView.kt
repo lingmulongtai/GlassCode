@@ -184,6 +184,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       if (isAttachedToWindow && active) {
         T3GlassBackdropRegistry.content.veilColor = value
         localVersion += 1L
+        publishedSnapshotVersion += 1L
         T3GlassBackdropRegistry.content.bumpVersion()
         if (windowVisibility == View.VISIBLE && T3GlassBackdropRegistry.content.hasVisibleListeners()) {
           pendingFullDirty = true
@@ -191,7 +192,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           pendingInsideNotify = true
           pendingContentRecord = true
           invalidate()
-          T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+          T3GlassBackdropRegistry.scheduleNotifyContentPublished(this)
         }
       }
     }
@@ -230,6 +231,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   @Volatile
   internal var localVersion: Long = 0L
+    private set
+
+  @Volatile
+  internal var publishedSnapshotVersion: Long = 0L
     private set
 
   private var publishedState = ScopeTransitionState()
@@ -303,14 +308,15 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       hasRecordedDisplayList = false
     }
     localVersion += 1L
+    publishedSnapshotVersion += 1L
     pendingFullDirty = true
     pendingDirtySource = null
     pendingInsideNotify = true
     pendingContentRecord = true
     invalidate()
     T3GlassBackdropRegistry.content.bumpVersion()
-    if (T3GlassBackdropRegistry.content.hasVisibleListeners()) {
-      T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+    if (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
+      T3GlassBackdropRegistry.scheduleNotifyContentPublished(this)
     }
     return next
   }
@@ -405,13 +411,16 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (transformChanged) {
       updatePublishedTransform(nextState, nextKey, nextBounds, workMatrix, workMatrixValues)
       localVersion += 1L
+      if (hasDisplayList) {
+        publishedSnapshotVersion += 1L
+      }
       slot.bumpVersion()
     }
     if (transformChanged || pendingContentRecord || pendingInsideNotify || needsInitialRecord) {
       val dirtySource = if (pendingFullDirty) null else pendingDirtySource
       T3GlassBackdropRegistry.notifyContentChangingBeforeDraw(this, dirtySource)
       if (slot.hasVisibleAsyncOnlyListeners() && (transformChanged || needsReRecord)) {
-        T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+        T3GlassBackdropRegistry.scheduleNotifyContentPublished(this)
       }
       pendingInsideNotify = false
       pendingDirtySource = null
@@ -635,7 +644,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
         ))
     if (!snapshotCares && !insideCares) return
 
-    localVersion += 1L
+    if (insideCares) {
+      localVersion += 1L
+    }
     if (!pendingFullDirty) {
       if (pendingDirtySource == null || pendingDirtySource === target) {
         pendingDirtySource = target
@@ -670,9 +681,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       val key = GlassTransformKey.fromMatrixValues(workMatrixValues)
       updatePublishedTransform(captureTransitionState(bounds.left, bounds.top), key, bounds, workMatrix, workMatrixValues)
       localVersion += 1L
+      publishedSnapshotVersion += 1L
       slot.bumpVersion()
-      if (slot.hasVisibleListeners()) {
-        T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+      if (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
+        T3GlassBackdropRegistry.scheduleNotifyContentPublished(this)
       }
     }
     if (windowVisibility == View.VISIBLE && T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
@@ -718,6 +730,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     val needsReRecord = !hasDisplayList || prevState.requiresReRecord(nextState)
     updatePublishedTransform(nextState, nextKey, nextBounds, workMatrix, workMatrixValues)
     localVersion += 1L
+    if (hasDisplayList) {
+      publishedSnapshotVersion += 1L
+    }
     T3GlassBackdropRegistry.notifyContentChangingBeforeDraw(this, null)
     if (needsReRecord && T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
       pendingContentRecord = true
@@ -910,9 +925,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       if (nextHosts != hostsWebView) {
         hostsWebView = nextHosts
         localVersion += 1L
+        publishedSnapshotVersion += 1L
         slot.bumpVersion()
-        if (slot.hasVisibleListeners()) {
-          T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+        if (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
+          T3GlassBackdropRegistry.scheduleNotifyContentPublished(this)
         }
       }
     }
@@ -970,10 +986,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           workMatrixValues,
         )
         canvas.drawRenderNode(node)
-        localVersion += 1L
+        publishedSnapshotVersion += 1L
         slot.bumpVersion()
-        if (slot.hasVisibleListeners()) {
-          T3GlassBackdropRegistry.scheduleNotifyContentPublished()
+        if (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
+          T3GlassBackdropRegistry.scheduleNotifyContentPublished(this)
         }
       }
     } catch (error: Exception) {

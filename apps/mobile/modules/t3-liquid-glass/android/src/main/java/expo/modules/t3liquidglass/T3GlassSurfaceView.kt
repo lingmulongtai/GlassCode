@@ -16,9 +16,7 @@ import android.os.Build
 import android.os.Looper
 import android.util.Log
 import android.view.View
-import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.webkit.WebView
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import expo.modules.kotlin.AppContext
@@ -587,14 +585,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       markVisualDirty()
     }
 
-  private class PriorSiblingDrawItem(
-    val view: View,
-    val windowMatrix: Matrix,
-    val transformKey: GlassTransformKey,
-    val ancestorDepth: Int,
-    val drawingPosition: Int,
-  )
-
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val ambientFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -612,11 +602,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val drawMatrixValues = FloatArray(9)
   private val windowToViewMatrix = Matrix()
   private val windowToViewValues = FloatArray(9)
-  private val siblingWorkMatrix = Matrix()
-  private val siblingWorkValues = FloatArray(9)
   private val workOutline = Outline()
   private val ownStyleRadiiDp = FloatArray(4)
-  private val priorSiblings = ArrayList<PriorSiblingDrawItem>(4)
+  private val priorSiblingBackdrop = GlassPriorSiblingBackdrop()
 
   private var lastDrawnTransformKey: GlassTransformKey? = null
   private var lastDrawnWindowBounds: GlassIntRect = GlassIntRect()
@@ -729,7 +717,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   private fun invalidateForContentAsync() {
     val action = {
-      if (cachedContentVersion != T3GlassBackdropRegistry.content.version || !cachedLensValid) {
+      val nextVersion = if (isAttachedToWindow && !lastDrawnWindowBounds.isEmpty) {
+        T3GlassBackdropRegistry.sampledScopesVersionFor(
+          consumerBounds = lastDrawnWindowBounds,
+          consumerWindowToken = windowToken,
+          consumerView = this,
+        )
+      } else {
+        -1L
+      }
+      if (!cachedLensValid || cachedContentVersion != nextVersion) {
         cachedLensValid = false
         invalidate()
       }
@@ -957,7 +954,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     cachedLensValid = false
     cachedEffectValid = false
     cachedRenderEffect = null
-    priorSiblings.clear()
+    priorSiblingBackdrop.clear()
     super.onDetachedFromWindow()
     removeStyleListener?.invoke()
     removeStyleListener = null
@@ -995,29 +992,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     preDrawRegistered = false
   }
 
-  private fun findOutermostBackdropScope(): T3GlassBackdropScopeView? {
-    var outermost: T3GlassBackdropScopeView? = null
-    var current = parent
-    while (current != null) {
-      if (current is T3GlassBackdropScopeView) {
-        outermost = current
-      }
-      current = current.parent
-    }
-    return outermost
-  }
-
-  private fun findAncestorBackdropVeilColor(): Int {
-    var current = parent
-    while (current != null) {
-      if (current is T3GlassBackdropScopeView && Color.alpha(current.veilColor) > 0) {
-        return current.veilColor
-      }
-      current = current.parent
-    }
-    return 0
-  }
-
   private fun resubscribeBackdrop() {
     wallpaperConsumer?.dispose()
     wallpaperConsumer = null
@@ -1037,7 +1011,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       invalidateForWallpaperAsync()
     }
     if (backdropChannel.samplesContent) {
-      val insideScope = findOutermostBackdropScope() != null
+      val insideScope = GlassPriorSiblingBackdrop.findOutermostBackdropScope(this) != null
       contentConsumer = T3GlassBackdropRegistry.content.registerConsumer(
         visible = visible,
         consumerView = this,
@@ -1048,83 +1022,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         invalidateForContentAsync()
       }
     }
-  }
-
-  private fun collectPriorSiblingsInScope(
-    outermostScope: T3GlassBackdropScopeView,
-    consumerBounds: GlassIntRect,
-    sampleableScopes: List<T3GlassBackdropScopeView>,
-  ): Long {
-    priorSiblings.clear()
-    // Vulkan hwui SIGTRAP guard: never draw views from a WebView-hosting scope into an offscreen lens.
-    if (outermostScope.hostsWebView) return 0L
-
-    var depthFromLeaf = 0
-    var branch: View = this
-    while (branch !== outermostScope) {
-      val parentGroup = branch.parent as? ViewGroup ?: break
-      val branchPos = childDrawingPosition(parentGroup, branch)
-      if (branchPos > 0) {
-        val count = parentGroup.childCount
-        for (i in 0 until count) {
-          val sibling = parentGroup.getChildAt(i) ?: continue
-          if (sibling === branch) continue
-          if (
-            sibling.visibility != View.VISIBLE ||
-            sibling.alpha <= 0.001f ||
-            sibling.width <= 0 ||
-            sibling.height <= 0
-          ) {
-            continue
-          }
-          val sibPos = childDrawingPosition(parentGroup, sibling)
-          if (sibPos < 0 || sibPos >= branchPos) continue
-          if (sibling is WebView) continue
-          if (sibling is T3GlassBackdropScopeView && sampleableScopes.contains(sibling)) {
-            continue
-          }
-          computeViewToWindowMatrix(sibling, siblingWorkMatrix, siblingWorkValues, rootWindowLocation)
-          val sibBounds = computeTransformedWindowBounds(
-            siblingWorkValues,
-            sibling.width.toFloat(),
-            sibling.height.toFloat(),
-          )
-          if (!sibBounds.overlaps(consumerBounds)) continue
-          priorSiblings.add(
-            PriorSiblingDrawItem(
-              view = sibling,
-              windowMatrix = Matrix(siblingWorkMatrix),
-              transformKey = GlassTransformKey.fromMatrixValues(siblingWorkValues),
-              ancestorDepth = depthFromLeaf,
-              drawingPosition = sibPos,
-            ),
-          )
-        }
-      }
-      branch = parentGroup
-      depthFromLeaf += 1
-    }
-
-    if (priorSiblings.size > 1) {
-      // Painter's order: outermost ancestor first (descending depthFromLeaf), then ascending draw order.
-      priorSiblings.sortWith(
-        compareByDescending<PriorSiblingDrawItem> { it.ancestorDepth }
-          .thenBy { it.drawingPosition },
-      )
-    }
-
-    var signature = priorSiblings.size.toLong()
-    for (item in priorSiblings) {
-      val v = item.view
-      signature = signature * 31L + System.identityHashCode(v).toLong()
-      signature = signature * 31L + v.width.toLong()
-      signature = signature * 31L + v.height.toLong()
-      signature = signature * 31L + v.scrollX.toLong()
-      signature = signature * 31L + v.scrollY.toLong()
-      signature = signature * 31L + quantizeGlassAlpha(v.alpha).toLong()
-      signature = signature * 31L + item.transformKey.hashCode().toLong()
-    }
-    return signature
   }
 
   override fun onDraw(canvas: Canvas) {
@@ -1272,7 +1169,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
     val wallpaperSlot = T3GlassBackdropRegistry.wallpaper
     val hasWallpaper = !wallpaperSlot.isRecording && wallpaperSlot.renderNode != null
-    val outermostScope = findOutermostBackdropScope()
+    val outermostScope = GlassPriorSiblingBackdrop.findOutermostBackdropScope(this)
     val sampleContent = backdropChannel.samplesContent
     val rawScopes = if (sampleContent) {
       T3GlassBackdropRegistry.findSampleableScopes(
@@ -1284,23 +1181,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       emptyList()
     }
     val priorSiblingSignature = if (sampleContent && outermostScope != null) {
-      collectPriorSiblingsInScope(outermostScope, windowBounds, rawScopes)
+      priorSiblingBackdrop.collect(this, outermostScope, windowBounds, rawScopes)
     } else {
-      priorSiblings.clear()
+      priorSiblingBackdrop.clear()
       0L
     }
-    // Avoid double-drawing a nested scope whose ancestor is already being drawn as a prior sibling.
-    val drawableScopes = if (rawScopes.isEmpty() || priorSiblings.isEmpty()) {
-      rawScopes
-    } else {
-      rawScopes.filter { scope ->
-        priorSiblings.none { item ->
-          item.view === scope || T3GlassBackdropRegistry.isDescendantOf(scope, item.view)
-        }
-      }
-    }
+    val drawableScopes = priorSiblingBackdrop.filterUncoveredScopes(rawScopes)
     val hasContentScopes = drawableScopes.isNotEmpty()
-    val hasPriorSiblings = priorSiblings.isNotEmpty()
+    val hasPriorSiblings = priorSiblingBackdrop.isNotEmpty
     val hasContent = hasContentScopes || hasPriorSiblings
 
     val frostPx = (material.frost * density).coerceAtLeast(0f)
@@ -1338,11 +1226,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
     return runCatching {
       val wallpaperVersion = if (hasWallpaper) wallpaperSlot.version else -1L
-      val contentVersion = if (hasContentScopes) T3GlassBackdropRegistry.content.version else -1L
+      val contentVersion =
+        if (hasContentScopes) T3GlassBackdropRegistry.sampledScopesVersion(drawableScopes) else -1L
       val scopeLocalVersion = if (hasPriorSiblings && outermostScope != null) outermostScope.localVersion else -1L
       val styleRevision = T3GlassRuntimeState.revision
       val effectiveVeilColor =
-        if (!hasContentScopes && outermostScope != null) findAncestorBackdropVeilColor() else 0
+        if (!hasContentScopes && outermostScope != null) {
+          GlassPriorSiblingBackdrop.findAncestorBackdropVeilColor(this)
+        } else {
+          0
+        }
       val bleedPx = (frostPx * 2.5f + 56f * density).toInt().coerceAtLeast(64)
       val viewportW = wallpaperSlot.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
       val viewportH = wallpaperSlot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
@@ -1455,7 +1348,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             ) || anyDrawn
           }
           if (hasPriorSiblings) {
-            anyDrawn = drawPriorSiblingsIntoWindowCanvas(recording, outermostScope) || anyDrawn
+            anyDrawn = priorSiblingBackdrop.drawIntoWindowCanvas(recording, outermostScope) || anyDrawn
           }
           recording.restore()
           anyDrawn
@@ -1572,51 +1465,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     }.onFailure {
       Log.e(LOG_TAG, "Failed to draw live glass backdrop", it)
     }.getOrDefault(false)
-  }
-
-  private fun drawPriorSiblingsIntoWindowCanvas(
-    recording: Canvas,
-    outermostScope: T3GlassBackdropScopeView?,
-  ): Boolean {
-    if (priorSiblings.isEmpty() || outermostScope?.hostsWebView == true) return false
-    var anyDrawn = false
-    T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop = true
-    try {
-      for (item in priorSiblings) {
-        val sibling = item.view
-        if (sibling is WebView || sibling.visibility != View.VISIBLE || sibling.width <= 0 || sibling.height <= 0) {
-          continue
-        }
-        val saveCount = recording.save()
-        try {
-          recording.concat(item.windowMatrix)
-          recording.clipRect(0, 0, sibling.width, sibling.height)
-          sibling.clipBounds?.let { recording.clipRect(it) }
-          val siblingAlpha = sibling.alpha.coerceIn(0f, 1f)
-          if (siblingAlpha < 0.996f) {
-            recording.saveLayerAlpha(
-              0f,
-              0f,
-              sibling.width.toFloat(),
-              sibling.height.toFloat(),
-              (siblingAlpha * 255f).roundToInt().coerceIn(0, 255),
-            )
-          }
-          if (sibling.scrollX != 0 || sibling.scrollY != 0) {
-            recording.translate(-sibling.scrollX.toFloat(), -sibling.scrollY.toFloat())
-          }
-          sibling.draw(recording)
-          anyDrawn = true
-        } catch (error: Exception) {
-          Log.e(LOG_TAG, "Failed to draw prior sibling into glass lens", error)
-        } finally {
-          recording.restoreToCount(saveCount)
-        }
-      }
-    } finally {
-      T3GlassBackdropRegistry.isRecordingPriorSiblingBackdrop = false
-    }
-    return anyDrawn
   }
 
   private fun drawAmbientGlassFill(canvas: Canvas, w: Float, h: Float, fallback: Int) {

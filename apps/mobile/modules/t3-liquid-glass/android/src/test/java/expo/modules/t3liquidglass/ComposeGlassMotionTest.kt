@@ -351,5 +351,10 @@ class ComposeGlassMotionTest {
     assertTrue(cache.shouldRecordBlurLayer(settledKey.copy(wallpaperWindowY = -12)))
     assertTrue(cache.shouldRecordBlurLayer(settledKey.copy(veilColor = 0x33000000)))
     assertTrue(cache.shouldRecordBlurLayer(settledKey.copy(contentVersion = 6L)))
+    assertTrue(cache.shouldRecordBlurLayer(settledKey.copy(priorSiblingSignature = 42L)))
+    assertTrue(cache.shouldRecordBlurLayer(settledKey.copy(inScopeRevision = 1L)))
+    assertTrue(cache.hasValidStaticLayer())
+    cache.invalidateBlurLayer()
+    assertFalse(cache.hasValidStaticLayer())
   }
 }

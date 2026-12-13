@@ -20,6 +20,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.PI
 import kotlin.math.abs
@@ -609,6 +611,37 @@ internal inline fun <TScope : Any> sampleableContentScopes(
 }
 
 /**
+ * Computes a deterministic version token for the scopes a consumer actually samples.
+ * Returns -1L when no external scopes are sampled so unrelated scope publishes never cause
+ * in-scope consumers to repaint.
+ */
+internal fun computeSampledScopesVersion(scopeVersions: List<Long>): Long {
+  if (scopeVersions.isEmpty()) return -1L
+  var acc = 17L
+  for (version in scopeVersions) {
+    acc = acc * 31L + version
+  }
+  return if (acc == -1L) 0L else acc
+}
+
+internal fun shouldNotifyScopeSnapshotConsumer(
+  visible: Boolean,
+  needsScopeSnapshot: Boolean,
+  sameWindow: Boolean,
+  consumerInsideScope: Boolean,
+  scopeInsideConsumer: Boolean,
+  scopeDrawnAfterConsumer: Boolean,
+  boundsOverlap: Boolean,
+): Boolean =
+  visible &&
+    needsScopeSnapshot &&
+    sameWindow &&
+    !consumerInsideScope &&
+    !scopeInsideConsumer &&
+    !scopeDrawnAfterConsumer &&
+    boundsOverlap
+
+/**
  * Dual-channel hardware RenderNode backdrop registry:
  * - WALLPAPER: daily Unsplash photo + Liquid Glass scrim (sampled by cards, composer, sheets)
  * - CONTENT: wallpaper + scrolling page body (sampled by pinned GlassTopBar & floating GlassNavigationBar)
@@ -969,6 +1002,58 @@ object T3GlassBackdropRegistry {
       }
     }
 
+    internal fun notifyPublishedForScopes(publishedScopes: Collection<T3GlassBackdropScopeView>?) {
+      if (publishedScopes == null) {
+        for (entry in listeners) {
+          if (entry.visible && entry.needsScopeSnapshot) {
+            entry.callback()
+          }
+        }
+        return
+      }
+      if (publishedScopes.isEmpty()) return
+      for (entry in listeners) {
+        if (!entry.visible || !entry.needsScopeSnapshot) continue
+        val consumer = entry.consumerView
+        var shouldNotify = false
+        for (scope in publishedScopes) {
+          val scopeToken = scope.windowToken
+          val sameWindow =
+            scopeToken == null || entry.windowToken == null || entry.windowToken == scopeToken
+          val scopeBounds = scope.publishedWindowBounds
+          val boundsOverlap =
+            scopeBounds.isEmpty ||
+              !entry.hasBounds ||
+              (
+                scopeBounds.left < entry.right &&
+                  scopeBounds.right > entry.left &&
+                  scopeBounds.top < entry.bottom &&
+                  scopeBounds.bottom > entry.top
+                )
+          val consumerInside = consumer != null && isDescendantOf(consumer, scope)
+          val scopeInside = consumer != null && isDescendantOf(scope, consumer)
+          val drawnAfter = consumer != null && !consumerInside && !scopeInside && compareViewDrawOrder(scope, consumer) > 0
+          if (
+            shouldNotifyScopeSnapshotConsumer(
+              visible = entry.visible,
+              needsScopeSnapshot = entry.needsScopeSnapshot,
+              sameWindow = sameWindow,
+              consumerInsideScope = consumerInside,
+              scopeInsideConsumer = scopeInside,
+              scopeDrawnAfterConsumer = drawnAfter,
+              boundsOverlap = boundsOverlap,
+            )
+          ) {
+            shouldNotify = true
+            break
+          }
+        }
+        if (shouldNotify) {
+          entry.callback()
+        }
+      }
+    }
+
     fun clear(node: Any?) {
       if (renderNode !== node) return
       renderNode = null
@@ -1083,6 +1168,12 @@ object T3GlassBackdropRegistry {
   @Volatile
   private var contentFrameCallbackScheduled = false
 
+  private val pendingPublishedScopes =
+    Collections.newSetFromMap(IdentityHashMap<T3GlassBackdropScopeView, Boolean>())
+
+  @Volatile
+  private var pendingBroadcastAllScopes = false
+
   @Volatile
   private var pulseDeadlineUptimeMs: Long = 0L
 
@@ -1092,7 +1183,23 @@ object T3GlassBackdropRegistry {
   private val contentFrameCallback by lazy(LazyThreadSafetyMode.NONE) {
     Choreographer.FrameCallback {
       contentFrameCallbackScheduled = false
-      content.notifyPublished()
+      val broadcastAll: Boolean
+      val scopesSnapshot: List<T3GlassBackdropScopeView>
+      synchronized(pendingPublishedScopes) {
+        broadcastAll = pendingBroadcastAllScopes
+        pendingBroadcastAllScopes = false
+        scopesSnapshot = if (broadcastAll || pendingPublishedScopes.isEmpty()) {
+          emptyList()
+        } else {
+          ArrayList(pendingPublishedScopes)
+        }
+        pendingPublishedScopes.clear()
+      }
+      if (broadcastAll) {
+        content.notifyPublishedForScopes(null)
+      } else if (scopesSnapshot.isNotEmpty()) {
+        content.notifyPublishedForScopes(scopesSnapshot)
+      }
     }
   }
 
@@ -1103,15 +1210,15 @@ object T3GlassBackdropRegistry {
         pulseDeadlineUptimeMs = 0L
         return@FrameCallback
       }
-      var anyRefreshed = false
+      val refreshedScopes = ArrayList<T3GlassBackdropScopeView>(activeContentScopes.size)
       for (scope in activeContentScopes) {
         if (scope.refreshTransitionFrame()) {
-          anyRefreshed = true
+          refreshedScopes.add(scope)
         }
       }
-      if (anyRefreshed) {
+      if (refreshedScopes.isNotEmpty()) {
         content.bumpVersion()
-        content.notifyPublished()
+        content.notifyPublishedForScopes(refreshedScopes)
       }
       if (
         SystemClock.uptimeMillis() < pulseDeadlineUptimeMs &&
@@ -1146,8 +1253,16 @@ object T3GlassBackdropRegistry {
   internal fun isSameWindow(scopeWindowToken: Any?, consumerWindowToken: Any?): Boolean =
     scopeWindowToken != null && consumerWindowToken != null && scopeWindowToken == consumerWindowToken
 
-  fun scheduleNotifyContentPublished() {
-    if (contentFrameCallbackScheduled || !content.hasVisibleListeners()) return
+  fun scheduleNotifyContentPublished(sourceScope: T3GlassBackdropScopeView? = null) {
+    if (!content.hasVisibleListeners()) return
+    synchronized(pendingPublishedScopes) {
+      if (sourceScope == null) {
+        pendingBroadcastAllScopes = true
+      } else if (!pendingBroadcastAllScopes) {
+        pendingPublishedScopes.add(sourceScope)
+      }
+    }
+    if (contentFrameCallbackScheduled) return
     contentFrameCallbackScheduled = true
     Choreographer.getInstance().postFrameCallback(contentFrameCallback)
   }
@@ -1289,6 +1404,29 @@ object T3GlassBackdropRegistry {
       isDrawnAfterConsumer = { scope -> consumerView != null && compareViewDrawOrder(scope, consumerView) > 0 },
       drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
     )
+
+  internal fun sampledScopesVersion(scopes: List<T3GlassBackdropScopeView>): Long {
+    if (scopes.isEmpty()) return -1L
+    val versions = ArrayList<Long>(scopes.size)
+    for (scope in scopes) {
+      versions.add(scope.publishedSnapshotVersion * 31L + System.identityHashCode(scope).toLong())
+    }
+    return computeSampledScopesVersion(versions)
+  }
+
+  internal fun sampledScopesVersionFor(
+    consumerBounds: GlassIntRect,
+    consumerWindowToken: Any?,
+    consumerView: View?,
+  ): Long {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || consumerBounds.isEmpty) return -1L
+    val scopes = findSampleableScopes(
+      consumerBounds = consumerBounds,
+      consumerWindowToken = consumerWindowToken,
+      consumerView = consumerView,
+    )
+    return sampledScopesVersion(scopes)
+  }
 
   private fun sampleableScopes(
     consumerWindowX: Int,

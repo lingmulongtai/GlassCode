@@ -412,4 +412,73 @@ class GlassMotionMathTest {
     tracker.onPropUniformCornerRadius(Float.NaN)
     assertFalse(tracker.preferPropOverStyle)
   }
+
+  @Test
+  fun sampledScopesVersionAndSnapshotNotificationGuardPreventInScopeRepaintLoops() {
+    // Empty sampleable scopes always yield -1L so unrelated scope publishes never look dirty.
+    assertEquals(-1L, computeSampledScopesVersion(emptyList()))
+    val v1 = computeSampledScopesVersion(listOf(1L))
+    val v2 = computeSampledScopesVersion(listOf(2L))
+    assertNotEquals(-1L, v1)
+    assertNotEquals(v1, v2)
+
+    // External overlapping consumer in the same window drawn after the scope gets notified.
+    assertTrue(
+      shouldNotifyScopeSnapshotConsumer(
+        visible = true,
+        needsScopeSnapshot = true,
+        sameWindow = true,
+        consumerInsideScope = false,
+        scopeInsideConsumer = false,
+        scopeDrawnAfterConsumer = false,
+        boundsOverlap = true,
+      ),
+    )
+    // A consumer inside the publishing scope must never be asynchronously notified by its own scope.
+    assertFalse(
+      shouldNotifyScopeSnapshotConsumer(
+        visible = true,
+        needsScopeSnapshot = true,
+        sameWindow = true,
+        consumerInsideScope = true,
+        scopeInsideConsumer = false,
+        scopeDrawnAfterConsumer = false,
+        boundsOverlap = true,
+      ),
+    )
+    // A scope drawn after the consumer, in another window, or non-overlapping must never notify it.
+    assertFalse(
+      shouldNotifyScopeSnapshotConsumer(
+        visible = true,
+        needsScopeSnapshot = true,
+        sameWindow = true,
+        consumerInsideScope = false,
+        scopeInsideConsumer = false,
+        scopeDrawnAfterConsumer = true,
+        boundsOverlap = true,
+      ),
+    )
+    assertFalse(
+      shouldNotifyScopeSnapshotConsumer(
+        visible = true,
+        needsScopeSnapshot = true,
+        sameWindow = false,
+        consumerInsideScope = false,
+        scopeInsideConsumer = false,
+        scopeDrawnAfterConsumer = false,
+        boundsOverlap = true,
+      ),
+    )
+    assertFalse(
+      shouldNotifyScopeSnapshotConsumer(
+        visible = true,
+        needsScopeSnapshot = true,
+        sameWindow = true,
+        consumerInsideScope = false,
+        scopeInsideConsumer = false,
+        scopeDrawnAfterConsumer = false,
+        boundsOverlap = false,
+      ),
+    )
+  }
 }
