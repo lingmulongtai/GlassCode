@@ -202,4 +202,41 @@ class WidgetLayoutAndConfigTest {
     val bar = WidgetSurfaceBitmap.renderUsageBar(200, 14, 65, 0xFF38BDF8.toInt(), 0x33FFFFFF, paceLeftFraction = 0.5f)
     assertEquals(200, bar.width)
   }
+
+  @Test
+  fun preservesPersistedUsageProvidersWhenEmptyColdStartSnapshotArrives() {
+    val populated = """
+      {
+        "checkedAt": 1700000000000,
+        "publishedAt": 1700000000000,
+        "url": "glasscode://settings/usage",
+        "text": { "usageTitle": "Usage" },
+        "providers": [
+          {
+            "driver": "antigravity",
+            "name": "Antigravity",
+            "windows": [{ "kind": "session", "label": "Session", "remaining": 88, "reset": "4h" }]
+          }
+        ]
+      }
+    """.trimIndent()
+    WidgetStore.saveUsageSnapshot(context, populated)
+
+    val emptyColdStart = """
+      {
+        "checkedAt": 0,
+        "publishedAt": 1700000500000,
+        "text": { "usageTitle": "使用量" },
+        "providers": []
+      }
+    """.trimIndent()
+    WidgetStore.saveUsageSnapshot(context, emptyColdStart)
+
+    val persisted = WidgetStore.getUsageSnapshot(context)
+    assertNotNull(persisted)
+    assertEquals(1, persisted!!.providers.size)
+    assertEquals("Antigravity", persisted.providers[0].name)
+    assertEquals("使用量", persisted.text.usageTitle)
+    assertEquals(1700000000000L, persisted.publishedAt)
+  }
 }

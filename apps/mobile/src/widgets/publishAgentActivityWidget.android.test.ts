@@ -45,8 +45,10 @@ vi.mock("../connection/catalog", async () => {
 import {
   getLatestAndroidAgentSnapshot,
   publishAndroidAgentActivitySources,
+  republishAgentActivityWidget,
   resetAndroidAgentPublishStateForTests,
 } from "./publishAgentActivityWidget.android";
+import { m } from "../i18n/messages";
 
 const NOW = Date.parse("2026-12-14T05:00:00.000Z");
 
@@ -122,5 +124,34 @@ describe("publishAgentActivityWidget.android", () => {
     await Promise.resolve();
     expect(publishMock.publishNativeAgentsSnapshot).toHaveBeenCalledTimes(2);
     warnSpy.mockRestore();
+  });
+
+  it("does not clobber persisted native agent widgets before any environment snapshot loads", async () => {
+    publishMock.publishNativeAgentsSnapshot.mockResolvedValue(true);
+
+    // Cold-start / offline / unpaired: empty sources or null threads must NOT publish empty rows.
+    publishAndroidAgentActivitySources([]);
+    publishAndroidAgentActivitySources([
+      {
+        environmentId: EnvironmentId.make("env-workstation"),
+        projects: null,
+        threads: null,
+      },
+    ]);
+    await republishAgentActivityWidget(m, undefined, true);
+    await Promise.resolve();
+    expect(publishMock.publishNativeAgentsSnapshot).not.toHaveBeenCalled();
+
+    // Once a connected environment delivers a loaded (empty) thread array, publish updates normally.
+    publishAndroidAgentActivitySources([
+      {
+        environmentId: EnvironmentId.make("env-workstation"),
+        projects: [],
+        threads: [],
+      },
+    ]);
+    await Promise.resolve();
+    expect(publishMock.publishNativeAgentsSnapshot).toHaveBeenCalledTimes(1);
+    expect(getLatestAndroidAgentSnapshot()?.rows).toEqual([]);
   });
 });

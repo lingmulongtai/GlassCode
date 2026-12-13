@@ -16,6 +16,7 @@ import {
 import type { WidgetTheme } from "./widgetTheme";
 
 let latestSources: ReadonlyArray<AndroidAgentActivitySource> = [];
+let hasReceivedLoadedSources = false;
 let latestTheme: WidgetTheme | undefined;
 let latestResolve: MessageResolver = m;
 let latestSnapshot: AndroidAgentActivitySnapshot | null = null;
@@ -28,6 +29,7 @@ export function getLatestAndroidAgentSnapshot(): AndroidAgentActivitySnapshot | 
 
 export function resetAndroidAgentPublishStateForTests(): void {
   latestSources = [];
+  hasReceivedLoadedSources = false;
   latestTheme = undefined;
   latestResolve = m;
   latestSnapshot = null;
@@ -104,11 +106,18 @@ function buildCurrentSnapshot(): AndroidAgentActivitySnapshot {
 
 /**
  * Publishes Android local thread activity to the home-screen Agents widget,
- * only when its visible content changes.
+ * only when at least one environment has delivered a loaded thread snapshot
+ * and the visible content changes. Skipping unloaded cold-start/offline states
+ * preserves the last-known-good widget rows on disk.
  */
 export function publishAndroidAgentActivitySources(
   sources: ReadonlyArray<AndroidAgentActivitySource>,
 ): void {
+  const hasLoadedSnapshot = sources.some((source) => source.threads !== null);
+  if (!hasLoadedSnapshot) {
+    return;
+  }
+  hasReceivedLoadedSources = true;
   latestSources = sources;
   void publishIfChanged(buildCurrentSnapshot());
 }
@@ -128,6 +137,9 @@ export async function republishAgentActivityWidget(
   latestResolve = resolve;
   if (theme !== undefined) {
     latestTheme = theme;
+  }
+  if (!hasReceivedLoadedSources) {
+    return;
   }
   await publishIfChanged(buildCurrentSnapshot(), force);
 }

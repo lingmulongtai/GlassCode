@@ -28,7 +28,37 @@ object WidgetStore {
     context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
   fun saveUsageSnapshot(context: Context, json: String) {
-    prefs(context).edit().putString(KEY_USAGE_SNAPSHOT, json).commit()
+    val merged = mergePreservingUsageSnapshot(getUsageSnapshotJson(context), json)
+    prefs(context).edit().putString(KEY_USAGE_SNAPSHOT, merged).commit()
+  }
+
+  /**
+   * Preserves last-known-good usage providers when the app cold-starts, opens widget settings
+   * offline, or fails a background/headless refresh before remote environments reconnect.
+   */
+  internal fun mergePreservingUsageSnapshot(existingJson: String?, incomingJson: String): String {
+    if (existingJson.isNullOrBlank()) return incomingJson
+    return runCatching {
+      val incoming = JSONObject(incomingJson)
+      val incomingProviders = incoming.optJSONArray("providers")
+      if (incomingProviders != null && incomingProviders.length() > 0) {
+        return incomingJson
+      }
+      val existing = JSONObject(existingJson)
+      val existingProviders = existing.optJSONArray("providers")
+      if (existingProviders == null || existingProviders.length() == 0) {
+        return incomingJson
+      }
+      val incomingText = incoming.optJSONObject("text")
+      if (incomingText != null) {
+        existing.put("text", incomingText)
+      }
+      val incomingTheme = incoming.optJSONObject("theme")
+      if (incomingTheme != null) {
+        existing.put("theme", incomingTheme)
+      }
+      existing.toString()
+    }.getOrDefault(incomingJson)
   }
 
   fun getUsageSnapshotJson(context: Context): String? =

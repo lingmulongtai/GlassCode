@@ -14,7 +14,9 @@ export async function publishSubscriptionUsage(snapshot: SubscriptionUsageSnapsh
     publishedAt: snapshot.publishedAt ?? Date.now(),
     ...(snapshot.url ? { openUrls: { "*": snapshot.url } } : {}),
   };
-  latestUsageSnapshot = enriched;
+  if (enriched.providers.length > 0 || latestUsageSnapshot === null) {
+    latestUsageSnapshot = enriched;
+  }
 
   const publishedNatively = await publishNativeUsageSnapshot(enriched);
   if (publishedNatively) return;
