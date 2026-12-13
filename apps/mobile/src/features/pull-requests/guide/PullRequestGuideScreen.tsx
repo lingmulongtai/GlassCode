@@ -3,9 +3,15 @@ import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useEffect } from "react";
-import { Pressable, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Platform, Pressable, View } from "react-native";
 import { AppBar } from "../../../components/ui/AppBar";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+  useHasHostedGlassHeaderOverlay,
+} from "../../../components/ui/GlassHeaderOverlayContext";
+import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   letterStopNotes,
@@ -125,40 +131,55 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
     if (state.enabled && missing && !diffError) loadMore();
   }, [state.enabled, missing, diffError, loadMore]);
   const insets = useSafeAreaInsets();
+  const hostedOverlay = useHasHostedGlassHeaderOverlay();
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const headerInset =
+    Platform.OS === "android" && !hostedOverlay
+      ? headerHeight > 0
+        ? headerHeight
+        : insets.top + 64
+      : 0;
   const changedGuide =
     guide !== null &&
     (guide.headSha !== route.params.guideHeadSha ||
       guide.generatedAt !== route.params.guideGeneratedAt);
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const notes = stop ? letterStopNotes(stop).lettered : [];
-  return (
-    <View className="flex-1 bg-screen">
-      <AppBar
-        title={gt("Stop {position} of {total}", {
-          position: route.params.position + 1,
-          total: guide?.stops.length ?? "…",
-        })}
-        onBack={() => navigation.goBack()}
-        menus={[
-          {
-            title: gt("Guide options"),
-            icon: "ellipsis",
-            items: [
-              {
-                id: "word-wrap",
-                title: gt("Word wrap"),
-                icon: "text.alignleft",
-                selected: appearance.codeWordBreak,
-                onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
-              },
-            ],
-          },
-        ]}
-      />
-      <PullRequestMarkdownRepository params={route.params} changeRequest={detail.data}>
+  const appBar = (
+    <AppBar
+      title={gt("Stop {position} of {total}", {
+        position: route.params.position + 1,
+        total: guide?.stops.length ?? "…",
+      })}
+      onBack={() => navigation.goBack()}
+      menus={[
+        {
+          title: gt("Guide options"),
+          icon: "ellipsis",
+          items: [
+            {
+              id: "word-wrap",
+              title: gt("Word wrap"),
+              icon: "text.alignleft",
+              selected: appearance.codeWordBreak,
+              onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
+            },
+          ],
+        },
+      ]}
+    />
+  );
+  const guideBody = (
+    <PullRequestMarkdownRepository params={route.params} changeRequest={detail.data}>
+      <ScreenContent surface="canvas">
         <ScreenScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24, gap: 20 }}
+          contentContainerStyle={{
+            padding: 16,
+            paddingTop: headerInset + 16,
+            paddingBottom: insets.bottom + 24,
+            gap: 20,
+          }}
         >
           <View className="w-full max-w-[760px] self-center gap-5">
             {!state.enabled ? (
@@ -319,7 +340,36 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
             )}
           </View>
         </ScreenScrollView>
-      </PullRequestMarkdownRepository>
+      </ScreenContent>
+    </PullRequestMarkdownRepository>
+  );
+  return (
+    <View className="flex-1 android:bg-transparent ios:bg-screen">
+      {Platform.OS === "android" && !hostedOverlay ? (
+        <GlassHeaderOverlayHostedContext value>
+          <GlassHeaderTopInsetContext value={headerInset}>
+            <View className="relative flex-1">
+              {guideBody}
+              <View
+                pointerEvents="box-none"
+                className="absolute inset-x-0 top-0"
+                style={{ zIndex: 10 }}
+                onLayout={(event) => {
+                  const nextHeight = Math.round(event.nativeEvent.layout.height);
+                  if (nextHeight > 0) setHeaderHeight(nextHeight);
+                }}
+              >
+                {appBar}
+              </View>
+            </View>
+          </GlassHeaderTopInsetContext>
+        </GlassHeaderOverlayHostedContext>
+      ) : (
+        <>
+          {appBar}
+          {guideBody}
+        </>
+      )}
     </View>
   );
 }
