@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
@@ -13,6 +14,8 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +37,7 @@ object WidgetEvents {
 }
 
 object WidgetUpdater {
+  val REVISION_KEY = longPreferencesKey("glasscode_widget_rev")
   private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
   fun updateAllOfKindAsync(context: Context, kind: WidgetKind) {
@@ -71,6 +75,7 @@ object WidgetUpdater {
       }
     }.getOrDefault(emptyList())
     for (glanceId in ids) {
+      bumpRevision(context, glanceId)
       runCatching { widget.update(context, glanceId) }
     }
   }
@@ -84,7 +89,19 @@ object WidgetUpdater {
       WidgetKind.USAGE -> GlassCodeUsageGlanceWidget()
       WidgetKind.AGENTS -> GlassCodeAgentsGlanceWidget()
     }
+    bumpRevision(context, glanceId)
     runCatching { widget.update(context, glanceId) }
+  }
+
+  // Bumping PreferencesGlanceState forces warm Glance sessions to recompose immediately on rapid edits.
+  private suspend fun bumpRevision(context: Context, glanceId: GlanceId) {
+    runCatching {
+      updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+        prefs.toMutablePreferences().apply {
+          this[REVISION_KEY] = System.nanoTime()
+        }
+      }
+    }
   }
 }
 

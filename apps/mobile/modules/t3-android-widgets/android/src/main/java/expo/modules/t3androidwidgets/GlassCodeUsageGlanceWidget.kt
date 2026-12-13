@@ -31,6 +31,9 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.currentState
+import androidx.glance.state.GlanceStateDefinition
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
@@ -40,25 +43,28 @@ import kotlin.math.roundToInt
 
 class GlassCodeUsageGlanceWidget : GlanceAppWidget() {
   override val sizeMode: SizeMode = SizeMode.Exact
+  override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
     val appContext = context.applicationContext
     val appWidgetId = runCatching {
       GlanceAppWidgetManager(appContext).getAppWidgetId(id)
     }.getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
-
-    val config = WidgetStore.getWidgetConfig(appContext, appWidgetId, WidgetKind.USAGE)
-    val snapshot = WidgetStore.getUsageSnapshot(appContext)
-    val isRefreshing = appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
-      WidgetStore.isRefreshing(appContext, appWidgetId)
-    val theme = WidgetColors.resolve(appContext, config.look)
-    val scheme = WidgetStore.getAppScheme(appContext)
-    val openUrl = snapshot?.url?.takeIf { it.isNotBlank() } ?: "$scheme://settings/usage?tab=limits"
-    val openAction = WidgetDeepLinks.openAppAction(appContext, openUrl)
     val refreshAction = RefreshWidgetAction.action(WidgetKind.USAGE)
-    val nowMs = System.currentTimeMillis()
 
     provideContent {
+      // Track state revision so warm Glance sessions re-read WidgetStore immediately on rapid Settings taps.
+      @Suppress("UNUSED_VARIABLE")
+      val revision = currentState(WidgetUpdater.REVISION_KEY) ?: 0L
+      val config = WidgetStore.getWidgetConfig(appContext, appWidgetId, WidgetKind.USAGE)
+      val snapshot = WidgetStore.getUsageSnapshot(appContext)
+      val isRefreshing = appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+        WidgetStore.isRefreshing(appContext, appWidgetId)
+      val theme = WidgetColors.resolve(appContext, config.look)
+      val scheme = WidgetStore.getAppScheme(appContext)
+      val openUrl = snapshot?.url?.takeIf { it.isNotBlank() } ?: "$scheme://settings/usage?tab=limits"
+      val openAction = WidgetDeepLinks.openAppAction(appContext, openUrl)
+      val nowMs = System.currentTimeMillis()
       val size = LocalSize.current
       val widthDp = size.width.value.coerceAtLeast(48f)
       val heightDp = size.height.value.coerceAtLeast(48f)
@@ -508,9 +514,10 @@ private fun UsageCardLayout(
 
   if (useTwoCols) {
     val rows = providers.chunked(2)
+    val tightRings = config.usage.displayStyle == "rings" && rows.size >= 2
     Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
       rows.forEachIndexed { rowIdx, pair ->
-        if (rowIdx > 0) Spacer(modifier = GlanceModifier.height(if (compact) 6.dp else 10.dp))
+        if (rowIdx > 0) Spacer(modifier = GlanceModifier.height(if (compact || tightRings) 4.dp else 10.dp))
         Row(
           modifier = GlanceModifier.fillMaxWidth(),
           verticalAlignment = Alignment.Top,
@@ -525,7 +532,7 @@ private fun UsageCardLayout(
                 maxWindows = metrics.maxWindowsPerProvider,
                 barWidthPx = ((widthDp / 2f) * 1.4f).roundToInt().coerceIn(100, 260),
                 fontScale = fontScale,
-                compact = compact,
+                compact = compact || tightRings,
                 suffixWord = suffixWord,
                 nowMs = nowMs,
               )
@@ -690,7 +697,7 @@ private fun UsageProviderBlock(
         ),
         maxLines = 1,
       )
-      Spacer(modifier = GlanceModifier.height(4.dp))
+      Spacer(modifier = GlanceModifier.height(if (compact) 2.dp else 4.dp))
       Row(
         modifier = GlanceModifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -700,7 +707,7 @@ private fun UsageProviderBlock(
           val displayVal = WidgetLayoutClassifier.formatPercentValue(window.remaining, config.usage.valueMode)
           val barArgb = resolveProviderBarColor(provider, window.remaining, config.look, theme)
           val ringBmp = WidgetSurfaceBitmap.renderProgressRing(
-            sizePx = if (compact) 68 else 82,
+            sizePx = if (compact) 64 else 82,
             percent = displayVal,
             fillArgb = barArgb,
             trackArgb = theme.trackArgb,
@@ -714,24 +721,24 @@ private fun UsageProviderBlock(
               Image(
                 provider = ImageProvider(ringBmp),
                 contentDescription = null,
-                modifier = GlanceModifier.size(if (compact) 34.dp else 40.dp),
+                modifier = GlanceModifier.size(if (compact) 31.dp else 40.dp),
               )
               Text(
                 text = "${displayVal}%",
                 style = TextStyle(
                   color = ColorProvider(theme.foregroundColor),
-                  fontSize = ((if (compact) 9f else 10f) * fontScale).sp,
+                  fontSize = ((if (compact) 8.5f else 10f) * fontScale).sp,
                   fontWeight = FontWeight.Bold,
                 ),
                 maxLines = 1,
               )
             }
-            Spacer(modifier = GlanceModifier.height(2.dp))
+            Spacer(modifier = GlanceModifier.height(1.dp))
             Text(
               text = if (reset.isNotBlank()) "${window.label} · $reset" else window.label,
               style = TextStyle(
                 color = ColorProvider(theme.secondaryColor),
-                fontSize = (9.5f * fontScale).sp,
+                fontSize = ((if (compact) 8.5f else 9.5f) * fontScale).sp,
                 textAlign = TextAlign.Center,
               ),
               maxLines = 1,

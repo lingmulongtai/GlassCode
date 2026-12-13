@@ -31,6 +31,9 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.currentState
+import androidx.glance.state.GlanceStateDefinition
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
@@ -39,25 +42,28 @@ import androidx.glance.unit.ColorProvider
 
 class GlassCodeAgentsGlanceWidget : GlanceAppWidget() {
   override val sizeMode: SizeMode = SizeMode.Exact
+  override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
     val appContext = context.applicationContext
     val appWidgetId = runCatching {
       GlanceAppWidgetManager(appContext).getAppWidgetId(id)
     }.getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
-
-    val config = WidgetStore.getWidgetConfig(appContext, appWidgetId, WidgetKind.AGENTS)
-    val snapshot = WidgetStore.getAgentsSnapshot(appContext)
-    val isRefreshing = appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
-      WidgetStore.isRefreshing(appContext, appWidgetId)
-    val theme = WidgetColors.resolve(appContext, config.look)
-    val scheme = WidgetStore.getAppScheme(appContext)
-    val appOpenUrl = snapshot?.appUrl?.takeIf { it.isNotBlank() } ?: "$scheme://"
-    val openAppAction = WidgetDeepLinks.openAppAction(appContext, appOpenUrl)
     val refreshAction = RefreshWidgetAction.action(WidgetKind.AGENTS)
-    val nowMs = System.currentTimeMillis()
 
     provideContent {
+      // Track state revision so warm Glance sessions re-read WidgetStore immediately on rapid Settings taps.
+      @Suppress("UNUSED_VARIABLE")
+      val revision = currentState(WidgetUpdater.REVISION_KEY) ?: 0L
+      val config = WidgetStore.getWidgetConfig(appContext, appWidgetId, WidgetKind.AGENTS)
+      val snapshot = WidgetStore.getAgentsSnapshot(appContext)
+      val isRefreshing = appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+        WidgetStore.isRefreshing(appContext, appWidgetId)
+      val theme = WidgetColors.resolve(appContext, config.look)
+      val scheme = WidgetStore.getAppScheme(appContext)
+      val appOpenUrl = snapshot?.appUrl?.takeIf { it.isNotBlank() } ?: "$scheme://"
+      val openAppAction = WidgetDeepLinks.openAppAction(appContext, appOpenUrl)
+      val nowMs = System.currentTimeMillis()
       val size = LocalSize.current
       val widthDp = size.width.value.coerceAtLeast(48f)
       val heightDp = size.height.value.coerceAtLeast(48f)
