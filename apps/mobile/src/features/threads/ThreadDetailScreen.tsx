@@ -152,7 +152,7 @@ import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
-  ANDROID_READING_MAX_WIDTH,
+  androidReadingMaxWidth,
   CHAT_CONTENT_MAX_WIDTH,
   type LayoutVariant,
 } from "../../lib/layout";
@@ -1289,7 +1289,7 @@ function ThreadDetailBody(
   const isSplitLayout = layoutVariant !== "compact";
   const contentMaxWidth =
     Platform.OS === "android"
-      ? ANDROID_READING_MAX_WIDTH
+      ? androidReadingMaxWidth(layoutVariant)
       : isSplitLayout
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;

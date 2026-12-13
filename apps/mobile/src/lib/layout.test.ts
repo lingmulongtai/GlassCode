@@ -2,6 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   alignListPaneToHinge,
+  ANDROID_READING_MAX_WIDTH,
+  ANDROID_TABLET_READING_MAX_WIDTH,
+  androidReadingMaxWidth,
   deriveLayout,
   deriveThreadArrangementSizing,
   deriveThreadWorkLogSizing,
@@ -241,5 +244,13 @@ describe("alignListPaneToHinge", () => {
     };
     expect(alignListPaneToHinge(narrowList)).toBe(layout);
     expect(alignListPaneToHinge(narrowDetail)).toBe(layout);
+  });
+});
+
+describe("androidReadingMaxWidth", () => {
+  it("keeps compact and medium layouts at ANDROID_READING_MAX_WIDTH and widens expanded tablets", () => {
+    expect(androidReadingMaxWidth("compact")).toBe(ANDROID_READING_MAX_WIDTH);
+    expect(androidReadingMaxWidth("medium")).toBe(ANDROID_READING_MAX_WIDTH);
+    expect(androidReadingMaxWidth("expanded")).toBe(ANDROID_TABLET_READING_MAX_WIDTH);
   });
 });

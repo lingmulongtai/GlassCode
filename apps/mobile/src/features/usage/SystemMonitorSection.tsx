@@ -157,9 +157,10 @@ function MetricCard(props: {
   readonly detail: string;
   readonly color: string;
   readonly chart: ReactNode;
+  readonly wide?: boolean;
 }) {
   return (
-    <MonitorCard className="min-w-[150px] flex-1">
+    <MonitorCard className={props.wide ? "min-w-[200px] flex-1" : "min-w-[150px] flex-1"}>
       <View className="flex-row items-center gap-2">
         <View className="size-2 rounded-full" style={{ backgroundColor: props.color }} />
         <Text className="text-sm font-t3-medium text-foreground-muted">{props.title}</Text>
@@ -273,6 +274,7 @@ export function SystemMonitorSection(props: {
       <MetricCard
         title={gt("CPU")}
         color={COLORS.cpu}
+        wide={props.wide}
         value={percent(cpu.total)}
         detail={
           cpu.mhz > 0
@@ -289,6 +291,7 @@ export function SystemMonitorSection(props: {
       <MetricCard
         title={gt("Memory")}
         color={COLORS.mem}
+        wide={props.wide}
         value={percent(memFraction * 100)}
         detail={`${formatSystemBytes(mem.used)} / ${formatSystemBytes(mem.total)}`}
         chart={
@@ -307,6 +310,7 @@ export function SystemMonitorSection(props: {
         <MetricCard
           title={gt("GPU")}
           color={COLORS.gpu}
+          wide={props.wide}
           value={percent(gpu.util ?? 0)}
           detail={[
             gpu.temp !== null ? `${Math.round(gpu.temp)}°C` : null,
@@ -331,6 +335,7 @@ export function SystemMonitorSection(props: {
         <MetricCard
           title={gt("Temperature")}
           color={COLORS.temp}
+          wide={props.wide}
           value={celsius(cpuTemp ?? gpuTemp ?? 0)}
           detail={[
             cpuTemp !== null ? gt("CPU {temp}", { temp: celsius(cpuTemp) }) : null,
@@ -352,6 +357,7 @@ export function SystemMonitorSection(props: {
       <MetricCard
         title={gt("Disk")}
         color={COLORS.disk}
+        wide={props.wide}
         value={percent(disk.active)}
         detail={gt("Read {read} · Write {write}", {
           read: formatSystemRate(disk.read),
@@ -367,6 +373,7 @@ export function SystemMonitorSection(props: {
       <MetricCard
         title={gt("Network")}
         color={COLORS.down}
+        wide={props.wide}
         value={`↓ ${formatSystemRate(net.down)}`}
         detail={`↑ ${formatSystemRate(net.up)}`}
         chart={
