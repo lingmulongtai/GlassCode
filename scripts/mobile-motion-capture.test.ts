@@ -161,6 +161,21 @@ it("builds deterministic ffmpeg slow-motion, contact-sheet, and frame-extract ar
   );
   assert.equal(filter.includes("tile=8x4:"), true);
 
+  const winSheetArgs = buildContactSheetFfmpegArgs({
+    rawPath: "out/raw.mp4",
+    outputPattern: "out/sheet-%02d.png",
+    window,
+    crop: null,
+    tileWidth: 240,
+    fontFile: "C:\\fonts\\mono.ttf",
+  });
+  assert.equal(
+    (winSheetArgs[winSheetArgs.indexOf("-vf") + 1] ?? "").includes(
+      "drawtext=fontfile='C\\:/fonts/mono.ttf'",
+    ),
+    true,
+  );
+
   const extractArgs = buildExtractFramesFfmpegArgs({
     rawPath: "out/raw.mp4",
     outputPattern: "tmp/frame-%04d.png",
@@ -194,14 +209,28 @@ it("flags AGSL shader compile errors and fatal crashes in logcat", () => {
   assert.equal(broken.fatalCrashDetected, true);
   assert.equal(broken.shaderErrors.length, 1);
   assert.equal(broken.fatalErrors.length, 1);
+
+  // Fatal crashes in unrelated system packages must not fail GlassCode's audit.
+  const unrelatedFatal = analyzeGlassLogcat(
+    [
+      "12-14 04:00:04.200 E/AndroidRuntime(9999): FATAL EXCEPTION: BackgroundThread",
+      "12-14 04:00:04.201 E/AndroidRuntime(9999): Process: com.google.android.gms, PID: 9999",
+    ].join("\n"),
+  );
+  assert.equal(unrelatedFatal.shaderCompileFailed, false);
+  assert.equal(unrelatedFatal.fatalCrashDetected, false);
 });
 
 it("parses shared emulator locks and respects the 45-minute TTL", () => {
   const now = Date.parse("2026-12-14T05:00:00.000Z");
-  const freshOther = parseEmulatorLock("T 2026-12-14T04:40:00.000Z\n");
+  const freshOther = parseEmulatorLock("T 2026-12-14T04:40:00.000Z\r\n");
   assert.ok(freshOther);
   assert.equal(isEmulatorLockActive(freshOther, "V", now), true);
   assert.equal(isEmulatorLockActive(freshOther, "T", now), false);
+
+  const jsonLock = parseEmulatorLock('{"agent":"W","timestamp":"2026-12-14T04:50:00.000Z"}');
+  assert.ok(jsonLock);
+  assert.equal(isEmulatorLockActive(jsonLock, "V", now), true);
 
   const staleOther = parseEmulatorLock("W 2026-12-14T04:00:00.000Z\n");
   assert.ok(staleOther);
@@ -235,6 +264,12 @@ it("parses dumpsys gfxinfo metrics and flags idle repaint loops above threshold"
   });
   assert.equal(formatGfxInfoCell(stats), "4.7% (6/128), p90 12ms / p99 24ms");
   assert.equal(formatGfxInfoCell(undefined), "—");
+
+  const zeroFrameStats = parseGfxInfo("Total frames rendered: 0\nJanky frames: 0 (0.00%)\n");
+  assert.equal(zeroFrameStats.parsed, true);
+  assert.equal(zeroFrameStats.totalFrames, 0);
+  assert.equal(zeroFrameStats.p90Ms, null);
+  assert.equal(formatGfxInfoCell(zeroFrameStats), "0.0% (0/0), p90 — / p99 —");
 
   const emptyStats = parseGfxInfo("No process found");
   assert.equal(emptyStats.parsed, false);
