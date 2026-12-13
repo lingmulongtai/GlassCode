@@ -1,6 +1,6 @@
 import { requireNativeModule, requireNativeView } from "expo";
-import type { ComponentType } from "react";
-import { processColor, View, type ViewProps } from "react-native";
+import type { ComponentType, Ref } from "react";
+import { processColor, View, type ViewInstance, type ViewProps } from "react-native";
 
 import type { GlassDeveloperSettings } from "../lib/liquidGlass";
 import type {
@@ -80,7 +80,7 @@ function getNativeModule(): T3LiquidGlassNativeModule | null {
   return cachedModule;
 }
 
-function FallbackNativeView(props: ViewProps) {
+function FallbackNativeView(props: ViewProps & { readonly ref?: Ref<ViewInstance> }) {
   return <View {...props} />;
 }
 

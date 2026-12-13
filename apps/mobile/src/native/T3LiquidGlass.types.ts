@@ -1,4 +1,5 @@
-import type { NativeSyntheticEvent, ViewProps } from "react-native";
+import type { Ref } from "react";
+import type { NativeSyntheticEvent, ViewInstance, ViewProps } from "react-native";
 
 import type { GlassSurfaceGroup } from "../lib/liquidGlass";
 
@@ -56,6 +57,7 @@ export interface NativeGlassBackdropScopeProps extends ViewProps {
 }
 
 export interface NativeGlassSurfaceProps extends ViewProps {
+  readonly ref?: Ref<ViewInstance>;
   readonly tuningGroup?: GlassSurfaceGroup;
   readonly backdropChannel?: "beneath" | "wallpaper" | "content" | "none";
   readonly nested?: boolean;

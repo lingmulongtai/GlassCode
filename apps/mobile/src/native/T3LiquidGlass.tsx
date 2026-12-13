@@ -1,5 +1,5 @@
-import type { ComponentType } from "react";
-import { View, type ViewProps } from "react-native";
+import type { ComponentType, Ref } from "react";
+import { View, type ViewInstance, type ViewProps } from "react-native";
 
 import type { GlassDeveloperSettings } from "../lib/liquidGlass";
 import type {
@@ -96,10 +96,15 @@ export async function openAndroidApkInstaller(
   return "unavailable";
 }
 
-function PassthroughView(props: ViewProps) {
+function PassthroughView({
+  ref,
+  style,
+  className,
+  children,
+}: ViewProps & { readonly ref?: Ref<ViewInstance> }) {
   return (
-    <View style={props.style} className={props.className}>
-      {props.children}
+    <View ref={ref} style={style} className={className}>
+      {children}
     </View>
   );
 }
