@@ -9,6 +9,7 @@ import {
   buildExtractFramesFfmpegArgs,
   buildSlowMoFfmpegArgs,
   computeMotionWindow,
+  computeScreenRecordSize,
   decodeXmlEntities,
   describeUiNode,
   evaluateIdleFrameProbes,
@@ -124,6 +125,17 @@ it("computes clamped motion windows, even pixel crops, and sheet counts", () => 
   assert.equal(crop.height % 2, 0);
   assert.equal(crop.x + crop.width <= 1080, true);
   assert.equal(crop.y + crop.height <= 2400, true);
+
+  assert.equal(computeScreenRecordSize({ width: 1080, height: 2400 }), null);
+  assert.deepStrictEqual(computeScreenRecordSize({ width: 2560, height: 1600 }), {
+    width: 1920,
+    height: 1200,
+  });
+  const tall = computeScreenRecordSize({ width: 1440, height: 3120 });
+  assert.ok(tall);
+  assert.equal(tall.width % 2, 0);
+  assert.equal(tall.height % 2, 0);
+  assert.equal(Math.max(tall.width, tall.height) <= 1920, true);
 });
 
 it("builds deterministic ffmpeg slow-motion, contact-sheet, and frame-extract arguments", () => {

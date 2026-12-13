@@ -47,6 +47,7 @@ import {
   buildExtractFramesFfmpegArgs,
   buildSlowMoFfmpegArgs,
   computeMotionWindow,
+  computeScreenRecordSize,
   evaluateIdleFrameProbes,
   findUiNode,
   formatGfxInfoCell,
@@ -1024,27 +1025,34 @@ interface ActiveScreenRecording {
   readonly stopAndPull: (destinationPath: string) => Promise<void>;
 }
 
-async function startScreenRecording(input: {
+async function spawnScreenRecordAttempt(input: {
   readonly adb: string;
   readonly serial: string;
-  readonly scenarioName: MotionScenarioName;
-}): Promise<ActiveScreenRecording> {
-  const remotePath = `/sdcard/t3-motion-${input.scenarioName}.mp4`;
-  await execOutput(input.adb, ["-s", input.serial, "shell", "rm", "-f", remotePath]);
-
-  let remotePid: string | null = null;
+  readonly remotePath: string;
+  readonly size: ScreenSize | null;
+}): Promise<{
+  readonly child: NodeChildProcess.ChildProcess;
+  readonly remotePid: string | null;
+  readonly getStderr: () => string;
+}> {
+  const sizeFlag = input.size ? ` --size ${input.size.width}x${input.size.height}` : "";
   const child = NodeChildProcess.spawn(
     input.adb,
     [
       "-s",
       input.serial,
       "shell",
-      `screenrecord --bit-rate 16000000 --time-limit 30 ${remotePath} & echo $!; wait $!`,
+      `screenrecord --bit-rate 16000000 --time-limit 30${sizeFlag} ${input.remotePath} & echo $!; wait $!`,
     ],
     { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"] },
   );
 
   let stdoutBuffer = "";
+  let stderrBuffer = "";
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderrBuffer += chunk.toString("utf8");
+  });
+
   const pidPromise = new Promise<string | null>((resolve) => {
     const timer = setTimeout(() => resolve(null), 2_000);
     child.stdout?.on("data", (chunk: Buffer) => {
@@ -1061,7 +1069,49 @@ async function startScreenRecording(input: {
     });
   });
 
-  remotePid = await pidPromise;
+  const remotePid = await pidPromise;
+  return {
+    child,
+    remotePid,
+    getStderr: () => stderrBuffer.trim(),
+  };
+}
+
+async function startScreenRecording(input: {
+  readonly adb: string;
+  readonly serial: string;
+  readonly scenarioName: MotionScenarioName;
+  readonly screenSize: ScreenSize;
+}): Promise<ActiveScreenRecording> {
+  const remotePath = `/sdcard/t3-motion-${input.scenarioName}.mp4`;
+  await execOutput(input.adb, ["-s", input.serial, "shell", "rm", "-f", remotePath]);
+
+  const requestedSize = computeScreenRecordSize(input.screenSize);
+  let attempt = await spawnScreenRecordAttempt({
+    adb: input.adb,
+    serial: input.serial,
+    remotePath,
+    size: requestedSize,
+  });
+
+  if (requestedSize) {
+    // Give MediaCodec a brief window to reject unsupported --size dimensions and fall back cleanly.
+    await delay(250);
+    if (attempt.child.exitCode !== null && attempt.child.exitCode !== 0) {
+      log(
+        `screenrecord --size ${requestedSize.width}x${requestedSize.height} exited early (${attempt.getStderr() || `code ${attempt.child.exitCode}`}); retrying with native dimensions.`,
+      );
+      await execOutput(input.adb, ["-s", input.serial, "shell", "rm", "-f", remotePath]);
+      attempt = await spawnScreenRecordAttempt({
+        adb: input.adb,
+        serial: input.serial,
+        remotePath,
+        size: null,
+      });
+    }
+  }
+
+  const { child, remotePid, getStderr } = attempt;
   const startedAtMs = Date.now();
 
   const stopAndPull = async (destinationPath: string) => {
@@ -1099,7 +1149,15 @@ async function startScreenRecording(input: {
     }
     // Allow MediaMuxer to flush the final moov atom before pulling.
     await delay(400);
-    await execStdoutStrict(input.adb, ["-s", input.serial, "pull", remotePath, destinationPath]);
+    try {
+      await execStdoutStrict(input.adb, ["-s", input.serial, "pull", remotePath, destinationPath]);
+    } catch (error) {
+      const stderr = getStderr();
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}${stderr ? ` (screenrecord stderr: ${stderr})` : ""}`,
+        { cause: error },
+      );
+    }
     await execOutput(input.adb, ["-s", input.serial, "shell", "rm", "-f", remotePath]).catch(
       () => undefined,
     );
@@ -1658,6 +1716,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
         adb,
         serial: deviceSerial,
         scenarioName: scenario.name,
+        screenSize,
       });
       let actionStartMs = 600;
       let actionEndMs = 2_500;

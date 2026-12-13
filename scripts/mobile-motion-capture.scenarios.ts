@@ -513,6 +513,18 @@ export function scaleRoiToPixels(
   return { x, y, width, height };
 }
 
+export function computeScreenRecordSize(screen: ScreenSize): ScreenSize | null {
+  if (screen.width <= 0 || screen.height <= 0) return null;
+  const pixels = screen.width * screen.height;
+  const maxSide = Math.max(screen.width, screen.height);
+  // Virtual H.264 encoders on Android emulators often reject >2400px / >2.8MP surfaces (e.g. 2560x1600 tablet).
+  if (pixels <= 2_800_000 && maxSide <= 2_400) return null;
+  const scale = Math.min(1_920 / maxSide, Math.sqrt(2_304_000 / pixels));
+  const width = makeEven(screen.width * scale, 16, screen.width);
+  const height = makeEven(screen.height * scale, 16, screen.height);
+  return { width, height };
+}
+
 export function computeMotionWindow(input: {
   readonly durationMs: number;
   readonly actionStartMs: number;
