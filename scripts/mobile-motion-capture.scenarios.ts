@@ -1429,6 +1429,32 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
     prepare: async (driver) => {
       // On Android, ThreadSettings uses presentation="card" while `Git controls -> More` opens
       // `GitOverview`, a true draggable SheetGlassRoot formSheet (55%/90% detents + grabber).
+      // On wide tablets, Git controls is an inline header button and Commit/Branches open centered formSheets.
+      if (driver.isTablet) {
+        const headerNodes = await driver.dumpUi();
+        const inlineGitControls = findUiNode(headerNodes, {
+          textOrDesc: /^Git controls$/i,
+          maxY: Math.round(driver.screenSize.height * 0.2),
+        });
+        if (inlineGitControls) {
+          await driver.tap(inlineGitControls.bounds.cx, inlineGitControls.bounds.cy);
+          await driver.sleep(550);
+          const subNodes = await driver.dumpUi();
+          const tabletGitSheet =
+            findUiNode(subNodes, { textOrDesc: /^Commit, push & PR$/i }) ??
+            findUiNode(subNodes, { textOrDesc: /^Branches & worktrees$/i });
+          if (tabletGitSheet) {
+            return {
+              status: "ok",
+              targetFound: true,
+              targetDetail: `Git controls -> ${describeUiNode(tabletGitSheet)}`,
+              data: { kind: "git-sheet", target: tabletGitSheet },
+            };
+          }
+          await driver.keyevent("KEYCODE_BACK");
+          await driver.sleep(350);
+        }
+      }
       const overflow = await findOverflowButton(driver);
       if (overflow) {
         await driver.tap(overflow.bounds.cx, overflow.bounds.cy);
