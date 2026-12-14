@@ -1848,14 +1848,14 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       await recording.markActionStart();
       await driver.tap(threadRow.bounds.cx, threadRow.bounds.cy);
       // Allow enough time for the pushed thread feed to mount cleanly before popping back.
-      await driver.sleep(2_600);
+      await driver.sleep(3_500);
 
       if (driver.isTablet && prepared.alternateRow) {
         await driver.tap(prepared.alternateRow.bounds.cx, prepared.alternateRow.bounds.cy);
       } else {
         await driver.keyevent("KEYCODE_BACK");
       }
-      await driver.sleep(1_150);
+      await driver.sleep(1_250);
       await recording.markActionEnd();
       return {
         status: "ok",

@@ -1890,6 +1890,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
         log(
           `Leaving emulator ${deviceSerial} running (${otherWaiters ? "another agent requested it via emulator.want-*" : "--keep-emulator"}).`,
         );
+        emulatorProcess?.unref();
       } else {
         log(`Stopping emulator ${deviceSerial} booted by this run...`);
         await execOutput(adb, ["-s", deviceSerial, "emu", "kill"]).catch(() => undefined);
