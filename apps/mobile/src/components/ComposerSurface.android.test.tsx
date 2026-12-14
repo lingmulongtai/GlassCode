@@ -228,7 +228,7 @@ vi.mock("../features/threads/thread-work-log", () => ({
 }));
 
 import type { SharedValue } from "react-native-reanimated";
-import { ComposerSurface } from "./ComposerSurface";
+import { ComposerSurface, useCompactComposerEditor } from "./ComposerSurface";
 import { ScrollComposeButton } from "./ScrollComposeButton.android";
 import { FloatingWorkingControl } from "../features/threads/floating-working-control";
 
@@ -324,6 +324,27 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
     expect(glass.tintColor).toBe("transparent");
     expect(glass.__resolvedAnimatedProps).toBeNull();
     expect(markup).toContain("iOS Composer");
+  });
+
+  it("keeps Android compact editor fixed at 4-line max height with scrolling disabled until overflow", () => {
+    let captured: ReturnType<typeof useCompactComposerEditor> | null = null;
+    function Probe(props: { readonly value: string }) {
+      captured = useCompactComposerEditor({ fontSize: 16, lineHeight: 22 }, props.value, true);
+      return null;
+    }
+
+    renderToStaticMarkup(<Probe value="" />);
+    expect(captured).not.toBeNull();
+    expect(captured!.editorProps.style).toEqual({ height: 22 * 4 + 12 });
+    expect(captured!.editorProps.singleLineCentered).toBe(false);
+    expect(captured!.editorProps.scrollEnabled).toBe(false);
+    expect(captured!.editorProps.contentInsetVertical).toBe(7);
+
+    harness.os = "ios";
+    renderToStaticMarkup(<Probe value="" />);
+    expect(captured!.editorProps.style).toEqual({ flex: 1 });
+    expect(captured!.editorProps.singleLineCentered).toBe(true);
+    expect(captured!.editorProps.scrollEnabled).toBe(false);
   });
 });
 

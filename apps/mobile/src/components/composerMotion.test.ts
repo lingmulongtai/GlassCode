@@ -8,6 +8,7 @@ import {
   COMPOSER_SPRING_CONFIG,
   DICTATION_SPRING_CONFIG,
   GLASS_BUBBLE_SPRING_CONFIG,
+  computeAndroidEditorInset,
   computeCompactEditorMetrics,
   computeComposerCornerRadius,
   computeComposerSurfaceHeight,
@@ -15,6 +16,7 @@ import {
   computeGlassBubbleFrame,
   computeSwipeRevealWidth,
   computeToolbarReveal,
+  shouldCommitComposerContentSize,
   shouldPulseKeyboardBackdrop,
 } from "./composerMotion";
 
@@ -132,8 +134,88 @@ describe("composerMotion", () => {
       expandedEditorBottom: 52,
     });
     expect(fourLineClamped.isExpanded).toBe(true);
+    expect(fourLineClamped.maxEditorHeight).toBe(22 * 4 + 12);
     expect(fourLineClamped.editorHeight).toBe(22 * 4 + 12);
     expect(fourLineClamped.expandedRowHeight).toBe(22 * 4 + 12 + 52);
+  });
+
+  it("centers compact Android single-line text via top inset and uses base inset when expanded", () => {
+    expect(
+      computeAndroidEditorInset({
+        lineHeight: 22,
+        minimumEditorHeight: 36,
+        baseInset: 6,
+        isExpanded: false,
+      }),
+    ).toBe(7);
+    expect(
+      computeAndroidEditorInset({
+        lineHeight: 22,
+        minimumEditorHeight: 36,
+        baseInset: 6,
+        isExpanded: true,
+      }),
+    ).toBe(6);
+    expect(
+      computeAndroidEditorInset({
+        lineHeight: 28,
+        minimumEditorHeight: 40,
+        baseInset: 6,
+        isExpanded: false,
+      }),
+    ).toBe(6);
+  });
+
+  it("ignores single-line width updates that do not cross the compact expand threshold", () => {
+    // Still compact: typing characters inside compact slot should not trigger React commits.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 40, height: 22 },
+        next: { width: 52, height: 22 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(false);
+
+    // Crossing compactWidth triggers expansion.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 144, height: 22 },
+        next: { width: 156, height: 22 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(true);
+
+    // Already expanded on line 1: further single-line width growth is ignored.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 156, height: 22 },
+        next: { width: 280, height: 22 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(false);
+
+    // Wrapping to line 2 always commits because height changed.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 156, height: 22 },
+        next: { width: 0, height: 44 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(true);
+
+    // Deleting back below compactWidth on line 1 commits so compact pill can collapse.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 156, height: 22 },
+        next: { width: 120, height: 22 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(true);
   });
 
   it("keeps editor text riding the growing top edge and snaps far edge to prevent rewrap", () => {

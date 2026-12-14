@@ -34,9 +34,11 @@ import { useUniwindTheme } from "../lib/useUniwindTheme";
 import {
   COMPOSER_SPRING_CONFIG,
   REDUCED_MOTION_FADE_MS,
+  computeAndroidEditorInset,
   computeCompactEditorMetrics,
   computeComposerCornerRadius,
   computeExpandedEditorFrame,
+  shouldCommitComposerContentSize,
 } from "./composerMotion";
 import { GlassSurface } from "./ui/GlassSurface";
 
@@ -72,6 +74,7 @@ export function useCompactComposerEditor(
   const editorWidth = useSharedValue(0);
   const reducedMotion = useReducedMotion();
   const isAndroid = Platform.OS === "android";
+  const hasValue = value.length > 0;
   const inset = isAndroid ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
   const metrics = computeCompactEditorMetrics({
     lineHeight: text.lineHeight,
@@ -79,12 +82,13 @@ export function useCompactComposerEditor(
     inset,
     contentHeight,
     contentWidth: contentSize.width,
-    valueLength: value.length,
+    valueLength: hasValue ? 1 : 0,
     compactWidth,
     expandedEditorBottom: EXPANDED_EDITOR_BOTTOM,
   });
   const {
     minimumEditorHeight: minimum,
+    maxEditorHeight,
     editorHeight: height,
     isExpanded,
     compactRowHeight,
@@ -191,17 +195,39 @@ export function useCompactComposerEditor(
       if (!isExpanded) {
         editorX.set(event.nativeEvent.layout.x);
         editorWidth.set(event.nativeEvent.layout.width);
-        setCompactWidth(Math.max(0, event.nativeEvent.layout.width - 8));
+        // Expand slightly before the narrow compact slot wraps a word on Android.
+        const margin = isAndroid ? 16 : 8;
+        setCompactWidth(Math.max(0, event.nativeEvent.layout.width - margin));
       }
     },
     editorProps: {
-      singleLineCentered: !isExpanded,
-      scrollEnabled: isAndroid || (value.length > 0 && contentHeight >= text.lineHeight * 4),
-      contentInsetVertical: inset,
+      // On Android the EditText stays at maxEditorHeight inside the spring-animated clip so
+      // wrapped lines never scroll line 1 out of view before the glass frame catches up.
+      singleLineCentered: isAndroid ? false : !isExpanded,
+      scrollEnabled: isAndroid
+        ? hasValue && contentHeight > text.lineHeight * 4 + 1
+        : hasValue && contentHeight >= text.lineHeight * 4,
+      contentInsetVertical: isAndroid
+        ? computeAndroidEditorInset({
+            lineHeight: text.lineHeight,
+            minimumEditorHeight: minimum,
+            baseInset: inset,
+            isExpanded,
+          })
+        : inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
-        setContentSize(size);
+        setContentSize((current) =>
+          shouldCommitComposerContentSize({
+            previous: current,
+            next: size,
+            compactWidth,
+            lineHeight: text.lineHeight,
+          })
+            ? size
+            : current,
+        );
       },
-      style: { flex: 1 },
+      style: isAndroid ? { height: maxEditorHeight } : { flex: 1 },
     },
   };
 }
@@ -236,7 +262,7 @@ const INLINE_EDITOR_HEIGHT = 36;
 
 const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
 
-export function ComposerSurface(props: {
+interface ComposerSurfaceProps {
   readonly children: ReactNode;
   readonly style: ViewStyle;
   readonly animateLayout?: boolean;
@@ -249,12 +275,13 @@ export function ComposerSurface(props: {
   readonly compactHeight?: number;
   /** Android: rounded-rect corner radius when expanded. */
   readonly expandedBorderRadius?: number;
-}) {
+}
+
+function AndroidComposerSurface(props: ComposerSurfaceProps) {
   const colors = useUniwindTheme();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const reducedMotion = useReducedMotion();
-  const isAndroid = Platform.OS === "android";
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false;
@@ -283,34 +310,21 @@ export function ComposerSurface(props: {
   };
 
   const animatedBorderRadius = useDerivedValue(() => {
-    if (isAndroid) {
-      const currentH = externalHeight ? externalHeight.value : measuredHeight.value;
-      const heightForRadius = currentH > 0 ? currentH : compactHeight;
-      const progress = externalExpansion
-        ? externalExpansion.value
-        : currentH > compactHeight + 1
-          ? 1
-          : 0;
-      return computeComposerCornerRadius({
-        currentHeight: heightForRadius,
-        compactHeight,
-        compactRadius,
-        expandedRadius,
-        expansion: progress,
-      });
-    }
-    return shouldAnimate
-      ? withTiming(targetBorderRadius, {
-          duration: COMPOSER_TRANSITION_DURATION_MS,
-          reduceMotion: ReduceMotion.System,
-        })
-      : targetBorderRadius;
+    const currentH = externalHeight ? externalHeight.value : measuredHeight.value;
+    const heightForRadius = currentH > 0 ? currentH : compactHeight;
+    const progress = externalExpansion
+      ? externalExpansion.value
+      : currentH > compactHeight + 1
+        ? 1
+        : 0;
+    return computeComposerCornerRadius({
+      currentHeight: heightForRadius,
+      compactHeight,
+      compactRadius,
+      expandedRadius,
+      expansion: progress,
+    });
   });
-  const borderCurve = props.style.borderCurve;
-  const animatedShapeStyle = useAnimatedStyle(() => ({
-    borderRadius: animatedBorderRadius.value,
-    ...(borderCurve ? { borderCurve } : {}),
-  }));
   const androidClipStyle = useAnimatedStyle(() => {
     const h = externalHeight ? externalHeight.value : measuredHeight.value;
     return {
@@ -328,60 +342,83 @@ export function ComposerSurface(props: {
   const androidGlassAnimatedProps = useAnimatedProps(() => ({
     cornerRadius: animatedBorderRadius.value,
   }));
-  const layoutTransition = shouldAnimate && !isAndroid ? COMPOSER_LAYOUT_TRANSITION : undefined;
+  const usesExternalHeight = externalHeight !== undefined;
+  const usesMeasuredClip = !usesExternalHeight && hasMeasuredFallback;
+  const androidInnerRadiusStyle = useAnimatedStyle(() => ({
+    borderRadius: animatedBorderRadius.value,
+  }));
 
-  if (isAndroid) {
-    const usesExternalHeight = externalHeight !== undefined;
-    const usesMeasuredClip = !usesExternalHeight && hasMeasuredFallback;
-    return (
+  return (
+    <Animated.View
+      collapsable={false}
+      style={[
+        {
+          overflow: "hidden",
+        },
+        androidClipStyle,
+      ]}
+    >
+      <AnimatedGlassSurface
+        chrome="none"
+        tuningGroup="controls"
+        backdropChannel="content"
+        forceNested={false}
+        sampleSiblingScopes
+        cornerRadius={compactRadius}
+        animatedProps={androidGlassAnimatedProps}
+        blurRadius={4}
+        refraction={0.45}
+        dispersion={0.4}
+        bendReachScale={3.5}
+        shaderRimShine={0.34}
+        tintColor={isDark ? "rgba(18, 24, 38, 0.18)" : "rgba(255, 255, 255, 0.40)"}
+        fallbackColor={colors["--color-composer-surface"]}
+        rimColor={isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
+        fallbackClassName="border border-composer-border"
+        glassEffectStyle="regular"
+        pointerEvents="none"
+        style={[{ position: "absolute", top: 0, left: 0, right: 0 }, androidGlassStyle]}
+      >
+        {null}
+      </AnimatedGlassSurface>
       <Animated.View
         collapsable={false}
+        className={props.tone === "warning" ? "bg-warning" : undefined}
+        onLayout={usesExternalHeight ? undefined : handleFallbackContentLayout}
         style={[
-          {
-            overflow: "hidden",
-          },
-          androidClipStyle,
+          props.style,
+          { overflow: "hidden" },
+          usesExternalHeight ? androidClipStyle : androidInnerRadiusStyle,
+          usesMeasuredClip ? { position: "absolute", top: 0, left: 0, right: 0 } : undefined,
         ]}
       >
-        <AnimatedGlassSurface
-          chrome="none"
-          tuningGroup="controls"
-          backdropChannel="content"
-          forceNested={false}
-          sampleSiblingScopes
-          cornerRadius={compactRadius}
-          animatedProps={androidGlassAnimatedProps}
-          blurRadius={4}
-          refraction={0.45}
-          dispersion={0.4}
-          bendReachScale={3.5}
-          shaderRimShine={0.34}
-          tintColor={isDark ? "rgba(18, 24, 38, 0.18)" : "rgba(255, 255, 255, 0.40)"}
-          fallbackColor={colors["--color-composer-surface"]}
-          rimColor={isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
-          fallbackClassName="border border-composer-border"
-          glassEffectStyle="regular"
-          pointerEvents="none"
-          style={[{ position: "absolute", top: 0, left: 0, right: 0 }, androidGlassStyle]}
-        >
-          {null}
-        </AnimatedGlassSurface>
-        <Animated.View
-          collapsable={false}
-          className={props.tone === "warning" ? "bg-warning" : undefined}
-          onLayout={usesExternalHeight ? undefined : handleFallbackContentLayout}
-          style={[
-            props.style,
-            { overflow: "hidden" },
-            usesExternalHeight ? androidClipStyle : animatedShapeStyle,
-            usesMeasuredClip ? { position: "absolute", top: 0, left: 0, right: 0 } : undefined,
-          ]}
-        >
-          {props.children}
-        </Animated.View>
+        {props.children}
       </Animated.View>
-    );
-  }
+    </Animated.View>
+  );
+}
+
+function IosComposerSurface(props: ComposerSurfaceProps) {
+  const colors = useUniwindTheme();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const targetBorderRadius =
+    typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
+  const shouldAnimate = props.animateLayout !== false;
+  const animatedBorderRadius = useDerivedValue(() =>
+    shouldAnimate
+      ? withTiming(targetBorderRadius, {
+          duration: COMPOSER_TRANSITION_DURATION_MS,
+          reduceMotion: ReduceMotion.System,
+        })
+      : targetBorderRadius,
+  );
+  const borderCurve = props.style.borderCurve;
+  const animatedShapeStyle = useAnimatedStyle(() => ({
+    borderRadius: animatedBorderRadius.value,
+    ...(borderCurve ? { borderCurve } : {}),
+  }));
+  const layoutTransition = shouldAnimate ? COMPOSER_LAYOUT_TRANSITION : undefined;
 
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
@@ -428,6 +465,13 @@ export function ComposerSurface(props: {
       </Animated.View>
     </Animated.View>
   );
+}
+
+export function ComposerSurface(props: ComposerSurfaceProps) {
+  if (Platform.OS === "android") {
+    return <AndroidComposerSurface {...props} />;
+  }
+  return <IosComposerSurface {...props} />;
 }
 
 /** Space below the composer pill, inside the bottom inset it is given. */

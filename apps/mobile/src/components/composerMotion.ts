@@ -102,6 +102,7 @@ export function computeCompactEditorMetrics(input: {
   readonly minRowHeight?: number;
 }): {
   readonly minimumEditorHeight: number;
+  readonly maxEditorHeight: number;
   readonly editorHeight: number;
   readonly isExpanded: boolean;
   readonly compactRowHeight: number;
@@ -116,7 +117,7 @@ export function computeCompactEditorMetrics(input: {
     input.inlineEditorMinHeight,
     Math.ceil(input.lineHeight) + 2 * input.inset,
   );
-  const maxEditorHeight = input.lineHeight * 4 + 2 * input.inset;
+  const maxEditorHeight = Math.ceil(input.lineHeight * 4) + 2 * input.inset;
   const expandedContentEditorHeight = Math.max(
     minimumEditorHeight,
     Math.min(maxEditorHeight, effectiveContentHeight + 2 * input.inset),
@@ -132,6 +133,7 @@ export function computeCompactEditorMetrics(input: {
   const targetRowHeight = isExpanded ? expandedRowHeight : compactRowHeight;
   return {
     minimumEditorHeight,
+    maxEditorHeight,
     editorHeight,
     isExpanded,
     compactRowHeight,
@@ -139,6 +141,43 @@ export function computeCompactEditorMetrics(input: {
     expandedRowHeight,
     targetRowHeight,
   };
+}
+
+/**
+ * Computes Android top/bottom content inset for a fixed max-height editor inside a clipping
+ * container. Keeps single-line placeholder/text vertically centered inside the compact pill
+ * without relying on `Gravity.CENTER_VERTICAL` (which would push text below the compact clip).
+ */
+export function computeAndroidEditorInset(input: {
+  readonly lineHeight: number;
+  readonly minimumEditorHeight: number;
+  readonly baseInset: number;
+  readonly isExpanded: boolean;
+}): number {
+  if (input.isExpanded) return input.baseInset;
+  return Math.max(input.baseInset, Math.round((input.minimumEditorHeight - input.lineHeight) / 2));
+}
+
+/**
+ * Filters native `onContentSizeChange` callbacks so typing along a single line does not commit
+ * React state on every character unless height changes or width crosses the compact-slot boundary.
+ */
+export function shouldCommitComposerContentSize(input: {
+  readonly previous: { readonly width: number; readonly height: number };
+  readonly next: { readonly width: number; readonly height: number };
+  readonly compactWidth: number;
+  readonly lineHeight: number;
+}): boolean {
+  const prevHeight = Math.max(0, input.previous.height);
+  const nextHeight = Math.max(0, input.next.height);
+  if (Math.abs(nextHeight - prevHeight) > 0.5) return true;
+  if (input.compactWidth <= 0) {
+    return Math.abs(Math.max(0, input.next.width) - Math.max(0, input.previous.width)) > 0.5;
+  }
+  if (nextHeight > input.lineHeight * 1.5) return false;
+  const wasOverflowing = input.previous.width > input.compactWidth;
+  const isOverflowing = input.next.width > input.compactWidth;
+  return wasOverflowing !== isOverflowing;
 }
 
 /**
