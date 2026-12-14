@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: Inter;
+        src: url(/assets/inter.woff2) format("woff2");
+        font-weight: 100 900;
+      }
+      @font-face {
+        font-family: JB;
+        src: url(/assets/jbmono.woff2) format("woff2");
+        font-weight: 100 800;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      :root {
+        --bg: #05070e;
+        --text: #f4f7fc;
+        --soft: #96a2bc;
+        --muted: #7c879e;
+        --accent: #7ea8ff;
+        --cyan: #67d4ff;
+        --violet: #9a7bff;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Inter, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .canvas {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background:
+          radial-gradient(62% 52% at 24% 18%, rgba(110, 155, 255, 0.2), transparent 66%),
+          radial-gradient(50% 48% at 82% 80%, rgba(103, 212, 255, 0.12), transparent 68%),
+          radial-gradient(45% 42% at 62% 28%, rgba(154, 123, 255, 0.12), transparent 70%),
+          linear-gradient(160deg, #070b17 0%, #04060c 58%, #060914 100%);
+      }
+      .canvas::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+        background-size: 64px 64px;
+        mask-image: radial-gradient(
+          ellipse 84% 76% at 50% 46%,
+          rgba(0, 0, 0, 0.7),
+          transparent 84%
+        );
+        pointer-events: none;
+      }
+
+      /* Top brand lockup */
+      .top-brand {
+        position: absolute;
+        top: 34px;
+        right: 44px;
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        z-index: 35;
+        opacity: 0.92;
+      }
+      .ratio-4x5 .top-brand,
+      .ratio-9x16 .top-brand {
+        left: 48px;
+        right: auto;
+        top: 36px;
+      }
+      .ratio-9x16 .top-brand {
+        top: 62px;
+      }
+      .top-brand img {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
+      }
+      .top-brand span {
+        font-family: JB, monospace;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--soft);
+      }
+      .top-brand b {
+        color: var(--text);
+        font-family: Inter, sans-serif;
+        font-weight: 760;
+      }
+
+      /* Generic modern Android device chassis (background layer behind screen cutout) */
+      .device-chassis {
+        position: absolute;
+        opacity: 0;
+        z-index: 12;
+      }
+      .phone-chassis {
+        background: linear-gradient(
+          152deg,
+          #5c6579 0%,
+          #242936 20%,
+          #10131b 52%,
+          #1d2230 82%,
+          #474f63 100%
+        );
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.24),
+          inset 0 0 0 1.5px rgba(255, 255, 255, 0.16),
+          0 48px 110px rgba(0, 0, 0, 0.9),
+          0 0 100px rgba(103, 212, 255, 0.18);
+      }
+      .phone-chassis::before {
+        content: "";
+        position: absolute;
+        right: -3.5px;
+        top: 22%;
+        width: 3.5px;
+        height: 54px;
+        border-radius: 0 3px 3px 0;
+        background: linear-gradient(180deg, #525a6e, #242936);
+      }
+      .phone-chassis::after {
+        content: "";
+        position: absolute;
+        right: -3.5px;
+        top: 34%;
+        width: 3.5px;
+        height: 36px;
+        border-radius: 0 3px 3px 0;
+        background: linear-gradient(180deg, #525a6e, #242936);
+      }
+      .tablet-chassis {
+        background: linear-gradient(
+          152deg,
+          #586175 0%,
+          #202531 24%,
+          #0f1219 56%,
+          #1c212d 84%,
+          #444c5f 100%
+        );
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.24),
+          inset 0 0 0 1.5px rgba(255, 255, 255, 0.16),
+          0 44px 110px rgba(0, 0, 0, 0.92),
+          0 0 110px rgba(110, 155, 255, 0.2);
+      }
+      .screen-well {
+        position: absolute;
+        background: #030407;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+      }
+
+      /* Intro overlay */
+      .intro-stage {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        z-index: 40;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .intro-icon {
+        width: 132px;
+        height: 132px;
+        border-radius: 34px;
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.24),
+          0 24px 72px rgba(103, 212, 255, 0.32);
+      }
+      .intro-pill {
+        margin-top: 26px;
+        font-family: JB, monospace;
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        color: #c2d6ff;
+        background: rgba(110, 155, 255, 0.15);
+        border: 1px solid rgba(126, 168, 255, 0.4);
+        padding: 8px 18px;
+        border-radius: 999px;
+      }
+      .intro-title {
+        margin-top: 20px;
+        font-size: 74px;
+        font-weight: 780;
+        letter-spacing: -0.045em;
+        line-height: 1.04;
+      }
+      .ratio-4x5 .intro-title,
+      .ratio-9x16 .intro-title {
+        font-size: 64px;
+      }
+      .intro-title .soft {
+        color: var(--soft);
+      }
+
+      /* Editorial copy blocks */
+      .copy-layer {
+        position: absolute;
+        inset: 0;
+        z-index: 25;
+        pointer-events: none;
+      }
+      .beat-copy {
+        position: absolute;
+        opacity: 0;
+      }
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+      .eyebrow .num {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        display: grid;
+        place-items: center;
+        font-family: JB, monospace;
+        font-size: 17px;
+        font-weight: 700;
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04));
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        color: var(--text);
+      }
+      .eyebrow .tag {
+        font-family: JB, monospace;
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: var(--cyan);
+      }
+      .beat-copy h1 {
+        font-weight: 780;
+        letter-spacing: -0.042em;
+        line-height: 1.04;
+        color: var(--text);
+      }
+      .beat-copy h1 .soft {
+        color: var(--soft);
+      }
+      .beat-copy .desc {
+        margin-top: 18px;
+        color: var(--soft);
+        font-weight: 460;
+        line-height: 1.42;
+      }
+      .pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 24px;
+      }
+      .pill {
+        font-family: JB, monospace;
+        font-size: 15px;
+        font-weight: 600;
+        color: #dce6fa;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        padding: 8px 14px;
+        border-radius: 11px;
+      }
+      .pill.accent {
+        color: #b7d3ff;
+        background: rgba(110, 155, 255, 0.18);
+        border-color: rgba(126, 168, 255, 0.42);
+      }
+
+      /* 16:9 copy positions */
+      .ratio-16x9 .beat-copy.device-phone {
+        left: 616px;
+        top: 50%;
+        transform: translateY(-52%);
+        width: 890px;
+      }
+      .ratio-16x9 .beat-copy.device-phone h1 {
+        font-size: 68px;
+      }
+      .ratio-16x9 .beat-copy.device-phone .desc {
+        font-size: 26px;
+        max-width: 760px;
+      }
+      .ratio-16x9 .beat-copy.device-tablet {
+        left: 280px;
+        top: 32px;
+        width: 1040px;
+      }
+      .ratio-16x9 .beat-copy.device-tablet .eyebrow {
+        margin-bottom: 8px;
+      }
+      .ratio-16x9 .beat-copy.device-tablet h1 {
+        font-size: 38px;
+      }
+      .ratio-16x9 .beat-copy.device-tablet .desc {
+        display: none;
+      }
+      .ratio-16x9 .beat-copy.device-tablet .pills {
+        margin-top: 12px;
+      }
+
+      /* 4:5 copy positions */
+      .ratio-4x5 .top-brand {
+        top: 28px;
+      }
+      .ratio-4x5 .beat-copy {
+        left: 48px;
+        right: 48px;
+        top: 84px;
+      }
+      .ratio-4x5 .beat-copy .eyebrow {
+        margin-bottom: 12px;
+      }
+      .ratio-4x5 .beat-copy h1 {
+        font-size: 50px;
+      }
+      .ratio-4x5 .beat-copy .desc {
+        font-size: 21px;
+        margin-top: 10px;
+      }
+      .ratio-4x5 .beat-copy .pills {
+        margin-top: 14px;
+      }
+
+      /* 9:16 copy positions (generous safe margins so zero text ever nears frame edges) */
+      .ratio-9x16 .beat-copy {
+        left: 56px;
+        right: 56px;
+        top: 142px;
+      }
+      .ratio-9x16 .beat-copy h1 {
+        font-size: 56px;
+      }
+      .ratio-9x16 .beat-copy .desc {
+        font-size: 23px;
+        margin-top: 14px;
+      }
+      .ratio-9x16 .beat-copy .pills {
+        margin-top: 18px;
+      }
+
+      /* Progress bar */
+      .progress-track {
+        position: absolute;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+        z-index: 30;
+        opacity: 0;
+      }
+      .ratio-16x9 .progress-track {
+        left: 616px;
+        bottom: 64px;
+        width: 300px;
+      }
+      .ratio-4x5 .progress-track {
+        left: 50%;
+        bottom: 28px;
+        transform: translateX(-50%);
+        width: 280px;
+      }
+      .ratio-9x16 .progress-track {
+        left: 50%;
+        bottom: 84px;
+        transform: translateX(-50%);
+        width: 320px;
+      }
+      .progress-fill {
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(90deg, #6e9bff, #67d4ff);
+        transform-origin: 0 50%;
+        transform: scaleX(0);
+      }
+
+      /* Outro card (GlassCode v2.4.43) */
+      .outro {
+        position: absolute;
+        inset: 0;
+        z-index: 60;
+        opacity: 0;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        background:
+          radial-gradient(64% 48% at 50% 34%, rgba(110, 155, 255, 0.24), transparent 70%),
+          radial-gradient(48% 42% at 50% 66%, rgba(103, 212, 255, 0.12), transparent 72%), #04060c;
+      }
+      .outro-inner {
+        padding: 0 48px;
+      }
+      .outro .logo {
+        width: 176px;
+        height: 176px;
+        border-radius: 44px;
+        display: block;
+        margin: 0 auto;
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.28),
+          0 24px 80px rgba(103, 212, 255, 0.34);
+      }
+      .outro h2 {
+        margin-top: 38px;
+        font-size: 74px;
+        line-height: 1.03;
+        font-weight: 780;
+        letter-spacing: -0.045em;
+      }
+      .ratio-4x5 .outro h2,
+      .ratio-9x16 .outro h2 {
+        font-size: 62px;
+      }
+      .outro h2 .soft {
+        color: var(--soft);
+      }
+      .outro-meta {
+        margin-top: 24px;
+        font-size: 30px;
+        color: var(--soft);
+        font-weight: 520;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+      }
+      .outro-meta b {
+        color: var(--text);
+        font-weight: 700;
+      }
+      .ver {
+        font-family: JB, monospace;
+        font-size: 22px;
+        font-weight: 700;
+        color: #cfe0ff;
+        padding: 6px 14px;
+        border-radius: 10px;
+        background: rgba(110, 155, 255, 0.18);
+        border: 1px solid rgba(126, 168, 255, 0.42);
+      }
+      .outro-sub {
+        margin-top: 36px;
+        font-family: JB, monospace;
+        font-size: 18px;
+        color: var(--muted);
+        letter-spacing: 0.03em;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="canvas" class="canvas ratio-16x9">
+      <div class="top-brand" id="topBrand">
+        <img src="/assets/glasscode-icon-prod.png" alt="GlassCode" />
+        <span><b>GlassCode</b> · v2.4.43</span>
+      </div>
+
+      <div class="device-chassis phone-chassis" id="phoneChassis">
+        <div class="screen-well" id="phoneWell"></div>
+      </div>
+      <div class="device-chassis tablet-chassis" id="tabletChassis">
+        <div class="screen-well" id="tabletWell"></div>
+      </div>
+
+      <div class="intro-stage" id="introStage">
+        <img class="intro-icon" src="/assets/glasscode-icon-prod.png" alt="GlassCode" />
+        <div class="intro-pill">GlassCode · v2.4.43</div>
+        <div class="intro-title">
+          Liquid Glass,<br /><span class="soft">rebuilt for Android.</span>
+        </div>
+      </div>
+
+      <div class="copy-layer" id="copyLayer"></div>
+
+      <div class="progress-track" id="progTrack">
+        <div class="progress-fill" id="prog"></div>
+      </div>
+
+      <div class="outro" id="outro">
+        <div class="outro-inner">
+          <img class="logo" src="/assets/glasscode-icon-prod.png" alt="GlassCode" />
+          <h2>GlassCode<br /><span class="soft">Liquid Glass for Android.</span></h2>
+          <div class="outro-meta"><b>Android Release</b> <span class="ver">v2.4.43</span></div>
+          <div class="outro-sub">Motions · Tablet Split Workspace · Home-Screen Widgets</div>
+        </div>
+      </div>
+    </div>
+
+    <script src="/assets/kit.js"></script>
+    <script>
+      // Populated by render-video.mjs via page.evaluate before seeking frames
+      window.initStory = (spec) => {
+        const { profile, beats, windows, totalDuration } = spec;
+        const canvas = document.getElementById("canvas");
+        canvas.className = `canvas ratio-${profile.id}`;
+
+        const scale = 1 / profile.dpr;
+        const px = (v) => `${(v * scale).toFixed(2)}px`;
+
+        // Position generic Android phone chassis behind exact screen cutout
+        const pc = document.getElementById("phoneChassis");
+        const pw = document.getElementById("phoneWell");
+        const p = profile.phone;
+        Object.assign(pc.style, {
+          left: px(p.screenX - p.bezelPad),
+          top: px(p.screenY - p.bezelPad),
+          width: px(p.screenW + p.bezelPad * 2),
+          height: px(p.screenH + p.bezelPad * 2),
+          borderRadius: px(p.radius + p.bezelPad * 0.8),
+        });
+        Object.assign(pw.style, {
+          left: px(p.bezelPad),
+          top: px(p.bezelPad),
+          width: px(p.screenW),
+          height: px(p.screenH),
+          borderRadius: px(p.radius),
+        });
+
+        // Position generic Android tablet chassis behind exact screen cutout
+        const tc = document.getElementById("tabletChassis");
+        const tw = document.getElementById("tabletWell");
+        const t = profile.tablet;
+        Object.assign(tc.style, {
+          left: px(t.screenX - t.bezelPad),
+          top: px(t.screenY - t.bezelPad),
+          width: px(t.screenW + t.bezelPad * 2),
+          height: px(t.screenH + t.bezelPad * 2),
+          borderRadius: px(t.radius + t.bezelPad * 0.8),
+        });
+        Object.assign(tw.style, {
+          left: px(t.bezelPad),
+          top: px(t.bezelPad),
+          width: px(t.screenW),
+          height: px(t.screenH),
+          borderRadius: px(t.radius),
+        });
+
+        // Build copy blocks
+        const copyLayer = document.getElementById("copyLayer");
+        copyLayer.innerHTML = "";
+        for (const beat of beats) {
+          const div = document.createElement("div");
+          div.className = `beat-copy device-${beat.device}`;
+          div.id = `copy-${beat.id}`;
+          div.innerHTML = `
+            <div class="eyebrow">
+              <span class="num">${beat.num}</span>
+              <span class="tag">${beat.tag}</span>
+            </div>
+            <h1>${beat.headlineHtml}</h1>
+            <p class="desc">${beat.desc}</p>
+            <div class="pills">
+              ${beat.pills.map((label, idx) => `<span class="pill ${idx === 0 ? "accent" : ""}">${label}</span>`).join("")}
+            </div>
+          `;
+          copyLayer.appendChild(div);
+        }
+
+        const showWindow = (sel, start, end, extra = {}) => {
+          const dur = Math.max(0.2, end - start);
+          const fi = Math.min(0.35, 0.3 / dur);
+          const fo = Math.max(0.65, 1 - 0.3 / dur);
+          const enterT = extra.enterTransform ?? "translateY(14px)";
+          const restT = extra.restTransform ?? "translateY(0)";
+          const exitT = extra.exitTransform ?? "translateY(-10px)";
+          Kit.anim(
+            sel,
+            [
+              { opacity: 0, transform: enterT, offset: 0 },
+              { opacity: 1, transform: restT, offset: fi },
+              { opacity: 1, transform: restT, offset: fo },
+              { opacity: 0, transform: exitT, offset: 1 },
+            ],
+            { at: start, dur, ease: "linear" },
+          );
+        };
+
+        // Intro (0 -> introEnd)
+        showWindow("#introStage", 0.05, windows.introEnd, {
+          enterTransform: "scale(0.95) translateY(10px)",
+          restTransform: "scale(1) translateY(0)",
+          exitTransform: "scale(1.02) translateY(-10px)",
+        });
+
+        const showSpans = (sel, spans, fadeSec = 0.22) => {
+          if (!spans || spans.length === 0) return;
+          const dur = Math.max(0.5, totalDuration);
+          const clamp = (t) => Math.max(0, Math.min(1, t / dur));
+          const keys = [{ opacity: 0, transform: "scale(0.985)", offset: 0 }];
+          for (const span of spans) {
+            const s = Math.max(0.01, span.start);
+            const e = Math.min(dur - 0.01, span.end);
+            const fi = Math.min(s + fadeSec, (s + e) / 2);
+            const fo = Math.max(e - fadeSec, (s + e) / 2);
+            keys.push({ opacity: 0, transform: "scale(0.985)", offset: clamp(s) });
+            keys.push({ opacity: 1, transform: "scale(1)", offset: clamp(fi) });
+            keys.push({ opacity: 1, transform: "scale(1)", offset: clamp(fo) });
+            keys.push({ opacity: 0, transform: "scale(0.985)", offset: clamp(e) });
+          }
+          keys.push({ opacity: 0, transform: "scale(0.985)", offset: 1 });
+          Kit.anim(sel, keys, { at: 0, dur, ease: "linear" });
+        };
+
+        // Phone & tablet chassis visibility across all spans (single animation per element)
+        showSpans("#phoneChassis", windows.phoneSpans);
+        showSpans("#tabletChassis", windows.tabletSpans);
+
+        // Beat copy animations (strictly non-overlapping even when phone <-> tablet crossfades!)
+        for (const beat of beats) {
+          const is16x9Phone = profile.id === "16x9" && beat.device === "phone";
+          const cStart = beat.copyStart ?? beat.start;
+          const cEnd = beat.copyEnd ?? beat.end;
+          showWindow(`#copy-${beat.id}`, cStart, cEnd, {
+            enterTransform: is16x9Phone ? "translateY(-46%)" : "translateY(14px)",
+            restTransform: is16x9Phone ? "translateY(-52%)" : "translateY(0)",
+            exitTransform: is16x9Phone ? "translateY(-58%)" : "translateY(-10px)",
+          });
+        }
+
+        // Progress bar during active beats (hidden during intro & outro)
+        const progDur = Math.max(0.5, windows.outroStart - windows.introEnd);
+        Kit.anim(
+          "#progTrack",
+          [
+            { opacity: 0, offset: 0 },
+            { opacity: 1, offset: 0.03 },
+            { opacity: 1, offset: 0.97 },
+            { opacity: 0, offset: 1 },
+          ],
+          { at: windows.introEnd, dur: progDur, ease: "linear" },
+        );
+        Kit.anim("#prog", [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], {
+          at: windows.introEnd,
+          dur: progDur,
+          ease: "linear",
+        });
+
+        // Fade top brand out as outro arrives
+        Kit.anim("#topBrand", [{ opacity: 0.92 }, { opacity: 0 }], {
+          at: Math.max(0, windows.outroStart - 0.15),
+          dur: 0.25,
+        });
+
+        // Outro reveal
+        Kit.anim("#outro", [{ opacity: 0 }, { opacity: 1 }], {
+          at: windows.outroStart,
+          dur: 0.4,
+        });
+        [".outro .logo", ".outro h2", ".outro-meta", ".outro-sub"].forEach((sel, idx) => {
+          Kit.anim(
+            sel,
+            [
+              { opacity: 0, transform: "translateY(18px)" },
+              { opacity: 1, transform: "translateY(0)" },
+            ],
+            {
+              at: windows.outroStart + 0.08 + idx * 0.07,
+              dur: 0.42,
+              ease: "cubic-bezier(0.22, 1, 0.36, 1)",
+            },
+          );
+        });
+
+        Kit.timeline([[totalDuration, 0, totalDuration]]);
+      };
+    </script>
+  </body>
+</html>

@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: Inter;
+        src: url(/assets/inter.woff2) format("woff2");
+        font-weight: 100 900;
+      }
+      @font-face {
+        font-family: JB;
+        src: url(/assets/jbmono.woff2) format("woff2");
+        font-weight: 100 800;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      :root {
+        --bg: #05070e;
+        --text: #f4f7fc;
+        --soft: #96a2bc;
+        --muted: #7c879e;
+        --accent: #7ea8ff;
+        --cyan: #67d4ff;
+        --violet: #9a7bff;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .card {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background:
+          radial-gradient(900px 580px at 78% 24%, rgba(110, 155, 255, 0.22), transparent 66%),
+          radial-gradient(640px 520px at 22% 84%, rgba(103, 212, 255, 0.12), transparent 68%),
+          radial-gradient(560px 440px at 66% 82%, rgba(154, 123, 255, 0.14), transparent 70%),
+          linear-gradient(160deg, #070b17 0%, #04060c 58%, #060914 100%);
+      }
+
+      /* Subtle architectural refraction grid + light sweep */
+      .card::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
+        background-size: 64px 64px;
+        mask-image: radial-gradient(
+          ellipse 80% 75% at 62% 48%,
+          rgba(0, 0, 0, 0.75),
+          transparent 82%
+        );
+        pointer-events: none;
+      }
+      .card::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          122deg,
+          transparent 0%,
+          rgba(126, 168, 255, 0.05) 38%,
+          rgba(103, 212, 255, 0.09) 48%,
+          transparent 62%
+        );
+        pointer-events: none;
+      }
+
+      /* Top brand pill */
+      .brand-bar {
+        position: absolute;
+        top: 40px;
+        left: 56px;
+        right: 56px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        z-index: 30;
+      }
+      .brand-lockup {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .brand-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.18),
+          0 8px 24px rgba(103, 212, 255, 0.22);
+      }
+      .brand-name {
+        font-size: 21px;
+        font-weight: 760;
+        letter-spacing: -0.03em;
+        color: var(--text);
+      }
+      .brand-ver {
+        font-family: JB, monospace;
+        font-size: 13px;
+        font-weight: 600;
+        color: #c2d6ff;
+        padding: 5px 11px;
+        border-radius: 999px;
+        background: rgba(110, 155, 255, 0.14);
+        border: 1px solid rgba(126, 168, 255, 0.34);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+      }
+      .brand-meta {
+        font-family: JB, monospace;
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--soft);
+        padding: 7px 14px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      }
+
+      /* Editorial copy */
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+      .eyebrow-num {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        font-family: JB, monospace;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--text);
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04));
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+      }
+      .eyebrow-tag {
+        font-family: JB, monospace;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: var(--cyan);
+      }
+      .headline {
+        font-weight: 780;
+        letter-spacing: -0.042em;
+        line-height: 1.04;
+        color: var(--text);
+      }
+      .headline .soft {
+        color: var(--soft);
+      }
+      .subcopy {
+        color: var(--soft);
+        font-weight: 460;
+        line-height: 1.44;
+        letter-spacing: -0.012em;
+      }
+      .pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .pill {
+        font-family: JB, monospace;
+        font-size: 14px;
+        font-weight: 600;
+        color: #dce6fa;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035));
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+        padding: 8px 14px;
+        border-radius: 12px;
+      }
+      .pill.accent {
+        color: #b7d3ff;
+        background: linear-gradient(180deg, rgba(110, 155, 255, 0.24), rgba(110, 155, 255, 0.09));
+        border-color: rgba(126, 168, 255, 0.44);
+      }
+
+      /* Generic modern Android Phone Frame (zero vendor branding) */
+      .android-phone {
+        position: relative;
+        border-radius: 46px;
+        padding: 11px;
+        background: linear-gradient(
+          152deg,
+          #5c6579 0%,
+          #242936 20%,
+          #10131b 52%,
+          #1d2230 82%,
+          #474f63 100%
+        );
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.22),
+          inset 0 0 0 1.5px rgba(255, 255, 255, 0.18),
+          0 48px 110px rgba(0, 0, 0, 0.88),
+          0 0 90px rgba(103, 212, 255, 0.16);
+      }
+      .android-phone::before {
+        content: "";
+        position: absolute;
+        right: -3.5px;
+        top: 138px;
+        width: 3.5px;
+        height: 62px;
+        border-radius: 0 3px 3px 0;
+        background: linear-gradient(180deg, #525a6e, #242936);
+      }
+      .android-phone::after {
+        content: "";
+        position: absolute;
+        right: -3.5px;
+        top: 220px;
+        width: 3.5px;
+        height: 40px;
+        border-radius: 0 3px 3px 0;
+        background: linear-gradient(180deg, #525a6e, #242936);
+      }
+      .phone-bezel {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 37px;
+        padding: 3px;
+        background: #06070a;
+        overflow: hidden;
+      }
+      .phone-screen {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 34px;
+        overflow: hidden;
+        background: #000;
+      }
+      .phone-screen img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: center top;
+      }
+      /* Generic centered punch-hole front camera */
+      .punch-hole {
+        position: absolute;
+        top: 11px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 38% 35%, #1c2436 0%, #050609 62%, #000 100%);
+        box-shadow:
+          0 0 0 1.5px rgba(255, 255, 255, 0.08),
+          inset 0 0 2px rgba(103, 212, 255, 0.35);
+        z-index: 12;
+      }
+      .screen-sheen {
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        background: linear-gradient(
+          135deg,
+          rgba(255, 255, 255, 0.07) 0%,
+          transparent 28%,
+          transparent 76%,
+          rgba(126, 168, 255, 0.05) 100%
+        );
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+        pointer-events: none;
+        z-index: 11;
+      }
+
+      /* Generic modern Android Tablet Frame (16:10, zero vendor branding) */
+      .android-tablet {
+        position: relative;
+        border-radius: 30px;
+        padding: 13px;
+        background: linear-gradient(
+          152deg,
+          #586175 0%,
+          #202531 24%,
+          #0f1219 56%,
+          #1c212d 84%,
+          #444c5f 100%
+        );
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.22),
+          inset 0 0 0 1.5px rgba(255, 255, 255, 0.16),
+          0 44px 110px rgba(0, 0, 0, 0.9),
+          0 0 110px rgba(110, 155, 255, 0.18);
+      }
+      .tablet-bezel {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 20px;
+        padding: 4px;
+        background: #06070a;
+      }
+      .tablet-camera {
+        position: absolute;
+        top: 5px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 35%, #27324b, #050609 70%);
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1);
+        z-index: 12;
+      }
+      .tablet-screen {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 16px;
+        overflow: hidden;
+        background: #000;
+      }
+      .tablet-screen img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      /* Magnified glass refraction loupe */
+      .loupe {
+        position: absolute;
+        border-radius: 30px;
+        overflow: hidden;
+        background: #070a12;
+        box-shadow:
+          0 0 0 1.5px rgba(173, 212, 255, 0.55),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.35),
+          0 28px 64px rgba(0, 0, 0, 0.85),
+          0 0 42px rgba(103, 212, 255, 0.28);
+        z-index: 25;
+      }
+      .loupe-img {
+        position: absolute;
+        transform-origin: 0 0;
+        pointer-events: none;
+      }
+      .loupe-badge {
+        position: absolute;
+        left: 12px;
+        bottom: 12px;
+        font-family: JB, monospace;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #eef4ff;
+        background: rgba(6, 10, 20, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        backdrop-filter: blur(12px);
+        padding: 4px 10px;
+        border-radius: 999px;
+      }
+
+      /* ================================================================
+         16:9 LAYOUT (1600 x 900)
+         ================================================================ */
+      .ratio-16x9.layout-phone-loupe .copy-col {
+        position: absolute;
+        left: 64px;
+        top: 50%;
+        transform: translateY(-47%);
+        width: 730px;
+        z-index: 20;
+      }
+      .ratio-16x9.layout-phone-loupe .headline {
+        font-size: 72px;
+      }
+      .ratio-16x9.layout-phone-loupe .subcopy {
+        margin-top: 22px;
+        font-size: 25px;
+        max-width: 640px;
+      }
+      .ratio-16x9.layout-phone-loupe .pills {
+        margin-top: 30px;
+      }
+      .ratio-16x9.layout-phone-loupe .stage {
+        position: absolute;
+        right: 118px;
+        top: 50%;
+        transform: translateY(-48%);
+        z-index: 15;
+      }
+      .ratio-16x9.layout-phone-loupe .android-phone {
+        width: 364px;
+        height: 786px;
+      }
+      .ratio-16x9.layout-phone-loupe .loupe {
+        width: 248px;
+        height: 178px;
+        left: -178px;
+        top: 158px;
+      }
+
+      /* 16:9 Tablet Hero */
+      .ratio-16x9.layout-tablet-hero .copy-col {
+        position: absolute;
+        left: 64px;
+        top: 106px;
+        width: 1472px;
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 32px;
+        z-index: 20;
+      }
+      .ratio-16x9.layout-tablet-hero .copy-main {
+        max-width: 900px;
+      }
+      .ratio-16x9.layout-tablet-hero .eyebrow {
+        margin-bottom: 10px;
+      }
+      .ratio-16x9.layout-tablet-hero .headline {
+        font-size: 52px;
+      }
+      .ratio-16x9.layout-tablet-hero .subcopy {
+        margin-top: 10px;
+        font-size: 21px;
+        max-width: 760px;
+      }
+      .ratio-16x9.layout-tablet-hero .pills {
+        justify-content: flex-end;
+        max-width: 480px;
+      }
+      .ratio-16x9.layout-tablet-hero .stage {
+        position: absolute;
+        left: 50%;
+        bottom: -24px;
+        transform: translateX(-50%);
+        z-index: 15;
+      }
+      .ratio-16x9.layout-tablet-hero .android-tablet {
+        width: 970px;
+        height: 616px;
+      }
+      .ratio-16x9.layout-tablet-hero .tablet-peek {
+        position: absolute;
+        right: -135px;
+        bottom: 48px;
+        width: 390px;
+        height: 256px;
+        border-radius: 22px;
+        padding: 8px;
+        background: linear-gradient(150deg, #4b5469, #141821);
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.22),
+          0 28px 70px rgba(0, 0, 0, 0.85);
+        z-index: 18;
+      }
+      .ratio-16x9.layout-tablet-hero .tablet-peek img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: 15px;
+        display: block;
+      }
+
+      /* 16:9 Dual Phone (Widgets) */
+      .ratio-16x9.layout-dual-phone .copy-col {
+        position: absolute;
+        left: 64px;
+        top: 50%;
+        transform: translateY(-47%);
+        width: 660px;
+        z-index: 20;
+      }
+      .ratio-16x9.layout-dual-phone .headline {
+        font-size: 68px;
+      }
+      .ratio-16x9.layout-dual-phone .subcopy {
+        margin-top: 22px;
+        font-size: 24px;
+        max-width: 600px;
+      }
+      .ratio-16x9.layout-dual-phone .pills {
+        margin-top: 28px;
+      }
+      .ratio-16x9.layout-dual-phone .stage {
+        position: absolute;
+        right: 68px;
+        top: 50%;
+        transform: translateY(-48%);
+        width: 690px;
+        height: 760px;
+        z-index: 15;
+      }
+      .ratio-16x9.layout-dual-phone .phone-left {
+        position: absolute;
+        left: 16px;
+        top: 32px;
+        width: 332px;
+        height: 718px;
+        z-index: 16;
+      }
+      .ratio-16x9.layout-dual-phone .phone-right {
+        position: absolute;
+        right: 12px;
+        top: 0;
+        width: 332px;
+        height: 718px;
+        z-index: 18;
+      }
+
+      /* ================================================================
+         4:5 LAYOUT (1080 x 1350)
+         ================================================================ */
+      .ratio-4x5 .brand-bar {
+        top: 36px;
+        left: 48px;
+        right: 48px;
+      }
+      .ratio-4x5 .copy-col {
+        position: absolute;
+        left: 48px;
+        right: 48px;
+        top: 108px;
+        z-index: 20;
+      }
+      .ratio-4x5 .eyebrow {
+        margin-bottom: 14px;
+      }
+      .ratio-4x5 .headline {
+        font-size: 62px;
+      }
+      .ratio-4x5 .subcopy {
+        margin-top: 16px;
+        font-size: 24px;
+        max-width: 920px;
+      }
+      .ratio-4x5 .pills {
+        margin-top: 22px;
+      }
+
+      /* 4:5 Phone + Loupe */
+      .ratio-4x5.layout-phone-loupe .stage {
+        position: absolute;
+        left: 50%;
+        bottom: -56px;
+        transform: translateX(-50%);
+        z-index: 15;
+      }
+      .ratio-4x5.layout-phone-loupe .android-phone {
+        width: 446px;
+        height: 948px;
+      }
+      .ratio-4x5.layout-phone-loupe .loupe {
+        width: 268px;
+        height: 188px;
+        right: -214px;
+        top: 150px;
+      }
+
+      /* 4:5 Tablet Hero */
+      .ratio-4x5.layout-tablet-hero .stage {
+        position: absolute;
+        left: 50%;
+        bottom: 150px;
+        transform: translateX(-50%);
+        z-index: 15;
+      }
+      .ratio-4x5.layout-tablet-hero .android-tablet {
+        width: 984px;
+        height: 626px;
+      }
+      .ratio-4x5.layout-tablet-hero .tablet-peek {
+        position: absolute;
+        right: 26px;
+        bottom: -102px;
+        width: 440px;
+        height: 278px;
+        border-radius: 22px;
+        padding: 8px;
+        background: linear-gradient(150deg, #4b5469, #141821);
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.24),
+          0 28px 70px rgba(0, 0, 0, 0.88);
+        z-index: 18;
+      }
+      .ratio-4x5.layout-tablet-hero .tablet-peek img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: 15px;
+        display: block;
+      }
+
+      /* 4:5 Dual Phone */
+      .ratio-4x5.layout-dual-phone .stage {
+        position: absolute;
+        left: 50%;
+        bottom: -24px;
+        transform: translateX(-50%);
+        width: 900px;
+        height: 900px;
+        z-index: 15;
+      }
+      .ratio-4x5.layout-dual-phone .phone-left {
+        position: absolute;
+        left: 22px;
+        top: 44px;
+        width: 416px;
+        height: 890px;
+        z-index: 16;
+      }
+      .ratio-4x5.layout-dual-phone .phone-right {
+        position: absolute;
+        right: 22px;
+        top: 0;
+        width: 416px;
+        height: 890px;
+        z-index: 18;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="card" class="card ratio-16x9 layout-phone-loupe">
+      <div class="brand-bar">
+        <div class="brand-lockup">
+          <img class="brand-icon" src="/assets/glasscode-icon-prod.png" alt="GlassCode" />
+          <span class="brand-name">GlassCode</span>
+          <span class="brand-ver">v2.4.43</span>
+        </div>
+        <div class="brand-meta">Android · Liquid Glass</div>
+      </div>
+
+      <div class="copy-col">
+        <div class="copy-main">
+          <div class="eyebrow">
+            <span class="eyebrow-num" id="num">01</span>
+            <span class="eyebrow-tag" id="tag">Anchored Morphs</span>
+          </div>
+          <h1 class="headline" id="headline"></h1>
+          <p class="subcopy" id="subcopy"></p>
+        </div>
+        <div class="pills" id="pills"></div>
+      </div>
+
+      <div class="stage" id="stage"></div>
+    </div>
+
+    <script>
+      window.renderCard = (cfg) => {
+        const card = document.getElementById("card");
+        card.className = `card ratio-${cfg.ratio} layout-${cfg.layout}`;
+        document.getElementById("num").textContent = cfg.num;
+        document.getElementById("tag").textContent = cfg.tag;
+        document.getElementById("headline").innerHTML = cfg.headlineHtml;
+        document.getElementById("subcopy").textContent = cfg.subcopy;
+
+        const pills = document.getElementById("pills");
+        pills.innerHTML = "";
+        cfg.pills.forEach((label, idx) => {
+          const el = document.createElement("span");
+          el.className = idx === 0 ? "pill accent" : "pill";
+          el.textContent = label;
+          pills.appendChild(el);
+        });
+
+        const stage = document.getElementById("stage");
+        stage.innerHTML = "";
+
+        const phoneHtml = (src, extraClass = "") => `
+          <div class="android-phone ${extraClass}">
+            <div class="phone-bezel">
+              <div class="phone-screen">
+                <img src="${src}" alt="" />
+                <div class="punch-hole"></div>
+                <div class="screen-sheen"></div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        if (cfg.layout === "phone-loupe") {
+          stage.innerHTML = phoneHtml(cfg.screen);
+          if (cfg.loupe) {
+            const loupe = document.createElement("div");
+            loupe.className = "loupe";
+            if (cfg.loupe.pos?.[cfg.ratio]) {
+              Object.assign(loupe.style, cfg.loupe.pos[cfg.ratio]);
+            }
+            const img = document.createElement("img");
+            img.className = "loupe-img";
+            img.src = cfg.loupe.src ?? cfg.screen;
+            const lw = cfg.ratio === "16x9" ? 248 : 268;
+            const lh = cfg.ratio === "16x9" ? 178 : 188;
+            const natW = cfg.screenMeta?.width || 1080;
+            const natH = cfg.screenMeta?.height || 2400;
+            const baseScale = cfg.loupe.zoom ?? 0.48;
+            const scale = (baseScale * 1080) / natW;
+            img.style.width = `${natW}px`;
+            img.style.height = `${natH}px`;
+            const tx = lw / 2 - cfg.loupe.cx * natW * scale;
+            const ty = lh / 2 - cfg.loupe.cy * natH * scale;
+            img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+            loupe.appendChild(img);
+            if (cfg.loupe.label) {
+              const badge = document.createElement("div");
+              badge.className = "loupe-badge";
+              badge.textContent = cfg.loupe.label;
+              loupe.appendChild(badge);
+            }
+            stage.appendChild(loupe);
+          }
+        } else if (cfg.layout === "tablet-hero") {
+          stage.innerHTML = `
+            <div class="android-tablet">
+              <div class="tablet-bezel">
+                <div class="tablet-camera"></div>
+                <div class="tablet-screen">
+                  <img src="${cfg.screen}" alt="" />
+                  <div class="screen-sheen"></div>
+                </div>
+              </div>
+            </div>
+            ${cfg.secondaryScreen ? `<div class="tablet-peek"><img src="${cfg.secondaryScreen}" alt="" /></div>` : ""}
+          `;
+        } else if (cfg.layout === "dual-phone") {
+          stage.innerHTML =
+            phoneHtml(cfg.screen, "phone-left") + phoneHtml(cfg.secondaryScreen, "phone-right");
+        }
+      };
+    </script>
+  </body>
+</html>
