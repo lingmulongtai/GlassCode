@@ -52,8 +52,13 @@ import { GlassChatFeedSkeleton } from "../../components/ui/GlassSkeleton";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import {
+  ANDROID_THREAD_FEED_LANDING_MAX_WAIT_MS,
+  computeThreadFeedRevealStyle,
   shouldFinishThreadFeedLanding,
+  shouldShowThreadFeedSkeleton,
   THREAD_FEED_LANDING_FALLBACK_MS,
+  THREAD_FEED_REVEAL_DURATION_MS,
+  THREAD_FEED_REVEAL_REDUCED_DURATION_MS,
 } from "./threadFeedLanding";
 import {
   WorktreePreparingHeader,
@@ -201,10 +206,14 @@ import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import Animated, {
+  Easing,
   FadeIn,
   FadeInDown,
+  ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
+  useSharedValue,
+  withTiming,
 } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -3953,6 +3962,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const androidRevealProgress = useSharedValue(Platform.OS === "android" && settling ? 0 : 1);
+  const androidFeedRevealStyle = useAnimatedStyle(() => {
+    if (Platform.OS !== "android") return {};
+    const frame = computeThreadFeedRevealStyle({
+      progress: androidRevealProgress.value,
+      reducedMotion: reduceMotion,
+    });
+    return {
+      opacity: frame.opacity,
+      transform: [{ translateY: frame.translateY }],
+    };
+  }, [reduceMotion]);
   const autoPrefetchRef = useRef<{
     key: string;
     count: number;
@@ -3972,6 +3993,47 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     };
   }, [feedThreadKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- caps Android pre-ready landing wait so cached messages reveal immediately during/after the push slide
+  useEffect(() => {
+    if (Platform.OS !== "android" || !settling) return;
+    if (landingFallback.current !== null) return;
+    const activeThreadKey = feedThreadKey;
+    landingFallback.current = setTimeout(() => {
+      landingFallback.current = null;
+      if (!props.jumpToMessageId) {
+        listRef.current?.scrollToEnd({ animated: false });
+      }
+      setLandedListKey(activeThreadKey);
+      pulseNativeGlassBackdrop(360);
+    }, ANDROID_THREAD_FEED_LANDING_MAX_WAIT_MS);
+    return () => {
+      if (landingFallback.current !== null) {
+        clearTimeout(landingFallback.current);
+        landingFallback.current = null;
+      }
+    };
+  }, [feedThreadKey, listRef, props.jumpToMessageId, settling]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a short UI-thread reveal once Android landing finishes instead of popping from opacity 0 to 1 in a single frame
+  useLayoutEffect(() => {
+    if (Platform.OS !== "android") return;
+    if (settling) {
+      androidRevealProgress.set(0);
+      return;
+    }
+    if (props.feed.length === 0) {
+      androidRevealProgress.set(1);
+      return;
+    }
+    androidRevealProgress.set(
+      withTiming(1, {
+        duration: reduceMotion
+          ? THREAD_FEED_REVEAL_REDUCED_DURATION_MS
+          : THREAD_FEED_REVEAL_DURATION_MS,
+        easing: Easing.out(Easing.cubic),
+        reduceMotion: ReduceMotion.System,
+      }),
+    );
+  }, [androidRevealProgress, feedThreadKey, props.feed.length, reduceMotion, settling]);
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
@@ -4045,6 +4107,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const justLanded = shouldFinishThreadFeedLanding({
       settling,
       ready,
+      allowPreReadyLand: Platform.OS === "android",
       isAtEnd: state.isAtEnd,
       isFollowingEnd: state.isFollowingEnd,
       distanceFromEnd: state.distanceFromEnd,
@@ -4567,9 +4630,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
             column resize would re-wrap them first, and the list would place the taller or shorter
             rows at their old offsets until their measurements came back. */}
-        <View
+        <Animated.View
           className="flex-1"
-          style={splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined}
+          style={[
+            splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined,
+            Platform.OS === "android" ? androidFeedRevealStyle : undefined,
+          ]}
         >
           {perfProbe && !settling && props.feed.length > 0 ? (
             <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
@@ -4580,7 +4646,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               ref={attachList}
               dataKey={feedThreadKey}
               alwaysBounceVertical
-              style={settling ? { flex: 1, opacity: 0 } : { flex: 1 }}
+              style={Platform.OS === "android" ? { flex: 1 } : settling ? { flex: 1, opacity: 0 } : { flex: 1 }}
               refreshControl={refreshControl}
               // RN 0.81+ drops inset-area touches (facebook/react-native#54123), making blank post-send space unscrollable.
               applyWorkaroundForContentInsetHitTestBug
@@ -4698,12 +4764,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             />
           </AndroidFeedTranslateYContext>
-        </View>
-        {settling ||
-        (presentedFeed.length === 0 &&
-          !props.worktreeSetup &&
-          props.activeWorkStartedAt === null &&
-          props.contentPresentation.kind === "loading") ? (
+        </Animated.View>
+        {shouldShowThreadFeedSkeleton({
+          isAndroid: Platform.OS === "android",
+          settling,
+          presentedFeedLength: presentedFeed.length,
+          hasWorktreeSetup: Boolean(props.worktreeSetup),
+          activeWorkStartedAt: props.activeWorkStartedAt,
+          contentPresentationKind: props.contentPresentation.kind,
+        }) ? (
           <View
             pointerEvents="none"
             style={[StyleSheet.absoluteFill, { left: contentLeftInset, right: contentRightInset }]}
