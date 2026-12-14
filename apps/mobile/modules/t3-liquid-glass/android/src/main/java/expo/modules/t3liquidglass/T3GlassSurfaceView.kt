@@ -51,6 +51,21 @@ internal fun shouldUseCachedGlassOutputLayer(
 ): Boolean =
   isStationaryDraw && canCacheGlassOutputLayer(width, sliceHeight, hasRenderEffect)
 
+internal fun shouldBakeCompositeGlassOutputLayer(
+  width: Int,
+  sliceHeight: Int,
+  sliceTop: Int,
+  hasRenderEffect: Boolean,
+  isStationaryDraw: Boolean,
+): Boolean =
+  sliceTop == 0 &&
+    shouldUseCachedGlassOutputLayer(
+      width = width,
+      sliceHeight = sliceHeight,
+      hasRenderEffect = hasRenderEffect,
+      isStationaryDraw = isStationaryDraw,
+    )
+
 internal fun shouldScheduleGlassOutputLayerPromotion(
   width: Int,
   sliceHeight: Int,
@@ -177,7 +192,10 @@ internal data class GlassCornerRadiiPx(
   val topRight: Float = 0f,
   val bottomRight: Float = 0f,
   val bottomLeft: Float = 0f,
-)
+) {
+  val isRectangular: Boolean
+    get() = topLeft <= 0f && topRight <= 0f && bottomRight <= 0f && bottomLeft <= 0f
+}
 
 internal fun resolveGlassCornerRadiiPx(
   widthPx: Float,
@@ -727,6 +745,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) RenderNode("T3GlassSurfaceOutput") else null
   private var cachedOutputValid: Boolean = false
   private var cachedOutputLayerActive: Boolean = false
+  private var cachedOutputIncludesChrome: Boolean = false
+  private var cachedOutputTint: Int = 0
+  private var cachedOutputRim: Int = 0
+  private var cachedOutputHeaderScrim: Boolean = false
+  private var cachedOutputOpenLeft: Boolean = false
+  private var cachedOutputOpenRight: Boolean = false
   private var outputLayerPromotePending: Boolean = false
   private val promoteOutputLayerRunnable = Runnable {
     outputLayerPromotePending = false
@@ -766,6 +790,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private fun clearCachedOutputLayer() {
     cachedOutputValid = false
     cachedOutputLayerActive = false
+    cachedOutputIncludesChrome = false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       cachedOutputNode?.let { out ->
         out.setUseCompositingLayer(false, null)
@@ -1021,7 +1046,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     val corners = resolveCurrentCornerRadiiPx(w, h, density)
     updateClipPath(w, h, corners.topLeft, corners.topRight, corners.bottomRight, corners.bottomLeft)
     val save = canvas.save()
-    canvas.clipPath(clipPath)
+    applyClip(canvas, w, h, corners)
     try {
       super.dispatchDraw(canvas)
     } finally {
@@ -1221,7 +1246,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           node.hasDisplayList()
       if (drewCached) {
         canvas.save()
-        canvas.clipPath(clipPath)
+        applyClip(canvas, w, h, corners)
         if (cachedSliceTop != 0) {
           canvas.save()
           canvas.translate(0f, cachedSliceTop.toFloat())
@@ -1234,13 +1259,13 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           fillPaint.color = effectiveTint
           canvas.drawRect(0f, 0f, w, h, fillPaint)
         }
-        if (headerScrim) drawHeaderScrim(canvas, h)
+        if (headerScrim) drawHeaderScrim(canvas, h, corners, alreadyClipped = true)
         canvas.restore()
       } else {
         if (Color.alpha(effectiveFallback) > 0) {
           drawAmbientGlassFill(canvas, w, h, effectiveFallback)
         }
-        if (headerScrim) drawHeaderScrim(canvas, h)
+        if (headerScrim) drawHeaderScrim(canvas, h, corners)
       }
       val rimAlpha =
         if (drewCached) baseMaterial.rim else (baseMaterial.rim + baseMaterial.shine * 0.35f).coerceIn(0f, 1f)
@@ -1279,7 +1304,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       (tuning.tint ?: (Color.alpha(fallbackColor) / 255f)) * materializedAlpha,
     )
 
-    val drewLiveBackdrop = drawLiveBackdropIfAvailable(
+    val liveBackdropResult = drawLiveBackdropIfAvailable(
       canvas = canvas,
       w = w,
       h = h,
@@ -1287,20 +1312,39 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       density = density,
       material = material,
       effectiveTint = effectiveTint,
+      effectiveRimColor = withAlpha(rimColor, material.rim),
       transformKey = transformKey,
       windowBounds = windowBounds,
       quantizedAlpha = quantizedAlpha,
     )
+    if (liveBackdropResult == LiveBackdropDrawResult.COMPOSITE_WITH_RIM) {
+      return
+    }
+    val drewLiveBackdrop = liveBackdropResult != LiveBackdropDrawResult.NONE
     if (!drewLiveBackdrop) {
       if (Color.alpha(effectiveFallback) > 0) {
         drawAmbientGlassFill(canvas, w, h, effectiveFallback)
       }
-      if (headerScrim) drawHeaderScrim(canvas, h)
+      if (headerScrim) drawHeaderScrim(canvas, h, corners)
     }
 
     val effectiveRimAlpha =
       if (drewLiveBackdrop) material.rim else (material.rim + material.shine * 0.35f).coerceIn(0f, 1f)
     drawSpecularRim(canvas, w, h, density, withAlpha(rimColor, effectiveRimAlpha))
+  }
+
+  private enum class LiveBackdropDrawResult {
+    NONE,
+    BACKDROP_ONLY,
+    COMPOSITE_WITH_RIM,
+  }
+
+  private fun applyClip(canvas: Canvas, w: Float, h: Float, corners: GlassCornerRadiiPx) {
+    if (corners.isRectangular) {
+      canvas.clipRect(0f, 0f, w, h)
+    } else {
+      canvas.clipPath(clipPath)
+    }
   }
 
   private fun drawLiveBackdropIfAvailable(
@@ -1311,17 +1355,18 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     density: Float,
     material: GlassMaterial,
     effectiveTint: Int,
+    effectiveRimColor: Int,
     transformKey: GlassTransformKey,
     windowBounds: GlassIntRect,
     quantizedAlpha: Int,
-  ): Boolean {
+  ): LiveBackdropDrawResult {
     if (nested || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canvas.isHardwareAccelerated) {
-      return false
+      return LiveBackdropDrawResult.NONE
     }
-    if (backdropChannel == GlassBackdropChannel.NONE) return false
+    if (backdropChannel == GlassBackdropChannel.NONE) return LiveBackdropDrawResult.NONE
     if (!invertMatrix3x3(drawMatrixValues, windowToViewValues)) {
       cachedLensValid = false
-      return false
+      return LiveBackdropDrawResult.NONE
     }
     windowToViewMatrix.setValues(windowToViewValues)
 
@@ -1367,9 +1412,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     )
 
     if (!hasWallpaper && !hasContent) {
-      return false
+      return LiveBackdropDrawResult.NONE
     }
-    val node = lensNode ?: return false
+    val node = lensNode ?: return LiveBackdropDrawResult.NONE
 
     // Skip GPU recording when completely outside the wallpaper viewport (e.g. offscreen pager tab).
     if (hasWallpaper && !hasContent) {
@@ -1379,7 +1424,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         wallpaperSlot.width,
         wallpaperSlot.height,
       )
-      if (!overlapsWallpaper) return false
+      if (!overlapsWallpaper) return LiveBackdropDrawResult.NONE
     }
 
     return runCatching {
@@ -1515,7 +1560,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         }
         if (!drawn || !node.hasDisplayList()) {
           cachedLensValid = false
-          return@runCatching false
+          return@runCatching LiveBackdropDrawResult.NONE
         }
 
         cachedLensTransformKey = transformKey
@@ -1603,9 +1648,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         node.setRenderEffect(renderEffect)
       }
 
-      // Promote the post-RenderEffect GPU output to a compositing layer only on stationary draws
-      // so moving/resizing frames draw lensNode directly without allocating throwaway FBOs, while
-      // steady typing/caret blinks over stationary glass blit one cached texture.
+      // Promote stationary post-RenderEffect glass to a GPU compositing layer. When unsliced,
+      // bake the rounded clip, tint, header scrim, and specular rim into the layer too so steady
+      // typing frames blit one unclipped texture instead of issuing per-surface CircularRRectOps.
       val outNode = cachedOutputNode
       val isStationaryDraw = cacheMatches && effectMatches
       val useCachedOutput =
@@ -1617,9 +1662,62 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             hasRenderEffect = cachedRenderEffect != null,
             isStationaryDraw = isStationaryDraw,
           )
+      val bakeComposite =
+        useCachedOutput &&
+          shouldBakeCompositeGlassOutputLayer(
+            width = width,
+            sliceHeight = sliceH,
+            sliceTop = sliceTop,
+            hasRenderEffect = cachedRenderEffect != null,
+            isStationaryDraw = isStationaryDraw,
+          )
+      if (bakeComposite) {
+        cancelPendingOutputLayerPromotion()
+        val outputMatches =
+          cachedOutputValid &&
+            outNode.hasDisplayList() &&
+            cachedOutputIncludesChrome &&
+            cachedOutputTint == effectiveTint &&
+            cachedOutputRim == effectiveRimColor &&
+            cachedOutputHeaderScrim == headerScrim &&
+            cachedOutputOpenLeft == openLeftEdge &&
+            cachedOutputOpenRight == openRightEdge
+        if (!outputMatches) {
+          outNode.setPosition(0, 0, width, sliceH)
+          outNode.setUseCompositingLayer(true, null)
+          cachedOutputLayerActive = true
+          val outputRecording = outNode.beginRecording(width, sliceH)
+          try {
+            outputRecording.save()
+            applyClip(outputRecording, w, h, corners)
+            outputRecording.drawRenderNode(node)
+            if (Color.alpha(effectiveTint) > 0) {
+              fillPaint.color = effectiveTint
+              outputRecording.drawRect(0f, 0f, w, h, fillPaint)
+            }
+            if (headerScrim) drawHeaderScrim(outputRecording, h, corners, alreadyClipped = true)
+            outputRecording.restore()
+            drawSpecularRim(outputRecording, w, h, density, effectiveRimColor)
+          } finally {
+            outNode.endRecording()
+          }
+          cachedOutputValid = outNode.hasDisplayList()
+          cachedOutputIncludesChrome = cachedOutputValid
+          cachedOutputTint = effectiveTint
+          cachedOutputRim = effectiveRimColor
+          cachedOutputHeaderScrim = headerScrim
+          cachedOutputOpenLeft = openLeftEdge
+          cachedOutputOpenRight = openRightEdge
+        }
+        if (cachedOutputValid && outNode.hasDisplayList()) {
+          canvas.drawRenderNode(outNode)
+          return@runCatching LiveBackdropDrawResult.COMPOSITE_WITH_RIM
+        }
+      }
+
       val drawNode = if (useCachedOutput) {
         cancelPendingOutputLayerPromotion()
-        if (!cachedOutputValid || !outNode.hasDisplayList()) {
+        if (!cachedOutputValid || !outNode.hasDisplayList() || cachedOutputIncludesChrome) {
           outNode.setPosition(0, 0, width, sliceH)
           outNode.setUseCompositingLayer(true, null)
           cachedOutputLayerActive = true
@@ -1630,6 +1728,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             outNode.endRecording()
           }
           cachedOutputValid = outNode.hasDisplayList()
+          cachedOutputIncludesChrome = false
         }
         if (cachedOutputValid && outNode.hasDisplayList()) outNode else node
       } else {
@@ -1655,7 +1754,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       }
 
       canvas.save()
-      canvas.clipPath(clipPath)
+      applyClip(canvas, w, h, corners)
       if (sliceTop != 0) {
         canvas.save()
         canvas.translate(0f, sliceTop.toFloat())
@@ -1668,12 +1767,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         fillPaint.color = effectiveTint
         canvas.drawRect(0f, 0f, w, h, fillPaint)
       }
-      if (headerScrim) drawHeaderScrim(canvas, h)
+      if (headerScrim) drawHeaderScrim(canvas, h, corners, alreadyClipped = true)
       canvas.restore()
-      true
+      LiveBackdropDrawResult.BACKDROP_ONLY
     }.onFailure {
       Log.e(LOG_TAG, "Failed to draw live glass backdrop", it)
-    }.getOrDefault(false)
+    }.getOrDefault(LiveBackdropDrawResult.NONE)
   }
 
   private fun drawAmbientGlassFill(canvas: Canvas, w: Float, h: Float, fallback: Int) {
@@ -1706,7 +1805,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     canvas.drawPath(clipPath, ambientFillPaint)
   }
 
-  private fun drawHeaderScrim(canvas: Canvas, h: Float) {
+  private fun drawHeaderScrim(
+    canvas: Canvas,
+    h: Float,
+    corners: GlassCornerRadiiPx,
+    alreadyClipped: Boolean = false,
+  ) {
     // Exact CodexBar-android GlassTopBar vertical scrim: black top -> clear glass bottom.
     if (scrimPaint.shader == null || cachedScrimH != h) {
       cachedScrimH = h
@@ -1720,8 +1824,12 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         Shader.TileMode.CLAMP,
       )
     }
+    if (alreadyClipped) {
+      canvas.drawRect(0f, 0f, width.toFloat(), h, scrimPaint)
+      return
+    }
     canvas.save()
-    canvas.clipPath(clipPath)
+    applyClip(canvas, width.toFloat(), h, corners)
     canvas.drawRect(0f, 0f, width.toFloat(), h, scrimPaint)
     canvas.restore()
   }

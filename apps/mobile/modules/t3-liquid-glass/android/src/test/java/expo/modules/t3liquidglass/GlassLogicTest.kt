@@ -917,5 +917,34 @@ class GlassLogicTest {
         outputLayerActive = false,
       ),
     )
+    assertTrue(
+      shouldBakeCompositeGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        sliceTop = 0,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+      ),
+    )
+    assertFalse(
+      shouldBakeCompositeGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        sliceTop = 128,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+      ),
+    )
+    assertFalse(
+      shouldBakeCompositeGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        sliceTop = 0,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+      ),
+    )
+    assertTrue(GlassCornerRadiiPx(0f, 0f, 0f, 0f).isRectangular)
+    assertFalse(GlassCornerRadiiPx(0f, 12f, 0f, 0f).isRectangular)
   }
 }
