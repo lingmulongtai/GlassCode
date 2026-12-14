@@ -38,6 +38,9 @@ export const DICTATION_SPRING_CONFIG: WithSpringConfig = {
 };
 
 const ULTRATHINK_KEYWORD_PATTERN = /ultrathink/i;
+// Superset of every prefix recognized by detectComposerTrigger (`/` commands, `@` paths/mentions,
+// `#` pull requests, and Unicode currency symbols `\p{Sc}` for `$` skills).
+const COMPOSER_TRIGGER_CHAR_PATTERN = /[/@#\p{Sc}]/u;
 
 /**
  * Filters draft text passed to the read-only model summary pill so ordinary keystrokes keep a
@@ -45,6 +48,44 @@ const ULTRATHINK_KEYWORD_PATTERN = /ultrathink/i;
  */
 export function resolveModelControlPrompt(draftMessage: string): string {
   return ULTRATHINK_KEYWORD_PATTERN.test(draftMessage) ? draftMessage : "";
+}
+
+export interface ComposerShellDraftSummary {
+  readonly hasText: boolean;
+  readonly hasNonWhitespaceText: boolean;
+  readonly localCommandText: string;
+  readonly ultrathinkPrompt: string;
+  readonly hasPotentialCommandTrigger: boolean;
+}
+
+/**
+ * Projects raw draft text down to the coarse state needed by the outer composer shell so ordinary
+ * typing does not re-render `ThreadComposer`, `ComposerSurface`, or Reanimated `Animated.View`s.
+ */
+export function deriveComposerShellDraft(text: string): ComposerShellDraftSummary {
+  const hasText = text.length > 0;
+  const trimmedStart = hasText ? text.trimStart() : "";
+  const hasNonWhitespaceText = trimmedStart.length > 0;
+  return {
+    hasText,
+    hasNonWhitespaceText,
+    localCommandText: trimmedStart.startsWith("/") ? text : "",
+    ultrathinkPrompt: hasNonWhitespaceText ? resolveModelControlPrompt(text) : "",
+    hasPotentialCommandTrigger: hasText && COMPOSER_TRIGGER_CHAR_PATTERN.test(text),
+  };
+}
+
+export function sameComposerShellDraft(
+  a: ComposerShellDraftSummary,
+  b: ComposerShellDraftSummary,
+): boolean {
+  return (
+    a.hasText === b.hasText &&
+    a.hasNonWhitespaceText === b.hasNonWhitespaceText &&
+    a.localCommandText === b.localCommandText &&
+    a.ultrathinkPrompt === b.ultrathinkPrompt &&
+    a.hasPotentialCommandTrigger === b.hasPotentialCommandTrigger
+  );
 }
 
 /** Cross-fade duration used exclusively when system reduce-motion is enabled. */
@@ -328,10 +369,10 @@ export function shouldPulseKeyboardBackdrop(
 
 /**
  * Settle delay (ms) before updating Android feed bottom inset after composer height springs.
- * Updating feed padding on every intermediate spring frame forces full-screen ScrollView layouts,
- * scrollbar fade storms, and backdrop re-records while the glass composer is mid-motion.
+ * Aligned with `COMPOSER_HEIGHT_SETTLE_MS` (320ms) so feed padding and overlay height settle
+ * together in one pass instead of triggering two staggered ScrollView layout/backdrop cascades.
  */
-export const ANDROID_COMPOSER_INSET_SETTLE_MS = 260;
+export const ANDROID_COMPOSER_INSET_SETTLE_MS = 320;
 
 /**
  * Decides whether a composer overlay layout height change should commit to the feed inset

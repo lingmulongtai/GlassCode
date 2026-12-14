@@ -4,8 +4,11 @@ import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
-import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import { AsyncResult, Atom } from "effect/reactivity";
+import {
+  isSkillReloadCommand,
+  resolveProviderSkillsForCwd,
+} from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
@@ -21,6 +24,7 @@ import {
   type ModelSelection,
   type ProviderOptionSelection,
   type ServerConfig as T3ServerConfig,
+  type ServerProvider,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
 import {
@@ -30,8 +34,8 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import type { ComponentProps, ReactNode } from "react";
+import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
@@ -50,6 +54,7 @@ import Animated, {
   FadeOut,
   ReduceMotion,
   runOnJS,
+  type SharedValue,
   useAnimatedStyle,
   useDerivedValue,
   useReducedMotion,
@@ -60,12 +65,15 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  composerDraftsAtom,
   getComposerDraftSnapshot,
+  rememberComposerDraftSelection,
   setComposerDraftText,
   composerContextImportsAtom,
   countComposerDraftAttachmentsAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
+  useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
@@ -83,7 +91,12 @@ import {
   PreparingAttachmentThumbnail,
 } from "../../components/ComposerAttachmentStrip";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
-import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
+import {
+  ComposerEditor,
+  type ComposerEditorHandle,
+  type ComposerEditorProps,
+  type ComposerEditorSelection,
+} from "../../components/ComposerEditor";
 import {
   COMPOSER_BOTTOM_GUTTER,
   COMPOSER_TRANSITION_DURATION_MS,
@@ -95,7 +108,8 @@ import {
 import {
   COMPOSER_SPRING_CONFIG,
   computeComposerSurfaceHeight,
-  resolveModelControlPrompt,
+  deriveComposerShellDraft,
+  sameComposerShellDraft,
 } from "../../components/composerMotion";
 import { fileRoutePathSegments } from "../files/filePath";
 import {
@@ -139,7 +153,7 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerModelQuickPopover } from "./ComposerModelQuickPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
-import { useComposerCommandMenu } from "./use-composer-command-menu";
+import { resolveComposerMenuSelection, useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { m } from "../../i18n/messages";
@@ -168,6 +182,395 @@ export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
+
+type ComposerDraftSnapshot = ReturnType<typeof getComposerDraftSnapshot>;
+
+interface ThreadComposerShellDraft {
+  readonly hasText: boolean;
+  readonly hasNonWhitespaceText: boolean;
+  readonly localCommandText: string;
+  readonly ultrathinkPrompt: string;
+  readonly hasPotentialCommandTrigger: boolean;
+  readonly attachments: ComposerDraftSnapshot["attachments"];
+  readonly context: ComposerDraftSnapshot["context"];
+}
+
+const EMPTY_DRAFT_ATTACHMENTS: ComposerDraftSnapshot["attachments"] = [];
+
+// Projects draft changes to coarse shell state so plain-text keystrokes only re-render the leaf editor.
+const threadComposerShellDraftAtom = Atom.family((draftKey: string) =>
+  Atom.make((get): ThreadComposerShellDraft => {
+    const draft = get(composerDraftsAtom)[draftKey];
+    const summary = deriveComposerShellDraft(draft?.text ?? "");
+    return {
+      ...summary,
+      attachments: draft?.attachments ?? EMPTY_DRAFT_ATTACHMENTS,
+      context: draft?.context,
+    };
+  }).pipe(
+    Atom.withEquality(
+      (a: ThreadComposerShellDraft, b: ThreadComposerShellDraft) =>
+        sameComposerShellDraft(a, b) && a.attachments === b.attachments && a.context === b.context,
+    ),
+  ),
+);
+
+const ANDROID_COMPOSER_GRADIENT_DARK_STYLE = {
+  position: "absolute",
+  top: -28,
+  left: 0,
+  right: 0,
+  bottom: 0,
+  experimental_backgroundImage:
+    "linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(4, 8, 18, 0.46) 46%, rgba(4, 8, 18, 0.88) 100%)",
+} as const;
+
+const ANDROID_COMPOSER_GRADIENT_LIGHT_STYLE = {
+  position: "absolute",
+  top: -28,
+  left: 0,
+  right: 0,
+  bottom: 0,
+  experimental_backgroundImage:
+    "linear-gradient(to bottom, rgba(255, 255, 255, 0) 0%, rgba(238, 242, 250, 0.52) 46%, rgba(238, 242, 250, 0.90) 100%)",
+} as const;
+
+function ThreadComposerDictationLiveDraftSlot(props: {
+  readonly draftKey: string;
+  readonly isRecording: boolean;
+  readonly textStyle: ComponentProps<typeof ComposerDictationLiveDraft>["textStyle"];
+}) {
+  const { text } = useComposerDraft(props.draftKey);
+  return (
+    <ComposerDictationLiveDraft
+      draftMessage={text}
+      isRecording={props.isRecording}
+      textStyle={props.textStyle}
+    />
+  );
+}
+
+const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlSlot(props: {
+  readonly draftKey: string;
+  readonly ultrathinkPrompt: string;
+  readonly isExpanded: boolean;
+  readonly serverConfig: ThreadComposerProps["serverConfig"];
+  readonly cwd: string | null;
+  readonly projectId: ThreadComposerProps["selectedThread"]["projectId"];
+  readonly currentModelSelection: ModelSelection;
+  readonly reportedModelSelection: ThreadComposerProps["reportedModelSelection"];
+  readonly lockedProviderInstanceId: ModelSelection["instanceId"] | undefined;
+  readonly currentModelOption: ModelOption | null;
+  readonly provider: ServerProvider["driver"] | undefined;
+  readonly surfaceColor: string;
+  readonly usesLargeControls: boolean;
+  readonly revealProgress: SharedValue<number> | undefined;
+  readonly editorFocusGeneration: number;
+  readonly onChangePrompt: (value: string) => void;
+  readonly onSelectModel: (option: ModelOption) => void;
+  readonly onUpdateModelOptions: (
+    options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => void;
+  readonly onOpenFullSettings: () => void;
+}) {
+  const [popoverLiveGeneration, setPopoverLiveGeneration] = useState<number | null>(null);
+  const wantsLivePrompt =
+    popoverLiveGeneration === props.editorFocusGeneration || props.ultrathinkPrompt.length > 0;
+  const liveDraft = useComposerDraft(wantsLivePrompt ? props.draftKey : null);
+  const popoverPrompt = wantsLivePrompt ? liveDraft.text : props.ultrathinkPrompt;
+
+  return (
+    // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
+    <ComposerModelQuickPopover
+      className={props.isExpanded ? "min-w-0 shrink" : "shrink-0"}
+      serverConfig={props.serverConfig}
+      cwd={props.cwd}
+      projectId={props.projectId}
+      currentModelSelection={props.currentModelSelection}
+      reportedModelSelection={props.reportedModelSelection}
+      lockedProviderInstanceId={props.lockedProviderInstanceId}
+      prompt={popoverPrompt}
+      onChangePrompt={props.onChangePrompt}
+      onSelectModel={props.onSelectModel}
+      onUpdateModelOptions={props.onUpdateModelOptions}
+      onOpenFullSettings={props.onOpenFullSettings}
+    >
+      {(openQuickPopover) => (
+        <ComposerModelControl
+          size={props.usesLargeControls ? "large" : "regular"}
+          modelOption={props.currentModelOption}
+          selection={props.currentModelSelection}
+          provider={props.provider}
+          reportedSelection={props.reportedModelSelection}
+          prompt={props.ultrathinkPrompt}
+          surfaceColor={props.surfaceColor}
+          iconOnly={!props.isExpanded}
+          revealProgress={props.revealProgress}
+          onPress={() => {
+            setPopoverLiveGeneration(props.editorFocusGeneration);
+            openQuickPopover();
+          }}
+        />
+      )}
+    </ComposerModelQuickPopover>
+  );
+});
+
+const ThreadComposerCommandPopoverSlot = memo(function ThreadComposerCommandPopoverSlot({
+  draftKey,
+  hasPotentialCommandTrigger,
+  isSubmissionLocked,
+  environmentId,
+  serverConfig,
+  selectedThread,
+  projectCwd,
+  pullRequestProjectId,
+  pullRequestRepository,
+  selectedProviderStatus,
+  hasThread,
+  hasCompactableConversation,
+  offersUsageLimits,
+  onUsageLimits,
+  onOpenModelPicker,
+  onFreshSession,
+  offersSideChat,
+  onChangeDraftMessage,
+  selectionHandlerRef,
+}: {
+  readonly draftKey: string;
+  readonly hasPotentialCommandTrigger: boolean;
+  readonly isSubmissionLocked: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly serverConfig: ThreadComposerProps["serverConfig"];
+  readonly selectedThread: ThreadComposerProps["selectedThread"];
+  readonly projectCwd: string | null;
+  readonly pullRequestProjectId: ThreadComposerProps["selectedThread"]["projectId"] | null;
+  readonly pullRequestRepository: string | null;
+  readonly selectedProviderStatus: ServerProvider | null;
+  readonly hasThread: boolean;
+  readonly hasCompactableConversation: boolean;
+  readonly offersUsageLimits: boolean;
+  readonly onUsageLimits: (() => boolean) | undefined;
+  readonly onOpenModelPicker: () => void;
+  readonly onFreshSession: (() => void) | undefined;
+  readonly offersSideChat: boolean;
+  readonly onChangeDraftMessage: (value: string) => void;
+  readonly selectionHandlerRef: RefObject<((selection: ComposerEditorSelection) => void) | null>;
+}) {
+  const [keepLiveAfterSelect, setKeepLiveAfterSelect] = useState(false);
+  const applyingSelectRef = useRef(false);
+  const subscribeLive = hasPotentialCommandTrigger || keepLiveAfterSelect;
+  const liveDraft = useComposerDraft(subscribeLive ? draftKey : null);
+  const draftMessage = subscribeLive ? liveDraft.text : "";
+  const threadShells = useVisibleThreadShells();
+  const mentionableEnvironments = useMentionableEnvironments();
+  const linkedEnvironments = useLinkedEnvironments(environmentId);
+  // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
+  const mentionModelOptions = subscribeLive
+    ? buildModelOptions(
+        serverConfig,
+        selectedThread.modelSelection,
+        undefined,
+        selectedThread.projectId,
+      )
+    : undefined;
+  const composerMenu = useComposerCommandMenu({
+    draftMessage,
+    ownerKey: draftKey,
+    environmentId,
+    threadShells,
+    environments: offersLinkedEnvironments(serverConfig) ? mentionableEnvironments : NO_MACHINES,
+    linkedEnvironments,
+    currentThreadId: selectedThread.id,
+    projectCwd,
+    pullRequestProjectId,
+    pullRequestRepository,
+    threadPullRequests: selectedThread.pullRequests,
+    selectedProviderStatus,
+    hasThread,
+    hasCompactableConversation,
+    enabled: !isSubmissionLocked && subscribeLive,
+    onChangeDraftMessage,
+    offersUsageLimits,
+    onUsageLimits,
+    onOpenModelPicker,
+    modelOptions: mentionModelOptions,
+    modelProviders: serverConfig?.providers,
+    ...(onFreshSession === undefined ? {} : { onFreshSession }),
+    offersSideChat,
+  });
+
+  const forwardSelection = useEffectEvent((selection: ComposerEditorSelection) => {
+    composerMenu.onSelectionChange(selection);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to editor caret moves only while a command trigger is present in the draft
+  useEffect(() => {
+    selectionHandlerRef.current = subscribeLive ? forwardSelection : null;
+    return () => {
+      if (selectionHandlerRef.current === forwardSelection) {
+        selectionHandlerRef.current = null;
+      }
+    };
+  }, [selectionHandlerRef, subscribeLive]);
+
+  const appliedSelectionStart = composerMenu.selection.start;
+  const appliedSelectionEnd = composerMenu.selection.end;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the post-command-insert caret back to the isolated editor slot after selection state commits
+  useEffect(() => {
+    if (!keepLiveAfterSelect || !applyingSelectRef.current) return;
+    applyingSelectRef.current = false;
+    rememberComposerDraftSelection(draftKey, getComposerDraftSnapshot(draftKey).text, {
+      start: appliedSelectionStart,
+      end: appliedSelectionEnd,
+    });
+    setKeepLiveAfterSelect(false);
+  }, [appliedSelectionEnd, appliedSelectionStart, draftKey, keepLiveAfterSelect]);
+
+  const popoverVisible = Boolean(
+    !isSubmissionLocked &&
+    composerMenu.trigger &&
+    (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request"),
+  );
+  const [hasMountedPopover, setHasMountedPopover] = useState(false);
+  if (popoverVisible && !hasMountedPopover) {
+    setHasMountedPopover(true);
+  }
+  if (!hasMountedPopover && !popoverVisible) return null;
+
+  return (
+    <ComposerPopoverAnchor visible={popoverVisible}>
+      {popoverVisible && composerMenu.trigger ? (
+        <ComposerCommandPopover
+          items={composerMenu.items}
+          triggerKind={composerMenu.trigger.kind}
+          isLoading={composerMenu.isLoading}
+          error={composerMenu.error}
+          onSelect={(item) => {
+            applyingSelectRef.current = true;
+            setKeepLiveAfterSelect(true);
+            composerMenu.onSelect(item);
+          }}
+        />
+      ) : null}
+    </ComposerPopoverAnchor>
+  );
+});
+
+interface ThreadComposerEditorSlotProps extends Omit<
+  ComposerEditorProps,
+  "draftKey" | "value" | "selection" | "onChangeText" | "onSelectionChange" | "onPasteText"
+> {
+  readonly editorRef: RefObject<ComposerEditorHandle | null>;
+  readonly draftKey: string;
+  readonly isSubmissionLocked: boolean;
+  readonly serverConfig: ThreadComposerProps["serverConfig"];
+  readonly onChangeDraftMessage: (value: string) => void;
+  readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
+  readonly onSelectionChange: (selection: ComposerEditorSelection) => void;
+  readonly onPendingPastedTextAttachmentCountChange: (delta: number) => void;
+}
+
+const ThreadComposerEditorSlot = memo(function ThreadComposerEditorSlot({
+  editorRef,
+  draftKey,
+  isSubmissionLocked,
+  serverConfig,
+  onChangeDraftMessage,
+  onNativePasteText,
+  onSelectionChange,
+  onPendingPastedTextAttachmentCountChange,
+  ...editorProps
+}: ThreadComposerEditorSlotProps) {
+  const gt = useGT();
+  const { text: draftMessage } = useComposerDraft(draftKey);
+  const [localSelection, setLocalSelection] = useState(() => ({
+    ownerKey: draftKey,
+    start: draftMessage.length,
+    end: draftMessage.length,
+  }));
+  const insertedSelection = useComposerDraftSelection(draftKey, draftMessage);
+  const selection = resolveComposerMenuSelection({
+    draftMessage,
+    ownerKey: draftKey,
+    inserted: insertedSelection,
+    local: localSelection,
+  });
+
+  const handleSelectionChange = (nextSelection: ComposerEditorSelection) => {
+    setLocalSelection({ ownerKey: draftKey, ...nextSelection });
+    onSelectionChange(nextSelection);
+  };
+
+  return (
+    <ComposerEditor
+      {...editorProps}
+      draftKey={draftKey}
+      ref={editorRef}
+      multiline
+      value={draftMessage}
+      // The save uses a draft snapshot; further typing would be discarded on success.
+      readOnly={isSubmissionLocked}
+      selection={selection}
+      onChangeText={(text) => {
+        perfProbe?.key();
+        if (!isSubmissionLocked) onChangeDraftMessage(text);
+      }}
+      onSelectionChange={handleSelectionChange}
+      onPasteText={(paste) => {
+        if (isSubmissionLocked) return;
+        const insertPaste = () => {
+          const insertion = replaceTextSelection({
+            value: paste.value,
+            selection: paste.selection,
+            text: paste.text,
+          });
+          const nextSelection = { start: insertion.cursor, end: insertion.cursor };
+          rememberComposerDraftSelection(draftKey, insertion.value, nextSelection);
+          onChangeDraftMessage(insertion.value);
+          handleSelectionChange(nextSelection);
+        };
+        const capabilities = serverConfig?.environment.capabilities;
+        const advertisedMax = capabilities?.fileAttachments?.maxUploadBytes;
+        const maxBytes =
+          advertisedMax === undefined ? null : clampFileAttachmentUploadBytes(advertisedMax);
+        const wouldExceedInputLimit =
+          paste.value.length -
+            Math.max(0, paste.selection.end - paste.selection.start) +
+            paste.text.length >
+          PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+        const canAttach =
+          maxBytes !== null &&
+          countComposerDraftAttachmentsAfterSelection(draftKey, {
+            text: paste.value,
+            ...paste.selection,
+          }) < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+          new TextEncoder().encode(paste.text).byteLength <= maxBytes;
+        if (
+          pastedTextDisposition({
+            text: paste.text,
+            wouldExceedInputLimit,
+            canAttach: true,
+          }) === "attachment"
+        ) {
+          if (canAttach) {
+            onPendingPastedTextAttachmentCountChange(1);
+            const finishAttachment = () => onPendingPastedTextAttachmentCountChange(-1);
+            void onNativePasteText(paste).then(finishAttachment, finishAttachment);
+          } else if (!wouldExceedInputLimit) {
+            insertPaste();
+          } else {
+            Dialog.alert(
+              gt("Pasted text is too large for this message"),
+              gt("Remove some text or an attachment, then paste again."),
+            );
+          }
+          return;
+        }
+        insertPaste();
+      }}
+    />
+  );
+});
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
@@ -330,6 +733,19 @@ function PrimaryComposerAction(props: {
   );
 }
 
+const voiceStartSelections = new WeakMap<object, ComposerEditorSelection>();
+
+function createSelectionSnapshotProxy(token: object): ComposerEditorSelection {
+  return {
+    get start() {
+      return voiceStartSelections.get(token)?.start ?? 0;
+    },
+    get end() {
+      return voiceStartSelections.get(token)?.end ?? 0;
+    },
+  };
+}
+
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -376,14 +792,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
-  const {
-    text: draftMessage,
-    attachments: draftAttachments,
-    context: draftContext,
-  } = useComposerDraft(composerDraftKey);
+  const shellDraft = useAtomValue(threadComposerShellDraftAtom(composerDraftKey));
+  const draftAttachments = shellDraft.attachments;
+  const draftContext = shellDraft.context;
   const queuedEdit = props.queuedEdit ?? null;
   const hasContent =
-    draftMessage.trim().length > 0 ||
+    shellDraft.hasNonWhitespaceText ||
     draftAttachments.length > 0 ||
     (queuedEdit?.existingAttachments.length ?? 0) > 0;
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
@@ -458,7 +872,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.serverConfig?.usageLimitSources ?? [],
     );
   const draftRunsLocally = composerRunsDraftLocally({
-    text: draftMessage,
+    text: shellDraft.localCommandText,
     holdsOnlyText: draftAttachments.length === 0,
     // A redirect's text answers its approval, so `/side` there is that text.
     sideChat: !props.redirectsApproval,
@@ -497,41 +911,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     return report !== null;
   };
 
-  const mentionableEnvironments = useMentionableEnvironments();
-  // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
-  const mentionModelOptions = buildModelOptions(
-    props.serverConfig,
-    currentModelSelection,
-    undefined,
-    props.selectedThread.projectId,
-  );
-  const composerMenu = useComposerCommandMenu({
-    draftMessage: draftMessage,
-    ownerKey: composerDraftKey,
-    environmentId: props.environmentId,
-    threadShells: useVisibleThreadShells(),
-    environments: offersLinkedEnvironments(props.serverConfig)
-      ? mentionableEnvironments
-      : NO_MACHINES,
-    linkedEnvironments: useLinkedEnvironments(props.environmentId),
-    currentThreadId: props.selectedThread.id,
-    projectCwd: props.projectCwd,
-    pullRequestProjectId: props.serverConfig ? (project?.id ?? null) : null,
-    pullRequestRepository: project?.repositoryIdentity?.displayName ?? null,
-    threadPullRequests: props.selectedThread.pullRequests,
-    selectedProviderStatus,
-    hasThread: !props.isDraft,
-    hasCompactableConversation: props.hasCompactableConversation,
-    onChangeDraftMessage: props.onChangeDraftMessage,
-    offersUsageLimits: usageLimitsOffered,
-    onUsageLimits:
-      usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,
-    onOpenModelPicker: settingsSheetPresentation.open,
-    modelOptions: mentionModelOptions,
-    modelProviders: props.serverConfig?.providers,
-    ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
-    offersSideChat: props.offersSideChat === true,
-  });
+  const [editorFocusGeneration, setEditorFocusGeneration] = useState(0);
+  const latestSelectionRef = useRef<{
+    readonly ownerKey: string;
+    readonly start: number;
+    readonly end: number;
+  } | null>(null);
+  const commandMenuSelectionHandlerRef = useRef<
+    ((selection: ComposerEditorSelection) => void) | null
+  >(null);
+  const [voiceSelectionToken] = useState(() => ({}));
+  const [voiceSelectionProxy] = useState(() => createSelectionSnapshotProxy(voiceSelectionToken));
+  const editorSkills = selectedProviderStatus
+    ? resolveProviderSkillsForCwd(selectedProviderStatus, props.projectCwd)
+    : [];
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
     {
       environmentId: props.environmentId,
@@ -621,10 +1014,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt("Untitled thread"),
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
-    selection: composerMenu.selection,
+    selection: voiceSelectionProxy,
     hidden: props.hidden,
     onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
-    onChangeSelection: composerMenu.onSelectionChange,
+    onChangeSelection: (nextSelection) => {
+      latestSelectionRef.current = { ownerKey: composerDraftKey, ...nextSelection };
+      rememberComposerDraftSelection(
+        composerDraftKey,
+        getComposerDraftSnapshot(composerDraftKey).text,
+        nextSelection,
+      );
+      commandMenuSelectionHandlerRef.current?.(nextSelection);
+    },
     ...(queuedEdit === null
       ? {
           sendDraft: async ({ mounted, focused }) => {
@@ -673,6 +1074,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         }
       : {}),
   });
+  const startVoiceInput = () => {
+    const currentText = getComposerDraftSnapshot(composerDraftKey).text;
+    const remembered = latestSelectionRef.current;
+    voiceStartSelections.set(
+      voiceSelectionToken,
+      remembered !== null && remembered.ownerKey === composerDraftKey
+        ? {
+            start: Math.min(remembered.start, currentText.length),
+            end: Math.min(remembered.end, currentText.length),
+          }
+        : { start: currentText.length, end: currentText.length },
+    );
+    voiceInput.start();
+  };
   const isSubmissionLocked =
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
   const voicePresentation = resolveVoiceComposerPresentation(
@@ -696,7 +1111,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Animate only after user interaction; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
-    draftMessage,
+    shellDraft.hasText ? "x" : "",
     isAndroid ? androidAnimate : isFocused,
     showsCompactDictation ? 44 : null,
   );
@@ -827,6 +1242,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const handleFocus = () => {
     setIsFocused(true);
     setHasInteracted(true);
+    setEditorFocusGeneration((generation) => generation + 1);
     settingsSheetPresentation.onEditorFocusChange(true);
     onEditorFocusChange?.(true);
   };
@@ -991,36 +1407,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   ) : null;
 
   const modelControl = (
-    // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
-    <ComposerModelQuickPopover
-      className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}
+    <ThreadComposerModelControlSlot
+      draftKey={composerDraftKey}
+      ultrathinkPrompt={shellDraft.ultrathinkPrompt}
+      isExpanded={compactEditor.isExpanded}
       serverConfig={props.serverConfig}
       cwd={props.projectCwd}
       projectId={props.selectedThread.projectId}
       currentModelSelection={currentModelSelection}
       reportedModelSelection={props.reportedModelSelection}
       lockedProviderInstanceId={lockedProviderInstanceId}
-      prompt={draftMessage}
+      currentModelOption={currentModelOption}
+      provider={selectedProviderStatus?.driver}
+      surfaceColor={composerPanel}
+      usesLargeControls={usesLargeControls}
+      revealProgress={isAndroid ? compactEditor.expansion : undefined}
+      editorFocusGeneration={editorFocusGeneration}
       onChangePrompt={props.onChangeDraftMessage}
       onSelectModel={handleQuickSelectModel}
       onUpdateModelOptions={handleQuickUpdateModelOptions}
       onOpenFullSettings={openSettings}
-    >
-      {(openQuickPopover) => (
-        <ComposerModelControl
-          size={usesLargeControls ? "large" : "regular"}
-          modelOption={currentModelOption}
-          selection={currentModelSelection}
-          provider={selectedProviderStatus?.driver}
-          reportedSelection={props.reportedModelSelection}
-          prompt={resolveModelControlPrompt(draftMessage)}
-          surfaceColor={composerPanel}
-          iconOnly={!compactEditor.isExpanded}
-          revealProgress={isAndroid ? compactEditor.expansion : undefined}
-          onPress={openQuickPopover}
-        />
-      )}
-    </ComposerModelQuickPopover>
+    />
   );
 
   const compactBeforeSend =
@@ -1057,16 +1464,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
-  const popoverVisible = Boolean(
-    !isSubmissionLocked &&
-    composerMenu.trigger &&
-    (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request"),
-  );
-  const [hasMountedPopover, setHasMountedPopover] = useState(false);
-  if (popoverVisible && !hasMountedPopover) {
-    setHasMountedPopover(true);
-  }
-
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
@@ -1085,17 +1482,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         }
         style={
           Platform.OS === "android"
-            ? {
-                position: "absolute",
-                top: -28,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                experimental_backgroundImage:
-                  themeAppearance === "dark"
-                    ? "linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(4, 8, 18, 0.46) 46%, rgba(4, 8, 18, 0.88) 100%)"
-                    : "linear-gradient(to bottom, rgba(255, 255, 255, 0) 0%, rgba(238, 242, 250, 0.52) 46%, rgba(238, 242, 250, 0.90) 100%)",
-              }
+            ? themeAppearance === "dark"
+              ? ANDROID_COMPOSER_GRADIENT_DARK_STYLE
+              : ANDROID_COMPOSER_GRADIENT_LIGHT_STYLE
             : undefined
         }
         pointerEvents="none"
@@ -1105,19 +1494,29 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
-        {hasMountedPopover || popoverVisible ? (
-          <ComposerPopoverAnchor visible={popoverVisible}>
-            {popoverVisible && composerMenu.trigger ? (
-              <ComposerCommandPopover
-                items={composerMenu.items}
-                triggerKind={composerMenu.trigger.kind}
-                isLoading={composerMenu.isLoading}
-                error={composerMenu.error}
-                onSelect={composerMenu.onSelect}
-              />
-            ) : null}
-          </ComposerPopoverAnchor>
-        ) : null}
+        <ThreadComposerCommandPopoverSlot
+          draftKey={composerDraftKey}
+          hasPotentialCommandTrigger={shellDraft.hasPotentialCommandTrigger}
+          isSubmissionLocked={isSubmissionLocked}
+          environmentId={props.environmentId}
+          serverConfig={props.serverConfig}
+          selectedThread={props.selectedThread}
+          projectCwd={props.projectCwd}
+          pullRequestProjectId={props.serverConfig ? (project?.id ?? null) : null}
+          pullRequestRepository={project?.repositoryIdentity?.displayName ?? null}
+          selectedProviderStatus={selectedProviderStatus}
+          hasThread={!props.isDraft}
+          hasCompactableConversation={props.hasCompactableConversation}
+          offersUsageLimits={usageLimitsOffered}
+          onUsageLimits={
+            usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined
+          }
+          onOpenModelPicker={settingsSheetPresentation.open}
+          onFreshSession={props.onFreshSession}
+          offersSideChat={props.offersSideChat === true}
+          onChangeDraftMessage={props.onChangeDraftMessage}
+          selectionHandlerRef={commandMenuSelectionHandlerRef}
+        />
 
         {selectedProviderStatus?.compatibilityAdvisory?.message &&
         (selectedProviderStatus.compatibilityAdvisory.status === "unsupported" ||
@@ -1187,8 +1586,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     ? editingAttachments
                     : null}
                   {isVoiceInputPresented ? (
-                    <ComposerDictationLiveDraft
-                      draftMessage={draftMessage}
+                    <ThreadComposerDictationLiveDraftSlot
+                      draftKey={composerDraftKey}
                       isRecording={voiceInput.state.phase === "recording"}
                       textStyle={{ ...bodyText, color: foregroundColor }}
                     />
@@ -1222,8 +1621,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 ? editingAttachments
                 : null}
               {isVoiceInputPresented ? (
-                <ComposerDictationLiveDraft
-                  draftMessage={draftMessage}
+                <ThreadComposerDictationLiveDraftSlot
+                  draftKey={composerDraftKey}
                   isRecording={voiceInput.state.phase === "recording"}
                   textStyle={{ ...bodyText, color: foregroundColor }}
                 />
@@ -1304,7 +1703,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     : undefined,
                 ]}
               >
-                <ComposerEditor
+                <ThreadComposerEditorSlot
+                  editorRef={inputRef}
                   hidden={props.hidden}
                   draftKey={composerDraftKey}
                   environmentId={props.environmentId}
@@ -1327,18 +1727,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onOpenAttachment={openDraftDocument}
                   chipsInert={!isExpanded}
                   onInertChipPress={() => inputRef.current?.focus()}
-                  ref={inputRef}
-                  multiline
-                  value={draftMessage}
-                  // The save uses a draft snapshot; further typing would be discarded on success.
-                  readOnly={isSubmissionLocked}
-                  skills={composerMenu.skills}
-                  selection={composerMenu.selection}
-                  onChangeText={(text) => {
-                    perfProbe?.key();
-                    if (!isSubmissionLocked) props.onChangeDraftMessage(text);
+                  isSubmissionLocked={isSubmissionLocked}
+                  serverConfig={props.serverConfig}
+                  skills={editorSkills}
+                  onChangeDraftMessage={props.onChangeDraftMessage}
+                  onSelectionChange={(nextSelection) => {
+                    latestSelectionRef.current = { ownerKey: composerDraftKey, ...nextSelection };
+                    commandMenuSelectionHandlerRef.current?.(nextSelection);
                   }}
-                  onSelectionChange={composerMenu.onSelectionChange}
                   onPasteImages={(uris) => {
                     if (isSubmissionLocked) return;
                     pendingNativeImagePasteCountRef.current += 1;
@@ -1351,71 +1747,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPasteImagesPending={(delta) =>
                     setPendingNativeImageCount((count) => count + delta)
                   }
-                  onPasteText={(paste) => {
-                    if (isSubmissionLocked) return;
-                    const insertPaste = () => {
-                      const insertion = replaceTextSelection({
-                        value: paste.value,
-                        selection: paste.selection,
-                        text: paste.text,
-                      });
-                      const selection = { start: insertion.cursor, end: insertion.cursor };
-                      props.onChangeDraftMessage(insertion.value);
-                      composerMenu.onSelectionChange(selection);
-                    };
-                    const capabilities = props.serverConfig?.environment.capabilities;
-                    const advertisedMax = capabilities?.fileAttachments?.maxUploadBytes;
-                    const maxBytes =
-                      advertisedMax === undefined
-                        ? null
-                        : clampFileAttachmentUploadBytes(advertisedMax);
-                    const wouldExceedInputLimit =
-                      paste.value.length -
-                        Math.max(0, paste.selection.end - paste.selection.start) +
-                        paste.text.length >
-                      PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
-                    const canAttach =
-                      maxBytes !== null &&
-                      countComposerDraftAttachmentsAfterSelection(composerDraftKey, {
-                        text: paste.value,
-                        ...paste.selection,
-                      }) < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
-                      new TextEncoder().encode(paste.text).byteLength <= maxBytes;
-                    if (
-                      pastedTextDisposition({
-                        text: paste.text,
-                        wouldExceedInputLimit,
-                        canAttach: true,
-                      }) === "attachment"
-                    ) {
-                      if (canAttach) {
-                        pendingPastedTextAttachmentCountRef.current += 1;
-                        setPendingPastedTextAttachmentCount(
-                          pendingPastedTextAttachmentCountRef.current,
-                        );
-                        const finishAttachment = () => {
-                          pendingPastedTextAttachmentCountRef.current = Math.max(
-                            0,
-                            pendingPastedTextAttachmentCountRef.current - 1,
-                          );
-                          setPendingPastedTextAttachmentCount(
-                            pendingPastedTextAttachmentCountRef.current,
-                          );
-                        };
-                        void props
-                          .onNativePasteText(paste)
-                          .then(finishAttachment, finishAttachment);
-                      } else if (!wouldExceedInputLimit) {
-                        insertPaste();
-                      } else {
-                        Dialog.alert(
-                          gt("Pasted text is too large for this message"),
-                          gt("Remove some text or an attachment, then paste again."),
-                        );
-                      }
-                      return;
-                    }
-                    insertPaste();
+                  onNativePasteText={props.onNativePasteText}
+                  onPendingPastedTextAttachmentCountChange={(delta) => {
+                    pendingPastedTextAttachmentCountRef.current = Math.max(
+                      0,
+                      pendingPastedTextAttachmentCountRef.current + delta,
+                    );
+                    setPendingPastedTextAttachmentCount(
+                      pendingPastedTextAttachmentCountRef.current,
+                    );
                   }}
                   placeholder={props.placeholder}
                   onFocus={handleFocus}
@@ -1505,7 +1845,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   disabled={isSubmissionLocked}
                   onStart={() => {
                     setHasInteracted(true);
-                    voiceInput.start();
+                    startVoiceInput();
                   }}
                   onCancel={voiceInput.cancel}
                 />
@@ -1562,7 +1902,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     isAvailable={voiceInput.isAvailable}
                     disabled={isSubmissionLocked}
                     finishAction={voiceInput.finishAction}
-                    onStart={voiceInput.start}
+                    onStart={startVoiceInput}
                     onConfirm={voiceInput.stop}
                     {...(queuedEdit === null
                       ? {

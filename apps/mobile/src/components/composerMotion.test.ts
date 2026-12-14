@@ -18,8 +18,10 @@ import {
   computeGlassBubbleFrame,
   computeSwipeRevealWidth,
   computeToolbarReveal,
+  deriveComposerShellDraft,
   resolveComposerInsetCommitMode,
   resolveModelControlPrompt,
+  sameComposerShellDraft,
   shouldCommitComposerContentSize,
   shouldPulseKeyboardBackdrop,
 } from "./composerMotion";
@@ -460,5 +462,39 @@ describe("composerMotion", () => {
         nextHeight: 112,
       }),
     ).toBe("immediate");
+  });
+
+  it("keeps composer shell draft summary stable across plain-text keystrokes while surfacing commands, triggers, and ultrathink", () => {
+    const empty = deriveComposerShellDraft("");
+    const spaces = deriveComposerShellDraft("   ");
+    const first = deriveComposerShellDraft("Checking Android liquid glass");
+    const second = deriveComposerShellDraft("Checking Android liquid glass composer expansion");
+
+    expect(empty.hasText).toBe(false);
+    expect(empty.hasNonWhitespaceText).toBe(false);
+    expect(spaces.hasText).toBe(true);
+    expect(spaces.hasNonWhitespaceText).toBe(false);
+    expect(sameComposerShellDraft(empty, spaces)).toBe(false);
+
+    // Ordinary typing produces structurally equal summaries so the outer composer shell skips re-renders.
+    expect(sameComposerShellDraft(first, second)).toBe(true);
+    expect(first.localCommandText).toBe("");
+    expect(first.ultrathinkPrompt).toBe("");
+    expect(first.hasPotentialCommandTrigger).toBe(false);
+
+    // Slash commands, mentions, PR refs, currency/skill prefixes, and ultrathink surface immediately.
+    const slash = deriveComposerShellDraft("  /side check this");
+    expect(slash.localCommandText).toBe("  /side check this");
+    expect(slash.hasPotentialCommandTrigger).toBe(true);
+    expect(sameComposerShellDraft(second, slash)).toBe(false);
+
+    expect(deriveComposerShellDraft("see @src/app.ts").hasPotentialCommandTrigger).toBe(true);
+    expect(deriveComposerShellDraft("fix #42").hasPotentialCommandTrigger).toBe(true);
+    expect(deriveComposerShellDraft("run $review").hasPotentialCommandTrigger).toBe(true);
+    expect(deriveComposerShellDraft("use €skill").hasPotentialCommandTrigger).toBe(true);
+
+    const ultra = deriveComposerShellDraft("please ultrathink this");
+    expect(ultra.ultrathinkPrompt).toBe("please ultrathink this");
+    expect(sameComposerShellDraft(second, ultra)).toBe(false);
   });
 });
