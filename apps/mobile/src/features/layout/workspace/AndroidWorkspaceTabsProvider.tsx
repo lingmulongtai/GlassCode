@@ -35,16 +35,16 @@ type PendingTabIntent = {
 
 type TabTrackAnimatorListener = (tab: AndroidWorkspaceNavigationTab) => void;
 
+const SPLIT_TAB_RESET_COALESCE_MS = 120;
+
 function createTabResetCoalescer() {
   let pending: PendingTabIntent | null = null;
   let dispatchedTab: AndroidWorkspaceNavigationTab | null = null;
-  let flushScheduled = false;
   let cancelled = false;
   let flushTimeoutId: ReturnType<typeof setTimeout> | null = null;
   const trackAnimators = new Set<TabTrackAnimatorListener>();
   const cancelFlush = () => {
     cancelled = true;
-    flushScheduled = false;
     if (flushTimeoutId !== null) {
       clearTimeout(flushTimeoutId);
       flushTimeoutId = null;
@@ -60,21 +60,23 @@ function createTabResetCoalescer() {
       dispatchedTab = next;
     },
     clearFlush: () => {
-      flushScheduled = false;
       flushTimeoutId = null;
     },
     cancelFlush,
-    scheduleFlush: (run: () => void) => {
-      if (flushScheduled) return;
+    scheduleFlush: (run: () => void, delayMs = 0) => {
+      if (flushTimeoutId !== null) {
+        if (delayMs === 0) return;
+        clearTimeout(flushTimeoutId);
+        flushTimeoutId = null;
+      }
       cancelled = false;
-      flushScheduled = true;
-      // Yield one macrotask so the urgent sidebar / Settings visibility commit paints first and
-      // queued rapid taps coalesce before dispatching CommonActions.reset (without rAF stalls).
+      // Yield one macrotask (or a brief rapid-tap coalesce window on split-view tablets) so the
+      // urgent sidebar / Settings visibility commit paints first and rapid taps skip intermediate resets.
       flushTimeoutId = setTimeout(() => {
         flushTimeoutId = null;
         if (cancelled) return;
         run();
-      }, 0);
+      }, delayMs);
     },
     registerTrackAnimator: (listener: TabTrackAnimatorListener) => {
       trackAnimators.add(listener);
@@ -271,7 +273,7 @@ function AndroidWorkspaceRootBridge(props: {
       getRootState: options.getRootState,
     });
     setPendingSelection({ tab, usesSplitView: options.usesSplitView, originState: props.state });
-    coalescer.scheduleFlush(flushReset);
+    coalescer.scheduleFlush(flushReset, options.usesSplitView ? SPLIT_TAB_RESET_COALESCE_MS : 0);
   };
   const selectNavigationTabRef = useRef(selectNavigationTabImpl);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stable root context callback pointing at latest tab handler
