@@ -5,7 +5,6 @@ import {
 } from "@react-navigation/native";
 import {
   createContext,
-  startTransition,
   use,
   useCallback,
   useEffect,
@@ -40,15 +39,12 @@ function createTabResetCoalescer() {
   let pending: PendingTabIntent | null = null;
   let dispatchedTab: AndroidWorkspaceNavigationTab | null = null;
   let flushScheduled = false;
-  let flushFrameId: number | null = null;
+  let cancelled = false;
   let flushTimeoutId: ReturnType<typeof setTimeout> | null = null;
   const trackAnimators = new Set<TabTrackAnimatorListener>();
   const cancelFlush = () => {
+    cancelled = true;
     flushScheduled = false;
-    if (flushFrameId !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(flushFrameId);
-      flushFrameId = null;
-    }
     if (flushTimeoutId !== null) {
       clearTimeout(flushTimeoutId);
       flushTimeoutId = null;
@@ -65,21 +61,24 @@ function createTabResetCoalescer() {
     },
     clearFlush: () => {
       flushScheduled = false;
-      flushFrameId = null;
       flushTimeoutId = null;
     },
     cancelFlush,
     scheduleFlush: (run: () => void) => {
       if (flushScheduled) return;
+      cancelled = false;
       flushScheduled = true;
-      if (typeof requestAnimationFrame === "function") {
-        flushFrameId = requestAnimationFrame(() => {
-          flushFrameId = null;
+      // Coalesce same-tick bursts in a microtask rather than waiting on Choreographer rAF so
+      // tablet Settings/Chats switches commit immediately without 100-400ms frame stalls.
+      if (typeof queueMicrotask === "function") {
+        queueMicrotask(() => {
+          if (cancelled) return;
           run();
         });
       } else {
         flushTimeoutId = setTimeout(() => {
           flushTimeoutId = null;
+          if (cancelled) return;
           run();
         }, 0);
       }
@@ -191,15 +190,11 @@ function AndroidWorkspaceRootBridge(props: {
     const targetNavTab: AndroidWorkspaceNavigationTab =
       !intent.usesSplitView && intent.tab === "settings" ? "threads" : intent.tab;
     coalescer.setDispatchedTab(intent.tab);
-    // Run heavy root-stack resets (e.g. unmounting a Thread or mounting Settings on tablet) as an
-    // interruptible transition after the urgent sidebar switch paints, so rapid taps never starve.
-    startTransition(() => {
-      intent.dispatch({
-        ...CommonActions.reset(
-          androidWorkspaceTabNavigationState(rootState, targetNavTab, intent.usesSplitView),
-        ),
-        target: key,
-      });
+    intent.dispatch({
+      ...CommonActions.reset(
+        androidWorkspaceTabNavigationState(rootState, targetNavTab, intent.usesSplitView),
+      ),
+      target: key,
     });
   });
 
