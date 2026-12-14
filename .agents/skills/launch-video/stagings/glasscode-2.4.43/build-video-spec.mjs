@@ -92,8 +92,7 @@ export async function buildVideoSpec({ clipsDir, outPath }) {
       targetDur: 2.7,
       punchIn: { zoom: 1.58, cx: 0.5, cy: 0.5, inAt: 0.3, inDur: 0.4, outAt: 1.95, outDur: 0.4 },
     }),
-    clipWindow(absClips, "08-tab-switch.mp4", { targetDur: 2.6, trimStart: 0.6 }),
-    clipWindow(absClips, "11-controls-liquid.mp4", { targetDur: 2.0 }),
+    clipWindow(absClips, "08-tab-switch.mp4", { targetDur: 2.8, trimStart: 3.6 }),
   ].filter(Boolean);
 
   const beat4Segs = [
@@ -101,7 +100,6 @@ export async function buildVideoSpec({ clipsDir, outPath }) {
       targetDur: 5.8,
       punchIn: { zoom: 1.55, cx: 0.34, cy: 0.4, inAt: 0.45, inDur: 0.5, outAt: 4.7, outDur: 0.5 },
     }),
-    clipWindow(absClips, "13-tablet-section-nav.mp4", { targetDur: 3.2 }),
   ].filter(Boolean);
 
   const beat5Segs = [

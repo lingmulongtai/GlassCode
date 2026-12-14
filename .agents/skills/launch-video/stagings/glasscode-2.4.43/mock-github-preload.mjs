@@ -1,13 +1,13 @@
 // Isolated fetch mock preloaded ONLY into GlassCode promo fixture servers via NODE_OPTIONS.
-// Intercepts api.github.com / github.com requests to serve fictional @mika-studio data
+// Intercepts api.github.com / github.com requests to serve fictional @glass-demo data
 // so zero real credentials, emails, or repositories ever enter a promo capture.
 
 const originalFetch = globalThis.fetch.bind(globalThis);
 
 const PROFILE = {
   id: 8420911,
-  login: "mika-studio",
-  name: "Mika Sato",
+  login: "glass-demo",
+  name: "Demo Studio",
   public_repos: 18,
   avatar_url: null,
   bio: "Mobile shaders, adaptive layouts & developer tools",
@@ -20,10 +20,10 @@ const PROFILE = {
 const REPOS = [
   {
     id: 90101,
-    full_name: "mika-studio/prism-ui",
+    full_name: "glass-demo/prism-ui",
     name: "prism-ui",
     private: false,
-    html_url: "https://github.com/mika-studio/prism-ui",
+    html_url: "https://github.com/glass-demo/prism-ui",
     description: "Android Liquid Glass AGSL shader primitives & Compose lens controls",
     stargazers_count: 418,
     updated_at: new Date(Date.now() - 18 * 60_000).toISOString(),
@@ -32,10 +32,10 @@ const REPOS = [
   },
   {
     id: 90102,
-    full_name: "mika-studio/aurora-engine",
+    full_name: "glass-demo/aurora-engine",
     name: "aurora-engine",
     private: false,
-    html_url: "https://github.com/mika-studio/aurora-engine",
+    html_url: "https://github.com/glass-demo/aurora-engine",
     description: "Adaptive split-pane workspace layouts & compositor toolkit",
     stargazers_count: 274,
     updated_at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
@@ -44,10 +44,10 @@ const REPOS = [
   },
   {
     id: 90103,
-    full_name: "mika-studio/orbit-cli",
+    full_name: "glass-demo/orbit-cli",
     name: "orbit-cli",
     private: false,
-    html_url: "https://github.com/mika-studio/orbit-cli",
+    html_url: "https://github.com/glass-demo/orbit-cli",
     description: "Zero-config remote development sync & session multiplexer",
     stargazers_count: 193,
     updated_at: new Date(Date.now() - 5 * 3_600_000).toISOString(),
@@ -56,10 +56,10 @@ const REPOS = [
   },
   {
     id: 90104,
-    full_name: "mika-studio/lumen-shader",
+    full_name: "glass-demo/lumen-shader",
     name: "lumen-shader",
     private: false,
-    html_url: "https://github.com/mika-studio/lumen-shader",
+    html_url: "https://github.com/glass-demo/lumen-shader",
     description: "Real-time chromatic dispersion and frosted surface testbed",
     stargazers_count: 146,
     updated_at: new Date(Date.now() - 19 * 3_600_000).toISOString(),
@@ -68,10 +68,10 @@ const REPOS = [
   },
   {
     id: 90105,
-    full_name: "mika-studio/slate-tokens",
+    full_name: "glass-demo/slate-tokens",
     name: "slate-tokens",
     private: false,
-    html_url: "https://github.com/mika-studio/slate-tokens",
+    html_url: "https://github.com/glass-demo/slate-tokens",
     description: "Dark OLED color systems and OKLCH palette generators",
     stargazers_count: 112,
     updated_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
@@ -245,7 +245,7 @@ globalThis.fetch = async function promoMockFetch(input, init) {
     }
     if (path.includes("/readme")) {
       const md =
-        "# Mika Sato\n\nBuilding Liquid Glass shaders, Kotlin Compose controls, and TypeScript workspace layouts.\n";
+        "# Demo Studio\n\nBuilding Liquid Glass shaders, Kotlin Compose controls, and TypeScript workspace layouts.\n";
       return jsonResponse({
         content: Buffer.from(md, "utf8").toString("base64"),
         encoding: "base64",
@@ -255,7 +255,7 @@ globalThis.fetch = async function promoMockFetch(input, init) {
   }
 
   if (parsed.hostname === "github.com") {
-    return new Response("<html><body><main>mika-studio</main></body></html>", {
+    return new Response("<html><body><main>glass-demo</main></body></html>", {
       status: 200,
       headers: { "content-type": "text/html; charset=utf-8" },
     });

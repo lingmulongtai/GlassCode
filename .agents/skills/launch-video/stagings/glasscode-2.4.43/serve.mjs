@@ -147,10 +147,10 @@ async function runGit(workspaceRoot, args) {
     cwd: workspaceRoot,
     env: {
       ...NodeProcess.env,
-      GIT_AUTHOR_NAME: "Mika Sato",
-      GIT_AUTHOR_EMAIL: "mika@prism-labs.example",
-      GIT_COMMITTER_NAME: "Mika Sato",
-      GIT_COMMITTER_EMAIL: "mika@prism-labs.example",
+      GIT_AUTHOR_NAME: "Demo Studio",
+      GIT_AUTHOR_EMAIL: "demo@glasscode-demo.example",
+      GIT_COMMITTER_NAME: "Demo Studio",
+      GIT_COMMITTER_EMAIL: "demo@glasscode-demo.example",
       GIT_CONFIG_GLOBAL: NodePath.join(workspaceRoot, ".empty-gitconfig"),
     },
   });
@@ -388,7 +388,7 @@ async function createIsolatedFakeHome(baseDir, includeUsageLogs) {
   }
 
   // Cross-platform fake gh CLI shim so no real host gh credentials are ever read.
-  const ghCmd = `@echo off\r\nif "%1"=="auth" (\r\n  if "%2"=="token" (\r\n    echo ghp_promoFixtureToken000000000000000000\r\n    exit /b 0\r\n  )\r\n  if "%2"=="status" (\r\n    echo github.com\r\n    echo   Logged in to github.com account mika-studio\r\n    exit /b 0\r\n  )\r\n)\r\nexit /b 0\r\n`;
+  const ghCmd = `@echo off\r\nif "%1"=="auth" (\r\n  if "%2"=="token" (\r\n    echo ghp_promoFixtureToken000000000000000000\r\n    exit /b 0\r\n  )\r\n  if "%2"=="status" (\r\n    echo github.com\r\n    echo   Logged in to github.com account glass-demo\r\n    exit /b 0\r\n  )\r\n)\r\nexit /b 0\r\n`;
   await NodeFSP.writeFile(NodePath.join(fakeBinDir, "gh.cmd"), ghCmd, "utf8");
 
   return { fakeHome, fakeAppData, fakeLocalAppData, claudeDir, codexDir, ghConfigDir, fakeBinDir };
