@@ -1427,8 +1427,8 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
     roi: () => ({ x: 0, y: 0, width: 1, height: 1 }),
     tileWidth: 220,
     prepare: async (driver) => {
-      // On Android, ThreadSettings uses presentation="card" while Git controls opens a true
-      // draggable SheetGlassRoot formSheet (55%/90% detents + grabber) right over the thread.
+      // On Android, ThreadSettings uses presentation="card" while `Git controls -> More` opens
+      // `GitOverview`, a true draggable SheetGlassRoot formSheet (55%/90% detents + grabber).
       const overflow = await findOverflowButton(driver);
       if (overflow) {
         await driver.tap(overflow.bounds.cx, overflow.bounds.cy);
@@ -1436,12 +1436,20 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         const menuNodes = await driver.dumpUi();
         const gitControls = findUiNode(menuNodes, { textOrDesc: /^Git controls$/i });
         if (gitControls) {
-          return {
-            status: "ok",
-            targetFound: true,
-            targetDetail: describeUiNode(gitControls),
-            data: { kind: "git-sheet", target: gitControls },
-          };
+          await driver.tap(gitControls.bounds.cx, gitControls.bounds.cy);
+          await driver.sleep(550);
+          const subNodes = await driver.dumpUi();
+          const moreGitSheet =
+            findUiNode(subNodes, { textOrDesc: /^More$/i }) ??
+            findUiNode(subNodes, { textOrDesc: /Commit, files, branches/i });
+          if (moreGitSheet) {
+            return {
+              status: "ok",
+              targetFound: true,
+              targetDetail: `Git controls -> ${describeUiNode(moreGitSheet)}`,
+              data: { kind: "git-sheet", target: moreGitSheet },
+            };
+          }
         }
         await driver.keyevent("KEYCODE_BACK");
         await driver.sleep(350);
@@ -1453,7 +1461,7 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
           status: "skipped",
           targetFound: false,
           targetDetail: "Git controls / Thread settings trigger",
-          reason: "Neither Git controls nor model popover trigger found on thread screen.",
+          reason: "Neither Git controls sheet nor model popover trigger found on thread screen.",
         };
       }
       await driver.tap(trigger.bounds.cx, trigger.bounds.cy);
@@ -1497,57 +1505,29 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       await driver.sleep(600);
       await recording.markActionStart();
       await driver.tap(prepared.target.bounds.cx, prepared.target.bounds.cy);
-      await driver.sleep(950);
+      await driver.sleep(1_100);
 
       if (prepared.kind === "git-sheet") {
         // Sheet opens at 55% detent (top around 0.45h). Grab near the top handle, drag upward
         // toward expanded detent, pause, then drag partially downward and release to settle.
-        const sheetNodes = await driver.dumpUi();
-        const sheetHeader =
-          findUiNode(sheetNodes, { textOrDesc: /^Git$/i, minY: Math.round(h * 0.25) }) ??
-          findUiNode(sheetNodes, {
-            textOrDesc: /^Changes|Branch|Commit$/i,
-            minY: Math.round(h * 0.3),
-          });
-        const grabY = sheetHeader
-          ? Math.max(Math.round(h * 0.32), Math.min(Math.round(h * 0.56), sheetHeader.bounds.top))
-          : Math.round(h * 0.48);
-        const expandY = Math.max(Math.round(h * 0.18), grabY - Math.round(h * 0.26));
-        const partialDownY = Math.min(Math.round(h * 0.64), expandY + Math.round(h * 0.24));
+        const grabY = Math.round(h * 0.47);
+        const expandY = Math.round(h * 0.18);
+        const partialDownY = Math.round(h * 0.56);
 
-        await driver.swipe(cx, grabY, cx, expandY, 360);
-        await driver.sleep(550);
-        await driver.swipe(cx, Math.round(h * 0.2), cx, partialDownY, 360);
+        await driver.swipe(cx, grabY, cx, expandY, 380);
         await driver.sleep(600);
-
-        const afterDragNodes = await driver.dumpUi();
-        const closeBtn = findUiNode(afterDragNodes, {
-          textOrDesc: /^(?:Close|Done|Dismiss)$/i,
-          maxY: Math.round(h * 0.65),
-        });
-        if (closeBtn) {
-          await driver.tap(closeBtn.bounds.cx, closeBtn.bounds.cy);
-        } else {
-          await driver.keyevent("KEYCODE_BACK");
-        }
+        await driver.swipe(cx, Math.round(h * 0.22), cx, partialDownY, 380);
+        await driver.sleep(650);
+        await driver.keyevent("KEYCODE_BACK");
       } else {
         const dragStartY = Math.round(h * 0.28);
         const dragMidY = Math.round(h * 0.56);
         await driver.swipe(cx, dragStartY, cx, dragMidY, 360);
         await driver.sleep(600);
-
-        const sheetNodes = await driver.dumpUi();
-        const closeBtn =
-          findUiNode(sheetNodes, { contentDesc: /^Cancel thread settings$/i }) ??
-          findUiNode(sheetNodes, { textOrDesc: /^(?:Done|Close)$/i });
-        if (closeBtn) {
-          await driver.tap(closeBtn.bounds.cx, closeBtn.bounds.cy);
-        } else {
-          await driver.keyevent("KEYCODE_BACK");
-        }
+        await driver.keyevent("KEYCODE_BACK");
       }
 
-      await driver.sleep(750);
+      await driver.sleep(850);
       await recording.markActionEnd();
       return {
         status: "ok",
@@ -1556,15 +1536,18 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       };
     },
     cleanup: async (driver) => {
-      const nodes = await driver.dumpUi();
-      if (
-        findUiNode(nodes, { textOrDesc: /^Thread settings$/i }) ||
-        findUiNode(nodes, { contentDesc: /^Cancel thread settings$/i }) ||
-        findUiNode(nodes, {
-          textOrDesc: /^Git$/i,
-          minY: Math.round(driver.screenSize.height * 0.12),
-        })
-      ) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const nodes = await driver.dumpUi();
+        const stillOpen =
+          findUiNode(nodes, { textOrDesc: /^Thread settings$/i }) ||
+          findUiNode(nodes, { contentDesc: /^Cancel thread settings$/i }) ||
+          findUiNode(nodes, { textOrDesc: /^Commit, push & PR$/i }) ||
+          findUiNode(nodes, { textOrDesc: /^Open files$/i }) ||
+          findUiNode(nodes, {
+            textOrDesc: /^(?:Git|Changes|Branches)$/i,
+            minY: Math.round(driver.screenSize.height * 0.12),
+          });
+        if (!stillOpen) break;
         await driver.keyevent("KEYCODE_BACK");
         await driver.sleep(450);
       }
@@ -1590,11 +1573,11 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       await driver.sleep(550);
       let nodes = await driver.dumpUi();
       let deleteItem = findUiNode(nodes, { textOrDesc: /^Delete(?: thread)?$/i });
-      for (let attempt = 0; attempt < 3 && !deleteItem; attempt += 1) {
+      for (let attempt = 0; attempt < 4 && !deleteItem; attempt += 1) {
         const swipe = findOverflowMenuScrollSwipe(nodes, driver.screenSize);
         if (!swipe) break;
-        await driver.swipe(swipe.x1, swipe.y1, swipe.x2, swipe.y2, 260);
-        await driver.sleep(380);
+        await driver.swipe(swipe.x1, swipe.y1, swipe.x2, swipe.y2, 420);
+        await driver.sleep(420);
         nodes = await driver.dumpUi();
         deleteItem = findUiNode(nodes, { textOrDesc: /^Delete(?: thread)?$/i });
       }
@@ -1834,15 +1817,24 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
           reason: "Seeded showcase thread not found on Home.",
         };
       }
+      const alternateRow = driver.isTablet
+        ? findUiNode(nodes, {
+            textOrDesc: SHOWCASE_SECONDARY_THREAD_PREFIX,
+            maxX: Math.round(driver.screenSize.width * 0.48),
+          })
+        : null;
       return {
         status: "ok",
         targetFound: true,
         targetDetail: describeUiNode(threadRow),
-        data: { threadRow },
+        data: { threadRow, alternateRow },
       };
     },
     run: async (driver, recording, preparedData) => {
-      const threadRow = (preparedData as { readonly threadRow?: UiNode } | undefined)?.threadRow;
+      const prepared = preparedData as
+        | { readonly threadRow?: UiNode; readonly alternateRow?: UiNode | null }
+        | undefined;
+      const threadRow = prepared?.threadRow;
       if (!threadRow) {
         return {
           status: "skipped",
@@ -1855,30 +1847,15 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
       await driver.sleep(600);
       await recording.markActionStart();
       await driver.tap(threadRow.bounds.cx, threadRow.bounds.cy);
-      // Allow enough time for the pushed thread feed to finish mounting before popping back.
-      await driver.sleep(1_900);
+      // Allow enough time for the pushed thread feed to mount cleanly before popping back.
+      await driver.sleep(2_600);
 
-      const threadNodes = await driver.dumpUi();
-      const backBtn = findUiNode(threadNodes, {
-        contentDesc: /^Navigate up$/i,
-        maxY: Math.round(driver.screenSize.height * 0.25),
-      });
-      if (backBtn) {
-        await driver.tap(backBtn.bounds.cx, backBtn.bounds.cy);
-      } else if (driver.isTablet) {
-        const alternateRow = findUiNode(threadNodes, {
-          textOrDesc: SHOWCASE_SECONDARY_THREAD_PREFIX,
-          maxX: Math.round(driver.screenSize.width * 0.42),
-        });
-        if (alternateRow) {
-          await driver.tap(alternateRow.bounds.cx, alternateRow.bounds.cy);
-        } else {
-          await driver.keyevent("KEYCODE_BACK");
-        }
+      if (driver.isTablet && prepared.alternateRow) {
+        await driver.tap(prepared.alternateRow.bounds.cx, prepared.alternateRow.bounds.cy);
       } else {
         await driver.keyevent("KEYCODE_BACK");
       }
-      await driver.sleep(950);
+      await driver.sleep(1_150);
       await recording.markActionEnd();
       return {
         status: "ok",
