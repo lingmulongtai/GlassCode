@@ -15,6 +15,7 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewTreeObserver
@@ -33,9 +34,8 @@ import kotlin.math.roundToInt
 internal const val MAX_UNSLICED_TRANSFORM_HEIGHT = 4096
 internal const val MAX_CACHED_OUTPUT_LAYER_WIDTH = 2048
 internal const val MAX_CACHED_OUTPUT_LAYER_HEIGHT = 1024
-// Strictly longer than CONTENT_LAYER_SETTLE_DELAY_MS so T3GlassContent promotes before glass
-// output layers and baking stationary glass never triggers a second downstream flush storm.
-internal const val OUTPUT_LAYER_SETTLE_DELAY_MS = 96L
+internal const val OUTPUT_LAYER_SETTLE_DELAY_MS = 48L
+internal const val OUTPUT_LAYER_BURST_WINDOW_MS = 120L
 
 internal fun canCacheGlassOutputLayer(
   width: Int,
@@ -53,6 +53,22 @@ internal fun shouldUseCachedGlassOutputLayer(
   isStationaryDraw: Boolean,
 ): Boolean =
   isStationaryDraw && canCacheGlassOutputLayer(width, sliceHeight, hasRenderEffect)
+
+internal fun shouldUpdateGlassOutputLayerInPlace(
+  width: Int,
+  sliceHeight: Int,
+  hasRenderEffect: Boolean,
+  isStationaryDraw: Boolean,
+  effectMatches: Boolean,
+  sameGeometryAsCachedLens: Boolean,
+  elapsedSinceLastLensRecordMs: Long,
+): Boolean {
+  if (!canCacheGlassOutputLayer(width, sliceHeight, hasRenderEffect)) return false
+  if (isStationaryDraw) return true
+  return effectMatches &&
+    sameGeometryAsCachedLens &&
+    elapsedSinceLastLensRecordMs >= OUTPUT_LAYER_BURST_WINDOW_MS
+}
 
 internal fun shouldBakeCompositeGlassOutputLayer(
   width: Int,
@@ -754,6 +770,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedOutputHeaderScrim: Boolean = false
   private var cachedOutputOpenLeft: Boolean = false
   private var cachedOutputOpenRight: Boolean = false
+  private var lastLensRecordUptimeMs: Long = Long.MIN_VALUE
   private var outputLayerPromotePending: Boolean = false
   private val promoteOutputLayerRunnable = Runnable {
     outputLayerPromotePending = false
@@ -1150,6 +1167,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     cachedLensValid = false
     cachedEffectValid = false
     cachedRenderEffect = null
+    lastLensRecordUptimeMs = Long.MIN_VALUE
     cancelPendingOutputLayerPromotion()
     clearCachedOutputLayer()
     priorSiblingBackdrop.clear()
@@ -1492,15 +1510,25 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           frostPx > 0f &&
           Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-      val cacheMatches =
-        cachedLensValid &&
-          node.hasDisplayList() &&
-          cachedLensTransformKey == transformKey &&
-          cachedLensAlphaQuantized == quantizedAlpha &&
-          cachedLensW == width &&
+      val sameGeometryAsCachedLens =
+        cachedLensW == width &&
           cachedLensH == height &&
           cachedSliceTop == sliceTop &&
           cachedSliceH == sliceH &&
+          cachedLensTransformKey == transformKey &&
+          cachedLensAlphaQuantized == quantizedAlpha
+      val nowUptimeMs = SystemClock.uptimeMillis()
+      val elapsedSinceLastLensRecordMs =
+        if (lastLensRecordUptimeMs == Long.MIN_VALUE) {
+          OUTPUT_LAYER_BURST_WINDOW_MS
+        } else {
+          (nowUptimeMs - lastLensRecordUptimeMs).coerceAtLeast(0L)
+        }
+
+      val cacheMatches =
+        cachedLensValid &&
+          node.hasDisplayList() &&
+          sameGeometryAsCachedLens &&
           cachedWallpaperVersion == wallpaperVersion &&
           cachedContentVersion == contentVersion &&
           cachedScopeLocalVersion == scopeLocalVersion &&
@@ -1512,6 +1540,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
       var usedPreBlurredWallpaper = cachedUsedPreBlurredWallpaper
       if (!cacheMatches) {
+        cachedOutputValid = false
         usedPreBlurredWallpaper = false
         node.setPosition(0, 0, width, sliceH)
         val recording = node.beginRecording(width, sliceH)
@@ -1604,6 +1633,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         cachedVeilColor = effectiveVeilColor
         cachedUsedPreBlurredWallpaper = usedPreBlurredWallpaper
         cachedLensValid = true
+        lastLensRecordUptimeMs = nowUptimeMs
       }
 
       // Evaluate RenderEffect outside display-list recording so live borderRadius animations
@@ -1627,6 +1657,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           cachedEffectSliceTop == sliceTop
 
       if (!effectMatches) {
+        cachedOutputValid = false
         val activeLens = lens
         val renderEffect = if (
           activeLens != null &&
@@ -1682,21 +1713,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       val useCachedOutput =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
           outNode != null &&
-          shouldUseCachedGlassOutputLayer(
+          shouldUpdateGlassOutputLayerInPlace(
             width = width,
             sliceHeight = sliceH,
             hasRenderEffect = cachedRenderEffect != null,
             isStationaryDraw = isStationaryDraw,
+            effectMatches = effectMatches,
+            sameGeometryAsCachedLens = sameGeometryAsCachedLens,
+            elapsedSinceLastLensRecordMs = elapsedSinceLastLensRecordMs,
           )
-      val bakeComposite =
-        useCachedOutput &&
-          shouldBakeCompositeGlassOutputLayer(
-            width = width,
-            sliceHeight = sliceH,
-            sliceTop = sliceTop,
-            hasRenderEffect = cachedRenderEffect != null,
-            isStationaryDraw = isStationaryDraw,
-          )
+      val bakeComposite = useCachedOutput && sliceTop == 0
       if (bakeComposite) {
         cancelPendingOutputLayerPromotion()
         val outputMatches =

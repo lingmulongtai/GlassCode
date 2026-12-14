@@ -1121,200 +1121,6 @@ class GlassLogicTest {
   }
 
   @Test
-  fun backdropScopeCompositingLayerGuardsSizeScaleAndDirtyState() {
-    assertTrue(
-      shouldUseBackdropScopeCompositingLayer(
-        width = 1080,
-        height = 2400,
-        hasDisplayList = true,
-        isUnitScale = true,
-        hostsWebView = false,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-      ),
-    )
-    // Rejects missing display list, non-unit scale, WebView scopes, pending records, and dirty content.
-    assertFalse(
-      shouldUseBackdropScopeCompositingLayer(
-        width = 1080,
-        height = 2400,
-        hasDisplayList = false,
-        isUnitScale = true,
-        hostsWebView = false,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-      ),
-    )
-    assertFalse(
-      shouldUseBackdropScopeCompositingLayer(
-        width = 1080,
-        height = 2400,
-        hasDisplayList = true,
-        isUnitScale = false,
-        hostsWebView = false,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-      ),
-    )
-    assertFalse(
-      shouldUseBackdropScopeCompositingLayer(
-        width = 1080,
-        height = 2400,
-        hasDisplayList = true,
-        isUnitScale = true,
-        hostsWebView = true,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-      ),
-    )
-    assertFalse(
-      shouldUseBackdropScopeCompositingLayer(
-        width = 1080,
-        height = 2400,
-        hasDisplayList = true,
-        isUnitScale = true,
-        hostsWebView = false,
-        pendingContentRecord = true,
-        contentDirtySinceLastRecord = false,
-      ),
-    )
-    assertFalse(
-      shouldUseBackdropScopeCompositingLayer(
-        width = 1080,
-        height = 2400,
-        hasDisplayList = true,
-        isUnitScale = true,
-        hostsWebView = false,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = true,
-      ),
-    )
-    // Rejects empty or oversized scopes that would allocate excessive GPU memory.
-    assertFalse(
-      shouldUseBackdropScopeCompositingLayer(
-        width = 0,
-        height = 2400,
-        hasDisplayList = true,
-        isUnitScale = true,
-        hostsWebView = false,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-      ),
-    )
-    assertFalse(
-      shouldUseBackdropScopeCompositingLayer(
-        width = MAX_BACKDROP_SCOPE_LAYER_WIDTH + 1,
-        height = 2400,
-        hasDisplayList = true,
-        isUnitScale = true,
-        hostsWebView = false,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-      ),
-    )
-    assertFalse(
-      shouldUseBackdropScopeCompositingLayer(
-        width = MAX_BACKDROP_SCOPE_LAYER_WIDTH,
-        height = MAX_BACKDROP_SCOPE_LAYER_HEIGHT,
-        hasDisplayList = true,
-        isUnitScale = true,
-        hostsWebView = false,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-      ),
-    )
-  }
-
-  @Test
-  fun backdropScopeDisplayListReuseOnlyRunsForCleanLayerPromotion() {
-    assertTrue(
-      canReuseBackdropScopeDisplayList(
-        reusingForLayerPromotion = true,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-        hasRecordedDisplayList = true,
-        nodeHasDisplayList = true,
-        width = 1080,
-        height = 2400,
-        publishedWidth = 1080,
-        publishedHeight = 2400,
-        hostsWebView = false,
-      ),
-    )
-    // Normal redraws, dirty descendants, pending records, resizes, or WebViews must re-record.
-    assertFalse(
-      canReuseBackdropScopeDisplayList(
-        reusingForLayerPromotion = false,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-        hasRecordedDisplayList = true,
-        nodeHasDisplayList = true,
-        width = 1080,
-        height = 2400,
-        publishedWidth = 1080,
-        publishedHeight = 2400,
-        hostsWebView = false,
-      ),
-    )
-    assertFalse(
-      canReuseBackdropScopeDisplayList(
-        reusingForLayerPromotion = true,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = true,
-        hasRecordedDisplayList = true,
-        nodeHasDisplayList = true,
-        width = 1080,
-        height = 2400,
-        publishedWidth = 1080,
-        publishedHeight = 2400,
-        hostsWebView = false,
-      ),
-    )
-    assertFalse(
-      canReuseBackdropScopeDisplayList(
-        reusingForLayerPromotion = true,
-        pendingContentRecord = true,
-        contentDirtySinceLastRecord = false,
-        hasRecordedDisplayList = true,
-        nodeHasDisplayList = true,
-        width = 1080,
-        height = 2400,
-        publishedWidth = 1080,
-        publishedHeight = 2400,
-        hostsWebView = false,
-      ),
-    )
-    assertFalse(
-      canReuseBackdropScopeDisplayList(
-        reusingForLayerPromotion = true,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-        hasRecordedDisplayList = true,
-        nodeHasDisplayList = true,
-        width = 1080,
-        height = 2300,
-        publishedWidth = 1080,
-        publishedHeight = 2400,
-        hostsWebView = false,
-      ),
-    )
-    assertFalse(
-      canReuseBackdropScopeDisplayList(
-        reusingForLayerPromotion = true,
-        pendingContentRecord = false,
-        contentDirtySinceLastRecord = false,
-        hasRecordedDisplayList = true,
-        nodeHasDisplayList = true,
-        width = 1080,
-        height = 2400,
-        publishedWidth = 1080,
-        publishedHeight = 2400,
-        hostsWebView = true,
-      ),
-    )
-  }
-
-  @Test
   fun inScopeDirtySourceFilterRejectsSelfLaterDrawOrderAndNestedScopesEvenWithoutBounds() {
     // Self-invalidation (e.g. output-layer promotion) never triggers in-scope dirtying even when
     // the outer scope has no recorded snapshot display list or mapped bounds.
@@ -1397,45 +1203,65 @@ class GlassLogicTest {
   }
 
   @Test
-  fun contentLayerPromotionOrdersBeforeOutputLayerAndStaysLayeredForIsolatedRecords() {
-    assertTrue(CONTENT_LAYER_SETTLE_DELAY_MS < OUTPUT_LAYER_SETTLE_DELAY_MS)
-    // Isolated one-shot updates (e.g. composer inset settle) keep the GPU layer on the record frame
-    // so downstream glass lenses blit one cached texture instead of re-rasterizing the feed N times.
+  fun outputLayerUpdatesInPlaceForIsolatedBackdropChangesButDropsDuringBurstsAndResizes() {
+    // Stationary draw always uses cached output layer.
     assertTrue(
-      shouldKeepBackdropScopeCompositingLayerDuringRecord(
-        elapsedSinceLastRecordMs = CONTENT_LAYER_BURST_WINDOW_MS,
+      shouldUpdateGlassOutputLayerInPlace(
         width = 1080,
-        height = 2400,
-        isUnitScale = true,
-        hostsWebView = false,
+        sliceHeight = 357,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+        effectMatches = true,
+        sameGeometryAsCachedLens = true,
+        elapsedSinceLastLensRecordMs = 0L,
       ),
     )
-    // Consecutive-frame scrolling bursts drop the offscreen layer until scrolling settles.
-    assertFalse(
-      shouldKeepBackdropScopeCompositingLayerDuringRecord(
-        elapsedSinceLastRecordMs = 16L,
+    // One-shot content update (e.g. composer inset settle) updates stationary header/buttons in
+    // place without a second blur+AGSL pass 48ms later.
+    assertTrue(
+      shouldUpdateGlassOutputLayerInPlace(
         width = 1080,
-        height = 2400,
-        isUnitScale = true,
-        hostsWebView = false,
+        sliceHeight = 357,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        effectMatches = true,
+        sameGeometryAsCachedLens = true,
+        elapsedSinceLastLensRecordMs = OUTPUT_LAYER_BURST_WINDOW_MS,
+      ),
+    )
+    // Consecutive-frame scroll bursts drop the output layer until motion settles.
+    assertFalse(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 1080,
+        sliceHeight = 357,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        effectMatches = true,
+        sameGeometryAsCachedLens = true,
+        elapsedSinceLastLensRecordMs = 16L,
+      ),
+    )
+    // Resizing / morphing surfaces (e.g. composer height spring) drop the output layer.
+    assertFalse(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 1017,
+        sliceHeight = 289,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        effectMatches = false,
+        sameGeometryAsCachedLens = false,
+        elapsedSinceLastLensRecordMs = 500L,
       ),
     )
     assertFalse(
-      shouldKeepBackdropScopeCompositingLayerDuringRecord(
-        elapsedSinceLastRecordMs = CONTENT_LAYER_BURST_WINDOW_MS,
-        width = 1080,
-        height = 2400,
-        isUnitScale = false,
-        hostsWebView = false,
-      ),
-    )
-    assertFalse(
-      shouldKeepBackdropScopeCompositingLayerDuringRecord(
-        elapsedSinceLastRecordMs = CONTENT_LAYER_BURST_WINDOW_MS,
-        width = 1080,
-        height = 2400,
-        isUnitScale = true,
-        hostsWebView = true,
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 1017,
+        sliceHeight = 289,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        effectMatches = true,
+        sameGeometryAsCachedLens = false,
+        elapsedSinceLastLensRecordMs = 500L,
       ),
     )
   }

@@ -7,7 +7,6 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Build
-import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -41,80 +40,6 @@ internal fun isBackdropScrollContainer(
 
 internal fun clampBackdropScrollBarFadeDuration(currentDurationMs: Int): Int =
   if (currentDurationMs > 1) 1 else currentDurationMs
-
-internal const val MAX_BACKDROP_SCOPE_LAYER_WIDTH = 2048
-internal const val MAX_BACKDROP_SCOPE_LAYER_HEIGHT = 3200
-internal const val MAX_BACKDROP_SCOPE_LAYER_PIXELS = 4_800_000L
-// Strictly shorter than T3GlassSurfaceView.OUTPUT_LAYER_SETTLE_DELAY_MS so T3GlassContent
-// promotes before glass output layers and never triggers a second downstream flush storm.
-internal const val CONTENT_LAYER_SETTLE_DELAY_MS = 32L
-internal const val CONTENT_LAYER_BURST_WINDOW_MS = 120L
-
-internal fun shouldKeepBackdropScopeCompositingLayerDuringRecord(
-  elapsedSinceLastRecordMs: Long,
-  width: Int,
-  height: Int,
-  isUnitScale: Boolean,
-  hostsWebView: Boolean,
-): Boolean =
-  elapsedSinceLastRecordMs >= CONTENT_LAYER_BURST_WINDOW_MS &&
-    shouldUseBackdropScopeCompositingLayer(
-      width = width,
-      height = height,
-      hasDisplayList = true,
-      isUnitScale = isUnitScale,
-      hostsWebView = hostsWebView,
-      pendingContentRecord = false,
-      contentDirtySinceLastRecord = false,
-    )
-
-internal fun shouldUseBackdropScopeCompositingLayer(
-  width: Int,
-  height: Int,
-  hasDisplayList: Boolean,
-  isUnitScale: Boolean,
-  hostsWebView: Boolean,
-  pendingContentRecord: Boolean,
-  contentDirtySinceLastRecord: Boolean,
-): Boolean {
-  if (
-    !hasDisplayList ||
-    !isUnitScale ||
-    hostsWebView ||
-    pendingContentRecord ||
-    contentDirtySinceLastRecord
-  ) {
-    return false
-  }
-  if (width <= 0 || height <= 0) return false
-  if (width > MAX_BACKDROP_SCOPE_LAYER_WIDTH || height > MAX_BACKDROP_SCOPE_LAYER_HEIGHT) {
-    return false
-  }
-  return width.toLong() * height.toLong() <= MAX_BACKDROP_SCOPE_LAYER_PIXELS
-}
-
-internal fun canReuseBackdropScopeDisplayList(
-  reusingForLayerPromotion: Boolean,
-  pendingContentRecord: Boolean,
-  contentDirtySinceLastRecord: Boolean,
-  hasRecordedDisplayList: Boolean,
-  nodeHasDisplayList: Boolean,
-  width: Int,
-  height: Int,
-  publishedWidth: Int,
-  publishedHeight: Int,
-  hostsWebView: Boolean,
-): Boolean =
-  reusingForLayerPromotion &&
-    !pendingContentRecord &&
-    !contentDirtySinceLastRecord &&
-    hasRecordedDisplayList &&
-    nodeHasDisplayList &&
-    !hostsWebView &&
-    width > 0 &&
-    height > 0 &&
-    width == publishedWidth &&
-    height == publishedHeight
 
 internal inline fun <TNode : Any> resolveNonEmptyDirtyBoundsTarget(
   target: TNode,
@@ -470,7 +395,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       if (field == value) return
       field = value
       hasRecordedDisplayList = false
-      markContentDirtyForCompositingLayer()
       syncScopeRegistration()
     }
 
@@ -479,7 +403,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       if (field == value) return
       field = value
       if (isAttachedToWindow && active) {
-        markContentDirtyForCompositingLayer()
         T3GlassBackdropRegistry.content.veilColor = value
         localVersion += 1L
         structuralLocalVersion += 1L
@@ -553,92 +476,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private var pendingInsideNotify = false
   private var pendingDirtySource: View? = null
   private var pendingFullDirty = false
-  private var contentLayerActive = false
-  private var contentLayerPromotePending = false
-  private var contentDirtySinceLastRecord = true
-  private var reusingDisplayListForLayerPromotion = false
-  private var lastContentRecordUptimeMs: Long = Long.MIN_VALUE
   private val scopeInvalidator: () -> Unit = { postInvalidate() }
-
-  // Promote stationary contentNode to a GPU compositing layer so typing and overlay springs
-  // blit one cached texture instead of re-rasterizing the full feed display list every frame.
-  private val promoteContentLayerRunnable = Runnable {
-    contentLayerPromotePending = false
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@Runnable
-    val node = contentNode ?: return@Runnable
-    if (
-      !isAttachedToWindow ||
-      !active ||
-      !isShown ||
-      windowVisibility != View.VISIBLE ||
-      localRecording ||
-      !T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this) ||
-      !shouldUseBackdropScopeCompositingLayer(
-        width = width,
-        height = height,
-        hasDisplayList = hasRecordedDisplayList && node.hasDisplayList(),
-        isUnitScale = isUnitGlassScale(scaleX, scaleY),
-        hostsWebView = hostsWebView,
-        pendingContentRecord = pendingContentRecord,
-        contentDirtySinceLastRecord = contentDirtySinceLastRecord,
-      )
-    ) {
-      clearContentCompositingLayer()
-      return@Runnable
-    }
-    if (!contentLayerActive) {
-      node.setUseCompositingLayer(true, null)
-      contentLayerActive = true
-      reusingDisplayListForLayerPromotion = true
-      invalidate()
-    }
-  }
-
-  private fun cancelPendingContentLayerPromotion() {
-    if (!contentLayerPromotePending) return
-    contentLayerPromotePending = false
-    removeCallbacks(promoteContentLayerRunnable)
-  }
-
-  private fun clearContentCompositingLayer() {
-    reusingDisplayListForLayerPromotion = false
-    if (!contentLayerActive) return
-    contentLayerActive = false
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      contentNode?.setUseCompositingLayer(false, null)
-    }
-  }
-
-  private fun markContentDirtyForCompositingLayer() {
-    contentDirtySinceLastRecord = true
-    cancelPendingContentLayerPromotion()
-    clearContentCompositingLayer()
-  }
-
-  private fun scheduleContentLayerPromotion() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-    val node = contentNode ?: return
-    if (
-      !isAttachedToWindow ||
-      !active ||
-      !isShown ||
-      windowVisibility != View.VISIBLE ||
-      !shouldUseBackdropScopeCompositingLayer(
-        width = width,
-        height = height,
-        hasDisplayList = hasRecordedDisplayList && node.hasDisplayList(),
-        isUnitScale = isUnitGlassScale(scaleX, scaleY),
-        hostsWebView = hostsWebView,
-        pendingContentRecord = pendingContentRecord,
-        contentDirtySinceLastRecord = contentDirtySinceLastRecord,
-      )
-    ) {
-      return
-    }
-    cancelPendingContentLayerPromotion()
-    contentLayerPromotePending = true
-    postDelayed(promoteContentLayerRunnable, CONTENT_LAYER_SETTLE_DELAY_MS)
-  }
 
   // Glass lenses draw CONTENT inside offscreen blur layers; a WebView functor drawn there aborts
   // Chromium's Vulkan draw on RenderThread (SIGTRAP), so pages hosting a WebView are not published.
@@ -741,7 +579,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     }
     if (next == hostsWebView) return next
     hostsWebView = next
-    markContentDirtyForCompositingLayer()
     if (next && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       contentNode?.discardDisplayList()
       hasRecordedDisplayList = false
@@ -838,9 +675,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           hasDirtyBounds = mappedScrollBounds,
         )
     if (!snapshotCares && !insideCares) return@OnScrollChangedListener
-    if (snapshotCares) {
-      markContentDirtyForCompositingLayer()
-    }
     if (insideCares) {
       localVersion += 1L
     }
@@ -884,25 +718,17 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       width <= 0 ||
       height <= 0
     ) {
-      cancelPendingContentLayerPromotion()
-      clearContentCompositingLayer()
       return@OnPreDrawListener true
     }
     val hasSnapshot = T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)
     val hasInside = T3GlassBackdropRegistry.hasVisibleInScopeListeners(this)
     if (!hasSnapshot && !hasInside) {
-      cancelPendingContentLayerPromotion()
-      clearContentCompositingLayer()
       pendingInsideNotify = false
       pendingContentRecord = false
       pendingDirtySource = null
       pendingFullDirty = false
       hasPendingDirtyBounds = false
       return@OnPreDrawListener true
-    }
-    if (!hasSnapshot) {
-      cancelPendingContentLayerPromotion()
-      clearContentCompositingLayer()
     }
     val node = contentNode
     computeViewToWindowMatrix(this, workMatrix, workMatrixValues, rootWindowLocation)
@@ -922,13 +748,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       hasSnapshot &&
         onScreen &&
         (needsInitialRecord || pendingContentRecord || (transformChanged && prevState.requiresReRecord(nextState)))
-    if (!isUnitGlassScale(nextState.scaleX, nextState.scaleY)) {
-      cancelPendingContentLayerPromotion()
-      clearContentCompositingLayer()
-    }
-    if (needsReRecord) {
-      markContentDirtyForCompositingLayer()
-    }
 
     if (transformChanged) {
       updatePublishedTransform(nextState, nextKey, nextBounds, workMatrix, workMatrixValues)
@@ -1014,18 +833,13 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     hasRecordedDisplayList = false
-    markContentDirtyForCompositingLayer()
     syncScopeRegistration()
   }
 
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
-    if (visibility != View.VISIBLE) {
-      cancelPendingContentLayerPromotion()
-      clearContentCompositingLayer()
-      return
-    }
     if (
+      visibility == View.VISIBLE &&
       isAttachedToWindow &&
       active &&
       isShown &&
@@ -1039,7 +853,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
-    markContentDirtyForCompositingLayer()
     if (
       isAttachedToWindow &&
       active &&
@@ -1067,9 +880,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     // Yoga/Fabric lays out React children directly; keep LinearLayout from stacking absolute views.
-    if (changed) {
-      markContentDirtyForCompositingLayer()
-    }
     if (
       changed &&
       isAttachedToWindow &&
@@ -1135,7 +945,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   override fun onViewAdded(child: View) {
     super.onViewAdded(child)
-    markContentDirtyForCompositingLayer()
     if (isAttachedToWindow && active) {
       webViewTracker.onViewAdded(child)
       syncGlobalLayoutObserver()
@@ -1145,7 +954,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   override fun onViewRemoved(child: View) {
     super.onViewRemoved(child)
-    markContentDirtyForCompositingLayer()
     if (webViewTracker.hasTrackedWebViews()) {
       refreshHostsWebView()
     }
@@ -1214,9 +1022,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           hasDirtyBounds = mapped,
         )
     if (!snapshotCares && !insideCares) return
-    if (snapshotCares) {
-      markContentDirtyForCompositingLayer()
-    }
 
     if (insideCares) {
       localVersion += 1L
@@ -1272,7 +1077,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       }
     }
     if (windowVisibility == View.VISIBLE && T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
-      markContentDirtyForCompositingLayer()
       pendingContentRecord = true
       invalidate()
     }
@@ -1283,7 +1087,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (!T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) return
     val node = contentNode
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && (!hasRecordedDisplayList || !node.hasDisplayList())) {
-      markContentDirtyForCompositingLayer()
       pendingContentRecord = true
       postInvalidate()
     }
@@ -1314,13 +1117,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       return false
     }
     val needsReRecord = !hasDisplayList || prevState.requiresReRecord(nextState)
-    if (!isUnitGlassScale(nextState.scaleX, nextState.scaleY)) {
-      cancelPendingContentLayerPromotion()
-      clearContentCompositingLayer()
-    }
-    if (needsReRecord) {
-      markContentDirtyForCompositingLayer()
-    }
     updatePublishedTransform(nextState, nextKey, nextBounds, workMatrix, workMatrixValues)
     localVersion += 1L
     structuralLocalVersion += 1L
@@ -1473,7 +1269,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       }
       T3GlassBackdropRegistry.registerContentScope(this)
     } else {
-      markContentDirtyForCompositingLayer()
       unregisterTreeObservers()
       webViewTracker.clear()
       scrollTracker.clear()
@@ -1500,7 +1295,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   }
 
   override fun onDetachedFromWindow() {
-    markContentDirtyForCompositingLayer()
     unregisterTreeObservers()
     webViewTracker.clear()
     scrollTracker.clear()
@@ -1512,7 +1306,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     pendingFullDirty = false
     hasPendingDirtyBounds = false
     hasRecordedDisplayList = false
-    lastContentRecordUptimeMs = Long.MIN_VALUE
     publishedState = ScopeTransitionState()
     publishedTransformKey = GlassTransformKey()
     publishedWindowBounds = GlassIntRect()
@@ -1538,34 +1331,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       super.dispatchDraw(canvas)
       return
     }
-    val reuseForLayerPromotion =
-      canReuseBackdropScopeDisplayList(
-        reusingForLayerPromotion = reusingDisplayListForLayerPromotion,
-        pendingContentRecord = pendingContentRecord,
-        contentDirtySinceLastRecord = contentDirtySinceLastRecord,
-        hasRecordedDisplayList = hasRecordedDisplayList,
-        nodeHasDisplayList = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && node.hasDisplayList(),
-        width = width,
-        height = height,
-        publishedWidth = publishedWidth,
-        publishedHeight = publishedHeight,
-        hostsWebView = hostsWebView,
-      )
-    reusingDisplayListForLayerPromotion = false
-    if (
-      reuseForLayerPromotion &&
-      active &&
-      !localRecording &&
-      windowVisibility == View.VISIBLE &&
-      canvas.isHardwareAccelerated &&
-      T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this) &&
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-      node != null
-    ) {
-      descendantInvalidatePending = false
-      canvas.drawRenderNode(node)
-      return
-    }
     descendantInvalidatePending = false
     pendingContentRecord = false
     val slot = T3GlassBackdropRegistry.content
@@ -1573,7 +1338,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       val nextHosts = webViewTracker.hasVisibleWebView()
       if (nextHosts != hostsWebView) {
         hostsWebView = nextHosts
-        markContentDirtyForCompositingLayer()
         localVersion += 1L
         structuralLocalVersion += 1L
         publishedSnapshotVersion += 1L
@@ -1585,7 +1349,6 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     }
     if (hostsWebView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node != null && node.hasDisplayList()) {
       // Lenses keep referencing this node until they re-record; empty it so none draws the WebView.
-      markContentDirtyForCompositingLayer()
       node.discardDisplayList()
       hasRecordedDisplayList = false
     }
@@ -1602,32 +1365,11 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       width <= 0 ||
       height <= 0
     ) {
-      cancelPendingContentLayerPromotion()
-      clearContentCompositingLayer()
       if (windowVisibility != View.VISIBLE || !needsSnapshot) {
         hasRecordedDisplayList = false
       }
       super.dispatchDraw(canvas)
       return
-    }
-    val nowUptimeMs = SystemClock.uptimeMillis()
-    val elapsedSinceLastRecordMs =
-      if (lastContentRecordUptimeMs == Long.MIN_VALUE) {
-        CONTENT_LAYER_BURST_WINDOW_MS
-      } else {
-        (nowUptimeMs - lastContentRecordUptimeMs).coerceAtLeast(0L)
-      }
-    val keepLayeredDuringRecord =
-      shouldKeepBackdropScopeCompositingLayerDuringRecord(
-        elapsedSinceLastRecordMs = elapsedSinceLastRecordMs,
-        width = width,
-        height = height,
-        isUnitScale = isUnitGlassScale(scaleX, scaleY),
-        hostsWebView = hostsWebView,
-      )
-    cancelPendingContentLayerPromotion()
-    if (!keepLayeredDuringRecord) {
-      clearContentCompositingLayer()
     }
     slot.activeInvalidator = scopeInvalidator
     if (Color.alpha(veilColor) > 0) {
@@ -1650,9 +1392,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       }
       recorded = node.hasDisplayList()
       if (recorded) {
-        lastContentRecordUptimeMs = nowUptimeMs
         hasRecordedDisplayList = true
-        contentDirtySinceLastRecord = false
         pendingFullDirty = false
         pendingDirtySource = null
         hasPendingDirtyBounds = false
@@ -1667,20 +1407,11 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           workMatrix,
           workMatrixValues,
         )
-        if (keepLayeredDuringRecord) {
-          if (!contentLayerActive) {
-            node.setUseCompositingLayer(true, null)
-            contentLayerActive = true
-          }
-        }
         canvas.drawRenderNode(node)
         publishedSnapshotVersion += 1L
         slot.bumpVersion()
         if (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
           T3GlassBackdropRegistry.scheduleNotifyContentPublished(this)
-        }
-        if (!keepLayeredDuringRecord) {
-          scheduleContentLayerPromotion()
         }
       }
     } catch (error: Exception) {
