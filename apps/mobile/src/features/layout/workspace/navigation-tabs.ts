@@ -8,6 +8,7 @@ import {
   resolveHiddenNavigationTabs,
   enabledNavigationTabs,
   sharedSlotAbsentees,
+  sharedSlotHolder,
   type NavigationTab,
 } from "./navigation-tab-order";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
@@ -45,15 +46,19 @@ export function useNavigationTabOrder() {
 
 export function useHiddenNavigationTabs() {
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const selected = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
-  const sessionSharedSlotTab =
-    useWorkspaceTabsSelector((state) => state.sessionSharedSlotTab) ?? null;
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+  const defaultSharedSlotTab = saved?.defaultSharedSlotTab;
+  // Select only the resolved shared-slot holder ("github" | "pullRequests" | "issues") so
+  // switching between Chats, GitHub, Usage, and Settings does not re-render every layout consumer.
+  const holder =
+    useWorkspaceTabsSelector((state) =>
+      sharedSlotHolder(state.selectedTab, state.sessionSharedSlotTab, defaultSharedSlotTab),
+    ) ?? sharedSlotHolder("threads", null, defaultSharedSlotTab);
   return [
     ...(navigationCustomizationAvailable()
       ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
       : []),
-    ...sharedSlotAbsentees(selected, sessionSharedSlotTab, saved?.defaultSharedSlotTab),
+    ...sharedSlotAbsentees(holder, holder, defaultSharedSlotTab),
   ];
 }
 
