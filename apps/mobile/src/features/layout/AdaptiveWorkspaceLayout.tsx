@@ -138,7 +138,10 @@ import {
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { AndroidHingeObserver } from "../../native/AndroidHingeObserver";
 import { WindowHingeContext } from "../../native/window-hinge-context";
-import { useAndroidWorkspaceRoot } from "./workspace/AndroidWorkspaceTabsProvider";
+import {
+  useAndroidWorkspaceActions,
+  useAndroidWorkspaceRoot,
+} from "./workspace/AndroidWorkspaceTabsProvider";
 import { dispatchRootStackReset, rootStackState } from "../../lib/root-stack-reset";
 import {
   currentWorkspaceSelections,
@@ -154,7 +157,10 @@ import {
   type WorkspaceTab,
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
-import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
+import {
+  AndroidSplitSettingsOverlay,
+  SettingsWorkspaceLayout,
+} from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
@@ -314,12 +320,11 @@ function AdaptiveWorkspaceLayoutContent(
   const { width: viewportWidth, height } = nativeMetrics ?? windowDimensions;
   const pathname = props.pathname;
   const workspace = useWorkspaceTabControls();
-  // Only Android Settings replaces the workspace sidebar with its own two-pane layout;
-  // GitHub, Usage, and Workflows keep their section navigation sidebar visible on wide screens.
-  const androidRoot = useAndroidWorkspaceRoot();
-  const androidSettingsOpen = androidRoot?.settingsOpen ?? false;
+  // Split-view Android hosts Settings in AndroidSplitSettingsOverlay above the workspace columns
+  // so opening/closing Settings never re-renders AdaptiveWorkspaceLayout or re-layouts columns.
+  const androidActions = useAndroidWorkspaceActions();
   const safeAreaInsets = useSafeAreaInsets();
-  const workspacePage = Platform.OS === "android" && androidSettingsOpen;
+  const workspacePage = false;
   const navigation = useNavigation();
   const [primarySidebarPreferredVisible, setPrimarySidebarPreferredVisible] = useState(true);
   const [fileInspectorPreferredVisible, setFileInspectorPreferredVisible] = useState(true);
@@ -354,23 +359,29 @@ function AdaptiveWorkspaceLayoutContent(
     () => deriveLayout({ width: viewportWidth, height, nativeMetrics, nativeWorkspace }),
     [height, viewportWidth, nativeMetrics, nativeWorkspace],
   );
+  // Split-view Android overlays Settings over the workspace; keep underlying column pinning
+  // stable across /settings/* commits so paneState never churns hidden Home/GitHub/Thread screens.
+  const columnsPathname =
+    Platform.OS === "android" && baseLayout.usesSplitView && pathname.startsWith("/settings")
+      ? "/"
+      : pathname;
   // The overlay sidebar closes when a page opens from it, and stays open on a list or on the
   // page a tab switch opened (`keepOpenFor`, set by that switch).
   const [overlaySidebar, setOverlaySidebar] = useState({
     active: baseLayout.variant === "medium",
-    pathname,
-    visible: isWorkspaceListPath(pathname),
+    pathname: columnsPathname,
+    visible: isWorkspaceListPath(columnsPathname),
     keepOpenFor: null as string | null,
   });
   if (
     overlaySidebar.active !== (baseLayout.variant === "medium") ||
-    (overlaySidebar.active && overlaySidebar.pathname !== pathname)
+    (overlaySidebar.active && overlaySidebar.pathname !== columnsPathname)
   ) {
     setOverlaySidebar({
       active: baseLayout.variant === "medium",
-      pathname,
+      pathname: columnsPathname,
       visible:
-        isWorkspaceListPath(pathname) ||
+        isWorkspaceListPath(columnsPathname) ||
         (overlaySidebar.keepOpenFor !== null &&
           overlaySidebar.keepOpenFor === props.workspaceRouteKey),
       keepOpenFor: null,
@@ -379,7 +390,7 @@ function AdaptiveWorkspaceLayoutContent(
   const preferredSidebarVisible =
     baseLayout.variant === "medium" ? overlaySidebar.visible : primarySidebarPreferredVisible;
   const baseSidebarPinned = isPrimarySidebarPinned({
-    pathname,
+    pathname: columnsPathname,
     nativeWorkspace,
     usesSplitView: baseLayout.usesSplitView,
   });
@@ -666,7 +677,7 @@ function AdaptiveWorkspaceLayoutContent(
     if (!state) return;
     const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
     if (Platform.OS === "android" && !layout.usesSplitView) {
-      androidRoot?.setCompactSettingsTab(tab === "settings");
+      androidActions?.setCompactSettingsTab(tab === "settings");
       if (workspace.length === 1 && workspace[0]?.name === "Home" && overlays.length === 0) {
         return;
       }
@@ -710,7 +721,7 @@ function AdaptiveWorkspaceLayoutContent(
       setFileInspectorPreferredVisible(false);
       setInspectorSheetRoute(null);
       if (layout.variant === "medium") setPrimarySidebarVisible(false);
-      androidRoot?.setCompactSettingsTab(false);
+      androidActions?.setCompactSettingsTab(false);
       workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
       startOpeningDetail(detail);
       navigation.dispatch(selectWorkspaceDetail(detail, sheet));
@@ -1373,6 +1384,21 @@ function AdaptiveWorkspaceLayoutContent(
       <Animated.View key="rail-spacer" className="shrink self-stretch" style={railAnimatedStyle} />
     ) : null;
 
+    const floatingScrim = sidebarFloats ? (
+      <Animated.View
+        className="absolute inset-0 bg-black"
+        pointerEvents={floatingSidebarOpen ? "auto" : "none"}
+        style={[{ zIndex: 1 }, scrimAnimatedStyle]}
+      >
+        <Pressable
+          accessibilityLabel={gt("Hide sidebar")}
+          className="flex-1"
+          onPress={() => setPrimarySidebarVisible(false)}
+        />
+      </Animated.View>
+    ) : null;
+    const usesAndroidSplitSettingsOverlay = Platform.OS === "android" && layout.usesSplitView;
+
     return (
       <SplitHeaderSidebarSideContext value={rightSidebar ? "right" : "left"}>
         <SplitHeaderSidebarFloatsContext value={sidebarFloats}>
@@ -1385,62 +1411,40 @@ function AdaptiveWorkspaceLayoutContent(
             <AndroidHingeObserver onChange={handleHingeChange} />
             {rightSidebar ? (
               <>
-                {contentColumn}
-                {inspectorColumn}
-                {sidebarDivider}
-                {sidebarColumn}
+                <AndroidWorkspaceColumnsShell enabled={usesAndroidSplitSettingsOverlay}>
+                  {contentColumn}
+                  {inspectorColumn}
+                  {sidebarDivider}
+                  {sidebarColumn}
+                  {floatingScrim}
+                </AndroidWorkspaceColumnsShell>
                 {railSpacer}
               </>
             ) : (
               <>
                 {railSpacer}
-                {sidebarColumn}
-                {sidebarDivider}
-                {contentColumn}
-                {inspectorColumn}
+                <AndroidWorkspaceColumnsShell enabled={usesAndroidSplitSettingsOverlay}>
+                  {sidebarColumn}
+                  {sidebarDivider}
+                  {contentColumn}
+                  {inspectorColumn}
+                  {floatingScrim}
+                </AndroidWorkspaceColumnsShell>
               </>
             )}
-            {sidebarFloats ? (
-              <Animated.View
-                className="absolute inset-0 bg-black"
-                pointerEvents={floatingSidebarOpen ? "auto" : "none"}
-                style={[{ zIndex: 1 }, scrimAnimatedStyle]}
-              >
-                <Pressable
-                  accessibilityLabel={gt("Hide sidebar")}
-                  className="flex-1"
-                  onPress={() => setPrimarySidebarVisible(false)}
-                />
-              </Animated.View>
-            ) : null}
             {inspectorSheet}
+            {usesAndroidSplitSettingsOverlay ? (
+              <AndroidSplitSettingsOverlay navigationRailWidth={navigationRailWidth} />
+            ) : null}
             {/* Keep one persistent floating tab pill on split-view Android across Chats/GitHub/Settings switches. */}
             {floatingTabsEnabled && layout.usesSplitView && layout.listPaneWidth !== null ? (
-              <View
-                collapsable={false}
-                pointerEvents={workspacePage || panes.primarySidebarVisible ? "box-none" : "none"}
-                accessibilityElementsHidden={!workspacePage && !panes.primarySidebarVisible}
-                importantForAccessibility={
-                  workspacePage || panes.primarySidebarVisible ? "auto" : "no-hide-descendants"
-                }
-                style={[
-                  {
-                    position: "absolute",
-                    top: 0,
-                    bottom: 0,
-                    width: layout.listPaneWidth,
-                    opacity: workspacePage || panes.primarySidebarVisible ? 1 : 0,
-                    zIndex: sidebarFloats ? 4 : 8,
-                  },
-                  rightSidebar ? { right: 0 } : { left: 0 },
-                ]}
-              >
-                <FloatingWorkspaceTabs
-                  paneWidth={layout.listPaneWidth}
-                  onNewThread={handleStartNewTask}
-                  onSelect={workspacePage ? undefined : revealPrimarySidebar}
-                />
-              </View>
+              <SplitFloatingTabsHost
+                listPaneWidth={layout.listPaneWidth}
+                primarySidebarVisible={panes.primarySidebarVisible}
+                rightSidebar={rightSidebar}
+                onNewThread={handleStartNewTask}
+                onRevealSidebar={revealPrimarySidebar}
+              />
             ) : null}
             {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
               // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
@@ -1461,7 +1465,11 @@ function AdaptiveWorkspaceLayoutContent(
                           right: viewportWidth - navigationRailWidth,
                           maxWidth: navigationRailWidth,
                         },
-                  sidebarFloats ? { zIndex: 3, elevation: 8 } : null,
+                  railOverlay
+                    ? { zIndex: 7, elevation: 8 }
+                    : sidebarFloats
+                      ? { zIndex: 6, elevation: 8 }
+                      : { zIndex: 6 },
                 ]}
               >
                 <AndroidWorkspaceNavigation
@@ -1497,6 +1505,62 @@ function AdaptiveWorkspaceLayoutContent(
         </WorkspacePaneStateContext>
       </AdaptiveWorkspaceContext>
     </HomeListOptionsProvider>
+  );
+}
+
+function AndroidWorkspaceColumnsShell(props: {
+  readonly enabled: boolean;
+  readonly children: ReactNode;
+}) {
+  const settingsOpen = useAndroidWorkspaceRoot()?.settingsOpen === true;
+  if (!props.enabled) return props.children;
+  return (
+    <View
+      collapsable={false}
+      className="flex-1 flex-row"
+      pointerEvents={settingsOpen ? "none" : "auto"}
+      accessibilityElementsHidden={settingsOpen}
+      importantForAccessibility={settingsOpen ? "no-hide-descendants" : "auto"}
+      style={settingsOpen ? { opacity: 0 } : undefined}
+    >
+      {props.children}
+    </View>
+  );
+}
+
+function SplitFloatingTabsHost(props: {
+  readonly listPaneWidth: number;
+  readonly primarySidebarVisible: boolean;
+  readonly rightSidebar: boolean;
+  readonly onNewThread: () => void;
+  readonly onRevealSidebar: () => void;
+}) {
+  const settingsOpen = useAndroidWorkspaceRoot()?.settingsOpen === true;
+  const visible = settingsOpen || props.primarySidebarVisible;
+  return (
+    <View
+      collapsable={false}
+      pointerEvents={visible ? "box-none" : "none"}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
+      style={[
+        {
+          position: "absolute",
+          top: 0,
+          bottom: 0,
+          width: props.listPaneWidth,
+          opacity: visible ? 1 : 0,
+          zIndex: 8,
+        },
+        props.rightSidebar ? { right: 0 } : { left: 0 },
+      ]}
+    >
+      <FloatingWorkspaceTabs
+        paneWidth={props.listPaneWidth}
+        onNewThread={props.onNewThread}
+        onSelect={settingsOpen ? undefined : props.onRevealSidebar}
+      />
+    </View>
   );
 }
 

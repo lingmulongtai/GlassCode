@@ -355,7 +355,48 @@ function AndroidSettingsStackStage(props: {
   );
 }
 
+function CompactSettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
+  const settingsStack = useAndroidSettingsStack();
+  const floatingTabsEnabled = useAndroidFloatingTabs();
+  const enabledTabs = useEnabledNavigationTabs();
+  const { scale, fabSize } = useAndroidControlSizing();
+  const floatingTabs = floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize);
+  const insets = useSafeAreaInsets();
+  const onHomeOrSettings =
+    settingsStack.visibleRouteName === "Home" || isSettingsRoute(settingsStack.visibleRouteName);
+  const compactEntryInsets = floatingTabsEnabled
+    ? {
+        ...insets,
+        bottom: insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + floatingTabs.height,
+      }
+    : { ...insets, bottom: 0 };
+
+  return (
+    <WorkspaceAppBarScope
+      enabled={usesStationaryCompactWorkspaceHeader(settingsStack.visibleRouteName)}
+    >
+      <AndroidSettingsStackStage
+        base={props.children}
+        entries={settingsStack.entries}
+        swipeBackEnabled={onHomeOrSettings}
+        entryInsets={compactEntryInsets}
+      />
+    </WorkspaceAppBarScope>
+  );
+}
+
 export function SettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
+  const { layout } = useAdaptiveWorkspaceLayout();
+  // On split-view tablets AndroidSplitSettingsOverlay sits above the workspace columns as a
+  // sibling so entering/leaving Settings never re-renders or re-layouts contentColumn.
+  return layout.usesSplitView ? (
+    props.children
+  ) : (
+    <CompactSettingsWorkspaceLayout>{props.children}</CompactSettingsWorkspaceLayout>
+  );
+}
+
+export function AndroidSplitSettingsOverlay(props: { readonly navigationRailWidth?: number }) {
   const gt = useGT();
   const root = useAndroidWorkspaceRoot();
   const { layout, sidebarResizeBounds, setPrimarySidebarWidth, resetPrimarySidebarWidth } =
@@ -363,11 +404,6 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
   const tabletSide = useTabletNavigationSide();
   const rightSidebar = tabletSide === "right";
   const settingsStack = useAndroidSettingsStack();
-  const floatingTabsEnabled = useAndroidFloatingTabs();
-  const enabledTabs = useEnabledNavigationTabs();
-  const { scale, fabSize } = useAndroidControlSizing();
-  const floatingTabs = floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize);
-  const insets = useSafeAreaInsets();
   const split = root?.settingsOpen === true && layout.usesSplitView;
   const [visited, setVisited] = useState(split);
   if (split && !visited) setVisited(true);
@@ -432,35 +468,13 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
     width: renderedSettingsSidebarWidth.value,
   }));
 
-  if (!layout.usesSplitView) {
-    const onHomeOrSettings =
-      settingsStack.visibleRouteName === "Home" || isSettingsRoute(settingsStack.visibleRouteName);
-    const compactEntryInsets = floatingTabsEnabled
-      ? {
-          ...insets,
-          bottom: insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + floatingTabs.height,
-        }
-      : { ...insets, bottom: 0 };
-
-    return (
-      <WorkspaceAppBarScope
-        enabled={usesStationaryCompactWorkspaceHeader(settingsStack.visibleRouteName)}
-      >
-        <AndroidSettingsStackStage
-          base={props.children}
-          entries={settingsStack.entries}
-          swipeBackEnabled={onHomeOrSettings}
-          entryInsets={compactEntryInsets}
-        />
-      </WorkspaceAppBarScope>
-    );
-  }
+  if (!layout.usesSplitView || !visited) return null;
 
   const detailEntries = settingsStack.entries.filter((entry) => entry.name !== "Settings");
   const emptyDetail =
     split && root.routeSettingsOpen && detailEntries.length === 0 && root.settingsPage === null;
   const route = root?.settingsRoute ?? SETTINGS_LIST_ROUTE;
-  const sidebarReservedSpace = targetSidebarWidth + (layout.listPaneGap ?? 0);
+  const railInset = props.navigationRailWidth ?? 0;
   const showSettingsDivider =
     split &&
     layout.listPaneGap === undefined &&
@@ -469,87 +483,70 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
     setPrimarySidebarWidth !== undefined;
 
   return (
-    <View className="flex-1">
-      {/* Keep hidden workspace pages at their split content width while Settings occupies
-          the full window so entering/leaving Settings never re-layouts GitHub or Thread screens. */}
-      <View
-        className="flex-1 overflow-hidden"
-        pointerEvents={split ? "none" : "auto"}
-        accessibilityElementsHidden={split}
-        importantForAccessibility={split ? "no-hide-descendants" : "auto"}
-        style={
-          split
-            ? rightSidebar
-              ? { opacity: 0, marginRight: sidebarReservedSpace }
-              : { opacity: 0, marginLeft: sidebarReservedSpace }
-            : undefined
-        }
-      >
-        {props.children}
-      </View>
-      {visited ? (
-        <View
-          collapsable={false}
-          pointerEvents={split ? "auto" : "none"}
-          accessibilityElementsHidden={!split}
-          importantForAccessibility={split ? "auto" : "no-hide-descendants"}
+    <View
+      collapsable={false}
+      pointerEvents={split ? "auto" : "none"}
+      accessibilityElementsHidden={!split}
+      importantForAccessibility={split ? "auto" : "no-hide-descendants"}
+      style={[
+        {
+          position: "absolute",
+          top: 0,
+          bottom: 0,
+          left: rightSidebar ? 0 : railInset,
+          right: rightSidebar ? railInset : 0,
+          opacity: split ? 1 : 0,
+          zIndex: split ? 5 : -1,
+          flexDirection: rightSidebar ? "row-reverse" : "row",
+        },
+      ]}
+    >
+      {/* Keep the warmed Settings sidebar mounted without display:none/Activity teardown so
+          switching to Settings never stalls Fabric, while gating its backdrop scope on split. */}
+      <NativeWorkspaceTabActivityContext value={settingsSidebarActivity}>
+        <Animated.View
           style={[
-            StyleSheet.absoluteFill,
-            {
-              opacity: split ? 1 : 0,
-              zIndex: split ? 2 : -1,
-              flexDirection: rightSidebar ? "row-reverse" : "row",
-            },
+            settingsSidebarAnimatedStyle,
+            rightSidebar
+              ? { marginLeft: layout.listPaneGap ?? 0 }
+              : { marginRight: layout.listPaneGap ?? 0 },
           ]}
         >
-          {/* Keep the warmed Settings sidebar mounted without display:none/Activity teardown so
-              switching to Settings never stalls Fabric, while gating its backdrop scope on split. */}
-          <NativeWorkspaceTabActivityContext value={settingsSidebarActivity}>
-            <Animated.View
-              style={[
-                settingsSidebarAnimatedStyle,
-                rightSidebar
-                  ? { marginLeft: layout.listPaneGap ?? 0 }
-                  : { marginRight: layout.listPaneGap ?? 0 },
-              ]}
-            >
-              <MemoWarmedSettingsSidebar route={route} selected={root?.settingsPage ?? null} />
-            </Animated.View>
-          </NativeWorkspaceTabActivityContext>
-          {showSettingsDivider ? (
-            <WorkspacePaneDivider
-              testID="settings-sidebar-divider"
-              accessibilityLabel={gt("Resize settings sidebar")}
-              currentWidth={targetSidebarWidth}
-              renderedWidth={renderedSettingsSidebarWidth}
-              bounds={sidebarResizeBounds}
-              resizeDirection={rightSidebar ? -1 : 1}
-              onDragActiveChange={setSettingsSidebarResizing}
-              onCommitWidth={setPrimarySidebarWidth}
-              onResetWidth={resetPrimarySidebarWidth}
-            />
-          ) : null}
-          <View className="flex-1 overflow-hidden">
-            {split && (detailEntries.length > 0 || emptyDetail) ? (
-              <SplitHeaderAdjacentSidebarContext value>
-                <View className="flex-1">
-                  <WorkspaceAppBarScope enabled>
-                    {emptyDetail ? (
-                      <NavigationRouteContext value={route}>
-                        <SettingsScreen title="" workspaceRoot>
-                          <WorkspaceEmptyDetail tab="settings" />
-                        </SettingsScreen>
-                      </NavigationRouteContext>
-                    ) : (
-                      <AndroidSettingsStackStage entries={detailEntries} swipeBackEnabled={false} />
-                    )}
-                  </WorkspaceAppBarScope>
-                </View>
-              </SplitHeaderAdjacentSidebarContext>
-            ) : null}
-          </View>
-        </View>
+          <MemoWarmedSettingsSidebar route={route} selected={root?.settingsPage ?? null} />
+        </Animated.View>
+      </NativeWorkspaceTabActivityContext>
+      {showSettingsDivider ? (
+        <WorkspacePaneDivider
+          testID="settings-sidebar-divider"
+          accessibilityLabel={gt("Resize settings sidebar")}
+          currentWidth={targetSidebarWidth}
+          renderedWidth={renderedSettingsSidebarWidth}
+          bounds={sidebarResizeBounds}
+          resizeDirection={rightSidebar ? -1 : 1}
+          onDragActiveChange={setSettingsSidebarResizing}
+          onCommitWidth={setPrimarySidebarWidth}
+          onResetWidth={resetPrimarySidebarWidth}
+        />
       ) : null}
+      <View className="flex-1 overflow-hidden">
+        {split && (detailEntries.length > 0 || emptyDetail) ? (
+          <SplitHeaderAdjacentSidebarContext value>
+            <View className="flex-1">
+              <WorkspaceAppBarScope enabled>
+                {emptyDetail ? (
+                  <NavigationRouteContext value={route}>
+                    <SettingsScreen title="" workspaceRoot>
+                      <WorkspaceEmptyDetail tab="settings" />
+                    </SettingsScreen>
+                  </NavigationRouteContext>
+                ) : (
+                  <AndroidSettingsStackStage entries={detailEntries} swipeBackEnabled={false} />
+                )}
+              </WorkspaceAppBarScope>
+            </View>
+          </SplitHeaderAdjacentSidebarContext>
+        ) : null}
+      </View>
     </View>
   );
 }

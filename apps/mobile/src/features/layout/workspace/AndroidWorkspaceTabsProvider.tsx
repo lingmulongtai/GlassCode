@@ -121,12 +121,21 @@ interface AndroidWorkspaceRoot {
 }
 
 const AndroidWorkspaceRootContext = createContext<AndroidWorkspaceRoot | null>(null);
+// Separate stable-actions context so AdaptiveWorkspaceLayout can clear compact Settings without
+// subscribing to settingsOpen and re-rendering the entire workspace on every Settings tab switch.
+const AndroidWorkspaceActionsContext = createContext<{
+  readonly setCompactSettingsTab: (open: boolean) => void;
+} | null>(null);
 // Separate context so optimistic tab updates only re-render the floating/rail tab bar, never the
 // entire workspace layout, sidebars, or detail screens.
 const AndroidWorkspacePendingTabContext = createContext<AndroidWorkspaceNavigationTab | null>(null);
 
 export function useAndroidWorkspaceRoot() {
   return use(AndroidWorkspaceRootContext);
+}
+
+export function useAndroidWorkspaceActions() {
+  return use(AndroidWorkspaceActionsContext);
 }
 
 export function useAndroidWorkspacePendingTab() {
@@ -258,7 +267,9 @@ function AndroidWorkspaceRootBridge(props: {
       tab,
       options.usesSplitView,
     );
-    if (!needsReset && coalescer.getPending() === null && coalescer.getDispatchedTab() === null) {
+    if (!needsReset && coalescer.getDispatchedTab() === null) {
+      coalescer.cancelFlush();
+      coalescer.setPending(null);
       if (pendingSelection !== null) {
         setPendingSelection(null);
       }
@@ -314,12 +325,16 @@ function AndroidWorkspaceRootBridge(props: {
     ],
   );
 
+  const actions = useMemo(() => ({ setCompactSettingsTab }), []);
+
   return (
-    <AndroidWorkspaceRootContext value={root}>
-      <AndroidWorkspacePendingTabContext value={pendingTab}>
-        {props.children}
-      </AndroidWorkspacePendingTabContext>
-    </AndroidWorkspaceRootContext>
+    <AndroidWorkspaceActionsContext value={actions}>
+      <AndroidWorkspaceRootContext value={root}>
+        <AndroidWorkspacePendingTabContext value={pendingTab}>
+          {props.children}
+        </AndroidWorkspacePendingTabContext>
+      </AndroidWorkspaceRootContext>
+    </AndroidWorkspaceActionsContext>
   );
 }
 
