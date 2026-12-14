@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Freeze } from "react-freeze";
 import { I18nManager, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -457,8 +458,10 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
   }
 
   const detailEntries = settingsStack.entries.filter((entry) => entry.name !== "Settings");
-  const emptyDetail = split && detailEntries.length === 0 && root.settingsPage === null;
+  const emptyDetail =
+    split && root.routeSettingsOpen && detailEntries.length === 0 && root.settingsPage === null;
   const route = root?.settingsRoute ?? SETTINGS_LIST_ROUTE;
+  const sidebarReservedSpace = targetSidebarWidth + (layout.listPaneGap ?? 0);
   const showSettingsDivider =
     split &&
     layout.listPaneGap === undefined &&
@@ -468,15 +471,22 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
 
   return (
     <View className="flex-1">
-      {/* A push slides the page underneath to the left; keep it out of the list beside it. */}
+      {/* Keep hidden workspace pages frozen at their split content width while Settings occupies
+          the full window so entering/leaving Settings never re-layouts GitHub or Thread screens. */}
       <View
         className="flex-1 overflow-hidden"
         pointerEvents={split ? "none" : "auto"}
         accessibilityElementsHidden={split}
         importantForAccessibility={split ? "no-hide-descendants" : "auto"}
-        style={split ? { opacity: 0 } : undefined}
+        style={
+          split
+            ? rightSidebar
+              ? { opacity: 0, marginRight: sidebarReservedSpace }
+              : { opacity: 0, marginLeft: sidebarReservedSpace }
+            : undefined
+        }
       >
-        {props.children}
+        <Freeze freeze={split}>{props.children}</Freeze>
       </View>
       {visited ? (
         <View
@@ -521,7 +531,7 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
             />
           ) : null}
           <View className="flex-1 overflow-hidden">
-            {split ? (
+            {split && (detailEntries.length > 0 || emptyDetail) ? (
               <SplitHeaderAdjacentSidebarContext value>
                 <View className="flex-1">
                   <WorkspaceAppBarScope enabled>
