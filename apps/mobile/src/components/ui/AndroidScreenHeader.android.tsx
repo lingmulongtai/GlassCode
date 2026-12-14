@@ -12,6 +12,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useWorkspaceSettledContentWidth } from "../../features/layout/workspace-content-width";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { pulseNativeGlassBackdrop, triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
@@ -327,10 +328,19 @@ export function AndroidScreenHeader(props: {
   const headerEdges = useAndroidSplitHeaderEdges({ isolatedSurface: inFormSheet });
   const corners = useAndroidSplitHeaderRadii({ isolatedSurface: inFormSheet });
   const compactTop = inSheet;
-  const [headerWidth, setHeaderWidth] = useState(0);
+  const settledContentWidth = useWorkspaceSettledContentWidth();
+  const [measuredWide, setMeasuredWide] = useState<boolean | null>(null);
+  const headerWide =
+    measuredWide ?? (!inSheet && settledContentWidth !== null ? settledContentWidth >= 600 : false);
+  const handleHeaderLayout = (width: number) => {
+    const nextWide = width >= 600;
+    if (nextWide !== headerWide) {
+      setMeasuredWide(nextWide);
+    }
+  };
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(
     props.actions ?? [],
-    headerWidth >= 600,
+    headerWide,
   );
   const overflowMenu =
     overflowActions.length > 0 ? buildAndroidOverflowMenu(overflowActions) : null;
@@ -484,7 +494,7 @@ export function AndroidScreenHeader(props: {
       <BottomSheetContext value>
         <View
           collapsable={false}
-          onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
+          onLayout={(event) => handleHeaderLayout(event.nativeEvent.layout.width)}
           style={{
             paddingTop: topInset,
             paddingBottom: 10,
@@ -531,7 +541,7 @@ export function AndroidScreenHeader(props: {
       bendReachScale={4}
       saturation={1}
       forceNested={false}
-      onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
+      onLayout={(event) => handleHeaderLayout(event.nativeEvent.layout.width)}
       style={{
         paddingTop: topInset,
         paddingBottom: compactTop ? 10 : 16,

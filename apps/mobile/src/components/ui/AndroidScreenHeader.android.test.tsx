@@ -27,7 +27,9 @@ vi.mock("react-native-reanimated", () => ({
 }));
 
 vi.mock("react-native", () => ({
-  Pressable: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  Pressable: (props: { readonly children?: ReactNode; readonly accessibilityLabel?: string }) => (
+    <div data-label={props.accessibilityLabel}>{props.children}</div>
+  ),
   StyleSheet: { hairlineWidth: 1 },
   View: (props: { readonly children?: ReactNode; readonly className?: string }) => (
     <div data-class={props.className}>{props.children}</div>
@@ -86,6 +88,7 @@ vi.mock("./splitHeaderCorners", () => ({
   }),
 }));
 
+import { WorkspaceSettledContentWidthContext } from "../../features/layout/workspace-content-width";
 import { AndroidScreenHeader } from "./AndroidScreenHeader.android";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
@@ -196,4 +199,22 @@ it("passes openEdges from useAndroidSplitHeaderEdges onto the header GlassSurfac
       openEdges: { left: true, right: false },
     }),
   );
+});
+
+it("shows wideOnly actions on frame 0 when settled content width is wide", () => {
+  const container = renderNode(
+    <WorkspaceSettledContentWidthContext value={896}>
+      <AndroidScreenHeader
+        title="Thread"
+        actions={[
+          { accessibilityLabel: "Open files", icon: "folder", wideOnly: true },
+          { accessibilityLabel: "Git controls", icon: "chevron.right", wideOnly: true },
+        ]}
+      />
+    </WorkspaceSettledContentWidthContext>,
+  );
+
+  expect(container.querySelector('[data-label="Open files"]')).not.toBeNull();
+  expect(container.querySelector('[data-label="Git controls"]')).not.toBeNull();
+  expect(container.querySelector('[data-label="More actions"]')).toBeNull();
 });
