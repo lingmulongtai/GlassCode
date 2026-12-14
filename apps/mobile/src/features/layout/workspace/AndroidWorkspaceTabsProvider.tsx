@@ -21,6 +21,7 @@ import {
   androidWorkspaceSettingsOpen,
   androidWorkspaceTabNavigationState,
   createAndroidWorkspaceTabController,
+  isAndroidWorkspaceTabSettled,
   type AndroidWorkspaceNavigationTab,
 } from "./android-workspace-tabs";
 import { useWorkspaceTabControls, WorkspaceTabsProvider } from "./WorkspaceTabsContext";
@@ -150,12 +151,17 @@ function AndroidWorkspaceRootBridge(props: {
     readonly tab: AndroidWorkspaceNavigationTab;
     readonly usesSplitView: boolean;
   } | null>(null);
-  const pendingTab = pendingSelection?.tab ?? null;
+  const activePendingSelection =
+    pendingSelection !== null &&
+    !isAndroidWorkspaceTabSettled(props.state, pendingSelection.tab, pendingSelection.usesSplitView)
+      ? pendingSelection
+      : null;
+  const pendingTab = activePendingSelection?.tab ?? null;
   // Single source of truth for split-view Settings visibility: entering or leaving Settings
   // updates the sidebar and overlay on frame 0 in lockstep with the native floating pill.
   const settingsOpen =
-    pendingSelection !== null && pendingSelection.usesSplitView
-      ? pendingSelection.tab === "settings"
+    activePendingSelection !== null && activePendingSelection.usesSplitView
+      ? activePendingSelection.tab === "settings"
       : routeSettingsOpen;
   const [coalescer] = useState(createTabResetCoalescer);
 
@@ -199,9 +205,6 @@ function AndroidWorkspaceRootBridge(props: {
     if (decision.kind === "settled") {
       coalescer.cancelFlush();
       coalescer.setHandlers(null);
-      setPendingSelection((current) =>
-        current !== null && current.generation <= decision.generation ? null : current,
-      );
       return;
     }
     coalescer.scheduleFlush(flushReset, 0);
@@ -210,8 +213,8 @@ function AndroidWorkspaceRootBridge(props: {
   // Safety timeout: release optimistic tab selection if a route guard blocks the navigation reset.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears optimistic tab override if navigation stays blocked
   useEffect(() => {
-    if (pendingSelection === null) return;
-    const activeGeneration = pendingSelection.generation;
+    if (activePendingSelection === null) return;
+    const activeGeneration = activePendingSelection.generation;
     const timer = setTimeout(() => {
       if (coalescer.controller.getGeneration() !== activeGeneration) return;
       coalescer.cancelFlush();
@@ -220,7 +223,7 @@ function AndroidWorkspaceRootBridge(props: {
       setPendingSelection(null);
     }, 2_500);
     return () => clearTimeout(timer);
-  }, [coalescer, pendingSelection]);
+  }, [activePendingSelection, coalescer]);
 
   const selectNavigationTabImpl: AndroidWorkspaceRoot["selectNavigationTab"] = (tab, options) => {
     const compact = !options.usesSplitView;

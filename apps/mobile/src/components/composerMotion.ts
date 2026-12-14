@@ -400,12 +400,8 @@ export function computeAndroidFeedFollowTranslateY(input: {
 }
 
 /**
- * Chooses when to clear the temporary Android feed translateY offset as the settled
- * `contentInsetEndAdjustment` commits:
- * - shrinking inset clamps ScrollView scrollY during the same frame's layout pass, so
- *   translateY resets on the same frame;
- * - growing inset lets KeyboardChatScrollView defer `safeScrollTo` by one animation frame,
- *   so translateY holds for that frame and resets in the matching rAF.
+ * Shrinking inset clamps ScrollView scrollY on the same layout frame, so feed follow translateY
+ * resets immediately; growing inset defers KeyboardChatScrollView's safeScrollTo by one rAF.
  */
 export function resolveAndroidComposerInsetReconcileTiming(input: {
   readonly previousInset: number;

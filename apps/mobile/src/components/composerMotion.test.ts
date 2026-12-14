@@ -588,11 +588,11 @@ describe("composerMotion", () => {
     ).toBe(0);
 
     // Collapse clamps scrollY during the same layout pass; expand waits for KeyboardChatScrollView's rAF.
-    expect(
-      resolveAndroidComposerInsetReconcileTiming({ previousInset: 164, nextInset: 80 }),
-    ).toBe("same-frame");
-    expect(
-      resolveAndroidComposerInsetReconcileTiming({ previousInset: 80, nextInset: 164 }),
-    ).toBe("next-frame");
+    expect(resolveAndroidComposerInsetReconcileTiming({ previousInset: 164, nextInset: 80 })).toBe(
+      "same-frame",
+    );
+    expect(resolveAndroidComposerInsetReconcileTiming({ previousInset: 80, nextInset: 164 })).toBe(
+      "next-frame",
+    );
   });
 });

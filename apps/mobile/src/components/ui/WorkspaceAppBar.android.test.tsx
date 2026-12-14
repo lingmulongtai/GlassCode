@@ -620,10 +620,7 @@ it("updates the stationary header on the same frame via immediate tab activity e
     return (
       <WorkspaceAppBarScope enabled>
         {(["settings", "usage"] as const).map((tab) => (
-          <NativeWorkspaceTabImmediateActivityContext
-            key={tab}
-            value={props.immediateTab === tab}
-          >
+          <NativeWorkspaceTabImmediateActivityContext key={tab} value={props.immediateTab === tab}>
             <NativeWorkspaceTabActivityContext
               value={{
                 active: props.deferredTab === tab,

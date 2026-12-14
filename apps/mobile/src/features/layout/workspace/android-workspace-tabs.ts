@@ -115,9 +115,7 @@ export type AndroidWorkspaceTabCommitDecision =
  * resets before dispatch, never let an earlier in-flight commit strand the pill/content out of
  * sync, and reconcile immediately when leaving Settings or overriding a superseded commit.
  */
-export function createAndroidWorkspaceTabController(
-  splitCoalesceMs = SPLIT_TAB_RESET_COALESCE_MS,
-) {
+export function createAndroidWorkspaceTabController(splitCoalesceMs = SPLIT_TAB_RESET_COALESCE_MS) {
   let generation = 0;
   let latestIntent: AndroidWorkspaceTabIntent | null = null;
   let inFlightReset: AndroidWorkspaceTabIntent | null = null;

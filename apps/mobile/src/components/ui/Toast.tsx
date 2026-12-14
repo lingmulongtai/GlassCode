@@ -596,9 +596,7 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
           collapsable={false}
           entering={toastEntering}
           exiting={
-            Platform.OS === "android" && origin === "top"
-              ? androidTopOriginInnerExiting
-              : undefined
+            Platform.OS === "android" && origin === "top" ? androidTopOriginInnerExiting : undefined
           }
           style={animatedStyle}
         >

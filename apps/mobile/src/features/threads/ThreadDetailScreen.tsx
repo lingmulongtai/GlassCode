@@ -1457,7 +1457,7 @@ function ThreadDetailBody(
       if (Platform.OS === "android") {
         runOnUI(() => {
           "worklet";
-          const currentSurface = liveComposerSurfaceHeight.value;
+          const currentSurface = liveComposerSurfaceHeight.get();
           committedComposerSurfaceHeight.set(currentSurface > 0 ? currentSurface : 0);
           pendingCommittedComposerSurfaceHeight.set(0);
           isAtEndSv.set(true);
@@ -1466,7 +1466,14 @@ function ThreadDetailBody(
       }
       finishThreadMessageJump(selectedThreadKey);
     };
-  }, [selectedThreadKey]);
+  }, [
+    committedComposerSurfaceHeight,
+    feedFollowEnabledSv,
+    isAtEndSv,
+    liveComposerSurfaceHeight,
+    pendingCommittedComposerSurfaceHeight,
+    selectedThreadKey,
+  ]);
   const handleToggleUserInputCollapsed = () => {
     if (activeUserInputRequestId === null) {
       return;
@@ -2223,7 +2230,9 @@ function ThreadDetailBody(
                     : {})}
                   canSwitchProvider={props.canSwitchThreadProvider}
                   onHeightChange={handleComposerHeightChange}
-                  liveSurfaceHeight={Platform.OS === "android" ? liveComposerSurfaceHeight : undefined}
+                  liveSurfaceHeight={
+                    Platform.OS === "android" ? liveComposerSurfaceHeight : undefined
+                  }
                   onEditorFocusChange={handleOwnedInputFocusChange}
                 />
               </>
