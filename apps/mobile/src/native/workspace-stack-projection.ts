@@ -176,3 +176,38 @@ export function isPresentedRoute(options: { readonly presentation?: string } | u
   const presentation = options?.presentation;
   return presentation !== undefined && presentation !== "card";
 }
+
+/**
+ * Partitions Android overlays into in-window formSheets below/above any native modal overlays:
+ * leading formSheets sit inside the base workspace screen (so a card/modal pushed from a sheet
+ * covers them without unmounting them), while trailing formSheets sit above the outer stack.
+ */
+export function partitionAndroidFormSheetOverlays<T>(
+  overlays: readonly T[],
+  isFormSheet: (route: T) => boolean,
+): {
+  readonly baseFormSheets: readonly T[];
+  readonly nativeOverlays: readonly T[];
+  readonly topFormSheets: readonly T[];
+} {
+  let leadingCount = 0;
+  while (leadingCount < overlays.length && isFormSheet(overlays[leadingCount]!)) {
+    leadingCount += 1;
+  }
+  if (leadingCount === overlays.length) {
+    return {
+      baseFormSheets: overlays,
+      nativeOverlays: [],
+      topFormSheets: [],
+    };
+  }
+  let trailingStart = overlays.length;
+  while (trailingStart > leadingCount && isFormSheet(overlays[trailingStart - 1]!)) {
+    trailingStart -= 1;
+  }
+  return {
+    baseFormSheets: overlays.slice(0, leadingCount),
+    nativeOverlays: overlays.slice(leadingCount, trailingStart),
+    topFormSheets: overlays.slice(trailingStart),
+  };
+}

@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
 import { useGT } from "gt-react-native";
 import { type ReactNode, useEffect, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -23,6 +23,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Sheet } from "../../components/ui/Sheet";
 import { formatBytes } from "../../lib/formatBytes";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { ReleaseNotesContent } from "./ReleaseNotesContent";
 import type { AvailableGitHubApkUpdate } from "./github-apk-updates";
 import {
@@ -218,7 +219,7 @@ function GlassCodeUpdateSheet(props: {
       onDismissed={props.onDismissed}
     >
       <View className="flex-1">
-        <ScrollView
+        <NativeScrollView
           contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
           showsVerticalScrollIndicator={false}
           className="flex-1"
@@ -365,7 +366,7 @@ function GlassCodeUpdateSheet(props: {
               </Text>
             </Pressable>
           </View>
-        </ScrollView>
+        </NativeScrollView>
 
         <View
           className="gap-2.5 border-t border-border-subtle px-5 pt-3"
@@ -458,7 +459,7 @@ function GlassCodeWhatsNewSheet(props: {
       onDismissed={props.onDismissed}
     >
       <View className="flex-1">
-        <ScrollView
+        <NativeScrollView
           contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
           showsVerticalScrollIndicator={false}
           className="flex-1"
@@ -516,7 +517,7 @@ function GlassCodeWhatsNewSheet(props: {
               />
             </View>
           )}
-        </ScrollView>
+        </NativeScrollView>
 
         <View
           className="border-t border-border-subtle px-5 pt-3"

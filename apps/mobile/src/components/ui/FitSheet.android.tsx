@@ -25,6 +25,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
+import { AndroidInWindowSheetScrollContext } from "./AndroidInWindowSheetScrollContext";
 import { BottomSheetContext } from "./BottomSheetContext";
 import {
   canExpandFitSheet,
@@ -82,6 +83,7 @@ export function FitSheet({
   const radius = useHeaderCornerRadius();
   const scrimColor = resolveAndroidSheetGlassScrimColor(isDark);
   const inRoutedFormSheet = use(RoutedFormSheetContext);
+  const hostSheetScroll = use(AndroidInWindowSheetScrollContext);
   const reduceMotion = useReducedMotion();
 
   const [phase, setPhase] = useState<FitSheetPhase>("fit");
@@ -109,10 +111,11 @@ export function FitSheet({
     pulseNativeGlassBackdrop(420);
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps reduce-motion flag synced for UI-thread gesture release worklets
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps reduce-motion flag and in-window sheet expand state synced for UI-thread gesture worklets
   useLayoutEffect(() => {
     reduceMotionSV.set(reduceMotion);
-  }, [reduceMotion, reduceMotionSV]);
+    hostSheetScroll?.fitExpandedSv.set(effectivePhase !== "fit");
+  }, [effectivePhase, hostSheetScroll, reduceMotion, reduceMotionSV]);
 
   const animateHeightTo = (targetHeight: number) => {
     pulseNativeGlassBackdrop(360);
@@ -347,6 +350,7 @@ export function FitSheet({
   };
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    hostSheetScroll?.scrollOffsetY.set(event.nativeEvent.contentOffset.y);
     const nextAtTop = event.nativeEvent.contentOffset.y <= 1;
     if (nextAtTop !== atScrollTop) {
       setAtScrollTop(nextAtTop);

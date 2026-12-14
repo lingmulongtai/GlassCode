@@ -15,8 +15,25 @@ vi.mock("react-native", () => ({
   StyleSheet: { absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } },
   View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
 }));
-vi.mock("react-native-screens", () => ({
-  FormSheet: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+vi.mock("./OverlayPortal", () => ({
+  OverlayPortal: (props: { readonly children?: ReactNode }) => (
+    <div data-overlay-portal="true">{props.children}</div>
+  ),
+}));
+vi.mock("./AndroidInWindowSheet.android", () => ({
+  AndroidInWindowSheet: (props: {
+    readonly open: boolean;
+    readonly detents?: readonly number[];
+    readonly children?: ReactNode;
+  }) => (
+    <div
+      data-in-window-sheet="true"
+      data-open={props.open ? "true" : "false"}
+      data-detents={props.detents?.join(",") ?? ""}
+    >
+      {props.children}
+    </div>
+  ),
 }));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark", themeVariables: {} }),
@@ -122,7 +139,7 @@ it("renders Sheet with BottomSheetContext for children and resets scope/depth co
     return null;
   }
 
-  renderToStaticMarkup(
+  const markup = renderToStaticMarkup(
     <>
       <Sheet title="Update" onClose={() => {}}>
         <SheetProbe />
@@ -141,6 +158,8 @@ it("renders Sheet with BottomSheetContext for children and resets scope/depth co
     </>,
   );
 
+  expect(markup).toContain('data-overlay-portal="true"');
+  expect(markup).toContain('data-in-window-sheet="true"');
   expect(glassCalls).toHaveLength(2);
   for (const call of glassCalls) {
     expect(call.props).toMatchObject({

@@ -7,6 +7,7 @@ import {
   nativeStackPopAction,
   nativeWorkspacePopAction,
   nativeWorkspacePopCount,
+  partitionAndroidFormSheetOverlays,
   projectStackPresentation,
   projectWorkspaceStack,
   partitionStackPresentations,
@@ -433,5 +434,34 @@ describe("v5 stack handoff", () => {
         (route) => route.name === "Settings",
       ),
     ).toEqual([[home, thread], [settings, legal], [secondModal]]);
+  });
+
+  it("partitions Android formSheet overlays in-window around any native modal overlays", () => {
+    const sheetA = { key: "sheet-a", name: "GitOverview" };
+    const sheetB = { key: "sheet-b", name: "GitBranches" };
+    const modal = { key: "modal-1", name: "ThreadInspectorFullscreen" };
+    const card = { key: "card-1", name: "ThreadFile" };
+    const isSheet = (route: { readonly name: string }) => route.name.startsWith("Git");
+
+    expect(partitionAndroidFormSheetOverlays([sheetA, sheetB], isSheet)).toEqual({
+      baseFormSheets: [sheetA, sheetB],
+      nativeOverlays: [],
+      topFormSheets: [],
+    });
+    expect(partitionAndroidFormSheetOverlays([sheetA, card], isSheet)).toEqual({
+      baseFormSheets: [sheetA],
+      nativeOverlays: [card],
+      topFormSheets: [],
+    });
+    expect(partitionAndroidFormSheetOverlays([modal, sheetA], isSheet)).toEqual({
+      baseFormSheets: [],
+      nativeOverlays: [modal],
+      topFormSheets: [sheetA],
+    });
+    expect(partitionAndroidFormSheetOverlays([sheetA, modal, sheetB], isSheet)).toEqual({
+      baseFormSheets: [sheetA],
+      nativeOverlays: [modal],
+      topFormSheets: [sheetB],
+    });
   });
 });

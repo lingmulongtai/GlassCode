@@ -40,9 +40,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
+import { resolveAndroidSheetMaxWidth } from "../../components/ui/androidSheetMotion";
 import { resolveAndroidSheetGlassScrimColor } from "../../components/ui/sheetGlassScrim";
 import { useHeaderCornerRadius } from "../../components/ui/splitHeaderCorners";
+import { useHardwareBack } from "../../lib/backHandler";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { deriveThreadArrangementSizing } from "../../lib/layout";
@@ -247,7 +250,8 @@ function ThreadArrangementSheet(props: {
   const isDark = themeAppearance === "dark";
   const radius = useHeaderCornerRadius();
   const scrimColor = resolveAndroidSheetGlassScrimColor(isDark);
-  const { fontScale, height: windowHeight } = useWindowDimensions();
+  const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const tabletMaxWidth = resolveAndroidSheetMaxWidth(windowWidth);
   const reduceMotion = useReducedMotion();
   const sheetHeight = Math.max(320, Math.round(windowHeight * 0.92));
   const sheetTranslateY = useSharedValue(
@@ -316,6 +320,10 @@ function ThreadArrangementSheet(props: {
   }, [props.open, reduceMotion, scrimOpacity, sheetHeightSv, sheetOpacity, sheetTranslateY]);
 
   const { onClose } = props;
+  useHardwareBack(Platform.OS === "android" && props.open, () => {
+    onClose();
+    return true;
+  });
   const headerDismissGesture = usePanGesture({
     enabled: Platform.OS === "android" && props.open,
     activeOffsetY: 8,
@@ -798,83 +806,86 @@ function ThreadArrangementSheet(props: {
 
   if (Platform.OS === "android") {
     return (
-      <Modal
-        visible
-        transparent
-        statusBarTranslucent
-        animationType="none"
-        onRequestClose={props.onClose}
-      >
-        <GestureHandlerRootView style={{ flex: 1 }}>
-          <SafeAreaProvider style={{ flex: 1 }}>
-            <View className="flex-1 justify-end" pointerEvents={props.open ? "box-none" : "none"}>
-              <Reanimated.View
-                style={[
-                  StyleSheet.absoluteFill,
-                  {
-                    backgroundColor: isDark ? "rgba(2, 5, 12, 0.56)" : "rgba(6, 12, 24, 0.24)",
-                  },
-                  androidScrimStyle,
-                ]}
-              >
-                <Pressable
-                  accessible={false}
-                  style={StyleSheet.absoluteFill}
-                  onPress={props.onClose}
-                />
-              </Reanimated.View>
-              <Reanimated.View
-                collapsable={false}
-                style={[{ height: sheetHeight, width: "100%" }, androidSheetStyle]}
-              >
-                <BottomSheetContext value={false}>
-                  <RoutedFormSheetContext value={false}>
-                    <GlassSurface
-                      tuningGroup="containers"
-                      backdropChannel="content"
-                      forceNested={false}
-                      allowAsymmetricCorners
-                      topLeftRadius={radius}
-                      topRightRadius={radius}
-                      bottomLeftRadius={0}
-                      bottomRightRadius={0}
-                      blurRadius={24}
-                      refraction={0.24}
-                      tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
-                      style={{ flex: 1 }}
-                    >
-                      <BottomSheetContext value>
-                        <RoutedFormSheetContext value={false}>
-                          {scrimColor ? (
-                            <View
-                              pointerEvents="none"
-                              style={[
-                                StyleSheet.absoluteFill,
-                                {
-                                  backgroundColor: scrimColor,
-                                  borderTopLeftRadius: radius,
-                                  borderTopRightRadius: radius,
-                                },
-                              ]}
-                            />
-                          ) : null}
-                          <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1 }}>
-                            {sheetBody}
-                          </SafeAreaView>
-                          <View
-                            pointerEvents="none"
-                            className="absolute top-1.5 h-1 w-8 self-center rounded-full bg-header-foreground/40"
-                          />
-                        </RoutedFormSheetContext>
-                      </BottomSheetContext>
-                    </GlassSurface>
-                  </RoutedFormSheetContext>
-                </BottomSheetContext>
-              </Reanimated.View>
-            </View>
-          </SafeAreaProvider>
-        </GestureHandlerRootView>
-      </Modal>
+      <OverlayPortal>
+        <View
+          accessibilityViewIsModal={props.open}
+          importantForAccessibility={props.open ? "yes" : "no-hide-descendants"}
+          className="flex-1 items-center justify-end"
+          style={[StyleSheet.absoluteFill, { zIndex: 70 }]}
+          pointerEvents={props.open ? "box-none" : "none"}
+        >
+          <Reanimated.View
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor: isDark ? "rgba(2, 5, 12, 0.48)" : "rgba(6, 12, 24, 0.24)",
+              },
+              androidScrimStyle,
+            ]}
+          >
+            <Pressable
+              accessible={false}
+              style={StyleSheet.absoluteFill}
+              onPress={props.onClose}
+            />
+          </Reanimated.View>
+          <Reanimated.View
+            collapsable={false}
+            style={[
+              {
+                height: sheetHeight,
+                width: "100%",
+                ...(tabletMaxWidth !== undefined ? { maxWidth: tabletMaxWidth } : undefined),
+              },
+              androidSheetStyle,
+            ]}
+          >
+            <BottomSheetContext value={false}>
+              <RoutedFormSheetContext value={false}>
+                <GlassSurface
+                  tuningGroup="containers"
+                  backdropChannel="content"
+                  forceNested={false}
+                  allowAsymmetricCorners
+                  topLeftRadius={radius}
+                  topRightRadius={radius}
+                  bottomLeftRadius={0}
+                  bottomRightRadius={0}
+                  blurRadius={24}
+                  refraction={0.24}
+                  tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
+                  style={{ flex: 1 }}
+                >
+                  <BottomSheetContext value>
+                    <RoutedFormSheetContext value={false}>
+                      {scrimColor ? (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            StyleSheet.absoluteFill,
+                            {
+                              backgroundColor: scrimColor,
+                              borderTopLeftRadius: radius,
+                              borderTopRightRadius: radius,
+                            },
+                          ]}
+                        />
+                      ) : null}
+                      <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1 }}>
+                        {sheetBody}
+                      </SafeAreaView>
+                      <View
+                        pointerEvents="none"
+                        className="absolute top-1.5 h-1 w-8 self-center rounded-full bg-header-foreground/40"
+                      />
+                    </RoutedFormSheetContext>
+                  </BottomSheetContext>
+                </GlassSurface>
+              </RoutedFormSheetContext>
+            </BottomSheetContext>
+          </Reanimated.View>
+        </View>
+      </OverlayPortal>
     );
   }
 
