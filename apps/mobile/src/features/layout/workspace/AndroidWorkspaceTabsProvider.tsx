@@ -253,6 +253,9 @@ function AndroidWorkspaceRootBridge(props: {
       options.usesSplitView,
     );
     if (!needsReset && coalescer.getPending() === null && coalescer.getDispatchedTab() === null) {
+      if (pendingSelection !== null) {
+        setPendingSelection(null);
+      }
       return;
     }
 

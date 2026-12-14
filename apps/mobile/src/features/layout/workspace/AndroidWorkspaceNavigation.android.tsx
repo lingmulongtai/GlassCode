@@ -132,7 +132,10 @@ export function AndroidWorkspaceNavigation(props: {
           if (root) {
             root.selectNavigationTab(tab, {
               usesSplitView: layout.usesSplitView,
-              dispatch: navigation.dispatch,
+              dispatch: (action) =>
+                rootNavigationRef.isReady()
+                  ? rootNavigationRef.dispatch(action)
+                  : navigation.dispatch(action),
               getRootState: () => rootNavigationRef.getRootState(),
             });
           } else if (tab !== "settings") {

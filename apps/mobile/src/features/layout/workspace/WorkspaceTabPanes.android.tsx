@@ -420,6 +420,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
               <MemoWorkspaceTabPane
                 tab={tab}
                 active={active}
+                deferActivity={false}
                 frozen={false}
                 hidden={false}
                 renderTab={props.renderTab}
@@ -481,6 +482,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
                   <MemoWorkspaceTabPane
                     tab={tab}
                     active={isActive}
+                    deferActivity={true}
                     frozen={false}
                     hidden={false}
                     renderTab={props.renderTab}
@@ -518,13 +520,16 @@ const MemoWorkspaceTabPaneBody = memo(WorkspaceTabPaneBody) as typeof WorkspaceT
 function WorkspaceTabPane<Tab extends string>(props: {
   readonly tab: Tab;
   readonly active: boolean;
+  readonly deferActivity: boolean;
   readonly frozen: boolean;
   readonly hidden: boolean;
   readonly renderTab: (tab: Tab) => ReactNode;
 }) {
-  // Defer heavy per-tab activity context updates so the urgent commit immediately starts the
-  // UI-thread track spring in lockstep with the native glass pill without re-rendering every pane.
+  // Defer heavy per-tab activity context updates only on swipeable phone tracks so the urgent
+  // commit starts the UI-thread track spring in lockstep with the native pill. Split-view tablet
+  // panes apply activity immediately so sidebar headers switch on the same frame as the list.
   const deferredActive = useDeferredValue(props.active);
+  const effectiveActive = props.deferActivity ? deferredActive : props.active;
   const activeRef = useRef(props.active);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes active flag for tab switch cleanups
   useLayoutEffect(() => {
@@ -540,7 +545,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
     >
       <MemoWorkspaceTabPaneBody
         tab={props.tab}
-        deferredActive={deferredActive}
+        deferredActive={effectiveActive}
         isActive={isActive}
         frozen={props.frozen}
         renderTab={props.renderTab}
