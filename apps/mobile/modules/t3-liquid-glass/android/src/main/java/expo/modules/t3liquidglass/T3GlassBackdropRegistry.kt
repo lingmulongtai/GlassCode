@@ -125,6 +125,14 @@ internal data class GlassIntRect(
       top < other.bottom &&
       bottom > other.top
 
+  fun contains(other: GlassIntRect): Boolean =
+    !isEmpty &&
+      !other.isEmpty &&
+      left <= other.left &&
+      top <= other.top &&
+      right >= other.right &&
+      bottom >= other.bottom
+
   fun overlaps(ox: Int, oy: Int, ow: Int, oh: Int): Boolean =
     !isEmpty &&
       ow > 0 &&
@@ -302,20 +310,35 @@ internal fun mapPoint3x3(m: FloatArray, x: Float, y: Float, out: FloatArray): Bo
 
 internal fun computeTransformedWindowBounds(m: FloatArray, width: Float, height: Float): GlassIntRect {
   if (width <= 0f || height <= 0f) return GlassIntRect()
-  val pt = FloatArray(2)
-  var minX = Float.POSITIVE_INFINITY
-  var minY = Float.POSITIVE_INFINITY
-  var maxX = Float.NEGATIVE_INFINITY
-  var maxY = Float.NEGATIVE_INFINITY
-  val xs = floatArrayOf(0f, width, width, 0f)
-  val ys = floatArrayOf(0f, 0f, height, height)
-  for (idx in 0 until 4) {
-    if (!mapPoint3x3(m, xs[idx], ys[idx], pt)) return GlassIntRect()
-    minX = min(minX, pt[0])
-    minY = min(minY, pt[1])
-    maxX = max(maxX, pt[0])
-    maxY = max(maxY, pt[1])
-  }
+  val m0 = m[0]; val m1 = m[1]; val m2 = m[2]
+  val m3 = m[3]; val m4 = m[4]; val m5 = m[5]
+  val m6 = m[6]; val m7 = m[7]; val m8 = m[8]
+
+  // Unrolled 4-corner perspective projection avoids per-frame array allocations in OnPreDraw.
+  val w0 = m8
+  if (!w0.isFinite() || abs(w0) < GLASS_MIN_INVERTIBLE_DET) return GlassIntRect()
+  val x0 = m2 / w0
+  val y0 = m5 / w0
+
+  val w1 = m6 * width + m8
+  if (!w1.isFinite() || abs(w1) < GLASS_MIN_INVERTIBLE_DET) return GlassIntRect()
+  val x1 = (m0 * width + m2) / w1
+  val y1 = (m3 * width + m5) / w1
+
+  val w2 = m6 * width + m7 * height + m8
+  if (!w2.isFinite() || abs(w2) < GLASS_MIN_INVERTIBLE_DET) return GlassIntRect()
+  val x2 = (m0 * width + m1 * height + m2) / w2
+  val y2 = (m3 * width + m4 * height + m5) / w2
+
+  val w3 = m7 * height + m8
+  if (!w3.isFinite() || abs(w3) < GLASS_MIN_INVERTIBLE_DET) return GlassIntRect()
+  val x3 = (m1 * height + m2) / w3
+  val y3 = (m4 * height + m5) / w3
+
+  val minX = min(min(x0, x1), min(x2, x3))
+  val minY = min(min(y0, y1), min(y2, y3))
+  val maxX = max(max(x0, x1), max(x2, x3))
+  val maxY = max(max(y0, y1), max(y2, y3))
   if (!minX.isFinite() || !minY.isFinite() || !maxX.isFinite() || !maxY.isFinite()) {
     return GlassIntRect()
   }
@@ -592,6 +615,7 @@ internal inline fun <TScope : Any> sampleableContentScopes(
   isConsumerAncestorOfScope: (TScope) -> Boolean = { false },
   isDrawnAfterConsumer: (TScope) -> Boolean = { false },
   drawOrderComparator: Comparator<TScope>? = null,
+  coversConsumer: (TScope) -> Boolean = { false },
 ): List<TScope> {
   val candidates = scopes.filter {
     !containsConsumer(it) &&
@@ -600,8 +624,15 @@ internal inline fun <TScope : Any> sampleableContentScopes(
       canDraw(it)
   }
   if (candidates.size < 2) return candidates
-  val deduped = candidates.filter { scope ->
-    candidates.none { it !== scope && isAncestorScope(it, scope) }
+  // Prefer a narrower nested scope when it fully covers the consumer so sibling controls outside
+  // that nested scope (e.g. the composer editor inside a pane scope) do not dirty the consumer.
+  val withoutSupersededAncestors = candidates.filter { ancestor ->
+    candidates.none { child ->
+      child !== ancestor && isAncestorScope(ancestor, child) && coversConsumer(child)
+    }
+  }
+  val deduped = withoutSupersededAncestors.filter { scope ->
+    withoutSupersededAncestors.none { it !== scope && isAncestorScope(it, scope) }
   }
   return if (drawOrderComparator != null && deduped.size > 1) {
     deduped.sortedWith(drawOrderComparator)
@@ -622,6 +653,40 @@ internal fun computeSampledScopesVersion(scopeVersions: List<Long>): Long {
     acc = acc * 31L + version
   }
   return if (acc == -1L) 0L else acc
+}
+
+internal fun shouldNotifyScopeBeforeDrawRole(
+  consumerInsideScope: Boolean,
+  notifySnapshots: Boolean,
+  notifyInScope: Boolean,
+  needsInScopeUpdates: Boolean,
+): Boolean =
+  if (consumerInsideScope) {
+    notifyInScope && needsInScopeUpdates
+  } else {
+    notifySnapshots
+  }
+
+internal fun matchesInScopeDirtySource(
+  isSameView: Boolean,
+  dirtySourceInsideConsumer: Boolean,
+  consumerInsideDirtySource: Boolean,
+  dirtySourceDrawnAfterConsumer: Boolean,
+  dirtySourceCoveredByNestedScope: Boolean,
+  hasDirtyBounds: Boolean,
+  consumerHasBounds: Boolean,
+  boundsOverlap: Boolean,
+): Boolean {
+  if (
+    isSameView ||
+    dirtySourceInsideConsumer ||
+    consumerInsideDirtySource ||
+    dirtySourceDrawnAfterConsumer ||
+    dirtySourceCoveredByNestedScope
+  ) {
+    return false
+  }
+  return !hasDirtyBounds || !consumerHasBounds || boundsOverlap
 }
 
 internal fun shouldNotifyScopeSnapshotConsumer(
@@ -696,6 +761,10 @@ object T3GlassBackdropRegistry {
       @Volatile var top: Int = 0,
       @Volatile var right: Int = 0,
       @Volatile var bottom: Int = 0,
+      @Volatile var rawLeft: Int = 0,
+      @Volatile var rawTop: Int = 0,
+      @Volatile var rawRight: Int = 0,
+      @Volatile var rawBottom: Int = 0,
       @Volatile var windowToken: Any? = null,
     )
 
@@ -723,6 +792,10 @@ object T3GlassBackdropRegistry {
           entry.top = windowY - safeBleed
           entry.right = windowX + width + safeBleed
           entry.bottom = windowY + height + safeBleed
+          entry.rawLeft = windowX
+          entry.rawTop = windowY
+          entry.rawRight = windowX + width
+          entry.rawBottom = windowY + height
           entry.hasBounds = true
         } else {
           entry.hasBounds = false
@@ -841,6 +914,9 @@ object T3GlassBackdropRegistry {
         ) {
           continue
         }
+        if (isExternalConsumerCoveredByNestedScope(scope, entry)) {
+          continue
+        }
         return true
       }
       return false
@@ -911,8 +987,9 @@ object T3GlassBackdropRegistry {
       scope: View,
       dirtySource: View?,
       snapshotOnly: Boolean,
+      hasDirtyBounds: Boolean = true,
     ): Boolean {
-      if (right <= left || bottom <= top) return false
+      if (hasDirtyBounds && (right <= left || bottom <= top)) return false
       for (entry in listeners) {
         if (!entry.visible) continue
         if (scopeWindowToken != null && entry.windowToken != null && entry.windowToken != scopeWindowToken) {
@@ -920,25 +997,42 @@ object T3GlassBackdropRegistry {
         }
         val consumer = entry.consumerView
         val insideScope = consumer != null && isDescendantOf(consumer, scope)
+        val boundsOverlap =
+          hasDirtyBounds &&
+            entry.hasBounds &&
+            left < entry.right &&
+            right > entry.left &&
+            top < entry.bottom &&
+            bottom > entry.top
         if (snapshotOnly) {
           if (!entry.needsScopeSnapshot || insideScope) continue
           if (consumer != null && isDescendantOf(scope, consumer)) continue
+          if (scope is T3GlassBackdropScopeView && isExternalConsumerCoveredByNestedScope(scope, entry)) {
+            continue
+          }
+          if (!hasDirtyBounds || !entry.hasBounds || boundsOverlap) {
+            return true
+          }
         } else {
           if (!insideScope || !entry.needsInScopeUpdates) continue
-          if (dirtySource != null) {
-            if (
-              dirtySource === consumer ||
-              isDescendantOf(dirtySource, consumer) ||
-              isDescendantOf(consumer, dirtySource) ||
-              compareViewDrawOrder(dirtySource, consumer) > 0
-            ) {
-              continue
+          val matches =
+            if (dirtySource != null) {
+              matchesInScopeDirtySource(
+                isSameView = dirtySource === consumer,
+                dirtySourceInsideConsumer = isDescendantOf(dirtySource, consumer),
+                consumerInsideDirtySource = isDescendantOf(consumer, dirtySource),
+                dirtySourceDrawnAfterConsumer = compareViewDrawOrder(dirtySource, consumer) > 0,
+                dirtySourceCoveredByNestedScope = isDirtySourceCoveredByNestedScope(dirtySource, scope, consumer),
+                hasDirtyBounds = hasDirtyBounds,
+                consumerHasBounds = entry.hasBounds,
+                boundsOverlap = boundsOverlap,
+              )
+            } else {
+              !hasDirtyBounds || !entry.hasBounds || boundsOverlap
             }
+          if (matches) {
+            return true
           }
-        }
-        if (!entry.hasBounds) return true
-        if (left < entry.right && right > entry.left && top < entry.bottom && bottom > entry.top) {
-          return true
         }
       }
       return false
@@ -1042,7 +1136,8 @@ object T3GlassBackdropRegistry {
               scopeInsideConsumer = scopeInside,
               scopeDrawnAfterConsumer = drawnAfter,
               boundsOverlap = boundsOverlap,
-            )
+            ) &&
+            !isExternalConsumerCoveredByNestedScope(scope, entry)
           ) {
             shouldNotify = true
             break
@@ -1335,42 +1430,141 @@ object T3GlassBackdropRegistry {
     wallpaper.notifyBeforeDraw { true }
   }
 
-  fun notifyContentChangingBeforeDraw(
+  internal fun glassRectOverlapsEntry(
+    bounds: GlassIntRect?,
+    entryHasBounds: Boolean,
+    entryLeft: Int,
+    entryTop: Int,
+    entryRight: Int,
+    entryBottom: Int,
+  ): Boolean {
+    if (bounds == null || bounds.isEmpty || !entryHasBounds) return true
+    return bounds.left < entryRight &&
+      bounds.right > entryLeft &&
+      bounds.top < entryBottom &&
+      bounds.bottom > entryTop
+  }
+
+  internal fun isDirtySourceCoveredByNestedScope(
+    dirtySource: View,
+    outerScope: View,
+    consumer: View,
+  ): Boolean {
+    var current: View? = dirtySource
+    while (current != null && current !== outerScope) {
+      if (
+        current is T3GlassBackdropScopeView &&
+        current.active &&
+        !current.hostsWebView &&
+        !isDescendantOf(consumer, current) &&
+        !isDescendantOf(current, consumer) &&
+        compareViewDrawOrder(current, consumer) <= 0
+      ) {
+        return true
+      }
+      current = current.parent as? View
+    }
+    return false
+  }
+
+  internal fun isExternalConsumerCoveredByNestedScope(
+    outerScope: T3GlassBackdropScopeView,
+    entry: Slot.ListenerEntry,
+  ): Boolean {
+    if (!entry.hasBounds) return false
+    val consumerBounds = GlassIntRect(
+      left = entry.rawLeft,
+      top = entry.rawTop,
+      right = entry.rawRight,
+      bottom = entry.rawBottom,
+    )
+    if (consumerBounds.isEmpty) return false
+    val consumer = entry.consumerView
+    val consumerToken = entry.windowToken ?: outerScope.windowToken
+    for (nested in activeContentScopes) {
+      if (nested === outerScope) continue
+      if (!isDescendantOf(nested, outerScope)) continue
+      if (consumer != null && (isDescendantOf(consumer, nested) || isDescendantOf(nested, consumer))) {
+        continue
+      }
+      if (consumer != null && compareViewDrawOrder(nested, consumer) > 0) {
+        continue
+      }
+      if (nested.coversConsumerBounds(consumerBounds, consumerToken)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  internal fun notifyContentChangingBeforeDraw(
     scope: T3GlassBackdropScopeView,
     dirtySource: View? = null,
+    dirtyBounds: GlassIntRect? = null,
+    notifySnapshots: Boolean = true,
+    notifyInScope: Boolean = true,
   ) {
+    if (!notifySnapshots && !notifyInScope) return
     val scopeToken = scope.windowToken
     val scopeBounds = scope.publishedWindowBounds
     content.notifyBeforeDraw(dirtySource = dirtySource) { entry ->
       if (scopeToken != null && entry.windowToken != null && entry.windowToken != scopeToken) {
         return@notifyBeforeDraw false
       }
-      if (!scopeBounds.isEmpty && entry.hasBounds) {
-        if (
-          scopeBounds.left >= entry.right ||
-          scopeBounds.right <= entry.left ||
-          scopeBounds.top >= entry.bottom ||
-          scopeBounds.bottom <= entry.top
-        ) {
-          return@notifyBeforeDraw false
-        }
+      if (
+        !glassRectOverlapsEntry(
+          bounds = scopeBounds,
+          entryHasBounds = entry.hasBounds,
+          entryLeft = entry.left,
+          entryTop = entry.top,
+          entryRight = entry.right,
+          entryBottom = entry.bottom,
+        )
+      ) {
+        return@notifyBeforeDraw false
       }
-      val consumer = entry.consumerView ?: return@notifyBeforeDraw true
+      if (
+        !glassRectOverlapsEntry(
+          bounds = dirtyBounds,
+          entryHasBounds = entry.hasBounds,
+          entryLeft = entry.left,
+          entryTop = entry.top,
+          entryRight = entry.right,
+          entryBottom = entry.bottom,
+        )
+      ) {
+        return@notifyBeforeDraw false
+      }
+      val consumer = entry.consumerView ?: return@notifyBeforeDraw notifySnapshots
       if (dirtySource === consumer || isDescendantOf(scope, consumer)) {
         return@notifyBeforeDraw false
       }
-      if (isDescendantOf(consumer, scope)) {
-        if (!entry.needsInScopeUpdates) return@notifyBeforeDraw false
+      val consumerInside = isDescendantOf(consumer, scope)
+      if (
+        !shouldNotifyScopeBeforeDrawRole(
+          consumerInsideScope = consumerInside,
+          notifySnapshots = notifySnapshots,
+          notifyInScope = notifyInScope,
+          needsInScopeUpdates = entry.needsInScopeUpdates,
+        )
+      ) {
+        return@notifyBeforeDraw false
+      }
+      if (consumerInside) {
         if (dirtySource != null) {
           if (
             isDescendantOf(dirtySource, consumer) ||
             isDescendantOf(consumer, dirtySource) ||
-            compareViewDrawOrder(dirtySource, consumer) > 0
+            compareViewDrawOrder(dirtySource, consumer) > 0 ||
+            isDirtySourceCoveredByNestedScope(dirtySource, scope, consumer)
           ) {
             return@notifyBeforeDraw false
           }
         }
         return@notifyBeforeDraw true
+      }
+      if (isExternalConsumerCoveredByNestedScope(scope, entry)) {
+        return@notifyBeforeDraw false
       }
       compareViewDrawOrder(scope, consumer) <= 0
     }
@@ -1403,6 +1597,7 @@ object T3GlassBackdropRegistry {
       isConsumerAncestorOfScope = { scope -> consumerView != null && isDescendantOf(scope, consumerView) },
       isDrawnAfterConsumer = { scope -> consumerView != null && compareViewDrawOrder(scope, consumerView) > 0 },
       drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
+      coversConsumer = { scope -> scope.coversConsumerBounds(consumerBounds, consumerWindowToken) },
     )
 
   internal fun sampledScopesVersion(scopes: List<T3GlassBackdropScopeView>): Long {

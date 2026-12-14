@@ -228,7 +228,7 @@ vi.mock("../features/threads/thread-work-log", () => ({
 }));
 
 import type { SharedValue } from "react-native-reanimated";
-import { ComposerSurface } from "./ComposerSurface";
+import { ComposerSurface, useCompactComposerEditor } from "./ComposerSurface";
 import { ScrollComposeButton } from "./ScrollComposeButton.android";
 import { FloatingWorkingControl } from "../features/threads/floating-working-control";
 
@@ -281,16 +281,14 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
     expect(glassStyle.top).toBe(0);
     expect(glassStyle.left).toBe(0);
     expect(glassStyle.right).toBe(0);
-    expect(glassStyle.height).toBe(132);
-    expect(glassStyle.borderRadius).toBe(22);
+    expect(glassStyle.bottom).toBe(0);
+    expect(glassStyle.borderRadius).toBeUndefined();
 
-    // Outer clip and inner content share the exact same height and radius.
+    // Outer clip owns the animated height and rounded clip; inner content fills it without double-clipping.
     expect(harness.animatedViewStyles).toHaveLength(2);
-    for (const viewStyle of harness.animatedViewStyles as Array<Record<string, unknown>>) {
-      expect(viewStyle.height).toBe(132);
-      expect(viewStyle.borderRadius).toBe(22);
-      expect(viewStyle.overflow).toBe("hidden");
-    }
+    const [outerStyle, innerStyle] = harness.animatedViewStyles as Array<Record<string, unknown>>;
+    expect(outerStyle).toMatchObject({ height: 132, borderRadius: 22, overflow: "hidden" });
+    expect(innerStyle).toMatchObject({ flex: 1, borderRadius: 0, overflow: "visible" });
   });
 
   it("keeps compact pill geometry synchronized when collapsed on Android", () => {
@@ -308,7 +306,8 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
 
     const glass = harness.glassPropsList[0]!;
     expect(glass.__resolvedAnimatedProps).toEqual({ cornerRadius: 27 });
-    expect(flattenStyle(glass.style)).toMatchObject({ height: 54, borderRadius: 27 });
+    expect(flattenStyle(glass.style)).toMatchObject({ top: 0, bottom: 0, left: 0, right: 0 });
+    expect(harness.animatedViewStyles[0]).toMatchObject({ height: 54, borderRadius: 27 });
   });
 
   it("preserves iOS ComposerSurface rendering without Android animatedProps overrides", () => {
@@ -324,6 +323,27 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
     expect(glass.tintColor).toBe("transparent");
     expect(glass.__resolvedAnimatedProps).toBeNull();
     expect(markup).toContain("iOS Composer");
+  });
+
+  it("keeps Android compact editor fixed at 4-line max height with scrolling disabled until overflow", () => {
+    let captured: ReturnType<typeof useCompactComposerEditor> | null = null;
+    function Probe(props: { readonly value: string }) {
+      captured = useCompactComposerEditor({ fontSize: 16, lineHeight: 22 }, props.value, true);
+      return null;
+    }
+
+    renderToStaticMarkup(<Probe value="" />);
+    expect(captured).not.toBeNull();
+    expect(captured!.editorProps.style).toEqual({ height: 22 * 4 + 12 });
+    expect(captured!.editorProps.singleLineCentered).toBe(false);
+    expect(captured!.editorProps.scrollEnabled).toBe(false);
+    expect(captured!.editorProps.contentInsetVertical).toBe(7);
+
+    harness.os = "ios";
+    renderToStaticMarkup(<Probe value="" />);
+    expect(captured!.editorProps.style).toEqual({ flex: 1 });
+    expect(captured!.editorProps.singleLineCentered).toBe(true);
+    expect(captured!.editorProps.scrollEnabled).toBe(false);
   });
 });
 

@@ -39,6 +39,7 @@ import {
   isComposerNativeEcho,
   pruneAcknowledgedComposerNativeEvents,
   resolveComposerControlledEventCount,
+  shouldReuseAndroidControlledDocumentJson,
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
@@ -154,6 +155,10 @@ export function ComposerEditor({
   const [, forceNativeEventRender] = useState(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
+  const [sentControlledDocument, setSentControlledDocument] = useState<{
+    readonly json: string;
+    readonly tokensJson: string;
+  } | null>(null);
   // Tokens advance from the previous committed value; render-phase state keeps
   // an abandoned render from leaking a trailing token into the next one.
   const [confirmedTokens, setConfirmedTokens] = useState(() => ({
@@ -185,7 +190,8 @@ export function ComposerEditor({
 
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
-  const chipTextColor = createNativeComposerTheme(theme).text;
+  const nativeTheme = useMemo(() => createNativeComposerTheme(theme), [theme]);
+  const chipTextColor = nativeTheme.text;
   const tokensJson = useMemo(() => {
     return JSON.stringify(
       composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
@@ -261,13 +267,33 @@ export function ComposerEditor({
   /* oxlint-enable react/refs */
   const isNativeEcho =
     controlledEventCount === mostRecentEventCount && acknowledgesLatestNativeEvent;
-  const controlledDocumentJson = JSON.stringify({
-    value: props.value,
-    selection: isNativeEcho ? null : (selection ?? null),
-    tokensJson,
-    mostRecentEventCount: controlledEventCount,
-    isNativeEcho,
-  });
+  let controlledDocumentJson: string;
+  if (
+    sentControlledDocument !== null &&
+    shouldReuseAndroidControlledDocumentJson({
+      isAndroid: Platform.OS === "android",
+      isNativeEcho,
+      previousJson: sentControlledDocument.json,
+      previousTokensJson: sentControlledDocument.tokensJson,
+      nextTokensJson: tokensJson,
+    })
+  ) {
+    controlledDocumentJson = sentControlledDocument.json;
+  } else {
+    controlledDocumentJson = JSON.stringify({
+      value: props.value,
+      selection: isNativeEcho ? null : (selection ?? null),
+      tokensJson,
+      mostRecentEventCount: controlledEventCount,
+      isNativeEcho,
+    });
+    if (
+      sentControlledDocument?.json !== controlledDocumentJson ||
+      sentControlledDocument?.tokensJson !== tokensJson
+    ) {
+      setSentControlledDocument({ json: controlledDocumentJson, tokensJson });
+    }
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes native editor event snapshots once a committed payload acknowledges them
   useEffect(() => {
     if (!acknowledgesLatestNativeEvent) return;
@@ -290,7 +316,7 @@ export function ComposerEditor({
     assumedValue,
     controlledEventCount,
     isNativeEcho,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Every changed native payload, including selection-only changes, must update the assumed native snapshot.
+    // Every changed native payload, including selection-only changes, must update the assumed native snapshot.
     controlledDocumentJson,
     nativeEventSnapshotsRef,
   ]);
@@ -314,11 +340,16 @@ export function ComposerEditor({
     [nativeEventSnapshotsRef],
   );
   const { systemColorsActive, fontFamilies } = useAppearancePreferences();
-  const themeJson = JSON.stringify({
-    ...createNativeComposerTheme(theme),
-    selection: Platform.OS === "android" || systemColorsActive ? theme["--color-focus"] : null,
-  });
-  const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
+  const focusColor = theme["--color-focus"];
+  const themeJson = useMemo(
+    () =>
+      JSON.stringify({
+        ...nativeTheme,
+        selection: Platform.OS === "android" || systemColorsActive ? focusColor : null,
+      }),
+    [focusColor, nativeTheme, systemColorsActive],
+  );
+  const resolvedTextStyle = useMemo(() => StyleSheet.flatten(textStyle) ?? {}, [textStyle]);
   const regularFontFamily = fontFamilies.regular;
   return (
     <TextInputWrapper onPaste={handlePaste} style={[{ minHeight: 0 }, style]}>

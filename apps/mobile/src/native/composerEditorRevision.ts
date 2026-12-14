@@ -113,3 +113,24 @@ export function pruneAcknowledgedComposerNativeEvents(
       index === latestAcknowledgedIndex || snapshot.eventCount > acknowledgedEventCount,
   );
 }
+
+/**
+ * On Android, a pure native-echo render with no inline chip tokens (`"[]"`) is a no-op in
+ * `T3ComposerEditorView.setControlledDocumentJson`. Reusing the previous prop string avoids
+ * dispatching redundant Fabric `UPDATE_PROPS` + UI-thread JSON parsing on every keystroke.
+ */
+export function shouldReuseAndroidControlledDocumentJson(input: {
+  readonly isAndroid: boolean;
+  readonly isNativeEcho: boolean;
+  readonly previousJson: string | null;
+  readonly previousTokensJson: string | null;
+  readonly nextTokensJson: string;
+}): boolean {
+  return (
+    input.isAndroid &&
+    input.isNativeEcho &&
+    input.previousJson !== null &&
+    input.previousTokensJson === "[]" &&
+    input.nextTokensJson === "[]"
+  );
+}

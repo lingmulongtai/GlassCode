@@ -6,6 +6,7 @@ import {
   isComposerNativeEcho,
   pruneAcknowledgedComposerNativeEvents,
   resolveComposerControlledEventCount,
+  shouldReuseAndroidControlledDocumentJson,
 } from "./composerEditorRevision";
 
 describe("isComposerNativeEcho", () => {
@@ -169,5 +170,67 @@ describe("acknowledgeComposerNativeEvent", () => {
   it("drops a native edit a send already read, so it cannot refill the cleared draft", () => {
     expect(acknowledgeComposerNativeEvent(76, 77)).toBe(77);
     expect(acknowledgeComposerNativeEvent(77, 77)).toBeNull();
+  });
+});
+
+describe("shouldReuseAndroidControlledDocumentJson", () => {
+  it("reuses the previous payload on Android plain-text native echoes", () => {
+    expect(
+      shouldReuseAndroidControlledDocumentJson({
+        isAndroid: true,
+        isNativeEcho: true,
+        previousJson: '{"value":"a"}',
+        previousTokensJson: "[]",
+        nextTokensJson: "[]",
+      }),
+    ).toBe(true);
+  });
+
+  it("never reuses on iOS, first mount, non-echo parent edits, or when chip tokens exist", () => {
+    expect(
+      shouldReuseAndroidControlledDocumentJson({
+        isAndroid: false,
+        isNativeEcho: true,
+        previousJson: '{"value":"a"}',
+        previousTokensJson: "[]",
+        nextTokensJson: "[]",
+      }),
+    ).toBe(false);
+    expect(
+      shouldReuseAndroidControlledDocumentJson({
+        isAndroid: true,
+        isNativeEcho: true,
+        previousJson: null,
+        previousTokensJson: null,
+        nextTokensJson: "[]",
+      }),
+    ).toBe(false);
+    expect(
+      shouldReuseAndroidControlledDocumentJson({
+        isAndroid: true,
+        isNativeEcho: false,
+        previousJson: '{"value":"a"}',
+        previousTokensJson: "[]",
+        nextTokensJson: "[]",
+      }),
+    ).toBe(false);
+    expect(
+      shouldReuseAndroidControlledDocumentJson({
+        isAndroid: true,
+        isNativeEcho: true,
+        previousJson: '{"value":"@file"}',
+        previousTokensJson: '[{"type":"mention"}]',
+        nextTokensJson: '[{"type":"mention"}]',
+      }),
+    ).toBe(false);
+    expect(
+      shouldReuseAndroidControlledDocumentJson({
+        isAndroid: true,
+        isNativeEcho: true,
+        previousJson: '{"value":"a"}',
+        previousTokensJson: "[]",
+        nextTokensJson: '[{"type":"skill"}]',
+      }),
+    ).toBe(false);
   });
 });

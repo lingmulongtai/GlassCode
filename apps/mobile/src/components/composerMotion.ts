@@ -2,13 +2,15 @@ import { ReduceMotion, type WithSpringConfig } from "react-native-reanimated";
 
 /**
  * Interruptible, velocity-continuous Liquid Glass spring for composer resize and chrome morphs.
- * High damping ratio (~0.84) keeps glass edges crisp without rebounding over text or controls.
+ * High damping ratio (~0.82) keeps glass edges crisp without rebounding over text or controls,
+ * while `energyThreshold` avoids burning 20+ invisible sub-pixel tail frames on Android.
  */
 export const COMPOSER_SPRING_CONFIG: WithSpringConfig = {
-  damping: 28,
-  stiffness: 340,
-  mass: 0.85,
+  damping: 30,
+  stiffness: 420,
+  mass: 0.8,
   overshootClamping: true,
+  energyThreshold: 1.2e-3,
   reduceMotion: ReduceMotion.System,
 };
 
@@ -17,21 +19,74 @@ export const COMPOSER_SPRING_CONFIG: WithSpringConfig = {
  * action icon morphs) while still clamping overshoot so rounded corners never collapse.
  */
 export const GLASS_BUBBLE_SPRING_CONFIG: WithSpringConfig = {
-  damping: 24,
-  stiffness: 360,
-  mass: 0.8,
+  damping: 26,
+  stiffness: 420,
+  mass: 0.78,
   overshootClamping: true,
+  energyThreshold: 4e-4,
   reduceMotion: ReduceMotion.System,
 };
 
 /** Spring for dictation toolbar / status / voice pill morph transitions on Android. */
 export const DICTATION_SPRING_CONFIG: WithSpringConfig = {
-  damping: 26,
-  stiffness: 330,
-  mass: 0.85,
+  damping: 28,
+  stiffness: 380,
+  mass: 0.82,
   overshootClamping: true,
+  energyThreshold: 4e-4,
   reduceMotion: ReduceMotion.System,
 };
+
+const ULTRATHINK_KEYWORD_PATTERN = /ultrathink/i;
+// Superset of every prefix recognized by detectComposerTrigger (`/` commands, `@` paths/mentions,
+// `#` pull requests, and Unicode currency symbols `\p{Sc}` for `$` skills).
+const COMPOSER_TRIGGER_CHAR_PATTERN = /[/@#\p{Sc}]/u;
+
+/**
+ * Filters draft text passed to the read-only model summary pill so ordinary keystrokes keep a
+ * stable `""` prop while `"ultrathink"` prompts still surface prompt-controlled traits immediately.
+ */
+export function resolveModelControlPrompt(draftMessage: string): string {
+  return ULTRATHINK_KEYWORD_PATTERN.test(draftMessage) ? draftMessage : "";
+}
+
+export interface ComposerShellDraftSummary {
+  readonly hasText: boolean;
+  readonly hasNonWhitespaceText: boolean;
+  readonly localCommandText: string;
+  readonly ultrathinkPrompt: string;
+  readonly hasPotentialCommandTrigger: boolean;
+}
+
+/**
+ * Projects raw draft text down to the coarse state needed by the outer composer shell so ordinary
+ * typing does not re-render `ThreadComposer`, `ComposerSurface`, or Reanimated `Animated.View`s.
+ */
+export function deriveComposerShellDraft(text: string): ComposerShellDraftSummary {
+  const hasText = text.length > 0;
+  const trimmedStart = hasText ? text.trimStart() : "";
+  const hasNonWhitespaceText = trimmedStart.length > 0;
+  return {
+    hasText,
+    hasNonWhitespaceText,
+    localCommandText: trimmedStart.startsWith("/") ? text : "",
+    ultrathinkPrompt: hasNonWhitespaceText ? resolveModelControlPrompt(text) : "",
+    hasPotentialCommandTrigger: hasText && COMPOSER_TRIGGER_CHAR_PATTERN.test(text),
+  };
+}
+
+export function sameComposerShellDraft(
+  a: ComposerShellDraftSummary,
+  b: ComposerShellDraftSummary,
+): boolean {
+  return (
+    a.hasText === b.hasText &&
+    a.hasNonWhitespaceText === b.hasNonWhitespaceText &&
+    a.localCommandText === b.localCommandText &&
+    a.ultrathinkPrompt === b.ultrathinkPrompt &&
+    a.hasPotentialCommandTrigger === b.hasPotentialCommandTrigger
+  );
+}
 
 /** Cross-fade duration used exclusively when system reduce-motion is enabled. */
 export const REDUCED_MOTION_FADE_MS = 140;
@@ -102,6 +157,7 @@ export function computeCompactEditorMetrics(input: {
   readonly minRowHeight?: number;
 }): {
   readonly minimumEditorHeight: number;
+  readonly maxEditorHeight: number;
   readonly editorHeight: number;
   readonly isExpanded: boolean;
   readonly compactRowHeight: number;
@@ -116,7 +172,7 @@ export function computeCompactEditorMetrics(input: {
     input.inlineEditorMinHeight,
     Math.ceil(input.lineHeight) + 2 * input.inset,
   );
-  const maxEditorHeight = input.lineHeight * 4 + 2 * input.inset;
+  const maxEditorHeight = Math.ceil(input.lineHeight * 4) + 2 * input.inset;
   const expandedContentEditorHeight = Math.max(
     minimumEditorHeight,
     Math.min(maxEditorHeight, effectiveContentHeight + 2 * input.inset),
@@ -132,6 +188,7 @@ export function computeCompactEditorMetrics(input: {
   const targetRowHeight = isExpanded ? expandedRowHeight : compactRowHeight;
   return {
     minimumEditorHeight,
+    maxEditorHeight,
     editorHeight,
     isExpanded,
     compactRowHeight,
@@ -139,6 +196,43 @@ export function computeCompactEditorMetrics(input: {
     expandedRowHeight,
     targetRowHeight,
   };
+}
+
+/**
+ * Computes Android top/bottom content inset for a fixed max-height editor inside a clipping
+ * container. Keeps single-line placeholder/text vertically centered inside the compact pill
+ * without relying on `Gravity.CENTER_VERTICAL` (which would push text below the compact clip).
+ */
+export function computeAndroidEditorInset(input: {
+  readonly lineHeight: number;
+  readonly minimumEditorHeight: number;
+  readonly baseInset: number;
+  readonly isExpanded: boolean;
+}): number {
+  if (input.isExpanded) return input.baseInset;
+  return Math.max(input.baseInset, Math.round((input.minimumEditorHeight - input.lineHeight) / 2));
+}
+
+/**
+ * Filters native `onContentSizeChange` callbacks so typing along a single line does not commit
+ * React state on every character unless height changes or width crosses the compact-slot boundary.
+ */
+export function shouldCommitComposerContentSize(input: {
+  readonly previous: { readonly width: number; readonly height: number };
+  readonly next: { readonly width: number; readonly height: number };
+  readonly compactWidth: number;
+  readonly lineHeight: number;
+}): boolean {
+  const prevHeight = Math.max(0, input.previous.height);
+  const nextHeight = Math.max(0, input.next.height);
+  if (Math.abs(nextHeight - prevHeight) > 0.5) return true;
+  if (input.compactWidth <= 0) {
+    return Math.abs(Math.max(0, input.next.width) - Math.max(0, input.previous.width)) > 0.5;
+  }
+  if (nextHeight > input.lineHeight * 1.5) return false;
+  const wasOverflowing = input.previous.width > input.compactWidth;
+  const isOverflowing = input.next.width > input.compactWidth;
+  return wasOverflowing !== isOverflowing;
 }
 
 /**
@@ -271,4 +365,63 @@ export function shouldPulseKeyboardBackdrop(
   const wasSettled = previousProgress <= 0.001 || previousProgress >= 0.999;
   const isMoving = nextProgress > 0.001 && nextProgress < 0.999;
   return wasSettled && isMoving;
+}
+
+/**
+ * Settle delay (ms) before updating Android feed bottom inset after composer height springs.
+ * Long enough for the spring tail to finish settling so feed padding commits once per wrap
+ * instead of firing a mid-tail double ScrollView cascade.
+ */
+export const ANDROID_COMPOSER_INSET_SETTLE_MS = 420;
+
+/**
+ * Decides whether a composer overlay layout height change should commit to the feed inset
+ * immediately or wait for the Android height spring to settle.
+ */
+export function resolveComposerInsetCommitMode(input: {
+  readonly isAndroid: boolean;
+  readonly hasMeasuredOnce: boolean;
+  readonly previousHeight: number;
+  readonly nextHeight: number;
+}): "ignore" | "immediate" | "settle" {
+  if (!Number.isFinite(input.nextHeight)) return "ignore";
+  if (input.hasMeasuredOnce && Math.abs(input.previousHeight - input.nextHeight) < 0.5) {
+    return "ignore";
+  }
+  if (!input.isAndroid || !input.hasMeasuredOnce) {
+    return "immediate";
+  }
+  return "settle";
+}
+
+/**
+ * Decides whether a settled composer height change should commit React state in
+ * `ThreadDetailScreen`. On Android once initial height is recorded, feed and approval geometry
+ * already track SharedValues on the UI thread, so skipping React state commits when no React-only
+ * consumer is mounted avoids re-rendering the entire thread feed during typing wraps.
+ */
+export function shouldCommitComposerHeightState(input: {
+  readonly isAndroid: boolean;
+  readonly hasCommittedOnce: boolean;
+  readonly needsReactHeightState: boolean;
+}): boolean {
+  if (!input.isAndroid || !input.hasCommittedOnce) return true;
+  return input.needsReactHeightState;
+}
+
+/**
+ * Computes a strictly monotonic UI-thread vertical translation for the Android composer above the
+ * IME. Clamping `keyboardTranslation + openedOffset` at `0` keeps the composer planted while the
+ * keyboard rises across the bottom safe-area inset, then locks it 1:1 to the keyboard top edge
+ * with a constant gap (no premature lift or floating sink-down bounce).
+ */
+export function computeAndroidKeyboardStickyTranslateY(input: {
+  readonly keyboardTranslation: number;
+  readonly openedOffset: number;
+  readonly enabled: boolean;
+}): number {
+  "worklet";
+  if (!input.enabled || !Number.isFinite(input.keyboardTranslation)) return 0;
+  const safeOffset = Number.isFinite(input.openedOffset) ? Math.max(0, input.openedOffset) : 0;
+  return Math.min(0, input.keyboardTranslation + safeOffset);
 }

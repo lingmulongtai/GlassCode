@@ -340,10 +340,24 @@ export const voiceInputAtom = Atom.make((get) => {
     session.dismissAutoStopNotice();
     session.cancel();
   });
-  get.subscribe(composerDraftsAtom, () => {
-    session.reconcileDrafts();
-  });
+  let unsubscribeComposerDrafts: (() => void) | null = null;
+  const syncComposerDraftsSubscription = () => {
+    const hasPendingResults = session.getSnapshot().resultsByOwner.size > 0;
+    if (hasPendingResults && unsubscribeComposerDrafts === null) {
+      unsubscribeComposerDrafts = registry.subscribe(composerDraftsAtom, () => {
+        session.reconcileDrafts();
+      });
+    } else if (!hasPendingResults && unsubscribeComposerDrafts !== null) {
+      unsubscribeComposerDrafts();
+      unsubscribeComposerDrafts = null;
+    }
+  };
+  const unsubscribeSession = session.subscribe(syncComposerDraftsSubscription);
+  syncComposerDraftsSubscription();
   get.addFinalizer(() => {
+    unsubscribeSession();
+    unsubscribeComposerDrafts?.();
+    unsubscribeComposerDrafts = null;
     permission.dispose();
     session.dispose();
     recorder.release();

@@ -181,6 +181,25 @@ it("clears a pending dictation result when its composer draft is cleared", async
     // Clearing the draft via composerDraftsAtom automatically removes the result.
     registry.set(composerDraftsAtom, {});
     expect(session.getSnapshot().resultsByOwner.has("env:thread-1")).toBe(false);
+
+    // Once no pending dictation results remain, further draft keystrokes skip reconcileDrafts().
+    const reconcileSpy = vi.spyOn(session, "reconcileDrafts");
+    registry.set(composerDraftsAtom, { "env:thread-1": { text: "typing", attachments: [] } });
+    expect(reconcileSpy).not.toHaveBeenCalled();
+  } finally {
+    session.cancel();
+    registry.dispose();
+  }
+});
+
+it("does not reconcile composer draft edits while no dictation results exist", () => {
+  const registry = AtomRegistry.make();
+  const { session } = registry.get(voiceInputAtom);
+  const reconcileSpy = vi.spyOn(session, "reconcileDrafts");
+  try {
+    registry.set(composerDraftsAtom, { "env:thread-1": { text: "a", attachments: [] } });
+    registry.set(composerDraftsAtom, { "env:thread-1": { text: "ab", attachments: [] } });
+    expect(reconcileSpy).not.toHaveBeenCalled();
   } finally {
     session.cancel();
     registry.dispose();

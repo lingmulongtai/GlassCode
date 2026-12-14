@@ -5,9 +5,12 @@ vi.mock("react-native-reanimated", () => ({
 }));
 
 import {
+  ANDROID_COMPOSER_INSET_SETTLE_MS,
   COMPOSER_SPRING_CONFIG,
   DICTATION_SPRING_CONFIG,
   GLASS_BUBBLE_SPRING_CONFIG,
+  computeAndroidEditorInset,
+  computeAndroidKeyboardStickyTranslateY,
   computeCompactEditorMetrics,
   computeComposerCornerRadius,
   computeComposerSurfaceHeight,
@@ -15,6 +18,12 @@ import {
   computeGlassBubbleFrame,
   computeSwipeRevealWidth,
   computeToolbarReveal,
+  deriveComposerShellDraft,
+  resolveComposerInsetCommitMode,
+  resolveModelControlPrompt,
+  sameComposerShellDraft,
+  shouldCommitComposerContentSize,
+  shouldCommitComposerHeightState,
   shouldPulseKeyboardBackdrop,
 } from "./composerMotion";
 
@@ -29,7 +38,17 @@ describe("composerMotion", () => {
       expect(config.reduceMotion).toBe("system");
       expect(config.stiffness).toBeGreaterThan(200);
       expect(config.damping).toBeGreaterThan(15);
+      expect(config.energyThreshold).toBeGreaterThanOrEqual(1e-4);
     }
+  });
+
+  it("filters ordinary draft keystrokes out of the read-only model control prompt", () => {
+    expect(resolveModelControlPrompt("")).toBe("");
+    expect(resolveModelControlPrompt("Checking Android liquid glass composer")).toBe("");
+    expect(resolveModelControlPrompt("Please ultrathink about this")).toBe(
+      "Please ultrathink about this",
+    );
+    expect(resolveModelControlPrompt("ULTRATHINK mode")).toBe("ULTRATHINK mode");
   });
 
   it("computes total composer surface height from one unified sum without negative drift", () => {
@@ -132,8 +151,88 @@ describe("composerMotion", () => {
       expandedEditorBottom: 52,
     });
     expect(fourLineClamped.isExpanded).toBe(true);
+    expect(fourLineClamped.maxEditorHeight).toBe(22 * 4 + 12);
     expect(fourLineClamped.editorHeight).toBe(22 * 4 + 12);
     expect(fourLineClamped.expandedRowHeight).toBe(22 * 4 + 12 + 52);
+  });
+
+  it("centers compact Android single-line text via top inset and uses base inset when expanded", () => {
+    expect(
+      computeAndroidEditorInset({
+        lineHeight: 22,
+        minimumEditorHeight: 36,
+        baseInset: 6,
+        isExpanded: false,
+      }),
+    ).toBe(7);
+    expect(
+      computeAndroidEditorInset({
+        lineHeight: 22,
+        minimumEditorHeight: 36,
+        baseInset: 6,
+        isExpanded: true,
+      }),
+    ).toBe(6);
+    expect(
+      computeAndroidEditorInset({
+        lineHeight: 28,
+        minimumEditorHeight: 40,
+        baseInset: 6,
+        isExpanded: false,
+      }),
+    ).toBe(6);
+  });
+
+  it("ignores single-line width updates that do not cross the compact expand threshold", () => {
+    // Still compact: typing characters inside compact slot should not trigger React commits.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 40, height: 22 },
+        next: { width: 52, height: 22 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(false);
+
+    // Crossing compactWidth triggers expansion.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 144, height: 22 },
+        next: { width: 156, height: 22 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(true);
+
+    // Already expanded on line 1: further single-line width growth is ignored.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 156, height: 22 },
+        next: { width: 280, height: 22 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(false);
+
+    // Wrapping to line 2 always commits because height changed.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 156, height: 22 },
+        next: { width: 0, height: 44 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(true);
+
+    // Deleting back below compactWidth on line 1 commits so compact pill can collapse.
+    expect(
+      shouldCommitComposerContentSize({
+        previous: { width: 156, height: 22 },
+        next: { width: 120, height: 22 },
+        compactWidth: 150,
+        lineHeight: 22,
+      }),
+    ).toBe(true);
   });
 
   it("keeps editor text riding the growing top edge and snaps far edge to prevent rewrap", () => {
@@ -259,5 +358,175 @@ describe("composerMotion", () => {
     expect(shouldPulseKeyboardBackdrop(0.2, 0.4)).toBe(false);
     expect(shouldPulseKeyboardBackdrop(0.95, 1)).toBe(false);
     expect(shouldPulseKeyboardBackdrop(0, 0)).toBe(false);
+  });
+
+  it("keeps Android keyboard sticky translation strictly monotonic with constant gap", () => {
+    const openedOffset = 24;
+    // While the keyboard traverses the 24dp bottom inset, composer stays planted at 0.
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: 0,
+        openedOffset,
+        enabled: true,
+      }),
+    ).toBe(0);
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: -12,
+        openedOffset,
+        enabled: true,
+      }),
+    ).toBe(0);
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: -24,
+        openedOffset,
+        enabled: true,
+      }),
+    ).toBe(0);
+
+    // Once past the bottom inset, translation moves monotonically 1:1 with keyboard top.
+    const samples = [0, -10, -24, -40, -120, -240, -318].map((keyboardTranslation) =>
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation,
+        openedOffset,
+        enabled: true,
+      }),
+    );
+    for (let i = 1; i < samples.length; i += 1) {
+      expect(samples[i]!).toBeLessThanOrEqual(samples[i - 1]!);
+    }
+    expect(samples[samples.length - 1]).toBe(-294);
+
+    // Gap above keyboard stays identical across every engaged frame: (translateY - keyboardTranslation) == openedOffset.
+    for (const keyboardTranslation of [-24, -80, -180, -318]) {
+      const y = computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation,
+        openedOffset,
+        enabled: true,
+      });
+      expect(y - keyboardTranslation).toBe(openedOffset);
+    }
+
+    // Disabled or non-finite values stay safely at 0.
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: -318,
+        openedOffset,
+        enabled: false,
+      }),
+    ).toBe(0);
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: Number.NaN,
+        openedOffset,
+        enabled: true,
+      }),
+    ).toBe(0);
+  });
+
+  it("defers mid-spring Android composer inset updates until settle while keeping iOS and first layout immediate", () => {
+    expect(ANDROID_COMPOSER_INSET_SETTLE_MS).toBeGreaterThanOrEqual(200);
+    // First layout always commits immediately on Android so initial feed bottom padding is exact.
+    expect(
+      resolveComposerInsetCommitMode({
+        isAndroid: true,
+        hasMeasuredOnce: false,
+        previousHeight: 60,
+        nextHeight: 60,
+      }),
+    ).toBe("immediate");
+    // Sub-pixel jitter after first layout is ignored.
+    expect(
+      resolveComposerInsetCommitMode({
+        isAndroid: true,
+        hasMeasuredOnce: true,
+        previousHeight: 60,
+        nextHeight: 60.3,
+      }),
+    ).toBe("ignore");
+    // Android spring height changes settle before re-laying out the feed ScrollView.
+    expect(
+      resolveComposerInsetCommitMode({
+        isAndroid: true,
+        hasMeasuredOnce: true,
+        previousHeight: 60,
+        nextHeight: 112,
+      }),
+    ).toBe("settle");
+    // iOS behavior stays immediate on every change >= 0.5pt.
+    expect(
+      resolveComposerInsetCommitMode({
+        isAndroid: false,
+        hasMeasuredOnce: true,
+        previousHeight: 60,
+        nextHeight: 112,
+      }),
+    ).toBe("immediate");
+  });
+
+  it("keeps composer shell draft summary stable across plain-text keystrokes while surfacing commands, triggers, and ultrathink", () => {
+    const empty = deriveComposerShellDraft("");
+    const spaces = deriveComposerShellDraft("   ");
+    const first = deriveComposerShellDraft("Checking Android liquid glass");
+    const second = deriveComposerShellDraft("Checking Android liquid glass composer expansion");
+
+    expect(empty.hasText).toBe(false);
+    expect(empty.hasNonWhitespaceText).toBe(false);
+    expect(spaces.hasText).toBe(true);
+    expect(spaces.hasNonWhitespaceText).toBe(false);
+    expect(sameComposerShellDraft(empty, spaces)).toBe(false);
+
+    // Ordinary typing produces structurally equal summaries so the outer composer shell skips re-renders.
+    expect(sameComposerShellDraft(first, second)).toBe(true);
+    expect(first.localCommandText).toBe("");
+    expect(first.ultrathinkPrompt).toBe("");
+    expect(first.hasPotentialCommandTrigger).toBe(false);
+
+    // Slash commands, mentions, PR refs, currency/skill prefixes, and ultrathink surface immediately.
+    const slash = deriveComposerShellDraft("  /side check this");
+    expect(slash.localCommandText).toBe("  /side check this");
+    expect(slash.hasPotentialCommandTrigger).toBe(true);
+    expect(sameComposerShellDraft(second, slash)).toBe(false);
+
+    expect(deriveComposerShellDraft("see @src/app.ts").hasPotentialCommandTrigger).toBe(true);
+    expect(deriveComposerShellDraft("fix #42").hasPotentialCommandTrigger).toBe(true);
+    expect(deriveComposerShellDraft("run $review").hasPotentialCommandTrigger).toBe(true);
+    expect(deriveComposerShellDraft("use €skill").hasPotentialCommandTrigger).toBe(true);
+
+    const ultra = deriveComposerShellDraft("please ultrathink this");
+    expect(ultra.ultrathinkPrompt).toBe("please ultrathink this");
+    expect(sameComposerShellDraft(second, ultra)).toBe(false);
+  });
+
+  it("skips post-initial React composerHeight commits on Android when no React-only consumer is active", () => {
+    expect(
+      shouldCommitComposerHeightState({
+        isAndroid: true,
+        hasCommittedOnce: false,
+        needsReactHeightState: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCommitComposerHeightState({
+        isAndroid: true,
+        hasCommittedOnce: true,
+        needsReactHeightState: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCommitComposerHeightState({
+        isAndroid: true,
+        hasCommittedOnce: true,
+        needsReactHeightState: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCommitComposerHeightState({
+        isAndroid: false,
+        hasCommittedOnce: true,
+        needsReactHeightState: false,
+      }),
+    ).toBe(true);
   });
 });

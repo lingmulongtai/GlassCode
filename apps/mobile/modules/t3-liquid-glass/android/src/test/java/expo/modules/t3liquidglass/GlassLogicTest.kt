@@ -691,4 +691,606 @@ class GlassLogicTest {
     // When the pane cannot draw, the nested feed scope still backs the header.
     assertEquals(listOf(feed), select(header) { it !== pane })
   }
+
+  @Test
+  fun scrollTrackerIgnoresExternalScrollsAndDetectsInScopeScrollChanges() {
+    class FakeScrollNode(
+      val scrollable: Boolean,
+      var inScope: Boolean = true,
+      var scrollX: Int = 0,
+      var scrollY: Int = 0,
+      var firstChildTop: Int = 0,
+      var firstChildLeft: Int = 0,
+    )
+
+    val tracker = GlassScrollTracker<FakeScrollNode>(
+      isScrollable = { it.scrollable },
+      isStillInScope = { it.inScope },
+      scrollXOf = { it.scrollX },
+      scrollYOf = { it.scrollY },
+      firstChildTopOf = { it.firstChildTop },
+      firstChildLeftOf = { it.firstChildLeft },
+    )
+    val feedScroll = FakeScrollNode(scrollable = true)
+    val plainChild = FakeScrollNode(scrollable = false)
+    tracker.observeNode(plainChild)
+    tracker.observeNode(feedScroll)
+    assertEquals(1, tracker.trackedCount)
+
+    // Unrelated sibling scroll (e.g. composer EditText) does not change feedScroll's offsets.
+    assertFalse(tracker.consumeScrollChange())
+
+    // Scrolling the feed inside the scope triggers one update, then settles.
+    feedScroll.scrollY = 240
+    assertTrue(tracker.consumeScrollChange())
+    assertFalse(tracker.consumeScrollChange())
+
+    // RecyclerView-style child-top shifts are also detected.
+    feedScroll.firstChildTop = -48
+    assertTrue(tracker.consumeScrollChange())
+    assertFalse(tracker.consumeScrollChange())
+
+    // Detached scroll views are pruned automatically.
+    feedScroll.inScope = false
+    assertFalse(tracker.consumeScrollChange())
+    assertEquals(0, tracker.trackedCount)
+  }
+
+  @Test
+  fun scrollTrackerDetectsUnchangedScrollableShellAndInvalidatesOnRealChanges() {
+    class FakeScrollShell(
+      val scrollable: Boolean = true,
+      var inScope: Boolean = true,
+      var scrollX: Int = 0,
+      var scrollY: Int = 0,
+      var firstChildTop: Int = 0,
+      var firstChildLeft: Int = 0,
+      var firstChildHeight: Int = 4000,
+      var firstChildTranslationY: Float = 0f,
+      var width: Int = 1080,
+      var height: Int = 2400,
+      var paddingBottom: Int = 0,
+      var childCount: Int = 1,
+    )
+
+    val tracker = GlassScrollTracker<FakeScrollShell>(
+      isScrollable = { it.scrollable },
+      isStillInScope = { it.inScope },
+      scrollXOf = { it.scrollX },
+      scrollYOf = { it.scrollY },
+      firstChildTopOf = { it.firstChildTop },
+      firstChildLeftOf = { it.firstChildLeft },
+      firstChildHeightOf = { it.firstChildHeight },
+      firstChildTranslationYOf = { it.firstChildTranslationY },
+      widthOf = { it.width },
+      heightOf = { it.height },
+      paddingBottomOf = { it.paddingBottom },
+      childCountOf = { it.childCount },
+    )
+    val scrollView = FakeScrollShell()
+    // Unseen scroll views must not be skipped on their first invalidation.
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+
+    tracker.observeNode(scrollView)
+    // Scrollbar-fade invalidation with identical scroll/layout/child state is treated as unchanged.
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+
+    // Real scroll, inset padding, child translation, or child count changes invalidate the backdrop.
+    scrollView.scrollY = 48
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+    tracker.syncSnapshots()
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+
+    scrollView.paddingBottom = 180
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+    tracker.syncSnapshots()
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+
+    scrollView.firstChildTranslationY = 32f
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+    tracker.syncSnapshots()
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+
+    scrollView.childCount = 2
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+    tracker.syncSnapshots()
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+  }
+
+  @Test
+  fun dirtyBoundsOverlapFiltersOutUnrelatedTopHeaderSurfaces() {
+    val composerDirty = GlassIntRect(left = 0, top = 1166, right = 1080, bottom = 1580)
+    // Top header (y = 0..357 + bleed) does not overlap bottom composer dirtiness.
+    assertFalse(
+      T3GlassBackdropRegistry.glassRectOverlapsEntry(
+        bounds = composerDirty,
+        entryHasBounds = true,
+        entryLeft = -64,
+        entryTop = -64,
+        entryRight = 1144,
+        entryBottom = 421,
+      ),
+    )
+    // Composer surface itself overlaps the dirty bounds.
+    assertTrue(
+      T3GlassBackdropRegistry.glassRectOverlapsEntry(
+        bounds = composerDirty,
+        entryHasBounds = true,
+        entryLeft = -32,
+        entryTop = 1191,
+        entryRight = 1113,
+        entryBottom = 1565,
+      ),
+    )
+    // Full-scope dirty (null bounds) or consumers without measured bounds always match.
+    assertTrue(
+      T3GlassBackdropRegistry.glassRectOverlapsEntry(
+        bounds = null,
+        entryHasBounds = true,
+        entryLeft = 0,
+        entryTop = 0,
+        entryRight = 1080,
+        entryBottom = 357,
+      ),
+    )
+    assertTrue(
+      T3GlassBackdropRegistry.glassRectOverlapsEntry(
+        bounds = composerDirty,
+        entryHasBounds = false,
+        entryLeft = 0,
+        entryTop = 0,
+        entryRight = 1080,
+        entryBottom = 357,
+      ),
+    )
+  }
+
+  @Test
+  fun cachedOutputLayerPolicyRespectsEffectSizeCapsAndStationaryState() {
+    assertTrue(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = true))
+    assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = false))
+    assertFalse(canCacheGlassOutputLayer(width = 0, sliceHeight = 240, hasRenderEffect = true))
+    assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 0, hasRenderEffect = true))
+    assertFalse(
+      canCacheGlassOutputLayer(
+        width = MAX_CACHED_OUTPUT_LAYER_WIDTH + 1,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+      ),
+    )
+    assertFalse(
+      canCacheGlassOutputLayer(
+        width = 1020,
+        sliceHeight = MAX_CACHED_OUTPUT_LAYER_HEIGHT + 1,
+        hasRenderEffect = true,
+      ),
+    )
+    assertTrue(
+      shouldUseCachedGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+      ),
+    )
+    assertFalse(
+      shouldUseCachedGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+      ),
+    )
+    assertTrue(
+      shouldScheduleGlassOutputLayerPromotion(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        outputLayerActive = false,
+      ),
+    )
+    assertFalse(
+      shouldScheduleGlassOutputLayerPromotion(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+        outputLayerActive = false,
+      ),
+    )
+    assertFalse(
+      shouldScheduleGlassOutputLayerPromotion(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        outputLayerActive = true,
+      ),
+    )
+    assertFalse(
+      shouldScheduleGlassOutputLayerPromotion(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = false,
+        isStationaryDraw = false,
+        outputLayerActive = false,
+      ),
+    )
+    assertTrue(
+      shouldBakeCompositeGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        sliceTop = 0,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+      ),
+    )
+    assertFalse(
+      shouldBakeCompositeGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        sliceTop = 128,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+      ),
+    )
+    assertFalse(
+      shouldBakeCompositeGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        sliceTop = 0,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+      ),
+    )
+    assertTrue(GlassCornerRadiiPx(0f, 0f, 0f, 0f).isRectangular)
+    assertFalse(GlassCornerRadiiPx(0f, 12f, 0f, 0f).isRectangular)
+  }
+
+  @Test
+  fun backdropScrollContainerExcludesTextViewsAndBroadcastsOnlyUnscopedPublishes() {
+    assertFalse(
+      isBackdropScrollContainer(
+        isTextView = true,
+        isPlatformScrollView = false,
+        scrollX = 0,
+        scrollY = 48,
+        className = "expo.modules.t3composereditor.SelectionAwareEditText",
+      ),
+    )
+    assertTrue(
+      isBackdropScrollContainer(
+        isTextView = false,
+        isPlatformScrollView = true,
+        scrollX = 0,
+        scrollY = 0,
+        className = "com.facebook.react.views.scroll.ReactScrollView",
+      ),
+    )
+    assertTrue(
+      isBackdropScrollContainer(
+        isTextView = false,
+        isPlatformScrollView = false,
+        scrollX = 0,
+        scrollY = 0,
+        className = "androidx.recyclerview.widget.RecyclerView",
+      ),
+    )
+    assertFalse(
+      isBackdropScrollContainer(
+        isTextView = false,
+        isPlatformScrollView = false,
+        scrollX = 0,
+        scrollY = 0,
+        className = "com.facebook.react.views.view.ReactViewGroup",
+      ),
+    )
+
+    // Bounded dirty updates already delivered synchronously to intersecting surfaces in OnPreDraw
+    // skip broadcasting publishedSnapshotVersion to unrelated surfaces on the next frame.
+    assertFalse(
+      shouldBroadcastSnapshotPublish(
+        wasRecordedBefore = true,
+        boundedDirtyNotifiedBeforeDraw = true,
+        hasAsyncOnlyListeners = false,
+      ),
+    )
+    // First record, full-scope/transform updates, and async-only Compose consumers still broadcast.
+    assertTrue(
+      shouldBroadcastSnapshotPublish(
+        wasRecordedBefore = false,
+        boundedDirtyNotifiedBeforeDraw = true,
+        hasAsyncOnlyListeners = false,
+      ),
+    )
+    assertTrue(
+      shouldBroadcastSnapshotPublish(
+        wasRecordedBefore = true,
+        boundedDirtyNotifiedBeforeDraw = false,
+        hasAsyncOnlyListeners = false,
+      ),
+    )
+    assertTrue(
+      shouldBroadcastSnapshotPublish(
+        wasRecordedBefore = true,
+        boundedDirtyNotifiedBeforeDraw = true,
+        hasAsyncOnlyListeners = true,
+      ),
+    )
+  }
+
+  @Test
+  fun dirtyBoundsTargetWalksUpFromCollapsedZeroSizeDescendant() {
+    class FakeViewNode(
+      val width: Int,
+      val height: Int,
+      val parent: FakeViewNode? = null,
+    )
+
+    val scope = FakeViewNode(1080, 2400)
+    val bubbleContainer = FakeViewNode(126, 126, parent = scope)
+    val collapsedGlass = FakeViewNode(0, 0, parent = bubbleContainer)
+    val emptyRootChild = FakeViewNode(0, 0, parent = scope)
+
+    assertEquals(
+      bubbleContainer,
+      resolveNonEmptyDirtyBoundsTarget(
+        target = collapsedGlass,
+        root = scope,
+        hasArea = { it.width > 0 && it.height > 0 },
+        parentOf = { it.parent },
+      ),
+    )
+    assertEquals(
+      bubbleContainer,
+      resolveNonEmptyDirtyBoundsTarget(
+        target = bubbleContainer,
+        root = scope,
+        hasArea = { it.width > 0 && it.height > 0 },
+        parentOf = { it.parent },
+      ),
+    )
+    assertEquals(
+      null,
+      resolveNonEmptyDirtyBoundsTarget(
+        target = emptyRootChild,
+        root = scope,
+        hasArea = { it.width > 0 && it.height > 0 },
+        parentOf = { it.parent },
+      ),
+    )
+  }
+
+  @Test
+  fun scopeBeforeDrawRoleSeparatesInScopeAndExternalSnapshotConsumers() {
+    // In-scope-only invalidation must never invalidate external snapshot consumers (e.g. top header).
+    assertFalse(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = false,
+        notifySnapshots = false,
+        notifyInScope = true,
+        needsInScopeUpdates = false,
+      ),
+    )
+    assertTrue(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = true,
+        notifySnapshots = false,
+        notifyInScope = true,
+        needsInScopeUpdates = true,
+      ),
+    )
+    assertFalse(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = true,
+        notifySnapshots = false,
+        notifyInScope = true,
+        needsInScopeUpdates = false,
+      ),
+    )
+    // Snapshot-only recording notifies external consumers without forcing redundant in-scope updates.
+    assertTrue(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = false,
+        notifySnapshots = true,
+        notifyInScope = false,
+        needsInScopeUpdates = false,
+      ),
+    )
+    assertFalse(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = true,
+        notifySnapshots = true,
+        notifyInScope = false,
+        needsInScopeUpdates = true,
+      ),
+    )
+  }
+
+  @Test
+  fun sampleableContentScopesPrefersCoveringNestedScopeOverOuterAncestor() {
+    class FakeNode(val name: String, val parent: FakeNode? = null)
+
+    val root = FakeNode("root")
+    val paneScope = FakeNode("pane", parent = root)
+    val feedScope = FakeNode("feed", parent = paneScope)
+    val header = FakeNode("header", parent = root)
+    val scopes = listOf(paneScope, feedScope)
+
+    // When the nested feed scope completely covers the header, prefer feed so sibling updates
+    // in the outer pane scope (e.g. composer typing) do not dirty the header backdrop graph.
+    val settledHeader = sampleableContentScopes(
+      scopes = scopes,
+      containsConsumer = { hasAncestorNode(header, it) { node -> node.parent } },
+      isAncestorScope = { anc, sc -> hasAncestorNode(sc, anc) { node -> node.parent } },
+      canDraw = { true },
+      coversConsumer = { it === feedScope },
+    )
+    assertEquals(listOf(feedScope), settledHeader)
+
+    // During a horizontal push/pop transition where feed no longer covers the full header,
+    // seamlessly fall back to the outer pane scope so both incoming and outgoing pages refract.
+    val slidingHeader = sampleableContentScopes(
+      scopes = scopes,
+      containsConsumer = { hasAncestorNode(header, it) { node -> node.parent } },
+      isAncestorScope = { anc, sc -> hasAncestorNode(sc, anc) { node -> node.parent } },
+      canDraw = { true },
+      coversConsumer = { false },
+    )
+    assertEquals(listOf(paneScope), slidingHeader)
+
+    val full = GlassIntRect(0, 0, 1080, 2400)
+    val headerRect = GlassIntRect(0, 0, 1080, 357)
+    val sliding = GlassIntRect(24, 0, 1104, 2400)
+    assertTrue(full.contains(headerRect))
+    assertFalse(sliding.contains(headerRect))
+    assertFalse(GlassIntRect().contains(headerRect))
+  }
+
+  @Test
+  fun inScopeDirtySourceFilterRejectsSelfLaterDrawOrderAndNestedScopesEvenWithoutBounds() {
+    // Self-invalidation (e.g. output-layer promotion) never triggers in-scope dirtying even when
+    // the outer scope has no recorded snapshot display list or mapped bounds.
+    assertFalse(
+      matchesInScopeDirtySource(
+        isSameView = true,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = false,
+        consumerHasBounds = false,
+        boundsOverlap = false,
+      ),
+    )
+    // Sibling editor drawn after the glass backdrop (typing keystrokes) never dirties the backdrop.
+    assertFalse(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = true,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = false,
+        consumerHasBounds = true,
+        boundsOverlap = true,
+      ),
+    )
+    // Descendant covered by a nested feed scope never dirties outer-scope prior-sibling consumers.
+    assertFalse(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = true,
+        hasDirtyBounds = false,
+        consumerHasBounds = true,
+        boundsOverlap = true,
+      ),
+    )
+    // Real prior sibling overlapping the consumer still dirties it (with or without mapped bounds).
+    assertTrue(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = true,
+        consumerHasBounds = true,
+        boundsOverlap = true,
+      ),
+    )
+    assertTrue(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = false,
+        consumerHasBounds = true,
+        boundsOverlap = false,
+      ),
+    )
+    // Non-overlapping prior sibling with valid bounds is skipped cleanly.
+    assertFalse(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = true,
+        consumerHasBounds = true,
+        boundsOverlap = false,
+      ),
+    )
+  }
+
+  @Test
+  fun outputLayerUpdatesInPlaceForIsolatedBackdropChangesButDropsDuringBurstsAndResizes() {
+    // Stationary draw always uses cached output layer.
+    assertTrue(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 1080,
+        sliceHeight = 357,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+        effectMatches = true,
+        sameGeometryAsCachedLens = true,
+        elapsedSinceLastLensRecordMs = 0L,
+      ),
+    )
+    // One-shot content update (e.g. composer inset settle) updates stationary header/buttons in
+    // place without a second blur+AGSL pass 48ms later.
+    assertTrue(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 1080,
+        sliceHeight = 357,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        effectMatches = true,
+        sameGeometryAsCachedLens = true,
+        elapsedSinceLastLensRecordMs = OUTPUT_LAYER_BURST_WINDOW_MS,
+      ),
+    )
+    // Consecutive-frame scroll bursts drop the output layer until motion settles.
+    assertFalse(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 1080,
+        sliceHeight = 357,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        effectMatches = true,
+        sameGeometryAsCachedLens = true,
+        elapsedSinceLastLensRecordMs = 16L,
+      ),
+    )
+    // Resizing / morphing surfaces (e.g. composer height spring) drop the output layer.
+    assertFalse(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 1017,
+        sliceHeight = 289,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        effectMatches = false,
+        sameGeometryAsCachedLens = false,
+        elapsedSinceLastLensRecordMs = 500L,
+      ),
+    )
+    assertFalse(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 1017,
+        sliceHeight = 289,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        effectMatches = true,
+        sameGeometryAsCachedLens = false,
+        elapsedSinceLastLensRecordMs = 500L,
+      ),
+    )
+  }
 }
