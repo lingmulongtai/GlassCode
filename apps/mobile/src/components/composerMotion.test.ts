@@ -9,6 +9,7 @@ import {
   DICTATION_SPRING_CONFIG,
   GLASS_BUBBLE_SPRING_CONFIG,
   computeAndroidEditorInset,
+  computeAndroidKeyboardStickyTranslateY,
   computeCompactEditorMetrics,
   computeComposerCornerRadius,
   computeComposerSurfaceHeight,
@@ -341,5 +342,70 @@ describe("composerMotion", () => {
     expect(shouldPulseKeyboardBackdrop(0.2, 0.4)).toBe(false);
     expect(shouldPulseKeyboardBackdrop(0.95, 1)).toBe(false);
     expect(shouldPulseKeyboardBackdrop(0, 0)).toBe(false);
+  });
+
+  it("keeps Android keyboard sticky translation strictly monotonic with constant gap", () => {
+    const openedOffset = 24;
+    // While the keyboard traverses the 24dp bottom inset, composer stays planted at 0.
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: 0,
+        openedOffset,
+        enabled: true,
+      }),
+    ).toBe(0);
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: -12,
+        openedOffset,
+        enabled: true,
+      }),
+    ).toBe(0);
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: -24,
+        openedOffset,
+        enabled: true,
+      }),
+    ).toBe(0);
+
+    // Once past the bottom inset, translation moves monotonically 1:1 with keyboard top.
+    const samples = [0, -10, -24, -40, -120, -240, -318].map((keyboardTranslation) =>
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation,
+        openedOffset,
+        enabled: true,
+      }),
+    );
+    for (let i = 1; i < samples.length; i += 1) {
+      expect(samples[i]!).toBeLessThanOrEqual(samples[i - 1]!);
+    }
+    expect(samples[samples.length - 1]).toBe(-294);
+
+    // Gap above keyboard stays identical across every engaged frame: (translateY - keyboardTranslation) == openedOffset.
+    for (const keyboardTranslation of [-24, -80, -180, -318]) {
+      const y = computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation,
+        openedOffset,
+        enabled: true,
+      });
+      expect(y - keyboardTranslation).toBe(openedOffset);
+    }
+
+    // Disabled or non-finite values stay safely at 0.
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: -318,
+        openedOffset,
+        enabled: false,
+      }),
+    ).toBe(0);
+    expect(
+      computeAndroidKeyboardStickyTranslateY({
+        keyboardTranslation: Number.NaN,
+        openedOffset,
+        enabled: true,
+      }),
+    ).toBe(0);
   });
 });

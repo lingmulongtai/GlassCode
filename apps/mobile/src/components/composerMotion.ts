@@ -311,3 +311,20 @@ export function shouldPulseKeyboardBackdrop(
   const isMoving = nextProgress > 0.001 && nextProgress < 0.999;
   return wasSettled && isMoving;
 }
+
+/**
+ * Computes a strictly monotonic UI-thread vertical translation for the Android composer above the
+ * IME. Clamping `keyboardTranslation + openedOffset` at `0` keeps the composer planted while the
+ * keyboard rises across the bottom safe-area inset, then locks it 1:1 to the keyboard top edge
+ * with a constant gap (no premature lift or floating sink-down bounce).
+ */
+export function computeAndroidKeyboardStickyTranslateY(input: {
+  readonly keyboardTranslation: number;
+  readonly openedOffset: number;
+  readonly enabled: boolean;
+}): number {
+  "worklet";
+  if (!input.enabled || !Number.isFinite(input.keyboardTranslation)) return 0;
+  const safeOffset = Number.isFinite(input.openedOffset) ? Math.max(0, input.openedOffset) : 0;
+  return Math.min(0, input.keyboardTranslation + safeOffset);
+}
