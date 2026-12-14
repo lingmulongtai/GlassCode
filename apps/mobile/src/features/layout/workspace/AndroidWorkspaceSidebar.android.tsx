@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from "react";
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import {
@@ -29,6 +30,7 @@ import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
 import { WorkspaceSectionSidebar } from "./WorkspaceSectionSidebar";
 import { GitHubSlotSwitcher } from "./GitHubSlotSwitcher";
 import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
+import type { WorkspaceTab } from "./workspace-tabs-state";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 
 /** The Home route in the sidebar column: the selected tab's list. */
@@ -50,7 +52,61 @@ export function AndroidWorkspaceSidebar() {
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
     : 16;
-  const context = { ...controls, bottomClearance };
+  const context = useMemo(() => ({ ...controls, bottomClearance }), [controls, bottomClearance]);
+  const renderTab = useCallback(
+    (tab: WorkspaceTab) =>
+      tab === "threads" ? (
+        <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>
+          <WorkspaceThreadSidebar />
+        </AndroidHomeFabLayout>
+      ) : tab === "usage" || tab === "workflows" || tab === "github" ? (
+        <WorkspaceSectionSidebar tab={tab} />
+      ) : tab === "issues" ? (
+        <WorkspaceTabsContext value={context}>
+          <IssuesScreen
+            sidebar
+            selectedIssueKey={selectedIssue}
+            listHeaderTop={<GitHubSlotSwitcher active="issues" className="px-3 pt-1.5" />}
+            renderFrame={(filters, list) => (
+              <View className="flex-1 bg-transparent">
+                <ListSearchToolbar
+                  tab="issues"
+                  filters={filters}
+                  onRequestVisibility={revealPrimarySidebar}
+                />
+                <ScreenContent insetHorizontal>{list}</ScreenContent>
+              </View>
+            )}
+          />
+        </WorkspaceTabsContext>
+      ) : (
+        <WorkspaceTabsContext value={context}>
+          <PullRequestsScreen
+            sidebar
+            selectedPullRequestKey={selectedPullRequest}
+            listHeaderTop={<GitHubSlotSwitcher active="pullRequests" className="px-3 pt-1.5" />}
+            renderFrame={(filters, list) => (
+              <View className="flex-1 bg-transparent">
+                <ListSearchToolbar
+                  tab="pullRequests"
+                  filters={filters}
+                  onRequestVisibility={revealPrimarySidebar}
+                />
+                <ScreenContent insetHorizontal>{list}</ScreenContent>
+              </View>
+            )}
+          />
+        </WorkspaceTabsContext>
+      ),
+    [
+      context,
+      coveredByPage,
+      revealPrimarySidebar,
+      selectedIssue,
+      selectedPullRequest,
+      startNewTask,
+    ],
+  );
   if (enabled.length === 0) return <WorkspaceNoTabs />;
   return (
     <WorkspaceAppBarScope>
@@ -58,51 +114,7 @@ export function AndroidWorkspaceSidebar() {
         tabs={NAVIGATION_TAB_ORDER}
         preloadTabs={preloadTabs}
         selected={selectedTab}
-        renderTab={(tab) =>
-          tab === "threads" ? (
-            <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>
-              <WorkspaceThreadSidebar />
-            </AndroidHomeFabLayout>
-          ) : tab === "usage" || tab === "workflows" || tab === "github" ? (
-            <WorkspaceSectionSidebar tab={tab} />
-          ) : tab === "issues" ? (
-            <WorkspaceTabsContext value={context}>
-              <IssuesScreen
-                sidebar
-                selectedIssueKey={selectedIssue}
-                listHeaderTop={<GitHubSlotSwitcher active="issues" className="px-3 pt-1.5" />}
-                renderFrame={(filters, list) => (
-                  <View className="flex-1 bg-transparent">
-                    <ListSearchToolbar
-                      tab="issues"
-                      filters={filters}
-                      onRequestVisibility={revealPrimarySidebar}
-                    />
-                    <ScreenContent insetHorizontal>{list}</ScreenContent>
-                  </View>
-                )}
-              />
-            </WorkspaceTabsContext>
-          ) : (
-            <WorkspaceTabsContext value={context}>
-              <PullRequestsScreen
-                sidebar
-                selectedPullRequestKey={selectedPullRequest}
-                listHeaderTop={<GitHubSlotSwitcher active="pullRequests" className="px-3 pt-1.5" />}
-                renderFrame={(filters, list) => (
-                  <View className="flex-1 bg-transparent">
-                    <ListSearchToolbar
-                      tab="pullRequests"
-                      filters={filters}
-                      onRequestVisibility={revealPrimarySidebar}
-                    />
-                    <ScreenContent insetHorizontal>{list}</ScreenContent>
-                  </View>
-                )}
-              />
-            </WorkspaceTabsContext>
-          )
-        }
+        renderTab={renderTab}
       />
     </WorkspaceAppBarScope>
   );

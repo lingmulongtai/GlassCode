@@ -30,17 +30,36 @@ type PendingTabIntent = {
   readonly getRootState: () => NavigationState | undefined;
 };
 
+type TabTrackAnimatorListener = (tab: AndroidWorkspaceNavigationTab) => void;
+
 function createTabResetCoalescer() {
   let pending: PendingTabIntent | null = null;
+  let dispatchedTab: AndroidWorkspaceNavigationTab | null = null;
   let flushScheduled = false;
+  const trackAnimators = new Set<TabTrackAnimatorListener>();
   return {
     getPending: () => pending,
     setPending: (next: PendingTabIntent | null) => {
       pending = next;
     },
+    getDispatchedTab: () => dispatchedTab,
+    setDispatchedTab: (next: AndroidWorkspaceNavigationTab | null) => {
+      dispatchedTab = next;
+    },
     isFlushScheduled: () => flushScheduled,
     setFlushScheduled: (scheduled: boolean) => {
       flushScheduled = scheduled;
+    },
+    registerTrackAnimator: (listener: TabTrackAnimatorListener) => {
+      trackAnimators.add(listener);
+      return () => {
+        trackAnimators.delete(listener);
+      };
+    },
+    notifyTrackAnimators: (tab: AndroidWorkspaceNavigationTab) => {
+      for (const listener of trackAnimators) {
+        listener(tab);
+      }
     },
   };
 }
@@ -69,6 +88,8 @@ interface AndroidWorkspaceRoot {
       readonly getRootState: () => NavigationState | undefined;
     },
   ) => void;
+  /** Registers an immediate UI-thread track animator invoked synchronously on compact tab taps. */
+  readonly registerTabTrackAnimator: (listener: TabTrackAnimatorListener) => () => void;
 }
 
 const AndroidWorkspaceRootContext = createContext<AndroidWorkspaceRoot | null>(null);
@@ -108,16 +129,25 @@ function AndroidWorkspaceRootBridge(props: {
     const rootState = intent.getRootState();
     if (!rootState) {
       coalescer.setPending(null);
+      coalescer.setDispatchedTab(null);
       setPendingSelection(null);
       return;
     }
     if (!shouldDispatchAndroidWorkspaceTabReset(rootState, intent.tab, intent.usesSplitView)) {
+      const inFlightTab = coalescer.getDispatchedTab();
+      if (inFlightTab !== null && inFlightTab !== intent.tab) {
+        // An earlier reset for a different tab is still committing; keep `intent` alive so
+        // `useLayoutEffect` reconciles as soon as that reset commits.
+        return;
+      }
       coalescer.setPending(null);
+      coalescer.setDispatchedTab(null);
       setPendingSelection(null);
       return;
     }
     const targetNavTab: AndroidWorkspaceNavigationTab =
       !intent.usesSplitView && intent.tab === "settings" ? "threads" : intent.tab;
+    coalescer.setDispatchedTab(intent.tab);
     intent.dispatch({
       ...CommonActions.reset(
         androidWorkspaceTabNavigationState(rootState, targetNavTab, intent.usesSplitView),
@@ -130,8 +160,21 @@ function AndroidWorkspaceRootBridge(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles coalesced tab switches against committed React Navigation state
   useLayoutEffect(() => {
     const intent = coalescer.getPending();
-    if (!intent) return;
-    if (isAndroidWorkspaceTabSettled(props.state, intent.tab, intent.usesSplitView)) {
+    if (!intent) {
+      coalescer.setDispatchedTab(null);
+      return;
+    }
+    const inFlightTab = coalescer.getDispatchedTab();
+    if (
+      inFlightTab !== null &&
+      isAndroidWorkspaceTabSettled(props.state, inFlightTab, intent.usesSplitView)
+    ) {
+      coalescer.setDispatchedTab(null);
+    }
+    if (
+      coalescer.getDispatchedTab() === null &&
+      isAndroidWorkspaceTabSettled(props.state, intent.tab, intent.usesSplitView)
+    ) {
       coalescer.setPending(null);
       return;
     }
@@ -147,6 +190,7 @@ function AndroidWorkspaceRootBridge(props: {
     if (pendingSelection === null) return;
     const timer = setTimeout(() => {
       coalescer.setPending(null);
+      coalescer.setDispatchedTab(null);
       setPendingSelection(null);
     }, 1_000);
     return () => clearTimeout(timer);
@@ -154,6 +198,11 @@ function AndroidWorkspaceRootBridge(props: {
 
   const selectNavigationTab: AndroidWorkspaceRoot["selectNavigationTab"] = (tab, options) => {
     const compact = !options.usesSplitView;
+    if (compact) {
+      // Kick off the UI-thread track spring immediately before React reconciles so the page slides
+      // in lockstep with the native floating pill.
+      coalescer.notifyTrackAnimators(tab);
+    }
     if (tab === "settings") {
       if (compact) setCompactSettingsTab(true);
     } else {
@@ -167,7 +216,7 @@ function AndroidWorkspaceRootBridge(props: {
       tab,
       options.usesSplitView,
     );
-    if (!needsReset && coalescer.getPending() === null) {
+    if (!needsReset && coalescer.getPending() === null && coalescer.getDispatchedTab() === null) {
       return;
     }
 
@@ -198,6 +247,7 @@ function AndroidWorkspaceRootBridge(props: {
     settingsPage,
     pendingTab,
     selectNavigationTab,
+    registerTabTrackAnimator: coalescer.registerTrackAnimator,
   };
 
   return <AndroidWorkspaceRootContext value={root}>{props.children}</AndroidWorkspaceRootContext>;

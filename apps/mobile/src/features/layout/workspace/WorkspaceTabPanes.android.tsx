@@ -1,7 +1,11 @@
 import {
+  memo,
+  useCallback,
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -37,6 +41,7 @@ import {
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../../home/home-launch-splash";
 import { useOptionalLiquidGlass } from "../../liquid-glass/LiquidGlassProvider";
+import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import {
   resolveMountedTrackTabIndices,
   resolveWorkspaceTabSpring,
@@ -93,6 +98,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
 
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const isScreenFocused = useOptionalScreenFocused();
+  const androidRoot = useAndroidWorkspaceRoot();
+  const imperativeTargetIndexRef = useRef<number | null>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   const widthSv = useSharedValue(0);
   const progressSv = useSharedValue(selectedIndex);
@@ -146,15 +153,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     if (props.selected.length > 0) pulseNativeGlassBackdrop(360);
   }, [props.selected, props.swipeEnabled]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives continuous spring slide on programmatic tab switches before paint so the track moves with the native pill
-  useLayoutEffect(() => {
+  const driveTrackToIndex = useEffectEvent((targetIndex: number) => {
     if (!props.swipeEnabled) return;
-    if (pendingSwipeTargetSv.get() === selectedIndex) {
-      pendingSwipeTargetSv.set(-1);
-      return;
-    }
-    pendingSwipeTargetSv.set(-1);
-    const distance = Math.abs(progressSv.get() - selectedIndex);
+    const distance = Math.abs(progressSv.get() - targetIndex);
     if (distance === 0) return;
 
     const pulseDuration = scaleAnimationDuration(
@@ -165,7 +166,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
 
     if (reduceMotion) {
       cancelAnimation(progressSv);
-      progressSv.set(selectedIndex);
+      progressSv.set(targetIndex);
       trackOpacitySv.set(0.72);
       trackOpacitySv.set(
         withTiming(1, {
@@ -179,21 +180,44 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
 
     trackOpacitySv.set(1);
     progressSv.set(
-      withSpring(selectedIndex, {
+      withSpring(targetIndex, {
         ...tabSpring,
         reduceMotion: ReduceMotion.Never,
       }),
     );
-  }, [
-    animationSpeed,
-    pendingSwipeTargetSv,
-    progressSv,
-    props.swipeEnabled,
-    reduceMotion,
-    selectedIndex,
-    tabSpring,
-    trackOpacitySv,
-  ]);
+  });
+
+  const handleImperativeTabSelect = useEffectEvent((tab: string) => {
+    if (!props.swipeEnabled) return;
+    const nextIndex = trackTabs.indexOf(tab as Tab);
+    if (nextIndex < 0) return;
+    pendingSwipeTargetSv.set(-1);
+    imperativeTargetIndexRef.current = nextIndex;
+    driveTrackToIndex(nextIndex);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to immediate native-pill tab selection so the track spring starts before React reconciles
+  useEffect(() => {
+    if (!props.swipeEnabled || !androidRoot) return;
+    return androidRoot.registerTabTrackAnimator(handleImperativeTabSelect);
+  }, [androidRoot, props.swipeEnabled]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives continuous spring slide on programmatic tab switches when not already started imperatively
+  useLayoutEffect(() => {
+    if (!props.swipeEnabled) return;
+    if (pendingSwipeTargetSv.get() === selectedIndex) {
+      pendingSwipeTargetSv.set(-1);
+      imperativeTargetIndexRef.current = null;
+      return;
+    }
+    pendingSwipeTargetSv.set(-1);
+    if (imperativeTargetIndexRef.current === selectedIndex) {
+      imperativeTargetIndexRef.current = null;
+      return;
+    }
+    imperativeTargetIndexRef.current = null;
+    driveTrackToIndex(selectedIndex);
+  }, [pendingSwipeTargetSv, props.swipeEnabled, selectedIndex]);
 
   const publishPosition = (value: number) => {
     if (props.swipeEnabled) {
@@ -393,7 +417,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
               style={[StyleSheet.absoluteFill, { opacity: active ? 1 : 0, zIndex: active ? 1 : 0 }]}
               pointerEvents={active ? "auto" : "none"}
             >
-              <WorkspaceTabPane
+              <MemoWorkspaceTabPane
                 tab={tab}
                 active={active}
                 frozen={false}
@@ -454,7 +478,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
                 }
               >
                 {mounted ? (
-                  <WorkspaceTabPane
+                  <MemoWorkspaceTabPane
                     tab={tab}
                     active={isActive}
                     frozen={false}
@@ -471,6 +495,26 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   );
 }
 
+function WorkspaceTabPaneBody<Tab extends string>(props: {
+  readonly tab: Tab;
+  readonly deferredActive: boolean;
+  readonly isActive: () => boolean;
+  readonly frozen: boolean;
+  readonly renderTab: (tab: Tab) => ReactNode;
+}) {
+  const activity = useMemo(
+    () => ({ active: props.deferredActive, isActive: props.isActive }),
+    [props.deferredActive, props.isActive],
+  );
+  return (
+    <NativeWorkspaceTabActivityContext value={activity}>
+      <Freeze freeze={props.frozen}>{props.renderTab(props.tab)}</Freeze>
+    </NativeWorkspaceTabActivityContext>
+  );
+}
+
+const MemoWorkspaceTabPaneBody = memo(WorkspaceTabPaneBody) as typeof WorkspaceTabPaneBody;
+
 function WorkspaceTabPane<Tab extends string>(props: {
   readonly tab: Tab;
   readonly active: boolean;
@@ -479,24 +523,30 @@ function WorkspaceTabPane<Tab extends string>(props: {
   readonly renderTab: (tab: Tab) => ReactNode;
 }) {
   // Defer heavy per-tab activity context updates so the urgent commit immediately starts the
-  // UI-thread track spring in lockstep with the native glass pill.
+  // UI-thread track spring in lockstep with the native glass pill without re-rendering every pane.
   const deferredActive = useDeferredValue(props.active);
   const activeRef = useRef(props.active);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes active flag for tab switch cleanups
   useLayoutEffect(() => {
     activeRef.current = props.active;
   }, [props.active]);
-  const activity = { active: deferredActive, isActive: () => activeRef.current };
+  const isActive = useCallback(() => activeRef.current, []);
   return (
-    <NativeWorkspaceTabActivityContext value={activity}>
-      <View
-        style={[StyleSheet.absoluteFill, props.hidden ? styles.hiddenPane : null]}
-        pointerEvents={props.active ? "auto" : "none"}
-        importantForAccessibility={props.active ? "auto" : "no-hide-descendants"}
-        accessibilityElementsHidden={!props.active}
-      >
-        <Freeze freeze={props.frozen}>{props.renderTab(props.tab)}</Freeze>
-      </View>
-    </NativeWorkspaceTabActivityContext>
+    <View
+      style={[StyleSheet.absoluteFill, props.hidden ? styles.hiddenPane : null]}
+      pointerEvents={props.active ? "auto" : "none"}
+      importantForAccessibility={props.active ? "auto" : "no-hide-descendants"}
+      accessibilityElementsHidden={!props.active}
+    >
+      <MemoWorkspaceTabPaneBody
+        tab={props.tab}
+        deferredActive={deferredActive}
+        isActive={isActive}
+        frozen={props.frozen}
+        renderTab={props.renderTab}
+      />
+    </View>
   );
 }
+
+const MemoWorkspaceTabPane = memo(WorkspaceTabPane) as typeof WorkspaceTabPane;

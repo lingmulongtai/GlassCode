@@ -4,7 +4,7 @@ import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
-import { use, useMemo, type ReactNode } from "react";
+import { use, useCallback, useMemo, type ReactNode } from "react";
 import { Keyboard, View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
@@ -127,49 +127,57 @@ function WorkspaceRoot() {
     },
   );
 
-  const renderPane = (paneTab: AndroidWorkspaceNavigationTab) =>
-    paneTab === "settings" ? (
-      <SettingsListScreen sidebar={false} selected={null} workspaceRoot />
-    ) : paneTab === "threads" ? (
-      <HomeRouteScreen />
-    ) : paneTab === "usage" || paneTab === "workflows" || paneTab === "github" ? (
-      <WorkspacePageFrame width={workspacePageWidth ?? null}>
-        <WorkspaceExtraTab tab={paneTab} />
-      </WorkspacePageFrame>
-    ) : layout.usesSplitView ? (
-      <>
-        <NativeStackScreenOptions options={{ headerShown: false }} />
-        <AppBar
-          embedded
-          title={
-            adjacentSidebar
-              ? ""
-              : paneTab === "issues"
-                ? gt("Issues", { $context: "screen title, list of issues" })
-                : gt("Pull requests")
-          }
-        />
-        <WorkspaceEmptyDetail tab={paneTab} />
-      </>
-    ) : paneTab === "issues" ? (
-      <IssuesScreen
-        renderFrame={(filters, list) => (
-          <>
-            <ListSearchToolbar tab="issues" filters={filters} />
-            <ScreenContent>{list}</ScreenContent>
-          </>
-        )}
-      />
-    ) : (
-      <PullRequestsScreen
-        renderFrame={(filters, list) => (
-          <>
-            <ListSearchToolbar tab="pullRequests" filters={filters} />
-            <ScreenContent>{list}</ScreenContent>
-          </>
-        )}
-      />
-    );
+  const renderTab = useCallback(
+    (paneTab: AndroidWorkspaceNavigationTab) => (
+      <WorkspaceTabsContext value={panes[paneTab].context}>
+        <SafeAreaInsetsContext value={panes[paneTab].insets}>
+          {paneTab === "settings" ? (
+            <SettingsListScreen sidebar={false} selected={null} workspaceRoot />
+          ) : paneTab === "threads" ? (
+            <HomeRouteScreen />
+          ) : paneTab === "usage" || paneTab === "workflows" || paneTab === "github" ? (
+            <WorkspacePageFrame width={workspacePageWidth ?? null}>
+              <WorkspaceExtraTab tab={paneTab} />
+            </WorkspacePageFrame>
+          ) : layout.usesSplitView ? (
+            <>
+              <NativeStackScreenOptions options={{ headerShown: false }} />
+              <AppBar
+                embedded
+                title={
+                  adjacentSidebar
+                    ? ""
+                    : paneTab === "issues"
+                      ? gt("Issues", { $context: "screen title, list of issues" })
+                      : gt("Pull requests")
+                }
+              />
+              <WorkspaceEmptyDetail tab={paneTab} />
+            </>
+          ) : paneTab === "issues" ? (
+            <IssuesScreen
+              renderFrame={(filters, list) => (
+                <>
+                  <ListSearchToolbar tab="issues" filters={filters} />
+                  <ScreenContent>{list}</ScreenContent>
+                </>
+              )}
+            />
+          ) : (
+            <PullRequestsScreen
+              renderFrame={(filters, list) => (
+                <>
+                  <ListSearchToolbar tab="pullRequests" filters={filters} />
+                  <ScreenContent>{list}</ScreenContent>
+                </>
+              )}
+            />
+          )}
+        </SafeAreaInsetsContext>
+      </WorkspaceTabsContext>
+    ),
+    [adjacentSidebar, gt, layout.usesSplitView, panes, workspacePageWidth],
+  );
 
   return (
     <AndroidTabPagerProvider>
@@ -195,13 +203,7 @@ function WorkspaceRoot() {
                 swipeEnabled={compact && searchResting === true}
                 selected={activeTab}
                 onSelectTab={handleSelectPaneTab}
-                renderTab={(paneTab) => (
-                  <WorkspaceTabsContext value={panes[paneTab].context}>
-                    <SafeAreaInsetsContext value={panes[paneTab].insets}>
-                      {renderPane(paneTab)}
-                    </SafeAreaInsetsContext>
-                  </WorkspaceTabsContext>
-                )}
+                renderTab={renderTab}
               />
             </WorkspaceAppBarScope>
           )}
