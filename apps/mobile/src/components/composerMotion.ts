@@ -395,6 +395,21 @@ export function resolveComposerInsetCommitMode(input: {
 }
 
 /**
+ * Decides whether a settled composer height change should commit React state in
+ * `ThreadDetailScreen`. On Android once initial height is recorded, feed and approval geometry
+ * already track SharedValues on the UI thread, so skipping React state commits when no React-only
+ * consumer is mounted avoids re-rendering the entire thread feed during typing wraps.
+ */
+export function shouldCommitComposerHeightState(input: {
+  readonly isAndroid: boolean;
+  readonly hasCommittedOnce: boolean;
+  readonly needsReactHeightState: boolean;
+}): boolean {
+  if (!input.isAndroid || !input.hasCommittedOnce) return true;
+  return input.needsReactHeightState;
+}
+
+/**
  * Computes a strictly monotonic UI-thread vertical translation for the Android composer above the
  * IME. Clamping `keyboardTranslation + openedOffset` at `0` keeps the composer planted while the
  * keyboard rises across the bottom safe-area inset, then locks it 1:1 to the keyboard top edge

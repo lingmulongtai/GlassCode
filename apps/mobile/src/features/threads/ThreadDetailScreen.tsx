@@ -134,6 +134,7 @@ import {
   ANDROID_COMPOSER_INSET_SETTLE_MS,
   computeAndroidKeyboardStickyTranslateY,
   resolveComposerInsetCommitMode,
+  shouldCommitComposerHeightState,
   shouldPulseKeyboardBackdrop,
 } from "../../components/composerMotion";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
@@ -590,27 +591,6 @@ function ThreadDetailBody(
   // each frame would re-render the whole screen for the length of the animation.
   const composerHeightSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSettledComposerHeightRef = useRef<number | null>(null);
-  const handleComposerHeightChange = (height: number) => {
-    const rounded = Math.round(height);
-    if (lastSettledComposerHeightRef.current === null) {
-      lastSettledComposerHeightRef.current = rounded;
-      setComposerHeight((current) => current ?? rounded);
-      return;
-    }
-    if (Math.abs(rounded - lastSettledComposerHeightRef.current) < 1) {
-      if (composerHeightSettle.current !== null) {
-        clearTimeout(composerHeightSettle.current);
-        composerHeightSettle.current = null;
-      }
-      return;
-    }
-    if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
-    composerHeightSettle.current = setTimeout(() => {
-      composerHeightSettle.current = null;
-      lastSettledComposerHeightRef.current = rounded;
-      setComposerHeight((current) => (current === rounded ? current : rounded));
-    }, COMPOSER_HEIGHT_SETTLE_MS);
-  };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
@@ -1225,12 +1205,14 @@ function ThreadDetailBody(
     flexGrow: 0,
   }));
   // Questions overlay the composer on iOS; an approval sits above it, so it gives up its height.
+  const composerOverlapHeightSv = useSharedValue(composerOverlapHeight);
   const approvalHeightStyle = useAnimatedStyle(() => ({
     maxHeight: derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      composerOverlapHeight,
+      composerOverlapHeight:
+        Platform.OS === "android" ? composerOverlapHeightSv.value : composerOverlapHeight,
     }),
     flexGrow: 0,
   }));
@@ -1238,6 +1220,43 @@ function ThreadDetailBody(
   // whatever room they leave below the header. Measured only while it is open
   // so typing in the composer does not re-render the screen.
   const usageLimitsOpen = usageLimitsReport !== null && activeUserInputRequestId === null;
+  const needsComposerHeightState = Boolean(
+    props.draftMode ||
+    usageLimitsOpen ||
+    contentPresentationKind !== "ready" ||
+    props.selectedThreadFeed.length === 0,
+  );
+  const handleComposerHeightChange = (height: number) => {
+    const rounded = Math.round(height);
+    if (lastSettledComposerHeightRef.current === null) {
+      lastSettledComposerHeightRef.current = rounded;
+      composerOverlapHeightSv.set(rounded);
+      setComposerHeight((current) => current ?? rounded);
+      return;
+    }
+    if (Math.abs(rounded - lastSettledComposerHeightRef.current) < 1) {
+      if (composerHeightSettle.current !== null) {
+        clearTimeout(composerHeightSettle.current);
+        composerHeightSettle.current = null;
+      }
+      return;
+    }
+    if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
+    composerHeightSettle.current = setTimeout(() => {
+      composerHeightSettle.current = null;
+      lastSettledComposerHeightRef.current = rounded;
+      composerOverlapHeightSv.set(rounded);
+      if (
+        shouldCommitComposerHeightState({
+          isAndroid: Platform.OS === "android",
+          hasCommittedOnce: true,
+          needsReactHeightState: needsComposerHeightState,
+        })
+      ) {
+        setComposerHeight((current) => (current === rounded ? current : rounded));
+      }
+    }, COMPOSER_HEIGHT_SETTLE_MS);
+  };
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
     if (!questionInFlow) onComposerLayout(event);

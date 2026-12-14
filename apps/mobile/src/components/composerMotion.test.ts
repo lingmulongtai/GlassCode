@@ -23,6 +23,7 @@ import {
   resolveModelControlPrompt,
   sameComposerShellDraft,
   shouldCommitComposerContentSize,
+  shouldCommitComposerHeightState,
   shouldPulseKeyboardBackdrop,
 } from "./composerMotion";
 
@@ -496,5 +497,36 @@ describe("composerMotion", () => {
     const ultra = deriveComposerShellDraft("please ultrathink this");
     expect(ultra.ultrathinkPrompt).toBe("please ultrathink this");
     expect(sameComposerShellDraft(second, ultra)).toBe(false);
+  });
+
+  it("skips post-initial React composerHeight commits on Android when no React-only consumer is active", () => {
+    expect(
+      shouldCommitComposerHeightState({
+        isAndroid: true,
+        hasCommittedOnce: false,
+        needsReactHeightState: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCommitComposerHeightState({
+        isAndroid: true,
+        hasCommittedOnce: true,
+        needsReactHeightState: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCommitComposerHeightState({
+        isAndroid: true,
+        hasCommittedOnce: true,
+        needsReactHeightState: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCommitComposerHeightState({
+        isAndroid: false,
+        hasCommittedOnce: true,
+        needsReactHeightState: false,
+      }),
+    ).toBe(true);
   });
 });
