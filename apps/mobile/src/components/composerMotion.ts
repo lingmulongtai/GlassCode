@@ -10,7 +10,7 @@ export const COMPOSER_SPRING_CONFIG: WithSpringConfig = {
   stiffness: 420,
   mass: 0.8,
   overshootClamping: true,
-  energyThreshold: 4e-4,
+  energyThreshold: 1.2e-3,
   reduceMotion: ReduceMotion.System,
 };
 
@@ -369,10 +369,10 @@ export function shouldPulseKeyboardBackdrop(
 
 /**
  * Settle delay (ms) before updating Android feed bottom inset after composer height springs.
- * Aligned with `COMPOSER_HEIGHT_SETTLE_MS` (320ms) so feed padding and overlay height settle
- * together in one pass instead of triggering two staggered ScrollView layout/backdrop cascades.
+ * Long enough for the spring tail to finish settling so feed padding commits once per wrap
+ * instead of firing a mid-tail double ScrollView cascade.
  */
-export const ANDROID_COMPOSER_INSET_SETTLE_MS = 320;
+export const ANDROID_COMPOSER_INSET_SETTLE_MS = 420;
 
 /**
  * Decides whether a composer overlay layout height change should commit to the feed inset

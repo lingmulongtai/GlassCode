@@ -263,6 +263,13 @@ const INLINE_EDITOR_HEIGHT = 36;
 const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
 const ANDROID_CLIP_BASE_STYLE = { overflow: "hidden" } as const;
 const ANDROID_GLASS_BASE_STYLE = { position: "absolute", top: 0, left: 0, right: 0 } as const;
+const ANDROID_GLASS_FILL_STYLE = {
+  position: "absolute",
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0,
+} as const;
 const ANDROID_EXTERNAL_CONTENT_STYLE = {
   flex: 1,
   borderRadius: 0,
@@ -273,20 +280,16 @@ interface AndroidComposerGlassBackdropProps {
   readonly compactRadius: number;
   readonly isDark: boolean;
   readonly fallbackColor: string;
-  readonly heightValue: SharedValue<number>;
   readonly animatedBorderRadius: SharedValue<number>;
 }
 
 // Isolated from `props.children` so per-keystroke editor renders do not re-render GlassSurface.
+// Anchored to `inset: 0` inside the height-animated clip so Yoga sizes it in the same layout pass
+// without a second Reanimated height worklet.
 const AndroidComposerGlassBackdrop = memo(function AndroidComposerGlassBackdrop(
   props: AndroidComposerGlassBackdropProps,
 ) {
-  const heightValue = props.heightValue;
   const animatedBorderRadius = props.animatedBorderRadius;
-  const androidGlassStyle = useAnimatedStyle(() => {
-    const h = heightValue.value;
-    return h > 0 ? { height: h, bottom: undefined } : { bottom: 0 };
-  });
   const androidGlassAnimatedProps = useAnimatedProps(() => ({
     cornerRadius: animatedBorderRadius.value,
   }));
@@ -311,7 +314,7 @@ const AndroidComposerGlassBackdrop = memo(function AndroidComposerGlassBackdrop(
       fallbackClassName="border border-composer-border"
       glassEffectStyle="regular"
       pointerEvents="none"
-      style={[ANDROID_GLASS_BASE_STYLE, androidGlassStyle]}
+      style={ANDROID_GLASS_FILL_STYLE}
     >
       {null}
     </AnimatedGlassSurface>
@@ -401,7 +404,6 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
         compactRadius={compactRadius}
         isDark={isDark}
         fallbackColor={colors["--color-composer-surface"]}
-        heightValue={activeHeight}
         animatedBorderRadius={animatedBorderRadius}
       />
       <Animated.View
