@@ -1,5 +1,5 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { act, memo, type ReactNode } from "react";
+import { act, memo, use, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -131,6 +131,7 @@ import {
   type AndroidSettingsStackEntry,
 } from "../../features/settings/android-settings-stack-context";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { GlassHeaderTopInsetContext } from "./GlassHeaderOverlayContext";
 import {
   useHasOuterWorkspaceAppBarScope,
   WorkspaceAppBar,
@@ -565,4 +566,39 @@ it("renders labelled pill header actions and updates when the label changes", ()
     '[data-testid="workspace-app-bar-host"] button[aria-label="Running on Desktop. Switch machine"]',
   ) as HTMLButtonElement | null;
   expect(updated?.textContent).toBe("Desktop");
+});
+
+it("reserves the hosted header top inset from frame 0 before any screen registers its bar", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const observedInsets: number[] = [];
+  function InsetProbe() {
+    const inset = use(GlassHeaderTopInsetContext);
+    observedInsets.push(inset);
+    return <span data-testid="inset">{inset}</span>;
+  }
+
+  act(() =>
+    root.render(
+      <WorkspaceAppBarScope enabled>
+        <InsetProbe />
+      </WorkspaceAppBarScope>,
+    ),
+  );
+
+  // insets.top is mocked as 24 -> Math.max(24, 12) + 84 = 108 on the very first render.
+  expect(observedInsets[0]).toBe(108);
+
+  act(() =>
+    root.render(
+      <WorkspaceAppBarScope enabled={false}>
+        <InsetProbe />
+      </WorkspaceAppBarScope>,
+    ),
+  );
+  expect(observedInsets[observedInsets.length - 1]).toBe(0);
 });

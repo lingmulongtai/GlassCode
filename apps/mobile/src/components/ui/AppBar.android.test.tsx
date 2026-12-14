@@ -60,6 +60,7 @@ vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () =
 
 import { AppBar } from "./AppBar.android";
 import { BottomSheetContext } from "./BottomSheetContext";
+import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
 
 const roots: Root[] = [];
 
@@ -149,6 +150,35 @@ it("omits GlassSurface for an active search bar inside a bottom sheet", () => {
             onChangeText: () => {},
           }}
         />
+      </BottomSheetContext>,
+    ),
+  );
+
+  expect(glassSurfaceSpy).not.toHaveBeenCalled();
+});
+
+it("omits GlassSurface for an active search bar inside PaneSheetChromeContext when BottomSheetContext is reset", () => {
+  useIsFocusedMock.mockReturnValueOnce(true);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  act(() =>
+    root.render(
+      <BottomSheetContext value={false}>
+        <PaneSheetChromeContext value>
+          <AppBar
+            title="Files"
+            search={{
+              active: true,
+              value: "git",
+              placeholder: "Search files",
+              onChangeText: () => {},
+            }}
+          />
+        </PaneSheetChromeContext>
       </BottomSheetContext>,
     ),
   );

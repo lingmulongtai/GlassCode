@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -9,36 +9,52 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
   cancelAnimation,
   Easing,
+  ReduceMotion,
   runOnJS,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { BottomSheetContext } from "./BottomSheetContext";
 import {
   canExpandFitSheet,
   clampFitSheetHeight,
+  FIT_SHEET_MORPH_EPSILON,
+  FIT_SHEET_MORPH_SPRING,
+  FIT_SHEET_SNAP_SPRING,
+  fitSheetAvailableMaxHeight,
+  fitSheetHeightVelocity,
   fitSheetMaxHeight,
+  resolveFitSheetNaturalHeight,
   resolveFitSheetSnapTarget,
 } from "./fitSheetDrag";
 import { fitSheetBottomInset, type FitSheetProps } from "./FitSheet.types";
 import { GlassSurface } from "./GlassSurface";
+import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { ScreenContent } from "./ScreenContent";
 import { resolveAndroidSheetGlassScrimColor } from "./sheetGlassScrim";
 import { useHeaderCornerRadius } from "./splitHeaderCorners";
 export type { FitSheetProps } from "./FitSheet.types";
 
-const SNAP_TIMING = {
-  duration: 220,
-  easing: Easing.out(Easing.cubic),
+const REDUCED_MOTION_TIMING = {
+  duration: 120,
+  easing: Easing.out(Easing.quad),
+  reduceMotion: ReduceMotion.Never,
 } as const;
+
+function pulseSheetBackdrop(durationMs: number) {
+  pulseNativeGlassBackdrop(durationMs);
+}
 
 type FitSheetPhase = "fit" | "dragging" | "expanded";
 
@@ -56,38 +72,121 @@ export function FitSheet({
 }: FitSheetProps) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const maxHeight = fitSheetMaxHeight(windowHeight);
+  const keyboardHeight = useKeyboardState((state) =>
+    avoidsKeyboard && state.isVisible ? state.height : 0,
+  );
+  const containerMaxHeight = fitSheetMaxHeight(windowHeight);
+  const maxHeight = fitSheetAvailableMaxHeight(windowHeight, keyboardHeight);
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const radius = useHeaderCornerRadius();
   const scrimColor = resolveAndroidSheetGlassScrimColor(isDark);
+  const inRoutedFormSheet = use(RoutedFormSheetContext);
+  const reduceMotion = useReducedMotion();
 
   const [phase, setPhase] = useState<FitSheetPhase>("fit");
   const [measuredFitHeight, setMeasuredFitHeight] = useState(0);
+  const [hasMeasuredHeight, setHasMeasuredHeight] = useState(false);
   const [atScrollTop, setAtScrollTop] = useState(true);
+  const headerHeightRef = useRef(0);
+  const scrollContentHeightRef = useRef(0);
 
   const canExpand = canExpandFitSheet(measuredFitHeight, maxHeight);
   const effectivePhase: FitSheetPhase = canExpand ? phase : "fit";
   const isSized = effectivePhase !== "fit";
+  const useAnimatedHeight = isSized || hasMeasuredHeight;
 
   const sheetHeight = useSharedValue(0);
   const fitHeightSV = useSharedValue(0);
   const maxHeightSV = useSharedValue(maxHeight);
   const dragStartHeight = useSharedValue(0);
-  const isSizingSV = useSharedValue(false);
+  const hasHeightSV = useSharedValue(false);
   const expandedSV = useSharedValue(false);
+  const reduceMotionSV = useSharedValue(reduceMotion);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs window height changes into Reanimated shared values
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling behind the entering glass sheet
+  useEffect(() => {
+    pulseNativeGlassBackdrop(420);
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps reduce-motion flag synced for UI-thread gesture release worklets
+  useLayoutEffect(() => {
+    reduceMotionSV.set(reduceMotion);
+  }, [reduceMotion, reduceMotionSV]);
+
+  const animateHeightTo = (targetHeight: number) => {
+    pulseNativeGlassBackdrop(360);
+    if (reduceMotion) {
+      sheetHeight.set(withTiming(targetHeight, REDUCED_MOTION_TIMING));
+    } else {
+      sheetHeight.set(
+        withSpring(targetHeight, {
+          ...FIT_SHEET_MORPH_SPRING,
+          reduceMotion: ReduceMotion.Never,
+        }),
+      );
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs window and keyboard height changes into Reanimated shared values
   useLayoutEffect(() => {
     maxHeightSV.set(maxHeight);
+    if (!hasHeightSV.get()) return;
     if (effectivePhase === "expanded") {
-      sheetHeight.set(maxHeight);
-    } else if (!canExpand) {
-      cancelAnimation(sheetHeight);
-      expandedSV.set(false);
-      isSizingSV.set(false);
+      if (Math.abs(sheetHeight.get() - maxHeight) >= FIT_SHEET_MORPH_EPSILON) {
+        pulseNativeGlassBackdrop(360);
+        if (reduceMotion) {
+          sheetHeight.set(withTiming(maxHeight, REDUCED_MOTION_TIMING));
+        } else {
+          sheetHeight.set(
+            withSpring(maxHeight, {
+              ...FIT_SHEET_MORPH_SPRING,
+              reduceMotion: ReduceMotion.Never,
+            }),
+          );
+        }
+      }
+      return;
     }
-  }, [canExpand, effectivePhase, expandedSV, isSizingSV, maxHeight, maxHeightSV, sheetHeight]);
+    if (!canExpand) {
+      expandedSV.set(false);
+    }
+    const recomputedFit = resolveFitSheetNaturalHeight(
+      headerHeightRef.current,
+      scrollContentHeightRef.current,
+      maxHeight,
+    );
+    const nextFit = recomputedFit > 0 ? recomputedFit : Math.min(fitHeightSV.get(), maxHeight);
+    if (nextFit > 0) {
+      fitHeightSV.set(nextFit);
+      if (
+        effectivePhase === "fit" &&
+        Math.abs(sheetHeight.get() - nextFit) >= FIT_SHEET_MORPH_EPSILON
+      ) {
+        pulseNativeGlassBackdrop(360);
+        if (reduceMotion) {
+          sheetHeight.set(withTiming(nextFit, REDUCED_MOTION_TIMING));
+        } else {
+          sheetHeight.set(
+            withSpring(nextFit, {
+              ...FIT_SHEET_MORPH_SPRING,
+              reduceMotion: ReduceMotion.Never,
+            }),
+          );
+        }
+      }
+    }
+  }, [
+    canExpand,
+    effectivePhase,
+    expandedSV,
+    fitHeightSV,
+    hasHeightSV,
+    maxHeight,
+    maxHeightSV,
+    reduceMotion,
+    sheetHeight,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated sheet height animation on unmount
   useLayoutEffect(
@@ -103,10 +202,11 @@ export function FitSheet({
     const upperHeight = maxHeightSV.get();
     if (!canExpandFitSheet(naturalHeight, upperHeight)) return;
     cancelAnimation(sheetHeight);
-    const start = isSizingSV.get() ? sheetHeight.get() : naturalHeight;
+    const start = hasHeightSV.get() && sheetHeight.get() > 0 ? sheetHeight.get() : naturalHeight;
     dragStartHeight.set(start);
     sheetHeight.set(start);
-    isSizingSV.set(true);
+    hasHeightSV.set(true);
+    runOnJS(pulseSheetBackdrop)(600);
     runOnJS(setPhase)("dragging");
   };
 
@@ -126,7 +226,6 @@ export function FitSheet({
     const upperHeight = maxHeightSV.get();
     if (!canExpandFitSheet(naturalHeight, upperHeight)) {
       expandedSV.set(false);
-      isSizingSV.set(false);
       runOnJS(setPhase)("fit");
       return;
     }
@@ -142,19 +241,27 @@ export function FitSheet({
           wasExpanded: expandedSV.get(),
         });
     const destination = target === "expanded" ? upperHeight : naturalHeight;
+    const onComplete = (finished?: boolean) => {
+      "worklet";
+      if (!finished) return;
+      expandedSV.set(target === "expanded");
+      runOnJS(setPhase)(target === "expanded" ? "expanded" : "fit");
+    };
+    runOnJS(pulseSheetBackdrop)(440);
+    if (reduceMotionSV.get()) {
+      sheetHeight.set(withTiming(destination, REDUCED_MOTION_TIMING, onComplete));
+      return;
+    }
     sheetHeight.set(
-      withTiming(destination, SNAP_TIMING, (finished) => {
-        if (!finished) return;
-        if (target === "expanded") {
-          expandedSV.set(true);
-          isSizingSV.set(true);
-          runOnJS(setPhase)("expanded");
-        } else {
-          expandedSV.set(false);
-          isSizingSV.set(false);
-          runOnJS(setPhase)("fit");
-        }
-      }),
+      withSpring(
+        destination,
+        {
+          ...FIT_SHEET_SNAP_SPRING,
+          velocity: fitSheetHeightVelocity(event.velocityY),
+          reduceMotion: ReduceMotion.Never,
+        },
+        onComplete,
+      ),
     );
   };
 
@@ -181,17 +288,62 @@ export function FitSheet({
   });
 
   const animatedSheetStyle = useAnimatedStyle(() => ({
-    height: isSizingSV.get() ? sheetHeight.get() : "auto",
+    height: hasHeightSV.get() && sheetHeight.get() > 0 ? Math.max(1, sheetHeight.get()) : "auto",
   }));
 
+  const applyNaturalMeasurement = (nextFit: number) => {
+    if (nextFit <= 0) return;
+    const previousFit = fitHeightSV.get();
+    fitHeightSV.set(nextFit);
+    if (nextFit !== measuredFitHeight) {
+      setMeasuredFitHeight(nextFit);
+    }
+    if (!hasHeightSV.get()) {
+      sheetHeight.set(nextFit);
+      hasHeightSV.set(true);
+      if (!hasMeasuredHeight) setHasMeasuredHeight(true);
+      return;
+    }
+    if (effectivePhase === "fit" && Math.abs(nextFit - previousFit) >= FIT_SHEET_MORPH_EPSILON) {
+      animateHeightTo(nextFit);
+    }
+  };
+
+  const syncFromParts = () => {
+    const hasHeader = header !== undefined && header !== null;
+    if (hasHeader && headerHeightRef.current <= 0) return;
+    if (scrollContentHeightRef.current <= 0) return;
+    const nextFit = resolveFitSheetNaturalHeight(
+      headerHeightRef.current,
+      scrollContentHeightRef.current,
+      maxHeight,
+    );
+    applyNaturalMeasurement(nextFit);
+  };
+
   const handleSheetLayout = (event: LayoutChangeEvent) => {
-    if (effectivePhase !== "fit") return;
+    if (hasHeightSV.get()) return;
     const measured = Math.round(event.nativeEvent.layout.height);
     if (measured <= 0) return;
     fitHeightSV.set(measured);
     if (measured !== measuredFitHeight) {
       setMeasuredFitHeight(measured);
     }
+  };
+
+  const handleHeaderLayout = (event: LayoutChangeEvent) => {
+    const measured = Math.round(event.nativeEvent.layout.height);
+    if (measured <= 0 || measured === headerHeightRef.current) return;
+    headerHeightRef.current = measured;
+    syncFromParts();
+  };
+
+  const handleContentSizeChange = (width: number, height: number) => {
+    scrollProps.onContentSizeChange?.(width, height);
+    const measured = Math.round(height);
+    if (measured <= 0 || measured === scrollContentHeightRef.current) return;
+    scrollContentHeightRef.current = measured;
+    syncFromParts();
   };
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -205,75 +357,91 @@ export function FitSheet({
   return (
     // Material sheet drags follow the first nested-scrolling native view, and a header's
     // Compose button is one, so the content renders first in a reversed column.
-    <SheetContainer avoidsKeyboard={avoidsKeyboard} maxHeight={maxHeight}>
+    <SheetContainer avoidsKeyboard={avoidsKeyboard} maxHeight={containerMaxHeight}>
       <Animated.View
         collapsable={false}
         className="shrink grow-0"
         style={[{ maxHeight: "100%" }, animatedSheetStyle]}
         onLayout={handleSheetLayout}
       >
-        <BottomSheetContext value>
-          <GlassSurface
-            tuningGroup="containers"
-            backdropChannel="wallpaper"
-            forceNested={false}
-            allowAsymmetricCorners
-            topLeftRadius={radius}
-            topRightRadius={radius}
-            bottomLeftRadius={0}
-            bottomRightRadius={0}
-            blurRadius={24}
-            refraction={0.24}
-            // The lens samples the undimmed wallpaper; stay darker than the page behind the sheet.
-            tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
-            className={isSized ? "flex-1 flex-col-reverse" : "shrink grow-0 flex-col-reverse"}
-          >
-            {scrimColor ? (
-              <View
-                pointerEvents="none"
-                style={[
-                  StyleSheet.absoluteFill,
-                  {
-                    backgroundColor: scrimColor,
-                    borderTopLeftRadius: radius,
-                    borderTopRightRadius: radius,
-                  },
-                ]}
-              />
-            ) : null}
-            <GestureDetector gesture={bodyPanGesture}>
-              <View collapsable={false} className={isSized ? "flex-1" : "shrink grow-0"}>
-                <ScreenContent fitToContents={!isSized}>
-                  <ScrollView
-                    {...scrollProps}
-                    nestedScrollEnabled
-                    onScroll={handleScroll}
-                    scrollEventThrottle={scrollEventThrottle ?? 16}
-                    contentContainerClassName={contentContainerClassName}
-                    className={isSized ? "flex-1" : "shrink grow-0"}
-                    contentContainerStyle={[
-                      footer ? undefined : { paddingBottom: fitSheetBottomInset(insets.bottom) },
-                      contentContainerStyle,
-                    ]}
-                  >
-                    {children}
-                    {/* Partial-height sheets keep submit actions inside the scrolling form. */}
-                    {footer ? (
-                      <View
-                        className="mt-4 bg-transparent pt-3"
-                        style={{ paddingBottom: Math.max(insets.bottom, 16) }}
-                      >
-                        <View style={{ minHeight: 48 }}>{footer}</View>
-                      </View>
-                    ) : null}
-                  </ScrollView>
-                </ScreenContent>
-              </View>
-            </GestureDetector>
-            <GestureDetector gesture={headerPanGesture}>
-              <View collapsable={false}>{header}</View>
-            </GestureDetector>
-          </GlassSurface>
+        {/* Clear sheet contexts for the sheet slab itself so GlassSurface samples live content beneath. */}
+        <BottomSheetContext value={false}>
+          <RoutedFormSheetContext value={false}>
+            <GlassSurface
+              tuningGroup="containers"
+              backdropChannel="content"
+              forceNested={false}
+              allowAsymmetricCorners
+              topLeftRadius={radius}
+              topRightRadius={radius}
+              bottomLeftRadius={0}
+              bottomRightRadius={0}
+              blurRadius={24}
+              refraction={0.24}
+              tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
+              className={
+                useAnimatedHeight ? "flex-1 flex-col-reverse" : "shrink grow-0 flex-col-reverse"
+              }
+            >
+              <BottomSheetContext value>
+                <RoutedFormSheetContext value={inRoutedFormSheet}>
+                  {scrimColor ? (
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        StyleSheet.absoluteFill,
+                        {
+                          backgroundColor: scrimColor,
+                          borderTopLeftRadius: radius,
+                          borderTopRightRadius: radius,
+                        },
+                      ]}
+                    />
+                  ) : null}
+                  <GestureDetector gesture={bodyPanGesture}>
+                    <View
+                      collapsable={false}
+                      className={useAnimatedHeight ? "flex-1" : "shrink grow-0"}
+                    >
+                      <ScreenContent fitToContents={!useAnimatedHeight}>
+                        <ScrollView
+                          {...scrollProps}
+                          nestedScrollEnabled
+                          onContentSizeChange={handleContentSizeChange}
+                          onScroll={handleScroll}
+                          scrollEventThrottle={scrollEventThrottle ?? 16}
+                          contentContainerClassName={contentContainerClassName}
+                          className={useAnimatedHeight ? "flex-1" : "shrink grow-0"}
+                          contentContainerStyle={[
+                            footer
+                              ? undefined
+                              : { paddingBottom: fitSheetBottomInset(insets.bottom) },
+                            contentContainerStyle,
+                          ]}
+                        >
+                          {children}
+                          {/* Partial-height sheets keep submit actions inside the scrolling form. */}
+                          {footer ? (
+                            <View
+                              className="mt-4 bg-transparent pt-3"
+                              style={{ paddingBottom: Math.max(insets.bottom, 16) }}
+                            >
+                              <View style={{ minHeight: 48 }}>{footer}</View>
+                            </View>
+                          ) : null}
+                        </ScrollView>
+                      </ScreenContent>
+                    </View>
+                  </GestureDetector>
+                  <GestureDetector gesture={headerPanGesture}>
+                    <View collapsable={false} onLayout={handleHeaderLayout}>
+                      {header}
+                    </View>
+                  </GestureDetector>
+                </RoutedFormSheetContext>
+              </BottomSheetContext>
+            </GlassSurface>
+          </RoutedFormSheetContext>
         </BottomSheetContext>
       </Animated.View>
     </SheetContainer>

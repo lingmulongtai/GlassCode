@@ -114,6 +114,8 @@ import {
   providerCatalogRefreshError,
 } from "./provider-catalog-refresh";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
+import { useToolbarLayout } from "../../components/ui/useToolbarLayout";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow, ChoiceRow } from "./ThreadSettingsRows";
 import {
@@ -1620,10 +1622,20 @@ function useThreadSettingsPickerPresentation() {
 
 function ThreadSettingsGlassFrame(props: {
   readonly header: ReactNode;
+  readonly inlineSearch?: boolean;
   readonly children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const toolbar = useToolbarLayout(false);
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling when entering or switching ThreadSettings stack routes
+  useEffect(() => {
+    if (Platform.OS === "android") {
+      pulseNativeGlassBackdrop(420);
+    }
+  }, []);
+
   if (Platform.OS !== "android") {
     return (
       <>
@@ -1632,8 +1644,10 @@ function ThreadSettingsGlassFrame(props: {
       </>
     );
   }
-  const headerInset =
-    measuredHeaderHeight > 0 ? measuredHeaderHeight : Math.max(insets.top, 12) + 84;
+  const estimatedHeaderHeight = props.inlineSearch
+    ? Math.round(toolbar.paddingTop + toolbar.height + toolbar.paddingBottom)
+    : Math.max(insets.top, 12) + 84;
+  const headerInset = measuredHeaderHeight > 0 ? measuredHeaderHeight : estimatedHeaderHeight;
   return (
     <GlassHeaderOverlayHostedContext value>
       <GlassHeaderTopInsetContext value={headerInset}>
@@ -1686,6 +1700,7 @@ function ThreadSettingsModelsScreen() {
 
   return (
     <ThreadSettingsGlassFrame
+      inlineSearch
       header={
         <AppBar
           title={gt("Thread settings")}

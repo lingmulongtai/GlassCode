@@ -22,6 +22,13 @@ export const GlassHeaderOverlayHostedContext = createContext(false);
  */
 export const GlassBackdropScopeHostedContext = createContext(false);
 
+/**
+ * True inside a PaneSheet hosting standalone screens (such as WorkspaceInspectorSheet): headers
+ * sit directly on the sheet slab, while BottomSheetContext stays false so hosted screens keep
+ * their own backdrop scope and live content-channel glass (e.g. thread composer).
+ */
+export const PaneSheetChromeContext = createContext(false);
+
 export function useGlassHeaderTopInset(): number {
   const inset = use(GlassHeaderTopInsetContext);
   return Platform.OS === "android" ? inset : 0;

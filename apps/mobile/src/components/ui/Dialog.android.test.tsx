@@ -5,6 +5,45 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 // Every click handler a button was rendered with, so a test can deliver an event
 // that was captured before a newer dialog replaced the old one.
 const renderedClicks = vi.hoisted(() => [] as Array<() => void>);
+const pendingCloseCallbacks = vi.hoisted(() => [] as Array<(finished?: boolean) => void>);
+
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: (props: { readonly children?: ReactNode; readonly style?: unknown }) => (
+      <div>{props.children}</div>
+    ),
+  },
+  cancelAnimation: () => {},
+  Easing: { out: () => () => 0, quad: () => 0 },
+  ReduceMotion: { Never: "never", System: "system" },
+  runOnJS:
+    <T extends (...args: never[]) => unknown>(fn: T) =>
+    (...args: Parameters<T>) =>
+      fn(...args),
+  useAnimatedStyle: () => ({}),
+  useReducedMotion: () => false,
+  useSharedValue: <T,>(initial: T) => {
+    const ref = {
+      value: initial,
+      get: () => ref.value,
+      set: (next: T) => {
+        ref.value = next;
+      },
+    };
+    return ref;
+  },
+  withSpring: <T,>(toValue: T, _config?: unknown, callback?: (finished?: boolean) => void) => {
+    if (callback) pendingCloseCallbacks.push(callback);
+    return toValue;
+  },
+  withTiming: <T,>(toValue: T, _config?: unknown, callback?: (finished?: boolean) => void) => {
+    if (callback) pendingCloseCallbacks.push(callback);
+    return toValue;
+  },
+}));
+vi.mock("../../native/T3LiquidGlass", () => ({
+  pulseNativeGlassBackdrop: () => {},
+}));
 
 vi.mock("react-native", () => ({
   View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
@@ -106,6 +145,7 @@ function mountHost() {
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   renderedClicks.length = 0;
+  pendingCloseCallbacks.length = 0;
   document.body.innerHTML = "";
 });
 
@@ -264,4 +304,51 @@ it("disables prompt confirmation and blocks submit when canConfirm returns false
 
   act(() => saveButton.click());
   expect(onConfirm).toHaveBeenCalledWith("Renamed");
+});
+
+it("retains the dialog during its reverse morph exit and unmounts once close animation finishes", () => {
+  const { container } = mountHost();
+  const onConfirm = vi.fn();
+  act(() =>
+    Dialog.confirm({
+      title: "Delete thread",
+      confirmText: "Delete",
+      onConfirm,
+    }),
+  );
+  expect(container.textContent).toContain("Delete thread");
+
+  const confirmButton = container.querySelector('button[aria-label="Delete"]') as HTMLButtonElement;
+  act(() => confirmButton.click());
+  expect(onConfirm).toHaveBeenCalledOnce();
+  // Still mounted while reverse morph runs, with actions disabled to prevent double-fire.
+  expect(container.textContent).toContain("Delete thread");
+  expect(
+    (container.querySelector('button[aria-label="Delete"]') as HTMLButtonElement).disabled,
+  ).toBe(true);
+
+  // Flush the close spring completion callback.
+  act(() => {
+    for (const cb of pendingCloseCallbacks.splice(0)) cb(true);
+  });
+  expect(container.textContent).toBe("");
+});
+
+it("immediately replaces a closing dialog when a new dialog is submitted", () => {
+  const { container } = mountHost();
+  act(() => Dialog.alert("First", undefined, [{ text: "OK" }]));
+  const firstOk = container.querySelector('button[aria-label="OK"]') as HTMLButtonElement;
+  act(() => firstOk.click());
+  // First is in its closing animation.
+  expect(container.textContent).toContain("First");
+
+  act(() => Dialog.alert("Second", undefined, [{ text: "Done" }]));
+  expect(container.textContent).toContain("Second");
+  expect(container.textContent).not.toContain("First");
+
+  // Stale close callback from First must not dismiss Second.
+  act(() => {
+    for (const cb of pendingCloseCallbacks.splice(0)) cb(true);
+  });
+  expect(container.textContent).toContain("Second");
 });

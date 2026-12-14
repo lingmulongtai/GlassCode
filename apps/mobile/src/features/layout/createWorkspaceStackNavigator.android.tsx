@@ -17,10 +17,11 @@ import {
   type NativeStackNavigatorProps,
   type NativeStackTypeBag,
 } from "@react-navigation/native-stack";
-import { use, type ComponentProps } from "react";
+import { use, useEffect, type ComponentProps } from "react";
 
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import {
   AndroidSettingsStackContext,
   projectAndroidSettingsStackRoutes,
@@ -45,6 +46,16 @@ type Route = ViewProps["state"]["routes"][number];
 function WorkspaceStackView(props: ViewProps) {
   const renderColumns = use(WorkspaceColumnsRendererContext);
   const { layout } = useAdaptiveWorkspaceLayout();
+  const activeRouteKey = props.state.routes[props.state.index]?.key ?? null;
+  const routeCount = props.state.routes.length;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps backdrop scopes live across Android stack push/pop and sheet overlay transitions
+  useEffect(() => {
+    if (activeRouteKey !== null && routeCount > 0) {
+      pulseNativeGlassBackdrop(routeCount > 1 ? 520 : 420);
+    }
+  }, [activeRouteKey, routeCount]);
+
   if (!renderColumns) return <NativeStackView {...props} />;
 
   const isOverlay = (route: Route) => {

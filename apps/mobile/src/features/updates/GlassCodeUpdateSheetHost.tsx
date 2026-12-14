@@ -1,13 +1,25 @@
 import Constants from "expo-constants";
 import { useGT } from "gt-react-native";
+import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useDerivedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { PaneSheet } from "../../components/ui/PaneSheet";
+import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
+import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Sheet } from "../../components/ui/Sheet";
 import { formatBytes } from "../../lib/formatBytes";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -25,21 +37,149 @@ import {
   type GlassCodeWhatsNewSheetState,
 } from "./glasscode-auto-updater";
 
+const UPDATE_PROGRESS_SPRING = {
+  damping: 26,
+  stiffness: 260,
+  mass: 0.9,
+  overshootClamping: true,
+  reduceMotion: ReduceMotion.System,
+} as const;
+
+type PresentedUpdateSheet =
+  | { readonly kind: "update"; readonly update: AvailableGitHubApkUpdate }
+  | { readonly kind: "whats-new"; readonly sheet: GlassCodeWhatsNewSheetState };
+
+function UpdateSheetFrame(props: {
+  readonly title: string;
+  readonly isOpen: boolean;
+  readonly onRequestClose: () => void;
+  readonly onDismissed: () => void;
+  readonly children: ReactNode;
+}) {
+  if (Platform.OS !== "android") {
+    return (
+      <Sheet title={props.title} onClose={props.onRequestClose}>
+        {props.children}
+      </Sheet>
+    );
+  }
+  return (
+    <PaneSheet
+      isOpen={props.isOpen}
+      detents={[0.5, 0.9]}
+      onDismiss={props.onDismissed}
+      onNativeDismiss={() => {
+        props.onRequestClose();
+        props.onDismissed();
+      }}
+    >
+      <RoutedFormSheetContext value={false}>
+        <BottomSheetContext value>
+          <AppBar sheet title={props.title} onBack={props.onRequestClose} hideBottomBorder />
+          <ScreenContent>{props.children}</ScreenContent>
+        </BottomSheetContext>
+      </RoutedFormSheetContext>
+    </PaneSheet>
+  );
+}
+
+function AnimatedDownloadProgressBar(props: { readonly percent: number }) {
+  const target = Math.max(0, Math.min(100, props.percent));
+  const animatedPercent = useDerivedValue(() => withSpring(target, UPDATE_PROGRESS_SPRING));
+  const fillStyle = useAnimatedStyle(() => ({
+    width: `${animatedPercent.value}%`,
+  }));
+  return (
+    <View className="h-2 w-full overflow-hidden rounded-full bg-surface-muted">
+      <Animated.View className="h-full rounded-full bg-primary" style={fillStyle} />
+    </View>
+  );
+}
+
 export function GlassCodeUpdateSheetHost() {
   const state = useGlassCodeAutoUpdate();
+  const activeSheet: PresentedUpdateSheet | null =
+    state.updateSheetVisible && state.availableUpdate
+      ? { kind: "update", update: state.availableUpdate }
+      : state.whatsNewSheet
+        ? { kind: "whats-new", sheet: state.whatsNewSheet }
+        : null;
 
-  if (state.updateSheetVisible && state.availableUpdate) {
-    return <GlassCodeUpdateSheet state={state} update={state.availableUpdate} />;
+  // Keep the Android sheet mounted until its native slide-down completes so button dismissals
+  // never pop the glass slab out in a single frame.
+  const [retained, setRetained] = useState<{
+    readonly sheet: PresentedUpdateSheet;
+    readonly session: number;
+  } | null>(() => (activeSheet ? { sheet: activeSheet, session: 1 } : null));
+
+  if (Platform.OS === "android") {
+    if (activeSheet) {
+      if (retained === null || retained.sheet.kind !== activeSheet.kind) {
+        setRetained({ sheet: activeSheet, session: (retained?.session ?? 0) + 1 });
+      } else if (retained.sheet !== activeSheet) {
+        setRetained({ sheet: activeSheet, session: retained.session });
+      }
+    }
   }
-  if (state.whatsNewSheet) {
-    return <GlassCodeWhatsNewSheet sheet={state.whatsNewSheet} />;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears retained sheet fallback if dismissed externally without callback
+  useEffect(() => {
+    if (Platform.OS !== "android" || activeSheet !== null || retained === null) return;
+    const timer = setTimeout(() => setRetained(null), 650);
+    return () => clearTimeout(timer);
+  }, [activeSheet, retained]);
+
+  if (Platform.OS !== "android") {
+    if (activeSheet?.kind === "update") {
+      return (
+        <GlassCodeUpdateSheet
+          state={state}
+          update={activeSheet.update}
+          isOpen
+          onDismissed={() => undefined}
+        />
+      );
+    }
+    if (activeSheet?.kind === "whats-new") {
+      return (
+        <GlassCodeWhatsNewSheet sheet={activeSheet.sheet} isOpen onDismissed={() => undefined} />
+      );
+    }
+    return null;
   }
-  return null;
+
+  if (!retained) return null;
+  const isOpen = activeSheet !== null && activeSheet.kind === retained.sheet.kind;
+  const handleDismissed = () => {
+    setRetained((current) => (current?.session === retained.session ? null : current));
+  };
+
+  if (retained.sheet.kind === "update") {
+    return (
+      <GlassCodeUpdateSheet
+        key={`update-${retained.session}`}
+        state={state}
+        update={retained.sheet.update}
+        isOpen={isOpen}
+        onDismissed={handleDismissed}
+      />
+    );
+  }
+  return (
+    <GlassCodeWhatsNewSheet
+      key={`whats-new-${retained.session}`}
+      sheet={retained.sheet.sheet}
+      isOpen={isOpen}
+      onDismissed={handleDismissed}
+    />
+  );
 }
 
 function GlassCodeUpdateSheet(props: {
   readonly state: GlassCodeAutoUpdateState;
   readonly update: AvailableGitHubApkUpdate;
+  readonly isOpen: boolean;
+  readonly onDismissed: () => void;
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -71,9 +211,11 @@ function GlassCodeUpdateSheet(props: {
         : gt("Preparing download…");
 
   return (
-    <Sheet
+    <UpdateSheetFrame
       title={gt("Update v{version}", { version: update.version })}
-      onClose={hideGlassCodeUpdateSheet}
+      isOpen={props.isOpen}
+      onRequestClose={hideGlassCodeUpdateSheet}
+      onDismissed={props.onDismissed}
     >
       <View className="flex-1">
         <ScrollView
@@ -138,12 +280,7 @@ function GlassCodeUpdateSheet(props: {
                       {`${percent}%`}
                     </Text>
                   </View>
-                  <View className="h-2 w-full overflow-hidden rounded-full bg-surface-muted">
-                    <View
-                      className="h-full rounded-full bg-primary"
-                      style={{ width: `${percent}%` }}
-                    />
-                  </View>
+                  <AnimatedDownloadProgressBar percent={percent} />
                   <Text textRole="caption" className="text-foreground-muted">
                     {bytesLabel}
                   </Text>
@@ -300,19 +437,25 @@ function GlassCodeUpdateSheet(props: {
           )}
         </View>
       </View>
-    </Sheet>
+    </UpdateSheetFrame>
   );
 }
 
-function GlassCodeWhatsNewSheet(props: { readonly sheet: GlassCodeWhatsNewSheetState }) {
+function GlassCodeWhatsNewSheet(props: {
+  readonly sheet: GlassCodeWhatsNewSheetState;
+  readonly isOpen: boolean;
+  readonly onDismissed: () => void;
+}) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { sheet } = props;
 
   return (
-    <Sheet
+    <UpdateSheetFrame
       title={gt("What's new in v{version}", { version: sheet.version })}
-      onClose={hideGlassCodeWhatsNewSheet}
+      isOpen={props.isOpen}
+      onRequestClose={hideGlassCodeWhatsNewSheet}
+      onDismissed={props.onDismissed}
     >
       <View className="flex-1">
         <ScrollView
@@ -387,6 +530,6 @@ function GlassCodeWhatsNewSheet(props: { readonly sheet: GlassCodeWhatsNewSheetS
           />
         </View>
       </View>
-    </Sheet>
+    </UpdateSheetFrame>
   );
 }

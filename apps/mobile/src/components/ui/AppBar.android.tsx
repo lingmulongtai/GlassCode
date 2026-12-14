@@ -1,9 +1,11 @@
 import { useGT } from "gt-react-native";
-import { type RefObject, use, useRef, useState } from "react";
+import { type RefObject, use, useEffect, useRef, useState } from "react";
 import { Keyboard, type TextInputInstance, View } from "react-native";
 import { useHardwareBack } from "../../lib/backHandler";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { useToolbarLayout } from "./useToolbarLayout";
 import { BottomSheetContext } from "./BottomSheetContext";
+import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
@@ -87,7 +89,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const { search, searchState } = props;
   const inFormSheet = use(RoutedFormSheetContext);
   // A bottom sheet owns the pull at its top, so refresh needs a button there.
-  const inBottomSheet = use(BottomSheetContext);
+  const inBottomSheet = use(BottomSheetContext) || use(PaneSheetChromeContext);
   const inSheet = Boolean(props.sheet || inFormSheet || inBottomSheet);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(inSheet);
   const { themeAppearance, themeVariables } = useAppearancePreferences();
@@ -103,6 +105,13 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     props.onClose === undefined;
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling when toggling search header surface
+  useEffect(() => {
+    if (search && !inSheet) {
+      pulseNativeGlassBackdrop(searching ? 400 : 340);
+    }
+  }, [inSheet, search, searching]);
   const baseActions: AndroidHeaderAction[] = props.refresh
     ? [
         ...(props.actions ?? []),

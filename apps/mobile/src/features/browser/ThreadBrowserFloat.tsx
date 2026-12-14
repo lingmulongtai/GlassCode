@@ -3,9 +3,21 @@ import type { EnvironmentId, PreviewSessionSnapshot, ThreadId } from "@t3tools/c
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { Pressable, View } from "react-native";
-import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Platform, Pressable, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  FadeIn,
+  FadeOut,
+  ReduceMotion,
+  runOnJS,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAppForeground } from "../../lib/appState";
@@ -16,8 +28,47 @@ import { useThreadServerBrowserTabs } from "../../state/preview";
 import { usePreparedConnection } from "../../state/session";
 
 const PLAYER_LONG_SIDE = 184;
+const PLAYER_CORNER_RADIUS = 16;
+const PLAYER_START_RATIO = 0.68;
+const PLAYER_START_RADIUS = 22;
 const PLAYER_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 const PLAYER_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
+
+const ANDROID_FLOAT_OPEN_SPRING = {
+  damping: 26,
+  stiffness: 340,
+  mass: 0.85,
+  overshootClamping: false,
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+const ANDROID_FLOAT_CLOSE_SPRING = {
+  damping: 30,
+  stiffness: 400,
+  mass: 0.8,
+  overshootClamping: true,
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+const ANDROID_FLOAT_RESIZE_SPRING = {
+  damping: 28,
+  stiffness: 320,
+  mass: 0.85,
+  overshootClamping: true,
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+const ANDROID_FLOAT_REDUCED_OPEN = {
+  duration: 140,
+  easing: Easing.out(Easing.quad),
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+const ANDROID_FLOAT_REDUCED_CLOSE = {
+  duration: 110,
+  easing: Easing.out(Easing.quad),
+  reduceMotion: ReduceMotion.Never,
+} as const;
 
 export function ThreadBrowserFloat(props: {
   readonly environmentId: EnvironmentId;
@@ -56,7 +107,16 @@ export function ThreadBrowserFloat(props: {
   }
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const tab = tabs.find((entry) => entry.tabId === tabId) ?? null;
+  const activeTab = focused ? (tabs.find((entry) => entry.tabId === tabId) ?? null) : null;
+
+  // Keep the Android float mounted until its reverse geometry morph finishes.
+  const [retainedTab, setRetainedTab] = useState<PreviewSessionSnapshot | null>(activeTab);
+  if (Platform.OS === "android") {
+    if (activeTab !== null && retainedTab !== activeTab) {
+      setRetainedTab(activeTab);
+    }
+  }
+
   const onOpen = props.onOpen;
   const open = () => {
     if (tabId === null) return;
@@ -64,16 +124,38 @@ export function ThreadBrowserFloat(props: {
     onOpen(tabId);
   };
   const close = () => setTabId(null);
-  if (!tab || !focused) return null;
+
+  if (Platform.OS !== "android") {
+    if (!activeTab) return null;
+    return (
+      <FloatingBrowserPlayer
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        tab={activeTab}
+        open
+        live={foreground}
+        top={props.top}
+        onOpen={open}
+        onClose={close}
+      />
+    );
+  }
+
+  if (!retainedTab) return null;
+  const isOpen = activeTab !== null && activeTab.tabId === retainedTab.tabId;
   return (
     <FloatingBrowserPlayer
       environmentId={props.environmentId}
       threadId={props.threadId}
-      tab={tab}
-      live={foreground}
+      tab={retainedTab}
+      open={isOpen}
+      live={foreground && isOpen}
       top={props.top}
       onOpen={open}
       onClose={close}
+      onExited={() => {
+        if (!isOpen) setRetainedTab(null);
+      }}
     />
   );
 }
@@ -82,11 +164,15 @@ function FloatingBrowserPlayer(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly tab: PreviewSessionSnapshot;
+  readonly open: boolean;
   readonly live: boolean;
   readonly top: number;
   readonly onOpen: () => void;
   readonly onClose: () => void;
+  readonly onExited?: () => void;
 }) {
+  const isAndroid = Platform.OS === "android";
+  const reduceMotion = useReducedMotion();
   const { themeVariables } = useAppearancePreferences();
   const gt = useGT();
   const resolveMessage = useMessages();
@@ -97,13 +183,99 @@ function FloatingBrowserPlayer(props: {
   const width = aspect >= 1 ? PLAYER_LONG_SIDE : Math.round(PLAYER_LONG_SIDE * aspect);
   const height = Math.round(width / aspect);
   const background = themeVariables["--color-sheet-solid"];
-  return (
-    <Animated.View
-      entering={PLAYER_ENTERING}
-      exiting={PLAYER_EXITING}
-      className="absolute right-3 z-30 overflow-hidden rounded-2xl border border-border shadow-md shadow-black/20"
-      style={{ top: props.top, width, height, backgroundColor: background }}
-    >
+
+  const progress = useSharedValue(isAndroid ? 0 : 1);
+  const targetWidthSv = useSharedValue(width);
+  const targetHeightSv = useSharedValue(height);
+  const reduceMotionSv = useSharedValue(reduceMotion);
+  const onExitedRef = useRef(props.onExited);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps exit callback and reduce-motion flag synced for UI-thread worklets
+  useLayoutEffect(() => {
+    onExitedRef.current = props.onExited;
+    reduceMotionSv.set(reduceMotion);
+  }, [props.onExited, reduceMotion, reduceMotionSv]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active float geometry animations on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(progress);
+      cancelAnimation(targetWidthSv);
+      cancelAnimation(targetHeightSv);
+    },
+    [progress, targetHeightSv, targetWidthSv],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- morphs Android floating preview frame size on viewport aspect changes
+  useEffect(() => {
+    if (!isAndroid) return;
+    if (reduceMotion) {
+      targetWidthSv.set(width);
+      targetHeightSv.set(height);
+      return;
+    }
+    targetWidthSv.set(withSpring(width, ANDROID_FLOAT_RESIZE_SPRING));
+    targetHeightSv.set(withSpring(height, ANDROID_FLOAT_RESIZE_SPRING));
+  }, [height, isAndroid, reduceMotion, targetHeightSv, targetWidthSv, width]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Android top-right geometry morph entrance and reverse exit
+  useLayoutEffect(() => {
+    if (!isAndroid) return;
+    cancelAnimation(progress);
+    const notifyExited = () => onExitedRef.current?.();
+    if (props.open) {
+      if (reduceMotion) {
+        progress.set(withTiming(1, ANDROID_FLOAT_REDUCED_OPEN));
+      } else {
+        progress.set(withSpring(1, ANDROID_FLOAT_OPEN_SPRING));
+      }
+      return;
+    }
+    const onComplete = (finished?: boolean) => {
+      "worklet";
+      if (finished) runOnJS(notifyExited)();
+    };
+    if (reduceMotion) {
+      progress.set(withTiming(0, ANDROID_FLOAT_REDUCED_CLOSE, onComplete));
+    } else {
+      progress.set(withSpring(0, ANDROID_FLOAT_CLOSE_SPRING, onComplete));
+    }
+  }, [isAndroid, progress, props.open, reduceMotion]);
+
+  const androidFrameStyle = useAnimatedStyle(() => {
+    const raw = progress.value;
+    const clamped01 = Math.max(0, Math.min(1, raw));
+    const targetW = targetWidthSv.value;
+    const targetH = targetHeightSv.value;
+    if (reduceMotionSv.value) {
+      return {
+        width: targetW,
+        height: targetH,
+        borderRadius: PLAYER_CORNER_RADIUS,
+        opacity: clamped01,
+      };
+    }
+    const morphT = Math.max(0, Math.min(1.04, raw));
+    const currentW = Math.max(
+      1,
+      targetW * (PLAYER_START_RATIO + (1 - PLAYER_START_RATIO) * morphT),
+    );
+    const currentH = Math.max(
+      1,
+      targetH * (PLAYER_START_RATIO + (1 - PLAYER_START_RATIO) * morphT),
+    );
+    const currentRadius =
+      PLAYER_START_RADIUS + (PLAYER_CORNER_RADIUS - PLAYER_START_RADIUS) * clamped01;
+    return {
+      width: currentW,
+      height: currentH,
+      borderRadius: Math.min(currentRadius, Math.min(currentW, currentH) * 0.5),
+      opacity: Math.max(0, Math.min(1, clamped01 / 0.25)),
+    };
+  });
+
+  const innerContent = (
+    <>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt("Open browser, {title}", {
@@ -141,6 +313,32 @@ function FloatingBrowserPlayer(props: {
       >
         <SymbolView name="xmark" size={11} tintColor="#ffffff" type="monochrome" />
       </Pressable>
+    </>
+  );
+
+  if (isAndroid) {
+    return (
+      <Animated.View
+        pointerEvents={props.open ? "auto" : "none"}
+        className="absolute right-3 z-30 overflow-hidden border border-border shadow-md shadow-black/20"
+        style={[{ top: props.top, backgroundColor: background }, androidFrameStyle]}
+      >
+        {/* Keep the WebView pinned at its target size inside the morphing clip to avoid per-frame reflow. */}
+        <View style={{ position: "absolute", top: 0, right: 0, width, height }}>
+          {innerContent}
+        </View>
+      </Animated.View>
+    );
+  }
+
+  return (
+    <Animated.View
+      entering={PLAYER_ENTERING}
+      exiting={PLAYER_EXITING}
+      className="absolute right-3 z-30 overflow-hidden rounded-2xl border border-border shadow-md shadow-black/20"
+      style={{ top: props.top, width, height, backgroundColor: background }}
+    >
+      {innerContent}
     </Animated.View>
   );
 }

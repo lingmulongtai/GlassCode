@@ -6,15 +6,44 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-inbox";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
-import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
-import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Animated,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import {
+  Gesture,
+  GestureDetector,
+  GestureHandlerRootView,
+  usePanGesture,
+} from "react-native-gesture-handler";
+import Reanimated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  runOnJS,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { threadDragGapOffset } from "./threadDragGap";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
+import { GlassSurface } from "../../components/ui/GlassSurface";
+import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
+import { resolveAndroidSheetGlassScrimColor } from "../../components/ui/sheetGlassScrim";
+import { useHeaderCornerRadius } from "../../components/ui/splitHeaderCorners";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { deriveThreadArrangementSizing } from "../../lib/layout";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -72,6 +101,36 @@ const SECTION_LABELS = {
   settled: msg("Settled", { $context: "thread list section" }),
 } as const;
 
+const ARRANGEMENT_ROW_SPRING = {
+  damping: 26,
+  stiffness: 380,
+  mass: 0.75,
+  reduceMotion: ReduceMotion.System,
+} as const;
+
+const ARRANGEMENT_SHEET_SPRING = {
+  damping: 28,
+  stiffness: 340,
+  mass: 0.88,
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+const ARRANGEMENT_SCRIM_TIMING = {
+  duration: 200,
+  easing: Easing.out(Easing.quad),
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+const ARRANGEMENT_REDUCED_TIMING = {
+  duration: 140,
+  easing: Easing.out(Easing.quad),
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+function pulseArrangementBackdrop(durationMs: number) {
+  pulseNativeGlassBackdrop(durationMs);
+}
+
 function ArrangementRow(props: {
   height: number;
   offset: number;
@@ -80,11 +139,14 @@ function ArrangementRow(props: {
   children: ReactNode;
 }) {
   const { dragging, offset, lifted } = props;
+  const isAndroid = Platform.OS === "android";
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: dragging
-          ? withTiming(offset, { duration: 160, reduceMotion: ReduceMotion.System })
+          ? isAndroid
+            ? withSpring(offset, ARRANGEMENT_ROW_SPRING)
+            : withTiming(offset, { duration: 160, reduceMotion: ReduceMotion.System })
           : offset,
       },
     ],
@@ -174,11 +236,146 @@ function DragHandle(props: {
   );
 }
 
-function ThreadArrangementSheet(props: { onClose: () => void }) {
+function ThreadArrangementSheet(props: {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly onExited?: () => void;
+}) {
   const gt = useGT();
   const m = useMessages();
-  const { appearance } = useAppearancePreferences();
-  const { fontScale } = useWindowDimensions();
+  const { appearance, themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const radius = useHeaderCornerRadius();
+  const scrimColor = resolveAndroidSheetGlassScrimColor(isDark);
+  const { fontScale, height: windowHeight } = useWindowDimensions();
+  const reduceMotion = useReducedMotion();
+  const sheetHeight = Math.max(320, Math.round(windowHeight * 0.92));
+  const sheetTranslateY = useSharedValue(
+    Platform.OS === "android" && !reduceMotion ? sheetHeight : 0,
+  );
+  const sheetOpacity = useSharedValue(Platform.OS === "android" && reduceMotion ? 0 : 1);
+  const scrimOpacity = useSharedValue(Platform.OS === "android" ? 0 : 1);
+  const dragStartY = useSharedValue(0);
+  const sheetHeightSv = useSharedValue(sheetHeight);
+  const reduceMotionSv = useSharedValue(reduceMotion);
+  const onExitedRef = useRef(props.onExited);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps exit callback and sheet geometry fresh for UI-thread spring worklets
+  useLayoutEffect(() => {
+    onExitedRef.current = props.onExited;
+    sheetHeightSv.set(sheetHeight);
+    reduceMotionSv.set(reduceMotion);
+  }, [props.onExited, reduceMotion, reduceMotionSv, sheetHeight, sheetHeightSv]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Android sheet slide/scrim animations on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(sheetTranslateY);
+      cancelAnimation(sheetOpacity);
+      cancelAnimation(scrimOpacity);
+    },
+    [scrimOpacity, sheetOpacity, sheetTranslateY],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Android glass sheet slab and independent scrim on open/close
+  useLayoutEffect(() => {
+    if (Platform.OS !== "android") return;
+    pulseNativeGlassBackdrop(480);
+    cancelAnimation(sheetTranslateY);
+    cancelAnimation(sheetOpacity);
+    cancelAnimation(scrimOpacity);
+    const notifyExited = () => onExitedRef.current?.();
+    if (props.open) {
+      scrimOpacity.set(withTiming(1, ARRANGEMENT_SCRIM_TIMING));
+      if (reduceMotion) {
+        sheetTranslateY.set(0);
+        sheetOpacity.set(withTiming(1, ARRANGEMENT_REDUCED_TIMING));
+      } else {
+        sheetOpacity.set(1);
+        sheetTranslateY.set(withSpring(0, ARRANGEMENT_SHEET_SPRING));
+      }
+      return;
+    }
+    scrimOpacity.set(withTiming(0, ARRANGEMENT_SCRIM_TIMING));
+    if (reduceMotion) {
+      sheetOpacity.set(
+        withTiming(0, ARRANGEMENT_REDUCED_TIMING, (finished) => {
+          if (finished) runOnJS(notifyExited)();
+        }),
+      );
+      return;
+    }
+    sheetTranslateY.set(
+      withSpring(
+        sheetHeightSv.get(),
+        { ...ARRANGEMENT_SHEET_SPRING, overshootClamping: true },
+        (finished) => {
+          if (finished) runOnJS(notifyExited)();
+        },
+      ),
+    );
+  }, [props.open, reduceMotion, scrimOpacity, sheetHeightSv, sheetOpacity, sheetTranslateY]);
+
+  const { onClose } = props;
+  const headerDismissGesture = usePanGesture({
+    enabled: Platform.OS === "android" && props.open,
+    activeOffsetY: 8,
+    failOffsetX: [-24, 24],
+    onActivate: () => {
+      "worklet";
+      cancelAnimation(sheetTranslateY);
+      dragStartY.set(sheetTranslateY.get());
+      runOnJS(pulseArrangementBackdrop)(600);
+    },
+    onUpdate: (event) => {
+      "worklet";
+      const maxOffset = sheetHeightSv.get();
+      const next = Math.max(0, Math.min(maxOffset, dragStartY.get() + event.translationY));
+      sheetTranslateY.set(next);
+      scrimOpacity.set(Math.max(0, 1 - next / Math.max(1, maxOffset)));
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      const maxOffset = sheetHeightSv.get();
+      const current = sheetTranslateY.get();
+      const shouldDismiss =
+        !event.canceled && (event.velocityY > 650 || current > maxOffset * 0.28);
+      runOnJS(pulseArrangementBackdrop)(440);
+      if (shouldDismiss) {
+        scrimOpacity.set(withTiming(0, ARRANGEMENT_SCRIM_TIMING));
+        if (reduceMotionSv.get()) {
+          sheetOpacity.set(
+            withTiming(0, ARRANGEMENT_REDUCED_TIMING, (finished) => {
+              if (finished) runOnJS(onClose)();
+            }),
+          );
+        } else {
+          const velocity = Math.min(4_500, Math.max(0, event.velocityY));
+          sheetTranslateY.set(
+            withSpring(
+              maxOffset,
+              { ...ARRANGEMENT_SHEET_SPRING, velocity, overshootClamping: true },
+              (finished) => {
+                if (finished) runOnJS(onClose)();
+              },
+            ),
+          );
+        }
+        return;
+      }
+      scrimOpacity.set(withTiming(1, ARRANGEMENT_SCRIM_TIMING));
+      const velocity = event.canceled ? 0 : Math.min(4_500, Math.max(-4_500, event.velocityY));
+      sheetTranslateY.set(withSpring(0, { ...ARRANGEMENT_SHEET_SPRING, velocity }));
+    },
+  });
+
+  const androidScrimStyle = useAnimatedStyle(() => ({
+    opacity: scrimOpacity.value,
+  }));
+
+  const androidSheetStyle = useAnimatedStyle(() => ({
+    opacity: sheetOpacity.value,
+    transform: [{ translateY: sheetTranslateY.value }],
+  }));
   const { rowHeight, headerHeight } = deriveThreadArrangementSizing({
     baseFontSize: appearance.baseFontSize,
     fontScale,
@@ -394,6 +591,293 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     ? targetRow.offset +
       (!targetRow.thread || destination?.placement === "after" ? targetRow.height : 0)
     : sourceRow?.offset;
+  const sheetBody = (
+    <>
+      <GestureDetector gesture={headerDismissGesture}>
+        <View collapsable={false}>
+          <SheetHeader
+            presentation="inline"
+            title={gt("Arrange threads")}
+            onClose={props.onClose}
+            accessibilityLabel={gt("Close arrange threads")}
+          />
+        </View>
+      </GestureDetector>
+      <Text className="px-5 pb-3 text-sm text-foreground-muted">
+        <T>Drag to reorder, pin, or settle. Changes save when you drop.</T>
+      </Text>
+      <View
+        onLayout={(event) => {
+          geometry.current.height = event.nativeEvent.layout.height;
+        }}
+        className="flex-1"
+        style={{ overflow: "hidden" }}
+      >
+        {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- A full-screen Modal with an inline header; there is no navigation header to register with. */}
+        <LegendList
+          ref={list}
+          data={rows}
+          keyExtractor={(row) => row.key}
+          extraData={{
+            visiblePreview,
+            insertionOffset,
+            dropBusy,
+            pendingOrder,
+            listEnvironments,
+            planners,
+            configs,
+          }}
+          // Rows hold their drag gesture, so each keeps its own view.
+          recycleItems={false}
+          scrollEnabled={visiblePreview === null}
+          onScroll={(event) => {
+            geometry.current.offset = event.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
+          getFixedItemSize={(row) => row.height}
+          renderItem={({ item }) => {
+            const thread = item.thread;
+            const planner =
+              item.section === "pinned" || item.section === "active"
+                ? planners[item.section]
+                : null;
+            const configLoaded = thread ? configs.has(thread.environmentId) : false;
+            const sectionActions = thread
+              ? (["pinned", "active", "settled"] as const).flatMap<{
+                  name: "pinned" | "active" | "settled";
+                  label: string;
+                }>((section) => {
+                  if (section === item.section) return [];
+                  const label = threadDragAction(item.section, section, m);
+                  if (!label) return [];
+                  if (section === "settled") return configLoaded ? [{ name: section, label }] : [];
+                  if (
+                    ((section === "pinned" || thread.pinnedAt != null) && !configLoaded) ||
+                    (section === "active" && item.section === "settled" && !configLoaded) ||
+                    (section === "active" && item.section === "snoozed" && !configLoaded)
+                  )
+                    return [];
+                  return planners[section](item.key, {
+                    section,
+                    targetId: null,
+                    placement: "before",
+                  })
+                    ? [{ name: section, label }]
+                    : [];
+                })
+              : [];
+            return (
+              <ArrangementRow
+                height={item.height}
+                dragging={visiblePreview !== null}
+                lifted={item.key === sourceRow?.key}
+                offset={
+                  sourceRow && insertionOffset !== undefined
+                    ? threadDragGapOffset(
+                        item.offset,
+                        sourceRow.offset,
+                        sourceRow.height,
+                        insertionOffset,
+                      )
+                    : 0
+                }
+              >
+                {thread ? (
+                  <>
+                    <Text numberOfLines={2} className="flex-1 text-base">
+                      {thread.title}
+                    </Text>
+                    <DragHandle
+                      title={thread.title}
+                      disabled={
+                        dropBusy ||
+                        pendingOrder !== null ||
+                        holdingRows ||
+                        (!listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
+                          !listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId))
+                      }
+                      sectionActions={sectionActions}
+                      onSectionMove={(section) => {
+                        void moveThread(thread, {
+                          section,
+                          targetId: null,
+                          placement: "before",
+                        });
+                      }}
+                      canMoveUp={planner?.(item.key, "up") != null}
+                      canMoveDown={planner?.(item.key, "down") != null}
+                      onStep={(direction) => {
+                        void moveThread(thread, direction);
+                      }}
+                      onStart={() => start(item)}
+                      onMove={update}
+                      onEnd={(cancelled) => {
+                        const current = drag.current;
+                        if (cancelled || !current?.destination) {
+                          stop();
+                          return;
+                        }
+                        if (frame.current !== null) cancelAnimationFrame(frame.current);
+                        frame.current = null;
+                        drag.current = null;
+                        void moveThread(current.thread, current.destination).finally(stop);
+                      }}
+                    />
+                  </>
+                ) : item.more ? (
+                  <Pressable
+                    disabled={olderSettledShelf.loading}
+                    className="flex-1 justify-center self-stretch"
+                    onPress={() => {
+                      olderSettledShelf.retry();
+                      setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT);
+                    }}
+                  >
+                    <Text className="text-sm text-foreground-muted">
+                      {olderSettledShelf.loading
+                        ? gt("Loading", { $context: "older threads are loading" })
+                        : olderSettledShelf.failed
+                          ? gt("Could not load older threads. Retry")
+                          : gt(
+                              "{count, plural, one {Show more ({count} settled hidden)} other {Show more ({count} settled hidden)}}",
+                              {
+                                count: settledCount - visibleSettled.length,
+                              },
+                            )}
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    disabled={item.section === "pinned" || item.section === "active"}
+                    className="flex-1 justify-center self-stretch"
+                    onPress={() => {
+                      const section = item.section;
+                      if (section === "snoozed" || section === "settled")
+                        setExpanded((value) => ({ ...value, [section]: !value[section] }));
+                    }}
+                  >
+                    <Text className="text-sm font-t3-semibold text-foreground-muted">
+                      {gt("{section} ({count})", {
+                        section: m(SECTION_LABELS[item.section]),
+                        count:
+                          item.section === "settled" ? settledCount : sections[item.section].length,
+                      })}
+                    </Text>
+                  </Pressable>
+                )}
+              </ArrangementRow>
+            );
+          }}
+        />
+        {visiblePreview ? (
+          <Animated.View
+            pointerEvents="none"
+            className="absolute left-5 right-5 justify-center rounded-xl border border-border bg-screen px-4"
+            style={{ top: 0, height: rowHeight, transform: [{ translateY }] }}
+          >
+            <Text
+              numberOfLines={visiblePreview.destination?.section ? 1 : 2}
+              className="text-base font-t3-medium"
+            >
+              {visiblePreview.thread.title}
+            </Text>
+            {visiblePreview.destination?.section ? (
+              <Text className="text-xs text-foreground-muted">
+                {threadDragAction(
+                  visiblePreview.sourceSection,
+                  visiblePreview.destination.section,
+                  m,
+                )}
+              </Text>
+            ) : null}
+          </Animated.View>
+        ) : null}
+      </View>
+    </>
+  );
+
+  if (Platform.OS === "android") {
+    return (
+      <Modal
+        visible
+        transparent
+        statusBarTranslucent
+        animationType="none"
+        onRequestClose={props.onClose}
+      >
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          <SafeAreaProvider style={{ flex: 1 }}>
+            <View className="flex-1 justify-end" pointerEvents={props.open ? "box-none" : "none"}>
+              <Reanimated.View
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    backgroundColor: isDark ? "rgba(2, 5, 12, 0.56)" : "rgba(6, 12, 24, 0.24)",
+                  },
+                  androidScrimStyle,
+                ]}
+              >
+                <Pressable
+                  accessible={false}
+                  style={StyleSheet.absoluteFill}
+                  onPress={props.onClose}
+                />
+              </Reanimated.View>
+              <Reanimated.View
+                collapsable={false}
+                style={[{ height: sheetHeight, width: "100%" }, androidSheetStyle]}
+              >
+                <BottomSheetContext value={false}>
+                  <RoutedFormSheetContext value={false}>
+                    <GlassSurface
+                      tuningGroup="containers"
+                      backdropChannel="content"
+                      forceNested={false}
+                      allowAsymmetricCorners
+                      topLeftRadius={radius}
+                      topRightRadius={radius}
+                      bottomLeftRadius={0}
+                      bottomRightRadius={0}
+                      blurRadius={24}
+                      refraction={0.24}
+                      tintColor={isDark ? "rgba(4, 6, 10, 0.76)" : "rgba(248, 250, 255, 0.80)"}
+                      style={{ flex: 1 }}
+                    >
+                      <BottomSheetContext value>
+                        <RoutedFormSheetContext value={false}>
+                          {scrimColor ? (
+                            <View
+                              pointerEvents="none"
+                              style={[
+                                StyleSheet.absoluteFill,
+                                {
+                                  backgroundColor: scrimColor,
+                                  borderTopLeftRadius: radius,
+                                  borderTopRightRadius: radius,
+                                },
+                              ]}
+                            />
+                          ) : null}
+                          <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1 }}>
+                            {sheetBody}
+                          </SafeAreaView>
+                          <View
+                            pointerEvents="none"
+                            className="absolute top-1.5 h-1 w-8 self-center rounded-full bg-header-foreground/40"
+                          />
+                        </RoutedFormSheetContext>
+                      </BottomSheetContext>
+                    </GlassSurface>
+                  </RoutedFormSheetContext>
+                </BottomSheetContext>
+              </Reanimated.View>
+            </View>
+          </SafeAreaProvider>
+        </GestureHandlerRootView>
+      </Modal>
+    );
+  }
+
   return (
     <Modal
       visible
@@ -406,213 +890,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
             insets for the camera, instead of the presenting screen's. */}
         <SafeAreaProvider style={{ flex: 1 }}>
           <View className="flex-1 bg-screen">
-            <SafeAreaView style={{ flex: 1 }}>
-              <SheetHeader
-                presentation="inline"
-                title={gt("Arrange threads")}
-                onClose={props.onClose}
-                accessibilityLabel={gt("Close arrange threads")}
-              />
-              <Text className="px-5 pb-3 text-sm text-foreground-muted">
-                <T>Drag to reorder, pin, or settle. Changes save when you drop.</T>
-              </Text>
-              <View
-                onLayout={(event) => {
-                  geometry.current.height = event.nativeEvent.layout.height;
-                }}
-                className="flex-1"
-                style={{ overflow: "hidden" }}
-              >
-                {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- A full-screen Modal with an inline header; there is no navigation header to register with. */}
-                <LegendList
-                  ref={list}
-                  data={rows}
-                  keyExtractor={(row) => row.key}
-                  extraData={{
-                    visiblePreview,
-                    insertionOffset,
-                    dropBusy,
-                    pendingOrder,
-                    listEnvironments,
-                    planners,
-                    configs,
-                  }}
-                  // Rows hold their drag gesture, so each keeps its own view.
-                  recycleItems={false}
-                  scrollEnabled={visiblePreview === null}
-                  onScroll={(event) => {
-                    geometry.current.offset = event.nativeEvent.contentOffset.y;
-                  }}
-                  scrollEventThrottle={16}
-                  getFixedItemSize={(row) => row.height}
-                  renderItem={({ item }) => {
-                    const thread = item.thread;
-                    const planner =
-                      item.section === "pinned" || item.section === "active"
-                        ? planners[item.section]
-                        : null;
-                    const configLoaded = thread ? configs.has(thread.environmentId) : false;
-                    const sectionActions = thread
-                      ? (["pinned", "active", "settled"] as const).flatMap<{
-                          name: "pinned" | "active" | "settled";
-                          label: string;
-                        }>((section) => {
-                          if (section === item.section) return [];
-                          const label = threadDragAction(item.section, section, m);
-                          if (!label) return [];
-                          if (section === "settled")
-                            return configLoaded ? [{ name: section, label }] : [];
-                          if (
-                            ((section === "pinned" || thread.pinnedAt != null) && !configLoaded) ||
-                            (section === "active" && item.section === "settled" && !configLoaded) ||
-                            (section === "active" && item.section === "snoozed" && !configLoaded)
-                          )
-                            return [];
-                          return planners[section](item.key, {
-                            section,
-                            targetId: null,
-                            placement: "before",
-                          })
-                            ? [{ name: section, label }]
-                            : [];
-                        })
-                      : [];
-                    return (
-                      <ArrangementRow
-                        height={item.height}
-                        dragging={visiblePreview !== null}
-                        lifted={item.key === sourceRow?.key}
-                        offset={
-                          sourceRow && insertionOffset !== undefined
-                            ? threadDragGapOffset(
-                                item.offset,
-                                sourceRow.offset,
-                                sourceRow.height,
-                                insertionOffset,
-                              )
-                            : 0
-                        }
-                      >
-                        {thread ? (
-                          <>
-                            <Text numberOfLines={2} className="flex-1 text-base">
-                              {thread.title}
-                            </Text>
-                            <DragHandle
-                              title={thread.title}
-                              disabled={
-                                dropBusy ||
-                                pendingOrder !== null ||
-                                holdingRows ||
-                                (!listEnvironments.pinReorderEnvironmentIds.has(
-                                  thread.environmentId,
-                                ) &&
-                                  !listEnvironments.activeReorderEnvironmentIds.has(
-                                    thread.environmentId,
-                                  ))
-                              }
-                              sectionActions={sectionActions}
-                              onSectionMove={(section) => {
-                                void moveThread(thread, {
-                                  section,
-                                  targetId: null,
-                                  placement: "before",
-                                });
-                              }}
-                              canMoveUp={planner?.(item.key, "up") != null}
-                              canMoveDown={planner?.(item.key, "down") != null}
-                              onStep={(direction) => {
-                                void moveThread(thread, direction);
-                              }}
-                              onStart={() => start(item)}
-                              onMove={update}
-                              onEnd={(cancelled) => {
-                                const current = drag.current;
-                                if (cancelled || !current?.destination) {
-                                  stop();
-                                  return;
-                                }
-                                if (frame.current !== null) cancelAnimationFrame(frame.current);
-                                frame.current = null;
-                                drag.current = null;
-                                void moveThread(current.thread, current.destination).finally(stop);
-                              }}
-                            />
-                          </>
-                        ) : item.more ? (
-                          <Pressable
-                            disabled={olderSettledShelf.loading}
-                            className="flex-1 justify-center self-stretch"
-                            onPress={() => {
-                              olderSettledShelf.retry();
-                              setSettledVisibleCount(
-                                (count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT,
-                              );
-                            }}
-                          >
-                            <Text className="text-sm text-foreground-muted">
-                              {olderSettledShelf.loading
-                                ? gt("Loading", { $context: "older threads are loading" })
-                                : olderSettledShelf.failed
-                                  ? gt("Could not load older threads. Retry")
-                                  : gt(
-                                      "{count, plural, one {Show more ({count} settled hidden)} other {Show more ({count} settled hidden)}}",
-                                      {
-                                        count: settledCount - visibleSettled.length,
-                                      },
-                                    )}
-                            </Text>
-                          </Pressable>
-                        ) : (
-                          <Pressable
-                            disabled={item.section === "pinned" || item.section === "active"}
-                            className="flex-1 justify-center self-stretch"
-                            onPress={() => {
-                              const section = item.section;
-                              if (section === "snoozed" || section === "settled")
-                                setExpanded((value) => ({ ...value, [section]: !value[section] }));
-                            }}
-                          >
-                            <Text className="text-sm font-t3-semibold text-foreground-muted">
-                              {gt("{section} ({count})", {
-                                section: m(SECTION_LABELS[item.section]),
-                                count:
-                                  item.section === "settled"
-                                    ? settledCount
-                                    : sections[item.section].length,
-                              })}
-                            </Text>
-                          </Pressable>
-                        )}
-                      </ArrangementRow>
-                    );
-                  }}
-                />
-                {visiblePreview ? (
-                  <Animated.View
-                    pointerEvents="none"
-                    className="absolute left-5 right-5 justify-center rounded-xl border border-border bg-screen px-4"
-                    style={{ top: 0, height: rowHeight, transform: [{ translateY }] }}
-                  >
-                    <Text
-                      numberOfLines={visiblePreview.destination?.section ? 1 : 2}
-                      className="text-base font-t3-medium"
-                    >
-                      {visiblePreview.thread.title}
-                    </Text>
-                    {visiblePreview.destination?.section ? (
-                      <Text className="text-xs text-foreground-muted">
-                        {threadDragAction(
-                          visiblePreview.sourceSection,
-                          visiblePreview.destination.section,
-                          m,
-                        )}
-                      </Text>
-                    ) : null}
-                  </Animated.View>
-                ) : null}
-              </View>
-            </SafeAreaView>
+            <SafeAreaView style={{ flex: 1 }}>{sheetBody}</SafeAreaView>
           </View>
         </SafeAreaProvider>
       </GestureHandlerRootView>
@@ -622,7 +900,27 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
 
 export function ThreadArrangementHost() {
   const open = useAtomValue(threadArrangementOpenAtom);
-  return open ? (
-    <ThreadArrangementSheet onClose={() => appAtomRegistry.set(threadArrangementOpenAtom, false)} />
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) {
+    setMounted(true);
+  }
+  if (Platform.OS !== "android") {
+    return open ? (
+      <ThreadArrangementSheet
+        open
+        onClose={() => appAtomRegistry.set(threadArrangementOpenAtom, false)}
+      />
+    ) : null;
+  }
+  return mounted ? (
+    <ThreadArrangementSheet
+      open={open}
+      onClose={() => appAtomRegistry.set(threadArrangementOpenAtom, false)}
+      onExited={() => {
+        if (!appAtomRegistry.get(threadArrangementOpenAtom)) {
+          setMounted(false);
+        }
+      }}
+    />
   ) : null;
 }
