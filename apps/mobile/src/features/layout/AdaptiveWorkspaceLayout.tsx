@@ -93,7 +93,7 @@ import {
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useEnabledNavigationTabs } from "./workspace/navigation-tabs";
 import { showsCompactAndroidFloatingTabs } from "./workspace/android-workspace-tabs";
-import { FLOATING_TABS, floatingTabsMetrics } from "./workspace/floating-workspace-tabs";
+import { floatingTabsMetrics } from "./workspace/floating-workspace-tabs";
 import {
   AndroidWorkspaceNavigation,
   FloatingWorkspaceTabs,
@@ -821,6 +821,10 @@ function AdaptiveWorkspaceLayoutContent(
           inspectorColumnTargetWidth -
           contentEndGap,
       );
+  const settledDetailContentWidth =
+    Platform.OS === "android" && layout.usesSplitView && contentTargetWidth !== null
+      ? Math.max(0, contentTargetWidth - (workspacePage ? sidebarSlotWidth : 0))
+      : null;
   // Android section-sidebar tabs (GitHub, Usage, Workflows) size naturally inside contentColumn
   // so they follow live 1:1 sidebar resizing; iOS keeps pre-measured workspacePageWidth.
   const workspacePageWidth =
@@ -1275,33 +1279,19 @@ function AdaptiveWorkspaceLayoutContent(
           <WorkspaceContentWidthContext
             value={layout.usesSplitView && Platform.OS !== "android" ? renderedContentWidth : null}
           >
-            <WorkspaceSettledContentWidthContext
-              value={Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null}
-            >
-              {/* Keep Home and Settings on raw safeAreaInsets here so subpage pushes never shift base tabs; split workspace pages pad below the floating pill. */}
-              <SafeAreaInsetsContext
-                value={
-                  floatingTabsEnabled && layout.usesSplitView && workspacePage
-                    ? {
-                        ...safeAreaInsets,
-                        bottom:
-                          safeAreaInsets.bottom +
-                          FLOATING_TABS.bottom +
-                          FLOATING_TABS.edge +
-                          floatingTabs.height,
-                      }
-                    : safeAreaInsets
-                }
-              >
+            {/* Keep the detail content width, safe-area insets, and adjacent-sidebar context
+                constant while Settings overlays the split workspace so hidden Home/GitHub/Usage
+                screens never re-render or re-layout on every Settings tab switch. */}
+            <WorkspaceSettledContentWidthContext value={settledDetailContentWidth}>
+              <SafeAreaInsetsContext value={safeAreaInsets}>
                 <View className="flex-1">
                   <PaneContext value="content">
                     <SplitHeaderAdjacentSidebarContext
                       value={
                         Platform.OS === "android" &&
                         layout.usesSplitView &&
-                        !workspacePage &&
                         !sidebarFloats &&
-                        panes.primarySidebarVisible
+                        (workspacePage || panes.primarySidebarVisible)
                       }
                     >
                       <SplitHeaderAdjacentInspectorContext

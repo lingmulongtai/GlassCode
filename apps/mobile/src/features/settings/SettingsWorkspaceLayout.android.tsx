@@ -10,7 +10,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Freeze } from "react-freeze";
 import { I18nManager, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -471,7 +470,7 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
 
   return (
     <View className="flex-1">
-      {/* Keep hidden workspace pages frozen at their split content width while Settings occupies
+      {/* Keep hidden workspace pages at their split content width while Settings occupies
           the full window so entering/leaving Settings never re-layouts GitHub or Thread screens. */}
       <View
         className="flex-1 overflow-hidden"
@@ -486,7 +485,7 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
             : undefined
         }
       >
-        <Freeze freeze={split}>{props.children}</Freeze>
+        {props.children}
       </View>
       {visited ? (
         <View
