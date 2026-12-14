@@ -1154,6 +1154,26 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     )
   }
 
+  internal fun coversConsumerBounds(
+    consumerBounds: GlassIntRect,
+    consumerWindowToken: Any?,
+  ): Boolean {
+    if (
+      consumerBounds.isEmpty ||
+      alpha < 0.996f ||
+      !canDrawIntoBackdrop(
+        consumerWindowX = consumerBounds.left,
+        consumerWindowY = consumerBounds.top,
+        consumerWidth = consumerBounds.width,
+        consumerHeight = consumerBounds.height,
+        consumerWindowToken = consumerWindowToken,
+      )
+    ) {
+      return false
+    }
+    return publishedWindowBounds.contains(consumerBounds)
+  }
+
   internal fun drawSnapshotIntoWindowCanvas(
     canvas: Canvas,
     consumerBounds: GlassIntRect,

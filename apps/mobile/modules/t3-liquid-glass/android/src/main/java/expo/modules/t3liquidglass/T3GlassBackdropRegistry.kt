@@ -125,6 +125,14 @@ internal data class GlassIntRect(
       top < other.bottom &&
       bottom > other.top
 
+  fun contains(other: GlassIntRect): Boolean =
+    !isEmpty &&
+      !other.isEmpty &&
+      left <= other.left &&
+      top <= other.top &&
+      right >= other.right &&
+      bottom >= other.bottom
+
   fun overlaps(ox: Int, oy: Int, ow: Int, oh: Int): Boolean =
     !isEmpty &&
       ow > 0 &&
@@ -607,6 +615,7 @@ internal inline fun <TScope : Any> sampleableContentScopes(
   isConsumerAncestorOfScope: (TScope) -> Boolean = { false },
   isDrawnAfterConsumer: (TScope) -> Boolean = { false },
   drawOrderComparator: Comparator<TScope>? = null,
+  coversConsumer: (TScope) -> Boolean = { false },
 ): List<TScope> {
   val candidates = scopes.filter {
     !containsConsumer(it) &&
@@ -615,8 +624,15 @@ internal inline fun <TScope : Any> sampleableContentScopes(
       canDraw(it)
   }
   if (candidates.size < 2) return candidates
-  val deduped = candidates.filter { scope ->
-    candidates.none { it !== scope && isAncestorScope(it, scope) }
+  // Prefer a narrower nested scope when it fully covers the consumer so sibling controls outside
+  // that nested scope (e.g. the composer editor inside a pane scope) do not dirty the consumer.
+  val withoutSupersededAncestors = candidates.filter { ancestor ->
+    candidates.none { child ->
+      child !== ancestor && isAncestorScope(ancestor, child) && coversConsumer(child)
+    }
+  }
+  val deduped = withoutSupersededAncestors.filter { scope ->
+    withoutSupersededAncestors.none { it !== scope && isAncestorScope(it, scope) }
   }
   return if (drawOrderComparator != null && deduped.size > 1) {
     deduped.sortedWith(drawOrderComparator)
@@ -723,6 +739,10 @@ object T3GlassBackdropRegistry {
       @Volatile var top: Int = 0,
       @Volatile var right: Int = 0,
       @Volatile var bottom: Int = 0,
+      @Volatile var rawLeft: Int = 0,
+      @Volatile var rawTop: Int = 0,
+      @Volatile var rawRight: Int = 0,
+      @Volatile var rawBottom: Int = 0,
       @Volatile var windowToken: Any? = null,
     )
 
@@ -750,6 +770,10 @@ object T3GlassBackdropRegistry {
           entry.top = windowY - safeBleed
           entry.right = windowX + width + safeBleed
           entry.bottom = windowY + height + safeBleed
+          entry.rawLeft = windowX
+          entry.rawTop = windowY
+          entry.rawRight = windowX + width
+          entry.rawBottom = windowY + height
           entry.hasBounds = true
         } else {
           entry.hasBounds = false
@@ -868,6 +892,9 @@ object T3GlassBackdropRegistry {
         ) {
           continue
         }
+        if (isExternalConsumerCoveredByNestedScope(scope, entry)) {
+          continue
+        }
         return true
       }
       return false
@@ -950,6 +977,9 @@ object T3GlassBackdropRegistry {
         if (snapshotOnly) {
           if (!entry.needsScopeSnapshot || insideScope) continue
           if (consumer != null && isDescendantOf(scope, consumer)) continue
+          if (scope is T3GlassBackdropScopeView && isExternalConsumerCoveredByNestedScope(scope, entry)) {
+            continue
+          }
         } else {
           if (!insideScope || !entry.needsInScopeUpdates) continue
           if (dirtySource != null) {
@@ -1070,7 +1100,8 @@ object T3GlassBackdropRegistry {
               scopeInsideConsumer = scopeInside,
               scopeDrawnAfterConsumer = drawnAfter,
               boundsOverlap = boundsOverlap,
-            )
+            ) &&
+            !isExternalConsumerCoveredByNestedScope(scope, entry)
           ) {
             shouldNotify = true
             break
@@ -1400,6 +1431,36 @@ object T3GlassBackdropRegistry {
     return false
   }
 
+  internal fun isExternalConsumerCoveredByNestedScope(
+    outerScope: T3GlassBackdropScopeView,
+    entry: Slot.ListenerEntry,
+  ): Boolean {
+    if (!entry.hasBounds) return false
+    val consumerBounds = GlassIntRect(
+      left = entry.rawLeft,
+      top = entry.rawTop,
+      right = entry.rawRight,
+      bottom = entry.rawBottom,
+    )
+    if (consumerBounds.isEmpty) return false
+    val consumer = entry.consumerView
+    val consumerToken = entry.windowToken ?: outerScope.windowToken
+    for (nested in activeContentScopes) {
+      if (nested === outerScope) continue
+      if (!isDescendantOf(nested, outerScope)) continue
+      if (consumer != null && (isDescendantOf(consumer, nested) || isDescendantOf(nested, consumer))) {
+        continue
+      }
+      if (consumer != null && compareViewDrawOrder(nested, consumer) > 0) {
+        continue
+      }
+      if (nested.coversConsumerBounds(consumerBounds, consumerToken)) {
+        return true
+      }
+    }
+    return false
+  }
+
   internal fun notifyContentChangingBeforeDraw(
     scope: T3GlassBackdropScopeView,
     dirtySource: View? = null,
@@ -1466,6 +1527,9 @@ object T3GlassBackdropRegistry {
         }
         return@notifyBeforeDraw true
       }
+      if (isExternalConsumerCoveredByNestedScope(scope, entry)) {
+        return@notifyBeforeDraw false
+      }
       compareViewDrawOrder(scope, consumer) <= 0
     }
   }
@@ -1497,6 +1561,7 @@ object T3GlassBackdropRegistry {
       isConsumerAncestorOfScope = { scope -> consumerView != null && isDescendantOf(scope, consumerView) },
       isDrawnAfterConsumer = { scope -> consumerView != null && compareViewDrawOrder(scope, consumerView) > 0 },
       drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
+      coversConsumer = { scope -> scope.coversConsumerBounds(consumerBounds, consumerWindowToken) },
     )
 
   internal fun sampledScopesVersion(scopes: List<T3GlassBackdropScopeView>): Long {

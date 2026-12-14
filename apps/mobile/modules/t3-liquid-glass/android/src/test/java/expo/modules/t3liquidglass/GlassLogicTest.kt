@@ -1079,4 +1079,44 @@ class GlassLogicTest {
       ),
     )
   }
+
+  @Test
+  fun sampleableContentScopesPrefersCoveringNestedScopeOverOuterAncestor() {
+    class FakeNode(val name: String, val parent: FakeNode? = null)
+
+    val root = FakeNode("root")
+    val paneScope = FakeNode("pane", parent = root)
+    val feedScope = FakeNode("feed", parent = paneScope)
+    val header = FakeNode("header", parent = root)
+    val scopes = listOf(paneScope, feedScope)
+
+    // When the nested feed scope completely covers the header, prefer feed so sibling updates
+    // in the outer pane scope (e.g. composer typing) do not dirty the header backdrop graph.
+    val settledHeader = sampleableContentScopes(
+      scopes = scopes,
+      containsConsumer = { hasAncestorNode(header, it) { node -> node.parent } },
+      isAncestorScope = { anc, sc -> hasAncestorNode(sc, anc) { node -> node.parent } },
+      canDraw = { true },
+      coversConsumer = { it === feedScope },
+    )
+    assertEquals(listOf(feedScope), settledHeader)
+
+    // During a horizontal push/pop transition where feed no longer covers the full header,
+    // seamlessly fall back to the outer pane scope so both incoming and outgoing pages refract.
+    val slidingHeader = sampleableContentScopes(
+      scopes = scopes,
+      containsConsumer = { hasAncestorNode(header, it) { node -> node.parent } },
+      isAncestorScope = { anc, sc -> hasAncestorNode(sc, anc) { node -> node.parent } },
+      canDraw = { true },
+      coversConsumer = { false },
+    )
+    assertEquals(listOf(paneScope), slidingHeader)
+
+    val full = GlassIntRect(0, 0, 1080, 2400)
+    val headerRect = GlassIntRect(0, 0, 1080, 357)
+    val sliding = GlassIntRect(24, 0, 1104, 2400)
+    assertTrue(full.contains(headerRect))
+    assertFalse(sliding.contains(headerRect))
+    assertFalse(GlassIntRect().contains(headerRect))
+  }
 }
