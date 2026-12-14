@@ -283,7 +283,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
       if (canFollowPager) {
         releasedTab = null
       } else if (releasedTab != null) {
-        delay(500L)
+        delay(1_200L)
         releasedTab = null
       }
     }
