@@ -130,7 +130,10 @@ import {
   SettingsStackEntryActivityContext,
   type AndroidSettingsStackEntry,
 } from "../../features/settings/android-settings-stack-context";
-import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import {
+  NativeWorkspaceTabActivityContext,
+  NativeWorkspaceTabImmediateActivityContext,
+} from "../../native/v5-workspace-context";
 import { GlassHeaderTopInsetContext } from "./GlassHeaderOverlayContext";
 import {
   useHasOuterWorkspaceAppBarScope,
@@ -601,4 +604,52 @@ it("reserves the hosted header top inset from frame 0 before any screen register
     ),
   );
   expect(observedInsets[observedInsets.length - 1]).toBe(0);
+});
+
+it("updates the stationary header on the same frame via immediate tab activity even while body activity stays deferred", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  function DeferredTabHarness(props: {
+    readonly immediateTab: "settings" | "usage";
+    readonly deferredTab: "settings" | "usage";
+  }) {
+    return (
+      <WorkspaceAppBarScope enabled>
+        {(["settings", "usage"] as const).map((tab) => (
+          <NativeWorkspaceTabImmediateActivityContext
+            key={tab}
+            value={props.immediateTab === tab}
+          >
+            <NativeWorkspaceTabActivityContext
+              value={{
+                active: props.deferredTab === tab,
+                isActive: () => props.immediateTab === tab,
+              }}
+            >
+              <WorkspaceAppBar title={tab === "settings" ? "Settings" : "Usage"} />
+            </NativeWorkspaceTabActivityContext>
+          </NativeWorkspaceTabImmediateActivityContext>
+        ))}
+      </WorkspaceAppBarScope>
+    );
+  }
+
+  act(() => root.render(<DeferredTabHarness immediateTab="settings" deferredTab="settings" />));
+  expect(container.querySelector('[data-testid="workspace-app-bar-host"]')?.textContent).toContain(
+    "Settings",
+  );
+
+  // Simulate frame 0 of Settings -> Usage where deferred body activity has not caught up yet:
+  // the header must already read "Usage" with zero 1-frame lag.
+  act(() => root.render(<DeferredTabHarness immediateTab="usage" deferredTab="settings" />));
+  expect(container.querySelector('[data-testid="workspace-app-bar-host"]')?.textContent).toContain(
+    "Usage",
+  );
+  expect(
+    container.querySelector('[data-testid="workspace-app-bar-host"]')?.textContent,
+  ).not.toContain("Settings");
 });

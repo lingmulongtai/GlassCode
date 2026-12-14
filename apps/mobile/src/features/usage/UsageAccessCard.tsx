@@ -46,14 +46,34 @@ export interface UsageAccessPrompt extends UsageAccessRequest {
 }
 
 const USAGE_CARD_REVEAL_SPRING = {
-  damping: 22,
-  stiffness: 185,
-  mass: 1.0,
+  damping: 26,
+  stiffness: 280,
+  mass: 0.9,
   overshootClamping: true,
+  energyThreshold: 4e-3,
   reduceMotion: ReduceMotion.Never,
 } as const;
 
-const USAGE_CARD_REVEAL_OFFSET_DP = 28;
+const USAGE_CARD_REVEAL_OFFSET_DP = 16;
+const USAGE_CARD_INITIAL_OPACITY = 0.72;
+const USAGE_CARD_REDUCED_INITIAL_OPACITY = 0.55;
+
+/**
+ * Starts the Android Usage access card from a visible non-zero state so switching into the
+ * Tokens/Cost access gate never flashes a frame of empty wallpaper before the card glides in.
+ */
+export function resolveUsageCardInitialReveal(input: {
+  readonly isAndroid: boolean;
+  readonly reducedMotion: boolean;
+}): { readonly opacity: number; readonly translateY: number } {
+  if (!input.isAndroid) {
+    return { opacity: 1, translateY: 0 };
+  }
+  if (input.reducedMotion) {
+    return { opacity: USAGE_CARD_REDUCED_INITIAL_OPACITY, translateY: 0 };
+  }
+  return { opacity: USAGE_CARD_INITIAL_OPACITY, translateY: USAGE_CARD_REVEAL_OFFSET_DP };
+}
 
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
 
@@ -63,18 +83,20 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   const messages = useMessages();
   const reduceMotion = useReducedMotion();
   const isAndroid = Platform.OS === "android";
-  const revealOpacity = useSharedValue(isAndroid ? 0 : 1);
-  const revealTranslateY = useSharedValue(
-    isAndroid && !reduceMotion ? USAGE_CARD_REVEAL_OFFSET_DP : 0,
-  );
+  const initialReveal = resolveUsageCardInitialReveal({
+    isAndroid,
+    reducedMotion: reduceMotion,
+  });
+  const revealOpacity = useSharedValue(initialReveal.opacity);
+  const revealTranslateY = useSharedValue(initialReveal.translateY);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the Usage access card smoothly on Android mount instead of popping in on 1 frame
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the Usage access card smoothly on Android mount without a blank opacity-0 frame
   useLayoutEffect(() => {
     if (!isAndroid) return;
-    pulseNativeGlassBackdrop(420);
+    pulseNativeGlassBackdrop(360);
     revealOpacity.set(
       withTiming(1, {
-        duration: reduceMotion ? 140 : 220,
+        duration: reduceMotion ? 130 : 170,
         easing: Easing.out(Easing.cubic),
         reduceMotion: ReduceMotion.Never,
       }),

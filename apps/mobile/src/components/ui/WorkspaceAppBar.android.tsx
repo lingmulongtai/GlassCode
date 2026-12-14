@@ -22,7 +22,10 @@ import {
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useHardwareBack } from "../../lib/backHandler";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
-import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import {
+  NativeWorkspaceTabActivityContext,
+  NativeWorkspaceTabImmediateActivityContext,
+} from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import {
   AndroidHeaderIconButton,
@@ -412,7 +415,11 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   const visibleWorkspaceRouteKey = use(WorkspaceVisibleRouteContext);
   const [owner] = useState(() => ({}));
   // A retained tab stays mounted while hidden and still re-renders, so only the shown tab writes.
-  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  // Prefer immediate (non-deferred) tab activity so the stationary header updates in the same
+  // frame as the tab body even while heavy tab content defers its own activity transition.
+  const immediateTabActive = use(NativeWorkspaceTabImmediateActivityContext);
+  const deferredTabActive = use(NativeWorkspaceTabActivityContext)?.active;
+  const tabActive = immediateTabActive ?? deferredTabActive ?? true;
   const navigationFocused = useSyncExternalStore(
     (onStoreChange) => {
       if (!navigation) return NOOP_SUBSCRIBE;

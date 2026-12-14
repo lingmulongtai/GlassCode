@@ -35,6 +35,8 @@ export const NativeWorkspaceTabActivityContext = createContext<{
    */
   readonly headerOnly?: boolean;
 } | null>(null);
+/** Immediate (non-deferred) tab activity so stationary headers switch in the same frame as the tab body. */
+export const NativeWorkspaceTabImmediateActivityContext = createContext<boolean | null>(null);
 /**
  * What the shown workspace tab measured per column. UIKit lays out bars and safe areas only for
  * the selected tab, so a tab that hasn't been shown yet starts from these instead.

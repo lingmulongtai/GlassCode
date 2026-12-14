@@ -38,7 +38,10 @@ import {
   setNativeGlassPagerPosition,
   T3GlassBackdropScopeView,
 } from "../../../native/T3LiquidGlass";
-import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
+import {
+  NativeWorkspaceTabActivityContext,
+  NativeWorkspaceTabImmediateActivityContext,
+} from "../../../native/v5-workspace-context";
 import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../../home/home-launch-splash";
 import { useOptionalLiquidGlass } from "../../liquid-glass/LiquidGlassProvider";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
@@ -557,13 +560,15 @@ function WorkspaceTabPane<Tab extends string>(props: {
       importantForAccessibility={props.active ? "auto" : "no-hide-descendants"}
       accessibilityElementsHidden={!props.active}
     >
-      <MemoWorkspaceTabPaneBody
-        tab={props.tab}
-        deferredActive={effectiveActive}
-        isActive={isActive}
-        frozen={props.frozen}
-        renderTab={props.renderTab}
-      />
+      <NativeWorkspaceTabImmediateActivityContext value={props.active}>
+        <MemoWorkspaceTabPaneBody
+          tab={props.tab}
+          deferredActive={effectiveActive}
+          isActive={isActive}
+          frozen={props.frozen}
+          renderTab={props.renderTab}
+        />
+      </NativeWorkspaceTabImmediateActivityContext>
     </View>
   );
 }
