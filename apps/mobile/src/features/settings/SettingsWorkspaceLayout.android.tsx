@@ -25,9 +25,11 @@ import { PaneContext } from "../../components/ui/Pane";
 import { SplitHeaderAdjacentSidebarContext } from "../../components/ui/splitHeaderCorners";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { WorkspaceAppBarScope } from "../../components/ui/WorkspaceAppBar.android";
+import { runAfterInteractions, type ScheduledIdleTask } from "../../lib/afterInteractions";
 import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { pulseNativeGlassBackdrop, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
+import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../home/home-launch-splash";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { WORKSPACE_PANE_SPRING } from "../layout/workspace-pane-animation";
 import { WorkspacePaneDivider } from "../layout/workspace-pane-divider";
@@ -349,6 +351,36 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
   const split = root?.settingsOpen === true && layout.usesSplitView;
   const [visited, setVisited] = useState(split);
   if (split && !visited) setVisited(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warms the split-view Settings sidebar after splash so rapid tab taps never stall
+  useEffect(() => {
+    if (!layout.usesSplitView || visited) return;
+    let interactionHandle: ScheduledIdleTask | null = null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const warm = () => {
+      if (interactionHandle !== null) return;
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      interactionHandle = runAfterInteractions(() => {
+        interactionHandle = null;
+        setVisited(true);
+      });
+    };
+    if (isLaunchSplashHidden()) {
+      warm();
+      return () => {
+        interactionHandle?.cancel();
+      };
+    }
+    const unsubscribe = subscribeLaunchSplashHidden(warm);
+    fallbackTimer = setTimeout(warm, 2_000);
+    return () => {
+      unsubscribe();
+      if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+      interactionHandle?.cancel();
+    };
+  }, [layout.usesSplitView, visited]);
   const targetSidebarWidth = layout.listPaneWidth ?? 0;
   const renderedSettingsSidebarWidth = useSharedValue(targetSidebarWidth);
   const [settingsSidebarResizing, setSettingsSidebarResizing] = useState(false);

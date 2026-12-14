@@ -188,6 +188,7 @@ function WorkspaceRoot() {
             <WorkspaceAppBarScope enabled={!layout.usesSplitView && !hasOuterAppBarScope}>
               <WorkspaceTabPanes
                 tabs={compact ? COMPACT_TABS : TABS}
+                preloadTabs={swipeTabs}
                 swipeTabs={swipeTabs}
                 swipeEnabled={compact && searchResting === true}
                 selected={activeTab}

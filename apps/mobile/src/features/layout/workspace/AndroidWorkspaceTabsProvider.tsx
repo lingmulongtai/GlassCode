@@ -1,9 +1,45 @@
-import type { NavigationState } from "@react-navigation/native";
-import { createContext, use, useState, type ReactNode } from "react";
+import { CommonActions, type NavigationAction, type NavigationState } from "@react-navigation/native";
+import {
+  createContext,
+  use,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { Platform } from "react-native";
-import { androidWorkspaceSettingsOpen } from "./android-workspace-tabs";
-import { WorkspaceTabsProvider } from "./WorkspaceTabsContext";
+import {
+  androidWorkspaceSettingsOpen,
+  androidWorkspaceTabNavigationState,
+  isAndroidWorkspaceTabSettled,
+  shouldDispatchAndroidWorkspaceTabReset,
+  type AndroidWorkspaceNavigationTab,
+} from "./android-workspace-tabs";
+import { useWorkspaceTabControls, WorkspaceTabsProvider } from "./WorkspaceTabsContext";
 import { workspaceTabOf } from "./workspace-tabs-state";
+
+type PendingTabIntent = {
+  readonly tab: AndroidWorkspaceNavigationTab;
+  readonly usesSplitView: boolean;
+  readonly dispatch: (action: NavigationAction) => void;
+  readonly getRootState: () => NavigationState | undefined;
+};
+
+function createTabResetCoalescer() {
+  let pending: PendingTabIntent | null = null;
+  let flushScheduled = false;
+  return {
+    getPending: () => pending,
+    setPending: (next: PendingTabIntent | null) => {
+      pending = next;
+    },
+    isFlushScheduled: () => flushScheduled,
+    setFlushScheduled: (scheduled: boolean) => {
+      flushScheduled = scheduled;
+    },
+  };
+}
 
 interface AndroidWorkspaceRoot {
   /**
@@ -18,6 +54,17 @@ interface AndroidWorkspaceRoot {
   readonly setCompactSettingsTab: (open: boolean) => void;
   readonly settingsRoute: NavigationState["routes"][number] | undefined;
   readonly settingsPage: string | null;
+  /** Optimistic target tab while a coalesced split-view navigation reset settles, else null. */
+  readonly pendingTab: AndroidWorkspaceNavigationTab | null;
+  /** Single coalesced entry point for selecting an Android workspace tab (including Settings). */
+  readonly selectNavigationTab: (
+    tab: AndroidWorkspaceNavigationTab,
+    options: {
+      readonly usesSplitView: boolean;
+      readonly dispatch: (action: NavigationAction) => void;
+      readonly getRootState: () => NavigationState | undefined;
+    },
+  ) => void;
 }
 
 const AndroidWorkspaceRootContext = createContext<AndroidWorkspaceRoot | null>(null);
@@ -26,17 +73,101 @@ export function useAndroidWorkspaceRoot() {
   return use(AndroidWorkspaceRootContext);
 }
 
-/** Android keeps one tab controller above the root navigator and split sidebar. */
-export function AndroidWorkspaceTabsProvider(props: {
+function AndroidWorkspaceRootBridge(props: {
   readonly state: NavigationState;
   readonly children: ReactNode;
 }) {
+  const workspace = useWorkspaceTabControls()!;
   const key = props.state.key;
-  const settingsOpen = Platform.OS === "android" && androidWorkspaceSettingsOpen(props.state);
+  const settingsOpen = androidWorkspaceSettingsOpen(props.state);
   const [compactSettingsTab, setCompactSettingsTab] = useState(false);
   if (settingsOpen && compactSettingsTab) {
     setCompactSettingsTab(false);
   }
+  const [pendingTab, setPendingTab] = useState<AndroidWorkspaceNavigationTab | null>(null);
+  const [coalescer] = useState(createTabResetCoalescer);
+
+  const flushReset = useEffectEvent(() => {
+    coalescer.setFlushScheduled(false);
+    const intent = coalescer.getPending();
+    if (!intent) return;
+    const rootState = intent.getRootState();
+    if (!rootState) {
+      coalescer.setPending(null);
+      setPendingTab(null);
+      return;
+    }
+    if (!shouldDispatchAndroidWorkspaceTabReset(rootState, intent.tab, intent.usesSplitView)) {
+      coalescer.setPending(null);
+      setPendingTab(null);
+      return;
+    }
+    const targetNavTab: AndroidWorkspaceNavigationTab =
+      !intent.usesSplitView && intent.tab === "settings" ? "threads" : intent.tab;
+    intent.dispatch({
+      ...CommonActions.reset(
+        androidWorkspaceTabNavigationState(rootState, targetNavTab, intent.usesSplitView),
+      ),
+      target: key,
+    });
+  });
+
+  // Reconcile when navigation state commits so a superseded rapid-tap reset never strands the UI.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles coalesced tab switches against committed React Navigation state
+  useLayoutEffect(() => {
+    const intent = coalescer.getPending();
+    if (!intent) return;
+    if (isAndroidWorkspaceTabSettled(props.state, intent.tab, intent.usesSplitView)) {
+      coalescer.setPending(null);
+      setPendingTab(null);
+      return;
+    }
+    if (!coalescer.isFlushScheduled()) {
+      coalescer.setFlushScheduled(true);
+      queueMicrotask(flushReset);
+    }
+  }, [coalescer, props.state]);
+
+  // Safety timeout: release optimistic tab selection if a route guard blocks the navigation reset.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears optimistic tab override if navigation stays blocked
+  useEffect(() => {
+    if (pendingTab === null) return;
+    const timer = setTimeout(() => {
+      coalescer.setPending(null);
+      setPendingTab(null);
+    }, 1_000);
+    return () => clearTimeout(timer);
+  }, [coalescer, pendingTab]);
+
+  const selectNavigationTab: AndroidWorkspaceRoot["selectNavigationTab"] = (tab, options) => {
+    const compact = !options.usesSplitView;
+    if (tab === "settings") {
+      if (compact) setCompactSettingsTab(true);
+    } else {
+      setCompactSettingsTab(false);
+      workspace.dispatch({ type: "select", tab });
+    }
+
+    const rootState = options.getRootState() ?? props.state;
+    const needsReset = shouldDispatchAndroidWorkspaceTabReset(rootState, tab, options.usesSplitView);
+    if (!needsReset && coalescer.getPending() === null) {
+      return;
+    }
+
+    // Track the latest requested tab even when rootState looks settled while an earlier reset is in flight.
+    coalescer.setPending({
+      tab,
+      usesSplitView: options.usesSplitView,
+      dispatch: options.dispatch,
+      getRootState: options.getRootState,
+    });
+    setPendingTab(tab);
+    if (!coalescer.isFlushScheduled()) {
+      coalescer.setFlushScheduled(true);
+      queueMicrotask(flushReset);
+    }
+  };
+
   const settingsIndex = props.state.routes.findIndex((route) => route.name === "Settings");
   const settingsRoute = settingsIndex < 0 ? undefined : props.state.routes[settingsIndex];
   const settingsPage =
@@ -44,17 +175,28 @@ export function AndroidWorkspaceTabsProvider(props: {
   const root: AndroidWorkspaceRoot = {
     key,
     settingsOpen,
-    compactSettingsTab: Platform.OS === "android" && !settingsOpen && compactSettingsTab,
+    compactSettingsTab: !settingsOpen && compactSettingsTab,
     setCompactSettingsTab,
     settingsRoute,
     settingsPage,
+    pendingTab,
+    selectNavigationTab,
   };
+
+  return <AndroidWorkspaceRootContext value={root}>{props.children}</AndroidWorkspaceRootContext>;
+}
+
+/** Android keeps one tab controller above the root navigator and split sidebar. */
+export function AndroidWorkspaceTabsProvider(props: {
+  readonly state: NavigationState;
+  readonly children: ReactNode;
+}) {
   return Platform.OS === "android" ? (
     // A cold-start link lands on a page with no list selection; start on that page's list.
     <WorkspaceTabsProvider
       initialTab={workspaceTabOf(props.state.routes.find((route) => route.name !== "Home")?.name)}
     >
-      <AndroidWorkspaceRootContext value={root}>{props.children}</AndroidWorkspaceRootContext>
+      <AndroidWorkspaceRootBridge state={props.state}>{props.children}</AndroidWorkspaceRootBridge>
     </WorkspaceTabsProvider>
   ) : (
     props.children

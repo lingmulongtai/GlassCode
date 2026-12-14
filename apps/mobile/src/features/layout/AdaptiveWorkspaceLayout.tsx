@@ -1222,14 +1222,6 @@ function AdaptiveWorkspaceLayoutContent(
                 {sidebar ?? <WorkspaceThreadSidebar />}
               </RenderErrorBoundary>
             </PaneContext>
-            {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
-            {floatingTabsEnabled && !workspacePage ? (
-              <FloatingWorkspaceTabs
-                paneWidth={layout.listPaneWidth}
-                onNewThread={handleStartNewTask}
-                onSelect={revealPrimarySidebar}
-              />
-            ) : null}
           </Animated.View>
         </Animated.View>
       ) : null;
@@ -1311,13 +1303,8 @@ function AdaptiveWorkspaceLayoutContent(
                   </PaneContext>
                 </View>
               </SafeAreaInsetsContext>
-              {floatingTabsEnabled &&
-              (compactAndroidOnHomeOrSettings || (layout.usesSplitView && workspacePage)) ? (
-                <FloatingWorkspaceTabs
-                  paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  fillWidth={compactAndroidOnHomeOrSettings}
-                  onNewThread={handleStartNewTask}
-                />
+              {floatingTabsEnabled && compactAndroidOnHomeOrSettings ? (
+                <FloatingWorkspaceTabs fillWidth onNewThread={handleStartNewTask} />
               ) : compactAndroidOnHomeOrSettings ? (
                 <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
               ) : null}
@@ -1422,6 +1409,34 @@ function AdaptiveWorkspaceLayoutContent(
               </Animated.View>
             ) : null}
             {inspectorSheet}
+            {/* Keep one persistent floating tab pill on split-view Android across Chats/GitHub/Settings switches. */}
+            {floatingTabsEnabled && layout.usesSplitView && layout.listPaneWidth !== null ? (
+              <View
+                collapsable={false}
+                pointerEvents={workspacePage || panes.primarySidebarVisible ? "box-none" : "none"}
+                accessibilityElementsHidden={!workspacePage && !panes.primarySidebarVisible}
+                importantForAccessibility={
+                  workspacePage || panes.primarySidebarVisible ? "auto" : "no-hide-descendants"
+                }
+                style={[
+                  {
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    width: layout.listPaneWidth,
+                    opacity: workspacePage || panes.primarySidebarVisible ? 1 : 0,
+                    zIndex: sidebarFloats ? 4 : 8,
+                  },
+                  rightSidebar ? { right: 0 } : { left: 0 },
+                ]}
+              >
+                <FloatingWorkspaceTabs
+                  paneWidth={layout.listPaneWidth}
+                  onNewThread={handleStartNewTask}
+                  onSelect={workspacePage ? undefined : revealPrimarySidebar}
+                />
+              </View>
+            ) : null}
             {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
               // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
               <View

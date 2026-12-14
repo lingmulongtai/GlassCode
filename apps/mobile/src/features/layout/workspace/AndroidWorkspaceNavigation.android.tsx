@@ -1,4 +1,4 @@
-import { CommonActions, useNavigation } from "@react-navigation/native";
+import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Dimensions, Keyboard, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,10 +16,7 @@ import {
 } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
-import {
-  androidWorkspaceTabNavigationState,
-  type AndroidWorkspaceNavigationTab,
-} from "./android-workspace-tabs";
+import type { AndroidWorkspaceNavigationTab } from "./android-workspace-tabs";
 import { FLOATING_TABS, floatingTabsEdge, floatingTabsMetrics } from "./floating-workspace-tabs";
 import {
   NAVIGATION_TAB_LABELS,
@@ -70,11 +67,17 @@ export function AndroidWorkspaceNavigation(props: {
   const floating = !rail && Boolean(props.floating);
   const compact = !layout.usesSplitView;
   const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
-  const settingsSelected = Boolean(root?.settingsOpen || (compact && root?.compactSettingsTab));
+  const pendingTab = root?.pendingTab ?? null;
+  const settingsSelected =
+    pendingTab !== null
+      ? pendingTab === "settings"
+      : Boolean(root?.settingsOpen || (compact && root?.compactSettingsTab));
+  const effectiveWorkspaceTab =
+    pendingTab !== null && pendingTab !== "settings" ? pendingTab : workspace.state.selectedTab;
   const hasSettingsSubpage = settingsStack.entries.length > 0;
   const selectedTab = selectedNavigationTab(
     order,
-    workspace.state.selectedTab,
+    effectiveWorkspaceTab,
     settingsSelected,
     hidden,
     rail ? 5 : 4,
@@ -126,30 +129,14 @@ export function AndroidWorkspaceNavigation(props: {
         onTabSelected={(event) => {
           Keyboard.dismiss();
           const tab = event.nativeEvent.tab as AndroidWorkspaceNavigationTab;
-          if (tab === "settings") {
-            if (compact) root?.setCompactSettingsTab(true);
-          } else {
-            root?.setCompactSettingsTab(false);
-            workspace.dispatch({ type: "select", tab });
-          }
-          const rootState = rootNavigationRef.getRootState();
-          const alreadyHome =
-            rootState?.routes.length === 1 && rootState.routes[0]?.name === "Home";
-          if (compact && alreadyHome) {
-            props.onSelect?.();
-            return;
-          }
-          if (root && rootState) {
-            navigation.dispatch({
-              ...CommonActions.reset(
-                androidWorkspaceTabNavigationState(
-                  rootState,
-                  compact && tab === "settings" ? "threads" : tab,
-                  layout.usesSplitView,
-                ),
-              ),
-              target: root.key,
+          if (root) {
+            root.selectNavigationTab(tab, {
+              usesSplitView: layout.usesSplitView,
+              dispatch: navigation.dispatch,
+              getRootState: () => rootNavigationRef.getRootState(),
             });
+          } else if (tab !== "settings") {
+            workspace.dispatch({ type: "select", tab });
           }
           props.onSelect?.();
         }}

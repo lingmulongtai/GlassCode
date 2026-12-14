@@ -62,6 +62,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly tabs: readonly Tab[];
   readonly selected: Tab;
   readonly renderTab: (tab: Tab) => ReactNode;
+  readonly preloadTabs?: readonly Tab[];
   readonly swipeTabs?: readonly Tab[];
   readonly swipeEnabled?: boolean;
   readonly onSelectTab?: (tab: Tab) => void;
@@ -214,9 +215,10 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const canSwipe = Boolean(
     props.swipeEnabled && props.onSelectTab && hasBarSync && baseTrackTabs.length > 1,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers mounting adjacent swipe tabs until post-splash idle
+  const hasTabsToPreload = canSwipe || (props.preloadTabs !== undefined && props.preloadTabs.length > 1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers warming visible workspace tabs until post-splash idle on both phone and tablet
   useEffect(() => {
-    if (!canSwipe || preloadAdjacent) return;
+    if (!hasTabsToPreload || preloadAdjacent) return;
     let interactionHandle: ScheduledIdleTask | null = null;
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleAfterInteractions = () => {
@@ -243,7 +245,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       if (fallbackTimer !== null) clearTimeout(fallbackTimer);
       interactionHandle?.cancel();
     };
-  }, [canSwipe, preloadAdjacent]);
+  }, [hasTabsToPreload, preloadAdjacent]);
 
   const enableAdjacentPreload = () => {
     if (!preloadAdjacent) {
@@ -368,29 +370,26 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       </GlassBackdropScopeHostedContext>
     );
 
-  // In split-view tablet panes (swipe disabled), stack visited panes cleanly instead of a
-  // viewportWidth * N horizontal track that mis-sizes across rotations and sidebar toggles.
+  // In split-view tablet panes (swipe disabled), keep warmed/visited panes mounted and unfrozen
+  // without display:none so Fabric does not rebuild native views on every tab tap.
   if (!props.swipeEnabled) {
+    const preloadedTabs = preloadAdjacent && props.preloadTabs ? props.preloadTabs : [];
     return wrapBackdropScope(
       <View className="flex-1 overflow-hidden">
         {props.tabs.map((tab) => {
-          if (!visited.includes(tab)) return null;
+          if (!visited.includes(tab) && !preloadedTabs.includes(tab)) return null;
           const active = tab === props.selected;
           return (
             <View
               key={tab}
-              style={[
-                StyleSheet.absoluteFill,
-                { opacity: active ? 1 : 0, zIndex: active ? 1 : 0 },
-                active ? null : styles.hiddenPane,
-              ]}
+              style={[StyleSheet.absoluteFill, { opacity: active ? 1 : 0, zIndex: active ? 1 : 0 }]}
               pointerEvents={active ? "auto" : "none"}
             >
               <WorkspaceTabPane
                 tab={tab}
                 active={active}
-                frozen={!active}
-                hidden={!active}
+                frozen={false}
+                hidden={false}
                 renderTab={props.renderTab}
               />
             </View>

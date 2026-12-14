@@ -37,6 +37,35 @@ export function androidWorkspaceSettingsOpen(state: NavigationState): boolean {
   );
 }
 
+/** True when the root stack already matches the target Android tab so no reset is needed. */
+export function isAndroidWorkspaceTabSettled(
+  state: Pick<NavigationState, "index" | "routes">,
+  tab: AndroidWorkspaceNavigationTab,
+  usesSplitView: boolean,
+): boolean {
+  const alreadyHome = state.routes.length === 1 && state.routes[0]?.name === "Home";
+  if (tab === "settings") {
+    if (!usesSplitView) return alreadyHome;
+    return androidWorkspaceSettingsOpen(state as NavigationState);
+  }
+  return alreadyHome;
+}
+
+/** Avoids redundant `CommonActions.reset` calls when tapping tabs while already at `[Home]` or Settings. */
+export function shouldDispatchAndroidWorkspaceTabReset(
+  state: Pick<NavigationState, "index" | "routes">,
+  tab: AndroidWorkspaceNavigationTab,
+  usesSplitView: boolean,
+): boolean {
+  if (tab === "settings" && usesSplitView) {
+    // Re-tapping Settings from a nested Settings subpage still resets to its remembered category.
+    const isTopLevelSettings =
+      androidWorkspaceSettingsOpen(state as NavigationState) && state.routes.length <= 3;
+    return !isTopLevelSettings;
+  }
+  return !isAndroidWorkspaceTabSettled(state, tab, usesSplitView);
+}
+
 /** Frame 0 before navigation state settles (undefined) still hosts the compact Android tab bar. */
 export function showsCompactAndroidFloatingTabs(
   usesSplitView: boolean,

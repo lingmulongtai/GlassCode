@@ -51,7 +51,7 @@ describe("workspace-tab-panes-motion", () => {
     ).toBe(0);
   });
 
-  it("mounts only active tab during cold start and keeps active + adjacent tabs live once preloaded", () => {
+  it("mounts only active tab during cold start and keeps all visible track tabs live once preloaded", () => {
     expect(
       resolveMountedTrackTabIndices({
         selectedIndex: 1,
@@ -67,7 +67,7 @@ describe("workspace-tab-panes-motion", () => {
         canSwipe: true,
         preloadAdjacent: true,
       }),
-    ).toEqual([0, 1, 2]);
+    ).toEqual([0, 1, 2, 3]);
     expect(
       resolveMountedTrackTabIndices({
         selectedIndex: 0,
@@ -75,6 +75,6 @@ describe("workspace-tab-panes-motion", () => {
         canSwipe: true,
         preloadAdjacent: true,
       }),
-    ).toEqual([0, 1]);
+    ).toEqual([0, 1, 2, 3]);
   });
 });

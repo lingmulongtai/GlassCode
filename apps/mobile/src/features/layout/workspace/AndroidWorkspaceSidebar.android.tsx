@@ -1,7 +1,7 @@
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
-import { useEnabledNavigationTabs } from "./navigation-tabs";
-import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
+import { useEnabledNavigationTabs, useHiddenNavigationTabs, useNavigationTabOrder } from "./navigation-tabs";
+import { NAVIGATION_TAB_ORDER, visibleNavigationTabs } from "./navigation-tab-order";
 import { useNavigationState } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
@@ -33,6 +33,9 @@ export function AndroidWorkspaceSidebar() {
   const controls = useWorkspaceTabControls()!;
   const selectedTab = useWorkspaceTabsSelector((state) => state.selectedTab)!;
   const enabled = useEnabledNavigationTabs();
+  const order = useNavigationTabOrder();
+  const hidden = useHiddenNavigationTabs();
+  const preloadTabs = visibleNavigationTabs(order, hidden, 4);
   const insets = useSafeAreaInsets();
   const { fabSize } = useAndroidControlSizing();
   const { revealPrimarySidebar, startNewTask } = useAdaptiveWorkspaceLayout();
@@ -49,6 +52,7 @@ export function AndroidWorkspaceSidebar() {
     <WorkspaceAppBarScope>
       <WorkspaceTabPanes
         tabs={NAVIGATION_TAB_ORDER}
+        preloadTabs={preloadTabs}
         selected={selectedTab}
         renderTab={(tab) =>
           tab === "threads" ? (

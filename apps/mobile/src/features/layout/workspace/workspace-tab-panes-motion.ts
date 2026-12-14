@@ -71,8 +71,8 @@ export function resolveWorkspaceTabSwipeTarget(input: {
 
 /**
  * Returns the track indices that should be mounted. Cold start mounts only the selected tab until
- * post-splash idle (or gesture begin), after which active + adjacent tabs stay mounted and live so
- * every swipe frame refracts real content with zero pop-in.
+ * post-splash idle (or gesture begin), after which all visible track tabs stay mounted and live so
+ * every tap and swipe switches in the same frame window as the native glass pill settles.
  */
 export function resolveMountedTrackTabIndices(input: {
   readonly selectedIndex: number;
@@ -86,8 +86,8 @@ export function resolveMountedTrackTabIndices(input: {
     return [clamped];
   }
   const indices: number[] = [];
-  if (clamped > 0) indices.push(clamped - 1);
-  indices.push(clamped);
-  if (clamped < maxIndex) indices.push(clamped + 1);
+  for (let index = 0; index <= maxIndex; index += 1) {
+    indices.push(index);
+  }
   return indices;
 }

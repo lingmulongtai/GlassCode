@@ -4,6 +4,8 @@ import * as NodeURL from "node:url";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   androidWorkspaceTabNavigationState,
+  isAndroidWorkspaceTabSettled,
+  shouldDispatchAndroidWorkspaceTabReset,
   showsCompactAndroidFloatingTabs,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
@@ -262,6 +264,28 @@ describe("Android Settings tab", () => {
     const list = openTab(usage, "pullRequests");
     expect(names(list)).toEqual(["Home"]);
     expect(list.routes[0]?.key).toBe(previous.routes[0]?.key);
+  });
+
+  it("skips redundant resets when already at Home on both phone and tablet, and resets only when switching in/out of Settings or detail routes", () => {
+    const homeOnly = openTab(legacyHistory(), "threads", true);
+    expect(names(homeOnly)).toEqual(["Home"]);
+    expect(shouldDispatchAndroidWorkspaceTabReset(homeOnly, "github", true)).toBe(false);
+    expect(shouldDispatchAndroidWorkspaceTabReset(homeOnly, "threads", true)).toBe(false);
+    expect(shouldDispatchAndroidWorkspaceTabReset(homeOnly, "settings", true)).toBe(true);
+    expect(shouldDispatchAndroidWorkspaceTabReset(homeOnly, "settings", false)).toBe(false);
+    expect(isAndroidWorkspaceTabSettled(homeOnly, "github", true)).toBe(true);
+    expect(isAndroidWorkspaceTabSettled(homeOnly, "settings", true)).toBe(false);
+
+    const wideSettings = openTab(homeOnly, "settings", true);
+    expect(names(wideSettings)).toEqual(["Home", "Settings", "SettingsEnvironments"]);
+    expect(shouldDispatchAndroidWorkspaceTabReset(wideSettings, "settings", true)).toBe(false);
+    expect(shouldDispatchAndroidWorkspaceTabReset(wideSettings, "threads", true)).toBe(true);
+    expect(isAndroidWorkspaceTabSettled(wideSettings, "settings", true)).toBe(true);
+    expect(isAndroidWorkspaceTabSettled(wideSettings, "threads", true)).toBe(false);
+
+    const withThread = legacyHistory();
+    expect(shouldDispatchAndroidWorkspaceTabReset(withThread, "github", true)).toBe(true);
+    expect(isAndroidWorkspaceTabSettled(withThread, "github", true)).toBe(false);
   });
 
   it("slides compact transparent Settings and detail pages edge-to-edge without overlap ghosting", () => {
