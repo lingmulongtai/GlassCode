@@ -5,6 +5,7 @@ vi.mock("react-native-reanimated", () => ({
 }));
 
 import {
+  ANDROID_COMPOSER_INSET_SETTLE_MS,
   COMPOSER_SPRING_CONFIG,
   DICTATION_SPRING_CONFIG,
   GLASS_BUBBLE_SPRING_CONFIG,
@@ -17,6 +18,7 @@ import {
   computeGlassBubbleFrame,
   computeSwipeRevealWidth,
   computeToolbarReveal,
+  resolveComposerInsetCommitMode,
   resolveModelControlPrompt,
   shouldCommitComposerContentSize,
   shouldPulseKeyboardBackdrop,
@@ -418,5 +420,45 @@ describe("composerMotion", () => {
         enabled: true,
       }),
     ).toBe(0);
+  });
+
+  it("defers mid-spring Android composer inset updates until settle while keeping iOS and first layout immediate", () => {
+    expect(ANDROID_COMPOSER_INSET_SETTLE_MS).toBeGreaterThanOrEqual(200);
+    // First layout always commits immediately on Android so initial feed bottom padding is exact.
+    expect(
+      resolveComposerInsetCommitMode({
+        isAndroid: true,
+        hasMeasuredOnce: false,
+        previousHeight: 60,
+        nextHeight: 60,
+      }),
+    ).toBe("immediate");
+    // Sub-pixel jitter after first layout is ignored.
+    expect(
+      resolveComposerInsetCommitMode({
+        isAndroid: true,
+        hasMeasuredOnce: true,
+        previousHeight: 60,
+        nextHeight: 60.3,
+      }),
+    ).toBe("ignore");
+    // Android spring height changes settle before re-laying out the feed ScrollView.
+    expect(
+      resolveComposerInsetCommitMode({
+        isAndroid: true,
+        hasMeasuredOnce: true,
+        previousHeight: 60,
+        nextHeight: 112,
+      }),
+    ).toBe("settle");
+    // iOS behavior stays immediate on every change >= 0.5pt.
+    expect(
+      resolveComposerInsetCommitMode({
+        isAndroid: false,
+        hasMeasuredOnce: true,
+        previousHeight: 60,
+        nextHeight: 112,
+      }),
+    ).toBe("immediate");
   });
 });

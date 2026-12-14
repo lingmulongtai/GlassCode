@@ -327,6 +327,33 @@ export function shouldPulseKeyboardBackdrop(
 }
 
 /**
+ * Settle delay (ms) before updating Android feed bottom inset after composer height springs.
+ * Updating feed padding on every intermediate spring frame forces full-screen ScrollView layouts,
+ * scrollbar fade storms, and backdrop re-records while the glass composer is mid-motion.
+ */
+export const ANDROID_COMPOSER_INSET_SETTLE_MS = 260;
+
+/**
+ * Decides whether a composer overlay layout height change should commit to the feed inset
+ * immediately or wait for the Android height spring to settle.
+ */
+export function resolveComposerInsetCommitMode(input: {
+  readonly isAndroid: boolean;
+  readonly hasMeasuredOnce: boolean;
+  readonly previousHeight: number;
+  readonly nextHeight: number;
+}): "ignore" | "immediate" | "settle" {
+  if (!Number.isFinite(input.nextHeight)) return "ignore";
+  if (input.hasMeasuredOnce && Math.abs(input.previousHeight - input.nextHeight) < 0.5) {
+    return "ignore";
+  }
+  if (!input.isAndroid || !input.hasMeasuredOnce) {
+    return "immediate";
+  }
+  return "settle";
+}
+
+/**
  * Computes a strictly monotonic UI-thread vertical translation for the Android composer above the
  * IME. Clamping `keyboardTranslation + openedOffset` at `0` keeps the composer planted while the
  * keyboard rises across the bottom safe-area inset, then locks it 1:1 to the keyboard top edge

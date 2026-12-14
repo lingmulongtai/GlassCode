@@ -131,7 +131,9 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import {
+  ANDROID_COMPOSER_INSET_SETTLE_MS,
   computeAndroidKeyboardStickyTranslateY,
+  resolveComposerInsetCommitMode,
   shouldPulseKeyboardBackdrop,
 } from "../../components/composerMotion";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
@@ -1128,13 +1130,37 @@ function ThreadDetailBody(
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
   const lastComposerLayoutHeightRef = useRef(estimatedOverlayHeight);
+  const lastCommittedComposerInsetRef = useRef(estimatedOverlayHeight);
+  const hasMeasuredComposerOverlayRef = useRef(false);
+  const composerInsetSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onComposerLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const nextHeight = event.nativeEvent.layout.height;
-      if (Math.abs(lastComposerLayoutHeightRef.current - nextHeight) < 0.5) return;
+      const mode = resolveComposerInsetCommitMode({
+        isAndroid: Platform.OS === "android",
+        hasMeasuredOnce: hasMeasuredComposerOverlayRef.current,
+        previousHeight: lastComposerLayoutHeightRef.current,
+        nextHeight,
+      });
+      if (mode === "ignore") return;
       lastComposerLayoutHeightRef.current = nextHeight;
-      // The composer already animates its measured height on each layout.
-      contentInsetEndAdjustment.set(nextHeight);
+      if (mode === "immediate") {
+        hasMeasuredComposerOverlayRef.current = true;
+        lastCommittedComposerInsetRef.current = nextHeight;
+        // The composer already animates its measured height on each layout.
+        contentInsetEndAdjustment.set(nextHeight);
+        return;
+      }
+      if (composerInsetSettleRef.current !== null) {
+        clearTimeout(composerInsetSettleRef.current);
+      }
+      composerInsetSettleRef.current = setTimeout(() => {
+        composerInsetSettleRef.current = null;
+        const settledHeight = lastComposerLayoutHeightRef.current;
+        if (Math.abs(lastCommittedComposerInsetRef.current - settledHeight) < 0.5) return;
+        lastCommittedComposerInsetRef.current = settledHeight;
+        contentInsetEndAdjustment.set(settledHeight);
+      }, ANDROID_COMPOSER_INSET_SETTLE_MS);
     },
     [contentInsetEndAdjustment],
   );
@@ -1317,6 +1343,7 @@ function ThreadDetailBody(
     return () => {
       scope.abort();
       if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
+      if (composerInsetSettleRef.current !== null) clearTimeout(composerInsetSettleRef.current);
       finishThreadMessageJump(selectedThreadKey);
     };
   }, [selectedThreadKey]);
