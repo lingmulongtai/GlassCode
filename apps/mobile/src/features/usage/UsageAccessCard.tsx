@@ -13,8 +13,18 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { View } from "react-native";
+import { useLayoutEffect, useState } from "react";
+import { Platform, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
@@ -23,6 +33,7 @@ import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { m } from "../../i18n/messages";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -34,12 +45,55 @@ export interface UsageAccessPrompt extends UsageAccessRequest {
   readonly environmentLabel: string;
 }
 
+const USAGE_CARD_REVEAL_SPRING = {
+  damping: 26,
+  stiffness: 280,
+  mass: 0.9,
+  overshootClamping: true,
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+const USAGE_CARD_REVEAL_OFFSET_DP = 18;
+
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
 
 /** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
 export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const gt = useGT();
   const messages = useMessages();
+  const reduceMotion = useReducedMotion();
+  const isAndroid = Platform.OS === "android";
+  const revealOpacity = useSharedValue(isAndroid ? 0 : 1);
+  const revealTranslateY = useSharedValue(
+    isAndroid && !reduceMotion ? USAGE_CARD_REVEAL_OFFSET_DP : 0,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the Usage access card smoothly on Android mount instead of popping in on 1 frame
+  useLayoutEffect(() => {
+    if (!isAndroid) return;
+    pulseNativeGlassBackdrop(420);
+    revealOpacity.set(
+      withTiming(1, {
+        duration: reduceMotion ? 140 : 220,
+        easing: Easing.out(Easing.cubic),
+        reduceMotion: ReduceMotion.Never,
+      }),
+    );
+    if (reduceMotion) {
+      revealTranslateY.set(0);
+    } else {
+      revealTranslateY.set(withSpring(0, USAGE_CARD_REVEAL_SPRING));
+    }
+    return () => {
+      cancelAnimation(revealOpacity);
+      cancelAnimation(revealTranslateY);
+    };
+  }, [isAndroid, reduceMotion, revealOpacity, revealTranslateY]);
+
+  const revealStyle = useAnimatedStyle(() => ({
+    opacity: revealOpacity.value,
+    transform: [{ translateY: revealTranslateY.value }],
+  }));
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
     reportDefect: false,
@@ -98,7 +152,11 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   };
 
   return (
-    <View className="w-full max-w-[540px] self-center">
+    <Animated.View
+      collapsable={false}
+      className="w-full max-w-[540px] self-center"
+      style={isAndroid ? revealStyle : undefined}
+    >
       <EmptyState
         variant="plain"
         title={gt("Show agent usage?")}
@@ -171,6 +229,6 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
           />
         </View>
       </View>
-    </View>
+    </Animated.View>
   );
 }
