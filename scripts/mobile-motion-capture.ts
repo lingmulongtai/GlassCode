@@ -484,13 +484,40 @@ async function createMotionGradleInitScript(input: {
     // Relocate deep pnpm node_modules CMake subprojects under a short temp root to avoid
     // Windows 260-char MAX_PATH failures on prefab_command.bat, and force CMake 3.31.6 when installed.
     sections.push(`def shortBuildRoot = "${shortBuildRoot}"
+def relocatedCodegenPairs = []
+def syncRelocatedCodegen = { File srcDir, File dstDir ->
+  if (!srcDir.exists()) return
+  def srcPath = srcDir.toPath()
+  def dstPath = dstDir.toPath()
+  java.nio.file.Files.walk(srcPath).withCloseable { stream ->
+    stream.forEach { p ->
+      def rel = srcPath.relativize(p)
+      def target = dstPath.resolve(rel)
+      if (java.nio.file.Files.isDirectory(p)) {
+        java.nio.file.Files.createDirectories(target)
+      } else {
+        if (target.parent != null) java.nio.file.Files.createDirectories(target.parent)
+        if (!java.nio.file.Files.exists(target) ||
+            java.nio.file.Files.getLastModifiedTime(p).compareTo(java.nio.file.Files.getLastModifiedTime(target)) > 0 ||
+            java.nio.file.Files.size(p) != java.nio.file.Files.size(target)) {
+          java.nio.file.Files.copy(p, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+      }
+    }
+  }
+}
 
 gradle.beforeProject { proj ->
   def absPath = proj.projectDir.absolutePath.replace("\\\\", "/")
   def buildText = proj.buildFile.exists() ? proj.buildFile.text : ""
   if (proj.path != ":app" && absPath.contains("/node_modules/") && buildText.contains("externalNativeBuild")) {
     def safeName = proj.name.replaceAll("[^A-Za-z0-9._-]", "_")
-    proj.layout.buildDirectory.set(new File(shortBuildRoot, safeName + "/b"))
+    def relocatedBuildDir = new File(shortBuildRoot, safeName + "/b")
+    proj.layout.buildDirectory.set(relocatedBuildDir)
+    relocatedCodegenPairs << [
+      src: new File(relocatedBuildDir, "generated/source/codegen"),
+      dst: new File(proj.projectDir, "build/generated/source/codegen"),
+    ]
   }
 }
 
@@ -499,10 +526,32 @@ allprojects {
     def absPath = project.projectDir.absolutePath.replace("\\\\", "/")
     def isNodeModule = absPath.contains("/node_modules/")
     def safeName = project.name.replaceAll("[^A-Za-z0-9._-]", "_")
+    def relocatedCodegenSrc = new File(shortBuildRoot, safeName + "/b/generated/source/codegen")
+    def defaultCodegenDst = new File(project.projectDir, "build/generated/source/codegen")
     androidComponents.finalizeDsl { ext ->
       if (ext.externalNativeBuild.cmake.path != null) {
 ${cmakeOverride}        if (isNodeModule) {
           ext.externalNativeBuild.cmake.buildStagingDirectory = new File(shortBuildRoot, safeName + "/c")
+        }
+      }
+    }
+    if (isNodeModule) {
+      tasks.configureEach { t ->
+        if (t.name.startsWith("generateCodegen")) {
+          t.doLast { syncRelocatedCodegen(relocatedCodegenSrc, defaultCodegenDst) }
+        } else if (t.name.startsWith("configureCMake") || t.name.startsWith("buildCMake")) {
+          t.doFirst { syncRelocatedCodegen(relocatedCodegenSrc, defaultCodegenDst) }
+        }
+      }
+    }
+  }
+  plugins.withId("com.android.application") {
+    tasks.configureEach { t ->
+      if (t.name.startsWith("configureCMake") || t.name.startsWith("buildCMake")) {
+        t.doFirst {
+          relocatedCodegenPairs.each { pair ->
+            syncRelocatedCodegen(pair.src, pair.dst)
+          }
         }
       }
     }
