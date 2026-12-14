@@ -325,6 +325,7 @@ vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: (
 vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
   WorkspaceAppBarScope: ({ children }: { children: ReactNode }) => children,
   useHasOuterWorkspaceAppBarScope: () => false,
+  useHasWorkspaceAppBar: () => false,
 }));
 
 function setup(split: boolean, floating: boolean, state = selected("usage")) {

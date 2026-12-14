@@ -35,6 +35,7 @@ import { useHiddenNavigationTabs, useNavigationTabOrder } from "./navigation-tab
 import { visibleNavigationTabs } from "./navigation-tab-order";
 import {
   useHasOuterWorkspaceAppBarScope,
+  useHasWorkspaceAppBar,
   WorkspaceAppBarScope,
 } from "../../../components/ui/WorkspaceAppBar.android";
 import { usePaneRole } from "../../../components/ui/Pane";
@@ -54,6 +55,7 @@ function WorkspaceRoot() {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const hasOuterAppBarScope = useHasOuterWorkspaceAppBarScope();
+  const hasActiveOuterAppBar = useHasWorkspaceAppBar();
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
   const adjacentSidebar = use(SplitHeaderAdjacentSidebarContext);
   const root = useAndroidWorkspaceRoot();
@@ -185,7 +187,7 @@ function WorkspaceRoot() {
               )}
             </SafeAreaInsetsContext>
           ) : (
-            <WorkspaceAppBarScope enabled={!layout.usesSplitView && !hasOuterAppBarScope}>
+            <WorkspaceAppBarScope enabled={!layout.usesSplitView && !hasActiveOuterAppBar}>
               <WorkspaceTabPanes
                 tabs={compact ? COMPACT_TABS : TABS}
                 preloadTabs={swipeTabs}

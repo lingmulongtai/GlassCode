@@ -68,24 +68,24 @@ export function returnToAndroidWorkspaceList(
 }
 
 const COMPACT_FADE_PUSH_ROUTES = new Set([
-  "Thread",
-  "NewTaskProject",
   "NewTaskEnvironment",
   "NewTaskBranch",
   "NewTaskRepositories",
   "NewTaskThreadSettings",
   "ThreadSettingsSheet",
   "SettingsScheduledTaskModel",
+]);
+
+// Compact transparent Liquid Glass screens cannot use Android 13+'s default transition
+// (`rns_default_enter_out` holds the outgoing screen at alpha 1.0 for 450ms) or cross-fade
+// (which alpha-blends Home rows through Thread messages). Sliding edge-to-edge keeps zero overlap.
+const COMPACT_SLIDE_PUSH_ROUTES = new Set([
+  "Thread",
+  "NewTaskProject",
   "PullRequest",
   "ActionsRun",
   "Issue",
   "WorkflowRun",
-]);
-
-// Compact transparent Liquid Glass screens cannot use Android 13+'s default transition
-// (`rns_default_enter_out` holds the outgoing screen at alpha 1.0 for 450ms), which ghosts
-// both screens' glass cards over each other. Sliding edge-to-edge keeps zero overlap.
-const COMPACT_SLIDE_PUSH_ROUTES = new Set([
   "PullRequestFile",
   "PullRequestGuideStop",
   "PullRequestDiscussion",

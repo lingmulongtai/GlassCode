@@ -77,12 +77,9 @@ const SETTINGS_SEARCH_PICKER_ROUTES = new Set([
 
 function usesStationaryCompactWorkspaceHeader(routeName: string): boolean {
   return (
-    routeName === "Home" ||
-    (isSettingsRoute(routeName) &&
-      routeName !== "SettingsLegal" &&
-      !SETTINGS_SEARCH_PICKER_ROUTES.has(routeName)) ||
-    routeName === "Thread" ||
-    routeName === "NewTaskProject"
+    isSettingsRoute(routeName) &&
+    routeName !== "SettingsLegal" &&
+    !SETTINGS_SEARCH_PICKER_ROUTES.has(routeName)
   );
 }
 

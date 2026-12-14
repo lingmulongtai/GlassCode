@@ -313,7 +313,7 @@ describe("Android Settings tab", () => {
         ],
         false,
       ),
-    ).toBe("fade");
+    ).toBe("slide_from_right");
     expect(
       androidWorkspaceDestinationAnimation(
         { key: "new-project", name: "NewTaskProject" },
@@ -323,7 +323,7 @@ describe("Android Settings tab", () => {
         ],
         false,
       ),
-    ).toBe("fade");
+    ).toBe("slide_from_right");
     for (const modelRoute of [
       "NewTaskThreadSettings",
       "ThreadSettingsSheet",
@@ -349,7 +349,7 @@ describe("Android Settings tab", () => {
         ],
         false,
       ),
-    ).toBe("fade");
+    ).toBe("slide_from_right");
     expect(
       androidWorkspaceDestinationAnimation(
         { key: "issue", name: "Issue" },
@@ -359,7 +359,7 @@ describe("Android Settings tab", () => {
         ],
         false,
       ),
-    ).toBe("fade");
+    ).toBe("slide_from_right");
     expect(
       androidWorkspaceDestinationAnimation(
         { key: "files", name: "ThreadFiles" },
