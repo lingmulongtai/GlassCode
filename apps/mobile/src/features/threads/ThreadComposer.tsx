@@ -1054,6 +1054,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
+  const popoverVisible = Boolean(
+    !isSubmissionLocked &&
+    composerMenu.trigger &&
+    (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request"),
+  );
+  const [hasMountedPopover, setHasMountedPopover] = useState(false);
+  if (popoverVisible && !hasMountedPopover) {
+    setHasMountedPopover(true);
+  }
+
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
@@ -1092,25 +1102,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
-        <ComposerPopoverAnchor
-          visible={Boolean(
-            !isSubmissionLocked &&
-            composerMenu.trigger &&
-            (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request"),
-          )}
-        >
-          {!isSubmissionLocked &&
-          composerMenu.trigger &&
-          (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request") ? (
-            <ComposerCommandPopover
-              items={composerMenu.items}
-              triggerKind={composerMenu.trigger.kind}
-              isLoading={composerMenu.isLoading}
-              error={composerMenu.error}
-              onSelect={composerMenu.onSelect}
-            />
-          ) : null}
-        </ComposerPopoverAnchor>
+        {hasMountedPopover || popoverVisible ? (
+          <ComposerPopoverAnchor visible={popoverVisible}>
+            {popoverVisible && composerMenu.trigger ? (
+              <ComposerCommandPopover
+                items={composerMenu.items}
+                triggerKind={composerMenu.trigger.kind}
+                isLoading={composerMenu.isLoading}
+                error={composerMenu.error}
+                onSelect={composerMenu.onSelect}
+              />
+            ) : null}
+          </ComposerPopoverAnchor>
+        ) : null}
 
         {selectedProviderStatus?.compatibilityAdvisory?.message &&
         (selectedProviderStatus.compatibilityAdvisory.status === "unsupported" ||

@@ -282,15 +282,13 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
     expect(glassStyle.left).toBe(0);
     expect(glassStyle.right).toBe(0);
     expect(glassStyle.height).toBe(132);
-    expect(glassStyle.borderRadius).toBe(22);
+    expect(glassStyle.borderRadius).toBeUndefined();
 
-    // Outer clip and inner content share the exact same height and radius.
+    // Outer clip owns the animated height and rounded clip; inner content fills it without double-clipping.
     expect(harness.animatedViewStyles).toHaveLength(2);
-    for (const viewStyle of harness.animatedViewStyles as Array<Record<string, unknown>>) {
-      expect(viewStyle.height).toBe(132);
-      expect(viewStyle.borderRadius).toBe(22);
-      expect(viewStyle.overflow).toBe("hidden");
-    }
+    const [outerStyle, innerStyle] = harness.animatedViewStyles as Array<Record<string, unknown>>;
+    expect(outerStyle).toMatchObject({ height: 132, borderRadius: 22, overflow: "hidden" });
+    expect(innerStyle).toMatchObject({ flex: 1, borderRadius: 0, overflow: "visible" });
   });
 
   it("keeps compact pill geometry synchronized when collapsed on Android", () => {
@@ -308,7 +306,8 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
 
     const glass = harness.glassPropsList[0]!;
     expect(glass.__resolvedAnimatedProps).toEqual({ cornerRadius: 27 });
-    expect(flattenStyle(glass.style)).toMatchObject({ height: 54, borderRadius: 27 });
+    expect(flattenStyle(glass.style)).toMatchObject({ height: 54 });
+    expect(harness.animatedViewStyles[0]).toMatchObject({ height: 54, borderRadius: 27 });
   });
 
   it("preserves iOS ComposerSurface rendering without Android animatedProps overrides", () => {

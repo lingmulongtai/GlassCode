@@ -334,10 +334,7 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
   });
   const androidGlassStyle = useAnimatedStyle(() => {
     const h = externalHeight ? externalHeight.value : measuredHeight.value;
-    return {
-      borderRadius: animatedBorderRadius.value,
-      ...(h > 0 ? { height: h, bottom: undefined } : { bottom: 0 }),
-    };
+    return h > 0 ? { height: h, bottom: undefined } : { bottom: 0 };
   });
   const androidGlassAnimatedProps = useAnimatedProps(() => ({
     cornerRadius: animatedBorderRadius.value,
@@ -385,12 +382,16 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
         collapsable={false}
         className={props.tone === "warning" ? "bg-warning" : undefined}
         onLayout={usesExternalHeight ? undefined : handleFallbackContentLayout}
-        style={[
-          props.style,
-          { overflow: "hidden" },
-          usesExternalHeight ? androidClipStyle : androidInnerRadiusStyle,
-          usesMeasuredClip ? { position: "absolute", top: 0, left: 0, right: 0 } : undefined,
-        ]}
+        style={
+          usesExternalHeight
+            ? [props.style, { flex: 1, borderRadius: 0, overflow: "visible" }]
+            : [
+                props.style,
+                { overflow: "hidden" },
+                androidInnerRadiusStyle,
+                usesMeasuredClip ? { position: "absolute", top: 0, left: 0, right: 0 } : undefined,
+              ]
+        }
       >
         {props.children}
       </Animated.View>
