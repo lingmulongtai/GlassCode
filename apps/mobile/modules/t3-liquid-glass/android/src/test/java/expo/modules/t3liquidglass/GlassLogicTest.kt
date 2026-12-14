@@ -949,7 +949,7 @@ class GlassLogicTest {
   }
 
   @Test
-  fun backdropScrollContainerExcludesTextViewsAndClampsFadeDuration() {
+  fun backdropScrollContainerExcludesTextViewsAndBroadcastsOnlyUnscopedPublishes() {
     assertFalse(
       isBackdropScrollContainer(
         isTextView = true,
@@ -987,9 +987,37 @@ class GlassLogicTest {
       ),
     )
 
-    assertEquals(1, clampBackdropScrollBarFadeDuration(250))
-    assertEquals(1, clampBackdropScrollBarFadeDuration(1))
-    assertEquals(0, clampBackdropScrollBarFadeDuration(0))
+    // Bounded dirty updates already delivered synchronously to intersecting surfaces in OnPreDraw
+    // skip broadcasting publishedSnapshotVersion to unrelated surfaces on the next frame.
+    assertFalse(
+      shouldBroadcastSnapshotPublish(
+        wasRecordedBefore = true,
+        boundedDirtyNotifiedBeforeDraw = true,
+        hasAsyncOnlyListeners = false,
+      ),
+    )
+    // First record, full-scope/transform updates, and async-only Compose consumers still broadcast.
+    assertTrue(
+      shouldBroadcastSnapshotPublish(
+        wasRecordedBefore = false,
+        boundedDirtyNotifiedBeforeDraw = true,
+        hasAsyncOnlyListeners = false,
+      ),
+    )
+    assertTrue(
+      shouldBroadcastSnapshotPublish(
+        wasRecordedBefore = true,
+        boundedDirtyNotifiedBeforeDraw = false,
+        hasAsyncOnlyListeners = false,
+      ),
+    )
+    assertTrue(
+      shouldBroadcastSnapshotPublish(
+        wasRecordedBefore = true,
+        boundedDirtyNotifiedBeforeDraw = true,
+        hasAsyncOnlyListeners = true,
+      ),
+    )
   }
 
   @Test
