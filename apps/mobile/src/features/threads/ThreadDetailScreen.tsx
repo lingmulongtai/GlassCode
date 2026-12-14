@@ -587,12 +587,26 @@ function ThreadDetailBody(
   // frames on the UI thread through onComposerLayout; this is only an estimate, so committing
   // each frame would re-render the whole screen for the length of the animation.
   const composerHeightSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSettledComposerHeightRef = useRef<number | null>(null);
   const handleComposerHeightChange = (height: number) => {
-    setComposerHeight((current) => current ?? height);
+    const rounded = Math.round(height);
+    if (lastSettledComposerHeightRef.current === null) {
+      lastSettledComposerHeightRef.current = rounded;
+      setComposerHeight((current) => current ?? rounded);
+      return;
+    }
+    if (Math.abs(rounded - lastSettledComposerHeightRef.current) < 1) {
+      if (composerHeightSettle.current !== null) {
+        clearTimeout(composerHeightSettle.current);
+        composerHeightSettle.current = null;
+      }
+      return;
+    }
     if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
     composerHeightSettle.current = setTimeout(() => {
       composerHeightSettle.current = null;
-      setComposerHeight(height);
+      lastSettledComposerHeightRef.current = rounded;
+      setComposerHeight((current) => (current === rounded ? current : rounded));
     }, COMPOSER_HEIGHT_SETTLE_MS);
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
