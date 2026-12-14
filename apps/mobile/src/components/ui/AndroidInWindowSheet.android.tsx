@@ -1,4 +1,11 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Pressable,
   StyleSheet,
@@ -214,10 +221,7 @@ export function AndroidInWindowSheet(props: AndroidInWindowSheetProps) {
       );
       return;
     }
-    const exitDistance = Math.max(
-      180,
-      isFitMode ? measuredFitHeightSv.get() : sheetHeight.get(),
-    );
+    const exitDistance = Math.max(180, isFitMode ? measuredFitHeightSv.get() : sheetHeight.get());
     translateY.set(
       withSpring(
         exitDistance,

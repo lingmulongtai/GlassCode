@@ -1,4 +1,8 @@
-import { CommonActions, type NavigationAction, type NavigationState } from "@react-navigation/native";
+import {
+  CommonActions,
+  type NavigationAction,
+  type NavigationState,
+} from "@react-navigation/native";
 import {
   createContext,
   use,
@@ -84,7 +88,17 @@ function AndroidWorkspaceRootBridge(props: {
   if (settingsOpen && compactSettingsTab) {
     setCompactSettingsTab(false);
   }
-  const [pendingTab, setPendingTab] = useState<AndroidWorkspaceNavigationTab | null>(null);
+  const [pendingSelection, setPendingSelection] = useState<{
+    readonly tab: AndroidWorkspaceNavigationTab;
+    readonly usesSplitView: boolean;
+  } | null>(null);
+  if (
+    pendingSelection !== null &&
+    isAndroidWorkspaceTabSettled(props.state, pendingSelection.tab, pendingSelection.usesSplitView)
+  ) {
+    setPendingSelection(null);
+  }
+  const pendingTab = pendingSelection?.tab ?? null;
   const [coalescer] = useState(createTabResetCoalescer);
 
   const flushReset = useEffectEvent(() => {
@@ -94,12 +108,12 @@ function AndroidWorkspaceRootBridge(props: {
     const rootState = intent.getRootState();
     if (!rootState) {
       coalescer.setPending(null);
-      setPendingTab(null);
+      setPendingSelection(null);
       return;
     }
     if (!shouldDispatchAndroidWorkspaceTabReset(rootState, intent.tab, intent.usesSplitView)) {
       coalescer.setPending(null);
-      setPendingTab(null);
+      setPendingSelection(null);
       return;
     }
     const targetNavTab: AndroidWorkspaceNavigationTab =
@@ -119,7 +133,6 @@ function AndroidWorkspaceRootBridge(props: {
     if (!intent) return;
     if (isAndroidWorkspaceTabSettled(props.state, intent.tab, intent.usesSplitView)) {
       coalescer.setPending(null);
-      setPendingTab(null);
       return;
     }
     if (!coalescer.isFlushScheduled()) {
@@ -131,13 +144,13 @@ function AndroidWorkspaceRootBridge(props: {
   // Safety timeout: release optimistic tab selection if a route guard blocks the navigation reset.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears optimistic tab override if navigation stays blocked
   useEffect(() => {
-    if (pendingTab === null) return;
+    if (pendingSelection === null) return;
     const timer = setTimeout(() => {
       coalescer.setPending(null);
-      setPendingTab(null);
+      setPendingSelection(null);
     }, 1_000);
     return () => clearTimeout(timer);
-  }, [coalescer, pendingTab]);
+  }, [coalescer, pendingSelection]);
 
   const selectNavigationTab: AndroidWorkspaceRoot["selectNavigationTab"] = (tab, options) => {
     const compact = !options.usesSplitView;
@@ -149,7 +162,11 @@ function AndroidWorkspaceRootBridge(props: {
     }
 
     const rootState = options.getRootState() ?? props.state;
-    const needsReset = shouldDispatchAndroidWorkspaceTabReset(rootState, tab, options.usesSplitView);
+    const needsReset = shouldDispatchAndroidWorkspaceTabReset(
+      rootState,
+      tab,
+      options.usesSplitView,
+    );
     if (!needsReset && coalescer.getPending() === null) {
       return;
     }
@@ -161,7 +178,7 @@ function AndroidWorkspaceRootBridge(props: {
       dispatch: options.dispatch,
       getRootState: options.getRootState,
     });
-    setPendingTab(tab);
+    setPendingSelection({ tab, usesSplitView: options.usesSplitView });
     if (!coalescer.isFlushScheduled()) {
       coalescer.setFlushScheduled(true);
       queueMicrotask(flushReset);

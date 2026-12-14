@@ -1,6 +1,10 @@
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
-import { useEnabledNavigationTabs, useHiddenNavigationTabs, useNavigationTabOrder } from "./navigation-tabs";
+import {
+  useEnabledNavigationTabs,
+  useHiddenNavigationTabs,
+  useNavigationTabOrder,
+} from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER, visibleNavigationTabs } from "./navigation-tab-order";
 import { useNavigationState } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

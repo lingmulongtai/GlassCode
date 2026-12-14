@@ -823,11 +823,7 @@ function ThreadArrangementSheet(props: {
               androidScrimStyle,
             ]}
           >
-            <Pressable
-              accessible={false}
-              style={StyleSheet.absoluteFill}
-              onPress={props.onClose}
-            />
+            <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={props.onClose} />
           </Reanimated.View>
           <Reanimated.View
             collapsable={false}

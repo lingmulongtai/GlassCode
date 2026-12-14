@@ -51,7 +51,10 @@ vi.mock("../../native/T3LiquidGlass", () => ({
 
 vi.mock("react-native", () => ({
   useWindowDimensions: () => windowMetrics,
-  View: (props: { readonly children?: ReactNode; readonly style?: { readonly maxWidth?: number } }) => {
+  View: (props: {
+    readonly children?: ReactNode;
+    readonly style?: { readonly maxWidth?: number };
+  }) => {
     if (typeof props.style?.maxWidth === "number") {
       capturedViewMaxWidths.push(props.style.maxWidth);
     }

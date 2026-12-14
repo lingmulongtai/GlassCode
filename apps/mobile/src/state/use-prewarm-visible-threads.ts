@@ -1,8 +1,12 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useEffect } from "react";
 import { Platform } from "react-native";
 
-import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../features/home/home-launch-splash";
+import {
+  isLaunchSplashHidden,
+  subscribeLaunchSplashHidden,
+} from "../features/home/home-launch-splash";
 import { runAfterInteractions, type ScheduledIdleTask } from "../lib/afterInteractions";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { startOpeningEnvironmentThread } from "./threads";
@@ -48,15 +52,25 @@ export function usePrewarmVisibleThreads(
 ) {
   const targets = enabled && Platform.OS === "android" ? selectThreadsToPrewarm(threads) : [];
   const targetSignature = targets
-    .map((thread) => scopedThreadKey(thread.environmentId, thread.id))
+    .map((thread) => `${String(thread.environmentId)}\0${String(thread.id)}`)
     .join("|");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warms top visible thread snapshots post-splash idle so opening a thread renders immediately
   useEffect(() => {
     if (targetSignature === "") return;
-    const pending = targets.filter(
-      (thread) => !prewarmedThreadKeys.has(scopedThreadKey(thread.environmentId, thread.id)),
-    );
+    const pending = targetSignature
+      .split("|")
+      .map((entry) => {
+        const [environmentId, threadId] = entry.split("\0");
+        return environmentId && threadId
+          ? { environmentId: EnvironmentId.make(environmentId), id: ThreadId.make(threadId) }
+          : null;
+      })
+      .filter(
+        (thread): thread is { readonly environmentId: EnvironmentId; readonly id: ThreadId } =>
+          thread !== null &&
+          !prewarmedThreadKeys.has(scopedThreadKey(thread.environmentId, thread.id)),
+      );
     if (pending.length === 0) return;
 
     let interactionHandle: ScheduledIdleTask | null = null;

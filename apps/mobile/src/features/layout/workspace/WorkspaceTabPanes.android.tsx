@@ -215,7 +215,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   const canSwipe = Boolean(
     props.swipeEnabled && props.onSelectTab && hasBarSync && baseTrackTabs.length > 1,
   );
-  const hasTabsToPreload = canSwipe || (props.preloadTabs !== undefined && props.preloadTabs.length > 1);
+  const hasTabsToPreload =
+    canSwipe || (props.preloadTabs !== undefined && props.preloadTabs.length > 1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers warming visible workspace tabs until post-splash idle on both phone and tablet
   useEffect(() => {
     if (!hasTabsToPreload || preloadAdjacent) return;

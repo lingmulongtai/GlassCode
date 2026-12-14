@@ -23,7 +23,12 @@ const env = EnvironmentId.make("env-1");
 function thread(
   id: string,
   updatedAt: string,
-  opts?: { archivedAt?: string | null; deletedAt?: string | null; pinnedAt?: string | null; settledAt?: string | null },
+  opts?: {
+    archivedAt?: string | null;
+    deletedAt?: string | null;
+    pinnedAt?: string | null;
+    settledAt?: string | null;
+  },
 ) {
   return {
     environmentId: env,

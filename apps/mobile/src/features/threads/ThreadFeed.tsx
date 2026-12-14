@@ -3922,15 +3922,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     firstEntryId: string | null;
   }>({ key: "", firstEntryId: null });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending landing fallback timer on thread switch or unmount
-  useEffect(
-    () => () => {
-      if (landingFallback.current !== null) {
+  useEffect(() => {
+    const activeThreadKey = feedThreadKey;
+    return () => {
+      if (activeThreadKey.length > 0 && landingFallback.current !== null) {
         clearTimeout(landingFallback.current);
         landingFallback.current = null;
       }
-    },
-    [feedThreadKey],
-  );
+    };
+  }, [feedThreadKey]);
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
