@@ -9,6 +9,7 @@ import {
   computeWidgetLayoutMetrics,
   estimateWidgetGridCells,
   formatUsagePercentValue,
+  isRelativeResetDuration,
   selectAgentWidgetRows,
   selectUsageWidgetProviders,
   WIDGET_PREVIEW_SIZE_PRESETS,
@@ -220,5 +221,7 @@ describe("androidWidgetLayout", () => {
 
     expect(formatUsagePercentValue(74, "remaining")).toBe(74);
     expect(formatUsagePercentValue(74, "used")).toBe(26);
+    expect(isRelativeResetDuration("4h 5m")).toBe(true);
+    expect(isRelativeResetDuration("Next reset Dec 15, 3:59 PM")).toBe(false);
   });
 });

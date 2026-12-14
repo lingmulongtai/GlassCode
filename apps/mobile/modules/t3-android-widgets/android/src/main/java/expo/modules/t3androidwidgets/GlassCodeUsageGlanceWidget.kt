@@ -981,7 +981,7 @@ private fun ColumnScope.UsageProviderBlock(
                 )
                 if (reset.isNotBlank()) {
                   Text(
-                    text = if (wide && spacious) "Resets in $reset" else reset,
+                    text = formatResetCaption(reset, wide && spacious),
                     style = TextStyle(
                       color = ColorProvider(theme.secondaryColor),
                       fontSize = ((if (spacious) 10.5f else 9.5f) * fontScale).sp,
@@ -1106,7 +1106,7 @@ private fun ColumnScope.UsageProviderBlock(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   val leftDetail = buildList {
-                    if (reset.isNotBlank()) add(if (wide) "Resets in $reset" else reset)
+                    if (reset.isNotBlank()) add(formatResetCaption(reset, wide))
                     if (paceLabel.isNotBlank()) add(paceLabel)
                   }.joinToString(" · ")
                   val rightDetail = if (window.accounts.size > 1) {
@@ -1195,6 +1195,12 @@ private fun resolveProviderBarColor(
     return WidgetColors.parseHexArgb(providerHex, theme.accentArgb)
   }
   return theme.accentArgb
+}
+
+private fun formatResetCaption(reset: String, wide: Boolean): String {
+  val trimmed = reset.trim()
+  if (trimmed.isEmpty()) return ""
+  return if (wide && trimmed[0].isDigit()) "Resets in $trimmed" else trimmed
 }
 
 private fun resolveWindowReset(window: UsageWindowSnapshot, nowMs: Long): String {

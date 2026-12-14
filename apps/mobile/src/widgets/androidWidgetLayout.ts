@@ -263,13 +263,29 @@ export function selectUsageWidgetProviders(
   });
 
   return filtered.map((provider) => {
-    if (config.limitKinds === "both") return provider;
-    const matching = provider.windows.filter((window) => window.kind === config.limitKinds);
+    const matching =
+      config.limitKinds === "both"
+        ? provider.windows
+        : provider.windows.filter((window) => window.kind === config.limitKinds);
+    const sorted = [...matching].sort((left, right) => {
+      const rank = (kind: string | undefined) =>
+        kind === "session" ? 0 : kind === "weekly" ? 1 : 2;
+      const kindDiff = rank(left.kind) - rank(right.kind);
+      return kindDiff !== 0 ? kindDiff : left.remaining - right.remaining;
+    });
     return {
       ...provider,
-      windows: matching,
+      windows: sorted,
     };
   });
+}
+
+/**
+ * Formats a usage window reset string without double-prefixing already-formatted phrases such as
+ * `"Next reset Dec 15, 3:59 PM"` while prefixing pure durations like `"4h 5m"`.
+ */
+export function isRelativeResetDuration(reset: string): boolean {
+  return /^\d/.test(reset.trim());
 }
 
 export function formatUsagePercentValue(

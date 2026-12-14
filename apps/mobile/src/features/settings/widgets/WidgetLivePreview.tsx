@@ -18,6 +18,7 @@ import {
   computeWidgetLayoutMetrics,
   estimateWidgetGridCells,
   formatUsagePercentValue,
+  isRelativeResetDuration,
   selectAgentWidgetRows,
   selectUsageWidgetProviders,
   WIDGET_PREVIEW_SIZE_PRESETS,
@@ -1117,7 +1118,11 @@ export function WidgetLivePreview(props: {
                 updatedLabel={gt("Updated just now")}
                 valueSuffix={props.config.usage.valueMode === "used" ? gt("used") : gt("left")}
                 complementSuffix={props.config.usage.valueMode === "used" ? gt("left") : gt("used")}
-                formatResetLabel={(duration) => gt("resets in {duration}", { duration })}
+                formatResetLabel={(duration) =>
+                  isRelativeResetDuration(duration)
+                    ? gt("resets in {duration}", { duration })
+                    : duration
+                }
                 noLimitsLabel={gt("No matching limits")}
               />
             ) : (
