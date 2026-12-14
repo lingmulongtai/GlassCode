@@ -1362,17 +1362,16 @@ function ThreadDetailBody(
     (model) => model.slug === providerSubagentModelSlug,
   );
   const workspaceContentWidth = useWorkspaceContentWidth();
+  const controlInsetLeft = controlInsets.left;
+  const controlInsetRight = controlInsets.right;
   // Clearing animated width can retain the unfolded width after Android resumes folded.
   const composerWidthStyle = useAnimatedStyle(() =>
     isSplitLayout && workspaceContentWidth !== null
       ? {
-          width: Math.max(
-            0,
-            workspaceContentWidth.value - controlInsets.left - controlInsets.right,
-          ),
+          width: Math.max(0, workspaceContentWidth.value - controlInsetLeft - controlInsetRight),
           right: undefined,
         }
-      : { width: "auto", right: controlInsets.right },
+      : { width: "auto", right: controlInsetRight },
   );
   // A native column resizes the screen before JS hears of it. The feed and the composer take the
   // measured width in one render, so they change size together rather than the composer first.

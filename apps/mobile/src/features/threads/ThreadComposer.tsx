@@ -762,17 +762,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     overflow: "hidden",
   }));
   const compactSurfaceHeight = surfacePaddingVertical * 2 + compactEditor.compactRowHeight;
+  const compactEditorRowHeight = compactEditor.animatedRowHeight;
+  const compactEditorExpansion = compactEditor.expansion;
   const totalSurfaceHeight = useDerivedValue(() =>
     computeComposerSurfaceHeight({
       paddingVertical: surfacePaddingVertical,
       accessoryHeight: accessoryHeightSv.value,
-      editorRowHeight: compactEditor.animatedRowHeight.value,
+      editorRowHeight: compactEditorRowHeight.value,
     }),
   );
   const surfaceExpansion = useDerivedValue(() => {
     const extra = Math.max(0, totalSurfaceHeight.value - compactSurfaceHeight);
     const accessoryProgress = extra >= 36 ? 1 : extra / 36;
-    return Math.max(compactEditor.expansion.value, accessoryProgress);
+    return Math.max(compactEditorExpansion.value, accessoryProgress);
   });
   const canSendAfterDictation =
     (props.canOperateThread || props.connectionState !== "connected") &&
