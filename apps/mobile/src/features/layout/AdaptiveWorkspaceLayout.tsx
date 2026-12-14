@@ -41,6 +41,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import {
@@ -382,15 +383,21 @@ function AdaptiveWorkspaceLayoutContent(
     nativeWorkspace,
     usesSplitView: baseLayout.usesSplitView,
   });
-  // Only subscribe to section-sidebar changes when the sidebar would otherwise be pinned, so
-  // switching tabs while a Thread is open never re-renders the entire AdaptiveWorkspaceLayout tree.
+  // Only subscribe to section-sidebar unpinning when it changes layout visibility or floating
+  // behavior (medium windows or a collapsed expanded sidebar). On expanded tablets with a visible
+  // sidebar, Chats <-> GitHub <-> Usage keep AdaptiveWorkspaceLayout out of the re-render path.
+  const needsReactiveSectionUnpin =
+    baseSidebarPinned &&
+    Platform.OS === "android" &&
+    (baseLayout.variant === "medium" || !primarySidebarPreferredVisible);
   const selectedTabHasSectionSidebar = useWorkspaceTabsSelector(
-    (state) =>
-      baseSidebarPinned &&
-      Platform.OS === "android" &&
-      workspaceHasSectionSidebar(state.selectedTab),
+    (state) => needsReactiveSectionUnpin && workspaceHasSectionSidebar(state.selectedTab),
   );
   const primarySidebarPinned = !selectedTabHasSectionSidebar && baseSidebarPinned;
+  const isSelectedTabSectionSidebarNow = () =>
+    Platform.OS === "android" &&
+    workspace !== null &&
+    workspaceHasSectionSidebar(appAtomRegistry.get(workspace.stateAtom).selectedTab);
   const showPrimarySidebar = !workspacePage && (primarySidebarPinned || preferredSidebarVisible);
   // Medium windows float the sidebar over a page; beside a list it keeps its room.
   const sidebarFloats =
@@ -585,7 +592,7 @@ function AdaptiveWorkspaceLayoutContent(
     }
   };
   const togglePrimarySidebar = () => {
-    if (primarySidebarPinned) {
+    if (primarySidebarPinned && !isSelectedTabSectionSidebarNow()) {
       return;
     }
     if (!panes.primarySidebarVisible && panes.primarySidebarSuppressedByAuxiliary) {
@@ -602,10 +609,14 @@ function AdaptiveWorkspaceLayoutContent(
     setPrimarySidebarVisible(true);
   };
   const handleToggleSidebarCommand = () => {
+    if (primarySidebarPinned && !isSelectedTabSectionSidebarNow()) {
+      return false;
+    }
     togglePrimarySidebar();
     return true;
   };
-  const sidebarCommands = primarySidebarPinned ? [] : (["toggleSidebar"] as const);
+  const sidebarCommands =
+    primarySidebarPinned && Platform.OS !== "android" ? [] : (["toggleSidebar"] as const);
   useHardwareKeyboardCommand(sidebarCommands, handleToggleSidebarCommand);
   // Resizing into a column closes the sheet without this, so the inspector moves into the column.
   const dismissInspectorSheet = () => {
@@ -1325,7 +1336,7 @@ function AdaptiveWorkspaceLayoutContent(
       panes.primarySidebarVisible &&
       layout.listPaneWidth !== null &&
       sidebarResizeBounds !== null ? (
-        <WorkspacePaneDivider
+        <PrimarySidebarDivider
           key="primary-sidebar-divider"
           testID="workspace-sidebar-divider"
           accessibilityLabel={gt("Resize sidebar")}
@@ -1333,7 +1344,7 @@ function AdaptiveWorkspaceLayoutContent(
           renderedWidth={renderedSidebarWidth}
           bounds={sidebarResizeBounds}
           resizeDirection={rightSidebar ? -1 : 1}
-          collapsible={!primarySidebarPinned}
+          baseCollapsible={!primarySidebarPinned}
           onDragActiveChange={setSidebarResizing}
           onCommitWidth={setPrimarySidebarWidth}
           onResetWidth={resetPrimarySidebarWidth}
@@ -1496,5 +1507,30 @@ function AdaptiveWorkspaceLayoutContent(
         </WorkspacePaneStateContext>
       </AdaptiveWorkspaceContext>
     </HomeListOptionsProvider>
+  );
+}
+
+type LiveWorkspacePaneDividerProps = Extract<
+  ComponentProps<typeof WorkspacePaneDivider>,
+  { readonly renderedWidth: unknown }
+>;
+
+function PrimarySidebarDivider(
+  props: Omit<LiveWorkspacePaneDividerProps, "collapsible"> & {
+    readonly baseCollapsible: boolean;
+  },
+) {
+  const { baseCollapsible, ...rest } = props;
+  const sectionSidebarCollapsible = useWorkspaceTabsSelector(
+    (state) =>
+      !baseCollapsible &&
+      Platform.OS === "android" &&
+      workspaceHasSectionSidebar(state.selectedTab),
+  );
+  return (
+    <WorkspacePaneDivider
+      {...rest}
+      collapsible={baseCollapsible || Boolean(sectionSidebarCollapsible)}
+    />
   );
 }
