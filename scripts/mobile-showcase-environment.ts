@@ -20,6 +20,14 @@ export const SHOWCASE_SCENES = [
 ] as const;
 export type ShowcaseScene = (typeof SHOWCASE_SCENES)[number];
 
+export interface ShowcaseSeedMessage {
+  readonly id: string;
+  readonly threadId: string;
+  readonly role: "user" | "assistant";
+  readonly text: string;
+  readonly minutesAgo: number;
+}
+
 const MODEL_SELECTION = JSON.stringify({ instanceId: "codex", model: "gpt-5.4" });
 const PROJECT_SCRIPTS = JSON.stringify([
   {
@@ -252,16 +260,35 @@ function minutesBefore(now: number, minutes: number): string {
   return new Date(now - minutes * 60_000).toISOString();
 }
 
+let cachedHasGitIdentity: Promise<boolean> | null = null;
+
+function hasConfiguredGitIdentity(): Promise<boolean> {
+  if (!cachedHasGitIdentity) {
+    cachedHasGitIdentity = Promise.all([
+      execFile("git", ["config", "--get", "user.name"])
+        .then((result) => result.stdout.trim())
+        .catch(() => ""),
+      execFile("git", ["config", "--get", "user.email"])
+        .then((result) => result.stdout.trim())
+        .catch(() => ""),
+    ]).then(([name, email]) => name.length > 0 && email.length > 0);
+  }
+  return cachedHasGitIdentity;
+}
+
 async function runGit(workspaceRoot: string, args: ReadonlyArray<string>): Promise<void> {
+  const useConfiguredIdentity = await hasConfiguredGitIdentity();
   await execFile("git", [...args], {
     cwd: workspaceRoot,
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Alex Rivera",
-      GIT_AUTHOR_EMAIL: "alex@lumen.test",
-      GIT_COMMITTER_NAME: "Alex Rivera",
-      GIT_COMMITTER_EMAIL: "alex@lumen.test",
-    },
+    env: useConfiguredIdentity
+      ? process.env
+      : {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Alex Rivera",
+          GIT_AUTHOR_EMAIL: "alex@lumen.test",
+          GIT_COMMITTER_NAME: "Alex Rivera",
+          GIT_COMMITTER_EMAIL: "alex@lumen.test",
+        },
   });
 }
 
@@ -442,6 +469,7 @@ function seedDatabase(
   projects: ReadonlyArray<(typeof SHOWCASE_PROJECTS)[number]>,
   threads: ReadonlyArray<(typeof SHOWCASE_THREADS)[number]>,
   now: number,
+  extraMessages: ReadonlyArray<ShowcaseSeedMessage> = [],
 ): void {
   // The running server writes migrations/projections concurrently; wait for its lock instead of failing SQLITE_BUSY.
   const database = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });
@@ -517,6 +545,21 @@ function seedDatabase(
       }
     }
 
+    const seededThreadIds = new Set<string>(threads.map((thread) => thread.id));
+    for (const [index, message] of extraMessages.entries()) {
+      if (!seededThreadIds.has(message.threadId)) continue;
+      const timestamp = minutesBefore(now, message.minutesAgo);
+      insertMessage.run(
+        message.id,
+        message.threadId,
+        `${message.threadId}-extra-${index}`,
+        message.role,
+        message.text,
+        timestamp,
+        timestamp,
+      );
+    }
+
     database.exec("COMMIT");
   } catch (error) {
     // Failed BEGIN or automatic rollback leaves no transaction; preserve the original error if rollback fails.
@@ -533,6 +576,7 @@ export async function seedShowcaseEnvironment(input: {
   readonly baseDir: string;
   readonly projectIds?: ReadonlyArray<string>;
   readonly now?: number;
+  readonly extraMessages?: ReadonlyArray<ShowcaseSeedMessage>;
 }): Promise<{ readonly dbPath: string; readonly workspaceRoot: string }> {
   const now = input.now ?? Date.now();
   const selectedProjectIds = new Set(
@@ -572,7 +616,7 @@ export async function seedShowcaseEnvironment(input: {
   );
   // Listening precedes migration completion; wait for the schema before reseeding.
   await waitForSeedableSchema(dbPath);
-  seedDatabase(dbPath, workspaceRoots, projects, threads, now);
+  seedDatabase(dbPath, workspaceRoots, projects, threads, now, input.extraMessages);
 
   const terminalDirectory = NodePath.join(input.baseDir, "userdata", "logs", "terminals");
   if (selectedProjectIds.has(SHOWCASE_PROJECT_ID)) {

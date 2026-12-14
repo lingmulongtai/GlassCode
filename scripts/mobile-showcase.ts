@@ -33,6 +33,7 @@ import {
   SHOWCASE_ENVIRONMENTS,
   SHOWCASE_PROJECTS,
   SHOWCASE_THREADS,
+  type ShowcaseSeedMessage,
   seedShowcaseEnvironment,
 } from "./mobile-showcase-environment.ts";
 
@@ -41,7 +42,7 @@ const MOBILE_ROOT = NodePath.join(REPO_ROOT, "apps/mobile");
 const ANDROID_PACKAGE = "com.t3tools.t3code";
 const APP_SCHEME = "t3code";
 // Manifest flags update expo-dev-launcher preferences before loading, hiding dev chrome in captures.
-const DEV_CLIENT_LAUNCH_FLAGS = "disableOnboarding=1&disableFab=1&disableAutoLaunch=1";
+export const DEV_CLIENT_LAUNCH_FLAGS = "disableOnboarding=1&disableFab=1&disableAutoLaunch=1";
 const IOS_READY_FILENAME = "T3ShowcaseReadyScene";
 const SERVER_HOST = "0.0.0.0";
 const IOS_SIMULATOR_ARCH = NodeProcess.arch === "arm64" ? "arm64" : "x86_64";
@@ -643,7 +644,7 @@ function startShowcaseServer(
     {
       env: {
         ...NodeProcess.env,
-        PATH: `${labelProbeDirectory}:${NodeProcess.env.PATH ?? ""}`,
+        PATH: `${labelProbeDirectory}${NodePath.delimiter}${NodeProcess.env.PATH ?? ""}`,
         SHELL: shellPath,
       },
     },
@@ -662,6 +663,9 @@ export async function startShowcaseEnvironments(
   rootDir: string,
   track: (server: NodeChildProcess.ChildProcess) => void,
   environments: ReadonlyArray<(typeof SHOWCASE_ENVIRONMENTS)[number]> = SHOWCASE_ENVIRONMENTS,
+  options?: {
+    readonly extraMessages?: ReadonlyArray<ShowcaseSeedMessage>;
+  },
 ): Promise<ShowcaseEnvironment[]> {
   const started: ShowcaseEnvironment[] = [];
   for (const environment of environments) {
@@ -684,25 +688,31 @@ export async function startShowcaseEnvironments(
     );
     track(server);
     await waitForPort(port, `${environment.label} server`);
-    await seedShowcaseEnvironment({ baseDir, projectIds: environment.projectIds });
+    await seedShowcaseEnvironment({
+      baseDir,
+      projectIds: environment.projectIds,
+      ...(options?.extraMessages ? { extraMessages: options.extraMessages } : {}),
+    });
     // Legacy fixture threads are imported into V2 during server startup.
     await stopProcess(server);
+    // Reserve a fresh port for the restarted server so Windows TCP teardown never collides with it.
+    const seededPort = await reserveAvailablePort();
     const seededServer = startShowcaseServer(
       baseDir,
       workspaceRoot,
-      port,
+      seededPort,
       shellPath,
       labelProbeDirectory,
     );
     track(seededServer);
-    await waitForPort(port, `${environment.label} seeded server`);
+    await waitForPort(seededPort, `${environment.label} seeded server`);
     // The server begins listening before the ServerEnvironment layer
     // persists the environment id, so poll rather than read once.
     const environmentId = await waitForFileContent(
       NodePath.join(baseDir, "userdata", "environment-id"),
       `${environment.label} environment id`,
     );
-    started.push({ baseDir, environmentId, label: environment.label, port });
+    started.push({ baseDir, environmentId, label: environment.label, port: seededPort });
   }
   return started;
 }
@@ -1396,7 +1406,11 @@ async function writeAndroidShowcaseScene(serial: string, scene: ShowcaseScene): 
 }
 
 // Gesture/key-command toggles have no URL flags; set preferences separately from DEV_CLIENT_LAUNCH_FLAGS.
-async function prepareAndroidShowcaseApp(serial: string): Promise<void> {
+export async function prepareAndroidShowcaseApp(
+  serial: string,
+  androidPackage: string = ANDROID_PACKAGE,
+  adbPath: string = androidSdkTool("platform-tools/adb"),
+): Promise<void> {
   const preferences = `<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <map>
   <boolean name="motionGestureEnabled" value="false" />
@@ -1404,9 +1418,11 @@ async function prepareAndroidShowcaseApp(serial: string): Promise<void> {
   <boolean name="keyCommandsEnabled" value="false" />
 </map>`;
   const encodedPreferences = Buffer.from(preferences).toString("base64");
-  await runAdb(serial, [
+  await runCommand(adbPath, [
+    "-s",
+    serial,
     "shell",
-    `run-as ${ANDROID_PACKAGE} sh -c 'mkdir -p shared_prefs && printf %s ${encodedPreferences} | base64 -d > shared_prefs/expo.modules.devmenu.sharedpreferences.xml'`,
+    `run-as ${androidPackage} sh -c 'mkdir -p shared_prefs && printf %s ${encodedPreferences} | base64 -d > shared_prefs/expo.modules.devmenu.sharedpreferences.xml'`,
   ]);
 }
 

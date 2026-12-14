@@ -1,0 +1,127 @@
+name: Mobile Liquid Glass Motion Capture
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: Comma-separated scenarios to capture, or "all"
+        required: true
+        default: all
+        type: string
+      ref:
+        description: Git ref (branch, tag, or SHA) to checkout and capture
+        required: false
+        default: ""
+        type: string
+      tablet:
+        description: Capture in tablet viewport (2560x1600 @ 320dpi)
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+  T3_SHOWCASE_ANDROID_ABI: x86_64
+
+jobs:
+  android-motion:
+    name: Android Liquid Glass motion capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=@t3tools/mobile...
+              - --filter=@t3tools/scripts...
+              - --filter=t3...
+
+      - name: Expose pnpm
+        run: |
+          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
+          vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
+          echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
+          "$vp_pnpm_bin/pnpm" --version
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Capture Android motion clips
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          INPUT_SCENARIOS: ${{ inputs.scenarios }}
+          INPUT_TABLET: ${{ inputs.tablet }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          avd-name: glasscode_api35
+          cores: 4
+          ram-size: 4096M
+          disable-animations: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            args=(--out artifacts/motion-capture --abi x86_64 --keep-emulator)
+            if [ -n "$INPUT_SCENARIOS" ] && [ "$INPUT_SCENARIOS" != "all" ]; then
+              args+=(--only "$INPUT_SCENARIOS")
+            fi
+            if [ "$INPUT_TABLET" = "true" ]; then
+              args+=(--tablet)
+            fi
+            pnpm motion:mobile "${args[@]}"
+
+      - name: Publish job summary
+        if: always()
+        run: |
+          if [ -f artifacts/motion-capture/summary.md ]; then
+            cat artifacts/motion-capture/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload motion capture artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: motion-capture
+          path: artifacts/motion-capture/
+          if-no-files-found: warn
+          retention-days: 14
