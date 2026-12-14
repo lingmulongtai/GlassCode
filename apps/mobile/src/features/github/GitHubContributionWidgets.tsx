@@ -7,7 +7,7 @@ import type {
 import { useGT } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, type ScrollViewInstance, View } from "react-native";
-import Svg, { Rect } from "react-native-svg";
+import Svg, { Path, Rect } from "react-native-svg";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
@@ -33,6 +33,30 @@ const SHORT_MONTHS = [
   "Nov",
   "Dec",
 ] as const;
+
+const CONTRIBUTION_LEVELS: ReadonlyArray<GitHubContributionLevel> = [
+  "NONE",
+  "FIRST_QUARTILE",
+  "SECOND_QUARTILE",
+  "THIRD_QUARTILE",
+  "FOURTH_QUARTILE",
+];
+
+function appendRoundedRectSubpath(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): string {
+  const r = Math.min(radius, width / 2, height / 2);
+  if (r <= 0) {
+    return `M${x} ${y}h${width}v${height}h${-width}Z`;
+  }
+  const innerWidth = width - 2 * r;
+  const innerHeight = height - 2 * r;
+  return `M${x + r} ${y}h${innerWidth}a${r} ${r} 0 0 1 ${r} ${r}v${innerHeight}a${r} ${r} 0 0 1 ${-r} ${r}h${-innerWidth}a${r} ${r} 0 0 1 ${-r} ${-r}v${-innerHeight}a${r} ${r} 0 0 1 ${r} ${-r}Z`;
+}
 
 function calendarCellColor(level: GitHubContributionLevel, isDark: boolean): string {
   if (isDark) {
@@ -205,16 +229,35 @@ export function GitHubCalendarCard({
     };
   }, [calendar]);
 
+  // Batch the ~365 heatmap cells into at most 5 SVG paths (one per fill level) so Fabric mounts
+  // 5 native SVG nodes instead of 365 individual Rect views when opening GitHub.
+  const batchedPaths = useMemo(() => {
+    const segments = new Map<GitHubContributionLevel, string[]>();
+    for (const level of CONTRIBUTION_LEVELS) {
+      segments.set(level, []);
+    }
+    for (const { col, row, day } of gridData.cells) {
+      const bucket = segments.get(day.contributionLevel) ?? segments.get("NONE")!;
+      bucket.push(appendRoundedRectSubpath(col * step, row * step, cellSize, cellSize, corner));
+    }
+    return CONTRIBUTION_LEVELS.flatMap((level) => {
+      const parts = segments.get(level);
+      return parts && parts.length > 0 ? [{ level, d: parts.join("") }] : [];
+    });
+  }, [cellSize, corner, gridData.cells, step]);
+
+  const selectedCell = useMemo(
+    () =>
+      selectedDay
+        ? (gridData.cells.find(({ day }) => day.date === selectedDay.date) ?? null)
+        : null,
+    [gridData.cells, selectedDay],
+  );
+
   const svgWidth = Math.max(1, gridData.weeksCount * step - cellGap);
   const svgHeight = Math.max(1, 7 * step - cellGap);
   const ink = isDark ? "#FFFFFF" : "#000000";
-  const legendLevels: ReadonlyArray<GitHubContributionLevel> = [
-    "NONE",
-    "FIRST_QUARTILE",
-    "SECOND_QUARTILE",
-    "THIRD_QUARTILE",
-    "FOURTH_QUARTILE",
-  ];
+  const legendLevels = CONTRIBUTION_LEVELS;
 
   const handleGridPress = (locationX: number, locationY: number) => {
     const col = Math.floor(locationX / step);
@@ -316,23 +359,22 @@ export function GitHubCalendarCard({
                 }
               >
                 <Svg width={svgWidth} height={svgHeight}>
-                  {gridData.cells.map(({ col, row, day }) => {
-                    const selected = selectedDay?.date === day.date;
-                    return (
-                      <Rect
-                        key={day.date}
-                        x={col * step}
-                        y={row * step}
-                        width={cellSize}
-                        height={cellSize}
-                        rx={corner}
-                        ry={corner}
-                        fill={calendarCellColor(day.contributionLevel, isDark)}
-                        stroke={selected ? ink : "none"}
-                        strokeWidth={selected ? 1.5 : 0}
-                      />
-                    );
-                  })}
+                  {batchedPaths.map(({ level, d }) => (
+                    <Path key={level} d={d} fill={calendarCellColor(level, isDark)} />
+                  ))}
+                  {selectedCell ? (
+                    <Rect
+                      x={selectedCell.col * step}
+                      y={selectedCell.row * step}
+                      width={cellSize}
+                      height={cellSize}
+                      rx={corner}
+                      ry={corner}
+                      fill="none"
+                      stroke={ink}
+                      strokeWidth={1.5}
+                    />
+                  ) : null}
                 </Svg>
               </Pressable>
             </View>
