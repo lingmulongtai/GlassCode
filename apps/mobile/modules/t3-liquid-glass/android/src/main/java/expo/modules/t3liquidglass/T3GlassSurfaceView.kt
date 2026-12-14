@@ -31,6 +31,17 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val MAX_UNSLICED_TRANSFORM_HEIGHT = 4096
+internal const val MAX_CACHED_OUTPUT_LAYER_WIDTH = 2048
+internal const val MAX_CACHED_OUTPUT_LAYER_HEIGHT = 1024
+
+internal fun canCacheGlassOutputLayer(
+  width: Int,
+  sliceHeight: Int,
+  hasRenderEffect: Boolean,
+): Boolean =
+  hasRenderEffect &&
+    width in 1..MAX_CACHED_OUTPUT_LAYER_WIDTH &&
+    sliceHeight in 1..MAX_CACHED_OUTPUT_LAYER_HEIGHT
 
 internal fun isUnitGlassScale(scaleX: Float, scaleY: Float): Boolean =
   abs(scaleX - 1f) <= 0.0005f && abs(scaleY - 1f) <= 0.0005f
@@ -693,6 +704,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var lastConsumerBleedPx: Int = 32
   private val lensNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) RenderNode("T3GlassSurfaceLens") else null
+  private val cachedOutputNode: RenderNode? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) RenderNode("T3GlassSurfaceOutput") else null
+  private var cachedOutputValid: Boolean = false
   private val lens: GlassLens? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens() else null
 
@@ -700,17 +714,29 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var wallpaperConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   private var contentConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
 
+  private fun clearCachedOutputLayer() {
+    cachedOutputValid = false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      cachedOutputNode?.let { out ->
+        out.setUseCompositingLayer(false, null)
+        out.discardDisplayList()
+      }
+    }
+  }
+
   private fun markVisualDirty() {
     localPropRevision += 1L
     cachedLensValid = false
     cachedEffectValid = false
     cachedRenderEffect = null
+    cachedOutputValid = false
     invalidate()
   }
 
   private fun markCornerGeometryDirty() {
     cachedEffectValid = false
     cachedRenderEffect = null
+    cachedOutputValid = false
     invalidate()
   }
 
@@ -726,6 +752,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private fun invalidateForBackdropBeforeDraw() {
     if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) return
     cachedLensValid = false
+    cachedOutputValid = false
     invalidate()
   }
 
@@ -734,6 +761,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       updatePreDrawTracking()
       if (cachedWallpaperVersion != T3GlassBackdropRegistry.wallpaper.version || !cachedLensValid) {
         cachedLensValid = false
+        cachedOutputValid = false
         invalidate()
       }
     }
@@ -757,6 +785,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       }
       if (!cachedLensValid || cachedContentVersion != nextVersion) {
         cachedLensValid = false
+        cachedOutputValid = false
         invalidate()
       }
     }
@@ -769,12 +798,10 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   private fun resolveCurrentCornerRadiiPx(w: Float, h: Float, density: Float): GlassCornerRadiiPx {
     if (followStyleBorderRadius) {
-      if (
-        styleBorderRadiusDirty ||
-        w != lastStyleReadWidth ||
-        h != lastStyleReadHeight ||
-        density != lastStyleReadDensity
-      ) {
+      val sizeOrDensityNeedsStyleRead =
+        !cornerRadiusTracker.preferPropOverStyle &&
+          (w != lastStyleReadWidth || h != lastStyleReadHeight || density != lastStyleReadDensity)
+      if (styleBorderRadiusDirty || sizeOrDensityNeedsStyleRead) {
         styleBorderRadiusDirty = false
         lastStyleReadWidth = w
         lastStyleReadHeight = h
@@ -954,10 +981,13 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
-    styleBorderRadiusDirty = true
+    if (!cornerRadiusTracker.preferPropOverStyle) {
+      styleBorderRadiusDirty = true
+    }
     cachedLensValid = false
     cachedEffectValid = false
     cachedRenderEffect = null
+    cachedOutputValid = false
     invalidate()
   }
 
@@ -966,6 +996,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     syncConsumerVisibility()
     if (visibility == View.VISIBLE && isAttachedToWindow && isShown) {
       invalidate()
+    } else if (visibility != View.VISIBLE) {
+      clearCachedOutputLayer()
     }
   }
 
@@ -1025,6 +1057,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     cachedLensValid = false
     cachedEffectValid = false
     cachedRenderEffect = null
+    clearCachedOutputLayer()
     priorSiblingBackdrop.clear()
     super.onDetachedFromWindow()
     removeStyleListener?.invoke()
@@ -1516,15 +1549,42 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         node.setRenderEffect(renderEffect)
       }
 
+      // Cache the post-RenderEffect GPU texture in a compositing layer so child redraws over
+      // stationary glass (typing, caret blink) blit one quad instead of re-running blur + AGSL.
+      val outNode = cachedOutputNode
+      val useCachedOutput =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+          outNode != null &&
+          canCacheGlassOutputLayer(width, sliceH, cachedRenderEffect != null)
+      val drawNode = if (useCachedOutput) {
+        if (!cacheMatches || !effectMatches || !cachedOutputValid || !outNode.hasDisplayList()) {
+          outNode.setPosition(0, 0, width, sliceH)
+          outNode.setUseCompositingLayer(true, null)
+          val outputRecording = outNode.beginRecording(width, sliceH)
+          try {
+            outputRecording.drawRenderNode(node)
+          } finally {
+            outNode.endRecording()
+          }
+          cachedOutputValid = outNode.hasDisplayList()
+        }
+        if (cachedOutputValid && outNode.hasDisplayList()) outNode else node
+      } else {
+        if (cachedOutputValid) {
+          clearCachedOutputLayer()
+        }
+        node
+      }
+
       canvas.save()
       canvas.clipPath(clipPath)
       if (sliceTop != 0) {
         canvas.save()
         canvas.translate(0f, sliceTop.toFloat())
-        canvas.drawRenderNode(node)
+        canvas.drawRenderNode(drawNode)
         canvas.restore()
       } else {
-        canvas.drawRenderNode(node)
+        canvas.drawRenderNode(drawNode)
       }
       if (Color.alpha(effectiveTint) > 0) {
         fillPaint.color = effectiveTint

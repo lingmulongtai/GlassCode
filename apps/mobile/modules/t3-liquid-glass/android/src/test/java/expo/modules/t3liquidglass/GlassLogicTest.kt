@@ -735,4 +735,26 @@ class GlassLogicTest {
     assertFalse(tracker.consumeScrollChange())
     assertEquals(0, tracker.trackedCount)
   }
+
+  @Test
+  fun cachedOutputLayerPolicyRespectsEffectAndSizeCaps() {
+    assertTrue(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = true))
+    assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = false))
+    assertFalse(canCacheGlassOutputLayer(width = 0, sliceHeight = 240, hasRenderEffect = true))
+    assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 0, hasRenderEffect = true))
+    assertFalse(
+      canCacheGlassOutputLayer(
+        width = MAX_CACHED_OUTPUT_LAYER_WIDTH + 1,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+      ),
+    )
+    assertFalse(
+      canCacheGlassOutputLayer(
+        width = 1020,
+        sliceHeight = MAX_CACHED_OUTPUT_LAYER_HEIGHT + 1,
+        hasRenderEffect = true,
+      ),
+    )
+  }
 }
