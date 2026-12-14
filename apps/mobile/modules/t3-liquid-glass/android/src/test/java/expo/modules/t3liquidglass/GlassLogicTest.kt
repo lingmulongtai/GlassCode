@@ -1119,4 +1119,198 @@ class GlassLogicTest {
     assertFalse(sliding.contains(headerRect))
     assertFalse(GlassIntRect().contains(headerRect))
   }
+
+  @Test
+  fun backdropScopeCompositingLayerGuardsSizeScaleAndDirtyState() {
+    assertTrue(
+      shouldUseBackdropScopeCompositingLayer(
+        width = 1080,
+        height = 2400,
+        hasDisplayList = true,
+        isUnitScale = true,
+        hostsWebView = false,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+      ),
+    )
+    // Rejects missing display list, non-unit scale, WebView scopes, pending records, and dirty content.
+    assertFalse(
+      shouldUseBackdropScopeCompositingLayer(
+        width = 1080,
+        height = 2400,
+        hasDisplayList = false,
+        isUnitScale = true,
+        hostsWebView = false,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+      ),
+    )
+    assertFalse(
+      shouldUseBackdropScopeCompositingLayer(
+        width = 1080,
+        height = 2400,
+        hasDisplayList = true,
+        isUnitScale = false,
+        hostsWebView = false,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+      ),
+    )
+    assertFalse(
+      shouldUseBackdropScopeCompositingLayer(
+        width = 1080,
+        height = 2400,
+        hasDisplayList = true,
+        isUnitScale = true,
+        hostsWebView = true,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+      ),
+    )
+    assertFalse(
+      shouldUseBackdropScopeCompositingLayer(
+        width = 1080,
+        height = 2400,
+        hasDisplayList = true,
+        isUnitScale = true,
+        hostsWebView = false,
+        pendingContentRecord = true,
+        contentDirtySinceLastRecord = false,
+      ),
+    )
+    assertFalse(
+      shouldUseBackdropScopeCompositingLayer(
+        width = 1080,
+        height = 2400,
+        hasDisplayList = true,
+        isUnitScale = true,
+        hostsWebView = false,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = true,
+      ),
+    )
+    // Rejects empty or oversized scopes that would allocate excessive GPU memory.
+    assertFalse(
+      shouldUseBackdropScopeCompositingLayer(
+        width = 0,
+        height = 2400,
+        hasDisplayList = true,
+        isUnitScale = true,
+        hostsWebView = false,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+      ),
+    )
+    assertFalse(
+      shouldUseBackdropScopeCompositingLayer(
+        width = MAX_BACKDROP_SCOPE_LAYER_WIDTH + 1,
+        height = 2400,
+        hasDisplayList = true,
+        isUnitScale = true,
+        hostsWebView = false,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+      ),
+    )
+    assertFalse(
+      shouldUseBackdropScopeCompositingLayer(
+        width = MAX_BACKDROP_SCOPE_LAYER_WIDTH,
+        height = MAX_BACKDROP_SCOPE_LAYER_HEIGHT,
+        hasDisplayList = true,
+        isUnitScale = true,
+        hostsWebView = false,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+      ),
+    )
+  }
+
+  @Test
+  fun backdropScopeDisplayListReuseOnlyRunsForCleanLayerPromotion() {
+    assertTrue(
+      canReuseBackdropScopeDisplayList(
+        reusingForLayerPromotion = true,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+        hasRecordedDisplayList = true,
+        nodeHasDisplayList = true,
+        width = 1080,
+        height = 2400,
+        publishedWidth = 1080,
+        publishedHeight = 2400,
+        hostsWebView = false,
+      ),
+    )
+    // Normal redraws, dirty descendants, pending records, resizes, or WebViews must re-record.
+    assertFalse(
+      canReuseBackdropScopeDisplayList(
+        reusingForLayerPromotion = false,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+        hasRecordedDisplayList = true,
+        nodeHasDisplayList = true,
+        width = 1080,
+        height = 2400,
+        publishedWidth = 1080,
+        publishedHeight = 2400,
+        hostsWebView = false,
+      ),
+    )
+    assertFalse(
+      canReuseBackdropScopeDisplayList(
+        reusingForLayerPromotion = true,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = true,
+        hasRecordedDisplayList = true,
+        nodeHasDisplayList = true,
+        width = 1080,
+        height = 2400,
+        publishedWidth = 1080,
+        publishedHeight = 2400,
+        hostsWebView = false,
+      ),
+    )
+    assertFalse(
+      canReuseBackdropScopeDisplayList(
+        reusingForLayerPromotion = true,
+        pendingContentRecord = true,
+        contentDirtySinceLastRecord = false,
+        hasRecordedDisplayList = true,
+        nodeHasDisplayList = true,
+        width = 1080,
+        height = 2400,
+        publishedWidth = 1080,
+        publishedHeight = 2400,
+        hostsWebView = false,
+      ),
+    )
+    assertFalse(
+      canReuseBackdropScopeDisplayList(
+        reusingForLayerPromotion = true,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+        hasRecordedDisplayList = true,
+        nodeHasDisplayList = true,
+        width = 1080,
+        height = 2300,
+        publishedWidth = 1080,
+        publishedHeight = 2400,
+        hostsWebView = false,
+      ),
+    )
+    assertFalse(
+      canReuseBackdropScopeDisplayList(
+        reusingForLayerPromotion = true,
+        pendingContentRecord = false,
+        contentDirtySinceLastRecord = false,
+        hasRecordedDisplayList = true,
+        nodeHasDisplayList = true,
+        width = 1080,
+        height = 2400,
+        publishedWidth = 1080,
+        publishedHeight = 2400,
+        hostsWebView = true,
+      ),
+    )
+  }
 }
