@@ -10,6 +10,7 @@ import {
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { WorkspaceVisibleRouteContext } from "../../features/layout/workspace-presentation-context";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { nativeArgbColor, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
@@ -20,11 +21,14 @@ import {
   GlassBackdropScopeHostedContext,
   useHasHostedGlassBackdropScope,
 } from "./GlassHeaderOverlayContext";
+import { usePaneRole } from "./Pane";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 const NOOP_SUBSCRIBE = () => () => {};
 const FALLBACK_NAVIGATION_CONTEXT =
   createContext<ContextType<typeof ReactNavigation.NavigationContext>>(undefined);
+const FALLBACK_ROUTE_CONTEXT =
+  createContext<ContextType<typeof ReactNavigation.NavigationRouteContext>>(undefined);
 
 function resolveOptionalNavigationContext(): Context<
   ContextType<typeof ReactNavigation.NavigationContext>
@@ -39,11 +43,28 @@ function resolveOptionalNavigationContext(): Context<
   }
 }
 
+function resolveOptionalRouteContext(): Context<
+  ContextType<typeof ReactNavigation.NavigationRouteContext>
+> {
+  try {
+    return Object.hasOwn(ReactNavigation, "NavigationRouteContext") &&
+      ReactNavigation.NavigationRouteContext !== undefined
+      ? ReactNavigation.NavigationRouteContext
+      : FALLBACK_ROUTE_CONTEXT;
+  } catch {
+    return FALLBACK_ROUTE_CONTEXT;
+  }
+}
+
 const OPTIONAL_NAVIGATION_CONTEXT = resolveOptionalNavigationContext();
+const OPTIONAL_ROUTE_CONTEXT = resolveOptionalRouteContext();
 
 export function useOptionalScreenFocused(): boolean {
   const navigation = use(OPTIONAL_NAVIGATION_CONTEXT);
-  return useSyncExternalStore(
+  const route = use(OPTIONAL_ROUTE_CONTEXT);
+  const visibleWorkspaceRouteKey = use(WorkspaceVisibleRouteContext);
+  const inSidebar = usePaneRole() === "sidebar";
+  const isFocused = useSyncExternalStore(
     (onStoreChange) => {
       if (!navigation) return NOOP_SUBSCRIBE();
       const unsubFocus = navigation.addListener("focus", onStoreChange);
@@ -54,8 +75,12 @@ export function useOptionalScreenFocused(): boolean {
       };
     },
     () => navigation?.isFocused() ?? true,
-    () => true,
+    () => navigation?.isFocused() ?? true,
   );
+  if (isFocused) return true;
+  if (visibleWorkspaceRouteKey === null) return false;
+  if (inSidebar) return true;
+  return route !== undefined && route.key === visibleWorkspaceRouteKey;
 }
 
 const SURFACE_CLASS_NAMES = {

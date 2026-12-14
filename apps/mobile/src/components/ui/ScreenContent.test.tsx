@@ -40,9 +40,13 @@ vi.mock("./splitHeaderCorners", () => ({
   }),
 }));
 
-vi.mock("@react-navigation/native", () => ({
-  NavigationContext: createContext(undefined),
-}));
+vi.mock("@react-navigation/native", async () => {
+  const { createContext: reactCreateContext } = await import("react");
+  return {
+    NavigationContext: reactCreateContext(undefined),
+    NavigationRouteContext: reactCreateContext(undefined),
+  };
+});
 
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
@@ -76,7 +80,10 @@ vi.mock("./RoutedFormSheetContext", () => ({
   RoutedFormSheetContext: createContext(false),
 }));
 
+import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
+import { WorkspaceVisibleRouteContext } from "../../features/layout/workspace-presentation-context";
 import { GlassBackdropScopeHostedContext } from "./GlassHeaderOverlayContext";
+import { PaneContext } from "./Pane";
 import { GlassBackdropScope, ScreenContent } from "./ScreenContent";
 
 afterEach(() => {
@@ -127,4 +134,53 @@ it("mounts a deferred feed scope inside a hosted pane so the sibling composer ca
 
   expect(countBackdropScopes(markup)).toBe(1);
   expect(markup).toContain("Composer");
+});
+
+it("keeps T3GlassBackdropScopeView active when a blurred screen is still the visible workspace route under a sheet", () => {
+  const blurredNavigation = {
+    isFocused: () => false,
+    addListener: () => () => {},
+  };
+  const threadRoute = { key: "Thread-1", name: "Thread" };
+
+  const underSheetMarkup = renderToStaticMarkup(
+    <WorkspaceVisibleRouteContext value="Thread-1">
+      <NavigationContext value={blurredNavigation as never}>
+        <NavigationRouteContext value={threadRoute as never}>
+          <ScreenContent surface="canvas">
+            <span>Thread body</span>
+          </ScreenContent>
+        </NavigationRouteContext>
+      </NavigationContext>
+    </WorkspaceVisibleRouteContext>,
+  );
+  expect(underSheetMarkup).toContain('data-active="true"');
+
+  const coveredByPushMarkup = renderToStaticMarkup(
+    <WorkspaceVisibleRouteContext value="Thread-2">
+      <NavigationContext value={blurredNavigation as never}>
+        <NavigationRouteContext value={threadRoute as never}>
+          <ScreenContent surface="canvas">
+            <span>Covered body</span>
+          </ScreenContent>
+        </NavigationRouteContext>
+      </NavigationContext>
+    </WorkspaceVisibleRouteContext>,
+  );
+  expect(coveredByPushMarkup).toContain('data-active="false"');
+
+  const sidebarMarkup = renderToStaticMarkup(
+    <WorkspaceVisibleRouteContext value="Thread-2">
+      <PaneContext value="sidebar">
+        <NavigationContext value={blurredNavigation as never}>
+          <NavigationRouteContext value={{ key: "Home-1", name: "Home" } as never}>
+            <ScreenContent surface="drawer">
+              <span>Sidebar</span>
+            </ScreenContent>
+          </NavigationRouteContext>
+        </NavigationContext>
+      </PaneContext>
+    </WorkspaceVisibleRouteContext>,
+  );
+  expect(sidebarMarkup).toContain('data-active="true"');
 });
