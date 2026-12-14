@@ -1,8 +1,15 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { createContext, use, type ComponentProps } from "react";
-import { Platform, ScrollView, type ViewProps } from "react-native";
+import {
+  Platform,
+  ScrollView,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ViewProps,
+} from "react-native";
 // oxlint-disable-next-line eslint/no-restricted-imports -- The wrapper every screen must use.
 import { ScrollViewMarker } from "react-native-screens";
+import { AndroidInWindowSheetScrollContext } from "../components/ui/AndroidInWindowSheetScrollContext";
 import { nativeHeaderScrollEdgeEffects } from "./scrollEdgeEffects";
 
 type ScrollEdgeEffects = ComponentProps<typeof ScrollViewMarker>["scrollEdgeEffects"];
@@ -41,11 +48,25 @@ export function NativeScrollViewMarker(props: ComponentProps<typeof ScrollViewMa
 }
 
 export function NativeScrollView(props: ComponentProps<typeof ScrollView>) {
+  const sheetScroll = use(AndroidInWindowSheetScrollContext);
+  const handleScroll =
+    Platform.OS === "android" && sheetScroll !== null
+      ? (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+          sheetScroll.scrollOffsetY.set(event.nativeEvent.contentOffset.y);
+          props.onScroll?.(event);
+        }
+      : props.onScroll;
   // Android 12+ stretch EdgeEffect warps the scroll canvas without shifting getLocationInWindow(),
   // which visibly detaches Liquid Glass refraction from the wallpaper at top and bottom extremes.
   const scrollView = (
     <ScrollView
       {...props}
+      onScroll={handleScroll}
+      scrollEventThrottle={
+        Platform.OS === "android" && sheetScroll !== null
+          ? (props.scrollEventThrottle ?? 16)
+          : props.scrollEventThrottle
+      }
       overScrollMode={props.overScrollMode ?? (Platform.OS === "android" ? "never" : undefined)}
     />
   );
