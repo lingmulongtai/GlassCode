@@ -68,20 +68,13 @@ function createTabResetCoalescer() {
       if (flushScheduled) return;
       cancelled = false;
       flushScheduled = true;
-      // Coalesce same-tick bursts in a microtask rather than waiting on Choreographer rAF so
-      // tablet Settings/Chats switches commit immediately without 100-400ms frame stalls.
-      if (typeof queueMicrotask === "function") {
-        queueMicrotask(() => {
-          if (cancelled) return;
-          run();
-        });
-      } else {
-        flushTimeoutId = setTimeout(() => {
-          flushTimeoutId = null;
-          if (cancelled) return;
-          run();
-        }, 0);
-      }
+      // Yield one macrotask so the urgent sidebar / Settings visibility commit paints first and
+      // queued rapid taps coalesce before dispatching CommonActions.reset (without rAF stalls).
+      flushTimeoutId = setTimeout(() => {
+        flushTimeoutId = null;
+        if (cancelled) return;
+        run();
+      }, 0);
     },
     registerTrackAnimator: (listener: TabTrackAnimatorListener) => {
       trackAnimators.add(listener);
@@ -103,8 +96,10 @@ interface AndroidWorkspaceRoot {
    * Target the root stack's key (and read `rootNavigationRef`'s state) so a tab press resets the root.
    */
   readonly key: string;
-  /** Settings is derived from navigation when opened as a dedicated stack route (split view or deep link). */
+  /** Effective Settings visibility: tracks optimistic tablet tab selection immediately before reset commits. */
   readonly settingsOpen: boolean;
+  /** Committed React Navigation state for Settings (true once the Settings stack routes have mounted). */
+  readonly routeSettingsOpen: boolean;
   /** Compact Android keeps Settings inside WorkspaceTabPanes so users can swipe or animate into it. */
   readonly compactSettingsTab: boolean;
   readonly setCompactSettingsTab: (open: boolean) => void;
@@ -142,9 +137,9 @@ function AndroidWorkspaceRootBridge(props: {
 }) {
   const workspace = useWorkspaceTabControls()!;
   const key = props.state.key;
-  const settingsOpen = androidWorkspaceSettingsOpen(props.state);
+  const routeSettingsOpen = androidWorkspaceSettingsOpen(props.state);
   const [compactSettingsTab, setCompactSettingsTab] = useState(false);
-  if (settingsOpen && compactSettingsTab) {
+  if (routeSettingsOpen && compactSettingsTab) {
     setCompactSettingsTab(false);
   }
   const [pendingSelection, setPendingSelection] = useState<{
@@ -160,6 +155,12 @@ function AndroidWorkspaceRootBridge(props: {
     setPendingSelection(null);
   }
   const pendingTab = pendingSelection?.tab ?? null;
+  // Single source of truth for split-view Settings visibility: entering or leaving Settings
+  // updates the sidebar and overlay on frame 0 in lockstep with the native floating pill.
+  const settingsOpen =
+    pendingSelection !== null && pendingSelection.usesSplitView
+      ? pendingSelection.tab === "settings"
+      : routeSettingsOpen;
   const [coalescer] = useState(createTabResetCoalescer);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any scheduled rAF/timeout tab reset flush on unmount
@@ -231,7 +232,7 @@ function AndroidWorkspaceRootBridge(props: {
       coalescer.setPending(null);
       coalescer.setDispatchedTab(null);
       setPendingSelection(null);
-    }, 1_000);
+    }, 2_500);
     return () => clearTimeout(timer);
   }, [coalescer, pendingSelection]);
 
@@ -286,11 +287,12 @@ function AndroidWorkspaceRootBridge(props: {
   const settingsRoute = settingsIndex < 0 ? undefined : props.state.routes[settingsIndex];
   const settingsPage =
     settingsIndex < 0 ? null : (props.state.routes[settingsIndex + 1]?.name ?? null);
-  const compactSettingsActive = !settingsOpen && compactSettingsTab;
+  const compactSettingsActive = !routeSettingsOpen && compactSettingsTab;
   const root = useMemo<AndroidWorkspaceRoot>(
     () => ({
       key,
       settingsOpen,
+      routeSettingsOpen,
       compactSettingsTab: compactSettingsActive,
       setCompactSettingsTab,
       settingsRoute,
@@ -302,6 +304,7 @@ function AndroidWorkspaceRootBridge(props: {
       coalescer.registerTrackAnimator,
       compactSettingsActive,
       key,
+      routeSettingsOpen,
       selectNavigationTab,
       settingsOpen,
       settingsPage,
