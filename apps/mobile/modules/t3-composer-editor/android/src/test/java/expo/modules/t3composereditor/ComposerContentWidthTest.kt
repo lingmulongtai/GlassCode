@@ -46,4 +46,18 @@ class ComposerContentWidthTest {
     val reported = singleLineContentWidth(wide)
     assertEquals(1, layoutAt(reported).lineCount)
   }
+
+  @Test
+  fun verticalScrollLockKeepsScrollYAtZeroUntilEnabled() {
+    editor.verticalScrollEnabled = false
+    editor.scrollTo(0, 120)
+    assertEquals(0, editor.scrollY)
+
+    editor.verticalScrollEnabled = true
+    editor.scrollTo(0, 120)
+    assertEquals(120, editor.scrollY)
+
+    editor.verticalScrollEnabled = false
+    assertEquals(0, editor.scrollY)
+  }
 }

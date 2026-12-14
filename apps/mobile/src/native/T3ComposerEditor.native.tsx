@@ -185,7 +185,8 @@ export function ComposerEditor({
 
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
-  const chipTextColor = createNativeComposerTheme(theme).text;
+  const nativeTheme = useMemo(() => createNativeComposerTheme(theme), [theme]);
+  const chipTextColor = nativeTheme.text;
   const tokensJson = useMemo(() => {
     return JSON.stringify(
       composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
@@ -314,11 +315,16 @@ export function ComposerEditor({
     [nativeEventSnapshotsRef],
   );
   const { systemColorsActive, fontFamilies } = useAppearancePreferences();
-  const themeJson = JSON.stringify({
-    ...createNativeComposerTheme(theme),
-    selection: Platform.OS === "android" || systemColorsActive ? theme["--color-focus"] : null,
-  });
-  const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
+  const focusColor = theme["--color-focus"];
+  const themeJson = useMemo(
+    () =>
+      JSON.stringify({
+        ...nativeTheme,
+        selection: Platform.OS === "android" || systemColorsActive ? focusColor : null,
+      }),
+    [focusColor, nativeTheme, systemColorsActive],
+  );
+  const resolvedTextStyle = useMemo(() => StyleSheet.flatten(textStyle) ?? {}, [textStyle]);
   const regularFontFamily = fontFamilies.regular;
   return (
     <TextInputWrapper onPaste={handlePaste} style={[{ minHeight: 0 }, style]}>
