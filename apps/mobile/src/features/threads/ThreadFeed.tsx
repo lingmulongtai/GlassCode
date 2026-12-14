@@ -4030,7 +4030,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ? THREAD_FEED_REVEAL_REDUCED_DURATION_MS
           : THREAD_FEED_REVEAL_DURATION_MS,
         easing: Easing.out(Easing.cubic),
-        reduceMotion: ReduceMotion.System,
+        reduceMotion: ReduceMotion.Never,
       }),
     );
   }, [androidRevealProgress, props.feed.length, reduceMotion, settling]);

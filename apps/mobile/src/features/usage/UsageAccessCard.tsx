@@ -39,6 +39,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { resolveUsageCardInitialReveal } from "./usageAccessCardMotion";
 
 export interface UsageAccessPrompt extends UsageAccessRequest {
   readonly environmentId: EnvironmentId;
@@ -53,27 +54,6 @@ const USAGE_CARD_REVEAL_SPRING = {
   energyThreshold: 4e-3,
   reduceMotion: ReduceMotion.Never,
 } as const;
-
-const USAGE_CARD_REVEAL_OFFSET_DP = 16;
-const USAGE_CARD_INITIAL_OPACITY = 0.72;
-const USAGE_CARD_REDUCED_INITIAL_OPACITY = 0.55;
-
-/**
- * Starts the Android Usage access card from a visible non-zero state so switching into the
- * Tokens/Cost access gate never flashes a frame of empty wallpaper before the card glides in.
- */
-export function resolveUsageCardInitialReveal(input: {
-  readonly isAndroid: boolean;
-  readonly reducedMotion: boolean;
-}): { readonly opacity: number; readonly translateY: number } {
-  if (!input.isAndroid) {
-    return { opacity: 1, translateY: 0 };
-  }
-  if (input.reducedMotion) {
-    return { opacity: USAGE_CARD_REDUCED_INITIAL_OPACITY, translateY: 0 };
-  }
-  return { opacity: USAGE_CARD_INITIAL_OPACITY, translateY: USAGE_CARD_REVEAL_OFFSET_DP };
-}
 
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
 
