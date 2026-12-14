@@ -1245,7 +1245,7 @@ class GlassLogicTest {
       ),
     )
     // One-shot content update (e.g. composer inset settle) updates stationary header/buttons in
-    // place without a second blur+AGSL pass 48ms later.
+    // place without a second blur+AGSL pass later when the output layer is already active.
     assertTrue(
       shouldUpdateGlassOutputLayerInPlace(
         width = 1080,
@@ -1255,6 +1255,21 @@ class GlassLogicTest {
         effectMatches = true,
         sameGeometryAsCachedLens = true,
         elapsedSinceLastLensRecordMs = OUTPUT_LAYER_BURST_WINDOW_MS,
+        outputLayerActive = true,
+      ),
+    )
+    // Slow hiccup frame (> 120ms) during an active scroll burst whose output layer was already
+    // dropped must NOT allocate and immediately tear down a fresh GPU layer mid-fling.
+    assertFalse(
+      shouldUpdateGlassOutputLayerInPlace(
+        width = 1080,
+        sliceHeight = 357,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        effectMatches = true,
+        sameGeometryAsCachedLens = true,
+        elapsedSinceLastLensRecordMs = OUTPUT_LAYER_BURST_WINDOW_MS * 2,
+        outputLayerActive = false,
       ),
     )
     // Consecutive-frame scroll bursts drop the output layer until motion settles.
@@ -1267,6 +1282,7 @@ class GlassLogicTest {
         effectMatches = true,
         sameGeometryAsCachedLens = true,
         elapsedSinceLastLensRecordMs = 16L,
+        outputLayerActive = true,
       ),
     )
     // Resizing / morphing surfaces (e.g. composer height spring) drop the output layer.
@@ -1279,6 +1295,7 @@ class GlassLogicTest {
         effectMatches = false,
         sameGeometryAsCachedLens = false,
         elapsedSinceLastLensRecordMs = 500L,
+        outputLayerActive = true,
       ),
     )
     assertFalse(
@@ -1290,7 +1307,76 @@ class GlassLogicTest {
         effectMatches = true,
         sameGeometryAsCachedLens = false,
         elapsedSinceLastLensRecordMs = 500L,
+        outputLayerActive = true,
       ),
     )
+  }
+
+  @Test
+  fun contentScopeSkipsReRecordOutsideDirtyUpdatesAndTracksGrandchildMotion() {
+    assertFalse(
+      shouldRecordContentScopeSnapshot(
+        hasValidDisplayList = true,
+        pendingContentRecord = false,
+        transformUnchanged = true,
+      ),
+    )
+    assertTrue(
+      shouldRecordContentScopeSnapshot(
+        hasValidDisplayList = false,
+        pendingContentRecord = false,
+        transformUnchanged = true,
+      ),
+    )
+    assertTrue(
+      shouldRecordContentScopeSnapshot(
+        hasValidDisplayList = true,
+        pendingContentRecord = true,
+        transformUnchanged = true,
+      ),
+    )
+    assertTrue(
+      shouldRecordContentScopeSnapshot(
+        hasValidDisplayList = true,
+        pendingContentRecord = false,
+        transformUnchanged = false,
+      ),
+    )
+
+    class FakeScrollable(
+      var scrollY: Int = 0,
+      var grandchildTy: Float = 0f,
+      var parentTy: Float = 0f,
+      var parentAlpha: Float = 1f,
+    )
+
+    val scroller = FakeScrollable()
+    val tracker = GlassScrollTracker<FakeScrollable>(
+      isScrollable = { true },
+      isStillInScope = { true },
+      scrollXOf = { 0 },
+      scrollYOf = { it.scrollY },
+      firstChildTopOf = { 0 },
+      firstChildLeftOf = { 0 },
+      firstGrandchildTranslationYOf = { it.grandchildTy },
+      parentTranslationYOf = { it.parentTy },
+      parentAlphaOf = { it.parentAlpha },
+    )
+    tracker.observeNode(scroller)
+    // Idle frames report no scroll/motion changes.
+    assertTrue(tracker.consumeChangedScrollNodes().isEmpty())
+    assertTrue(tracker.isUnchangedScrollableShell(scroller))
+
+    // Reanimated composer-follow translationY on ScrollView's inner animated grandchild is detected.
+    scroller.grandchildTy = -36f
+    assertFalse(tracker.isUnchangedScrollableShell(scroller))
+    assertEquals(listOf(scroller), tracker.consumeChangedScrollNodes())
+    assertTrue(tracker.consumeChangedScrollNodes().isEmpty())
+
+    // Feed reveal parent translationY/alpha change is detected cleanly and stops firing when settled.
+    scroller.parentTy = 12f
+    scroller.parentAlpha = 0.45f
+    assertEquals(listOf(scroller), tracker.consumeChangedScrollNodes())
+    assertTrue(tracker.consumeChangedScrollNodes().isEmpty())
   }
 }

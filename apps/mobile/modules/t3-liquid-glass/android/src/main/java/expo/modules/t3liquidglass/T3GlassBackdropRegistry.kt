@@ -481,8 +481,47 @@ internal fun childDrawingPosition(parent: ViewGroup, child: View): Int {
   return position
 }
 
-internal fun compareViewDrawOrder(a: View, b: View): Int =
-  compareNodeDrawOrder(
+private val comparePathA = ArrayList<View>(24)
+private val comparePathB = ArrayList<View>(24)
+private var compareBuffersInUse = false
+
+internal fun compareViewDrawOrder(a: View, b: View): Int {
+  if (a === b) return 0
+  if (Looper.getMainLooper() != null && Looper.myLooper() == Looper.getMainLooper() && !compareBuffersInUse) {
+    compareBuffersInUse = true
+    try {
+      comparePathA.clear()
+      var cur: View? = a
+      while (cur != null) {
+        comparePathA.add(cur)
+        cur = cur.parent as? View
+      }
+      comparePathB.clear()
+      cur = b
+      while (cur != null) {
+        comparePathB.add(cur)
+        cur = cur.parent as? View
+      }
+      var ia = comparePathA.size - 1
+      var ib = comparePathB.size - 1
+      if (ia < 0 || ib < 0 || comparePathA[ia] !== comparePathB[ib]) return 0
+      while (ia >= 0 && ib >= 0 && comparePathA[ia] === comparePathB[ib]) {
+        ia -= 1
+        ib -= 1
+      }
+      if (ia < 0 || ib < 0) return 0
+      val lca = comparePathA[ia + 1] as? ViewGroup ?: return 0
+      val posA = childDrawingPosition(lca, comparePathA[ia])
+      val posB = childDrawingPosition(lca, comparePathB[ib])
+      if (posA < 0 || posB < 0) return 0
+      return posA.compareTo(posB)
+    } finally {
+      comparePathA.clear()
+      comparePathB.clear()
+      compareBuffersInUse = false
+    }
+  }
+  return compareNodeDrawOrder(
     a = a,
     b = b,
     parentOf = { it.parent as? View },
@@ -491,6 +530,7 @@ internal fun compareViewDrawOrder(a: View, b: View): Int =
       childDrawingPosition(group, child)
     },
   )
+}
 
 enum class GlassBackdropChannel {
   NONE,
@@ -618,10 +658,10 @@ internal inline fun <TScope : Any> sampleableContentScopes(
   coversConsumer: (TScope) -> Boolean = { false },
 ): List<TScope> {
   val candidates = scopes.filter {
-    !containsConsumer(it) &&
+    canDraw(it) &&
+      !containsConsumer(it) &&
       !isConsumerAncestorOfScope(it) &&
-      !isDrawnAfterConsumer(it) &&
-      canDraw(it)
+      !isDrawnAfterConsumer(it)
   }
   if (candidates.size < 2) return candidates
   // Prefer a narrower nested scope when it fully covers the consumer so sibling controls outside
@@ -787,11 +827,27 @@ object T3GlassBackdropRegistry {
         if (disposed) return
         val safeBleed = bleedPx.coerceAtLeast(0)
         val wasVisible = entry.visible
-        if (width > 0 && height > 0) {
-          entry.left = windowX - safeBleed
-          entry.top = windowY - safeBleed
-          entry.right = windowX + width + safeBleed
-          entry.bottom = windowY + height + safeBleed
+        val prevHasBounds = entry.hasBounds
+        val prevLeft = entry.left
+        val prevTop = entry.top
+        val prevRight = entry.right
+        val prevBottom = entry.bottom
+        val nextHasBounds = width > 0 && height > 0
+        val nextLeft = if (nextHasBounds) windowX - safeBleed else 0
+        val nextTop = if (nextHasBounds) windowY - safeBleed else 0
+        val nextRight = if (nextHasBounds) windowX + width + safeBleed else 0
+        val nextBottom = if (nextHasBounds) windowY + height + safeBleed else 0
+        val boundsChanged =
+          prevHasBounds != nextHasBounds ||
+            prevLeft != nextLeft ||
+            prevTop != nextTop ||
+            prevRight != nextRight ||
+            prevBottom != nextBottom
+        if (nextHasBounds) {
+          entry.left = nextLeft
+          entry.top = nextTop
+          entry.right = nextRight
+          entry.bottom = nextBottom
           entry.rawLeft = windowX
           entry.rawTop = windowY
           entry.rawRight = windowX + width
@@ -804,6 +860,21 @@ object T3GlassBackdropRegistry {
         entry.visible = visible
         if (!wasVisible && visible) {
           slot.onVisibleListenerAdded()
+        }
+        if (
+          slot.channel == GlassBackdropChannel.CONTENT &&
+          visible &&
+          entry.needsScopeSnapshot &&
+          nextHasBounds &&
+          (!wasVisible || boundsChanged)
+        ) {
+          requestRepublishScopesOverlapping(
+            left = nextLeft,
+            top = nextTop,
+            right = nextRight,
+            bottom = nextBottom,
+            consumerWindowToken = windowToken,
+          )
         }
       }
 
@@ -1228,6 +1299,15 @@ object T3GlassBackdropRegistry {
       }.getOrDefault(false)
     }
 
+    internal fun coversWindowBounds(bounds: GlassIntRect): Boolean =
+      !bounds.isEmpty &&
+        width > 0 &&
+        height > 0 &&
+        windowX <= bounds.left &&
+        windowY <= bounds.top &&
+        windowX + width >= bounds.right &&
+        windowY + height >= bounds.bottom
+
     @RequiresApi(Build.VERSION_CODES.Q)
     fun drawInto(canvas: Canvas, consumerWindowX: Int, consumerWindowY: Int): Boolean {
       if (isRecording) return false
@@ -1328,6 +1408,19 @@ object T3GlassBackdropRegistry {
   private fun requestAllContentScopesRepublishIfStale() {
     for (scope in activeContentScopes) {
       scope.requestRepublishIfStale()
+    }
+  }
+
+  internal fun requestRepublishScopesOverlapping(
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+    consumerWindowToken: Any?,
+  ) {
+    if (activeContentScopes.isEmpty()) return
+    for (scope in activeContentScopes) {
+      scope.requestRepublishIfUnrecordedOverlaps(left, top, right, bottom, consumerWindowToken)
     }
   }
 
@@ -1471,7 +1564,7 @@ object T3GlassBackdropRegistry {
     outerScope: T3GlassBackdropScopeView,
     entry: Slot.ListenerEntry,
   ): Boolean {
-    if (!entry.hasBounds) return false
+    if (!entry.hasBounds || activeContentScopes.size <= 1) return false
     val consumerBounds = GlassIntRect(
       left = entry.rawLeft,
       top = entry.rawTop,
@@ -1580,8 +1673,35 @@ object T3GlassBackdropRegistry {
     consumerBounds: GlassIntRect,
     consumerWindowToken: Any?,
     consumerView: View?,
-  ): List<T3GlassBackdropScopeView> =
-    sampleableContentScopes(
+  ): List<T3GlassBackdropScopeView> {
+    val count = activeContentScopes.size
+    if (count == 0) return emptyList()
+    if (count == 1) {
+      val single = activeContentScopes[0]
+      if (
+        !single.canDrawIntoBackdrop(
+          consumerWindowX = consumerBounds.left,
+          consumerWindowY = consumerBounds.top,
+          consumerWidth = consumerBounds.width,
+          consumerHeight = consumerBounds.height,
+          consumerWindowToken = consumerWindowToken,
+        )
+      ) {
+        return emptyList()
+      }
+      if (
+        consumerView != null &&
+        (
+          isDescendantOf(consumerView, single) ||
+            isDescendantOf(single, consumerView) ||
+            compareViewDrawOrder(single, consumerView) > 0
+          )
+      ) {
+        return emptyList()
+      }
+      return Collections.singletonList(single)
+    }
+    return sampleableContentScopes(
       scopes = activeContentScopes,
       containsConsumer = { scope -> consumerView != null && isDescendantOf(consumerView, scope) },
       isAncestorScope = { ancestor, scope -> isDescendantOf(scope, ancestor) },
@@ -1599,14 +1719,17 @@ object T3GlassBackdropRegistry {
       drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
       coversConsumer = { scope -> scope.coversConsumerBounds(consumerBounds, consumerWindowToken) },
     )
+  }
 
   internal fun sampledScopesVersion(scopes: List<T3GlassBackdropScopeView>): Long {
     if (scopes.isEmpty()) return -1L
-    val versions = ArrayList<Long>(scopes.size)
-    for (scope in scopes) {
-      versions.add(scope.publishedSnapshotVersion * 31L + System.identityHashCode(scope).toLong())
+    var acc = 17L
+    for (i in 0 until scopes.size) {
+      val scope = scopes[i]
+      val entryVersion = scope.publishedSnapshotVersion * 31L + System.identityHashCode(scope).toLong()
+      acc = acc * 31L + entryVersion
     }
-    return computeSampledScopesVersion(versions)
+    return if (acc == -1L) 0L else acc
   }
 
   internal fun sampledScopesVersionFor(

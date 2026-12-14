@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
 internal const val MAX_UNSLICED_TRANSFORM_HEIGHT = 4096
 internal const val MAX_CACHED_OUTPUT_LAYER_WIDTH = 2048
 internal const val MAX_CACHED_OUTPUT_LAYER_HEIGHT = 1024
-internal const val OUTPUT_LAYER_SETTLE_DELAY_MS = 48L
+internal const val OUTPUT_LAYER_SETTLE_DELAY_MS = 160L
 internal const val OUTPUT_LAYER_BURST_WINDOW_MS = 120L
 
 internal fun canCacheGlassOutputLayer(
@@ -62,10 +62,12 @@ internal fun shouldUpdateGlassOutputLayerInPlace(
   effectMatches: Boolean,
   sameGeometryAsCachedLens: Boolean,
   elapsedSinceLastLensRecordMs: Long,
+  outputLayerActive: Boolean = true,
 ): Boolean {
   if (!canCacheGlassOutputLayer(width, sliceHeight, hasRenderEffect)) return false
   if (isStationaryDraw) return true
-  return effectMatches &&
+  return outputLayerActive &&
+    effectMatches &&
     sameGeometryAsCachedLens &&
     elapsedSinceLastLensRecordMs >= OUTPUT_LAYER_BURST_WINDOW_MS
 }
@@ -725,6 +727,9 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var cachedAmbientW: Float = -1f
   private var cachedAmbientH: Float = -1f
   private var cachedAmbientColor: Int = 0
+  private var cachedContentAmbientW: Float = -1f
+  private var cachedContentAmbientH: Float = -1f
+  private val contentAmbientFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private var cachedSliceTop: Int = 0
   private var cachedSliceH: Int = 0
   private var cachedUsedPreBlurredWallpaper: Boolean = false
@@ -1547,30 +1552,37 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         val drawn = try {
           var anyDrawn = false
           if (hasWallpaper) {
-            // Pre-fill offscreen voids with opaque fallback so blur/refraction never pull black seams.
-            recording.drawColor(
-              Color.rgb(
-                Color.red(fallbackColor),
-                Color.green(fallbackColor),
-                Color.blue(fallbackColor),
-              ),
-            )
+            // Pre-fill offscreen voids with opaque fallback only when the lens extends beyond
+            // the opaque wallpaper viewport; skip redundant full-FBO overdraw when fully covered.
+            if (!wallpaperSlot.coversWindowBounds(windowBounds)) {
+              recording.drawColor(
+                Color.rgb(
+                  Color.red(fallbackColor),
+                  Color.green(fallbackColor),
+                  Color.blue(fallbackColor),
+                ),
+              )
+            }
           } else if (hasContent && !headerScrim) {
-            ambientFillPaint.shader = LinearGradient(
-              0f,
-              0f,
-              w,
-              sliceH.toFloat(),
-              intArrayOf(
-                Color.argb(24, 255, 255, 255),
-                Color.argb(10, 14, 18, 30),
-                Color.argb(20, 255, 255, 255),
-              ),
-              AMBIENT_STOPS,
-              Shader.TileMode.CLAMP,
-            )
-            cachedAmbientW = -1f
-            recording.drawRect(0f, 0f, w, sliceH.toFloat(), ambientFillPaint)
+            val sliceHf = sliceH.toFloat()
+            if (
+              contentAmbientFillPaint.shader == null ||
+              cachedContentAmbientW != w ||
+              cachedContentAmbientH != sliceHf
+            ) {
+              cachedContentAmbientW = w
+              cachedContentAmbientH = sliceHf
+              contentAmbientFillPaint.shader = LinearGradient(
+                0f,
+                0f,
+                w,
+                sliceHf,
+                CONTENT_AMBIENT_COLORS,
+                AMBIENT_STOPS,
+                Shader.TileMode.CLAMP,
+              )
+            }
+            recording.drawRect(0f, 0f, w, sliceHf, contentAmbientFillPaint)
             anyDrawn = true
           }
 
@@ -1721,6 +1733,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             effectMatches = effectMatches,
             sameGeometryAsCachedLens = sameGeometryAsCachedLens,
             elapsedSinceLastLensRecordMs = elapsedSinceLastLensRecordMs,
+            outputLayerActive = cachedOutputLayerActive,
           )
       val bakeComposite = useCachedOutput && sliceTop == 0
       if (bakeComposite) {
@@ -2034,6 +2047,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     )
     val HEADER_SCRIM_STOPS = floatArrayOf(0f, 0.32f, 0.70f, 1f)
     val AMBIENT_STOPS = floatArrayOf(0f, 0.5f, 1f)
+    val CONTENT_AMBIENT_COLORS = intArrayOf(
+      Color.argb(24, 255, 255, 255),
+      Color.argb(10, 14, 18, 30),
+      Color.argb(20, 255, 255, 255),
+    )
     val RIM_STOPS = floatArrayOf(0f, 0.36f, 0.64f, 1f)
   }
 }

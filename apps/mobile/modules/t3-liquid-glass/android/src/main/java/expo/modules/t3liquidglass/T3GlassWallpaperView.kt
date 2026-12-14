@@ -231,12 +231,16 @@ class T3GlassWallpaperView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   private fun drawWallpaperLayers(canvas: Canvas, w: Float, h: Float) {
-    // Base Liquid Glass gradient from CodexBarThemeProfile.kt.
-    val gradientColors = if (dark) DARK_BG_COLORS else LIGHT_BG_COLORS
-    bgPaint.shader = LinearGradient(0f, 0f, w, h, gradientColors, null, Shader.TileMode.CLAMP)
-    canvas.drawRect(0f, 0f, w, h, bgPaint)
-
     val bitmap = if (wallpaperEnabled) decodedBitmap else null
+    val hasFullOpaqueBitmap =
+      bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0 && !bitmap.hasAlpha()
+    if (!hasFullOpaqueBitmap) {
+      // Base Liquid Glass gradient from CodexBarThemeProfile.kt.
+      val gradientColors = if (dark) DARK_BG_COLORS else LIGHT_BG_COLORS
+      bgPaint.shader = LinearGradient(0f, 0f, w, h, gradientColors, null, Shader.TileMode.CLAMP)
+      canvas.drawRect(0f, 0f, w, h, bgPaint)
+    }
+
     if (bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
       val scale = max(w / bitmap.width.toFloat(), h / bitmap.height.toFloat())
       val dx = (w - bitmap.width * scale) * 0.5f
