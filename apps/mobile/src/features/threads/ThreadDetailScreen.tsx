@@ -123,6 +123,7 @@ import Animated, {
   FadeOut,
   ReduceMotion,
   runOnJS,
+  runOnUI,
   useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
@@ -132,7 +133,9 @@ import Animated, {
 } from "react-native-reanimated";
 import {
   ANDROID_COMPOSER_INSET_SETTLE_MS,
+  computeAndroidFeedFollowTranslateY,
   computeAndroidKeyboardStickyTranslateY,
+  resolveAndroidComposerInsetReconcileTiming,
   resolveComposerInsetCommitMode,
   shouldCommitComposerHeightState,
   shouldPulseKeyboardBackdrop,
@@ -1109,41 +1112,95 @@ function ThreadDetailBody(
       : !keyboardStateSuspect;
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
+  const liveComposerSurfaceHeight = useSharedValue(0);
+  const committedComposerSurfaceHeight = useSharedValue(0);
+  const pendingCommittedComposerSurfaceHeight = useSharedValue(0);
+  const isAtEndSv = useSharedValue(true);
+  const feedFollowEnabledSv = useSharedValue(true);
   const lastComposerLayoutHeightRef = useRef(estimatedOverlayHeight);
   const lastCommittedComposerInsetRef = useRef(estimatedOverlayHeight);
   const hasMeasuredComposerOverlayRef = useRef(false);
   const composerInsetSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onComposerLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const nextHeight = event.nativeEvent.layout.height;
-      const mode = resolveComposerInsetCommitMode({
-        isAndroid: Platform.OS === "android",
-        hasMeasuredOnce: hasMeasuredComposerOverlayRef.current,
-        previousHeight: lastComposerLayoutHeightRef.current,
-        nextHeight,
-      });
-      if (mode === "ignore") return;
-      lastComposerLayoutHeightRef.current = nextHeight;
-      if (mode === "immediate") {
-        hasMeasuredComposerOverlayRef.current = true;
-        lastCommittedComposerInsetRef.current = nextHeight;
-        // The composer already animates its measured height on each layout.
-        contentInsetEndAdjustment.set(nextHeight);
-        return;
+  const handleIsAtEndChange = (nextAtEnd: boolean) => {
+    setIsAtEnd(nextAtEnd);
+    if (Platform.OS !== "android") return;
+    runOnUI((atEnd: boolean) => {
+      "worklet";
+      isAtEndSv.set(atEnd);
+      if (
+        atEnd ||
+        Math.abs(liveComposerSurfaceHeight.value - committedComposerSurfaceHeight.value) < 0.5
+      ) {
+        feedFollowEnabledSv.set(atEnd);
       }
-      if (composerInsetSettleRef.current !== null) {
-        clearTimeout(composerInsetSettleRef.current);
+    })(nextAtEnd);
+  };
+  useAnimatedReaction(
+    () => liveComposerSurfaceHeight.value,
+    (height) => {
+      if (Platform.OS !== "android" || height <= 0) return;
+      if (committedComposerSurfaceHeight.value <= 0) {
+        committedComposerSurfaceHeight.set(height);
+        feedFollowEnabledSv.set(isAtEndSv.value);
       }
-      composerInsetSettleRef.current = setTimeout(() => {
-        composerInsetSettleRef.current = null;
-        const settledHeight = lastComposerLayoutHeightRef.current;
-        if (Math.abs(lastCommittedComposerInsetRef.current - settledHeight) < 0.5) return;
-        lastCommittedComposerInsetRef.current = settledHeight;
-        contentInsetEndAdjustment.set(settledHeight);
-      }, ANDROID_COMPOSER_INSET_SETTLE_MS);
     },
-    [contentInsetEndAdjustment],
   );
+  const reconcileAndroidComposerInset = (settledHeight: number) => {
+    const previousHeight = lastCommittedComposerInsetRef.current;
+    if (Math.abs(previousHeight - settledHeight) < 0.5) {
+      runOnUI(() => {
+        "worklet";
+        const currentSurface = liveComposerSurfaceHeight.value;
+        if (currentSurface > 0) {
+          committedComposerSurfaceHeight.set(currentSurface);
+        }
+        pendingCommittedComposerSurfaceHeight.set(0);
+        feedFollowEnabledSv.set(isAtEndSv.value);
+      })();
+      return;
+    }
+    lastCommittedComposerInsetRef.current = settledHeight;
+    runOnUI((nextInset: number) => {
+      "worklet";
+      const targetSurface = liveComposerSurfaceHeight.value;
+      pendingCommittedComposerSurfaceHeight.set(targetSurface > 0 ? targetSurface : 0);
+      contentInsetEndAdjustment.set(nextInset);
+    })(settledHeight);
+  };
+  const onComposerLayout = (event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    const mode = resolveComposerInsetCommitMode({
+      isAndroid: Platform.OS === "android",
+      hasMeasuredOnce: hasMeasuredComposerOverlayRef.current,
+      previousHeight: lastComposerLayoutHeightRef.current,
+      nextHeight,
+    });
+    if (mode === "ignore") return;
+    lastComposerLayoutHeightRef.current = nextHeight;
+    if (mode === "immediate") {
+      hasMeasuredComposerOverlayRef.current = true;
+      lastCommittedComposerInsetRef.current = nextHeight;
+      // The composer already animates its measured height on each layout.
+      contentInsetEndAdjustment.set(nextHeight);
+      if (Platform.OS === "android") {
+        runOnUI(() => {
+          "worklet";
+          if (liveComposerSurfaceHeight.value > 0) {
+            committedComposerSurfaceHeight.set(liveComposerSurfaceHeight.value);
+          }
+          pendingCommittedComposerSurfaceHeight.set(0);
+        })();
+      }
+      return;
+    }
+    if (composerInsetSettleRef.current !== null) {
+      clearTimeout(composerInsetSettleRef.current);
+    }
+    composerInsetSettleRef.current = setTimeout(() => {
+      composerInsetSettleRef.current = null;
+      reconcileAndroidComposerInset(lastComposerLayoutHeightRef.current);
+    }, ANDROID_COMPOSER_INSET_SETTLE_MS);
+  };
   // Android lays the screen out below its opaque header and reports a zero
   // header height, so the window height overstates the room by the header.
   const [screenHeight, setScreenHeight] = useState<number | null>(null);
@@ -1321,6 +1378,14 @@ function ThreadDetailBody(
   const userInputCoverageApplies = Platform.OS === "ios" && activeUserInputRequestId !== null;
   const questionStatusSpace = useAnimatedStyle(() => ({ height: floatingControlCoverage.value }));
   const combinedContentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
+  const androidFeedFollowTranslateY = useDerivedValue(() =>
+    computeAndroidFeedFollowTranslateY({
+      isAndroid: Platform.OS === "android",
+      enabled: !questionInFlow && feedFollowEnabledSv.value,
+      liveSurfaceHeight: liveComposerSurfaceHeight.value,
+      committedSurfaceHeight: committedComposerSurfaceHeight.value,
+    }),
+  );
   useAnimatedReaction(
     () =>
       questionInFlow
@@ -1335,6 +1400,32 @@ function ThreadDetailBody(
       combinedContentInsetEndAdjustment.set(value);
     },
     [questionInFlow, userInputCoverageApplies],
+  );
+  useAnimatedReaction(
+    () => combinedContentInsetEndAdjustment.value,
+    (current, previous) => {
+      if (Platform.OS !== "android" || previous === null || current === previous) return;
+      const pending = pendingCommittedComposerSurfaceHeight.value;
+      if (pending <= 0) return;
+      if (
+        resolveAndroidComposerInsetReconcileTiming({
+          previousInset: previous,
+          nextInset: current,
+        }) === "same-frame"
+      ) {
+        committedComposerSurfaceHeight.set(pending);
+        pendingCommittedComposerSurfaceHeight.set(0);
+        feedFollowEnabledSv.set(isAtEndSv.value);
+      } else {
+        requestAnimationFrame(() => {
+          if (pendingCommittedComposerSurfaceHeight.value === pending) {
+            committedComposerSurfaceHeight.set(pending);
+            pendingCommittedComposerSurfaceHeight.set(0);
+            feedFollowEnabledSv.set(isAtEndSv.value);
+          }
+        });
+      }
+    },
   );
   const composerPopoverLift = useDerivedValue(() =>
     withTiming(
@@ -1363,6 +1454,16 @@ function ThreadDetailBody(
       scope.abort();
       if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
       if (composerInsetSettleRef.current !== null) clearTimeout(composerInsetSettleRef.current);
+      if (Platform.OS === "android") {
+        runOnUI(() => {
+          "worklet";
+          const currentSurface = liveComposerSurfaceHeight.value;
+          committedComposerSurfaceHeight.set(currentSurface > 0 ? currentSurface : 0);
+          pendingCommittedComposerSurfaceHeight.set(0);
+          isAtEndSv.set(true);
+          feedFollowEnabledSv.set(true);
+        })();
+      }
       finishThreadMessageJump(selectedThreadKey);
     };
   }, [selectedThreadKey]);
@@ -1613,6 +1714,11 @@ function ThreadDetailBody(
   const isDarkMode = themeAppearance === "dark";
 
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
+    if (Platform.OS === "android" && composerInsetSettleRef.current !== null) {
+      clearTimeout(composerInsetSettleRef.current);
+      composerInsetSettleRef.current = null;
+      reconcileAndroidComposerInset(lastComposerLayoutHeightRef.current);
+    }
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
       pageY: event.nativeEvent.pageY,
@@ -2117,6 +2223,7 @@ function ThreadDetailBody(
                     : {})}
                   canSwitchProvider={props.canSwitchThreadProvider}
                   onHeightChange={handleComposerHeightChange}
+                  liveSurfaceHeight={Platform.OS === "android" ? liveComposerSurfaceHeight : undefined}
                   onEditorFocusChange={handleOwnedInputFocusChange}
                 />
               </>
@@ -2197,6 +2304,9 @@ function ThreadDetailBody(
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
+                    androidContentTranslateY={
+                      Platform.OS === "android" ? androidFeedFollowTranslateY : undefined
+                    }
                     keyboardOffset={composerKeyboardOffset}
                     sendingWithKeyboard={sendingWithKeyboard}
                     fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
@@ -2213,7 +2323,7 @@ function ThreadDetailBody(
                     layoutVariant={layoutVariant}
                     usesAutomaticContentInsets={props.usesAutomaticContentInsets}
                     onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                    onIsAtEndChange={setIsAtEnd}
+                    onIsAtEndChange={handleIsAtEndChange}
                     skills={selectedProviderSkills}
                     onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
                     onUseArtifactTemplate={handleUseArtifactTemplate}

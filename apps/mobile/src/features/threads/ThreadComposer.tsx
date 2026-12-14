@@ -55,6 +55,7 @@ import Animated, {
   ReduceMotion,
   runOnJS,
   type SharedValue,
+  useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
   useReducedMotion,
@@ -634,6 +635,7 @@ export interface ThreadComposerProps {
   ) => void;
   readonly canSwitchProvider: boolean;
   readonly onHeightChange?: (height: number) => void;
+  readonly liveSurfaceHeight?: SharedValue<number>;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
 
@@ -1185,6 +1187,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       accessoryHeight: accessoryHeightSv.value,
       editorRowHeight: compactEditorRowHeight.value,
     }),
+  );
+  const externalLiveSurfaceHeight = props.liveSurfaceHeight;
+  useAnimatedReaction(
+    () => totalSurfaceHeight.value,
+    (height) => {
+      if (isAndroid && externalLiveSurfaceHeight && height > 0) {
+        externalLiveSurfaceHeight.set(height);
+      }
+    },
+    [externalLiveSurfaceHeight, isAndroid],
   );
   const surfaceExpansion = useDerivedValue(() => {
     const extra = Math.max(0, totalSurfaceHeight.value - compactSurfaceHeight);

@@ -10,6 +10,7 @@ import {
   DICTATION_SPRING_CONFIG,
   GLASS_BUBBLE_SPRING_CONFIG,
   computeAndroidEditorInset,
+  computeAndroidFeedFollowTranslateY,
   computeAndroidKeyboardStickyTranslateY,
   computeCompactEditorMetrics,
   computeComposerCornerRadius,
@@ -19,6 +20,7 @@ import {
   computeSwipeRevealWidth,
   computeToolbarReveal,
   deriveComposerShellDraft,
+  resolveAndroidComposerInsetReconcileTiming,
   resolveComposerInsetCommitMode,
   resolveModelControlPrompt,
   sameComposerShellDraft,
@@ -528,5 +530,69 @@ describe("composerMotion", () => {
         needsReactHeightState: false,
       }),
     ).toBe(true);
+  });
+
+  it("tracks Android composer height springs continuously and matches reconcile timing to ScrollView layout vs rAF", () => {
+    // Expanding composer (48 -> 132) lifts feed content continuously (-84dp).
+    expect(
+      computeAndroidFeedFollowTranslateY({
+        isAndroid: true,
+        enabled: true,
+        liveSurfaceHeight: 132,
+        committedSurfaceHeight: 48,
+      }),
+    ).toBe(-84);
+
+    // Collapsing composer (132 -> 48) lowers feed content continuously (+84dp) with no delayed snap.
+    expect(
+      computeAndroidFeedFollowTranslateY({
+        isAndroid: true,
+        enabled: true,
+        liveSurfaceHeight: 48,
+        committedSurfaceHeight: 132,
+      }),
+    ).toBe(84);
+
+    // Sub-quarter-pixel jitter clamps cleanly to 0; disabled/non-Android/uninitialized stay 0.
+    expect(
+      computeAndroidFeedFollowTranslateY({
+        isAndroid: true,
+        enabled: true,
+        liveSurfaceHeight: 48.1,
+        committedSurfaceHeight: 48,
+      }),
+    ).toBe(0);
+    expect(
+      computeAndroidFeedFollowTranslateY({
+        isAndroid: true,
+        enabled: false,
+        liveSurfaceHeight: 48,
+        committedSurfaceHeight: 132,
+      }),
+    ).toBe(0);
+    expect(
+      computeAndroidFeedFollowTranslateY({
+        isAndroid: false,
+        enabled: true,
+        liveSurfaceHeight: 48,
+        committedSurfaceHeight: 132,
+      }),
+    ).toBe(0);
+    expect(
+      computeAndroidFeedFollowTranslateY({
+        isAndroid: true,
+        enabled: true,
+        liveSurfaceHeight: 48,
+        committedSurfaceHeight: 0,
+      }),
+    ).toBe(0);
+
+    // Collapse clamps scrollY during the same layout pass; expand waits for KeyboardChatScrollView's rAF.
+    expect(
+      resolveAndroidComposerInsetReconcileTiming({ previousInset: 164, nextInset: 80 }),
+    ).toBe("same-frame");
+    expect(
+      resolveAndroidComposerInsetReconcileTiming({ previousInset: 80, nextInset: 164 }),
+    ).toBe("next-frame");
   });
 });

@@ -368,11 +368,52 @@ export function shouldPulseKeyboardBackdrop(
 }
 
 /**
- * Settle delay (ms) before updating Android feed bottom inset after composer height springs.
- * Long enough for the spring tail to finish settling so feed padding commits once per wrap
- * instead of firing a mid-tail double ScrollView cascade.
+ * Settle delay (ms) before reconciling Android feed bottom inset after composer height springs.
+ * During the spring, feed content follows composer height continuously on the UI thread via
+ * `computeAndroidFeedFollowTranslateY`, then reconciles once into ScrollView padding at settle.
  */
-export const ANDROID_COMPOSER_INSET_SETTLE_MS = 420;
+export const ANDROID_COMPOSER_INSET_SETTLE_MS = 260;
+
+/**
+ * Computes the continuous UI-thread vertical translation for Android feed content while the
+ * composer glass surface springs between heights, keeping the latest message locked to the
+ * rising or collapsing composer without per-frame ScrollView padding relayouts.
+ */
+export function computeAndroidFeedFollowTranslateY(input: {
+  readonly isAndroid: boolean;
+  readonly enabled: boolean;
+  readonly liveSurfaceHeight: number;
+  readonly committedSurfaceHeight: number;
+}): number {
+  "worklet";
+  if (!input.isAndroid || !input.enabled) return 0;
+  if (
+    !Number.isFinite(input.liveSurfaceHeight) ||
+    !Number.isFinite(input.committedSurfaceHeight) ||
+    input.liveSurfaceHeight <= 0 ||
+    input.committedSurfaceHeight <= 0
+  ) {
+    return 0;
+  }
+  const delta = input.committedSurfaceHeight - input.liveSurfaceHeight;
+  return Math.abs(delta) < 0.25 ? 0 : delta;
+}
+
+/**
+ * Chooses when to clear the temporary Android feed translateY offset as the settled
+ * `contentInsetEndAdjustment` commits:
+ * - shrinking inset clamps ScrollView scrollY during the same frame's layout pass, so
+ *   translateY resets on the same frame;
+ * - growing inset lets KeyboardChatScrollView defer `safeScrollTo` by one animation frame,
+ *   so translateY holds for that frame and resets in the matching rAF.
+ */
+export function resolveAndroidComposerInsetReconcileTiming(input: {
+  readonly previousInset: number;
+  readonly nextInset: number;
+}): "same-frame" | "next-frame" {
+  "worklet";
+  return input.nextInset > input.previousInset ? "next-frame" : "same-frame";
+}
 
 /**
  * Decides whether a composer overlay layout height change should commit to the feed inset

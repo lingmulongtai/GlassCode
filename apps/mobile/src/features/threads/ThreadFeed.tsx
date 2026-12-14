@@ -140,7 +140,9 @@ import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspace
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { isDuoDevice } from "../../lib/device-type";
 import {
+  createContext,
   memo,
+  use,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -198,7 +200,12 @@ import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  type SharedValue,
+  useAnimatedStyle,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -422,6 +429,7 @@ export interface ThreadFeedProps {
   readonly jumpToMessageId?: MessageId | null;
   readonly onJumpedToMessage?: () => void;
   readonly contentInsetEndAdjustment: SharedValue<number>;
+  readonly androidContentTranslateY?: SharedValue<number>;
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;
   readonly fitShortFeedToViewport?: boolean;
@@ -1257,6 +1265,28 @@ function MessageAttachmentUnknown(props: { readonly name: string }) {
 
 // LegendList only computes hook visibility when the list has a viewability config.
 const THREAD_MEDIA_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 };
+
+const AndroidFeedTranslateYContext = createContext<SharedValue<number> | null>(null);
+const ANDROID_FEED_CONTENT_WRAPPER_STYLE = { width: "100%" } as const;
+
+// Translates the inner content wrapper on Android so the feed tracks composer height springs on
+// the UI thread while keeping the ScrollView viewport pinned behind the translucent glass header.
+function AndroidThreadFeedScrollView({
+  children,
+  ...props
+}: ComponentPropsWithRef<typeof Animated.ScrollView>) {
+  const translateY = use(AndroidFeedTranslateYContext);
+  const animatedContentStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY ? translateY.value : 0 }],
+  }));
+  return (
+    <Animated.ScrollView {...props} overScrollMode={props.overScrollMode ?? "never"}>
+      <Animated.View style={[ANDROID_FEED_CONTENT_WRAPPER_STYLE, animatedContentStyle]}>
+        {children}
+      </Animated.View>
+    </Animated.ScrollView>
+  );
+}
 
 // The composer and overlays beside the feed keep UIKit from finding it on its own, so
 // register it with the screen controller. Header minimization observes this scroll view.
@@ -4544,16 +4574,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {perfProbe && !settling && props.feed.length > 0 ? (
             <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
           ) : null}
-          {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
-          <KeyboardAwareLegendList
-            ref={attachList}
-            dataKey={feedThreadKey}
-            alwaysBounceVertical
-            style={settling ? { flex: 1, opacity: 0 } : { flex: 1 }}
-            refreshControl={refreshControl}
-            // RN 0.81+ drops inset-area touches (facebook/react-native#54123), making blank post-send space unscrollable.
-            applyWorkaroundForContentInsetHitTestBug
-            {...(Platform.OS === "ios" ? { ScrollViewComponent: ThreadFeedScrollView } : {})}
+          <AndroidFeedTranslateYContext value={props.androidContentTranslateY ?? null}>
+            {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView registers the scroll view on iOS; Android uses AndroidThreadFeedScrollView. */}
+            <KeyboardAwareLegendList
+              ref={attachList}
+              dataKey={feedThreadKey}
+              alwaysBounceVertical
+              style={settling ? { flex: 1, opacity: 0 } : { flex: 1 }}
+              refreshControl={refreshControl}
+              // RN 0.81+ drops inset-area touches (facebook/react-native#54123), making blank post-send space unscrollable.
+              applyWorkaroundForContentInsetHitTestBug
+              {...(Platform.OS === "ios"
+                ? { ScrollViewComponent: ThreadFeedScrollView }
+                : Platform.OS === "android"
+                  ? { ScrollViewComponent: AndroidThreadFeedScrollView }
+                  : {})}
             contentInsetAdjustmentBehavior="never"
             automaticallyAdjustsScrollIndicatorInsets={usesNativeAutomaticInsets}
             scrollIndicatorInsets={{ top: anchorTopInset, bottom: 0 }}
@@ -4661,7 +4696,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               paddingLeft: contentHorizontalPadding + contentLeftInset,
               paddingRight: contentHorizontalPadding + contentRightInset,
             }}
-          />
+            />
+          </AndroidFeedTranslateYContext>
         </View>
         {settling ||
         (presentedFeed.length === 0 &&
