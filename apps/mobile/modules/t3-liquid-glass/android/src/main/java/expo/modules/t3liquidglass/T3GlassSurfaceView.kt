@@ -51,6 +51,17 @@ internal fun shouldUseCachedGlassOutputLayer(
 ): Boolean =
   isStationaryDraw && canCacheGlassOutputLayer(width, sliceHeight, hasRenderEffect)
 
+internal fun shouldScheduleGlassOutputLayerPromotion(
+  width: Int,
+  sliceHeight: Int,
+  hasRenderEffect: Boolean,
+  isStationaryDraw: Boolean,
+  outputLayerActive: Boolean,
+): Boolean =
+  !isStationaryDraw &&
+    !outputLayerActive &&
+    canCacheGlassOutputLayer(width, sliceHeight, hasRenderEffect)
+
 internal fun isUnitGlassScale(scaleX: Float, scaleY: Float): Boolean =
   abs(scaleX - 1f) <= 0.0005f && abs(scaleY - 1f) <= 0.0005f
 
@@ -716,12 +727,41 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) RenderNode("T3GlassSurfaceOutput") else null
   private var cachedOutputValid: Boolean = false
   private var cachedOutputLayerActive: Boolean = false
+  private var outputLayerPromotePending: Boolean = false
+  private val promoteOutputLayerRunnable = Runnable {
+    outputLayerPromotePending = false
+    if (
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+      cachedOutputNode != null &&
+      !cachedOutputLayerActive &&
+      cachedLensValid &&
+      cachedEffectValid &&
+      cachedRenderEffect != null &&
+      isConsumerVisible()
+    ) {
+      invalidate()
+    }
+  }
   private val lens: GlassLens? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens() else null
 
   private var removeStyleListener: (() -> Unit)? = null
   private var wallpaperConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   private var contentConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
+
+  private fun cancelPendingOutputLayerPromotion() {
+    if (!outputLayerPromotePending) return
+    outputLayerPromotePending = false
+    removeCallbacks(promoteOutputLayerRunnable)
+  }
+
+  private fun scheduleOutputLayerPromotion() {
+    if (outputLayerPromotePending) {
+      removeCallbacks(promoteOutputLayerRunnable)
+    }
+    outputLayerPromotePending = true
+    postDelayed(promoteOutputLayerRunnable, OUTPUT_LAYER_SETTLE_DELAY_MS)
+  }
 
   private fun clearCachedOutputLayer() {
     cachedOutputValid = false
@@ -1007,6 +1047,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     if (visibility == View.VISIBLE && isAttachedToWindow && isShown) {
       invalidate()
     } else if (visibility != View.VISIBLE) {
+      cancelPendingOutputLayerPromotion()
       clearCachedOutputLayer()
     }
   }
@@ -1016,6 +1057,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     syncConsumerVisibility()
     if (visibility == View.VISIBLE && isAttachedToWindow && windowVisibility == View.VISIBLE && isShown) {
       invalidate()
+    } else if (!isConsumerVisible()) {
+      cancelPendingOutputLayerPromotion()
     }
   }
 
@@ -1067,6 +1110,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     cachedLensValid = false
     cachedEffectValid = false
     cachedRenderEffect = null
+    cancelPendingOutputLayerPromotion()
     clearCachedOutputLayer()
     priorSiblingBackdrop.clear()
     super.onDetachedFromWindow()
@@ -1574,6 +1618,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
             isStationaryDraw = isStationaryDraw,
           )
       val drawNode = if (useCachedOutput) {
+        cancelPendingOutputLayerPromotion()
         if (!cachedOutputValid || !outNode.hasDisplayList()) {
           outNode.setPosition(0, 0, width, sliceH)
           outNode.setUseCompositingLayer(true, null)
@@ -1590,6 +1635,21 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       } else {
         if (cachedOutputValid || cachedOutputLayerActive) {
           clearCachedOutputLayer()
+        }
+        if (
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+          outNode != null &&
+          shouldScheduleGlassOutputLayerPromotion(
+            width = width,
+            sliceHeight = sliceH,
+            hasRenderEffect = cachedRenderEffect != null,
+            isStationaryDraw = isStationaryDraw,
+            outputLayerActive = cachedOutputLayerActive,
+          )
+        ) {
+          scheduleOutputLayerPromotion()
+        } else {
+          cancelPendingOutputLayerPromotion()
         }
         node
       }
@@ -1805,6 +1865,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private companion object {
     const val LOG_TAG = "T3GlassSurface"
     const val SLICE_QUANTUM_PX = 128
+    // One-shot settle delay (~3 frames at 60fps) before baking stationary glass into a GPU layer.
+    const val OUTPUT_LAYER_SETTLE_DELAY_MS = 48L
     // Matches CodexBar-android ThemedTopBar.kt GlassPageHeader vertical scrim over live refracted wallpaper.
     val HEADER_SCRIM_COLORS = intArrayOf(
       Color.argb(255, 0, 0, 0),

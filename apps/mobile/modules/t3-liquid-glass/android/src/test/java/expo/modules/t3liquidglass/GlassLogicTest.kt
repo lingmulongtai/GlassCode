@@ -737,6 +737,115 @@ class GlassLogicTest {
   }
 
   @Test
+  fun scrollTrackerDetectsUnchangedScrollableShellAndInvalidatesOnRealChanges() {
+    class FakeScrollShell(
+      val scrollable: Boolean = true,
+      var inScope: Boolean = true,
+      var scrollX: Int = 0,
+      var scrollY: Int = 0,
+      var firstChildTop: Int = 0,
+      var firstChildLeft: Int = 0,
+      var firstChildHeight: Int = 4000,
+      var firstChildTranslationY: Float = 0f,
+      var width: Int = 1080,
+      var height: Int = 2400,
+      var paddingBottom: Int = 0,
+      var childCount: Int = 1,
+    )
+
+    val tracker = GlassScrollTracker<FakeScrollShell>(
+      isScrollable = { it.scrollable },
+      isStillInScope = { it.inScope },
+      scrollXOf = { it.scrollX },
+      scrollYOf = { it.scrollY },
+      firstChildTopOf = { it.firstChildTop },
+      firstChildLeftOf = { it.firstChildLeft },
+      firstChildHeightOf = { it.firstChildHeight },
+      firstChildTranslationYOf = { it.firstChildTranslationY },
+      widthOf = { it.width },
+      heightOf = { it.height },
+      paddingBottomOf = { it.paddingBottom },
+      childCountOf = { it.childCount },
+    )
+    val scrollView = FakeScrollShell()
+    // Unseen scroll views must not be skipped on their first invalidation.
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+
+    tracker.observeNode(scrollView)
+    // Scrollbar-fade invalidation with identical scroll/layout/child state is treated as unchanged.
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+
+    // Real scroll, inset padding, child translation, or child count changes invalidate the backdrop.
+    scrollView.scrollY = 48
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+    tracker.syncSnapshots()
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+
+    scrollView.paddingBottom = 180
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+    tracker.syncSnapshots()
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+
+    scrollView.firstChildTranslationY = 32f
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+    tracker.syncSnapshots()
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+
+    scrollView.childCount = 2
+    assertFalse(tracker.isUnchangedScrollableShell(scrollView))
+    tracker.syncSnapshots()
+    assertTrue(tracker.isUnchangedScrollableShell(scrollView))
+  }
+
+  @Test
+  fun dirtyBoundsOverlapFiltersOutUnrelatedTopHeaderSurfaces() {
+    val composerDirty = GlassIntRect(left = 0, top = 1166, right = 1080, bottom = 1580)
+    // Top header (y = 0..357 + bleed) does not overlap bottom composer dirtiness.
+    assertFalse(
+      T3GlassBackdropRegistry.glassRectOverlapsEntry(
+        bounds = composerDirty,
+        entryHasBounds = true,
+        entryLeft = -64,
+        entryTop = -64,
+        entryRight = 1144,
+        entryBottom = 421,
+      ),
+    )
+    // Composer surface itself overlaps the dirty bounds.
+    assertTrue(
+      T3GlassBackdropRegistry.glassRectOverlapsEntry(
+        bounds = composerDirty,
+        entryHasBounds = true,
+        entryLeft = -32,
+        entryTop = 1191,
+        entryRight = 1113,
+        entryBottom = 1565,
+      ),
+    )
+    // Full-scope dirty (null bounds) or consumers without measured bounds always match.
+    assertTrue(
+      T3GlassBackdropRegistry.glassRectOverlapsEntry(
+        bounds = null,
+        entryHasBounds = true,
+        entryLeft = 0,
+        entryTop = 0,
+        entryRight = 1080,
+        entryBottom = 357,
+      ),
+    )
+    assertTrue(
+      T3GlassBackdropRegistry.glassRectOverlapsEntry(
+        bounds = composerDirty,
+        entryHasBounds = false,
+        entryLeft = 0,
+        entryTop = 0,
+        entryRight = 1080,
+        entryBottom = 357,
+      ),
+    )
+  }
+
+  @Test
   fun cachedOutputLayerPolicyRespectsEffectSizeCapsAndStationaryState() {
     assertTrue(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = true))
     assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = false))
@@ -770,6 +879,42 @@ class GlassLogicTest {
         sliceHeight = 240,
         hasRenderEffect = true,
         isStationaryDraw = false,
+      ),
+    )
+    assertTrue(
+      shouldScheduleGlassOutputLayerPromotion(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        outputLayerActive = false,
+      ),
+    )
+    assertFalse(
+      shouldScheduleGlassOutputLayerPromotion(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+        outputLayerActive = false,
+      ),
+    )
+    assertFalse(
+      shouldScheduleGlassOutputLayerPromotion(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
+        outputLayerActive = true,
+      ),
+    )
+    assertFalse(
+      shouldScheduleGlassOutputLayerPromotion(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = false,
+        isStationaryDraw = false,
+        outputLayerActive = false,
       ),
     )
   }
