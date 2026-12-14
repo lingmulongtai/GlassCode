@@ -43,6 +43,14 @@ internal fun canCacheGlassOutputLayer(
     width in 1..MAX_CACHED_OUTPUT_LAYER_WIDTH &&
     sliceHeight in 1..MAX_CACHED_OUTPUT_LAYER_HEIGHT
 
+internal fun shouldUseCachedGlassOutputLayer(
+  width: Int,
+  sliceHeight: Int,
+  hasRenderEffect: Boolean,
+  isStationaryDraw: Boolean,
+): Boolean =
+  isStationaryDraw && canCacheGlassOutputLayer(width, sliceHeight, hasRenderEffect)
+
 internal fun isUnitGlassScale(scaleX: Float, scaleY: Float): Boolean =
   abs(scaleX - 1f) <= 0.0005f && abs(scaleY - 1f) <= 0.0005f
 
@@ -707,6 +715,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val cachedOutputNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) RenderNode("T3GlassSurfaceOutput") else null
   private var cachedOutputValid: Boolean = false
+  private var cachedOutputLayerActive: Boolean = false
   private val lens: GlassLens? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens() else null
 
@@ -716,6 +725,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   private fun clearCachedOutputLayer() {
     cachedOutputValid = false
+    cachedOutputLayerActive = false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       cachedOutputNode?.let { out ->
         out.setUseCompositingLayer(false, null)
@@ -1549,17 +1559,25 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         node.setRenderEffect(renderEffect)
       }
 
-      // Cache the post-RenderEffect GPU texture in a compositing layer so child redraws over
-      // stationary glass (typing, caret blink) blit one quad instead of re-running blur + AGSL.
+      // Promote the post-RenderEffect GPU output to a compositing layer only on stationary draws
+      // so moving/resizing frames draw lensNode directly without allocating throwaway FBOs, while
+      // steady typing/caret blinks over stationary glass blit one cached texture.
       val outNode = cachedOutputNode
+      val isStationaryDraw = cacheMatches && effectMatches
       val useCachedOutput =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
           outNode != null &&
-          canCacheGlassOutputLayer(width, sliceH, cachedRenderEffect != null)
+          shouldUseCachedGlassOutputLayer(
+            width = width,
+            sliceHeight = sliceH,
+            hasRenderEffect = cachedRenderEffect != null,
+            isStationaryDraw = isStationaryDraw,
+          )
       val drawNode = if (useCachedOutput) {
-        if (!cacheMatches || !effectMatches || !cachedOutputValid || !outNode.hasDisplayList()) {
+        if (!cachedOutputValid || !outNode.hasDisplayList()) {
           outNode.setPosition(0, 0, width, sliceH)
           outNode.setUseCompositingLayer(true, null)
+          cachedOutputLayerActive = true
           val outputRecording = outNode.beginRecording(width, sliceH)
           try {
             outputRecording.drawRenderNode(node)
@@ -1570,7 +1588,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         }
         if (cachedOutputValid && outNode.hasDisplayList()) outNode else node
       } else {
-        if (cachedOutputValid) {
+        if (cachedOutputValid || cachedOutputLayerActive) {
           clearCachedOutputLayer()
         }
         node

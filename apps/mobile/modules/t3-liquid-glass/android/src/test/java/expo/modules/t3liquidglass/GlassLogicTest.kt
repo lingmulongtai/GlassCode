@@ -737,7 +737,7 @@ class GlassLogicTest {
   }
 
   @Test
-  fun cachedOutputLayerPolicyRespectsEffectAndSizeCaps() {
+  fun cachedOutputLayerPolicyRespectsEffectSizeCapsAndStationaryState() {
     assertTrue(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = true))
     assertFalse(canCacheGlassOutputLayer(width = 1020, sliceHeight = 240, hasRenderEffect = false))
     assertFalse(canCacheGlassOutputLayer(width = 0, sliceHeight = 240, hasRenderEffect = true))
@@ -754,6 +754,22 @@ class GlassLogicTest {
         width = 1020,
         sliceHeight = MAX_CACHED_OUTPUT_LAYER_HEIGHT + 1,
         hasRenderEffect = true,
+      ),
+    )
+    assertTrue(
+      shouldUseCachedGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = true,
+      ),
+    )
+    assertFalse(
+      shouldUseCachedGlassOutputLayer(
+        width = 1020,
+        sliceHeight = 240,
+        hasRenderEffect = true,
+        isStationaryDraw = false,
       ),
     )
   }
