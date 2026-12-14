@@ -313,9 +313,6 @@ function AdaptiveWorkspaceLayoutContent(
   const { width: viewportWidth, height } = nativeMetrics ?? windowDimensions;
   const pathname = props.pathname;
   const workspace = useWorkspaceTabControls();
-  const selectedTabHasSectionSidebar = useWorkspaceTabsSelector(
-    (state) => Platform.OS === "android" && workspaceHasSectionSidebar(state.selectedTab),
-  );
   // Only Android Settings replaces the workspace sidebar with its own two-pane layout;
   // GitHub, Usage, and Workflows keep their section navigation sidebar visible on wide screens.
   const androidRoot = useAndroidWorkspaceRoot();
@@ -380,13 +377,20 @@ function AdaptiveWorkspaceLayoutContent(
   }
   const preferredSidebarVisible =
     baseLayout.variant === "medium" ? overlaySidebar.visible : primarySidebarPreferredVisible;
-  const primarySidebarPinned =
-    !selectedTabHasSectionSidebar &&
-    isPrimarySidebarPinned({
-      pathname,
-      nativeWorkspace,
-      usesSplitView: baseLayout.usesSplitView,
-    });
+  const baseSidebarPinned = isPrimarySidebarPinned({
+    pathname,
+    nativeWorkspace,
+    usesSplitView: baseLayout.usesSplitView,
+  });
+  // Only subscribe to section-sidebar changes when the sidebar would otherwise be pinned, so
+  // switching tabs while a Thread is open never re-renders the entire AdaptiveWorkspaceLayout tree.
+  const selectedTabHasSectionSidebar = useWorkspaceTabsSelector(
+    (state) =>
+      baseSidebarPinned &&
+      Platform.OS === "android" &&
+      workspaceHasSectionSidebar(state.selectedTab),
+  );
+  const primarySidebarPinned = !selectedTabHasSectionSidebar && baseSidebarPinned;
   const showPrimarySidebar = !workspacePage && (primarySidebarPinned || preferredSidebarVisible);
   // Medium windows float the sidebar over a page; beside a list it keeps its room.
   const sidebarFloats =

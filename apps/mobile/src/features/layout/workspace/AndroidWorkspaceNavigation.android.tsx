@@ -15,7 +15,10 @@ import {
   useTabletNavigationSide,
 } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
-import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
+import {
+  useAndroidWorkspacePendingTab,
+  useAndroidWorkspaceRoot,
+} from "./AndroidWorkspaceTabsProvider";
 import type { AndroidWorkspaceNavigationTab } from "./android-workspace-tabs";
 import { FLOATING_TABS, floatingTabsEdge, floatingTabsMetrics } from "./floating-workspace-tabs";
 import {
@@ -50,6 +53,7 @@ export function AndroidWorkspaceNavigation(props: {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const root = useAndroidWorkspaceRoot();
+  const pendingTab = useAndroidWorkspacePendingTab();
   const settingsStack = useAndroidSettingsStack();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -67,7 +71,6 @@ export function AndroidWorkspaceNavigation(props: {
   const floating = !rail && Boolean(props.floating);
   const compact = !layout.usesSplitView;
   const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
-  const pendingTab = root?.pendingTab ?? null;
   const settingsSelected =
     pendingTab !== null
       ? pendingTab === "settings"

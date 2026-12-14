@@ -7,9 +7,12 @@ import {
   createContext,
   startTransition,
   use,
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -108,8 +111,6 @@ interface AndroidWorkspaceRoot {
   readonly setCompactSettingsTab: (open: boolean) => void;
   readonly settingsRoute: NavigationState["routes"][number] | undefined;
   readonly settingsPage: string | null;
-  /** Optimistic target tab while a coalesced split-view navigation reset settles, else null. */
-  readonly pendingTab: AndroidWorkspaceNavigationTab | null;
   /** Single coalesced entry point for selecting an Android workspace tab (including Settings). */
   readonly selectNavigationTab: (
     tab: AndroidWorkspaceNavigationTab,
@@ -124,9 +125,16 @@ interface AndroidWorkspaceRoot {
 }
 
 const AndroidWorkspaceRootContext = createContext<AndroidWorkspaceRoot | null>(null);
+// Separate context so optimistic tab updates only re-render the floating/rail tab bar, never the
+// entire workspace layout, sidebars, or detail screens.
+const AndroidWorkspacePendingTabContext = createContext<AndroidWorkspaceNavigationTab | null>(null);
 
 export function useAndroidWorkspaceRoot() {
   return use(AndroidWorkspaceRootContext);
+}
+
+export function useAndroidWorkspacePendingTab() {
+  return use(AndroidWorkspacePendingTabContext);
 }
 
 function AndroidWorkspaceRootBridge(props: {
@@ -232,7 +240,7 @@ function AndroidWorkspaceRootBridge(props: {
     return () => clearTimeout(timer);
   }, [coalescer, pendingSelection]);
 
-  const selectNavigationTab: AndroidWorkspaceRoot["selectNavigationTab"] = (tab, options) => {
+  const selectNavigationTabImpl: AndroidWorkspaceRoot["selectNavigationTab"] = (tab, options) => {
     const compact = !options.usesSplitView;
     if (compact) {
       // Kick off the UI-thread track spring immediately before React reconciles so the page slides
@@ -269,24 +277,50 @@ function AndroidWorkspaceRootBridge(props: {
     setPendingSelection({ tab, usesSplitView: options.usesSplitView, originState: props.state });
     coalescer.scheduleFlush(flushReset);
   };
+  const selectNavigationTabRef = useRef(selectNavigationTabImpl);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stable root context callback pointing at latest tab handler
+  useLayoutEffect(() => {
+    selectNavigationTabRef.current = selectNavigationTabImpl;
+  });
+  const selectNavigationTab = useCallback<AndroidWorkspaceRoot["selectNavigationTab"]>(
+    (tab, options) => selectNavigationTabRef.current(tab, options),
+    [],
+  );
 
   const settingsIndex = props.state.routes.findIndex((route) => route.name === "Settings");
   const settingsRoute = settingsIndex < 0 ? undefined : props.state.routes[settingsIndex];
   const settingsPage =
     settingsIndex < 0 ? null : (props.state.routes[settingsIndex + 1]?.name ?? null);
-  const root: AndroidWorkspaceRoot = {
-    key,
-    settingsOpen,
-    compactSettingsTab: !settingsOpen && compactSettingsTab,
-    setCompactSettingsTab,
-    settingsRoute,
-    settingsPage,
-    pendingTab,
-    selectNavigationTab,
-    registerTabTrackAnimator: coalescer.registerTrackAnimator,
-  };
+  const compactSettingsActive = !settingsOpen && compactSettingsTab;
+  const root = useMemo<AndroidWorkspaceRoot>(
+    () => ({
+      key,
+      settingsOpen,
+      compactSettingsTab: compactSettingsActive,
+      setCompactSettingsTab,
+      settingsRoute,
+      settingsPage,
+      selectNavigationTab,
+      registerTabTrackAnimator: coalescer.registerTrackAnimator,
+    }),
+    [
+      coalescer.registerTrackAnimator,
+      compactSettingsActive,
+      key,
+      selectNavigationTab,
+      settingsOpen,
+      settingsPage,
+      settingsRoute,
+    ],
+  );
 
-  return <AndroidWorkspaceRootContext value={root}>{props.children}</AndroidWorkspaceRootContext>;
+  return (
+    <AndroidWorkspaceRootContext value={root}>
+      <AndroidWorkspacePendingTabContext value={pendingTab}>
+        {props.children}
+      </AndroidWorkspacePendingTabContext>
+    </AndroidWorkspaceRootContext>
+  );
 }
 
 /** Android keeps one tab controller above the root navigator and split sidebar. */
