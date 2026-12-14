@@ -46,14 +46,14 @@ export interface UsageAccessPrompt extends UsageAccessRequest {
 }
 
 const USAGE_CARD_REVEAL_SPRING = {
-  damping: 26,
-  stiffness: 280,
-  mass: 0.9,
+  damping: 22,
+  stiffness: 185,
+  mass: 1.0,
   overshootClamping: true,
   reduceMotion: ReduceMotion.Never,
 } as const;
 
-const USAGE_CARD_REVEAL_OFFSET_DP = 18;
+const USAGE_CARD_REVEAL_OFFSET_DP = 28;
 
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
 
