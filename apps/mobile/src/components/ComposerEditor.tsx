@@ -86,8 +86,12 @@ export function ComposerEditor({
     );
     props.onChangeText(text);
     if (draftKey) {
-      setComposerDraftContext(draftKey, restored.context);
-      appendComposerDraftAttachments(draftKey, restored.attachments, { restore: true });
+      if (restored.context !== getComposerDraftSnapshot(draftKey).context) {
+        setComposerDraftContext(draftKey, restored.context);
+      }
+      if (restored.attachments.length > 0) {
+        appendComposerDraftAttachments(draftKey, restored.attachments, { restore: true });
+      }
     }
   };
   const [selected, setSelected] = useState<{ source: string; start: number; end: number } | null>(

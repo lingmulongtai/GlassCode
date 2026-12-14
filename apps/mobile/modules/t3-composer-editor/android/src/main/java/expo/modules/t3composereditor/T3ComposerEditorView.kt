@@ -92,6 +92,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private var autoCorrect = true
   private var spellCheck = true
   private var nativeEventCount = 0
+  private val emittedSelection = EmittedComposerSelectionTracker()
 
   init {
     editor.setBackgroundColor(Color.TRANSPARENT)
@@ -126,12 +127,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       onComposerPasteImages(mapOf("uris" to uris))
     }
     editor.pasteContextListener = { payload ->
+      val currentText = editor.text.toString()
+      val selection = currentSelectionPayload()
+      emittedSelection.record(currentText, editor.selectionStart, editor.selectionEnd)
       nativeEventCount += 1
       onComposerPasteContext(
         payload + mapOf(
-          "value" to editor.text.toString(),
+          "value" to currentText,
           "eventCount" to nativeEventCount,
-          "selection" to currentSelectionPayload(),
+          "selection" to selection,
         )
       )
     }
@@ -170,10 +174,12 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       false
     }
     editor.pasteTextListener = { text, start, end ->
+      val currentText = editor.text.toString()
+      emittedSelection.record(currentText, start, end)
       nativeEventCount += 1
       onComposerPasteText(
         mapOf(
-          "value" to editor.text.toString(),
+          "value" to currentText,
           "eventCount" to nativeEventCount,
           "text" to text,
           "selection" to currentSelectionPayload(start, end),
@@ -209,6 +215,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           if (applyingNativeValue) return
           val nextValue = editable.toString()
           val selection = currentSelectionPayload()
+          emittedSelection.record(nextValue, editor.selectionStart, editor.selectionEnd)
           nativeEventCount += 1
           onComposerChange(
             mapOf(
@@ -274,6 +281,11 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     } finally {
       applyingNativeValue = false
       handlingTextChange = false
+      emittedSelection.record(
+        editor.text.toString(),
+        editor.selectionStart,
+        editor.selectionEnd,
+      )
     }
     if (valueChanged || tokensChanged) {
       pendingContentSizeCheck = true
@@ -464,13 +476,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     )
 
   private fun emitSelectionChange(start: Int, end: Int) {
+    val currentText = editor.text.toString()
+    if (!emittedSelection.shouldEmitSelectionChange(currentText, start, end)) return
     // Caret moves advance the revision counter like text edits do: a
     // controlled payload computed before this move is stale and must fail the
     // revision guard instead of yanking the caret back mid-typing.
     nativeEventCount += 1
     onComposerSelectionChange(
       mapOf(
-        "value" to editor.text.toString(),
+        "value" to currentText,
         "selection" to currentSelectionPayload(start, end),
         "eventCount" to nativeEventCount,
       ),
@@ -574,6 +588,37 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 // then flips between its compact and expanded rows.
 internal fun singleLineContentWidth(layout: Layout?): Int =
   if (layout?.lineCount == 1) ceil(layout.getLineMax(0)).toInt() else 0
+
+// BaseInputConnection.commitText() fires onSelectionChanged right after afterTextChanged
+// with the same text and caret; suppress that duplicate so JS does not double-process keystrokes.
+internal class EmittedComposerSelectionTracker {
+  private var hasRecorded = false
+  private var lastText = ""
+  private var lastStart = -1
+  private var lastEnd = -1
+
+  fun record(text: String, start: Int, end: Int) {
+    val safeStart = minOf(start, end).coerceAtLeast(0)
+    val safeEnd = maxOf(start, end).coerceAtLeast(0)
+    hasRecorded = true
+    lastText = text
+    lastStart = safeStart
+    lastEnd = safeEnd
+  }
+
+  fun shouldEmitSelectionChange(text: String, start: Int, end: Int): Boolean {
+    val safeStart = minOf(start, end).coerceAtLeast(0)
+    val safeEnd = maxOf(start, end).coerceAtLeast(0)
+    if (hasRecorded && lastText == text && lastStart == safeStart && lastEnd == safeEnd) {
+      return false
+    }
+    hasRecorded = true
+    lastText = text
+    lastStart = safeStart
+    lastEnd = safeEnd
+    return true
+  }
+}
 
 private fun Int.withAlpha(alpha: Int): Int = (this and 0x00FFFFFF) or (alpha shl 24)
 

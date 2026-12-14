@@ -4,7 +4,9 @@ import android.text.Layout
 import android.view.View
 import android.view.ViewGroup
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -59,5 +61,24 @@ class ComposerContentWidthTest {
 
     editor.verticalScrollEnabled = false
     assertEquals(0, editor.scrollY)
+  }
+
+  @Test
+  fun selectionTrackerSuppressesDuplicatePostCommitSelectionAndAllowsRealCaretMoves() {
+    val tracker = EmittedComposerSelectionTracker()
+    tracker.record("hello", 5, 5)
+    assertFalse(tracker.shouldEmitSelectionChange("hello", 5, 5))
+
+    // Real caret move on unchanged text must emit once, then suppress identical repeats.
+    assertTrue(tracker.shouldEmitSelectionChange("hello", 2, 2))
+    assertFalse(tracker.shouldEmitSelectionChange("hello", 2, 2))
+
+    // Range selection normalization matches start..end regardless of drag direction.
+    assertTrue(tracker.shouldEmitSelectionChange("hello", 4, 1))
+    assertFalse(tracker.shouldEmitSelectionChange("hello", 1, 4))
+
+    // Controlled update updates the baseline so follow-up echoes are suppressed.
+    tracker.record("world", 5, 5)
+    assertFalse(tracker.shouldEmitSelectionChange("world", 5, 5))
   }
 }
