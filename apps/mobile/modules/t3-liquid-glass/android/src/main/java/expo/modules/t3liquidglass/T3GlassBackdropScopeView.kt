@@ -27,12 +27,27 @@ internal data class ScrollOffsetSnapshot(
   var scrollY: Int,
   var firstChildTop: Int,
   var firstChildLeft: Int,
+  var firstChildWidth: Int = 0,
+  var firstChildHeight: Int = 0,
+  var firstChildTranslationX: Float = 0f,
+  var firstChildTranslationY: Float = 0f,
+  var width: Int = 0,
+  var height: Int = 0,
+  var paddingLeft: Int = 0,
+  var paddingTop: Int = 0,
+  var paddingRight: Int = 0,
+  var paddingBottom: Int = 0,
+  var childCount: Int = 0,
+  var translationX: Float = 0f,
+  var translationY: Float = 0f,
+  var alpha: Float = 1f,
 )
 
 /**
  * Tracks scrollable descendants inside one backdrop scope so window-wide
  * ViewTreeObserver.OnScrollChangedListener callbacks from sibling editors or other panes
- * do not force full-screen content RenderNode re-records on every keystroke.
+ * and scrollbar-fade invalidations on unchanged scroll shells do not force full-screen
+ * content RenderNode re-records while typing.
  */
 internal class GlassScrollTracker<TNode : Any>(
   private val isScrollable: (TNode) -> Boolean,
@@ -41,21 +56,110 @@ internal class GlassScrollTracker<TNode : Any>(
   private val scrollYOf: (TNode) -> Int,
   private val firstChildTopOf: (TNode) -> Int,
   private val firstChildLeftOf: (TNode) -> Int,
+  private val firstChildWidthOf: (TNode) -> Int = { 0 },
+  private val firstChildHeightOf: (TNode) -> Int = { 0 },
+  private val firstChildTranslationXOf: (TNode) -> Float = { 0f },
+  private val firstChildTranslationYOf: (TNode) -> Float = { 0f },
+  private val widthOf: (TNode) -> Int = { 0 },
+  private val heightOf: (TNode) -> Int = { 0 },
+  private val paddingLeftOf: (TNode) -> Int = { 0 },
+  private val paddingTopOf: (TNode) -> Int = { 0 },
+  private val paddingRightOf: (TNode) -> Int = { 0 },
+  private val paddingBottomOf: (TNode) -> Int = { 0 },
+  private val childCountOf: (TNode) -> Int = { 0 },
+  private val translationXOf: (TNode) -> Float = { 0f },
+  private val translationYOf: (TNode) -> Float = { 0f },
+  private val alphaOf: (TNode) -> Float = { 1f },
 ) {
   private val tracked = WeakHashMap<TNode, ScrollOffsetSnapshot>()
 
   val trackedCount: Int
     get() = tracked.size
 
+  private fun captureSnapshot(node: TNode): ScrollOffsetSnapshot =
+    ScrollOffsetSnapshot(
+      scrollX = scrollXOf(node),
+      scrollY = scrollYOf(node),
+      firstChildTop = firstChildTopOf(node),
+      firstChildLeft = firstChildLeftOf(node),
+      firstChildWidth = firstChildWidthOf(node),
+      firstChildHeight = firstChildHeightOf(node),
+      firstChildTranslationX = firstChildTranslationXOf(node),
+      firstChildTranslationY = firstChildTranslationYOf(node),
+      width = widthOf(node),
+      height = heightOf(node),
+      paddingLeft = paddingLeftOf(node),
+      paddingTop = paddingTopOf(node),
+      paddingRight = paddingRightOf(node),
+      paddingBottom = paddingBottomOf(node),
+      childCount = childCountOf(node),
+      translationX = translationXOf(node),
+      translationY = translationYOf(node),
+      alpha = alphaOf(node),
+    )
+
+  private fun writeSnapshot(snap: ScrollOffsetSnapshot, node: TNode) {
+    snap.scrollX = scrollXOf(node)
+    snap.scrollY = scrollYOf(node)
+    snap.firstChildTop = firstChildTopOf(node)
+    snap.firstChildLeft = firstChildLeftOf(node)
+    snap.firstChildWidth = firstChildWidthOf(node)
+    snap.firstChildHeight = firstChildHeightOf(node)
+    snap.firstChildTranslationX = firstChildTranslationXOf(node)
+    snap.firstChildTranslationY = firstChildTranslationYOf(node)
+    snap.width = widthOf(node)
+    snap.height = heightOf(node)
+    snap.paddingLeft = paddingLeftOf(node)
+    snap.paddingTop = paddingTopOf(node)
+    snap.paddingRight = paddingRightOf(node)
+    snap.paddingBottom = paddingBottomOf(node)
+    snap.childCount = childCountOf(node)
+    snap.translationX = translationXOf(node)
+    snap.translationY = translationYOf(node)
+    snap.alpha = alphaOf(node)
+  }
+
   fun observeNode(node: TNode) {
     if (!isScrollable(node)) return
     if (!tracked.containsKey(node)) {
-      tracked[node] = ScrollOffsetSnapshot(
-        scrollX = scrollXOf(node),
-        scrollY = scrollYOf(node),
-        firstChildTop = firstChildTopOf(node),
-        firstChildLeft = firstChildLeftOf(node),
-      )
+      tracked[node] = captureSnapshot(node)
+    }
+  }
+
+  fun isUnchangedScrollableShell(node: TNode): Boolean {
+    if (!isScrollable(node)) return false
+    val snap = tracked[node] ?: return false
+    return snap.scrollX == scrollXOf(node) &&
+      snap.scrollY == scrollYOf(node) &&
+      snap.firstChildTop == firstChildTopOf(node) &&
+      snap.firstChildLeft == firstChildLeftOf(node) &&
+      snap.firstChildWidth == firstChildWidthOf(node) &&
+      snap.firstChildHeight == firstChildHeightOf(node) &&
+      snap.firstChildTranslationX == firstChildTranslationXOf(node) &&
+      snap.firstChildTranslationY == firstChildTranslationYOf(node) &&
+      snap.width == widthOf(node) &&
+      snap.height == heightOf(node) &&
+      snap.paddingLeft == paddingLeftOf(node) &&
+      snap.paddingTop == paddingTopOf(node) &&
+      snap.paddingRight == paddingRightOf(node) &&
+      snap.paddingBottom == paddingBottomOf(node) &&
+      snap.childCount == childCountOf(node) &&
+      snap.translationX == translationXOf(node) &&
+      snap.translationY == translationYOf(node) &&
+      snap.alpha == alphaOf(node)
+  }
+
+  fun syncSnapshots() {
+    if (tracked.isEmpty()) return
+    val iterator = tracked.entries.iterator()
+    while (iterator.hasNext()) {
+      val entry = iterator.next()
+      val node = entry.key
+      if (!isStillInScope(node)) {
+        iterator.remove()
+        continue
+      }
+      writeSnapshot(entry.value, node)
     }
   }
 
@@ -75,16 +179,17 @@ internal class GlassScrollTracker<TNode : Any>(
       val sy = scrollYOf(node)
       val top = firstChildTopOf(node)
       val left = firstChildLeftOf(node)
+      val childTy = firstChildTranslationYOf(node)
+      val childTx = firstChildTranslationXOf(node)
       if (
         sx != snap.scrollX ||
         sy != snap.scrollY ||
         top != snap.firstChildTop ||
-        left != snap.firstChildLeft
+        left != snap.firstChildLeft ||
+        childTx != snap.firstChildTranslationX ||
+        childTy != snap.firstChildTranslationY
       ) {
-        snap.scrollX = sx
-        snap.scrollY = sy
-        snap.firstChildTop = top
-        snap.firstChildLeft = left
+        writeSnapshot(snap, node)
         changed = true
       }
     }
@@ -269,6 +374,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
         if (windowVisibility == View.VISIBLE && T3GlassBackdropRegistry.content.hasVisibleListeners()) {
           pendingFullDirty = true
           pendingDirtySource = null
+          hasPendingDirtyBounds = false
           pendingInsideNotify = true
           pendingContentRecord = true
           invalidate()
@@ -282,6 +388,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   private val rootWindowLocation = IntArray(2)
   private val dirtyBounds = Rect()
+  private val pendingDirtyBounds = Rect()
+  private var hasPendingDirtyBounds = false
   private val publishedMatrix = Matrix()
   private val publishedMatrixValues = FloatArray(9).also { setIdentityMatrix3x3(it) }
   private val workMatrix = Matrix()
@@ -363,6 +471,20 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     scrollYOf = { it.scrollY },
     firstChildTopOf = { (it as? ViewGroup)?.takeIf { g -> g.childCount > 0 }?.getChildAt(0)?.top ?: 0 },
     firstChildLeftOf = { (it as? ViewGroup)?.takeIf { g -> g.childCount > 0 }?.getChildAt(0)?.left ?: 0 },
+    firstChildWidthOf = { (it as? ViewGroup)?.takeIf { g -> g.childCount > 0 }?.getChildAt(0)?.width ?: 0 },
+    firstChildHeightOf = { (it as? ViewGroup)?.takeIf { g -> g.childCount > 0 }?.getChildAt(0)?.height ?: 0 },
+    firstChildTranslationXOf = { (it as? ViewGroup)?.takeIf { g -> g.childCount > 0 }?.getChildAt(0)?.translationX ?: 0f },
+    firstChildTranslationYOf = { (it as? ViewGroup)?.takeIf { g -> g.childCount > 0 }?.getChildAt(0)?.translationY ?: 0f },
+    widthOf = { it.width },
+    heightOf = { it.height },
+    paddingLeftOf = { it.paddingLeft },
+    paddingTopOf = { it.paddingTop },
+    paddingRightOf = { it.paddingRight },
+    paddingBottomOf = { it.paddingBottom },
+    childCountOf = { (it as? ViewGroup)?.childCount ?: 0 },
+    translationXOf = { it.translationX },
+    translationYOf = { it.translationY },
+    alphaOf = { it.alpha },
   )
 
   private val webViewTracker: GlassWebViewTracker<View> = GlassWebViewTracker(
@@ -408,6 +530,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     publishedSnapshotVersion += 1L
     pendingFullDirty = true
     pendingDirtySource = null
+    hasPendingDirtyBounds = false
     pendingInsideNotify = true
     pendingContentRecord = true
     invalidate()
@@ -461,6 +584,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     localVersion += 1L
     pendingFullDirty = true
     pendingDirtySource = null
+    hasPendingDirtyBounds = false
     if (hasInside) {
       pendingInsideNotify = true
     }
@@ -493,6 +617,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       pendingContentRecord = false
       pendingDirtySource = null
       pendingFullDirty = false
+      hasPendingDirtyBounds = false
       return@OnPreDrawListener true
     }
     val node = contentNode
@@ -524,13 +649,25 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     }
     if (transformChanged || pendingContentRecord || pendingInsideNotify || needsInitialRecord) {
       val dirtySource = if (pendingFullDirty) null else pendingDirtySource
-      T3GlassBackdropRegistry.notifyContentChangingBeforeDraw(this, dirtySource)
+      val notifyDirtyBounds =
+        if (pendingFullDirty || transformChanged || needsInitialRecord || !hasPendingDirtyBounds) {
+          null
+        } else {
+          GlassIntRect(
+            left = pendingDirtyBounds.left,
+            top = pendingDirtyBounds.top,
+            right = pendingDirtyBounds.right,
+            bottom = pendingDirtyBounds.bottom,
+          )
+        }
+      T3GlassBackdropRegistry.notifyContentChangingBeforeDraw(this, dirtySource, notifyDirtyBounds)
       if (slot.hasVisibleAsyncOnlyListeners() && (transformChanged || needsReRecord)) {
         T3GlassBackdropRegistry.scheduleNotifyContentPublished(this)
       }
       pendingInsideNotify = false
       pendingDirtySource = null
       pendingFullDirty = false
+      hasPendingDirtyBounds = false
       if (needsReRecord) {
         invalidate()
       }
@@ -609,6 +746,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       localVersion += 1L
       pendingFullDirty = true
       pendingDirtySource = null
+      hasPendingDirtyBounds = false
       pendingInsideNotify = true
       pendingContentRecord = true
       invalidate()
@@ -635,6 +773,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       localVersion += 1L
       pendingFullDirty = true
       pendingDirtySource = null
+      hasPendingDirtyBounds = false
       pendingInsideNotify = true
       pendingContentRecord = true
       invalidate()
@@ -697,6 +836,12 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   @RequiresApi(Build.VERSION_CODES.O)
   override fun onDescendantInvalidated(child: View, target: View) {
     super.onDescendantInvalidated(child, target)
+    // Check before webViewTracker observes new nodes so first-time scroll views are never skipped,
+    // while fading-scrollbar invalidations on an unchanged scroll shell skip full-screen re-records.
+    val unchangedScrollShell =
+      hasRecordedDisplayList &&
+        target !== this &&
+        scrollTracker.isUnchangedScrollableShell(target)
     if (isAttachedToWindow && active) {
       webViewTracker.onDescendantInvalidated(this, target)
       if (webViewTracker.hasTrackedWebViews()) {
@@ -709,7 +854,8 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       !isShown ||
       windowVisibility != View.VISIBLE ||
       localRecording ||
-      hostsWebView
+      hostsWebView ||
+      unchangedScrollShell
     ) {
       return
     }
@@ -753,12 +899,21 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (insideCares) {
       localVersion += 1L
     }
-    if (!pendingFullDirty) {
+    if (!mapped) {
+      pendingFullDirty = true
+      pendingDirtySource = null
+      hasPendingDirtyBounds = false
+    } else if (!pendingFullDirty) {
       if (pendingDirtySource == null || pendingDirtySource === target) {
         pendingDirtySource = target
       } else {
-        pendingFullDirty = true
         pendingDirtySource = null
+      }
+      if (!hasPendingDirtyBounds) {
+        pendingDirtyBounds.set(dirtyBounds)
+        hasPendingDirtyBounds = true
+      } else {
+        pendingDirtyBounds.union(dirtyBounds)
       }
     }
     if (insideCares) {
@@ -1000,6 +1155,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     pendingInsideNotify = false
     pendingDirtySource = null
     pendingFullDirty = false
+    hasPendingDirtyBounds = false
     hasRecordedDisplayList = false
     publishedState = ScopeTransitionState()
     publishedTransformKey = GlassTransformKey()
@@ -1087,6 +1243,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       recorded = node.hasDisplayList()
       if (recorded) {
         hasRecordedDisplayList = true
+        scrollTracker.syncSnapshots()
         updatePublishedTransform(
           captureTransitionState(bounds.left, bounds.top),
           key,

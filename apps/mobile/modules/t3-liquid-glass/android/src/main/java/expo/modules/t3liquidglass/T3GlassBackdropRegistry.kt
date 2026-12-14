@@ -1350,9 +1350,25 @@ object T3GlassBackdropRegistry {
     wallpaper.notifyBeforeDraw { true }
   }
 
-  fun notifyContentChangingBeforeDraw(
+  internal fun glassRectOverlapsEntry(
+    bounds: GlassIntRect?,
+    entryHasBounds: Boolean,
+    entryLeft: Int,
+    entryTop: Int,
+    entryRight: Int,
+    entryBottom: Int,
+  ): Boolean {
+    if (bounds == null || bounds.isEmpty || !entryHasBounds) return true
+    return bounds.left < entryRight &&
+      bounds.right > entryLeft &&
+      bounds.top < entryBottom &&
+      bounds.bottom > entryTop
+  }
+
+  internal fun notifyContentChangingBeforeDraw(
     scope: T3GlassBackdropScopeView,
     dirtySource: View? = null,
+    dirtyBounds: GlassIntRect? = null,
   ) {
     val scopeToken = scope.windowToken
     val scopeBounds = scope.publishedWindowBounds
@@ -1360,15 +1376,29 @@ object T3GlassBackdropRegistry {
       if (scopeToken != null && entry.windowToken != null && entry.windowToken != scopeToken) {
         return@notifyBeforeDraw false
       }
-      if (!scopeBounds.isEmpty && entry.hasBounds) {
-        if (
-          scopeBounds.left >= entry.right ||
-          scopeBounds.right <= entry.left ||
-          scopeBounds.top >= entry.bottom ||
-          scopeBounds.bottom <= entry.top
-        ) {
-          return@notifyBeforeDraw false
-        }
+      if (
+        !glassRectOverlapsEntry(
+          bounds = scopeBounds,
+          entryHasBounds = entry.hasBounds,
+          entryLeft = entry.left,
+          entryTop = entry.top,
+          entryRight = entry.right,
+          entryBottom = entry.bottom,
+        )
+      ) {
+        return@notifyBeforeDraw false
+      }
+      if (
+        !glassRectOverlapsEntry(
+          bounds = dirtyBounds,
+          entryHasBounds = entry.hasBounds,
+          entryLeft = entry.left,
+          entryTop = entry.top,
+          entryRight = entry.right,
+          entryBottom = entry.bottom,
+        )
+      ) {
+        return@notifyBeforeDraw false
       }
       val consumer = entry.consumerView ?: return@notifyBeforeDraw true
       if (dirtySource === consumer || isDescendantOf(scope, consumer)) {
