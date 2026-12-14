@@ -201,6 +201,7 @@ function WorkspaceRoot() {
                 preloadTabs={swipeTabs}
                 swipeTabs={swipeTabs}
                 swipeEnabled={compact && searchResting === true}
+                deferActivity={true}
                 selected={activeTab}
                 onSelectTab={handleSelectPaneTab}
                 renderTab={renderTab}

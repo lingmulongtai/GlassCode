@@ -77,6 +77,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly preloadTabs?: readonly Tab[];
   readonly swipeTabs?: readonly Tab[];
   readonly swipeEnabled?: boolean;
+  readonly deferActivity?: boolean;
   readonly onSelectTab?: (tab: Tab) => void;
 }) {
   const glass = useOptionalLiquidGlass();
@@ -406,6 +407,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   // without display:none so Fabric does not rebuild native views on every tab tap.
   if (!props.swipeEnabled) {
     const preloadedTabs = preloadAdjacent && props.preloadTabs ? props.preloadTabs : [];
+    const deferActivity = props.deferActivity ?? false;
     return wrapBackdropScope(
       <View className="flex-1 overflow-hidden">
         {props.tabs.map((tab) => {
@@ -420,7 +422,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
               <MemoWorkspaceTabPane
                 tab={tab}
                 active={active}
-                deferActivity={false}
+                deferActivity={deferActivity}
                 frozen={false}
                 hidden={false}
                 renderTab={props.renderTab}

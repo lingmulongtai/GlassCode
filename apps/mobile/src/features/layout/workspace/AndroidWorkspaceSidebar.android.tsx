@@ -33,6 +33,16 @@ import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 
+function SidebarThreadsPane(props: { readonly onStartNewTask: () => void }) {
+  // Settings replaces the workspace with its own two-pane shell; top-level tabs keep the sidebar.
+  const coveredByPage = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
+  return (
+    <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={props.onStartNewTask}>
+      <WorkspaceThreadSidebar />
+    </AndroidHomeFabLayout>
+  );
+}
+
 /** The Home route in the sidebar column: the selected tab's list. */
 export function AndroidWorkspaceSidebar() {
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -47,8 +57,6 @@ export function AndroidWorkspaceSidebar() {
   const { revealPrimarySidebar, startNewTask } = useAdaptiveWorkspaceLayout();
   const selectedPullRequest = useNavigationState(selectedPullRequestKey);
   const selectedIssue = useNavigationState(selectedIssueKey);
-  // Settings replaces the workspace with its own two-pane shell; top-level tabs keep the sidebar.
-  const coveredByPage = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
     : 16;
@@ -56,9 +64,7 @@ export function AndroidWorkspaceSidebar() {
   const renderTab = useCallback(
     (tab: WorkspaceTab) =>
       tab === "threads" ? (
-        <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>
-          <WorkspaceThreadSidebar />
-        </AndroidHomeFabLayout>
+        <SidebarThreadsPane onStartNewTask={startNewTask} />
       ) : tab === "usage" || tab === "workflows" || tab === "github" ? (
         <WorkspaceSectionSidebar tab={tab} />
       ) : tab === "issues" ? (
@@ -98,14 +104,7 @@ export function AndroidWorkspaceSidebar() {
           />
         </WorkspaceTabsContext>
       ),
-    [
-      context,
-      coveredByPage,
-      revealPrimarySidebar,
-      selectedIssue,
-      selectedPullRequest,
-      startNewTask,
-    ],
+    [context, revealPrimarySidebar, selectedIssue, selectedPullRequest, startNewTask],
   );
   if (enabled.length === 0) return <WorkspaceNoTabs />;
   return (
@@ -113,6 +112,7 @@ export function AndroidWorkspaceSidebar() {
       <WorkspaceTabPanes
         tabs={NAVIGATION_TAB_ORDER}
         preloadTabs={preloadTabs}
+        deferActivity={false}
         selected={selectedTab}
         renderTab={renderTab}
       />

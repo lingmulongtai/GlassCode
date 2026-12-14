@@ -1,6 +1,7 @@
 import { useGT } from "gt-react-native";
 import { NavigationRouteContext } from "@react-navigation/native";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -61,6 +62,19 @@ import { isSettingsRoute } from "./settings-navigation";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 const SETTINGS_LIST_ROUTE = { key: "settings-sidebar", name: "Settings" };
+
+const MemoWarmedSettingsSidebar = memo(function WarmedSettingsSidebar(props: {
+  readonly route: { readonly key: string; readonly name: string };
+  readonly selected: string | null;
+}) {
+  return (
+    <PaneContext value="sidebar">
+      <NavigationRouteContext value={props.route}>
+        <SettingsListScreen sidebar selected={props.selected} />
+      </NavigationRouteContext>
+    </PaneContext>
+  );
+});
 
 function createPanGesture() {
   return Gesture.Pan();
@@ -490,11 +504,7 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
                   : { marginRight: layout.listPaneGap ?? 0 },
               ]}
             >
-              <PaneContext value="sidebar">
-                <NavigationRouteContext value={route}>
-                  <SettingsListScreen sidebar selected={root?.settingsPage ?? null} />
-                </NavigationRouteContext>
-              </PaneContext>
+              <MemoWarmedSettingsSidebar route={route} selected={root?.settingsPage ?? null} />
             </Animated.View>
           </NativeWorkspaceTabActivityContext>
           {showSettingsDivider ? (

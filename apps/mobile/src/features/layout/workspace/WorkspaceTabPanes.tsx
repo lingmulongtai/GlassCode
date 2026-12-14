@@ -15,6 +15,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly preloadTabs?: readonly Tab[];
   readonly swipeTabs?: readonly Tab[];
   readonly swipeEnabled?: boolean;
+  readonly deferActivity?: boolean;
   readonly onSelectTab?: (tab: Tab) => void;
 }) {
   const [visited, setVisited] = useState<readonly Tab[]>(() => [props.selected]);
