@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Freeze } from "react-freeze";
 import { I18nManager, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -139,8 +146,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     if (props.selected.length > 0) pulseNativeGlassBackdrop(360);
   }, [props.selected, props.swipeEnabled]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives continuous spring slide on programmatic tab switches (or cross-fade under reduce-motion)
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives continuous spring slide on programmatic tab switches before paint so the track moves with the native pill
+  useLayoutEffect(() => {
     if (!props.swipeEnabled) return;
     if (pendingSwipeTargetSv.get() === selectedIndex) {
       pendingSwipeTargetSv.set(-1);
@@ -471,12 +478,15 @@ function WorkspaceTabPane<Tab extends string>(props: {
   readonly hidden: boolean;
   readonly renderTab: (tab: Tab) => ReactNode;
 }) {
+  // Defer heavy per-tab activity context updates so the urgent commit immediately starts the
+  // UI-thread track spring in lockstep with the native glass pill.
+  const deferredActive = useDeferredValue(props.active);
   const activeRef = useRef(props.active);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes active flag for tab switch cleanups
   useLayoutEffect(() => {
     activeRef.current = props.active;
   }, [props.active]);
-  const activity = { active: props.active, isActive: () => activeRef.current };
+  const activity = { active: deferredActive, isActive: () => activeRef.current };
   return (
     <NativeWorkspaceTabActivityContext value={activity}>
       <View
