@@ -16,6 +16,7 @@ import { useProjects } from "../../state/entities";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
+import { usePrewarmVisibleThreads } from "../../state/use-prewarm-visible-threads";
 import { useWorkspaceState } from "../../state/workspace";
 import {
   useRemoteConnections,
@@ -65,6 +66,7 @@ export function HomeRouteScreen() {
   const threads = useLaunchingThreads(
     useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible),
   );
+  usePrewarmVisibleThreads(threads, visible);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const { onReconnectEnvironment } = useRemoteConnections();

@@ -50,6 +50,11 @@ import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { GlassChatFeedSkeleton } from "../../components/ui/GlassSkeleton";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
+import {
+  shouldFinishThreadFeedLanding,
+  THREAD_FEED_LANDING_FALLBACK_MS,
+} from "./threadFeedLanding";
 import {
   WorktreePreparingHeader,
   WorktreeSetupCard,
@@ -3916,12 +3921,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     key: string;
     firstEntryId: string | null;
   }>({ key: "", firstEntryId: null });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending landing fallback timer on thread switch or unmount
   useEffect(
     () => () => {
-      if (landingFallback.current !== null) clearTimeout(landingFallback.current);
+      if (landingFallback.current !== null) {
+        clearTimeout(landingFallback.current);
+        landingFallback.current = null;
+      }
     },
-    [],
+    [feedThreadKey],
   );
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
@@ -3980,15 +3988,31 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const firstFeedEntryId = groupedFeed[0]?.id ?? null;
   const { historyControls } = props;
+  const finishLanding = (threadKey: string) => {
+    if (landingFallback.current !== null) {
+      clearTimeout(landingFallback.current);
+      landingFallback.current = null;
+    }
+    setLandedListKey(threadKey);
+    if (Platform.OS === "android") {
+      pulseNativeGlassBackdrop(360);
+    }
+  };
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
-    const justLanded =
-      settling &&
-      ready &&
-      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId);
+    const justLanded = shouldFinishThreadFeedLanding({
+      settling,
+      ready,
+      isAtEnd: state.isAtEnd,
+      isFollowingEnd: state.isFollowingEnd,
+      distanceFromEnd: state.distanceFromEnd,
+      contentLength: state.contentLength,
+      scrollLength: state.scrollLength,
+      hasJumpTarget: Boolean(props.jumpToMessageId),
+    });
     if (justLanded) {
-      setLandedListKey(feedThreadKey);
+      finishLanding(feedThreadKey);
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
@@ -4567,8 +4591,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onReady={() => {
               setLoadedListKey(feedThreadKey);
               reportMetrics(true);
+              if (landingFallback.current !== null) {
+                clearTimeout(landingFallback.current);
+              }
               // Never leave the feed hidden if end following stalls short of the end.
-              landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+              landingFallback.current = setTimeout(
+                () => finishLanding(feedThreadKey),
+                THREAD_FEED_LANDING_FALLBACK_MS,
+              );
             }}
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}

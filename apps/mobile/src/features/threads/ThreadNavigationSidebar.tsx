@@ -43,6 +43,7 @@ import {
 } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useWorkspaceState } from "../../state/workspace";
+import { usePrewarmVisibleThreads } from "../../state/use-prewarm-visible-threads";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
@@ -153,6 +154,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     steadyNavigationThreadShellsAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
+  usePrewarmVisibleThreads(threads, props.visible);
   const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();

@@ -74,8 +74,8 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
 
-// Long enough for the opened screen to subscribe; its subscription keeps the thread after this.
-const OPENING_THREAD_HOLD_MS = 3_000;
+// Long enough for the opened or prewarmed screen to receive and retain the thread snapshot.
+const OPENING_THREAD_HOLD_MS = 5_000;
 
 /**
  * Starts loading a thread being opened before its screen renders and subscribes, which
