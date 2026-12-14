@@ -386,6 +386,10 @@ it("parses CLI options, strips JAVA_TOOL_OPTIONS, and renders summary markdown",
       "--serial",
       "emulator-5554",
       "--tablet",
+      "--app-id-suffix",
+      "integration",
+      "--gpu",
+      "swiftshader_indirect",
       "--dry-run",
       "--out",
       "custom-out",
@@ -399,10 +403,17 @@ it("parses CLI options, strips JAVA_TOOL_OPTIONS, and renders summary markdown",
   assert.equal(selectMotionScenarios(new Set()).length, MOTION_SCENARIO_NAMES.length);
   assert.equal(opts.serial, "emulator-5554");
   assert.equal(opts.tablet, true);
+  assert.equal(opts.appIdSuffix, ".integration");
+  assert.equal(opts.gpu, "swiftshader_indirect");
   assert.equal(opts.dryRun, true);
   assert.equal(opts.agent, "T");
 
   assert.throws(() => parseMotionCliArgs(["--only", "nonexistent"], {}), /Unknown scenario/);
+  assert.throws(
+    () => parseMotionCliArgs(["--app-id-suffix", "bad suffix!"], {}),
+    /Invalid --app-id-suffix/,
+  );
+  assert.throws(() => parseMotionCliArgs(["--gpu", "bad mode"], {}), /Invalid --gpu/);
 
   const winSdk = resolveMotionAndroidSdkRoot(
     { LOCALAPPDATA: "C:\\Users\\demo\\AppData\\Local" },

@@ -105,6 +105,8 @@ export interface MotionCliOptions {
   readonly serial: string | null;
   readonly avd: string | null;
   readonly abi: (typeof ANDROID_ABIS)[number];
+  readonly appIdSuffix: string | null;
+  readonly gpu: string | null;
   readonly tablet: boolean;
   readonly appearance: ShowcaseAppearance;
   readonly theme: ShowcaseTheme;
@@ -138,6 +140,8 @@ export function parseMotionCliArgs(
   let serial: string | null = null;
   let avd: string | null = null;
   let abi = resolveShowcaseAndroidAbi(env.T3_SHOWCASE_ANDROID_ABI ?? "x86_64");
+  let appIdSuffix: string | null = null;
+  let gpu: string | null = null;
   let tablet = false;
   let appearance: ShowcaseAppearance = "dark";
   let theme: ShowcaseTheme = "t3-code";
@@ -185,6 +189,25 @@ export function parseMotionCliArgs(
     } else if (arg === "--abi") {
       abi = resolveShowcaseAndroidAbi(argumentValue(args, index, arg));
       index += 1;
+    } else if (arg === "--app-id-suffix") {
+      const raw = argumentValue(args, index, arg).trim();
+      index += 1;
+      const normalized = raw.startsWith(".") ? raw : `.${raw}`;
+      if (!/^\.[A-Za-z][A-Za-z0-9_.]*$/.test(normalized)) {
+        throw new Error(
+          `Invalid --app-id-suffix '${raw}'. Expected a dot-prefixed Android suffix like '.integration'.`,
+        );
+      }
+      appIdSuffix = normalized;
+    } else if (arg === "--gpu") {
+      const raw = argumentValue(args, index, arg).trim();
+      index += 1;
+      if (!/^[A-Za-z0-9_]+$/.test(raw)) {
+        throw new Error(
+          `Invalid --gpu mode '${raw}'. Expected a mode like 'host', 'swiftshader_indirect', or 'angle_indirect'.`,
+        );
+      }
+      gpu = raw;
     } else if (arg === "--tablet") {
       tablet = true;
     } else if (arg === "--appearance") {
@@ -251,6 +274,8 @@ export function parseMotionCliArgs(
     serial,
     avd,
     abi,
+    appIdSuffix,
+    gpu,
     tablet,
     appearance,
     theme,
@@ -432,30 +457,33 @@ async function resolveFfmpegPath(): Promise<string> {
   );
 }
 
-async function createWindowsCmakeInitScript(
-  sdkRoot: string,
-  tempDir: string,
-): Promise<string | null> {
-  if (NodeProcess.platform !== "win32") return null;
-  const cmake331 = NodePath.join(sdkRoot, "cmake", "3.31.6");
-  const has331 = await NodeFSP.access(cmake331).then(
-    () => true,
-    () => false,
-  );
-  const repoHash = NodeCrypto.createHash("sha1").update(REPO_ROOT).digest("hex").slice(0, 8);
-  // Keep an `android` segment in the short root so expo-modules-autolinking's `/.android./` guard passes.
-  const shortBuildRoot = NodePath.join(NodeOS.tmpdir(), "t3gb", repoHash, "android").replace(
-    /\\/g,
-    "/",
-  );
-  const initScriptPath = NodePath.join(tempDir, "windows-android-fixes.gradle");
-  const cmakeOverride = has331 ? `        ext.externalNativeBuild.cmake.version = "3.31.6"\n` : "";
+async function createMotionGradleInitScript(input: {
+  readonly sdkRoot: string;
+  readonly tempDir: string;
+  readonly appIdSuffix: string | null;
+}): Promise<string | null> {
+  const isWin = NodeProcess.platform === "win32";
+  if (!isWin && !input.appIdSuffix) return null;
 
-  // Relocate deep pnpm node_modules CMake subprojects under a short temp root to avoid
-  // Windows 260-char MAX_PATH failures on prefab_command.bat, and force CMake 3.31.6 when installed.
-  await NodeFSP.writeFile(
-    initScriptPath,
-    `def shortBuildRoot = "${shortBuildRoot}"
+  const sections: string[] = [];
+  let cmakeOverride = "";
+  if (isWin) {
+    const cmake331 = NodePath.join(input.sdkRoot, "cmake", "3.31.6");
+    const has331 = await NodeFSP.access(cmake331).then(
+      () => true,
+      () => false,
+    );
+    const repoHash = NodeCrypto.createHash("sha1").update(REPO_ROOT).digest("hex").slice(0, 8);
+    // Keep an `android` segment in the short root so expo-modules-autolinking's `/.android./` guard passes.
+    const shortBuildRoot = NodePath.join(NodeOS.tmpdir(), "t3gb", repoHash, "android").replace(
+      /\\/g,
+      "/",
+    );
+    cmakeOverride = has331 ? `        ext.externalNativeBuild.cmake.version = "3.31.6"\n` : "";
+
+    // Relocate deep pnpm node_modules CMake subprojects under a short temp root to avoid
+    // Windows 260-char MAX_PATH failures on prefab_command.bat, and force CMake 3.31.6 when installed.
+    sections.push(`def shortBuildRoot = "${shortBuildRoot}"
 
 gradle.beforeProject { proj ->
   def absPath = proj.projectDir.absolutePath.replace("\\\\", "/")
@@ -479,18 +507,27 @@ ${cmakeOverride}        if (isNodeModule) {
       }
     }
   }
+}`);
+  }
+
+  const suffixOverride = input.appIdSuffix
+    ? `      ext.defaultConfig.applicationIdSuffix = "${input.appIdSuffix}"\n`
+    : "";
+  if (cmakeOverride || suffixOverride) {
+    sections.push(`allprojects {
   plugins.withId("com.android.application") {
     androidComponents.finalizeDsl { ext ->
-${cmakeOverride}    }
+${cmakeOverride}${suffixOverride}    }
     plugins.withId("com.facebook.react") {
       androidComponents.finalizeDsl { ext ->
 ${cmakeOverride}      }
     }
   }
-}
-`,
-    "utf8",
-  );
+}`);
+  }
+
+  const initScriptPath = NodePath.join(input.tempDir, "motion-android-init.gradle");
+  await NodeFSP.writeFile(initScriptPath, `${sections.join("\n\n")}\n`, "utf8");
   return initScriptPath;
 }
 
@@ -534,6 +571,7 @@ async function cleanStaleWindowsCxxDirs(): Promise<void> {
 async function buildAndroidApk(input: {
   readonly abi: string;
   readonly variant: AppVariant;
+  readonly appIdSuffix: string | null;
   readonly sdkRoot: string;
   readonly skipPrebuild: boolean;
   readonly tempDir: string;
@@ -553,14 +591,20 @@ async function buildAndroidApk(input: {
   }
 
   await cleanStaleWindowsCxxDirs();
-  const initScript = await createWindowsCmakeInitScript(input.sdkRoot, input.tempDir);
+  const initScript = await createMotionGradleInitScript({
+    sdkRoot: input.sdkRoot,
+    tempDir: input.tempDir,
+    appIdSuffix: input.appIdSuffix,
+  });
   const androidDir = NodePath.join(MOBILE_ROOT, "android");
   const gradleArgs = [
     ...(initScript ? ["-I", initScript] : []),
     "app:assembleDebug",
     `-PreactNativeArchitectures=${input.abi}`,
   ];
-  log(`Building Android debug APK for ABI=${input.abi}...`);
+  log(
+    `Building Android debug APK for ABI=${input.abi}${input.appIdSuffix ? ` (applicationIdSuffix=${input.appIdSuffix})` : ""}...`,
+  );
   if (NodeProcess.platform === "win32") {
     const gradlewPath = NodePath.join(androidDir, "gradlew.bat");
     await runCommand(
@@ -711,6 +755,7 @@ async function ensureAndroidDevice(input: {
   readonly sdkRoot: string;
   readonly requestedSerial: string | null;
   readonly requestedAvd: string | null;
+  readonly gpuMode: string | null;
   readonly variant: AppVariant;
 }): Promise<{
   readonly serial: string;
@@ -757,10 +802,17 @@ async function ensureAndroidDevice(input: {
     avds.find((name) => name === "Pixel_10_Pro") ??
     avds[0]!;
 
-  log(`Booting Android AVD '${chosenAvd}'...`);
+  log(`Booting Android AVD '${chosenAvd}'${input.gpuMode ? ` (-gpu ${input.gpuMode})` : ""}...`);
   const emulatorProcess = spawnProcess(
     input.emulatorBin,
-    ["-avd", chosenAvd, "-no-boot-anim", "-no-snapshot-save", "-no-audio"],
+    [
+      "-avd",
+      chosenAvd,
+      "-no-boot-anim",
+      "-no-snapshot-save",
+      "-no-audio",
+      ...(input.gpuMode ? ["-gpu", input.gpuMode] : []),
+    ],
     {
       env: cleanEnv,
       stdio: "ignore",
@@ -1350,6 +1402,7 @@ async function postProcessClip(input: {
 function formatDryRunPlan(options: MotionCliOptions): string {
   const scenarios = selectMotionScenarios(options.only);
   const appId = APP_VARIANT_IDENTIFIERS[options.variant];
+  const androidPackage = `${appId.androidPackage}${options.appIdSuffix ?? ""}`;
   const sampleScreen: ScreenSize = options.tablet
     ? { width: TABLET_VIEWPORT.width, height: TABLET_VIEWPORT.height }
     : { width: 1080, height: 2400 };
@@ -1367,10 +1420,10 @@ function formatDryRunPlan(options: MotionCliOptions): string {
   const lines = [
     "Android Liquid Glass Motion Capture — Dry Run Plan",
     "",
-    `  Variant / Package : ${options.variant} (${appId.androidPackage}, scheme=${appId.scheme})`,
+    `  Variant / Package : ${options.variant} (${androidPackage}, scheme=${appId.scheme})`,
     `  ABI / Appearance  : ${options.abi} / ${options.appearance} / theme=${options.theme}`,
     `  Viewport          : ${options.tablet ? `tablet (${TABLET_VIEWPORT.width}x${TABLET_VIEWPORT.height} @ ${TABLET_VIEWPORT.density}dpi, reset after)` : "device default"}`,
-    `  Device target     : ${options.serial ?? (options.avd ? `AVD ${options.avd}` : "reuse running emulator or first AVD")}`,
+    `  Device target     : ${options.serial ?? (options.avd ? `AVD ${options.avd}` : "reuse running emulator or first AVD")}${options.gpu ? ` (-gpu ${options.gpu})` : ""}`,
     `  Lock file         : ${options.lockFile ? `${options.lockFile} (agent=${options.agent})` : "none"}`,
     `  Build / Metro     : build=${options.skipBuild ? "skip" : options.skipPrebuild ? "gradle-only" : "prebuild+gradle"}, metro=${options.skipMetro ? "skip" : `port ${options.metroPort}`}`,
     `  Output directory  : ${NodePath.resolve(REPO_ROOT, options.outDir)}`,
@@ -1406,6 +1459,8 @@ Options:
   --serial <serial>          Use a specific running ADB serial
   --avd <name>               AVD name to boot when no emulator is running
   --abi <abi>                Target Android ABI (default: T3_SHOWCASE_ANDROID_ABI or x86_64)
+  --app-id-suffix <suffix>   Optional Android applicationIdSuffix (e.g. .integration)
+  --gpu <mode>               Optional emulator -gpu mode when booting an AVD (e.g. swiftshader_indirect)
   --tablet                   Apply 2560x1600 @ 320dpi for the run and reset afterward
   --appearance dark|light    Android UI night mode (default: dark)
   --theme <id>               Mobile theme palette (default: t3-code)
@@ -1447,6 +1502,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
 
   const scenarios = selectMotionScenarios(options.only);
   const appId = APP_VARIANT_IDENTIFIERS[options.variant];
+  const androidPackage = `${appId.androidPackage}${options.appIdSuffix ?? ""}`;
   const sdkRoot = resolveMotionAndroidSdkRoot(NodeProcess.env);
   const adb = androidToolPath(sdkRoot, "platform-tools/adb");
   const emulatorBin = androidToolPath(sdkRoot, "emulator/emulator");
@@ -1478,6 +1534,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
       : await buildAndroidApk({
           abi: options.abi,
           variant: options.variant,
+          appIdSuffix: options.appIdSuffix,
           sdkRoot,
           skipPrebuild: options.skipPrebuild,
           tempDir: tempRoot,
@@ -1514,6 +1571,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
       sdkRoot,
       requestedSerial: options.serial,
       requestedAvd: options.avd,
+      gpuMode: options.gpu,
       variant: options.variant,
     });
     deviceSerial = device.serial;
@@ -1531,17 +1589,17 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
 
     log(`Installing ${NodePath.relative(REPO_ROOT, apkPath)}...`);
     await runCommand(adb, ["-s", deviceSerial, "install", "-r", "-d", apkPath]);
-    await execStdoutStrict(adb, ["-s", deviceSerial, "shell", "pm", "clear", appId.androidPackage]);
+    await execStdoutStrict(adb, ["-s", deviceSerial, "shell", "pm", "clear", androidPackage]);
     await execOutput(adb, [
       "-s",
       deviceSerial,
       "shell",
       "pm",
       "grant",
-      appId.androidPackage,
+      androidPackage,
       "android.permission.POST_NOTIFICATIONS",
     ]);
-    await prepareAndroidShowcaseApp(deviceSerial, appId.androidPackage, adb);
+    await prepareAndroidShowcaseApp(deviceSerial, androidPackage, adb);
     await execStdoutStrict(adb, [
       "-s",
       deviceSerial,
@@ -1563,7 +1621,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
     const metroUrl = encodeURIComponent(
       `http://127.0.0.1:${options.metroPort}?disableOnboarding=1`,
     );
-    log(`Launching ${appId.androidPackage} paired to ${pairingUrls.length} fixture servers...`);
+    log(`Launching ${androidPackage} paired to ${pairingUrls.length} fixture servers...`);
     await execStdoutStrict(adb, [
       "-s",
       deviceSerial,
@@ -1581,13 +1639,13 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
       "--es",
       "showcaseTheme",
       options.theme,
-      appId.androidPackage,
+      androidPackage,
     ]);
 
     const driver = createMotionDriver({
       adb,
       serial: deviceSerial,
-      androidPackage: appId.androidPackage,
+      androidPackage,
       screenSize,
       isTablet: options.tablet,
     });
@@ -1821,7 +1879,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
 
     const idleAudit = idleProbes.length > 0 ? evaluateIdleFrameProbes(idleProbes) : null;
     const logcatRaw = await execOutput(adb, ["-s", deviceSerial, "logcat", "-d", "-v", "time"]);
-    const logcatAnalysis = analyzeGlassLogcat(logcatRaw.stdout, appId.androidPackage);
+    const logcatAnalysis = analyzeGlassLogcat(logcatRaw.stdout, androidPackage);
     const logcatFile = "logcat-glass.txt";
     await NodeFSP.writeFile(
       NodePath.join(outDir, logcatFile),
