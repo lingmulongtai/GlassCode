@@ -1,5 +1,5 @@
 import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
-import { useCallback, type ReactNode, type Ref } from "react";
+import { use, useCallback, type ReactNode, type Ref } from "react";
 import {
   Platform,
   StyleSheet,
@@ -20,8 +20,11 @@ import {
   T3GlassSurfaceView,
   type GlassSurfaceOpenEdges,
 } from "../../native/T3LiquidGlass";
+import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassBackdrop } from "./GlassBackdrop";
+import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
 import { GlassPanelDepthContext, useGlassPanelDepth } from "./GlassPanelDepthContext";
+import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 // Explicit mappings keep the native glassEffectStyle enum out of style-array conversion.
 const ThemedGlassView = withUniwind(GlassView, {
@@ -105,6 +108,8 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const { asciiAnimalsEnabled, themeAppearance, themeVariables } = useAppearancePreferences();
   const depth = useGlassPanelDepth();
+  const inSheetSurface =
+    use(BottomSheetContext) || use(RoutedFormSheetContext) || use(PaneSheetChromeContext);
   const handleAndroidNativeRef = useCallback(
     (instance: (ViewInstance & ExpoNativeViewRef) | null) => {
       if (!ref) return undefined;
@@ -124,7 +129,10 @@ export function GlassSurface({
   const asciiEnabled = Boolean(asciiAnimalsEnabled);
 
   if (Platform.OS === "android") {
-    const nested = forceNested ?? depth > 0;
+    // Cards targeting wallpaper inside a glass sheet (including PaneSheet, which resets panel depth
+    // for hosted screens) must stay nested tonal slabs so raw wallpaper never paints over the sheet.
+    const nested =
+      forceNested ?? (depth > 0 || (inSheetSurface && backdropChannel === "wallpaper"));
     const flatStyle = StyleSheet.flatten(style);
     const resolvedRadius =
       cornerRadius ?? (typeof flatStyle?.borderRadius === "number" ? flatStyle.borderRadius : 24);

@@ -29,6 +29,7 @@ export function PaneSheet({ children, ...props }: PaneSheetProps) {
       <AndroidInWindowSheet
         open={Boolean(props.isOpen)}
         detents={detents}
+        showGrabber={false}
         dismissDisabled={Boolean(props.preventNativeDismiss)}
         animateBeforeUserDismiss
         onUserDismissed={() => props.onNativeDismiss?.({ nativeEvent: {} } as never)}

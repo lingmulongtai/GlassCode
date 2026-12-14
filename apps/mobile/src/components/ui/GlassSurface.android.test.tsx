@@ -54,6 +54,7 @@ vi.mock("../../native/T3LiquidGlass", () => ({
   },
 }));
 
+import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
 import { GlassSurface } from "./GlassSurface";
 
 afterEach(() => {
@@ -154,4 +155,29 @@ it("forwards openEdges to T3GlassSurfaceView for seamless split headers", () => 
       openEdges: { left: true, right: false },
     }),
   );
+});
+
+it("nests wallpaper-channel cards inside PaneSheetChromeContext while keeping content-channel glass live", () => {
+  renderToStaticMarkup(
+    <PaneSheetChromeContext value>
+      <GlassSurface backdropChannel="wallpaper" cornerRadius={26}>
+        <span>section card</span>
+      </GlassSurface>
+      <GlassSurface backdropChannel="content" cornerRadius={24}>
+        <span>hosted screen glass</span>
+      </GlassSurface>
+    </PaneSheetChromeContext>,
+  );
+
+  expect(nativeViewSpy).toHaveBeenCalledTimes(2);
+  expect(nativeViewSpy.mock.calls[0]?.[0]).toMatchObject({
+    backdropChannel: "none",
+    nested: true,
+    cornerRadius: 26,
+  });
+  expect(nativeViewSpy.mock.calls[1]?.[0]).toMatchObject({
+    backdropChannel: "content",
+    nested: false,
+    cornerRadius: 24,
+  });
 });
