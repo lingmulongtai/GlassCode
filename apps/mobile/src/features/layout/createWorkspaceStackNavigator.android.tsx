@@ -234,6 +234,22 @@ function WorkspaceStackView(props: ViewProps) {
     layout.usesSplitView ||
     topNativeOverlayPresentation === "transparentModal" ||
     topNativeOverlayPresentation === "containedTransparentModal";
+  // Keep Home unfrozen behind open split-view details so its extra tab panes (GitHub/Usage)
+  // prewarm on idle and switch instantaneously without thawing or cold-mounting on tap.
+  const homeDescriptor = home ? props.descriptors[home.key] : undefined;
+  const innerStackDescriptors =
+    layout.usesSplitView && home && homeDescriptor
+      ? {
+          ...props.descriptors,
+          [home.key]: {
+            ...homeDescriptor,
+            options: {
+              ...homeDescriptor.options,
+              freezeOnBlur: false,
+            },
+          },
+        }
+      : props.descriptors;
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
   const baseDescriptor: Descriptor = {
     ...visibleDescriptor,
@@ -253,6 +269,7 @@ function WorkspaceStackView(props: ViewProps) {
             {renderColumns(
               <NativeStackView
                 {...props}
+                descriptors={innerStackDescriptors}
                 state={{
                   ...props.state,
                   routes: [...stackRoutes],
