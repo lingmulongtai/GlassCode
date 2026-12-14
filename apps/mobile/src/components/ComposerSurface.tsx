@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { I18nManager, Platform, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
@@ -261,6 +261,62 @@ export const INLINE_EDITOR_MIN_WIDTH = "40%";
 const INLINE_EDITOR_HEIGHT = 36;
 
 const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
+const ANDROID_CLIP_BASE_STYLE = { overflow: "hidden" } as const;
+const ANDROID_GLASS_BASE_STYLE = { position: "absolute", top: 0, left: 0, right: 0 } as const;
+const ANDROID_EXTERNAL_CONTENT_STYLE = {
+  flex: 1,
+  borderRadius: 0,
+  overflow: "visible",
+} as const;
+
+interface AndroidComposerGlassBackdropProps {
+  readonly compactRadius: number;
+  readonly isDark: boolean;
+  readonly fallbackColor: string;
+  readonly heightValue: SharedValue<number>;
+  readonly animatedBorderRadius: SharedValue<number>;
+}
+
+// Isolated from `props.children` so per-keystroke editor renders do not re-render GlassSurface.
+const AndroidComposerGlassBackdrop = memo(function AndroidComposerGlassBackdrop(
+  props: AndroidComposerGlassBackdropProps,
+) {
+  const heightValue = props.heightValue;
+  const animatedBorderRadius = props.animatedBorderRadius;
+  const androidGlassStyle = useAnimatedStyle(() => {
+    const h = heightValue.value;
+    return h > 0 ? { height: h, bottom: undefined } : { bottom: 0 };
+  });
+  const androidGlassAnimatedProps = useAnimatedProps(() => ({
+    cornerRadius: animatedBorderRadius.value,
+  }));
+
+  return (
+    <AnimatedGlassSurface
+      chrome="none"
+      tuningGroup="controls"
+      backdropChannel="content"
+      forceNested={false}
+      sampleSiblingScopes
+      cornerRadius={props.compactRadius}
+      animatedProps={androidGlassAnimatedProps}
+      blurRadius={4}
+      refraction={0.45}
+      dispersion={0.4}
+      bendReachScale={3.5}
+      shaderRimShine={0.34}
+      tintColor={props.isDark ? "rgba(18, 24, 38, 0.18)" : "rgba(255, 255, 255, 0.40)"}
+      fallbackColor={props.fallbackColor}
+      rimColor={props.isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
+      fallbackClassName="border border-composer-border"
+      glassEffectStyle="regular"
+      pointerEvents="none"
+      style={[ANDROID_GLASS_BASE_STYLE, androidGlassStyle]}
+    >
+      {null}
+    </AnimatedGlassSurface>
+  );
+});
 
 interface ComposerSurfaceProps {
   readonly children: ReactNode;
@@ -309,8 +365,9 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
     );
   };
 
+  const activeHeight = externalHeight ?? measuredHeight;
   const animatedBorderRadius = useDerivedValue(() => {
-    const currentH = externalHeight ? externalHeight.value : measuredHeight.value;
+    const currentH = activeHeight.value;
     const heightForRadius = currentH > 0 ? currentH : compactHeight;
     const progress = externalExpansion
       ? externalExpansion.value
@@ -326,19 +383,12 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
     });
   });
   const androidClipStyle = useAnimatedStyle(() => {
-    const h = externalHeight ? externalHeight.value : measuredHeight.value;
+    const h = activeHeight.value;
     return {
       borderRadius: animatedBorderRadius.value,
       ...(h > 0 ? { height: h } : {}),
     };
   });
-  const androidGlassStyle = useAnimatedStyle(() => {
-    const h = externalHeight ? externalHeight.value : measuredHeight.value;
-    return h > 0 ? { height: h, bottom: undefined } : { bottom: 0 };
-  });
-  const androidGlassAnimatedProps = useAnimatedProps(() => ({
-    cornerRadius: animatedBorderRadius.value,
-  }));
   const usesExternalHeight = externalHeight !== undefined;
   const usesMeasuredClip = !usesExternalHeight && hasMeasuredFallback;
   const androidInnerRadiusStyle = useAnimatedStyle(() => ({
@@ -346,50 +396,26 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
   }));
 
   return (
-    <Animated.View
-      collapsable={false}
-      style={[
-        {
-          overflow: "hidden",
-        },
-        androidClipStyle,
-      ]}
-    >
-      <AnimatedGlassSurface
-        chrome="none"
-        tuningGroup="controls"
-        backdropChannel="content"
-        forceNested={false}
-        sampleSiblingScopes
-        cornerRadius={compactRadius}
-        animatedProps={androidGlassAnimatedProps}
-        blurRadius={4}
-        refraction={0.45}
-        dispersion={0.4}
-        bendReachScale={3.5}
-        shaderRimShine={0.34}
-        tintColor={isDark ? "rgba(18, 24, 38, 0.18)" : "rgba(255, 255, 255, 0.40)"}
+    <Animated.View collapsable={false} style={[ANDROID_CLIP_BASE_STYLE, androidClipStyle]}>
+      <AndroidComposerGlassBackdrop
+        compactRadius={compactRadius}
+        isDark={isDark}
         fallbackColor={colors["--color-composer-surface"]}
-        rimColor={isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
-        fallbackClassName="border border-composer-border"
-        glassEffectStyle="regular"
-        pointerEvents="none"
-        style={[{ position: "absolute", top: 0, left: 0, right: 0 }, androidGlassStyle]}
-      >
-        {null}
-      </AnimatedGlassSurface>
+        heightValue={activeHeight}
+        animatedBorderRadius={animatedBorderRadius}
+      />
       <Animated.View
         collapsable={false}
         className={props.tone === "warning" ? "bg-warning" : undefined}
         onLayout={usesExternalHeight ? undefined : handleFallbackContentLayout}
         style={
           usesExternalHeight
-            ? [props.style, { flex: 1, borderRadius: 0, overflow: "visible" }]
+            ? [props.style, ANDROID_EXTERNAL_CONTENT_STYLE]
             : [
                 props.style,
-                { overflow: "hidden" },
+                ANDROID_CLIP_BASE_STYLE,
                 androidInnerRadiusStyle,
-                usesMeasuredClip ? { position: "absolute", top: 0, left: 0, right: 0 } : undefined,
+                usesMeasuredClip ? ANDROID_GLASS_BASE_STYLE : undefined,
               ]
         }
       >

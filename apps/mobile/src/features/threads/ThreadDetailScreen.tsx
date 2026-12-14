@@ -1113,10 +1113,14 @@ function ThreadDetailBody(
       : !keyboardStateSuspect;
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
+  const lastComposerLayoutHeightRef = useRef(estimatedOverlayHeight);
   const onComposerLayout = useCallback(
     (event: LayoutChangeEvent) => {
+      const nextHeight = event.nativeEvent.layout.height;
+      if (Math.abs(lastComposerLayoutHeightRef.current - nextHeight) < 0.5) return;
+      lastComposerLayoutHeightRef.current = nextHeight;
       // The composer already animates its measured height on each layout.
-      contentInsetEndAdjustment.set(event.nativeEvent.layout.height);
+      contentInsetEndAdjustment.set(nextHeight);
     },
     [contentInsetEndAdjustment],
   );

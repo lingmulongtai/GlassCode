@@ -95,6 +95,7 @@ import {
 import {
   COMPOSER_SPRING_CONFIG,
   computeComposerSurfaceHeight,
+  resolveModelControlPrompt,
 } from "../../components/composerMotion";
 import { fileRoutePathSegments } from "../files/filePath";
 import {
@@ -1010,7 +1011,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           selection={currentModelSelection}
           provider={selectedProviderStatus?.driver}
           reportedSelection={props.reportedModelSelection}
-          prompt={draftMessage}
+          prompt={resolveModelControlPrompt(draftMessage)}
           surfaceColor={composerPanel}
           iconOnly={!compactEditor.isExpanded}
           revealProgress={isAndroid ? compactEditor.expansion : undefined}

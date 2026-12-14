@@ -17,6 +17,7 @@ import {
   computeGlassBubbleFrame,
   computeSwipeRevealWidth,
   computeToolbarReveal,
+  resolveModelControlPrompt,
   shouldCommitComposerContentSize,
   shouldPulseKeyboardBackdrop,
 } from "./composerMotion";
@@ -32,7 +33,17 @@ describe("composerMotion", () => {
       expect(config.reduceMotion).toBe("system");
       expect(config.stiffness).toBeGreaterThan(200);
       expect(config.damping).toBeGreaterThan(15);
+      expect(config.energyThreshold).toBeGreaterThanOrEqual(1e-4);
     }
+  });
+
+  it("filters ordinary draft keystrokes out of the read-only model control prompt", () => {
+    expect(resolveModelControlPrompt("")).toBe("");
+    expect(resolveModelControlPrompt("Checking Android liquid glass composer")).toBe("");
+    expect(resolveModelControlPrompt("Please ultrathink about this")).toBe(
+      "Please ultrathink about this",
+    );
+    expect(resolveModelControlPrompt("ULTRATHINK mode")).toBe("ULTRATHINK mode");
   });
 
   it("computes total composer surface height from one unified sum without negative drift", () => {

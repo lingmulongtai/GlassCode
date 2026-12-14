@@ -2,13 +2,15 @@ import { ReduceMotion, type WithSpringConfig } from "react-native-reanimated";
 
 /**
  * Interruptible, velocity-continuous Liquid Glass spring for composer resize and chrome morphs.
- * High damping ratio (~0.84) keeps glass edges crisp without rebounding over text or controls.
+ * High damping ratio (~0.82) keeps glass edges crisp without rebounding over text or controls,
+ * while `energyThreshold` avoids burning 20+ invisible sub-pixel tail frames on Android.
  */
 export const COMPOSER_SPRING_CONFIG: WithSpringConfig = {
-  damping: 28,
-  stiffness: 340,
-  mass: 0.85,
+  damping: 30,
+  stiffness: 420,
+  mass: 0.8,
   overshootClamping: true,
+  energyThreshold: 4e-4,
   reduceMotion: ReduceMotion.System,
 };
 
@@ -17,21 +19,33 @@ export const COMPOSER_SPRING_CONFIG: WithSpringConfig = {
  * action icon morphs) while still clamping overshoot so rounded corners never collapse.
  */
 export const GLASS_BUBBLE_SPRING_CONFIG: WithSpringConfig = {
-  damping: 24,
-  stiffness: 360,
-  mass: 0.8,
+  damping: 26,
+  stiffness: 420,
+  mass: 0.78,
   overshootClamping: true,
+  energyThreshold: 4e-4,
   reduceMotion: ReduceMotion.System,
 };
 
 /** Spring for dictation toolbar / status / voice pill morph transitions on Android. */
 export const DICTATION_SPRING_CONFIG: WithSpringConfig = {
-  damping: 26,
-  stiffness: 330,
-  mass: 0.85,
+  damping: 28,
+  stiffness: 380,
+  mass: 0.82,
   overshootClamping: true,
+  energyThreshold: 4e-4,
   reduceMotion: ReduceMotion.System,
 };
+
+const ULTRATHINK_KEYWORD_PATTERN = /ultrathink/i;
+
+/**
+ * Filters draft text passed to the read-only model summary pill so ordinary keystrokes keep a
+ * stable `""` prop while `"ultrathink"` prompts still surface prompt-controlled traits immediately.
+ */
+export function resolveModelControlPrompt(draftMessage: string): string {
+  return ULTRATHINK_KEYWORD_PATTERN.test(draftMessage) ? draftMessage : "";
+}
 
 /** Cross-fade duration used exclusively when system reduce-motion is enabled. */
 export const REDUCED_MOTION_FADE_MS = 140;
