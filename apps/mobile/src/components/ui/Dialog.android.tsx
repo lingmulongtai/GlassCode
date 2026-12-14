@@ -5,6 +5,7 @@ import {
   ScrollView,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
   type Alert,
   type AlertButton,
@@ -16,6 +17,7 @@ import Animated, {
   Easing,
   ReduceMotion,
   runOnJS,
+  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -29,6 +31,7 @@ import { m } from "../../i18n/messages";
 import { useHardwareBack } from "../../lib/backHandler";
 import { themeColorWithContrast } from "../../lib/mobileTheme";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
+import { resolveAndroidDialogMaxWidth } from "./androidSheetMotion";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
@@ -44,6 +47,8 @@ import {
   DIALOG_SCRIM_OPEN_DURATION_MS,
 } from "./dialogMotion.android";
 import { GlassSurface } from "./GlassSurface";
+
+const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
 
 export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
@@ -223,9 +228,12 @@ function DialogPresentation(props: DialogPresentationProps) {
   const inputTypography = useScaledTextRole("body");
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
+  const { width: windowWidth } = useWindowDimensions();
+  const dialogMaxWidth = resolveAndroidDialogMaxWidth(windowWidth);
   const reduceMotion = useReducedMotion();
   const [inputValue, setInputValue] = useState(props.inputInitialValue ?? "");
   const [containerWidth, setContainerWidth] = useState(0);
+  const [openReady, setOpenReady] = useState(false);
   const dismissable = props.dismissable ?? true;
   const closing = props.closing;
   const dialogId = props.dialogId;
@@ -256,9 +264,27 @@ function DialogPresentation(props: DialogPresentationProps) {
     [finalHeightSv, finalWidthSv, keyboardOffsetSv, progress, scrimOpacity],
   );
 
+  // Wait for initial layout measurement before starting the open morph so frame 0 never flashes full size.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fallback releases open morph if layout callback is delayed
+  useEffect(() => {
+    if (openReady || closing) return;
+    const timer = setTimeout(() => setOpenReady(true), 80);
+    return () => clearTimeout(timer);
+  }, [closing, openReady]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- safety net ensures closing dialog unmounts even if spring callback is cancelled
+  useEffect(() => {
+    if (!closing) return;
+    const timer = setTimeout(() => onCloseCompleteRef.current(dialogId), 520);
+    return () => clearTimeout(timer);
+  }, [closing, dialogId]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives center-anchored geometry morph and independent scrim fade on open/close
   useLayoutEffect(() => {
-    pulseNativeGlassBackdrop(420);
+    if (!closing && !openReady) {
+      return;
+    }
+    pulseNativeGlassBackdrop(480);
     cancelAnimation(progress);
     cancelAnimation(scrimOpacity);
     const notifyCloseComplete = () => onCloseCompleteRef.current(dialogId);
@@ -325,7 +351,7 @@ function DialogPresentation(props: DialogPresentationProps) {
         onComplete,
       ),
     );
-  }, [closing, dialogId, progress, reduceMotion, scrimOpacity]);
+  }, [closing, dialogId, openReady, progress, reduceMotion, scrimOpacity]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- smoothly adjusts dialog vertical offset when the keyboard opens or closes
   useEffect(() => {
@@ -375,8 +401,10 @@ function DialogPresentation(props: DialogPresentationProps) {
     }
     if (finalHeightSv.get() <= 0) {
       finalHeightSv.set(nextH);
+      if (!openReady) setOpenReady(true);
       return;
     }
+    if (!openReady) setOpenReady(true);
     if (Math.abs(finalHeightSv.get() - nextH) >= 1) {
       pulseNativeGlassBackdrop(320);
       finalHeightSv.set(
@@ -408,7 +436,7 @@ function DialogPresentation(props: DialogPresentationProps) {
     if (w <= 0 || h <= 0) {
       return {
         borderRadius: morph.borderRadius,
-        opacity: morph.frameOpacity,
+        opacity: 0,
       };
     }
     return {
@@ -417,6 +445,28 @@ function DialogPresentation(props: DialogPresentationProps) {
       borderRadius: morph.borderRadius,
       opacity: morph.frameOpacity,
     };
+  });
+
+  const glassAnimatedProps = useAnimatedProps<{ cornerRadius?: number }>(() => {
+    const morph = computeDialogMorphFrame({
+      progress: progress.value,
+      finalWidth: finalWidthSv.value,
+      finalHeight: finalHeightSv.value,
+      finalRadius: DIALOG_CORNER_RADIUS,
+      reduceMotion: reduceMotionSv.value,
+    });
+    return { cornerRadius: morph.borderRadius };
+  });
+
+  const glassRadiusStyle = useAnimatedStyle(() => {
+    const morph = computeDialogMorphFrame({
+      progress: progress.value,
+      finalWidth: finalWidthSv.value,
+      finalHeight: finalHeightSv.value,
+      finalRadius: DIALOG_CORNER_RADIUS,
+      reduceMotion: reduceMotionSv.value,
+    });
+    return { borderRadius: morph.borderRadius };
   });
 
   const contentAnimatedStyle = useAnimatedStyle(() => {
@@ -557,36 +607,45 @@ function DialogPresentation(props: DialogPresentationProps) {
       <View
         pointerEvents="box-none"
         onLayout={handleContainerLayout}
-        style={{ width: "100%", maxWidth: 360, alignItems: "center", justifyContent: "center" }}
+        style={{
+          width: "100%",
+          maxWidth: dialogMaxWidth,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
       >
         <Animated.View
           collapsable={false}
           style={[
             {
               width: "100%",
-              maxWidth: 360,
+              maxWidth: dialogMaxWidth,
               overflow: "hidden",
               borderRadius: DIALOG_CORNER_RADIUS,
             },
             frameAnimatedStyle,
           ]}
         >
-          <GlassSurface
+          <AnimatedGlassSurface
             tuningGroup="containers"
             backdropChannel="content"
             forceNested={false}
             cornerRadius={DIALOG_CORNER_RADIUS}
+            animatedProps={glassAnimatedProps}
             tintColor={isDark ? "rgba(22, 26, 38, 0.58)" : "rgba(248, 250, 255, 0.78)"}
             fallbackColor={isDark ? "rgba(18, 22, 34, 0.92)" : "rgba(255, 255, 255, 0.96)"}
             rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
             blurRadius={20}
             refraction={0.26}
-            style={{
-              width: "100%",
-              height: containerWidth > 0 ? "100%" : undefined,
-              justifyContent: "center",
-              alignItems: "center",
-            }}
+            style={[
+              {
+                width: "100%",
+                height: containerWidth > 0 ? "100%" : undefined,
+                justifyContent: "center",
+                alignItems: "center",
+              },
+              glassRadiusStyle,
+            ]}
           >
             {/* Content stays at final width inside the morphing clip so it reveals without reflow or scaling. */}
             <Animated.View
@@ -679,7 +738,7 @@ function DialogPresentation(props: DialogPresentationProps) {
                 {actions.map(renderAction)}
               </View>
             </Animated.View>
-          </GlassSurface>
+          </AnimatedGlassSurface>
         </Animated.View>
       </View>
     </Animated.View>

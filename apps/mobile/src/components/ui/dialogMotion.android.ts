@@ -1,20 +1,20 @@
 export const DIALOG_CORNER_RADIUS = 28;
-export const DIALOG_START_WIDTH_RATIO = 0.88;
-export const DIALOG_START_HEIGHT_RATIO = 0.82;
-export const DIALOG_START_RADIUS_RATIO = 0.78;
+export const DIALOG_START_WIDTH_RATIO = 0.8;
+export const DIALOG_START_HEIGHT_RATIO = 0.74;
+export const DIALOG_START_RADIUS_RATIO = 0.72;
 export const DIALOG_MIN_CORNER_RADIUS = 12;
 
 export const DIALOG_OPEN_SPRING = {
-  damping: 26,
-  stiffness: 360,
-  mass: 0.82,
+  damping: 25,
+  stiffness: 300,
+  mass: 0.88,
   overshootClamping: false,
 } as const;
 
 export const DIALOG_CLOSE_SPRING = {
-  damping: 30,
-  stiffness: 420,
-  mass: 0.78,
+  damping: 28,
+  stiffness: 340,
+  mass: 0.84,
   overshootClamping: true,
 } as const;
 

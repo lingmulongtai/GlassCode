@@ -6,9 +6,12 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 // that was captured before a newer dialog replaced the old one.
 const renderedClicks = vi.hoisted(() => [] as Array<() => void>);
 const pendingCloseCallbacks = vi.hoisted(() => [] as Array<(finished?: boolean) => void>);
+const windowMetrics = vi.hoisted(() => ({ width: 412, height: 915 }));
+const capturedViewMaxWidths = vi.hoisted(() => [] as number[]);
 
 vi.mock("react-native-reanimated", () => ({
   default: {
+    createAnimatedComponent: <T,>(Component: T) => Component,
     View: (props: { readonly children?: ReactNode; readonly style?: unknown }) => (
       <div>{props.children}</div>
     ),
@@ -20,6 +23,7 @@ vi.mock("react-native-reanimated", () => ({
     <T extends (...args: never[]) => unknown>(fn: T) =>
     (...args: Parameters<T>) =>
       fn(...args),
+  useAnimatedProps: () => ({}),
   useAnimatedStyle: () => ({}),
   useReducedMotion: () => false,
   useSharedValue: <T,>(initial: T) => {
@@ -46,7 +50,13 @@ vi.mock("../../native/T3LiquidGlass", () => ({
 }));
 
 vi.mock("react-native", () => ({
-  View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  useWindowDimensions: () => windowMetrics,
+  View: (props: { readonly children?: ReactNode; readonly style?: { readonly maxWidth?: number } }) => {
+    if (typeof props.style?.maxWidth === "number") {
+      capturedViewMaxWidths.push(props.style.maxWidth);
+    }
+    return <div>{props.children}</div>;
+  },
   ScrollView: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
   StyleSheet: { absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } },
   TextInput: (props: {
@@ -146,6 +156,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   renderedClicks.length = 0;
   pendingCloseCallbacks.length = 0;
+  capturedViewMaxWidths.length = 0;
+  windowMetrics.width = 412;
+  windowMetrics.height = 915;
   document.body.innerHTML = "";
 });
 
@@ -351,4 +364,16 @@ it("immediately replaces a closing dialog when a new dialog is submitted", () =>
     for (const cb of pendingCloseCallbacks.splice(0)) cb(true);
   });
   expect(container.textContent).toContain("Second");
+});
+
+it("uses 360dp maxWidth on phones and expands to 560dp centered maxWidth on tablets (>= 768dp)", () => {
+  windowMetrics.width = 412;
+  mountHost();
+  act(() => Dialog.alert("Phone dialog", undefined, [{ text: "OK" }]));
+  expect(capturedViewMaxWidths).toContain(360);
+
+  capturedViewMaxWidths.length = 0;
+  windowMetrics.width = 1280;
+  act(() => Dialog.alert("Tablet dialog", undefined, [{ text: "OK" }]));
+  expect(capturedViewMaxWidths).toContain(560);
 });
