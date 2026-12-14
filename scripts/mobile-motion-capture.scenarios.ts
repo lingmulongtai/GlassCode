@@ -1429,7 +1429,8 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
     prepare: async (driver) => {
       // On Android, ThreadSettings uses presentation="card" while `Git controls -> More` opens
       // `GitOverview`, a true draggable SheetGlassRoot formSheet (55%/90% detents + grabber).
-      // On wide tablets, Git controls is an inline header button and Commit/Branches open centered formSheets.
+      // On wide tablets, `Git controls -> More` opens the Git inspector pane, where
+      // `Branches & worktrees` opens `GitBranchesSheet`, a real centered 600dp in-window formSheet.
       if (driver.isTablet) {
         const headerNodes = await driver.dumpUi();
         const inlineGitControls = findUiNode(headerNodes, {
@@ -1440,16 +1441,24 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
           await driver.tap(inlineGitControls.bounds.cx, inlineGitControls.bounds.cy);
           await driver.sleep(550);
           const subNodes = await driver.dumpUi();
-          const tabletGitSheet =
-            findUiNode(subNodes, { textOrDesc: /^Commit, push & PR$/i }) ??
-            findUiNode(subNodes, { textOrDesc: /^Branches & worktrees$/i });
-          if (tabletGitSheet) {
-            return {
-              status: "ok",
-              targetFound: true,
-              targetDetail: `Git controls -> ${describeUiNode(tabletGitSheet)}`,
-              data: { kind: "git-sheet", target: tabletGitSheet },
-            };
+          const moreItem =
+            findUiNode(subNodes, { textOrDesc: /^More$/i }) ??
+            findUiNode(subNodes, { textOrDesc: /Commit, files, branches/i });
+          if (moreItem) {
+            await driver.tap(moreItem.bounds.cx, moreItem.bounds.cy);
+            await driver.sleep(650);
+            const inspectorNodes = await driver.dumpUi();
+            const branchesSheetTrigger =
+              findUiNode(inspectorNodes, { textOrDesc: /^Branches & worktrees$/i }) ??
+              findUiNode(inspectorNodes, { textOrDesc: /^Commit$/i });
+            if (branchesSheetTrigger) {
+              return {
+                status: "ok",
+                targetFound: true,
+                targetDetail: `Git controls -> More -> ${describeUiNode(branchesSheetTrigger)}`,
+                data: { kind: "git-sheet", target: branchesSheetTrigger },
+              };
+            }
           }
           await driver.keyevent("KEYCODE_BACK");
           await driver.sleep(350);
@@ -1567,6 +1576,10 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         const stillOpen =
           findUiNode(nodes, { textOrDesc: /^Thread settings$/i }) ||
           findUiNode(nodes, { contentDesc: /^Cancel thread settings$/i }) ||
+          findUiNode(nodes, {
+            textOrDesc: /^Branches & worktrees$/i,
+            maxX: Math.round(driver.screenSize.width * 0.72),
+          }) ||
           findUiNode(nodes, { textOrDesc: /^Commit, push & PR$/i }) ||
           findUiNode(nodes, { textOrDesc: /^Open files$/i }) ||
           findUiNode(nodes, {
@@ -1576,6 +1589,18 @@ export const MOTION_SCENARIOS: ReadonlyArray<MotionScenarioDefinition> = [
         if (!stillOpen) break;
         await driver.keyevent("KEYCODE_BACK");
         await driver.sleep(450);
+      }
+      if (driver.isTablet) {
+        const nodes = await driver.dumpUi();
+        const closeInspector = findUiNode(nodes, {
+          contentDesc: /^(?:Close|Hide) inspector|Close$/i,
+          minX: Math.round(driver.screenSize.width * 0.65),
+          maxY: Math.round(driver.screenSize.height * 0.2),
+        });
+        if (closeInspector) {
+          await driver.tap(closeInspector.bounds.cx, closeInspector.bounds.cy);
+          await driver.sleep(350);
+        }
       }
     },
   },
