@@ -1313,4 +1313,86 @@ class GlassLogicTest {
       ),
     )
   }
+
+  @Test
+  fun inScopeDirtySourceFilterRejectsSelfLaterDrawOrderAndNestedScopesEvenWithoutBounds() {
+    // Self-invalidation (e.g. output-layer promotion) never triggers in-scope dirtying even when
+    // the outer scope has no recorded snapshot display list or mapped bounds.
+    assertFalse(
+      matchesInScopeDirtySource(
+        isSameView = true,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = false,
+        consumerHasBounds = false,
+        boundsOverlap = false,
+      ),
+    )
+    // Sibling editor drawn after the glass backdrop (typing keystrokes) never dirties the backdrop.
+    assertFalse(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = true,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = false,
+        consumerHasBounds = true,
+        boundsOverlap = true,
+      ),
+    )
+    // Descendant covered by a nested feed scope never dirties outer-scope prior-sibling consumers.
+    assertFalse(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = true,
+        hasDirtyBounds = false,
+        consumerHasBounds = true,
+        boundsOverlap = true,
+      ),
+    )
+    // Real prior sibling overlapping the consumer still dirties it (with or without mapped bounds).
+    assertTrue(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = true,
+        consumerHasBounds = true,
+        boundsOverlap = true,
+      ),
+    )
+    assertTrue(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = false,
+        consumerHasBounds = true,
+        boundsOverlap = false,
+      ),
+    )
+    // Non-overlapping prior sibling with valid bounds is skipped cleanly.
+    assertFalse(
+      matchesInScopeDirtySource(
+        isSameView = false,
+        dirtySourceInsideConsumer = false,
+        consumerInsideDirtySource = false,
+        dirtySourceDrawnAfterConsumer = false,
+        dirtySourceCoveredByNestedScope = false,
+        hasDirtyBounds = true,
+        consumerHasBounds = true,
+        boundsOverlap = false,
+      ),
+    )
+  }
 }

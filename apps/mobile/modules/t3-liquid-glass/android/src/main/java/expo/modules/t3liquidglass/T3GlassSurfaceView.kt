@@ -772,6 +772,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var removeStyleListener: (() -> Unit)? = null
   private var wallpaperConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   private var contentConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
+  private var lastSyncedConsumerVisible: Boolean = false
 
   private fun cancelPendingOutputLayerPromotion() {
     if (!outputLayerPromotePending) return
@@ -816,10 +817,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private fun isConsumerVisible(): Boolean =
-    isAttachedToWindow && isShown && windowVisibility == View.VISIBLE
+    isAttachedToWindow && isShown && windowVisibility == View.VISIBLE && width > 0 && height > 0
 
   private fun syncConsumerVisibility() {
     val visible = isConsumerVisible()
+    val becameVisible = !lastSyncedConsumerVisible && visible
+    lastSyncedConsumerVisible = visible
+    if (becameVisible && backdropChannel.samplesContent) {
+      cachedLensValid = false
+      cachedOutputValid = false
+    }
     wallpaperConsumer?.setVisible(visible)
     contentConsumer?.setVisible(visible)
   }
@@ -1063,6 +1070,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     cachedEffectValid = false
     cachedRenderEffect = null
     cachedOutputValid = false
+    if (w <= 0 || h <= 0) {
+      cancelPendingOutputLayerPromotion()
+      clearCachedOutputLayer()
+    }
+    syncConsumerVisibility()
     invalidate()
   }
 
@@ -1145,6 +1157,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     wallpaperConsumer = null
     contentConsumer?.dispose()
     contentConsumer = null
+    lastSyncedConsumerVisible = false
   }
 
   private fun updatePreDrawTracking() {
@@ -1181,9 +1194,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     contentConsumer?.dispose()
     contentConsumer = null
     updatePreDrawTracking()
-    if (!isAttachedToWindow) return
-    if (backdropChannel == GlassBackdropChannel.NONE) return
+    if (!isAttachedToWindow) {
+      lastSyncedConsumerVisible = false
+      return
+    }
+    if (backdropChannel == GlassBackdropChannel.NONE) {
+      lastSyncedConsumerVisible = false
+      return
+    }
     val visible = isConsumerVisible()
+    lastSyncedConsumerVisible = visible
     wallpaperConsumer = T3GlassBackdropRegistry.wallpaper.registerConsumer(
       visible = visible,
       consumerView = this,
@@ -1431,7 +1451,10 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       val wallpaperVersion = if (hasWallpaper) wallpaperSlot.version else -1L
       val contentVersion =
         if (hasContentScopes) T3GlassBackdropRegistry.sampledScopesVersion(drawableScopes) else -1L
-      val scopeLocalVersion = if (hasPriorSiblings && outermostScope != null) outermostScope.localVersion else -1L
+      // Descendant in-scope dirtying is delivered per-consumer via notifyContentChangingBeforeDraw;
+      // only whole-scope structural changes invalidate every in-scope glass cache together.
+      val scopeLocalVersion =
+        if (hasPriorSiblings && outermostScope != null) outermostScope.structuralLocalVersion else -1L
       val styleRevision = T3GlassRuntimeState.revision
       val effectiveVeilColor =
         if (!hasContentScopes && outermostScope != null) {

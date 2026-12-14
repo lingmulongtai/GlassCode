@@ -667,6 +667,28 @@ internal fun shouldNotifyScopeBeforeDrawRole(
     notifySnapshots
   }
 
+internal fun matchesInScopeDirtySource(
+  isSameView: Boolean,
+  dirtySourceInsideConsumer: Boolean,
+  consumerInsideDirtySource: Boolean,
+  dirtySourceDrawnAfterConsumer: Boolean,
+  dirtySourceCoveredByNestedScope: Boolean,
+  hasDirtyBounds: Boolean,
+  consumerHasBounds: Boolean,
+  boundsOverlap: Boolean,
+): Boolean {
+  if (
+    isSameView ||
+    dirtySourceInsideConsumer ||
+    consumerInsideDirtySource ||
+    dirtySourceDrawnAfterConsumer ||
+    dirtySourceCoveredByNestedScope
+  ) {
+    return false
+  }
+  return !hasDirtyBounds || !consumerHasBounds || boundsOverlap
+}
+
 internal fun shouldNotifyScopeSnapshotConsumer(
   visible: Boolean,
   needsScopeSnapshot: Boolean,
@@ -965,8 +987,9 @@ object T3GlassBackdropRegistry {
       scope: View,
       dirtySource: View?,
       snapshotOnly: Boolean,
+      hasDirtyBounds: Boolean = true,
     ): Boolean {
-      if (right <= left || bottom <= top) return false
+      if (hasDirtyBounds && (right <= left || bottom <= top)) return false
       for (entry in listeners) {
         if (!entry.visible) continue
         if (scopeWindowToken != null && entry.windowToken != null && entry.windowToken != scopeWindowToken) {
@@ -974,29 +997,42 @@ object T3GlassBackdropRegistry {
         }
         val consumer = entry.consumerView
         val insideScope = consumer != null && isDescendantOf(consumer, scope)
+        val boundsOverlap =
+          hasDirtyBounds &&
+            entry.hasBounds &&
+            left < entry.right &&
+            right > entry.left &&
+            top < entry.bottom &&
+            bottom > entry.top
         if (snapshotOnly) {
           if (!entry.needsScopeSnapshot || insideScope) continue
           if (consumer != null && isDescendantOf(scope, consumer)) continue
           if (scope is T3GlassBackdropScopeView && isExternalConsumerCoveredByNestedScope(scope, entry)) {
             continue
           }
+          if (!hasDirtyBounds || !entry.hasBounds || boundsOverlap) {
+            return true
+          }
         } else {
           if (!insideScope || !entry.needsInScopeUpdates) continue
-          if (dirtySource != null) {
-            if (
-              dirtySource === consumer ||
-              isDescendantOf(dirtySource, consumer) ||
-              isDescendantOf(consumer, dirtySource) ||
-              compareViewDrawOrder(dirtySource, consumer) > 0 ||
-              isDirtySourceCoveredByNestedScope(dirtySource, scope, consumer)
-            ) {
-              continue
+          val matches =
+            if (dirtySource != null) {
+              matchesInScopeDirtySource(
+                isSameView = dirtySource === consumer,
+                dirtySourceInsideConsumer = isDescendantOf(dirtySource, consumer),
+                consumerInsideDirtySource = isDescendantOf(consumer, dirtySource),
+                dirtySourceDrawnAfterConsumer = compareViewDrawOrder(dirtySource, consumer) > 0,
+                dirtySourceCoveredByNestedScope = isDirtySourceCoveredByNestedScope(dirtySource, scope, consumer),
+                hasDirtyBounds = hasDirtyBounds,
+                consumerHasBounds = entry.hasBounds,
+                boundsOverlap = boundsOverlap,
+              )
+            } else {
+              !hasDirtyBounds || !entry.hasBounds || boundsOverlap
             }
+          if (matches) {
+            return true
           }
-        }
-        if (!entry.hasBounds) return true
-        if (left < entry.right && right > entry.left && top < entry.bottom && bottom > entry.top) {
-          return true
         }
       }
       return false

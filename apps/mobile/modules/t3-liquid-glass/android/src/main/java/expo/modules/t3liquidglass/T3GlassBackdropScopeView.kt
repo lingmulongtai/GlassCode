@@ -460,6 +460,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
         markContentDirtyForCompositingLayer()
         T3GlassBackdropRegistry.content.veilColor = value
         localVersion += 1L
+        structuralLocalVersion += 1L
         publishedSnapshotVersion += 1L
         T3GlassBackdropRegistry.content.bumpVersion()
         if (windowVisibility == View.VISIBLE && T3GlassBackdropRegistry.content.hasVisibleListeners()) {
@@ -510,6 +511,10 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
 
   @Volatile
   internal var localVersion: Long = 0L
+    private set
+
+  @Volatile
+  internal var structuralLocalVersion: Long = 0L
     private set
 
   @Volatile
@@ -719,6 +724,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       hasRecordedDisplayList = false
     }
     localVersion += 1L
+    structuralLocalVersion += 1L
     publishedSnapshotVersion += 1L
     pendingFullDirty = true
     pendingDirtySource = null
@@ -774,11 +780,9 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
         return@OnScrollChangedListener
       }
     }
-    markContentDirtyForCompositingLayer()
     val singleChangedNode = if (changedNodes.size == 1) changedNodes[0] else null
     val mappedScrollBounds =
       singleChangedNode != null &&
-        hasRecordedDisplayList &&
         publishedWindowX != Int.MIN_VALUE &&
         publishedWindowY != Int.MIN_VALUE &&
         singleChangedNode !== this &&
@@ -786,7 +790,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     val slot = T3GlassBackdropRegistry.content
     val snapshotCares =
       hasSnapshot &&
-        (!mappedScrollBounds || slot.intersectsVisibleConsumerForScope(
+        slot.intersectsVisibleConsumerForScope(
           left = dirtyBounds.left,
           top = dirtyBounds.top,
           right = dirtyBounds.right,
@@ -795,10 +799,11 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           scope = this,
           dirtySource = singleChangedNode,
           snapshotOnly = true,
-        ))
+          hasDirtyBounds = mappedScrollBounds,
+        )
     val insideCares =
       hasInside &&
-        (!mappedScrollBounds || slot.intersectsVisibleConsumerForScope(
+        slot.intersectsVisibleConsumerForScope(
           left = dirtyBounds.left,
           top = dirtyBounds.top,
           right = dirtyBounds.right,
@@ -807,8 +812,12 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           scope = this,
           dirtySource = singleChangedNode,
           snapshotOnly = false,
-        ))
+          hasDirtyBounds = mappedScrollBounds,
+        )
     if (!snapshotCares && !insideCares) return@OnScrollChangedListener
+    if (snapshotCares) {
+      markContentDirtyForCompositingLayer()
+    }
     if (insideCares) {
       localVersion += 1L
     }
@@ -901,6 +910,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     if (transformChanged) {
       updatePublishedTransform(nextState, nextKey, nextBounds, workMatrix, workMatrixValues)
       localVersion += 1L
+      structuralLocalVersion += 1L
       if (hasDisplayList) {
         publishedSnapshotVersion += 1L
       }
@@ -1015,6 +1025,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this) || T3GlassBackdropRegistry.hasVisibleInScopeListeners(this))
     ) {
       localVersion += 1L
+      structuralLocalVersion += 1L
       pendingFullDirty = true
       pendingDirtySource = null
       hasPendingDirtyBounds = false
@@ -1045,6 +1056,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this) || T3GlassBackdropRegistry.hasVisibleInScopeListeners(this))
     ) {
       localVersion += 1L
+      structuralLocalVersion += 1L
       pendingFullDirty = true
       pendingDirtySource = null
       hasPendingDirtyBounds = false
@@ -1142,21 +1154,19 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     ) {
       return
     }
-    markContentDirtyForCompositingLayer()
     val slot = T3GlassBackdropRegistry.content
     val hasSnapshot = T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)
     val hasInside = T3GlassBackdropRegistry.hasVisibleInScopeListeners(this)
     if (!hasSnapshot && !hasInside) return
 
     val mapped =
-      hasRecordedDisplayList &&
-        publishedWindowX != Int.MIN_VALUE &&
+      publishedWindowX != Int.MIN_VALUE &&
         publishedWindowY != Int.MIN_VALUE &&
         target !== this &&
         mapDescendantBoundsToWindow(target, dirtyBounds)
     val snapshotCares =
       hasSnapshot &&
-        (!mapped || slot.intersectsVisibleConsumerForScope(
+        slot.intersectsVisibleConsumerForScope(
           left = dirtyBounds.left,
           top = dirtyBounds.top,
           right = dirtyBounds.right,
@@ -1165,10 +1175,11 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           scope = this,
           dirtySource = target,
           snapshotOnly = true,
-        ))
+          hasDirtyBounds = mapped,
+        )
     val insideCares =
       hasInside &&
-        (!mapped || slot.intersectsVisibleConsumerForScope(
+        slot.intersectsVisibleConsumerForScope(
           left = dirtyBounds.left,
           top = dirtyBounds.top,
           right = dirtyBounds.right,
@@ -1177,8 +1188,12 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           scope = this,
           dirtySource = target,
           snapshotOnly = false,
-        ))
+          hasDirtyBounds = mapped,
+        )
     if (!snapshotCares && !insideCares) return
+    if (snapshotCares) {
+      markContentDirtyForCompositingLayer()
+    }
 
     if (insideCares) {
       localVersion += 1L
@@ -1226,6 +1241,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       val key = GlassTransformKey.fromMatrixValues(workMatrixValues)
       updatePublishedTransform(captureTransitionState(bounds.left, bounds.top), key, bounds, workMatrix, workMatrixValues)
       localVersion += 1L
+      structuralLocalVersion += 1L
       publishedSnapshotVersion += 1L
       slot.bumpVersion()
       if (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
@@ -1284,6 +1300,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     }
     updatePublishedTransform(nextState, nextKey, nextBounds, workMatrix, workMatrixValues)
     localVersion += 1L
+    structuralLocalVersion += 1L
     if (hasDisplayList) {
       publishedSnapshotVersion += 1L
     }
@@ -1534,6 +1551,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
         hostsWebView = nextHosts
         markContentDirtyForCompositingLayer()
         localVersion += 1L
+        structuralLocalVersion += 1L
         publishedSnapshotVersion += 1L
         slot.bumpVersion()
         if (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
