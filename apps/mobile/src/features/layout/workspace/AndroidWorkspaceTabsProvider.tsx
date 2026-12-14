@@ -5,6 +5,7 @@ import {
 } from "@react-navigation/native";
 import {
   createContext,
+  startTransition,
   use,
   useCallback,
   useEffect,
@@ -19,27 +20,22 @@ import { Platform } from "react-native";
 import {
   androidWorkspaceSettingsOpen,
   androidWorkspaceTabNavigationState,
-  isAndroidWorkspaceTabSettled,
-  shouldDispatchAndroidWorkspaceTabReset,
+  createAndroidWorkspaceTabController,
   type AndroidWorkspaceNavigationTab,
 } from "./android-workspace-tabs";
 import { useWorkspaceTabControls, WorkspaceTabsProvider } from "./WorkspaceTabsContext";
 import { workspaceTabOf } from "./workspace-tabs-state";
 
-type PendingTabIntent = {
-  readonly tab: AndroidWorkspaceNavigationTab;
-  readonly usesSplitView: boolean;
+type PendingTabHandlers = {
   readonly dispatch: (action: NavigationAction) => void;
   readonly getRootState: () => NavigationState | undefined;
 };
 
 type TabTrackAnimatorListener = (tab: AndroidWorkspaceNavigationTab) => void;
 
-const SPLIT_TAB_RESET_COALESCE_MS = 120;
-
 function createTabResetCoalescer() {
-  let pending: PendingTabIntent | null = null;
-  let dispatchedTab: AndroidWorkspaceNavigationTab | null = null;
+  const controller = createAndroidWorkspaceTabController();
+  let handlers: PendingTabHandlers | null = null;
   let cancelled = false;
   let flushTimeoutId: ReturnType<typeof setTimeout> | null = null;
   const trackAnimators = new Set<TabTrackAnimatorListener>();
@@ -51,13 +47,10 @@ function createTabResetCoalescer() {
     }
   };
   return {
-    getPending: () => pending,
-    setPending: (next: PendingTabIntent | null) => {
-      pending = next;
-    },
-    getDispatchedTab: () => dispatchedTab,
-    setDispatchedTab: (next: AndroidWorkspaceNavigationTab | null) => {
-      dispatchedTab = next;
+    controller,
+    getHandlers: () => handlers,
+    setHandlers: (next: PendingTabHandlers | null) => {
+      handlers = next;
     },
     clearFlush: () => {
       flushTimeoutId = null;
@@ -65,7 +58,6 @@ function createTabResetCoalescer() {
     cancelFlush,
     scheduleFlush: (run: () => void, delayMs = 0) => {
       if (flushTimeoutId !== null) {
-        if (delayMs === 0) return;
         clearTimeout(flushTimeoutId);
         flushTimeoutId = null;
       }
@@ -154,17 +146,10 @@ function AndroidWorkspaceRootBridge(props: {
     setCompactSettingsTab(false);
   }
   const [pendingSelection, setPendingSelection] = useState<{
+    readonly generation: number;
     readonly tab: AndroidWorkspaceNavigationTab;
     readonly usesSplitView: boolean;
-    readonly originState: NavigationState;
   } | null>(null);
-  if (
-    pendingSelection !== null &&
-    props.state !== pendingSelection.originState &&
-    isAndroidWorkspaceTabSettled(props.state, pendingSelection.tab, pendingSelection.usesSplitView)
-  ) {
-    setPendingSelection(null);
-  }
   const pendingTab = pendingSelection?.tab ?? null;
   // Single source of truth for split-view Settings visibility: entering or leaving Settings
   // updates the sidebar and overlay on frame 0 in lockstep with the native floating pill.
@@ -179,69 +164,59 @@ function AndroidWorkspaceRootBridge(props: {
 
   const flushReset = useEffectEvent(() => {
     coalescer.clearFlush();
-    const intent = coalescer.getPending();
-    if (!intent) return;
-    const rootState = intent.getRootState();
-    if (!rootState) {
-      coalescer.setPending(null);
-      coalescer.setDispatchedTab(null);
+    const activeHandlers = coalescer.getHandlers();
+    if (!activeHandlers) return;
+    const rootState = activeHandlers.getRootState();
+    const decision = coalescer.controller.prepareFlush(rootState);
+    if (decision.kind === "skip") return;
+    if (decision.kind === "clear") {
+      coalescer.setHandlers(null);
       setPendingSelection(null);
       return;
     }
-    const inFlightTab = coalescer.getDispatchedTab();
-    const supersedesInFlight = inFlightTab !== null && inFlightTab !== intent.tab;
-    if (
-      !supersedesInFlight &&
-      !shouldDispatchAndroidWorkspaceTabReset(rootState, intent.tab, intent.usesSplitView)
-    ) {
-      coalescer.setPending(null);
-      coalescer.setDispatchedTab(null);
-      setPendingSelection(null);
-      return;
-    }
-    const targetNavTab: AndroidWorkspaceNavigationTab =
-      !intent.usesSplitView && intent.tab === "settings" ? "threads" : intent.tab;
-    coalescer.setDispatchedTab(intent.tab);
-    intent.dispatch({
+    const resetAction = {
       ...CommonActions.reset(
-        androidWorkspaceTabNavigationState(rootState, targetNavTab, intent.usesSplitView),
+        androidWorkspaceTabNavigationState(
+          rootState!,
+          decision.targetNavTab,
+          decision.intent.usesSplitView,
+        ),
       ),
       target: key,
+    };
+    // Dispatch inside a transition so rapid subsequent taps can interrupt heavy destination mounts
+    // (e.g. Settings/Environments) instead of blocking the JS thread and mounting stale screens.
+    startTransition(() => {
+      activeHandlers.dispatch(resetAction);
     });
   });
 
   // Reconcile when navigation state commits so a superseded rapid-tap reset never strands the UI.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles coalesced tab switches against committed React Navigation state
   useLayoutEffect(() => {
-    const intent = coalescer.getPending();
-    if (!intent) {
-      coalescer.setDispatchedTab(null);
+    const decision = coalescer.controller.onNavigationStateCommitted(props.state);
+    if (decision.kind === "idle") return;
+    if (decision.kind === "settled") {
+      coalescer.cancelFlush();
+      coalescer.setHandlers(null);
+      setPendingSelection((current) =>
+        current !== null && current.generation <= decision.generation ? null : current,
+      );
       return;
     }
-    const inFlightTab = coalescer.getDispatchedTab();
-    if (
-      inFlightTab !== null &&
-      isAndroidWorkspaceTabSettled(props.state, inFlightTab, intent.usesSplitView)
-    ) {
-      coalescer.setDispatchedTab(null);
-    }
-    if (
-      coalescer.getDispatchedTab() === null &&
-      isAndroidWorkspaceTabSettled(props.state, intent.tab, intent.usesSplitView)
-    ) {
-      coalescer.setPending(null);
-      return;
-    }
-    coalescer.scheduleFlush(flushReset);
+    coalescer.scheduleFlush(flushReset, 0);
   }, [coalescer, props.state]);
 
   // Safety timeout: release optimistic tab selection if a route guard blocks the navigation reset.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears optimistic tab override if navigation stays blocked
   useEffect(() => {
     if (pendingSelection === null) return;
+    const activeGeneration = pendingSelection.generation;
     const timer = setTimeout(() => {
-      coalescer.setPending(null);
-      coalescer.setDispatchedTab(null);
+      if (coalescer.controller.getGeneration() !== activeGeneration) return;
+      coalescer.cancelFlush();
+      coalescer.controller.resetAll();
+      coalescer.setHandlers(null);
       setPendingSelection(null);
     }, 2_500);
     return () => clearTimeout(timer);
@@ -262,29 +237,31 @@ function AndroidWorkspaceRootBridge(props: {
     }
 
     const rootState = options.getRootState() ?? props.state;
-    const needsReset = shouldDispatchAndroidWorkspaceTabReset(
-      rootState,
+    const decision = coalescer.controller.selectTab({
       tab,
-      options.usesSplitView,
-    );
-    if (!needsReset && coalescer.getDispatchedTab() === null) {
+      usesSplitView: options.usesSplitView,
+      rootState,
+    });
+    if (decision.kind === "settled") {
       coalescer.cancelFlush();
-      coalescer.setPending(null);
+      coalescer.setHandlers(null);
       if (pendingSelection !== null) {
         setPendingSelection(null);
       }
       return;
     }
 
-    // Track the latest requested tab even when rootState looks settled while an earlier reset is in flight.
-    coalescer.setPending({
-      tab,
-      usesSplitView: options.usesSplitView,
+    // Latest tap always wins: cancel any superseded pending flush and update optimistic state immediately.
+    coalescer.setHandlers({
       dispatch: options.dispatch,
       getRootState: options.getRootState,
     });
-    setPendingSelection({ tab, usesSplitView: options.usesSplitView, originState: props.state });
-    coalescer.scheduleFlush(flushReset, options.usesSplitView ? SPLIT_TAB_RESET_COALESCE_MS : 0);
+    setPendingSelection({
+      generation: decision.intent.generation,
+      tab: decision.intent.tab,
+      usesSplitView: decision.intent.usesSplitView,
+    });
+    coalescer.scheduleFlush(flushReset, decision.delayMs);
   };
   const selectNavigationTabRef = useRef(selectNavigationTabImpl);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stable root context callback pointing at latest tab handler

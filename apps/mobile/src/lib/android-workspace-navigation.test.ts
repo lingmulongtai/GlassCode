@@ -4,9 +4,11 @@ import * as NodeURL from "node:url";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   androidWorkspaceTabNavigationState,
+  createAndroidWorkspaceTabController,
   isAndroidWorkspaceTabSettled,
   shouldDispatchAndroidWorkspaceTabReset,
   showsCompactAndroidFloatingTabs,
+  SPLIT_TAB_RESET_COALESCE_MS,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
 import { projectAndroidSettingsStackRoutes } from "../features/settings/android-settings-stack-context";
@@ -563,5 +565,102 @@ describe("Android Settings tab", () => {
       vi.doUnmock("react");
       vi.doUnmock("react-native-keyboard-controller");
     }
+  });
+
+  it("cancels superseded rapid tablet tab switches and reconciles stale Settings commits immediately", () => {
+    const controller = createAndroidWorkspaceTabController();
+    const threadOpen = withThread();
+    const homeState = apply(
+      threadOpen,
+      CommonActions.reset(androidWorkspaceTabNavigationState(threadOpen, "threads", true)),
+    );
+    const settingsState = apply(
+      homeState,
+      CommonActions.reset(androidWorkspaceTabNavigationState(homeState, "settings", true)),
+    );
+
+    // 1. Rapid GitHub -> Settings -> Chats before coalesce expires: only the final Chats intent dispatches.
+    const tapGithub = controller.selectTab({
+      tab: "github",
+      usesSplitView: true,
+      rootState: threadOpen,
+    });
+    expect(tapGithub.kind).toBe("pending");
+    if (tapGithub.kind === "pending") {
+      expect(tapGithub.delayMs).toBe(SPLIT_TAB_RESET_COALESCE_MS);
+    }
+
+    const tapSettings = controller.selectTab({
+      tab: "settings",
+      usesSplitView: true,
+      rootState: threadOpen,
+    });
+    expect(tapSettings.kind).toBe("pending");
+    if (tapSettings.kind === "pending" && tapGithub.kind === "pending") {
+      expect(tapSettings.intent.generation).toBeGreaterThan(tapGithub.intent.generation);
+      expect(tapSettings.intent.tab).toBe("settings");
+    }
+
+    const tapChats = controller.selectTab({
+      tab: "threads",
+      usesSplitView: true,
+      rootState: threadOpen,
+    });
+    expect(tapChats.kind).toBe("pending");
+    if (tapChats.kind === "pending") {
+      expect(tapChats.intent.tab).toBe("threads");
+    }
+
+    // Flushing dispatches only the latest destination ([Home]), never Settings/Environments.
+    const flushed = controller.prepareFlush(threadOpen);
+    expect(flushed.kind).toBe("dispatch");
+    if (flushed.kind === "dispatch") {
+      expect(flushed.targetNavTab).toBe("threads");
+    }
+    expect(controller.onNavigationStateCommitted(homeState).kind).toBe("settled");
+
+    // 2. Settings reset already dispatched when Chats is tapped: leaving Settings flushes immediately (0ms)
+    //    and a late-committing stale Settings state triggers immediate reconciliation instead of settling.
+    const secondSettings = controller.selectTab({
+      tab: "settings",
+      usesSplitView: true,
+      rootState: homeState,
+    });
+    expect(secondSettings.kind).toBe("pending");
+    const settingsFlush = controller.prepareFlush(homeState);
+    expect(settingsFlush.kind).toBe("dispatch");
+    if (settingsFlush.kind === "dispatch") {
+      expect(settingsFlush.targetNavTab).toBe("settings");
+    }
+
+    // User taps Chats before Settings finishes committing.
+    const overrideChats = controller.selectTab({
+      tab: "threads",
+      usesSplitView: true,
+      rootState: homeState,
+    });
+    expect(overrideChats.kind).toBe("pending");
+    if (overrideChats.kind === "pending") {
+      expect(overrideChats.delayMs).toBe(0);
+      expect(overrideChats.intent.tab).toBe("threads");
+    }
+
+    // Stale Settings state arrives: must NOT settle; must reconcile immediately back to Chats.
+    const staleCommit = controller.onNavigationStateCommitted(settingsState);
+    expect(staleCommit.kind).toBe("reconcile-now");
+    if (staleCommit.kind === "reconcile-now") {
+      expect(staleCommit.intent.tab).toBe("threads");
+    }
+
+    const correctiveFlush = controller.prepareFlush(settingsState);
+    expect(correctiveFlush.kind).toBe("dispatch");
+    if (correctiveFlush.kind === "dispatch") {
+      expect(correctiveFlush.targetNavTab).toBe("threads");
+    }
+
+    const finalCommit = controller.onNavigationStateCommitted(homeState);
+    expect(finalCommit.kind).toBe("settled");
+    expect(controller.getLatestIntent()).toBeNull();
+    expect(controller.getInFlightReset()).toBeNull();
   });
 });
