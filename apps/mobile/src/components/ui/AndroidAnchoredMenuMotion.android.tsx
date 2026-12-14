@@ -188,24 +188,28 @@ export function AndroidAnchoredMenuContent(props: { readonly children: ReactNode
   const frameHeight = motion?.frameHeight ?? fallbackNumber;
   const targetWidth = motion?.targetWidth ?? fallbackNumber;
   const targetHeight = motion?.targetHeight ?? fallbackNumber;
-  const pinX = motion?.pinX ?? fallbackNumber;
   const pinY = motion?.pinY ?? fallbackNumber;
   const contentOpacity = motion?.contentOpacity ?? fallbackOpacity;
   const contentOffsetX = motion?.contentOffsetX ?? fallbackNumber;
   const contentOffsetY = motion?.contentOffsetY ?? fallbackNumber;
 
+  // Keep left-aligned menu rows flush to the clip's left edge (translateX = 0) so icons and
+  // labels always reveal together rather than clipping icons off the left while right-anchored menus grow.
   const pinAnimatedStyle = useAnimatedStyle(() => {
-    const translateX = pinX.value === 0 ? 0 : (frameWidth.value - targetWidth.value) * pinX.value;
     const translateY = pinY.value === 0 ? 0 : (frameHeight.value - targetHeight.value) * pinY.value;
     return {
-      transform: [{ translateX }, { translateY }],
+      transform: [{ translateX: 0 }, { translateY }],
     };
   });
 
-  const contentRevealStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity.value,
-    transform: [{ translateX: contentOffsetX.value }, { translateY: contentOffsetY.value }],
-  }));
+  const contentRevealStyle = useAnimatedStyle(() => {
+    const widthRatio = targetWidth.value > 0 ? frameWidth.value / targetWidth.value : 1;
+    const widthGate = Math.max(0, Math.min(1, (widthRatio - 0.62) / 0.3));
+    return {
+      opacity: contentOpacity.value * widthGate,
+      transform: [{ translateX: contentOffsetX.value }, { translateY: contentOffsetY.value }],
+    };
+  });
 
   const handleLayout = (event?: LayoutChangeEvent) => {
     const height = event?.nativeEvent?.layout?.height;

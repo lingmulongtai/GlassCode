@@ -246,6 +246,16 @@ vi.mock("react-native-reanimated", () => {
     );
     setAttr("data-opacity", typeof flat.opacity === "number" ? String(flat.opacity) : undefined);
     setAttr("data-has-scale", hasScaleTransform(flat.transform) ? "true" : "false");
+    const translateXEntry = Array.isArray(flat.transform)
+      ? flat.transform.find(
+          (entry): entry is { readonly translateX: number } =>
+            typeof entry === "object" && entry !== null && "translateX" in entry,
+        )
+      : undefined;
+    setAttr(
+      "data-translate-x",
+      translateXEntry !== undefined ? String(translateXEntry.translateX) : undefined,
+    );
   }
 
   return {
@@ -1088,4 +1098,22 @@ it("forwards pointerEvents and notifies onOpenChange for external triggers like 
   const item = container.querySelector("[data-menu-item='squash']") as HTMLButtonElement;
   act(() => item.click());
   expect(onOpenChange).toHaveBeenLastCalledWith(false);
+});
+
+it("keeps top-right menu row content pinned without negative horizontal shift so icons never clip off", () => {
+  harness.anchorRect = { x: 340, y: 46, width: 48, height: 48 };
+  const { container } = mountMenu(
+    <AndroidAnchoredMenu actions={[{ id: "files", title: "Open files" }]}>
+      <span>More</span>
+    </AndroidAnchoredMenu>,
+  );
+
+  const trigger = container.querySelector("button") as HTMLButtonElement;
+  act(() => trigger.click());
+
+  const translatedNodes = [...container.querySelectorAll("[data-translate-x]")];
+  expect(translatedNodes.length).toBeGreaterThan(0);
+  for (const node of translatedNodes) {
+    expect(Number(node.getAttribute("data-translate-x"))).toBe(0);
+  }
 });
