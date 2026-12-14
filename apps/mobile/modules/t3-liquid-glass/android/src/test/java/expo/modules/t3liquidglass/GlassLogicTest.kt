@@ -947,4 +947,136 @@ class GlassLogicTest {
     assertTrue(GlassCornerRadiiPx(0f, 0f, 0f, 0f).isRectangular)
     assertFalse(GlassCornerRadiiPx(0f, 12f, 0f, 0f).isRectangular)
   }
+
+  @Test
+  fun backdropScrollContainerExcludesTextViewsAndClampsFadeDuration() {
+    assertFalse(
+      isBackdropScrollContainer(
+        isTextView = true,
+        isPlatformScrollView = false,
+        scrollX = 0,
+        scrollY = 48,
+        className = "expo.modules.t3composereditor.SelectionAwareEditText",
+      ),
+    )
+    assertTrue(
+      isBackdropScrollContainer(
+        isTextView = false,
+        isPlatformScrollView = true,
+        scrollX = 0,
+        scrollY = 0,
+        className = "com.facebook.react.views.scroll.ReactScrollView",
+      ),
+    )
+    assertTrue(
+      isBackdropScrollContainer(
+        isTextView = false,
+        isPlatformScrollView = false,
+        scrollX = 0,
+        scrollY = 0,
+        className = "androidx.recyclerview.widget.RecyclerView",
+      ),
+    )
+    assertFalse(
+      isBackdropScrollContainer(
+        isTextView = false,
+        isPlatformScrollView = false,
+        scrollX = 0,
+        scrollY = 0,
+        className = "com.facebook.react.views.view.ReactViewGroup",
+      ),
+    )
+
+    assertEquals(1, clampBackdropScrollBarFadeDuration(250))
+    assertEquals(1, clampBackdropScrollBarFadeDuration(1))
+    assertEquals(0, clampBackdropScrollBarFadeDuration(0))
+  }
+
+  @Test
+  fun dirtyBoundsTargetWalksUpFromCollapsedZeroSizeDescendant() {
+    class FakeViewNode(
+      val width: Int,
+      val height: Int,
+      val parent: FakeViewNode? = null,
+    )
+
+    val scope = FakeViewNode(1080, 2400)
+    val bubbleContainer = FakeViewNode(126, 126, parent = scope)
+    val collapsedGlass = FakeViewNode(0, 0, parent = bubbleContainer)
+    val emptyRootChild = FakeViewNode(0, 0, parent = scope)
+
+    assertEquals(
+      bubbleContainer,
+      resolveNonEmptyDirtyBoundsTarget(
+        target = collapsedGlass,
+        root = scope,
+        hasArea = { it.width > 0 && it.height > 0 },
+        parentOf = { it.parent },
+      ),
+    )
+    assertEquals(
+      bubbleContainer,
+      resolveNonEmptyDirtyBoundsTarget(
+        target = bubbleContainer,
+        root = scope,
+        hasArea = { it.width > 0 && it.height > 0 },
+        parentOf = { it.parent },
+      ),
+    )
+    assertEquals(
+      null,
+      resolveNonEmptyDirtyBoundsTarget(
+        target = emptyRootChild,
+        root = scope,
+        hasArea = { it.width > 0 && it.height > 0 },
+        parentOf = { it.parent },
+      ),
+    )
+  }
+
+  @Test
+  fun scopeBeforeDrawRoleSeparatesInScopeAndExternalSnapshotConsumers() {
+    // In-scope-only invalidation must never invalidate external snapshot consumers (e.g. top header).
+    assertFalse(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = false,
+        notifySnapshots = false,
+        notifyInScope = true,
+        needsInScopeUpdates = false,
+      ),
+    )
+    assertTrue(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = true,
+        notifySnapshots = false,
+        notifyInScope = true,
+        needsInScopeUpdates = true,
+      ),
+    )
+    assertFalse(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = true,
+        notifySnapshots = false,
+        notifyInScope = true,
+        needsInScopeUpdates = false,
+      ),
+    )
+    // Snapshot-only recording notifies external consumers without forcing redundant in-scope updates.
+    assertTrue(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = false,
+        notifySnapshots = true,
+        notifyInScope = false,
+        needsInScopeUpdates = false,
+      ),
+    )
+    assertFalse(
+      shouldNotifyScopeBeforeDrawRole(
+        consumerInsideScope = true,
+        notifySnapshots = true,
+        notifyInScope = false,
+        needsInScopeUpdates = true,
+      ),
+    )
+  }
 }

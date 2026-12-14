@@ -639,6 +639,18 @@ internal fun computeSampledScopesVersion(scopeVersions: List<Long>): Long {
   return if (acc == -1L) 0L else acc
 }
 
+internal fun shouldNotifyScopeBeforeDrawRole(
+  consumerInsideScope: Boolean,
+  notifySnapshots: Boolean,
+  notifyInScope: Boolean,
+  needsInScopeUpdates: Boolean,
+): Boolean =
+  if (consumerInsideScope) {
+    notifyInScope && needsInScopeUpdates
+  } else {
+    notifySnapshots
+  }
+
 internal fun shouldNotifyScopeSnapshotConsumer(
   visible: Boolean,
   needsScopeSnapshot: Boolean,
@@ -945,7 +957,8 @@ object T3GlassBackdropRegistry {
               dirtySource === consumer ||
               isDescendantOf(dirtySource, consumer) ||
               isDescendantOf(consumer, dirtySource) ||
-              compareViewDrawOrder(dirtySource, consumer) > 0
+              compareViewDrawOrder(dirtySource, consumer) > 0 ||
+              isDirtySourceCoveredByNestedScope(dirtySource, scope, consumer)
             ) {
               continue
             }
@@ -1365,11 +1378,36 @@ object T3GlassBackdropRegistry {
       bounds.bottom > entryTop
   }
 
+  internal fun isDirtySourceCoveredByNestedScope(
+    dirtySource: View,
+    outerScope: View,
+    consumer: View,
+  ): Boolean {
+    var current: View? = dirtySource
+    while (current != null && current !== outerScope) {
+      if (
+        current is T3GlassBackdropScopeView &&
+        current.active &&
+        !current.hostsWebView &&
+        !isDescendantOf(consumer, current) &&
+        !isDescendantOf(current, consumer) &&
+        compareViewDrawOrder(current, consumer) <= 0
+      ) {
+        return true
+      }
+      current = current.parent as? View
+    }
+    return false
+  }
+
   internal fun notifyContentChangingBeforeDraw(
     scope: T3GlassBackdropScopeView,
     dirtySource: View? = null,
     dirtyBounds: GlassIntRect? = null,
+    notifySnapshots: Boolean = true,
+    notifyInScope: Boolean = true,
   ) {
+    if (!notifySnapshots && !notifyInScope) return
     val scopeToken = scope.windowToken
     val scopeBounds = scope.publishedWindowBounds
     content.notifyBeforeDraw(dirtySource = dirtySource) { entry ->
@@ -1400,17 +1438,28 @@ object T3GlassBackdropRegistry {
       ) {
         return@notifyBeforeDraw false
       }
-      val consumer = entry.consumerView ?: return@notifyBeforeDraw true
+      val consumer = entry.consumerView ?: return@notifyBeforeDraw notifySnapshots
       if (dirtySource === consumer || isDescendantOf(scope, consumer)) {
         return@notifyBeforeDraw false
       }
-      if (isDescendantOf(consumer, scope)) {
-        if (!entry.needsInScopeUpdates) return@notifyBeforeDraw false
+      val consumerInside = isDescendantOf(consumer, scope)
+      if (
+        !shouldNotifyScopeBeforeDrawRole(
+          consumerInsideScope = consumerInside,
+          notifySnapshots = notifySnapshots,
+          notifyInScope = notifyInScope,
+          needsInScopeUpdates = entry.needsInScopeUpdates,
+        )
+      ) {
+        return@notifyBeforeDraw false
+      }
+      if (consumerInside) {
         if (dirtySource != null) {
           if (
             isDescendantOf(dirtySource, consumer) ||
             isDescendantOf(consumer, dirtySource) ||
-            compareViewDrawOrder(dirtySource, consumer) > 0
+            compareViewDrawOrder(dirtySource, consumer) > 0 ||
+            isDirtySourceCoveredByNestedScope(dirtySource, scope, consumer)
           ) {
             return@notifyBeforeDraw false
           }
