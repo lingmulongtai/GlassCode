@@ -302,20 +302,35 @@ internal fun mapPoint3x3(m: FloatArray, x: Float, y: Float, out: FloatArray): Bo
 
 internal fun computeTransformedWindowBounds(m: FloatArray, width: Float, height: Float): GlassIntRect {
   if (width <= 0f || height <= 0f) return GlassIntRect()
-  val pt = FloatArray(2)
-  var minX = Float.POSITIVE_INFINITY
-  var minY = Float.POSITIVE_INFINITY
-  var maxX = Float.NEGATIVE_INFINITY
-  var maxY = Float.NEGATIVE_INFINITY
-  val xs = floatArrayOf(0f, width, width, 0f)
-  val ys = floatArrayOf(0f, 0f, height, height)
-  for (idx in 0 until 4) {
-    if (!mapPoint3x3(m, xs[idx], ys[idx], pt)) return GlassIntRect()
-    minX = min(minX, pt[0])
-    minY = min(minY, pt[1])
-    maxX = max(maxX, pt[0])
-    maxY = max(maxY, pt[1])
-  }
+  val m0 = m[0]; val m1 = m[1]; val m2 = m[2]
+  val m3 = m[3]; val m4 = m[4]; val m5 = m[5]
+  val m6 = m[6]; val m7 = m[7]; val m8 = m[8]
+
+  // Unrolled 4-corner perspective projection avoids per-frame array allocations in OnPreDraw.
+  val w0 = m8
+  if (!w0.isFinite() || abs(w0) < GLASS_MIN_INVERTIBLE_DET) return GlassIntRect()
+  val x0 = m2 / w0
+  val y0 = m5 / w0
+
+  val w1 = m6 * width + m8
+  if (!w1.isFinite() || abs(w1) < GLASS_MIN_INVERTIBLE_DET) return GlassIntRect()
+  val x1 = (m0 * width + m2) / w1
+  val y1 = (m3 * width + m5) / w1
+
+  val w2 = m6 * width + m7 * height + m8
+  if (!w2.isFinite() || abs(w2) < GLASS_MIN_INVERTIBLE_DET) return GlassIntRect()
+  val x2 = (m0 * width + m1 * height + m2) / w2
+  val y2 = (m3 * width + m4 * height + m5) / w2
+
+  val w3 = m7 * height + m8
+  if (!w3.isFinite() || abs(w3) < GLASS_MIN_INVERTIBLE_DET) return GlassIntRect()
+  val x3 = (m1 * height + m2) / w3
+  val y3 = (m4 * height + m5) / w3
+
+  val minX = min(min(x0, x1), min(x2, x3))
+  val minY = min(min(y0, y1), min(y2, y3))
+  val maxX = max(max(x0, x1), max(x2, x3))
+  val maxY = max(max(y0, y1), max(y2, y3))
   if (!minX.isFinite() || !minY.isFinite() || !maxX.isFinite() || !maxY.isFinite()) {
     return GlassIntRect()
   }

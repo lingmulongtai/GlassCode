@@ -691,4 +691,48 @@ class GlassLogicTest {
     // When the pane cannot draw, the nested feed scope still backs the header.
     assertEquals(listOf(feed), select(header) { it !== pane })
   }
+
+  @Test
+  fun scrollTrackerIgnoresExternalScrollsAndDetectsInScopeScrollChanges() {
+    class FakeScrollNode(
+      val scrollable: Boolean,
+      var inScope: Boolean = true,
+      var scrollX: Int = 0,
+      var scrollY: Int = 0,
+      var firstChildTop: Int = 0,
+      var firstChildLeft: Int = 0,
+    )
+
+    val tracker = GlassScrollTracker<FakeScrollNode>(
+      isScrollable = { it.scrollable },
+      isStillInScope = { it.inScope },
+      scrollXOf = { it.scrollX },
+      scrollYOf = { it.scrollY },
+      firstChildTopOf = { it.firstChildTop },
+      firstChildLeftOf = { it.firstChildLeft },
+    )
+    val feedScroll = FakeScrollNode(scrollable = true)
+    val plainChild = FakeScrollNode(scrollable = false)
+    tracker.observeNode(plainChild)
+    tracker.observeNode(feedScroll)
+    assertEquals(1, tracker.trackedCount)
+
+    // Unrelated sibling scroll (e.g. composer EditText) does not change feedScroll's offsets.
+    assertFalse(tracker.consumeScrollChange())
+
+    // Scrolling the feed inside the scope triggers one update, then settles.
+    feedScroll.scrollY = 240
+    assertTrue(tracker.consumeScrollChange())
+    assertFalse(tracker.consumeScrollChange())
+
+    // RecyclerView-style child-top shifts are also detected.
+    feedScroll.firstChildTop = -48
+    assertTrue(tracker.consumeScrollChange())
+    assertFalse(tracker.consumeScrollChange())
+
+    // Detached scroll views are pruned automatically.
+    feedScroll.inScope = false
+    assertFalse(tracker.consumeScrollChange())
+    assertEquals(0, tracker.trackedCount)
+  }
 }

@@ -12,6 +12,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.webkit.WebView
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import androidx.annotation.RequiresApi
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
@@ -19,6 +21,80 @@ import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
+
+internal data class ScrollOffsetSnapshot(
+  var scrollX: Int,
+  var scrollY: Int,
+  var firstChildTop: Int,
+  var firstChildLeft: Int,
+)
+
+/**
+ * Tracks scrollable descendants inside one backdrop scope so window-wide
+ * ViewTreeObserver.OnScrollChangedListener callbacks from sibling editors or other panes
+ * do not force full-screen content RenderNode re-records on every keystroke.
+ */
+internal class GlassScrollTracker<TNode : Any>(
+  private val isScrollable: (TNode) -> Boolean,
+  private val isStillInScope: (TNode) -> Boolean,
+  private val scrollXOf: (TNode) -> Int,
+  private val scrollYOf: (TNode) -> Int,
+  private val firstChildTopOf: (TNode) -> Int,
+  private val firstChildLeftOf: (TNode) -> Int,
+) {
+  private val tracked = WeakHashMap<TNode, ScrollOffsetSnapshot>()
+
+  val trackedCount: Int
+    get() = tracked.size
+
+  fun observeNode(node: TNode) {
+    if (!isScrollable(node)) return
+    if (!tracked.containsKey(node)) {
+      tracked[node] = ScrollOffsetSnapshot(
+        scrollX = scrollXOf(node),
+        scrollY = scrollYOf(node),
+        firstChildTop = firstChildTopOf(node),
+        firstChildLeft = firstChildLeftOf(node),
+      )
+    }
+  }
+
+  fun consumeScrollChange(): Boolean {
+    if (tracked.isEmpty()) return false
+    var changed = false
+    val iterator = tracked.entries.iterator()
+    while (iterator.hasNext()) {
+      val entry = iterator.next()
+      val node = entry.key
+      if (!isStillInScope(node)) {
+        iterator.remove()
+        continue
+      }
+      val snap = entry.value
+      val sx = scrollXOf(node)
+      val sy = scrollYOf(node)
+      val top = firstChildTopOf(node)
+      val left = firstChildLeftOf(node)
+      if (
+        sx != snap.scrollX ||
+        sy != snap.scrollY ||
+        top != snap.firstChildTop ||
+        left != snap.firstChildLeft
+      ) {
+        snap.scrollX = sx
+        snap.scrollY = sy
+        snap.firstChildTop = top
+        snap.firstChildLeft = left
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  fun clear() {
+    tracked.clear()
+  }
+}
 
 internal class GlassWebViewTracker<TNode : Any>(
   private val isWebView: (TNode) -> Boolean,
@@ -28,6 +104,7 @@ internal class GlassWebViewTracker<TNode : Any>(
   private val childCountOf: (TNode) -> Int,
   private val childAt: (TNode, Int) -> TNode?,
   private val onWebViewDiscovered: (TNode) -> Unit = {},
+  private val onNodeVisited: (TNode) -> Unit = {},
 ) {
   private val trackedChildCounts = WeakHashMap<TNode, Int>()
   private val trackedWebViews = Collections.newSetFromMap(WeakHashMap<TNode, Boolean>())
@@ -54,6 +131,7 @@ internal class GlassWebViewTracker<TNode : Any>(
   fun onDescendantInvalidated(root: TNode, target: TNode) {
     var current: TNode? = target
     while (current != null && current !== root) {
+      onNodeVisited(current)
       if (isWebView(current)) {
         registerWebView(current)
       }
@@ -105,6 +183,7 @@ internal class GlassWebViewTracker<TNode : Any>(
 
   private fun scanSubtree(node: TNode, forceFull: Boolean) {
     subtreeScanCount += 1
+    onNodeVisited(node)
     if (isWebView(node)) {
       registerWebView(node)
       return
@@ -118,6 +197,7 @@ internal class GlassWebViewTracker<TNode : Any>(
     trackedChildCounts[node] = count
     for (i in 0 until count) {
       val child = childAt(node, i) ?: continue
+      onNodeVisited(child)
       if (isWebView(child)) {
         registerWebView(child)
         continue
@@ -269,6 +349,22 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       }
     }
 
+  private fun isScrollableDescendant(view: View): Boolean {
+    if (view is ScrollView || view is HorizontalScrollView) return true
+    if (view.scrollX != 0 || view.scrollY != 0) return true
+    val name = view.javaClass.name
+    return name.contains("ScrollView") || name.contains("RecyclerView") || name.contains("ViewPager")
+  }
+
+  private val scrollTracker: GlassScrollTracker<View> = GlassScrollTracker(
+    isScrollable = { isScrollableDescendant(it) },
+    isStillInScope = { it === this || isViewInsideScope(it) },
+    scrollXOf = { it.scrollX },
+    scrollYOf = { it.scrollY },
+    firstChildTopOf = { (it as? ViewGroup)?.takeIf { g -> g.childCount > 0 }?.getChildAt(0)?.top ?: 0 },
+    firstChildLeftOf = { (it as? ViewGroup)?.takeIf { g -> g.childCount > 0 }?.getChildAt(0)?.left ?: 0 },
+  )
+
   private val webViewTracker: GlassWebViewTracker<View> = GlassWebViewTracker(
     isWebView = { it is WebView },
     isVisibleAndAttached = { it.isAttachedToWindow && it.isShown },
@@ -281,6 +377,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       webView.addOnAttachStateChangeListener(webViewAttachListener)
       syncGlobalLayoutObserver()
     },
+    onNodeVisited = { node -> scrollTracker.observeNode(node) },
   )
 
   private val globalLayoutListener = ViewTreeObserver.OnGlobalLayoutListener {
@@ -352,6 +449,15 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     val hasSnapshot = T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)
     val hasInside = T3GlassBackdropRegistry.hasVisibleInScopeListeners(this)
     if (!hasSnapshot && !hasInside) return@OnScrollChangedListener
+    // Ignore window-wide scroll callbacks originating outside this scope (e.g. sibling composer EditText).
+    if (!scrollTracker.consumeScrollChange()) {
+      if (scrollTracker.trackedCount == 0) {
+        webViewTracker.resetAndScan(this)
+        if (scrollTracker.trackedCount == 0) return@OnScrollChangedListener
+      } else {
+        return@OnScrollChangedListener
+      }
+    }
     localVersion += 1L
     pendingFullDirty = true
     pendingDirtySource = null
@@ -841,6 +947,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     val shouldObserve = isAttachedToWindow && active
     if (shouldObserve) {
       webViewTracker.resetAndScan(this)
+      scrollTracker.observeNode(this)
       hostsWebView = webViewTracker.hasVisibleWebView()
       if (!observersRegistered) {
         val observer = viewTreeObserver
@@ -860,6 +967,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     } else {
       unregisterTreeObservers()
       webViewTracker.clear()
+      scrollTracker.clear()
       hostsWebView = false
       descendantInvalidatePending = false
       T3GlassBackdropRegistry.unregisterContentScope(this, scopeInvalidator, contentNode)
@@ -885,6 +993,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   override fun onDetachedFromWindow() {
     unregisterTreeObservers()
     webViewTracker.clear()
+    scrollTracker.clear()
     hostsWebView = false
     descendantInvalidatePending = false
     pendingContentRecord = false

@@ -12,6 +12,7 @@ import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Looper
 import android.util.Log
@@ -455,6 +456,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     set(value) {
       if (field == value) return
       field = value
+      styleBorderRadiusDirty = true
       updatePreDrawTracking()
       markCornerGeometryDirty()
     }
@@ -622,6 +624,14 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private val windowToViewValues = FloatArray(9)
   private val workOutline = Outline()
   private val ownStyleRadiiDp = FloatArray(4)
+  private var styleBorderRadiusDirty: Boolean = true
+  private var cachedStyleTl: Float? = null
+  private var cachedStyleTr: Float? = null
+  private var cachedStyleBr: Float? = null
+  private var cachedStyleBl: Float? = null
+  private var lastStyleReadWidth: Float = -1f
+  private var lastStyleReadHeight: Float = -1f
+  private var lastStyleReadDensity: Float = -1f
   private val priorSiblingBackdrop = GlassPriorSiblingBackdrop()
 
   private var lastDrawnTransformKey: GlassTransformKey? = null
@@ -758,20 +768,42 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private fun resolveCurrentCornerRadiiPx(w: Float, h: Float, density: Float): GlassCornerRadiiPx {
-    var styleTl: Float? = null
-    var styleTr: Float? = null
-    var styleBr: Float? = null
-    var styleBl: Float? = null
-    if (
-      followStyleBorderRadius &&
-      ReactBorderRadiusReader.readViewBorderRadiiDp(this, w, h, density, workOutline, ownStyleRadiiDp)
+    if (followStyleBorderRadius) {
+      if (
+        styleBorderRadiusDirty ||
+        w != lastStyleReadWidth ||
+        h != lastStyleReadHeight ||
+        density != lastStyleReadDensity
+      ) {
+        styleBorderRadiusDirty = false
+        lastStyleReadWidth = w
+        lastStyleReadHeight = h
+        lastStyleReadDensity = density
+        if (ReactBorderRadiusReader.readViewBorderRadiiDp(this, w, h, density, workOutline, ownStyleRadiiDp)) {
+          cachedStyleTl = ownStyleRadiiDp[0].takeIf { !it.isNaN() }
+          cachedStyleTr = ownStyleRadiiDp[1].takeIf { !it.isNaN() }
+          cachedStyleBr = ownStyleRadiiDp[2].takeIf { !it.isNaN() }
+          cachedStyleBl = ownStyleRadiiDp[3].takeIf { !it.isNaN() }
+        } else {
+          cachedStyleTl = null
+          cachedStyleTr = null
+          cachedStyleBr = null
+          cachedStyleBl = null
+        }
+        cornerRadiusTracker.observeStyleRadii(cachedStyleTl, cachedStyleTr, cachedStyleBr, cachedStyleBl)
+      }
+    } else if (
+      cachedStyleTl != null ||
+      cachedStyleTr != null ||
+      cachedStyleBr != null ||
+      cachedStyleBl != null
     ) {
-      styleTl = ownStyleRadiiDp[0].takeIf { !it.isNaN() }
-      styleTr = ownStyleRadiiDp[1].takeIf { !it.isNaN() }
-      styleBr = ownStyleRadiiDp[2].takeIf { !it.isNaN() }
-      styleBl = ownStyleRadiiDp[3].takeIf { !it.isNaN() }
+      cachedStyleTl = null
+      cachedStyleTr = null
+      cachedStyleBr = null
+      cachedStyleBl = null
+      cornerRadiusTracker.observeStyleRadii(null, null, null, null)
     }
-    cornerRadiusTracker.observeStyleRadii(styleTl, styleTr, styleBr, styleBl)
     return resolveGlassCornerRadiiPx(
       widthPx = w,
       heightPx = h,
@@ -781,12 +813,30 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
       propTopRightDp = topRightRadiusDp,
       propBottomRightDp = bottomRightRadiusDp,
       propBottomLeftDp = bottomLeftRadiusDp,
-      styleTopLeftDp = styleTl,
-      styleTopRightDp = styleTr,
-      styleBottomRightDp = styleBr,
-      styleBottomLeftDp = styleBl,
+      styleTopLeftDp = cachedStyleTl,
+      styleTopRightDp = cachedStyleTr,
+      styleBottomRightDp = cachedStyleBr,
+      styleBottomLeftDp = cachedStyleBl,
       preferPropOverStyle = cornerRadiusTracker.preferPropOverStyle,
     )
+  }
+
+  @Suppress("DEPRECATION")
+  override fun setBackgroundDrawable(background: Drawable?) {
+    super.setBackgroundDrawable(background)
+    styleBorderRadiusDirty = true
+  }
+
+  override fun invalidateDrawable(drawable: Drawable) {
+    if (drawable === background) {
+      styleBorderRadiusDirty = true
+    }
+    super.invalidateDrawable(drawable)
+  }
+
+  override fun onRtlPropertiesChanged(layoutDirection: Int) {
+    super.onRtlPropertiesChanged(layoutDirection)
+    styleBorderRadiusDirty = true
   }
 
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
@@ -904,6 +954,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
+    styleBorderRadiusDirty = true
     cachedLensValid = false
     cachedEffectValid = false
     cachedRenderEffect = null
@@ -928,6 +979,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    styleBorderRadiusDirty = true
     lastDrawnTransformKey = null
     lastDrawnWindowBounds = GlassIntRect()
     lastDrawnAlphaQuantized = -1
