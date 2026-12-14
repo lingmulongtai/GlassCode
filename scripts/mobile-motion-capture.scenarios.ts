@@ -799,6 +799,7 @@ export function analyzeGlassLogcat(
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
+    if (line.includes("AccessibilityNodeInfoDumper")) continue;
     if (!LOGCAT_KEEP_PATTERN.test(line)) continue;
     matchedLines.push(line);
 
