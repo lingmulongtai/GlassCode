@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -44,7 +45,28 @@ internal fun clampBackdropScrollBarFadeDuration(currentDurationMs: Int): Int =
 internal const val MAX_BACKDROP_SCOPE_LAYER_WIDTH = 2048
 internal const val MAX_BACKDROP_SCOPE_LAYER_HEIGHT = 3200
 internal const val MAX_BACKDROP_SCOPE_LAYER_PIXELS = 4_800_000L
-internal const val CONTENT_LAYER_SETTLE_DELAY_MS = 120L
+// Strictly shorter than T3GlassSurfaceView.OUTPUT_LAYER_SETTLE_DELAY_MS so T3GlassContent
+// promotes before glass output layers and never triggers a second downstream flush storm.
+internal const val CONTENT_LAYER_SETTLE_DELAY_MS = 32L
+internal const val CONTENT_LAYER_BURST_WINDOW_MS = 120L
+
+internal fun shouldKeepBackdropScopeCompositingLayerDuringRecord(
+  elapsedSinceLastRecordMs: Long,
+  width: Int,
+  height: Int,
+  isUnitScale: Boolean,
+  hostsWebView: Boolean,
+): Boolean =
+  elapsedSinceLastRecordMs >= CONTENT_LAYER_BURST_WINDOW_MS &&
+    shouldUseBackdropScopeCompositingLayer(
+      width = width,
+      height = height,
+      hasDisplayList = true,
+      isUnitScale = isUnitScale,
+      hostsWebView = hostsWebView,
+      pendingContentRecord = false,
+      contentDirtySinceLastRecord = false,
+    )
 
 internal fun shouldUseBackdropScopeCompositingLayer(
   width: Int,
@@ -535,6 +557,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
   private var contentLayerPromotePending = false
   private var contentDirtySinceLastRecord = true
   private var reusingDisplayListForLayerPromotion = false
+  private var lastContentRecordUptimeMs: Long = Long.MIN_VALUE
   private val scopeInvalidator: () -> Unit = { postInvalidate() }
 
   // Promote stationary contentNode to a GPU compositing layer so typing and overlay springs
@@ -1489,6 +1512,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
     pendingFullDirty = false
     hasPendingDirtyBounds = false
     hasRecordedDisplayList = false
+    lastContentRecordUptimeMs = Long.MIN_VALUE
     publishedState = ScopeTransitionState()
     publishedTransformKey = GlassTransformKey()
     publishedWindowBounds = GlassIntRect()
@@ -1586,8 +1610,25 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       super.dispatchDraw(canvas)
       return
     }
+    val nowUptimeMs = SystemClock.uptimeMillis()
+    val elapsedSinceLastRecordMs =
+      if (lastContentRecordUptimeMs == Long.MIN_VALUE) {
+        CONTENT_LAYER_BURST_WINDOW_MS
+      } else {
+        (nowUptimeMs - lastContentRecordUptimeMs).coerceAtLeast(0L)
+      }
+    val keepLayeredDuringRecord =
+      shouldKeepBackdropScopeCompositingLayerDuringRecord(
+        elapsedSinceLastRecordMs = elapsedSinceLastRecordMs,
+        width = width,
+        height = height,
+        isUnitScale = isUnitGlassScale(scaleX, scaleY),
+        hostsWebView = hostsWebView,
+      )
     cancelPendingContentLayerPromotion()
-    clearContentCompositingLayer()
+    if (!keepLayeredDuringRecord) {
+      clearContentCompositingLayer()
+    }
     slot.activeInvalidator = scopeInvalidator
     if (Color.alpha(veilColor) > 0) {
       slot.veilColor = veilColor
@@ -1609,6 +1650,7 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
       }
       recorded = node.hasDisplayList()
       if (recorded) {
+        lastContentRecordUptimeMs = nowUptimeMs
         hasRecordedDisplayList = true
         contentDirtySinceLastRecord = false
         pendingFullDirty = false
@@ -1625,13 +1667,21 @@ class T3GlassBackdropScopeView(context: Context, appContext: AppContext) : ExpoV
           workMatrix,
           workMatrixValues,
         )
+        if (keepLayeredDuringRecord) {
+          if (!contentLayerActive) {
+            node.setUseCompositingLayer(true, null)
+            contentLayerActive = true
+          }
+        }
         canvas.drawRenderNode(node)
         publishedSnapshotVersion += 1L
         slot.bumpVersion()
         if (T3GlassBackdropRegistry.hasVisibleSnapshotListeners(this)) {
           T3GlassBackdropRegistry.scheduleNotifyContentPublished(this)
         }
-        scheduleContentLayerPromotion()
+        if (!keepLayeredDuringRecord) {
+          scheduleContentLayerPromotion()
+        }
       }
     } catch (error: Exception) {
       Log.e(LOG_TAG, "Failed to record content scope RenderNode", error)

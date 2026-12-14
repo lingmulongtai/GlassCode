@@ -33,6 +33,9 @@ import kotlin.math.roundToInt
 internal const val MAX_UNSLICED_TRANSFORM_HEIGHT = 4096
 internal const val MAX_CACHED_OUTPUT_LAYER_WIDTH = 2048
 internal const val MAX_CACHED_OUTPUT_LAYER_HEIGHT = 1024
+// Strictly longer than CONTENT_LAYER_SETTLE_DELAY_MS so T3GlassContent promotes before glass
+// output layers and baking stationary glass never triggers a second downstream flush storm.
+internal const val OUTPUT_LAYER_SETTLE_DELAY_MS = 96L
 
 internal fun canCacheGlassOutputLayer(
   width: Int,
@@ -1996,8 +1999,6 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private companion object {
     const val LOG_TAG = "T3GlassSurface"
     const val SLICE_QUANTUM_PX = 128
-    // One-shot settle delay (~3 frames at 60fps) before baking stationary glass into a GPU layer.
-    const val OUTPUT_LAYER_SETTLE_DELAY_MS = 48L
     // Matches CodexBar-android ThemedTopBar.kt GlassPageHeader vertical scrim over live refracted wallpaper.
     val HEADER_SCRIM_COLORS = intArrayOf(
       Color.argb(255, 0, 0, 0),

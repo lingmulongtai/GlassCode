@@ -1395,4 +1395,48 @@ class GlassLogicTest {
       ),
     )
   }
+
+  @Test
+  fun contentLayerPromotionOrdersBeforeOutputLayerAndStaysLayeredForIsolatedRecords() {
+    assertTrue(CONTENT_LAYER_SETTLE_DELAY_MS < OUTPUT_LAYER_SETTLE_DELAY_MS)
+    // Isolated one-shot updates (e.g. composer inset settle) keep the GPU layer on the record frame
+    // so downstream glass lenses blit one cached texture instead of re-rasterizing the feed N times.
+    assertTrue(
+      shouldKeepBackdropScopeCompositingLayerDuringRecord(
+        elapsedSinceLastRecordMs = CONTENT_LAYER_BURST_WINDOW_MS,
+        width = 1080,
+        height = 2400,
+        isUnitScale = true,
+        hostsWebView = false,
+      ),
+    )
+    // Consecutive-frame scrolling bursts drop the offscreen layer until scrolling settles.
+    assertFalse(
+      shouldKeepBackdropScopeCompositingLayerDuringRecord(
+        elapsedSinceLastRecordMs = 16L,
+        width = 1080,
+        height = 2400,
+        isUnitScale = true,
+        hostsWebView = false,
+      ),
+    )
+    assertFalse(
+      shouldKeepBackdropScopeCompositingLayerDuringRecord(
+        elapsedSinceLastRecordMs = CONTENT_LAYER_BURST_WINDOW_MS,
+        width = 1080,
+        height = 2400,
+        isUnitScale = false,
+        hostsWebView = false,
+      ),
+    )
+    assertFalse(
+      shouldKeepBackdropScopeCompositingLayerDuringRecord(
+        elapsedSinceLastRecordMs = CONTENT_LAYER_BURST_WINDOW_MS,
+        width = 1080,
+        height = 2400,
+        isUnitScale = true,
+        hostsWebView = true,
+      ),
+    )
+  }
 }
