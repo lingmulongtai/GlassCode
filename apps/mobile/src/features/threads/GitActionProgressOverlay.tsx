@@ -15,11 +15,13 @@ import Animated, {
 } from "react-native-reanimated";
 import { Toast } from "../../components/ui/Toast";
 import {
-  ANDROID_TOAST_EDGE_OFFSET,
   ANDROID_TOAST_ENTER_SPRING,
+  ANDROID_TOAST_EXIT_FADE_DURATION_MS,
   ANDROID_TOAST_EXIT_SPRING,
   ANDROID_TOAST_REDUCED_ENTER_DURATION_MS,
   ANDROID_TOAST_REDUCED_EXIT_DURATION_MS,
+  computeAndroidToastClippedExit,
+  computeAndroidToastEnterOffsetY,
 } from "../../components/ui/toastMotion.android";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { MOBILE_MOTION } from "../../lib/designTokens";
@@ -72,7 +74,9 @@ export function GitActionProgressOverlay(props: {
     }
     return {
       initialValues: {
-        originY: values.targetOriginY - values.targetHeight - ANDROID_TOAST_EDGE_OFFSET,
+        originY:
+          values.targetOriginY +
+          computeAndroidToastEnterOffsetY({ origin: "top", height: values.targetHeight }),
       },
       animations: {
         originY: withSpring(values.targetOriginY, {
@@ -83,9 +87,9 @@ export function GitActionProgressOverlay(props: {
     };
   };
 
-  const androidExiting = (values: ExitAnimationsValues) => {
+  const androidOuterExiting = (values: ExitAnimationsValues) => {
     "worklet";
-    runOnJS(pulseOverlayBackdrop)(360);
+    runOnJS(pulseOverlayBackdrop)(320);
     if (reduceMotion) {
       return {
         initialValues: { opacity: 1 },
@@ -98,58 +102,98 @@ export function GitActionProgressOverlay(props: {
         },
       };
     }
+    const clippedExit = computeAndroidToastClippedExit({
+      origin: "top",
+      currentOriginY: values.currentOriginY,
+      currentHeight: values.currentHeight,
+    });
+    return {
+      initialValues: {
+        height: values.currentHeight,
+        opacity: 1,
+      },
+      animations: {
+        height: withSpring(clippedExit.targetHeight, {
+          ...ANDROID_TOAST_EXIT_SPRING,
+          reduceMotion: ReduceMotion.Never,
+        }),
+        opacity: withTiming(0, {
+          duration: ANDROID_TOAST_EXIT_FADE_DURATION_MS,
+          easing: Easing.out(Easing.quad),
+          reduceMotion: ReduceMotion.Never,
+        }),
+      },
+    };
+  };
+
+  const androidInnerExiting = (values: ExitAnimationsValues) => {
+    "worklet";
+    if (reduceMotion) {
+      return { initialValues: {}, animations: {} };
+    }
+    const clippedExit = computeAndroidToastClippedExit({
+      origin: "top",
+      currentOriginY: values.currentOriginY,
+      currentHeight: values.currentHeight,
+    });
     return {
       initialValues: { originY: values.currentOriginY },
       animations: {
-        originY: withSpring(
-          values.currentOriginY - values.currentHeight - ANDROID_TOAST_EDGE_OFFSET,
-          {
-            ...ANDROID_TOAST_EXIT_SPRING,
-            reduceMotion: ReduceMotion.Never,
-          },
-        ),
+        originY: withSpring(values.currentOriginY + clippedExit.innerRetreatY, {
+          ...ANDROID_TOAST_EXIT_SPRING,
+          reduceMotion: ReduceMotion.Never,
+        }),
       },
     };
   };
 
   return (
     <Animated.View
-      entering={
-        Platform.OS === "android"
-          ? androidEntering
-          : FadeIn.duration(MOBILE_MOTION.enter).reduceMotion(ReduceMotion.System)
-      }
       exiting={
         Platform.OS === "android"
-          ? androidExiting
+          ? androidOuterExiting
           : FadeOut.duration(MOBILE_MOTION.exit).reduceMotion(ReduceMotion.System)
       }
-      className="absolute inset-x-3 z-[100]"
+      className={
+        Platform.OS === "android"
+          ? "absolute inset-x-3 z-[100] overflow-hidden"
+          : "absolute inset-x-3 z-[100]"
+      }
       style={{ top }}
       pointerEvents="box-none"
       onAccessibilityEscape={onDismiss}
     >
-      <Toast
-        singleLine
-        message={progress.label ?? gt("Source control")}
-        description={progress.description ?? undefined}
-        tone={
-          progress.phase === "error"
-            ? "danger"
-            : progress.phase === "success"
-              ? "success"
-              : "default"
+      <Animated.View
+        entering={
+          Platform.OS === "android"
+            ? androidEntering
+            : FadeIn.duration(MOBILE_MOTION.enter).reduceMotion(ReduceMotion.System)
         }
-        busy={progress.phase === "running"}
-        action={
-          progress.prUrl
-            ? {
-                label: gt("View", { $context: "verb, opens the pull request" }),
-                onPress: handlePress,
-              }
-            : undefined
-        }
-      />
+        exiting={Platform.OS === "android" ? androidInnerExiting : undefined}
+      >
+        <Toast
+          singleLine
+          origin="top"
+          message={progress.label ?? gt("Source control")}
+          description={progress.description ?? undefined}
+          tone={
+            progress.phase === "error"
+              ? "danger"
+              : progress.phase === "success"
+                ? "success"
+                : "default"
+          }
+          busy={progress.phase === "running"}
+          action={
+            progress.prUrl
+              ? {
+                  label: gt("View", { $context: "verb, opens the pull request" }),
+                  onPress: handlePress,
+                }
+              : undefined
+          }
+        />
+      </Animated.View>
     </Animated.View>
   );
 }

@@ -88,7 +88,7 @@ export function ThreadUndoNotice(props: {
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
   return (
     <View
-      key={instance.key}
+      key={Platform.OS === "android" ? "android-undo-slot" : instance.key}
       collapsable={false}
       className="absolute z-[100]"
       style={{ bottom, ...horizontalInsets }}
@@ -98,6 +98,8 @@ export function ThreadUndoNotice(props: {
         <HostPressurePill onOpenThread={props.onOpenThread} />
       ) : (
         <Toast
+          key={instance.key}
+          origin="bottom"
           message={
             notice.action === "Settled"
               ? gt("Settled thread")

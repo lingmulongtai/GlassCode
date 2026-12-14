@@ -32,15 +32,19 @@ import { AppText } from "./AppText";
 import { Button } from "./Button";
 import { GlassSurface } from "./GlassSurface";
 import {
-  ANDROID_TOAST_EDGE_OFFSET,
   ANDROID_TOAST_ENTER_SPRING,
+  ANDROID_TOAST_EXIT_FADE_DURATION_MS,
   ANDROID_TOAST_EXIT_SPRING,
   ANDROID_TOAST_EXPAND_SPRING,
   ANDROID_TOAST_REDUCED_ENTER_DURATION_MS,
   ANDROID_TOAST_REDUCED_EXIT_DURATION_MS,
   ANDROID_TOAST_SWIPE_SPRING,
+  type AndroidToastOrigin,
   clampToastReleaseVelocity,
+  computeAndroidToastClippedExit,
+  computeAndroidToastEnterOffsetY,
   shouldDismissToastSwipe,
+  shouldSkipVerticalToastExit,
   toastSwipeDismissTarget,
 } from "./toastMotion.android";
 import { useControlTheme } from "./useControlTheme";
@@ -59,6 +63,8 @@ export type ToastProps = {
   readonly children?: ReactNode;
   readonly expanded?: boolean;
   readonly onExpandedChange?: (expanded: boolean) => void;
+  /** Edge the toast enters from and retreats toward on Android (`"bottom"` by default). */
+  readonly origin?: AndroidToastOrigin;
 } & (
   | { readonly dismissMode: "swipe"; readonly onDismiss: () => void }
   | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
@@ -337,6 +343,13 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
     reduceMotionSv.set(reduceMotion);
   }, [reduceMotion, reduceMotionSv]);
 
+  const origin: AndroidToastOrigin = props.origin ?? "bottom";
+  const { onDismiss } = props;
+  const translation = useSharedValue(0);
+  const dragStartX = useSharedValue(0);
+  const width = useSharedValue(0);
+  const swipeDismissed = useSharedValue(false);
+
   // UIKit can skip glass on a moving host; remount the surface after entry on iOS only.
   const toastEntering = (values: EntryAnimationsValues) => {
     "worklet";
@@ -354,9 +367,13 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
           },
         };
       }
+      const enterOffset = computeAndroidToastEnterOffsetY({
+        origin,
+        height: values.targetHeight,
+      });
       return {
         initialValues: {
-          originY: values.targetOriginY + values.targetHeight + ANDROID_TOAST_EDGE_OFFSET,
+          originY: values.targetOriginY + enterOffset,
         },
         animations: {
           originY: withSpring(values.targetOriginY, {
@@ -377,7 +394,21 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
 
   const androidToastExiting = (values: ExitAnimationsValues) => {
     "worklet";
-    runOnJS(pulseToastBackdrop)(360);
+    runOnJS(pulseToastBackdrop)(320);
+    if (
+      swipeDismissed.value ||
+      shouldSkipVerticalToastExit({
+        swipeTranslationX: translation.value,
+        width: width.value,
+      })
+    ) {
+      return {
+        initialValues: { opacity: 0 },
+        animations: {
+          opacity: withTiming(0, { duration: 16, reduceMotion: ReduceMotion.Never }),
+        },
+      };
+    }
     if (reduceMotion) {
       return {
         initialValues: { opacity: 1 },
@@ -390,24 +421,48 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
         },
       };
     }
+    const clippedExit = computeAndroidToastClippedExit({
+      origin,
+      currentOriginY: values.currentOriginY,
+      currentHeight: values.currentHeight,
+    });
+    const exitSpring = {
+      ...ANDROID_TOAST_EXIT_SPRING,
+      reduceMotion: ReduceMotion.Never,
+    };
     return {
-      initialValues: { originY: values.currentOriginY },
+      initialValues: {
+        originY: values.currentOriginY,
+        height: values.currentHeight,
+        opacity: 1,
+      },
       animations: {
-        originY: withSpring(
-          values.currentOriginY + values.currentHeight + ANDROID_TOAST_EDGE_OFFSET,
-          {
-            ...ANDROID_TOAST_EXIT_SPRING,
-            reduceMotion: ReduceMotion.Never,
-          },
-        ),
+        originY: withSpring(clippedExit.targetOriginY, exitSpring),
+        height: withSpring(clippedExit.targetHeight, exitSpring),
+        opacity: withTiming(0, {
+          duration: ANDROID_TOAST_EXIT_FADE_DURATION_MS,
+          easing: Easing.out(Easing.quad),
+          reduceMotion: ReduceMotion.Never,
+        }),
       },
     };
   };
 
-  const { onDismiss } = props;
-  const translation = useSharedValue(0);
-  const dragStartX = useSharedValue(0);
-  const width = useSharedValue(0);
+  const androidTopOriginInnerExiting = (values: ExitAnimationsValues) => {
+    "worklet";
+    if (origin !== "top" || reduceMotion || swipeDismissed.value) {
+      return { initialValues: {}, animations: {} };
+    }
+    return {
+      initialValues: { originY: values.currentOriginY },
+      animations: {
+        originY: withSpring(values.currentOriginY - values.currentHeight, {
+          ...ANDROID_TOAST_EXIT_SPRING,
+          reduceMotion: ReduceMotion.Never,
+        }),
+      },
+    };
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation on unmount
   useLayoutEffect(
     () => () => {
@@ -461,7 +516,10 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
                   reduceMotion: ReduceMotion.Never,
                 },
                 (finished) => {
-                  if (finished) runOnJS(onDismiss)();
+                  if (finished) {
+                    swipeDismissed.set(true);
+                    runOnJS(onDismiss)();
+                  }
                 },
               ),
             );
@@ -476,7 +534,10 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
                   reduceMotion: ReduceMotion.Never,
                 },
                 (finished) => {
-                  if (finished) runOnJS(onDismiss)();
+                  if (finished) {
+                    swipeDismissed.set(true);
+                    runOnJS(onDismiss)();
+                  }
                 },
               ),
             );
@@ -531,7 +592,16 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
       }}
     >
       <GestureDetector gesture={gesture}>
-        <Animated.View collapsable={false} entering={toastEntering} style={animatedStyle}>
+        <Animated.View
+          collapsable={false}
+          entering={toastEntering}
+          exiting={
+            Platform.OS === "android" && origin === "top"
+              ? androidTopOriginInnerExiting
+              : undefined
+          }
+          style={animatedStyle}
+        >
           {Platform.OS === "android" ? (
             // Keep the dismiss target separate so TalkBack can also focus the action button.
             <View
