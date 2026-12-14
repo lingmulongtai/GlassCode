@@ -1,7 +1,7 @@
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useCallback, useState } from "react";
-import { Platform, View } from "react-native";
+import { Platform, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -40,6 +40,7 @@ export function SettingsWidgetsRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const windowDimensions = useWindowDimensions();
   const [placed, setPlaced] = useState<ReadonlyArray<PlacedAndroidWidget>>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -130,7 +131,10 @@ export function SettingsWidgetsRouteScreen() {
                 </View>
               ) : (
                 placed.map((widget) => {
-                  const grid = estimateWidgetGridCells(widget.widthDp, widget.heightDp);
+                  const grid = estimateWidgetGridCells(widget.widthDp, widget.heightDp, {
+                    widthDp: windowDimensions.width,
+                    heightDp: windowDimensions.height,
+                  });
                   const name = widget.kind === "usage" ? gt("Subscription usage") : gt("Agents");
                   const summary = gt("{size} · {preset} · {opacity}%", {
                     size: grid.label,

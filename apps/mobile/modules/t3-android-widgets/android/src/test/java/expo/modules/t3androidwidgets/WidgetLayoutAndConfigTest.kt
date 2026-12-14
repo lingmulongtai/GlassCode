@@ -40,6 +40,11 @@ class WidgetLayoutAndConfigTest {
     assertTrue(expanded.showHeaderAllowed)
     assertTrue(expanded.twoColumnUsage)
     assertTrue(expanded.maxAgentRows in 4..6)
+
+    val pixel4x2 = WidgetLayoutClassifier.computeMetrics(360f, 224f, "regular", showHeader = true, requestedMaxRows = 6, fontScale = 1f)
+    assertTrue(pixel4x2.maxAgentRows <= 3)
+    val pixel4x2LargeFont = WidgetLayoutClassifier.computeMetrics(360f, 224f, "regular", showHeader = true, requestedMaxRows = 6, fontScale = 1.25f)
+    assertTrue(pixel4x2LargeFont.maxAgentRows <= pixel4x2.maxAgentRows)
   }
 
   @Test

@@ -46,11 +46,34 @@ export function classifyWidgetSize(widthDp: number, heightDp: number): WidgetSiz
 }
 
 /**
- * Approximates One UI / Android launcher grid cells from widget dp dimensions.
+ * Approximates Android launcher grid cells from widget dp dimensions across both denser grids
+ * (e.g. Samsung One UI ~80×86 dp cells) and taller stock grids (e.g. Pixel Launcher ~90×112 dp cells).
  */
-export function estimateWidgetGridCells(widthDp: number, heightDp: number): WidgetGridEstimate {
-  const cols = Math.max(1, Math.min(6, Math.round((Math.max(40, widthDp) + 16) / 82)));
-  const rows = Math.max(1, Math.min(6, Math.round((Math.max(40, heightDp) + 16) / 88)));
+export function estimateWidgetGridCells(
+  widthDp: number,
+  heightDp: number,
+  screen?: { readonly widthDp?: number; readonly heightDp?: number },
+): WidgetGridEstimate {
+  const w = Math.max(40, widthDp);
+  const h = Math.max(40, heightDp);
+  const screenW =
+    screen?.widthDp !== undefined && Number.isFinite(screen.widthDp) && screen.widthDp >= 300
+      ? screen.widthDp
+      : null;
+  const screenH =
+    screen?.heightDp !== undefined && Number.isFinite(screen.heightDp) && screen.heightDp >= 500
+      ? screen.heightDp
+      : null;
+  const baseColPitch = screenW !== null ? Math.max(76, Math.min(98, (screenW - 24) / 4.2)) : 88;
+  const cols = Math.max(1, Math.min(6, Math.round((w + 12) / baseColPitch)));
+  const inferredCellW = w / cols;
+  const widthRatioT = Math.max(0, Math.min(1, (inferredCellW - 80) / 10));
+  let rowPitch = 86 + widthRatioT * 26;
+  if (screenH !== null) {
+    const screenRowPitch = Math.max(82, Math.min(118, screenH * 0.122));
+    rowPitch = rowPitch * 0.65 + screenRowPitch * 0.35;
+  }
+  const rows = Math.max(1, Math.min(6, Math.round((h + 10) / rowPitch)));
   return { cols, rows, label: `${cols}×${rows}` };
 }
 
@@ -71,10 +94,12 @@ export function computeWidgetLayoutMetrics(input: {
   readonly density: WidgetDensity;
   readonly showHeader: boolean;
   readonly requestedMaxRows?: number;
+  readonly fontScale?: number;
 }): WidgetLayoutMetrics {
   const bucket = classifyWidgetSize(input.widthDp, input.heightDp);
   const compact = input.density === "compact";
   const requestedRows = input.requestedMaxRows ?? 4;
+  const fs = Math.max(0.85, Math.min(1.25, input.fontScale ?? 1));
 
   switch (bucket) {
     case "micro":
@@ -111,43 +136,61 @@ export function computeWidgetLayoutMetrics(input: {
         twoColumnUsage: false,
       };
     case "compactSquare": {
-      const baseRows = compact ? 3 : 2;
+      const paddingDp = compact ? 8 : 10;
+      const showFooterAllowed = !input.showHeader || input.heightDp >= 150;
+      const headerCost = input.showHeader ? Math.ceil(16 * fs + (compact ? 7 : 10)) : 0;
+      const footerCost = showFooterAllowed ? Math.ceil(11 * fs + 7) : 0;
+      const rowGap = compact ? 4 : 5;
+      const rowHeight = Math.ceil((compact ? 25 : 28) * fs + (compact ? 9 : 12));
+      const avail = Math.max(
+        rowHeight,
+        input.heightDp - paddingDp * 2 - headerCost - footerCost - 4,
+      );
+      const fitRows = Math.max(1, Math.min(4, Math.floor((avail + rowGap) / (rowHeight + rowGap))));
       return {
         bucket,
-        paddingDp: compact ? 8 : 10,
+        paddingDp,
         showHeaderAllowed: input.showHeader,
-        showFooterAllowed: !input.showHeader || input.heightDp >= 150,
-        maxAgentRows: Math.min(requestedRows, baseRows + (input.showHeader ? 0 : 1)),
+        showFooterAllowed,
+        maxAgentRows: Math.min(requestedRows, fitRows),
         maxUsageProviders: 2,
-        maxWindowsPerProvider: compact ? 2 : 1,
+        maxWindowsPerProvider: input.heightDp >= 148 ? 2 : 1,
         twoColumnUsage: false,
       };
     }
     case "medium": {
-      const paddingDp = compact ? 10 : 12;
-      const headerCost = input.showHeader ? (compact ? 22 : 26) : 0;
-      const footerCost = 14;
-      const rowHeight = compact ? 30 : 36;
-      const avail = Math.max(36, input.heightDp - paddingDp * 2 - headerCost - footerCost - 6);
-      const fitRows = Math.max(1, Math.min(5, Math.floor(avail / rowHeight)));
+      const paddingDp = compact ? 10 : 11;
+      const headerCost = input.showHeader ? Math.ceil(16 * fs + (compact ? 8 : 10)) : 0;
+      const footerCost = Math.ceil(11 * fs + (compact ? 7 : 9));
+      const rowGap = compact ? 4 : 6;
+      const rowHeight = Math.ceil((compact ? 25 : 28) * fs + (compact ? 9 : 13));
+      const avail = Math.max(
+        rowHeight,
+        input.heightDp - paddingDp * 2 - headerCost - footerCost - 4,
+      );
+      const fitRows = Math.max(1, Math.min(5, Math.floor((avail + rowGap) / (rowHeight + rowGap))));
       return {
         bucket,
         paddingDp,
         showHeaderAllowed: input.showHeader,
         showFooterAllowed: true,
         maxAgentRows: Math.min(requestedRows, fitRows),
-        maxUsageProviders: input.widthDp >= 280 ? 3 : 2,
-        maxWindowsPerProvider: input.heightDp >= 155 ? 2 : 1,
+        maxUsageProviders: input.widthDp >= 260 ? 4 : 2,
+        maxWindowsPerProvider: input.heightDp >= 190 ? 3 : input.heightDp >= 145 ? 2 : 1,
         twoColumnUsage: input.widthDp >= 260,
       };
     }
     case "expanded": {
-      const paddingDp = compact ? 10 : 14;
-      const headerCost = input.showHeader ? (compact ? 24 : 28) : 0;
-      const footerCost = 16;
-      const rowHeight = compact ? 32 : 38;
-      const avail = Math.max(72, input.heightDp - paddingDp * 2 - headerCost - footerCost - 8);
-      const fitRows = Math.max(2, Math.min(8, Math.floor(avail / rowHeight)));
+      const paddingDp = compact ? 10 : 12;
+      const headerCost = input.showHeader ? Math.ceil(16 * fs + (compact ? 8 : 12)) : 0;
+      const footerCost = Math.ceil(11 * fs + (compact ? 8 : 10));
+      const rowGap = compact ? 4 : 6;
+      const rowHeight = Math.ceil((compact ? 25 : 28) * fs + (compact ? 9 : 13));
+      const avail = Math.max(
+        rowHeight,
+        input.heightDp - paddingDp * 2 - headerCost - footerCost - 4,
+      );
+      const fitRows = Math.max(2, Math.min(8, Math.floor((avail + rowGap) / (rowHeight + rowGap))));
       return {
         bucket,
         paddingDp,
@@ -155,8 +198,8 @@ export function computeWidgetLayoutMetrics(input: {
         showFooterAllowed: true,
         maxAgentRows: Math.min(requestedRows, fitRows),
         maxUsageProviders: 4,
-        maxWindowsPerProvider: input.heightDp >= 280 ? 3 : 2,
-        twoColumnUsage: input.widthDp >= 280,
+        maxWindowsPerProvider: input.heightDp >= 280 ? 4 : input.heightDp >= 210 ? 3 : 2,
+        twoColumnUsage: input.widthDp >= 260,
       };
     }
   }

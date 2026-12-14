@@ -47,9 +47,11 @@ object WidgetLayoutClassifier {
     density: String,
     showHeader: Boolean,
     requestedMaxRows: Int = 4,
+    fontScale: Float = 1f,
   ): WidgetLayoutMetrics {
     val bucket = classifySize(widthDp, heightDp)
     val compact = density == "compact"
+    val fs = fontScale.coerceIn(0.85f, 1.25f)
     return when (bucket) {
       WidgetSizeBucket.MICRO -> WidgetLayoutMetrics(
         bucket = bucket,
@@ -82,43 +84,56 @@ object WidgetLayoutClassifier {
         twoColumnUsage = false,
       )
       WidgetSizeBucket.COMPACT_SQUARE -> {
-        val baseRows = if (compact) 3 else 2
+        val pad = if (compact) 8 else 10
+        val showFooter = !showHeader || heightDp >= 150f
+        val headerCost = if (showHeader) ceil(16f * fs + if (compact) 7f else 10f).toInt() else 0
+        val footerCost = if (showFooter) ceil(11f * fs + 7f).toInt() else 0
+        val rowGap = if (compact) 4 else 5
+        val rowHeight = ceil((if (compact) 25f else 28f) * fs + if (compact) 9f else 12f).toInt()
+        val avail = max(rowHeight.toFloat(), heightDp - pad * 2 - headerCost - footerCost - 4f)
+        val fitRows = max(1, min(4, floor((avail + rowGap) / (rowHeight + rowGap)).toInt()))
         WidgetLayoutMetrics(
           bucket = bucket,
-          paddingDp = if (compact) 8 else 10,
+          paddingDp = pad,
           showHeaderAllowed = showHeader,
-          showFooterAllowed = !showHeader || heightDp >= 150f,
-          maxAgentRows = min(requestedMaxRows, baseRows + if (showHeader) 0 else 1),
+          showFooterAllowed = showFooter,
+          maxAgentRows = min(requestedMaxRows, fitRows),
           maxUsageProviders = 2,
-          maxWindowsPerProvider = if (compact) 2 else 1,
+          maxWindowsPerProvider = if (heightDp >= 148f) 2 else 1,
           twoColumnUsage = false,
         )
       }
       WidgetSizeBucket.MEDIUM -> {
-        val pad = if (compact) 10 else 12
-        val headerCost = if (showHeader) (if (compact) 22 else 26) else 0
-        val footerCost = 14
-        val rowHeight = if (compact) 30 else 36
-        val avail = max(36f, heightDp - pad * 2 - headerCost - footerCost - 6)
-        val fitRows = max(1, min(5, floor(avail / rowHeight).toInt()))
+        val pad = if (compact) 10 else 11
+        val headerCost = if (showHeader) ceil(16f * fs + if (compact) 8f else 10f).toInt() else 0
+        val footerCost = ceil(11f * fs + if (compact) 7f else 9f).toInt()
+        val rowGap = if (compact) 4 else 6
+        val rowHeight = ceil((if (compact) 25f else 28f) * fs + if (compact) 9f else 13f).toInt()
+        val avail = max(rowHeight.toFloat(), heightDp - pad * 2 - headerCost - footerCost - 4f)
+        val fitRows = max(1, min(5, floor((avail + rowGap) / (rowHeight + rowGap)).toInt()))
         WidgetLayoutMetrics(
           bucket = bucket,
           paddingDp = pad,
           showHeaderAllowed = showHeader,
           showFooterAllowed = true,
           maxAgentRows = min(requestedMaxRows, fitRows),
-          maxUsageProviders = if (widthDp >= 280f) 3 else 2,
-          maxWindowsPerProvider = if (heightDp >= 155f) 2 else 1,
+          maxUsageProviders = if (widthDp >= 260f) 4 else 2,
+          maxWindowsPerProvider = when {
+            heightDp >= 190f -> 3
+            heightDp >= 145f -> 2
+            else -> 1
+          },
           twoColumnUsage = widthDp >= 260f,
         )
       }
       WidgetSizeBucket.EXPANDED -> {
-        val pad = if (compact) 10 else 14
-        val headerCost = if (showHeader) (if (compact) 24 else 28) else 0
-        val footerCost = 16
-        val rowHeight = if (compact) 32 else 38
-        val avail = max(72f, heightDp - pad * 2 - headerCost - footerCost - 8)
-        val fitRows = max(2, min(8, floor(avail / rowHeight).toInt()))
+        val pad = if (compact) 10 else 12
+        val headerCost = if (showHeader) ceil(16f * fs + if (compact) 8f else 12f).toInt() else 0
+        val footerCost = ceil(11f * fs + if (compact) 8f else 10f).toInt()
+        val rowGap = if (compact) 4 else 6
+        val rowHeight = ceil((if (compact) 25f else 28f) * fs + if (compact) 9f else 13f).toInt()
+        val avail = max(rowHeight.toFloat(), heightDp - pad * 2 - headerCost - footerCost - 4f)
+        val fitRows = max(2, min(8, floor((avail + rowGap) / (rowHeight + rowGap)).toInt()))
         WidgetLayoutMetrics(
           bucket = bucket,
           paddingDp = pad,
@@ -126,8 +141,12 @@ object WidgetLayoutClassifier {
           showFooterAllowed = true,
           maxAgentRows = min(requestedMaxRows, fitRows),
           maxUsageProviders = 4,
-          maxWindowsPerProvider = if (heightDp >= 280f) 3 else 2,
-          twoColumnUsage = widthDp >= 280f,
+          maxWindowsPerProvider = when {
+            heightDp >= 280f -> 4
+            heightDp >= 210f -> 3
+            else -> 2
+          },
+          twoColumnUsage = widthDp >= 260f,
         )
       }
     }

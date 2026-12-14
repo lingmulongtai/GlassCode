@@ -73,6 +73,7 @@ class GlassCodeAgentsGlanceWidget : GlanceAppWidget() {
         density = config.look.density,
         showHeader = config.look.showHeader,
         requestedMaxRows = config.agents.maxRows,
+        fontScale = config.look.fontScale,
       )
       val surfaceBitmap = WidgetSurfaceBitmap.renderCardSurface(widthDp, heightDp, theme)
 
@@ -99,6 +100,8 @@ class GlassCodeAgentsGlanceWidget : GlanceAppWidget() {
             config = config,
             theme = theme,
             metrics = metrics,
+            widthDp = widthDp,
+            heightDp = heightDp,
             isRefreshing = isRefreshing,
             nowMs = nowMs,
             openAppAction = openAppAction,
@@ -117,6 +120,8 @@ private fun AgentsWidgetBody(
   config: WidgetInstanceConfig,
   theme: ResolvedWidgetTheme,
   metrics: WidgetLayoutMetrics,
+  widthDp: Float,
+  heightDp: Float,
   isRefreshing: Boolean,
   nowMs: Long,
   openAppAction: Action,
@@ -179,6 +184,8 @@ private fun AgentsWidgetBody(
       config = config,
       theme = theme,
       metrics = metrics,
+      widthDp = widthDp,
+      heightDp = heightDp,
       fontScale = fontScale,
       isRefreshing = isRefreshing,
       nowMs = nowMs,
@@ -218,7 +225,7 @@ private fun AgentsEmptyState(
           text = title,
           style = TextStyle(
             color = ColorProvider(theme.foregroundColor),
-            fontSize = (13f * fontScale).sp,
+            fontSize = (13.5f * fontScale).sp,
             fontWeight = FontWeight.Bold,
           ),
           maxLines = 1,
@@ -227,18 +234,36 @@ private fun AgentsEmptyState(
         AgentsRefreshBadge(isRefreshing = isRefreshing, theme = theme, fontScale = fontScale, action = refreshAction)
       }
       Spacer(modifier = GlanceModifier.defaultWeight())
-    }
-    Text(
-      text = if (metrics.bucket == WidgetSizeBucket.MICRO) "0" else subtitle,
-      style = TextStyle(
-        color = ColorProvider(if (metrics.bucket == WidgetSizeBucket.MICRO) theme.foregroundColor else theme.secondaryColor),
-        fontSize = ((if (metrics.bucket == WidgetSizeBucket.MICRO) 18f else 12f) * fontScale).sp,
-        fontWeight = if (metrics.bucket == WidgetSizeBucket.MICRO) FontWeight.Bold else FontWeight.Normal,
-        textAlign = TextAlign.Center,
-      ),
-      maxLines = 2,
-    )
-    if (metrics.bucket == WidgetSizeBucket.MICRO) {
+      Column(
+        modifier = GlanceModifier
+          .cornerRadius(14.dp)
+          .background(ColorProvider(Color(theme.trackArgb)))
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Text(
+          text = subtitle,
+          style = TextStyle(
+            color = ColorProvider(theme.foregroundColor),
+            fontSize = (13f * fontScale).sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+          ),
+          maxLines = 2,
+        )
+      }
+      Spacer(modifier = GlanceModifier.defaultWeight())
+    } else {
+      Text(
+        text = "0",
+        style = TextStyle(
+          color = ColorProvider(theme.foregroundColor),
+          fontSize = (20f * fontScale).sp,
+          fontWeight = FontWeight.Bold,
+          textAlign = TextAlign.Center,
+        ),
+        maxLines = 1,
+      )
       Text(
         text = title,
         style = TextStyle(
@@ -247,8 +272,6 @@ private fun AgentsEmptyState(
         ),
         maxLines = 1,
       )
-    } else {
-      Spacer(modifier = GlanceModifier.defaultWeight())
     }
   }
 }
@@ -415,6 +438,8 @@ private fun AgentsCardLayout(
   config: WidgetInstanceConfig,
   theme: ResolvedWidgetTheme,
   metrics: WidgetLayoutMetrics,
+  widthDp: Float,
+  heightDp: Float,
   fontScale: Float,
   isRefreshing: Boolean,
   nowMs: Long,
@@ -423,110 +448,171 @@ private fun AgentsCardLayout(
 ) {
   val compact = config.look.density == "compact"
   val ago = WidgetLayoutClassifier.formatRelativeAgo(snapshot.publishedAt, nowMs)
+  val bodyHeightDp = (
+    heightDp -
+      metrics.paddingDp * 2f -
+      (if (metrics.showHeaderAllowed) 28f else 0f) -
+      (if (metrics.showFooterAllowed) 20f else 0f)
+    ).coerceAtLeast(48f)
+  val spaciousRows = visibleRows.isNotEmpty() && (bodyHeightDp / visibleRows.size) >= 62f
+  val wide = widthDp >= 220f
 
   Column(modifier = GlanceModifier.fillMaxSize()) {
-  if (metrics.showHeaderAllowed) {
-    Row(
-      modifier = GlanceModifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Image(
-        provider = ImageProvider(R.drawable.glasscode_widget_mark),
-        contentDescription = null,
-        modifier = GlanceModifier.size(if (compact) 14.dp else 16.dp),
-      )
-      Spacer(modifier = GlanceModifier.width(6.dp))
-      Text(
-        text = snapshot.text.title,
-        style = TextStyle(
-          color = ColorProvider(theme.foregroundColor),
-          fontSize = ((if (compact) 12f else 13f) * fontScale).sp,
-          fontWeight = FontWeight.Bold,
-        ),
-        maxLines = 1,
-      )
-      Spacer(modifier = GlanceModifier.defaultWeight())
-      if (metrics.bucket != WidgetSizeBucket.COMPACT_SQUARE) {
-        CountChips(snapshot.counts, theme, fontScale, compact = compact)
-        Spacer(modifier = GlanceModifier.width(5.dp))
-      }
-      AgentsRefreshBadge(isRefreshing = isRefreshing, theme = theme, fontScale = fontScale, action = refreshAction)
-    }
-    Spacer(modifier = GlanceModifier.height(if (compact) 5.dp else 7.dp))
-  }
-
-  Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
-    if (visibleRows.isEmpty()) {
-      Spacer(modifier = GlanceModifier.defaultWeight())
-      Text(
-        text = snapshot.text.noActiveAgents,
-        style = TextStyle(
-          color = ColorProvider(theme.secondaryColor),
-          fontSize = (12f * fontScale).sp,
-          textAlign = TextAlign.Center,
-        ),
-        maxLines = 2,
-        modifier = GlanceModifier.fillMaxWidth(),
-      )
-      Spacer(modifier = GlanceModifier.defaultWeight())
-    } else {
-      visibleRows.forEachIndexed { index, row ->
-        if (index > 0) Spacer(modifier = GlanceModifier.height(if (compact) 4.dp else 6.dp))
-        val tapAction = if (config.agents.tapAction == "openThread") {
-          WidgetDeepLinks.openAppAction(context, row.launchUrl)
-        } else {
-          openAppAction
-        }
-        AgentRowItem(
-          row = row,
-          config = config.agents,
-          theme = theme,
-          fontScale = fontScale,
-          compact = compact,
-          showStatusPill = metrics.bucket != WidgetSizeBucket.COMPACT_SQUARE,
-          nowMs = nowMs,
-          action = tapAction,
+    if (metrics.showHeaderAllowed) {
+      Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(bottom = if (compact) 4.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Image(
+          provider = ImageProvider(R.drawable.glasscode_widget_mark),
+          contentDescription = null,
+          modifier = GlanceModifier.size(if (compact) 14.dp else 16.dp),
         )
-      }
-    }
-  }
-
-  if (metrics.showFooterAllowed) {
-    Spacer(modifier = GlanceModifier.height(if (compact) 3.dp else 5.dp))
-    Row(
-      modifier = GlanceModifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      val footerText = when {
-        isRefreshing -> "Refreshing…"
-        isStale && ago.isNotBlank() -> "${snapshot.text.outOfDate} · $ago"
-        ago.isNotBlank() -> "Updated $ago"
-        else -> snapshot.text.emptyHint
-      }
-      Text(
-        text = footerText,
-        style = TextStyle(
-          color = ColorProvider(if (isStale) theme.amberDotColor else theme.secondaryColor),
-          fontSize = (9.5f * fontScale).sp,
-        ),
-        maxLines = 1,
-        modifier = GlanceModifier.defaultWeight(),
-      )
-      val hiddenCount = (totalMatchedRows - visibleRows.size).coerceAtLeast(0)
-      if (hiddenCount > 0) {
+        Spacer(modifier = GlanceModifier.width(6.dp))
         Text(
-          text = "+$hiddenCount more",
+          text = snapshot.text.title,
           style = TextStyle(
-            color = ColorProvider(theme.secondaryColor),
-            fontSize = (9.5f * fontScale).sp,
+            color = ColorProvider(theme.foregroundColor),
+            fontSize = ((if (compact) 12.5f else 14f) * fontScale).sp,
+            fontWeight = FontWeight.Bold,
           ),
           maxLines = 1,
         )
-      } else if (!metrics.showHeaderAllowed) {
+        Spacer(modifier = GlanceModifier.defaultWeight())
+        if (metrics.bucket != WidgetSizeBucket.COMPACT_SQUARE) {
+          CountChips(snapshot.counts, theme, fontScale, compact = compact)
+          Spacer(modifier = GlanceModifier.width(5.dp))
+        }
         AgentsRefreshBadge(isRefreshing = isRefreshing, theme = theme, fontScale = fontScale, action = refreshAction)
       }
     }
-  }
+
+    Column(
+      modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+      verticalAlignment = if (visibleRows.isEmpty()) Alignment.CenterVertically else Alignment.Top,
+      horizontalAlignment = if (visibleRows.isEmpty()) Alignment.CenterHorizontally else Alignment.Start,
+    ) {
+      if (visibleRows.isEmpty()) {
+        Column(
+          modifier = GlanceModifier
+            .fillMaxWidth()
+            .cornerRadius(14.dp)
+            .background(ColorProvider(Color(theme.trackArgb)))
+            .padding(horizontal = if (wide) 14.dp else 10.dp, vertical = if (heightDp >= 200f) 14.dp else 10.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+              modifier = GlanceModifier
+                .size(8.dp)
+                .cornerRadius(4.dp)
+                .background(ColorProvider(theme.greenDotColor)),
+            ) {}
+            Spacer(modifier = GlanceModifier.width(6.dp))
+            Text(
+              text = snapshot.text.noActiveAgents,
+              style = TextStyle(
+                color = ColorProvider(theme.foregroundColor),
+                fontSize = ((if (wide) 13.5f else 12f) * fontScale).sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+              ),
+              maxLines = 1,
+            )
+          }
+          Spacer(modifier = GlanceModifier.height(4.dp))
+          val secondaryLine = when {
+            snapshot.counts.done > 0 -> "${snapshot.counts.done} completed recently · ${snapshot.text.emptyHint}"
+            else -> snapshot.text.emptyHint
+          }
+          Text(
+            text = secondaryLine,
+            style = TextStyle(
+              color = ColorProvider(theme.secondaryColor),
+              fontSize = ((if (wide) 11f else 10f) * fontScale).sp,
+              textAlign = TextAlign.Center,
+            ),
+            maxLines = 2,
+          )
+          if (wide && heightDp >= 180f) {
+            Spacer(modifier = GlanceModifier.height(6.dp))
+            Text(
+              text = "0 waiting · 0 working · ${snapshot.counts.done} done",
+              style = TextStyle(
+                color = ColorProvider(theme.secondaryColor),
+                fontSize = (10f * fontScale).sp,
+                textAlign = TextAlign.Center,
+              ),
+              maxLines = 1,
+            )
+          }
+        }
+      } else {
+        visibleRows.forEachIndexed { index, row ->
+          val topGap = if (index > 0) (if (compact) 4.dp else 6.dp) else 0.dp
+          val tapAction = if (config.agents.tapAction == "openThread") {
+            WidgetDeepLinks.openAppAction(context, row.launchUrl)
+          } else {
+            openAppAction
+          }
+          Box(
+            modifier = if (spaciousRows) {
+              GlanceModifier.fillMaxWidth().defaultWeight().padding(top = topGap)
+            } else {
+              GlanceModifier.fillMaxWidth().padding(top = topGap)
+            },
+          ) {
+            AgentRowItem(
+              row = row,
+              config = config.agents,
+              theme = theme,
+              fontScale = fontScale,
+              compact = compact,
+              spacious = spaciousRows,
+              showStatusPill = metrics.bucket != WidgetSizeBucket.COMPACT_SQUARE,
+              nowMs = nowMs,
+              action = tapAction,
+            )
+          }
+        }
+      }
+    }
+
+    if (metrics.showFooterAllowed) {
+      Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(top = if (compact) 4.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        val footerText = when {
+          isRefreshing -> "Refreshing…"
+          isStale && ago.isNotBlank() -> "${snapshot.text.outOfDate} · $ago"
+          ago.isNotBlank() -> "Updated $ago"
+          else -> snapshot.text.emptyHint
+        }
+        Text(
+          text = footerText,
+          style = TextStyle(
+            color = ColorProvider(if (isStale) theme.amberDotColor else theme.secondaryColor),
+            fontSize = (10f * fontScale).sp,
+          ),
+          maxLines = 1,
+          modifier = GlanceModifier.defaultWeight(),
+        )
+        val hiddenCount = (totalMatchedRows - visibleRows.size).coerceAtLeast(0)
+        if (hiddenCount > 0) {
+          Text(
+            text = "+$hiddenCount more",
+            style = TextStyle(
+              color = ColorProvider(theme.secondaryColor),
+              fontSize = (10f * fontScale).sp,
+            ),
+            maxLines = 1,
+          )
+        } else if (!metrics.showHeaderAllowed) {
+          AgentsRefreshBadge(isRefreshing = isRefreshing, theme = theme, fontScale = fontScale, action = refreshAction)
+        }
+      }
+    }
   }
 }
 
@@ -537,33 +623,36 @@ private fun AgentRowItem(
   theme: ResolvedWidgetTheme,
   fontScale: Float,
   compact: Boolean,
+  spacious: Boolean,
   showStatusPill: Boolean,
   nowMs: Long,
   action: Action,
 ) {
   val (dotColor, bgColor) = phaseVisuals(row.phase, theme)
   Row(
-    modifier = GlanceModifier
-      .fillMaxWidth()
-      .cornerRadius(10.dp)
+    modifier = (if (spacious) GlanceModifier.fillMaxSize() else GlanceModifier.fillMaxWidth())
+      .cornerRadius(11.dp)
       .background(ColorProvider(Color(theme.trackArgb)))
       .clickable(action)
-      .padding(horizontal = if (compact) 7.dp else 9.dp, vertical = if (compact) 4.dp else 6.dp),
+      .padding(
+        horizontal = if (spacious) 11.dp else if (compact) 7.dp else 9.dp,
+        vertical = if (spacious) 9.dp else if (compact) 4.dp else 5.dp,
+      ),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Box(
       modifier = GlanceModifier
-        .size(7.dp)
+        .size(if (spacious) 8.dp else 7.dp)
         .cornerRadius(4.dp)
         .background(ColorProvider(dotColor)),
     ) {}
-    Spacer(modifier = GlanceModifier.width(7.dp))
+    Spacer(modifier = GlanceModifier.width(if (spacious) 8.dp else 7.dp))
     Column(modifier = GlanceModifier.defaultWeight()) {
       Text(
         text = row.threadTitle.ifBlank { row.projectTitle },
         style = TextStyle(
           color = ColorProvider(theme.foregroundColor),
-          fontSize = ((if (compact) 11f else 12f) * fontScale).sp,
+          fontSize = ((if (spacious) 13f else if (compact) 11f else 12f) * fontScale).sp,
           fontWeight = FontWeight.Bold,
         ),
         maxLines = 1,
@@ -574,7 +663,7 @@ private fun AgentRowItem(
           text = subtitle,
           style = TextStyle(
             color = ColorProvider(theme.secondaryColor),
-            fontSize = ((if (compact) 9.5f else 10f) * fontScale).sp,
+            fontSize = ((if (spacious) 11f else if (compact) 9.5f else 10f) * fontScale).sp,
           ),
           maxLines = 1,
         )
@@ -586,13 +675,13 @@ private fun AgentRowItem(
         modifier = GlanceModifier
           .cornerRadius(8.dp)
           .background(ColorProvider(bgColor))
-          .padding(horizontal = 6.dp, vertical = 2.dp),
+          .padding(horizontal = if (spacious) 7.dp else 6.dp, vertical = if (spacious) 3.dp else 2.dp),
       ) {
         Text(
           text = row.status,
           style = TextStyle(
             color = ColorProvider(dotColor),
-            fontSize = (9.5f * fontScale).sp,
+            fontSize = ((if (spacious) 10f else 9.5f) * fontScale).sp,
             fontWeight = FontWeight.Bold,
           ),
           maxLines = 1,

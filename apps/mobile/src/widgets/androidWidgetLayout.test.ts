@@ -30,12 +30,51 @@ describe("androidWidgetLayout", () => {
     expect(classifyWidgetSize(widthDp, heightDp)).toBe(expected);
   });
 
-  it("estimates grid cell labels across all preview size presets", () => {
+  it("estimates grid cell labels accurately for both One UI and stock Android launchers", () => {
     expect(WIDGET_PREVIEW_SIZE_PRESETS.map((preset) => preset.id)).toContain("1x1");
     expect(WIDGET_PREVIEW_SIZE_PRESETS.map((preset) => preset.id)).toContain("4x4");
+    // One UI grid presets
     expect(estimateWidgetGridCells(74, 78).label).toBe("1×1");
+    expect(estimateWidgetGridCells(158, 162).label).toBe("2×2");
+    expect(estimateWidgetGridCells(240, 162).label).toBe("3×2");
     expect(estimateWidgetGridCells(320, 162).label).toBe("4×2");
+    expect(estimateWidgetGridCells(320, 252).label).toBe("4×3");
     expect(estimateWidgetGridCells(320, 342).label).toBe("4×4");
+    expect(estimateWidgetGridCells(320, 162, { widthDp: 360, heightDp: 780 }).label).toBe("4×2");
+    expect(estimateWidgetGridCells(320, 342, { widthDp: 360, heightDp: 780 }).label).toBe("4×4");
+
+    // Stock Android / Pixel Launcher dimensions (360×224 dp is 4×2, never 5×3)
+    expect(estimateWidgetGridCells(82, 104).label).toBe("1×1");
+    expect(estimateWidgetGridCells(172, 224).label).toBe("2×2");
+    expect(estimateWidgetGridCells(266, 224).label).toBe("3×2");
+    expect(estimateWidgetGridCells(360, 224).label).toBe("4×2");
+    expect(estimateWidgetGridCells(360, 340).label).toBe("4×3");
+    expect(estimateWidgetGridCells(360, 456).label).toBe("4×4");
+    expect(estimateWidgetGridCells(360, 224, { widthDp: 412, heightDp: 915 }).label).toBe("4×2");
+    expect(estimateWidgetGridCells(172, 224, { widthDp: 412, heightDp: 915 }).label).toBe("2×2");
+    expect(estimateWidgetGridCells(360, 456, { widthDp: 412, heightDp: 915 }).label).toBe("4×4");
+  });
+
+  it("fits agent rows strictly inside widget height without overlapping the footer across font scales", () => {
+    const pixel4x2 = computeWidgetLayoutMetrics({
+      widthDp: 360,
+      heightDp: 224,
+      density: "regular",
+      showHeader: true,
+      requestedMaxRows: 6,
+      fontScale: 1,
+    });
+    expect(pixel4x2.maxAgentRows).toBeLessThanOrEqual(3);
+
+    const largeFont4x2 = computeWidgetLayoutMetrics({
+      widthDp: 360,
+      heightDp: 224,
+      density: "regular",
+      showHeader: true,
+      requestedMaxRows: 6,
+      fontScale: 1.25,
+    });
+    expect(largeFont4x2.maxAgentRows).toBeLessThanOrEqual(pixel4x2.maxAgentRows);
   });
 
   it("tightens padding and row counts for compact density and micro/strip buckets", () => {

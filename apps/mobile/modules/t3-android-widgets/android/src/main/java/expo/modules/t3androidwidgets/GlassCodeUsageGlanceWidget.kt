@@ -22,9 +22,11 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ColumnScope
 import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -73,6 +75,7 @@ class GlassCodeUsageGlanceWidget : GlanceAppWidget() {
         heightDp = heightDp,
         density = config.look.density,
         showHeader = config.look.showHeader,
+        fontScale = config.look.fontScale,
       )
       val surfaceBitmap = WidgetSurfaceBitmap.renderCardSurface(widthDp, heightDp, theme)
 
@@ -99,6 +102,7 @@ class GlassCodeUsageGlanceWidget : GlanceAppWidget() {
             theme = theme,
             metrics = metrics,
             widthDp = widthDp,
+            heightDp = heightDp,
             isRefreshing = isRefreshing,
             nowMs = nowMs,
             refreshAction = refreshAction,
@@ -116,6 +120,7 @@ private fun UsageWidgetBody(
   theme: ResolvedWidgetTheme,
   metrics: WidgetLayoutMetrics,
   widthDp: Float,
+  heightDp: Float,
   isRefreshing: Boolean,
   nowMs: Long,
   refreshAction: Action,
@@ -181,6 +186,7 @@ private fun UsageWidgetBody(
       theme = theme,
       metrics = metrics,
       widthDp = widthDp,
+      heightDp = heightDp,
       fontScale = fontScale,
       isRefreshing = isRefreshing,
       nowMs = nowMs,
@@ -219,7 +225,7 @@ private fun UsageEmptyState(
           text = title,
           style = TextStyle(
             color = ColorProvider(theme.foregroundColor),
-            fontSize = (13f * fontScale).sp,
+            fontSize = (13.5f * fontScale).sp,
             fontWeight = FontWeight.Bold,
           ),
           maxLines = 1,
@@ -228,18 +234,45 @@ private fun UsageEmptyState(
         RefreshBadge(isRefreshing = isRefreshing, theme = theme, fontScale = fontScale, action = refreshAction)
       }
       Spacer(modifier = GlanceModifier.defaultWeight())
-    }
-    Text(
-      text = if (metrics.bucket == WidgetSizeBucket.MICRO) title else subtitle,
-      style = TextStyle(
-        color = ColorProvider(theme.secondaryColor),
-        fontSize = (if (metrics.bucket == WidgetSizeBucket.MICRO) 11f else 12f * fontScale).sp,
-        textAlign = TextAlign.Center,
-      ),
-      maxLines = 2,
-    )
-    if (metrics.bucket != WidgetSizeBucket.MICRO) {
+      Column(
+        modifier = GlanceModifier
+          .cornerRadius(14.dp)
+          .background(ColorProvider(Color(theme.trackArgb)))
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Text(
+          text = subtitle,
+          style = TextStyle(
+            color = ColorProvider(theme.foregroundColor),
+            fontSize = (13f * fontScale).sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+          ),
+          maxLines = 2,
+        )
+        Spacer(modifier = GlanceModifier.height(3.dp))
+        Text(
+          text = "Open GlassCode to sync limits",
+          style = TextStyle(
+            color = ColorProvider(theme.secondaryColor),
+            fontSize = (10.5f * fontScale).sp,
+            textAlign = TextAlign.Center,
+          ),
+          maxLines = 1,
+        )
+      }
       Spacer(modifier = GlanceModifier.defaultWeight())
+    } else {
+      Text(
+        text = title,
+        style = TextStyle(
+          color = ColorProvider(theme.secondaryColor),
+          fontSize = (11f * fontScale).sp,
+          textAlign = TextAlign.Center,
+        ),
+        maxLines = 2,
+      )
     }
   }
 }
@@ -267,14 +300,14 @@ private fun UsageMicroLayout(
         text = "${displayVal}%",
         style = TextStyle(
           color = ColorProvider(Color(barArgb)),
-          fontSize = (20f * fontScale).sp,
+          fontSize = (22f * fontScale).sp,
           fontWeight = FontWeight.Bold,
         ),
         maxLines = 1,
       )
     } else {
       val ringBmp = WidgetSurfaceBitmap.renderProgressRing(
-        sizePx = 76,
+        sizePx = 92,
         percent = displayVal,
         fillArgb = barArgb,
         trackArgb = theme.trackArgb,
@@ -283,13 +316,13 @@ private fun UsageMicroLayout(
         Image(
           provider = ImageProvider(ringBmp),
           contentDescription = null,
-          modifier = GlanceModifier.size(38.dp),
+          modifier = GlanceModifier.size(44.dp),
         )
         Text(
           text = "$displayVal",
           style = TextStyle(
             color = ColorProvider(theme.foregroundColor),
-            fontSize = (11f * fontScale).sp,
+            fontSize = (12f * fontScale).sp,
             fontWeight = FontWeight.Bold,
           ),
           maxLines = 1,
@@ -413,7 +446,7 @@ private fun UsageStripLayout(
               Spacer(modifier = GlanceModifier.height(4.dp))
               val bar = WidgetSurfaceBitmap.renderUsageBar(
                 widthPx = 180,
-                heightPx = 12,
+                heightPx = 16,
                 percent = displayVal,
                 fillArgb = barArgb,
                 trackArgb = theme.trackArgb,
@@ -423,8 +456,22 @@ private fun UsageStripLayout(
                 provider = ImageProvider(bar),
                 contentDescription = null,
                 contentScale = ContentScale.FillBounds,
-                modifier = GlanceModifier.fillMaxWidth().height(5.dp),
+                modifier = GlanceModifier.fillMaxWidth().height(7.dp),
               )
+              if (metrics.bucket == WidgetSizeBucket.STRIP_WIDE && window != null && config.usage.showResetTime) {
+                val reset = resolveWindowReset(window, nowMs)
+                if (reset.isNotBlank()) {
+                  Spacer(modifier = GlanceModifier.height(2.dp))
+                  Text(
+                    text = "${window.label} · $reset",
+                    style = TextStyle(
+                      color = ColorProvider(theme.secondaryColor),
+                      fontSize = (9.5f * fontScale).sp,
+                    ),
+                    maxLines = 1,
+                  )
+                }
+              }
             } else if (window != null && config.usage.showResetTime) {
               val reset = resolveWindowReset(window, nowMs)
               if (reset.isNotBlank()) {
@@ -450,6 +497,12 @@ private fun UsageStripLayout(
   }
 }
 
+private enum class UsageDensityTier {
+  TIGHT,
+  BALANCED,
+  SPACIOUS,
+}
+
 @Composable
 private fun UsageCardLayout(
   snapshot: UsageSnapshotData,
@@ -459,6 +512,7 @@ private fun UsageCardLayout(
   theme: ResolvedWidgetTheme,
   metrics: WidgetLayoutMetrics,
   widthDp: Float,
+  heightDp: Float,
   fontScale: Float,
   isRefreshing: Boolean,
   nowMs: Long,
@@ -469,140 +523,169 @@ private fun UsageCardLayout(
   val ago = WidgetLayoutClassifier.formatRelativeAgo(updatedTs, nowMs)
   val isStale = providers.any { it.expiresAt > 0L && nowMs >= it.expiresAt }
   val suffixWord = if (config.usage.valueMode == "used") snapshot.text.used else snapshot.text.left
-
-  Column(modifier = GlanceModifier.fillMaxSize()) {
-  if (metrics.showHeaderAllowed) {
-    Row(
-      modifier = GlanceModifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Image(
-        provider = ImageProvider(R.drawable.glasscode_widget_mark),
-        contentDescription = null,
-        modifier = GlanceModifier.size(if (compact) 14.dp else 16.dp),
-      )
-      Spacer(modifier = GlanceModifier.width(6.dp))
-      Text(
-        text = snapshot.text.usageTitle,
-        style = TextStyle(
-          color = ColorProvider(theme.foregroundColor),
-          fontSize = ((if (compact) 12f else 13f) * fontScale).sp,
-          fontWeight = FontWeight.Bold,
-        ),
-        maxLines = 1,
-      )
-      Spacer(modifier = GlanceModifier.defaultWeight())
-      if (isStale && ago.isNotBlank()) {
-        Text(
-          text = ago,
-          style = TextStyle(
-            color = ColorProvider(theme.amberDotColor),
-            fontSize = (10f * fontScale).sp,
-          ),
-          maxLines = 1,
-        )
-        Spacer(modifier = GlanceModifier.width(4.dp))
-      }
-      RefreshBadge(isRefreshing = isRefreshing, theme = theme, fontScale = fontScale, action = refreshAction)
-    }
-    Spacer(modifier = GlanceModifier.height(if (compact) 6.dp else 8.dp))
-  }
+  val complementWord = if (config.usage.valueMode == "used") snapshot.text.left else snapshot.text.used
 
   val useTwoCols = metrics.twoColumnUsage &&
     providers.size >= 2 &&
     config.usage.displayStyle != "compact"
+  val bodyHeightDp = (
+    heightDp -
+      metrics.paddingDp * 2f -
+      (if (metrics.showHeaderAllowed) 28f else 0f) -
+      (if (metrics.showFooterAllowed) 20f else 0f)
+    ).coerceAtLeast(56f)
+  val providerRows = if (useTwoCols) (providers.size + 1) / 2 else providers.size
+  val maxWinsRendered = providers
+    .maxOfOrNull { it.windows.take(metrics.maxWindowsPerProvider).size }
+    ?.coerceAtLeast(1)
+    ?: 1
+  val perWindowHeightDp = ((bodyHeightDp / providerRows.coerceAtLeast(1)) - 22f) / maxWinsRendered
+  val tier = when {
+    perWindowHeightDp >= 54f -> UsageDensityTier.SPACIOUS
+    perWindowHeightDp >= 36f -> UsageDensityTier.BALANCED
+    else -> UsageDensityTier.TIGHT
+  }
+  val extraSpacious = perWindowHeightDp >= 78f
 
-  if (useTwoCols) {
-    val rows = providers.chunked(2)
-    val tightRings = config.usage.displayStyle == "rings" && rows.size >= 2
-    Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
-      rows.forEachIndexed { rowIdx, pair ->
-        if (rowIdx > 0) Spacer(modifier = GlanceModifier.height(if (compact || tightRings) 4.dp else 10.dp))
-        Row(
-          modifier = GlanceModifier.fillMaxWidth(),
-          verticalAlignment = Alignment.Top,
-        ) {
-          pair.forEachIndexed { colIdx, provider ->
-            if (colIdx > 0) Spacer(modifier = GlanceModifier.width(10.dp))
-            Column(modifier = GlanceModifier.defaultWeight()) {
-              UsageProviderBlock(
-                provider = provider,
-                config = config,
-                theme = theme,
-                maxWindows = metrics.maxWindowsPerProvider,
-                barWidthPx = ((widthDp / 2f) * 1.4f).roundToInt().coerceIn(100, 260),
-                fontScale = fontScale,
-                compact = compact || tightRings,
-                suffixWord = suffixWord,
-                nowMs = nowMs,
-              )
+  Column(modifier = GlanceModifier.fillMaxSize()) {
+    if (metrics.showHeaderAllowed) {
+      Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(bottom = if (compact) 5.dp else 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Image(
+          provider = ImageProvider(R.drawable.glasscode_widget_mark),
+          contentDescription = null,
+          modifier = GlanceModifier.size(if (compact) 14.dp else 16.dp),
+        )
+        Spacer(modifier = GlanceModifier.width(6.dp))
+        Text(
+          text = snapshot.text.usageTitle,
+          style = TextStyle(
+            color = ColorProvider(theme.foregroundColor),
+            fontSize = ((if (compact) 12.5f else 14f) * fontScale).sp,
+            fontWeight = FontWeight.Bold,
+          ),
+          maxLines = 1,
+        )
+        Spacer(modifier = GlanceModifier.defaultWeight())
+        if (isStale && ago.isNotBlank()) {
+          Text(
+            text = ago,
+            style = TextStyle(
+              color = ColorProvider(theme.amberDotColor),
+              fontSize = (10f * fontScale).sp,
+            ),
+            maxLines = 1,
+          )
+          Spacer(modifier = GlanceModifier.width(4.dp))
+        }
+        RefreshBadge(isRefreshing = isRefreshing, theme = theme, fontScale = fontScale, action = refreshAction)
+      }
+    }
+
+    if (useTwoCols) {
+      val rows = providers.chunked(2)
+      val tightRings = config.usage.displayStyle == "rings" && rows.size >= 2
+      Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+        rows.forEachIndexed { rowIdx, pair ->
+          val topGap = if (rowIdx > 0) (if (compact || tightRings) 5.dp else 8.dp) else 0.dp
+          Row(
+            modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(top = topGap),
+            verticalAlignment = Alignment.Top,
+          ) {
+            pair.forEachIndexed { colIdx, provider ->
+              val startGap = if (colIdx > 0) 8.dp else 0.dp
+              Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight().padding(start = startGap)) {
+                UsageProviderBlock(
+                  provider = provider,
+                  config = config,
+                  theme = theme,
+                  maxWindows = metrics.maxWindowsPerProvider,
+                  barWidthPx = ((widthDp / 2f) * 1.4f).roundToInt().coerceIn(100, 260),
+                  fontScale = fontScale,
+                  compact = compact || tightRings,
+                  tier = tier,
+                  extraSpacious = extraSpacious,
+                  wide = widthDp >= 280f,
+                  suffixWord = suffixWord,
+                  complementWord = complementWord,
+                  nowMs = nowMs,
+                )
+              }
+            }
+            if (pair.size == 1) {
+              Spacer(modifier = GlanceModifier.defaultWeight())
             }
           }
-          if (pair.size == 1) {
-            Spacer(modifier = GlanceModifier.defaultWeight())
+        }
+      }
+    } else {
+      Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+        providers.forEachIndexed { idx, provider ->
+          val topGap = if (idx > 0) (if (compact) 5.dp else 8.dp) else 0.dp
+          Column(
+            modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(top = topGap),
+          ) {
+            UsageProviderBlock(
+              provider = provider,
+              config = config,
+              theme = theme,
+              maxWindows = metrics.maxWindowsPerProvider,
+              barWidthPx = (widthDp * 1.3f).roundToInt().coerceIn(120, 340),
+              fontScale = fontScale,
+              compact = compact,
+              tier = tier,
+              extraSpacious = extraSpacious,
+              wide = widthDp >= 240f,
+              suffixWord = suffixWord,
+              complementWord = complementWord,
+              nowMs = nowMs,
+            )
           }
         }
       }
     }
-  } else {
-    Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
-      providers.forEachIndexed { idx, provider ->
-        if (idx > 0) Spacer(modifier = GlanceModifier.height(if (compact) 5.dp else 8.dp))
-        UsageProviderBlock(
-          provider = provider,
-          config = config,
-          theme = theme,
-          maxWindows = metrics.maxWindowsPerProvider,
-          barWidthPx = (widthDp * 1.3f).roundToInt().coerceIn(120, 340),
-          fontScale = fontScale,
-          compact = compact,
-          suffixWord = suffixWord,
-          nowMs = nowMs,
-        )
-      }
-    }
-  }
 
-  if (metrics.showFooterAllowed) {
-    Spacer(modifier = GlanceModifier.height(if (compact) 3.dp else 5.dp))
-    Row(
-      modifier = GlanceModifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      val footerLeft = when {
-        isRefreshing -> "Refreshing…"
-        ago.isNotBlank() -> "Updated $ago"
-        else -> snapshot.text.refresh
-      }
-      Text(
-        text = footerLeft,
-        style = TextStyle(
-          color = ColorProvider(if (isStale) theme.amberDotColor else theme.secondaryColor),
-          fontSize = (9.5f * fontScale).sp,
-        ),
-        maxLines = 1,
-        modifier = GlanceModifier.defaultWeight(),
-      )
-      val hiddenCount = (totalFilteredProviders - providers.size).coerceAtLeast(0)
-      if (hiddenCount > 0) {
+    if (metrics.showFooterAllowed) {
+      Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(top = if (compact) 4.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        val footerLeft = when {
+          isRefreshing -> "Refreshing…"
+          ago.isNotBlank() -> "Updated $ago"
+          else -> snapshot.text.refresh
+        }
         Text(
-          text = "+$hiddenCount more",
+          text = footerLeft,
           style = TextStyle(
-            color = ColorProvider(theme.secondaryColor),
-            fontSize = (9.5f * fontScale).sp,
+            color = ColorProvider(if (isStale) theme.amberDotColor else theme.secondaryColor),
+            fontSize = (10f * fontScale).sp,
           ),
           maxLines = 1,
+          modifier = GlanceModifier.defaultWeight(),
         )
-      } else if (!metrics.showHeaderAllowed) {
-        RefreshBadge(isRefreshing = isRefreshing, theme = theme, fontScale = fontScale, action = refreshAction)
+        val hiddenCount = (totalFilteredProviders - providers.size).coerceAtLeast(0)
+        if (hiddenCount > 0) {
+          Text(
+            text = "+$hiddenCount more",
+            style = TextStyle(
+              color = ColorProvider(theme.secondaryColor),
+              fontSize = (10f * fontScale).sp,
+            ),
+            maxLines = 1,
+          )
+        } else if (!metrics.showHeaderAllowed) {
+          RefreshBadge(isRefreshing = isRefreshing, theme = theme, fontScale = fontScale, action = refreshAction)
+        }
       }
     }
-  }
   }
 }
 
 @Composable
-private fun UsageProviderBlock(
+private fun ColumnScope.UsageProviderBlock(
   provider: UsageProviderSnapshot,
   config: WidgetInstanceConfig,
   theme: ResolvedWidgetTheme,
@@ -610,29 +693,60 @@ private fun UsageProviderBlock(
   barWidthPx: Int,
   fontScale: Float,
   compact: Boolean,
+  tier: UsageDensityTier,
+  extraSpacious: Boolean,
+  wide: Boolean,
   suffixWord: String,
+  complementWord: String,
   nowMs: Long,
 ) {
   val windows = provider.windows.take(maxWindows)
+  val spacious = tier == UsageDensityTier.SPACIOUS
+  val balanced = tier == UsageDensityTier.BALANCED
+  val barHeightDp = when {
+    extraSpacious -> 14.dp
+    spacious -> 11.dp
+    balanced -> 8.dp
+    compact -> 5.dp
+    else -> 6.dp
+  }
+  val barHeightPx = when {
+    extraSpacious -> 32
+    spacious -> 24
+    balanced -> 18
+    compact -> 12
+    else -> 14
+  }
+  val innerTrackArgb = if (theme.isDark) 0x26FFFFFF else 0x1F0F172A
+
   if (windows.isEmpty()) {
-    Text(
-      text = provider.name,
-      style = TextStyle(
-        color = ColorProvider(theme.foregroundColor),
-        fontSize = (11.5f * fontScale).sp,
-        fontWeight = FontWeight.Bold,
-      ),
-      maxLines = 1,
-    )
-    if (provider.detail.isNotBlank()) {
+    Column(
+      modifier = GlanceModifier
+        .fillMaxSize()
+        .cornerRadius(12.dp)
+        .background(ColorProvider(Color(theme.trackArgb)))
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
       Text(
-        text = provider.detail,
+        text = provider.name,
         style = TextStyle(
-          color = ColorProvider(theme.secondaryColor),
-          fontSize = (10f * fontScale).sp,
+          color = ColorProvider(theme.foregroundColor),
+          fontSize = ((if (spacious) 14f else 12f) * fontScale).sp,
+          fontWeight = FontWeight.Bold,
         ),
         maxLines = 1,
       )
+      if (provider.detail.isNotBlank()) {
+        Text(
+          text = provider.detail,
+          style = TextStyle(
+            color = ColorProvider(theme.secondaryColor),
+            fontSize = (11f * fontScale).sp,
+          ),
+          maxLines = 2,
+        )
+      }
     }
     return
   }
@@ -644,21 +758,25 @@ private fun UsageProviderBlock(
       val barArgb = resolveProviderBarColor(provider, first.remaining, config.look, theme)
       val reset = if (config.usage.showResetTime) resolveWindowReset(first, nowMs) else ""
       Row(
-        modifier = GlanceModifier.fillMaxWidth(),
+        modifier = GlanceModifier
+          .fillMaxSize()
+          .cornerRadius(11.dp)
+          .background(ColorProvider(Color(theme.trackArgb)))
+          .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Box(
           modifier = GlanceModifier
-            .size(7.dp)
+            .size(8.dp)
             .cornerRadius(4.dp)
             .background(ColorProvider(Color(barArgb))),
         ) {}
-        Spacer(modifier = GlanceModifier.width(6.dp))
+        Spacer(modifier = GlanceModifier.width(7.dp))
         Text(
           text = provider.name,
           style = TextStyle(
             color = ColorProvider(theme.foregroundColor),
-            fontSize = (11.5f * fontScale).sp,
+            fontSize = ((if (spacious) 13.5f else 12f) * fontScale).sp,
             fontWeight = FontWeight.Bold,
           ),
           maxLines = 1,
@@ -669,17 +787,17 @@ private fun UsageProviderBlock(
             text = reset,
             style = TextStyle(
               color = ColorProvider(theme.secondaryColor),
-              fontSize = (10f * fontScale).sp,
+              fontSize = (10.5f * fontScale).sp,
             ),
             maxLines = 1,
           )
-          Spacer(modifier = GlanceModifier.width(6.dp))
+          Spacer(modifier = GlanceModifier.width(7.dp))
         }
         Text(
           text = "${displayVal}%",
           style = TextStyle(
             color = ColorProvider(Color(barArgb)),
-            fontSize = (11.5f * fontScale).sp,
+            fontSize = ((if (spacious) 14.5f else 12.5f) * fontScale).sp,
             fontWeight = FontWeight.Bold,
           ),
           maxLines = 1,
@@ -688,184 +806,338 @@ private fun UsageProviderBlock(
     }
 
     "rings" -> {
-      Text(
-        text = provider.name,
-        style = TextStyle(
-          color = ColorProvider(theme.foregroundColor),
-          fontSize = ((if (compact) 11f else 12f) * fontScale).sp,
-          fontWeight = FontWeight.Bold,
-        ),
-        maxLines = 1,
-      )
-      Spacer(modifier = GlanceModifier.height(if (compact) 2.dp else 4.dp))
+      val ringDp = when {
+        extraSpacious -> 66.dp
+        spacious -> 54.dp
+        balanced -> 44.dp
+        compact -> 31.dp
+        else -> 38.dp
+      }
+      val ringPx = when {
+        extraSpacious -> 136
+        spacious -> 112
+        balanced -> 92
+        compact -> 64
+        else -> 80
+      }
       Row(
-        modifier = GlanceModifier.fillMaxWidth(),
+        modifier = GlanceModifier.fillMaxWidth().padding(bottom = if (compact) 3.dp else 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = provider.name,
+          style = TextStyle(
+            color = ColorProvider(theme.foregroundColor),
+            fontSize = ((if (spacious) 14f else if (compact) 11.5f else 12.5f) * fontScale).sp,
+            fontWeight = FontWeight.Bold,
+          ),
+          maxLines = 1,
+          modifier = GlanceModifier.defaultWeight(),
+        )
+        if (spacious && provider.detail.isNotBlank()) {
+          Text(
+            text = provider.detail,
+            style = TextStyle(
+              color = ColorProvider(theme.secondaryColor),
+              fontSize = (10.5f * fontScale).sp,
+            ),
+            maxLines = 1,
+          )
+        }
+      }
+      Row(
+        modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         windows.forEachIndexed { idx, window ->
-          if (idx > 0) Spacer(modifier = GlanceModifier.width(8.dp))
+          val startGap = if (idx > 0) 8.dp else 0.dp
           val displayVal = WidgetLayoutClassifier.formatPercentValue(window.remaining, config.usage.valueMode)
           val barArgb = resolveProviderBarColor(provider, window.remaining, config.look, theme)
           val ringBmp = WidgetSurfaceBitmap.renderProgressRing(
-            sizePx = if (compact) 64 else 82,
+            sizePx = ringPx,
             percent = displayVal,
             fillArgb = barArgb,
-            trackArgb = theme.trackArgb,
+            trackArgb = if (spacious) innerTrackArgb else theme.trackArgb,
           )
           val reset = if (config.usage.showResetTime) resolveWindowReset(window, nowMs) else ""
           Column(
-            modifier = GlanceModifier.defaultWeight(),
+            modifier = GlanceModifier
+              .defaultWeight()
+              .fillMaxHeight()
+              .padding(start = startGap),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
-            Box(contentAlignment = Alignment.Center) {
-              Image(
-                provider = ImageProvider(ringBmp),
-                contentDescription = null,
-                modifier = GlanceModifier.size(if (compact) 31.dp else 40.dp),
-              )
+            Column(
+              modifier = if (spacious) {
+                GlanceModifier
+                  .fillMaxSize()
+                  .cornerRadius(12.dp)
+                  .background(ColorProvider(Color(theme.trackArgb)))
+                  .padding(horizontal = 6.dp, vertical = 6.dp)
+              } else {
+                GlanceModifier.fillMaxWidth()
+              },
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Image(
+                  provider = ImageProvider(ringBmp),
+                  contentDescription = null,
+                  modifier = GlanceModifier.size(ringDp),
+                )
+                Text(
+                  text = "${displayVal}%",
+                  style = TextStyle(
+                    color = ColorProvider(theme.foregroundColor),
+                    fontSize = ((if (extraSpacious) 15f else if (spacious) 13f else if (compact) 8.5f else 10.5f) * fontScale).sp,
+                    fontWeight = FontWeight.Bold,
+                  ),
+                  maxLines = 1,
+                )
+              }
+              Spacer(modifier = GlanceModifier.height(if (spacious) 4.dp else 2.dp))
               Text(
-                text = "${displayVal}%",
+                text = if (reset.isNotBlank()) "${window.label} · $reset" else window.label,
                 style = TextStyle(
-                  color = ColorProvider(theme.foregroundColor),
-                  fontSize = ((if (compact) 8.5f else 10f) * fontScale).sp,
-                  fontWeight = FontWeight.Bold,
+                  color = ColorProvider(theme.secondaryColor),
+                  fontSize = ((if (spacious) 10.5f else if (compact) 8.5f else 9.5f) * fontScale).sp,
+                  textAlign = TextAlign.Center,
                 ),
                 maxLines = 1,
               )
             }
-            Spacer(modifier = GlanceModifier.height(1.dp))
-            Text(
-              text = if (reset.isNotBlank()) "${window.label} · $reset" else window.label,
-              style = TextStyle(
-                color = ColorProvider(theme.secondaryColor),
-                fontSize = ((if (compact) 8.5f else 9.5f) * fontScale).sp,
-                textAlign = TextAlign.Center,
-              ),
-              maxLines = 1,
-            )
           }
         }
       }
     }
 
     "numbers" -> {
-      Text(
-        text = provider.name,
-        style = TextStyle(
-          color = ColorProvider(theme.foregroundColor),
-          fontSize = ((if (compact) 11f else 12f) * fontScale).sp,
-          fontWeight = FontWeight.Bold,
-        ),
-        maxLines = 1,
-      )
-      Spacer(modifier = GlanceModifier.height(3.dp))
-      windows.forEachIndexed { idx, window ->
-        if (idx > 0) Spacer(modifier = GlanceModifier.height(2.dp))
-        val displayVal = WidgetLayoutClassifier.formatPercentValue(window.remaining, config.usage.valueMode)
-        val barArgb = resolveProviderBarColor(provider, window.remaining, config.look, theme)
-        val reset = if (config.usage.showResetTime) resolveWindowReset(window, nowMs) else ""
-        Row(
-          modifier = GlanceModifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
+      Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(bottom = if (compact) 3.dp else 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = provider.name,
+          style = TextStyle(
+            color = ColorProvider(theme.foregroundColor),
+            fontSize = ((if (spacious) 14f else if (compact) 11.5f else 12.5f) * fontScale).sp,
+            fontWeight = FontWeight.Bold,
+          ),
+          maxLines = 1,
+          modifier = GlanceModifier.defaultWeight(),
+        )
+        if (spacious && provider.detail.isNotBlank()) {
           Text(
-            text = "${displayVal}%",
-            style = TextStyle(
-              color = ColorProvider(Color(barArgb)),
-              fontSize = ((if (compact) 14f else 16f) * fontScale).sp,
-              fontWeight = FontWeight.Bold,
-            ),
-            maxLines = 1,
-          )
-          Spacer(modifier = GlanceModifier.width(5.dp))
-          Text(
-            text = "$suffixWord · ${window.label}",
+            text = provider.detail,
             style = TextStyle(
               color = ColorProvider(theme.secondaryColor),
-              fontSize = (10f * fontScale).sp,
+              fontSize = (10.5f * fontScale).sp,
             ),
             maxLines = 1,
-            modifier = GlanceModifier.defaultWeight(),
           )
-          if (reset.isNotBlank()) {
-            Text(
-              text = reset,
-              style = TextStyle(
-                color = ColorProvider(theme.secondaryColor),
-                fontSize = (9.5f * fontScale).sp,
-              ),
-              maxLines = 1,
-            )
+        }
+      }
+      Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+        windows.forEachIndexed { idx, window ->
+          val topGap = if (idx > 0) (if (spacious) 7.dp else 4.dp) else 0.dp
+          val displayVal = WidgetLayoutClassifier.formatPercentValue(window.remaining, config.usage.valueMode)
+          val barArgb = resolveProviderBarColor(provider, window.remaining, config.look, theme)
+          val reset = if (config.usage.showResetTime) resolveWindowReset(window, nowMs) else ""
+          val showTile = spacious || balanced
+          Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(top = topGap)) {
+            Row(
+              modifier = if (showTile) {
+                GlanceModifier
+                  .fillMaxSize()
+                  .cornerRadius(12.dp)
+                  .background(ColorProvider(Color(theme.trackArgb)))
+                  .padding(horizontal = 10.dp, vertical = 6.dp)
+              } else {
+                GlanceModifier.fillMaxWidth()
+              },
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "${displayVal}%",
+                style = TextStyle(
+                  color = ColorProvider(Color(barArgb)),
+                  fontSize = ((if (extraSpacious) 26f else if (spacious) 22f else if (balanced) 18f else 14.5f) * fontScale).sp,
+                  fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+              )
+              Spacer(modifier = GlanceModifier.width(8.dp))
+              Column(modifier = GlanceModifier.defaultWeight()) {
+                Text(
+                  text = "${window.label} · $suffixWord",
+                  style = TextStyle(
+                    color = ColorProvider(if (showTile) theme.foregroundColor else theme.secondaryColor),
+                    fontSize = ((if (spacious) 12.5f else 10.5f) * fontScale).sp,
+                    fontWeight = if (showTile) FontWeight.Medium else FontWeight.Normal,
+                  ),
+                  maxLines = 1,
+                )
+                if (reset.isNotBlank()) {
+                  Text(
+                    text = if (wide && spacious) "Resets in $reset" else reset,
+                    style = TextStyle(
+                      color = ColorProvider(theme.secondaryColor),
+                      fontSize = ((if (spacious) 10.5f else 9.5f) * fontScale).sp,
+                    ),
+                    maxLines = 1,
+                  )
+                }
+              }
+            }
           }
         }
       }
     }
 
     else -> {
-      // "bars" (default)
-      Text(
-        text = provider.name,
-        style = TextStyle(
-          color = ColorProvider(theme.foregroundColor),
-          fontSize = ((if (compact) 11f else 12f) * fontScale).sp,
-          fontWeight = FontWeight.Bold,
-        ),
-        maxLines = 1,
-      )
-      Spacer(modifier = GlanceModifier.height(if (compact) 3.dp else 4.dp))
-      windows.forEachIndexed { idx, window ->
-        if (idx > 0) Spacer(modifier = GlanceModifier.height(if (compact) 4.dp else 6.dp))
-        val displayVal = WidgetLayoutClassifier.formatPercentValue(window.remaining, config.usage.valueMode)
-        val barArgb = resolveProviderBarColor(provider, window.remaining, config.look, theme)
-        val reset = if (config.usage.showResetTime) resolveWindowReset(window, nowMs) else ""
-        Row(
-          modifier = GlanceModifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
+      // "bars" (default) — scale typography, bar thickness, and per-limit tiles to fill available area.
+      val showTile = spacious || balanced
+      Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(bottom = if (compact) 3.dp else 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = provider.name,
+          style = TextStyle(
+            color = ColorProvider(theme.foregroundColor),
+            fontSize = ((if (extraSpacious) 15.5f else if (spacious) 14f else if (compact) 11.5f else 12.5f) * fontScale).sp,
+            fontWeight = FontWeight.Bold,
+          ),
+          maxLines = 1,
+          modifier = GlanceModifier.defaultWeight(),
+        )
+        val headerMeta = when {
+          provider.detail.isNotBlank() && wide -> provider.detail
+          spacious && provider.totalWindows > windows.size -> "${windows.size}/${provider.totalWindows} limits"
+          else -> ""
+        }
+        if (headerMeta.isNotBlank()) {
           Text(
-            text = window.label,
+            text = headerMeta,
             style = TextStyle(
               color = ColorProvider(theme.secondaryColor),
-              fontSize = (10f * fontScale).sp,
-            ),
-            maxLines = 1,
-            modifier = GlanceModifier.defaultWeight(),
-          )
-          if (reset.isNotBlank()) {
-            Text(
-              text = "$reset · ",
-              style = TextStyle(
-                color = ColorProvider(theme.secondaryColor),
-                fontSize = (9.5f * fontScale).sp,
-              ),
-              maxLines = 1,
-            )
-          }
-          Text(
-            text = "${displayVal}%",
-            style = TextStyle(
-              color = ColorProvider(theme.foregroundColor),
               fontSize = (10.5f * fontScale).sp,
-              fontWeight = FontWeight.Bold,
             ),
             maxLines = 1,
           )
         }
-        Spacer(modifier = GlanceModifier.height(2.dp))
-        val barBmp = WidgetSurfaceBitmap.renderUsageBar(
-          widthPx = barWidthPx,
-          heightPx = if (compact) 12 else 14,
-          percent = displayVal,
-          fillArgb = barArgb,
-          trackArgb = theme.trackArgb,
-          paceLeftFraction = computePaceFraction(window, config.usage.valueMode, nowMs),
-        )
-        Image(
-          provider = ImageProvider(barBmp),
-          contentDescription = null,
-          contentScale = ContentScale.FillBounds,
-          modifier = GlanceModifier.fillMaxWidth().height(if (compact) 5.dp else 6.dp),
-        )
+      }
+      Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+        windows.forEachIndexed { idx, window ->
+          val topGap = if (idx > 0) (if (spacious) 7.dp else if (balanced) 5.dp else 4.dp) else 0.dp
+          val displayVal = WidgetLayoutClassifier.formatPercentValue(window.remaining, config.usage.valueMode)
+          val complementVal = 100 - displayVal
+          val barArgb = resolveProviderBarColor(provider, window.remaining, config.look, theme)
+          val reset = if (config.usage.showResetTime) resolveWindowReset(window, nowMs) else ""
+          val paceLabel = if (spacious && wide) computePaceStatusLabel(window, nowMs) else ""
+          val barBmp = WidgetSurfaceBitmap.renderUsageBar(
+            widthPx = barWidthPx,
+            heightPx = barHeightPx,
+            percent = displayVal,
+            fillArgb = barArgb,
+            trackArgb = if (showTile) innerTrackArgb else theme.trackArgb,
+            paceLeftFraction = computePaceFraction(window, config.usage.valueMode, nowMs),
+          )
+          Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(top = topGap)) {
+            Column(
+              modifier = if (showTile) {
+                GlanceModifier
+                  .fillMaxSize()
+                  .cornerRadius(12.dp)
+                  .background(ColorProvider(Color(theme.trackArgb)))
+                  .padding(horizontal = 10.dp, vertical = if (spacious) 8.dp else 5.dp)
+              } else {
+                GlanceModifier.fillMaxWidth()
+              },
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = window.label,
+                  style = TextStyle(
+                    color = ColorProvider(if (showTile) theme.foregroundColor else theme.secondaryColor),
+                    fontSize = ((if (extraSpacious) 13.5f else if (spacious) 12.5f else if (balanced) 11.5f else 10f) * fontScale).sp,
+                    fontWeight = if (showTile) FontWeight.Medium else FontWeight.Normal,
+                  ),
+                  maxLines = 1,
+                  modifier = GlanceModifier.defaultWeight(),
+                )
+                if (!spacious && reset.isNotBlank()) {
+                  Text(
+                    text = "$reset · ",
+                    style = TextStyle(
+                      color = ColorProvider(theme.secondaryColor),
+                      fontSize = (9.5f * fontScale).sp,
+                    ),
+                    maxLines = 1,
+                  )
+                }
+                Text(
+                  text = if (spacious && wide) "${displayVal}% $suffixWord" else "${displayVal}%",
+                  style = TextStyle(
+                    color = ColorProvider(theme.foregroundColor),
+                    fontSize = ((if (extraSpacious) 16f else if (spacious) 14.5f else if (balanced) 12.5f else 10.5f) * fontScale).sp,
+                    fontWeight = FontWeight.Bold,
+                  ),
+                  maxLines = 1,
+                )
+              }
+              Spacer(modifier = GlanceModifier.height(if (spacious) 6.dp else 3.dp))
+              Image(
+                provider = ImageProvider(barBmp),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = GlanceModifier.fillMaxWidth().height(barHeightDp),
+              )
+              if (spacious) {
+                Spacer(modifier = GlanceModifier.height(4.dp))
+                Row(
+                  modifier = GlanceModifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  val leftDetail = buildList {
+                    if (reset.isNotBlank()) add(if (wide) "Resets in $reset" else reset)
+                    if (paceLabel.isNotBlank()) add(paceLabel)
+                  }.joinToString(" · ")
+                  val rightDetail = if (window.accounts.size > 1) {
+                    "${window.accounts.size} accounts"
+                  } else {
+                    "${complementVal}% $complementWord"
+                  }
+                  Text(
+                    text = leftDetail.ifBlank { rightDetail },
+                    style = TextStyle(
+                      color = ColorProvider(theme.secondaryColor),
+                      fontSize = ((if (extraSpacious) 11f else 10f) * fontScale).sp,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.defaultWeight(),
+                  )
+                  if (leftDetail.isNotBlank() && wide) {
+                    Text(
+                      text = rightDetail,
+                      style = TextStyle(
+                        color = ColorProvider(theme.secondaryColor),
+                        fontSize = ((if (extraSpacious) 11f else 10f) * fontScale).sp,
+                      ),
+                      maxLines = 1,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -946,6 +1218,20 @@ private fun computePaceFraction(
   val left = ((account.resetsAt - nowMs).toDouble() / account.durationMs.toDouble()).toFloat()
   if (left !in 0.03f..0.97f) return null
   return if (valueMode == "used") 1f - left else left
+}
+
+private fun computePaceStatusLabel(
+  window: UsageWindowSnapshot,
+  nowMs: Long,
+): String {
+  val account = window.accounts.firstOrNull { it.durationMs > 0L && it.resetsAt > nowMs } ?: return ""
+  val timeLeftPct = (((account.resetsAt - nowMs).toDouble() / account.durationMs.toDouble()) * 100.0).toFloat()
+  val delta = window.remaining - timeLeftPct
+  return when {
+    delta <= -15f -> "Under pace"
+    delta >= 15f -> "On pace"
+    else -> "On pace"
+  }
 }
 
 private fun shortProviderName(name: String): String = when {

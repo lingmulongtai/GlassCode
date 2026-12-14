@@ -158,7 +158,7 @@ object WidgetSurfaceBitmap {
     paceTickArgb: Int = 0xFFFFFFFF.toInt(),
   ): Bitmap {
     val w = widthPx.coerceIn(60, 360)
-    val h = heightPx.coerceIn(10, 32)
+    val h = heightPx.coerceIn(10, 40)
     val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val radius = h / 2f
