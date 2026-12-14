@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   IDLE_FRAME_MAX_THRESHOLD,
   MOTION_SCENARIO_NAMES,
+  alignMotionWindowToVideo,
   analyzeGlassLogcat,
   buildContactSheetFfmpegArgs,
   buildExtractFramesFfmpegArgs,
@@ -13,6 +14,7 @@ import {
   decodeXmlEntities,
   describeUiNode,
   evaluateIdleFrameProbes,
+  findOverflowMenuScrollSwipe,
   findUiCenter,
   findUiNodes,
   formatGfxInfoCell,
@@ -136,6 +138,41 @@ it("computes clamped motion windows, even pixel crops, and sheet counts", () => 
   assert.equal(tall.width % 2, 0);
   assert.equal(tall.height % 2, 0);
   assert.equal(Math.max(tall.width, tall.height) <= 1920, true);
+
+  // VFR alignment shifts start left by screenrecord startup lag and never exceeds actual video duration.
+  const vfrAligned = alignMotionWindowToVideo({
+    videoDurationMs: 4_177,
+    wallTotalMs: 5_559,
+    actionStartMs: 1_500,
+    actionEndMs: 5_400,
+    fps: 24,
+  });
+  assert.equal(vfrAligned.startMs, 0);
+  assert.equal(vfrAligned.endMs, 4_177);
+  assert.equal(vfrAligned.durationMs, 4_177);
+
+  // Fallback to wallTotalMs if ffprobe could not parse video duration.
+  const unknownDuration = alignMotionWindowToVideo({
+    videoDurationMs: 0,
+    wallTotalMs: 3_000,
+    actionStartMs: 600,
+    actionEndMs: 2_200,
+    fps: 24,
+  });
+  assert.equal(unknownDuration.startMs, 300);
+  assert.equal(unknownDuration.endMs, 2_750);
+});
+
+it("computes overflow menu scroll swipe inside popup items instead of full-screen feed", () => {
+  const menuXml = `<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node text="" content-desc="" resource-id="" class="android.widget.ScrollView" package="com.lingmulongtai.glasscode" clickable="false" enabled="true" focusable="true" focused="false" scrollable="true" selected="false" checked="false" bounds="[0,0][1080,2400]" />
+  <node text="Open files" content-desc="" resource-id="" class="android.widget.TextView" package="com.lingmulongtai.glasscode" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" selected="false" checked="false" bounds="[420,260][1020,340]" />
+  <node text="Rename thread" content-desc="" resource-id="" class="android.widget.TextView" package="com.lingmulongtai.glasscode" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" selected="false" checked="false" bounds="[420,1120][1020,1200]" />
+</hierarchy>`;
+  const nodes = parseUiAutomatorXml(menuXml);
+  const swipe = findOverflowMenuScrollSwipe(nodes, { width: 1080, height: 2400 });
+  assert.deepStrictEqual(swipe, { x1: 720, y1: 1160, x2: 720, y2: 300 });
 });
 
 it("builds deterministic ffmpeg slow-motion, contact-sheet, and frame-extract arguments", () => {
@@ -231,6 +268,17 @@ it("flags AGSL shader compile errors and fatal crashes in logcat", () => {
   );
   assert.equal(unrelatedFatal.shaderCompileFailed, false);
   assert.equal(unrelatedFatal.fatalCrashDetected, false);
+
+  // Routine uiautomator D/AndroidRuntime shell startup lines are excluded from matchedLines.
+  const uiautomatorChatter = analyzeGlassLogcat(
+    [
+      "12-14 04:00:05.100 D/AndroidRuntime(5555): >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<",
+      "12-14 04:00:05.200 D/AndroidRuntime(5555): Calling main entry com.android.commands.uiautomator.Launcher",
+      "12-14 04:00:05.900 D/AndroidRuntime(5555): Shutting down VM",
+    ].join("\n"),
+  );
+  assert.equal(uiautomatorChatter.matchedLines.length, 0);
+  assert.equal(uiautomatorChatter.fatalCrashDetected, false);
 });
 
 it("parses shared emulator locks and respects the 45-minute TTL", () => {

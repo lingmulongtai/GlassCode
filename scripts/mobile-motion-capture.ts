@@ -42,6 +42,7 @@ import {
   MOTION_SCENARIOS,
   MOTION_SCENARIO_NAMES,
   SHOWCASE_THREAD_TITLE_PREFIX,
+  alignMotionWindowToVideo,
   analyzeGlassLogcat,
   buildContactSheetFfmpegArgs,
   buildExtractFramesFfmpegArgs,
@@ -1022,7 +1023,7 @@ async function navigateToStartScreen(
 interface ActiveScreenRecording {
   readonly remotePath: string;
   readonly startedAtMs: number;
-  readonly stopAndPull: (destinationPath: string) => Promise<void>;
+  readonly stopAndPull: (destinationPath: string) => Promise<{ readonly wallTotalMs: number }>;
 }
 
 async function spawnScreenRecordAttempt(input: {
@@ -1114,7 +1115,10 @@ async function startScreenRecording(input: {
   const { child, remotePid, getStderr } = attempt;
   const startedAtMs = Date.now();
 
-  const stopAndPull = async (destinationPath: string) => {
+  const stopAndPull = async (
+    destinationPath: string,
+  ): Promise<{ readonly wallTotalMs: number }> => {
+    const stopRequestedAtMs = Date.now();
     const exited = new Promise<void>((resolve) => {
       if (child.exitCode !== null || child.signalCode !== null) {
         resolve();
@@ -1161,6 +1165,7 @@ async function startScreenRecording(input: {
     await execOutput(input.adb, ["-s", input.serial, "shell", "rm", "-f", remotePath]).catch(
       () => undefined,
     );
+    return { wallTotalMs: Math.max(0, stopRequestedAtMs - startedAtMs) };
   };
 
   return { remotePath, startedAtMs, stopAndPull };
@@ -1257,6 +1262,7 @@ async function postProcessClip(input: {
   readonly scenarioDir: string;
   readonly scenario: MotionScenarioDefinition;
   readonly isTablet: boolean;
+  readonly wallTotalMs: number;
   readonly actionStartMs: number;
   readonly actionEndMs: number;
   readonly fps: number;
@@ -1268,7 +1274,7 @@ async function postProcessClip(input: {
 }> {
   const probe = await execOutput(input.ffmpeg, ["-i", input.rawPath]);
   const info = parseFfmpegVideoInfo(probe.stderr);
-  const durationMs = Math.max(info.durationMs, input.actionEndMs + 200);
+  const durationMs = info.durationMs > 0 ? info.durationMs : Math.max(0, input.wallTotalMs);
   const slowPath = NodePath.join(input.scenarioDir, "slow.mp4");
 
   const slowResult = await execOutput(
@@ -1279,8 +1285,9 @@ async function postProcessClip(input: {
     throw new Error(`ffmpeg slow-motion encode failed: ${slowResult.stderr.trim()}`);
   }
 
-  const window = computeMotionWindow({
-    durationMs,
+  const window = alignMotionWindowToVideo({
+    videoDurationMs: info.durationMs,
+    wallTotalMs: input.wallTotalMs,
     actionStartMs: input.actionStartMs,
     actionEndMs: input.actionEndMs,
     fps: input.fps,
@@ -1608,6 +1615,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
         continue;
       }
 
+      let preparedData: unknown = undefined;
       if (scenario.prepare) {
         const prep = await scenario.prepare(driver);
         if (prep.status === "skipped") {
@@ -1624,6 +1632,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
           });
           continue;
         }
+        preparedData = prep.data;
       }
 
       if (scenario.skipScreenRecord) {
@@ -1724,21 +1733,25 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
       const rawPath = NodePath.join(scenarioDir, "raw.mp4");
 
       try {
-        const outcome = await scenario.run(driver, {
-          markActionStart: async () => {
-            if (scenario.captureJank) {
-              await driver.resetGfxInfo();
-            }
-            actionStartMs = Math.max(0, Date.now() - recording.startedAtMs);
+        const outcome = await scenario.run(
+          driver,
+          {
+            markActionStart: async () => {
+              if (scenario.captureJank) {
+                await driver.resetGfxInfo();
+              }
+              actionStartMs = Math.max(0, Date.now() - recording.startedAtMs);
+            },
+            markActionEnd: async () => {
+              actionEndMs = Math.max(actionStartMs + 200, Date.now() - recording.startedAtMs);
+              if (scenario.captureJank) {
+                capturedJank = await driver.readGfxInfo();
+              }
+            },
           },
-          markActionEnd: async () => {
-            actionEndMs = Math.max(actionStartMs + 200, Date.now() - recording.startedAtMs);
-            if (scenario.captureJank) {
-              capturedJank = await driver.readGfxInfo();
-            }
-          },
-        });
-        await recording.stopAndPull(rawPath);
+          preparedData,
+        );
+        const { wallTotalMs } = await recording.stopAndPull(rawPath);
 
         if (scenario.cleanup) {
           await scenario.cleanup(driver).catch(() => undefined);
@@ -1765,6 +1778,7 @@ export async function runMotionCapture(options: MotionCliOptions): Promise<void>
           scenarioDir,
           scenario,
           isTablet: options.tablet,
+          wallTotalMs,
           actionStartMs,
           actionEndMs,
           fps: options.fps,
