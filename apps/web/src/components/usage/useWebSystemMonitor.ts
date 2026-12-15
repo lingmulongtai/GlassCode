@@ -27,6 +27,7 @@ const UNSUPPORTED_STATE: SystemMonitorState = {
   phase: "opening",
   progress: null,
   samples: [],
+  history: [],
 };
 
 const STARTING_STATE: SystemMonitorState = {
@@ -34,6 +35,7 @@ const STARTING_STATE: SystemMonitorState = {
   phase: "opening",
   progress: null,
   samples: [],
+  history: [],
 };
 
 const ERROR_STATE: SystemMonitorState = {
@@ -41,6 +43,7 @@ const ERROR_STATE: SystemMonitorState = {
   phase: "opening",
   progress: null,
   samples: [],
+  history: [],
 };
 
 export type { SystemMonitorPhase, SystemMonitorState };

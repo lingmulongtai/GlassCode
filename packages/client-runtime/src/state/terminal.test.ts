@@ -6,7 +6,11 @@ import {
   type TerminalWriteInput,
   type TerminalCloseInput,
 } from "@t3tools/contracts";
-import type { SystemMonitorSample } from "@t3tools/shared/systemMonitor";
+import type {
+  SystemMonitorHistoryPoint,
+  SystemMonitorProcessGroup,
+  SystemMonitorSample,
+} from "@t3tools/shared/systemMonitor";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -15,10 +19,14 @@ import {
   createSystemMonitorRegistry,
   createTerminalSession,
   INITIAL_TERMINAL_LIFECYCLE,
+  mergeSystemMonitorHistory,
   mergeSystemMonitorSamples,
   pruneSystemMonitorCache,
+  pruneSystemMonitorHistory,
+  resolveSystemMonitorCwd,
   startSystemMonitorSession,
   SYSTEM_MONITOR_CACHE_MAX_AGE_MS,
+  SYSTEM_MONITOR_HISTORY_MAX_AGE_MS,
   SYSTEM_MONITOR_LINGER_MS,
   SYSTEM_MONITOR_WATCHDOG_MS,
   transitionTerminalLifecycle,
@@ -447,10 +455,14 @@ const BASE_SAMPLE_TIME = 1_700_000_000_000;
 
 function makeMonitorSample(
   t: number,
-  options?: { readonly cpuTotal?: number; readonly compact?: boolean },
+  options?: {
+    readonly cpuTotal?: number;
+    readonly compact?: boolean;
+    readonly procs?: readonly SystemMonitorProcessGroup[];
+  },
 ): SystemMonitorSample {
   return {
-    v: 2,
+    v: 3,
     t,
     static: {
       host: "test-pc",
@@ -476,12 +488,33 @@ function makeMonitorSample(
     gpu: null,
     battery: null,
     top: options?.compact ? [] : [{ name: "node", cpu: 3.2, mem: 100 * 1024 ** 2 }],
+    ...(options?.procs ? { procs: options.procs } : {}),
     sampleMs: 120,
+  };
+}
+
+function makeHistoryPoint(t: number, cpu = 20): SystemMonitorHistoryPoint {
+  return {
+    t,
+    cpu,
+    mem: 50,
+    gpu: 10,
+    cpuTemp: 55,
+    gpuTemp: 45,
+    read: 1000,
+    write: 500,
+    down: 2000,
+    up: 1000,
+    top: [{ name: "node", cpu: 5, mem: 100 * 1024 ** 2 }],
   };
 }
 
 function encodeSampleFrame(sample: SystemMonitorSample): string {
   return `@@SM:\r\n${btoa(JSON.stringify(sample))}\r\n:MS@@\r\n`;
+}
+
+function encodeHistoryFrame(points: readonly SystemMonitorHistoryPoint[]): string {
+  return `@@SM:\r\n${btoa(JSON.stringify({ k: "history", points }))}\r\n:MS@@\r\n`;
 }
 
 function setupMonitorHarness(options?: { readonly shouldFailOpen?: (attempt: number) => boolean }) {
@@ -580,17 +613,33 @@ function setupMonitorHarness(options?: { readonly shouldFailOpen?: (attempt: num
 }
 
 describe("system monitor session", () => {
-  it("merges incoming samples by t, dedupes, preserves richer cached frames, and trims to historyLimit", () => {
+  it("merges incoming samples by t, preserves richer frames, carries over procs, and trims to historyLimit", () => {
+    const procs: SystemMonitorProcessGroup[] = [
+      {
+        name: "node",
+        cpu: 3.2,
+        mem: 100 * 1024 ** 2,
+        count: 2,
+        pid: 42,
+        threads: 12,
+        handles: 300,
+        read: 1024,
+        write: 512,
+      },
+    ];
     const s1 = makeMonitorSample(1000, { cpuTotal: 10 });
-    const s2Full = makeMonitorSample(2000, { cpuTotal: 20 });
+    const s2Rich = makeMonitorSample(2000, { cpuTotal: 20, procs });
     const s2Compact = makeMonitorSample(2000, { cpuTotal: 20, compact: true });
     const s3 = makeMonitorSample(3000, { cpuTotal: 30 });
-    const s4 = makeMonitorSample(4000, { cpuTotal: 40 });
+    const s4NoProcs = makeMonitorSample(4000, { cpuTotal: 40 });
 
-    const merged = mergeSystemMonitorSamples([s3, s2Full], [s1, s2Compact, s4], 3);
+    const merged = mergeSystemMonitorSamples([s3, s2Rich], [s1, s2Compact, s4NoProcs], 3);
     expect(merged.map((s) => s.t)).toEqual([2000, 3000, 4000]);
+    expect(merged[0]!.procs).toEqual(procs);
     expect(merged[0]!.top).toHaveLength(1);
     expect(merged[0]!.disk.volumes).toHaveLength(1);
+    // Newer live sample arriving without procs inherits the previous sample's procs.
+    expect(merged[2]!.procs).toEqual(procs);
 
     const pruned = pruneSystemMonitorCache(
       [
@@ -600,6 +649,35 @@ describe("system monitor session", () => {
       BASE_SAMPLE_TIME,
     );
     expect(pruned.map((s) => s.t)).toEqual([BASE_SAMPLE_TIME]);
+  });
+
+  it("merges and prunes 24h history sorted/deduped without rebuilding when nothing changed", () => {
+    const expired = makeHistoryPoint(BASE_SAMPLE_TIME - SYSTEM_MONITOR_HISTORY_MAX_AGE_MS - 1, 5);
+    const h1 = makeHistoryPoint(BASE_SAMPLE_TIME - 120_000, 10);
+    const h2 = makeHistoryPoint(BASE_SAMPLE_TIME - 60_000, 20);
+    const h2Updated = makeHistoryPoint(BASE_SAMPLE_TIME - 60_000, 25);
+    const h3 = makeHistoryPoint(BASE_SAMPLE_TIME, 30);
+
+    const initial = mergeSystemMonitorHistory([], [h2, expired, h1], BASE_SAMPLE_TIME);
+    expect(initial.map((p) => p.t)).toEqual([h1.t, h2.t]);
+
+    // Empty incoming with no expired points preserves the exact array reference.
+    expect(mergeSystemMonitorHistory(initial, [], BASE_SAMPLE_TIME)).toBe(initial);
+    expect(pruneSystemMonitorHistory(initial, BASE_SAMPLE_TIME)).toBe(initial);
+
+    // Fast-path append of a newer point + dedupe replacement on out-of-order point.
+    const appended = mergeSystemMonitorHistory(initial, [h3], BASE_SAMPLE_TIME);
+    expect(appended.map((p) => p.t)).toEqual([h1.t, h2.t, h3.t]);
+    const deduped = mergeSystemMonitorHistory(appended, [h2Updated], BASE_SAMPLE_TIME);
+    expect(deduped.find((p) => p.t === h2.t)?.cpu).toBe(25);
+  });
+
+  it("prefers the server cwd because the scratch root may not exist yet", () => {
+    const scratchWorkspaceRoot = "/data/scratch";
+    expect(resolveSystemMonitorCwd({ scratchWorkspaceRoot, cwd: "/srv" })).toBe("/srv");
+    expect(resolveSystemMonitorCwd({ scratchWorkspaceRoot })).toBe(scratchWorkspaceRoot);
+    expect(resolveSystemMonitorCwd({ workspaceRoots: [" ", "/repo"] })).toBe("/repo");
+    expect(resolveSystemMonitorCwd({})).toBeNull();
   });
 
   it("resolves unsupported OSes immediately without opening a terminal", () => {
@@ -645,6 +723,7 @@ describe("system monitor session", () => {
         phase: "opening",
         progress: null,
         samples: [],
+        history: [],
       };
       const dispose = startSystemMonitorSession({
         registry,
@@ -699,10 +778,17 @@ describe("system monitor session", () => {
       });
       await vi.advanceTimersByTimeAsync(700);
       expect(opens).toHaveLength(1);
-      emitOutput(latestTerminalId(), encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME)));
+      emitOutput(
+        latestTerminalId(),
+        encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME)) +
+          encodeHistoryFrame([makeHistoryPoint(BASE_SAMPLE_TIME - 60_000)]),
+      );
       expect(firstStates.at(-1)?.status).toBe("live");
+      expect(firstStates.at(-1)?.history).toHaveLength(1);
+      const histRef = firstStates.at(-1)?.history;
 
-      // Leave and return within 60 s while samples continue -> reuses the same terminal instantly.
+      // Leave and return within 60 s while samples continue -> reuses the same terminal instantly
+      // without rebuilding the history array on live-only ticks.
       unsub1();
       for (let step = 1; step <= 3; step += 1) {
         await vi.advanceTimersByTimeAsync(10_000);
@@ -714,6 +800,7 @@ describe("system monitor session", () => {
       expect(closes).toHaveLength(0);
       expect(sessionRegistry.peek(environmentId)?.status).toBe("live");
       expect(sessionRegistry.peek(environmentId)?.samples).toHaveLength(4);
+      expect(sessionRegistry.peek(environmentId)?.history).toBe(histRef);
 
       const secondStates: SystemMonitorState[] = [];
       const unsub2 = sessionRegistry.subscribe({
@@ -727,8 +814,9 @@ describe("system monitor session", () => {
       expect(opens).toHaveLength(1);
       expect(secondStates.at(-1)?.status).toBe("live");
       expect(secondStates.at(-1)?.samples).toHaveLength(4);
+      expect(secondStates.at(-1)?.history).toHaveLength(1);
 
-      // Leave and wait the full 60 s linger -> terminal closes, cache stays in memory.
+      // Leave and wait the full 60 s linger -> terminal closes, samples + history stay cached.
       unsub2();
       for (let step = 4; step <= 8; step += 1) {
         await vi.advanceTimersByTimeAsync(10_000);
@@ -741,8 +829,9 @@ describe("system monitor session", () => {
       expect(closes).toHaveLength(1);
       expect(sessionRegistry.peek(environmentId)?.phase).toBe("reconnecting");
       expect(sessionRegistry.peek(environmentId)?.samples).toHaveLength(9);
+      expect(sessionRegistry.peek(environmentId)?.history).toHaveLength(1);
 
-      // Return after close (still under 10 min) -> shows cached samples while reconnecting, then merges backfill.
+      // Return after close (still under 10 min) -> shows cached samples & history while reconnecting.
       const thirdStates: SystemMonitorState[] = [];
       const unsub3 = sessionRegistry.subscribe({
         registry,
@@ -754,19 +843,61 @@ describe("system monitor session", () => {
       });
       expect(thirdStates[0]?.phase).toBe("reconnecting");
       expect(thirdStates[0]?.samples).toHaveLength(9);
+      expect(thirdStates[0]?.history).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(700);
       expect(opens).toHaveLength(2);
       emitOutput(
         latestTerminalId(),
         encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + 80_000)) +
-          encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + 95_000)),
+          encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME + 95_000)) +
+          encodeHistoryFrame([makeHistoryPoint(BASE_SAMPLE_TIME + 60_000)]),
       );
       expect(thirdStates.at(-1)?.phase).toBe("live");
       expect(thirdStates.at(-1)?.samples).toHaveLength(10);
       expect(thirdStates.at(-1)?.samples.at(-1)?.t).toBe(BASE_SAMPLE_TIME + 95_000);
+      expect(thirdStates.at(-1)?.history).toHaveLength(2);
 
       unsub3();
       sessionRegistry.disposeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps retrying when the first terminal open fails, then goes live", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(BASE_SAMPLE_TIME);
+      const { registry, terminalAtoms, opens, emitOutput, latestTerminalId } = setupMonitorHarness({
+        shouldFailOpen: (attempt) => attempt === 1,
+      });
+      let current: SystemMonitorState = {
+        status: "idle",
+        phase: "opening",
+        progress: null,
+        samples: [],
+        history: [],
+      };
+      const dispose = startSystemMonitorSession({
+        registry,
+        environmentId,
+        cwd: "C:\\repo",
+        os: "windows",
+        terminalAtoms,
+        onUpdate: (updater) => {
+          current = updater(current);
+        },
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(current.status).toBe("error");
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(opens).toHaveLength(2);
+      expect(current.status).toBe("starting");
+      await vi.advanceTimersByTimeAsync(700);
+      emitOutput(latestTerminalId(), encodeSampleFrame(makeMonitorSample(BASE_SAMPLE_TIME)));
+      expect(current.status).toBe("live");
+      dispose();
     } finally {
       vi.useRealTimers();
     }
@@ -785,6 +916,7 @@ describe("system monitor session", () => {
         phase: "opening",
         progress: null,
         samples: [],
+        history: [],
       };
 
       const dispose = startSystemMonitorSession({

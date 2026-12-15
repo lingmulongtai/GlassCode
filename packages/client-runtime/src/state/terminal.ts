@@ -16,6 +16,7 @@ import {
   detectSystemMonitorMarker,
   extractSystemMonitorSamples,
   isSystemMonitorSupportedOs,
+  type SystemMonitorHistoryPoint,
   type SystemMonitorOs,
   type SystemMonitorSample,
 } from "@t3tools/shared/systemMonitor";
@@ -492,13 +493,14 @@ export const SYSTEM_MONITOR_INTERVAL_MS = 2_000;
 export const SYSTEM_MONITOR_HISTORY = 90;
 export const SYSTEM_MONITOR_LINGER_MS = 60_000;
 export const SYSTEM_MONITOR_CACHE_MAX_AGE_MS = 10 * 60_000;
+export const SYSTEM_MONITOR_HISTORY_MAX_AGE_MS = 24 * 60 * 60_000;
 export const SYSTEM_MONITOR_WATCHDOG_MS = 15_000;
 const FIRST_SAMPLE_TIMEOUT_MS = 25_000;
 const PROBE_RETRY_MS = 5_000;
 const RECONNECT_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const;
 const SHELL_READY_FALLBACK_MS = 650;
 const SUBSHELL_SETTLE_MS = 250;
-const CHUNK_BATCH_SIZE = 3;
+const CHUNK_BATCH_SIZE = { windows: 12, darwin: 3 } as const;
 const CHUNK_PACING_MS = 20;
 let systemMonitorSessionSeq = 0;
 
@@ -510,6 +512,8 @@ export interface SystemMonitorState {
   readonly phase: SystemMonitorPhase;
   readonly progress: number | null;
   readonly samples: readonly SystemMonitorSample[];
+  /** Coarse points for the last 24 hours, oldest first. */
+  readonly history: readonly SystemMonitorHistoryPoint[];
 }
 
 export const IDLE_SYSTEM_MONITOR_STATE: SystemMonitorState = {
@@ -517,7 +521,25 @@ export const IDLE_SYSTEM_MONITOR_STATE: SystemMonitorState = {
   phase: "opening",
   progress: null,
   samples: [],
+  history: [],
 };
+
+function sampleRichness(sample: SystemMonitorSample): number {
+  let score = 0;
+  if (sample.procs !== undefined) score += 8;
+  if (
+    (sample.gpu?.engines && sample.gpu.engines.length > 0) ||
+    sample.gpus?.some((gpu) => gpu.engines && gpu.engines.length > 0)
+  ) {
+    score += 4;
+  }
+  if (sample.disk.disks && sample.disk.disks.length > 0) score += 2;
+  if (sample.net.adapters && sample.net.adapters.length > 0) score += 2;
+  if (sample.top.length > 0) score += 2;
+  if (sample.disk.volumes.length > 0) score += 2;
+  if (sample.gpus && sample.gpus.length > 0) score += 1;
+  return score;
+}
 
 export function mergeSystemMonitorSamples(
   existing: readonly SystemMonitorSample[],
@@ -526,23 +548,50 @@ export function mergeSystemMonitorSamples(
 ): SystemMonitorSample[] {
   if (incoming.length === 0) return existing.slice(-historyLimit);
   const byTimestamp = new Map<number, SystemMonitorSample>();
-  for (const sample of existing) byTimestamp.set(sample.t, sample);
+  let priorLatestProcs: SystemMonitorSample["procs"] | undefined;
+  let priorLatestProcsT = -Infinity;
+  for (const sample of existing) {
+    byTimestamp.set(sample.t, sample);
+    if (sample.procs !== undefined && sample.t >= priorLatestProcsT) {
+      priorLatestProcs = sample.procs;
+      priorLatestProcsT = sample.t;
+    }
+  }
+  const incomingTimestamps = new Set<number>();
   for (const sample of incoming) {
+    incomingTimestamps.add(sample.t);
     const prev = byTimestamp.get(sample.t);
-    // Keep a richer cached sample if a compacted backfill frame arrives with the same timestamp.
-    if (
-      prev &&
-      sample.top.length === 0 &&
-      prev.top.length > 0 &&
-      sample.disk.volumes.length === 0 &&
-      prev.disk.volumes.length > 0
-    ) {
+    if (prev && sampleRichness(prev) > sampleRichness(sample)) {
       continue;
     }
     byTimestamp.set(sample.t, sample);
   }
   const merged = Array.from(byTimestamp.values()).sort((a, b) => a.t - b.t);
-  return merged.slice(-historyLimit);
+  const trimmed = merged.slice(-historyLimit);
+
+  // Carry over the last known `procs` onto newer live frames emitted on odd ticks without `procs`.
+  let carriedProcs = priorLatestProcs;
+  let carriedProcsT = priorLatestProcsT;
+  let carriedAny = false;
+  const result = trimmed.map((sample) => {
+    if (sample.procs !== undefined) {
+      if (sample.t >= carriedProcsT) {
+        carriedProcs = sample.procs;
+        carriedProcsT = sample.t;
+      }
+      return sample;
+    }
+    if (
+      carriedProcs !== undefined &&
+      sample.t > carriedProcsT &&
+      incomingTimestamps.has(sample.t)
+    ) {
+      carriedAny = true;
+      return { ...sample, procs: carriedProcs };
+    }
+    return sample;
+  });
+  return carriedAny ? result : trimmed;
 }
 
 export function pruneSystemMonitorCache(
@@ -553,15 +602,62 @@ export function pruneSystemMonitorCache(
   return samples.filter((sample) => nowMs - sample.t <= maxAgeMs);
 }
 
+export function pruneSystemMonitorHistory(
+  history: readonly SystemMonitorHistoryPoint[],
+  nowMs: number,
+  maxAgeMs = SYSTEM_MONITOR_HISTORY_MAX_AGE_MS,
+): readonly SystemMonitorHistoryPoint[] {
+  if (history.length === 0) return history;
+  const minT = nowMs - maxAgeMs;
+  if (history[0]!.t >= minT) return history;
+  let firstValid = 0;
+  while (firstValid < history.length && history[firstValid]!.t < minT) {
+    firstValid += 1;
+  }
+  return firstValid >= history.length ? [] : history.slice(firstValid);
+}
+
+export function mergeSystemMonitorHistory(
+  existing: readonly SystemMonitorHistoryPoint[],
+  incoming: readonly SystemMonitorHistoryPoint[],
+  nowMs: number,
+  maxAgeMs = SYSTEM_MONITOR_HISTORY_MAX_AGE_MS,
+): readonly SystemMonitorHistoryPoint[] {
+  if (incoming.length === 0) {
+    return pruneSystemMonitorHistory(existing, nowMs, maxAgeMs);
+  }
+  const minT = nowMs - maxAgeMs;
+  // Fast path: appending a single newer minute bucket without rebuilding a Map or re-sorting.
+  if (incoming.length === 1) {
+    const point = incoming[0]!;
+    if (point.t < minT) return pruneSystemMonitorHistory(existing, nowMs, maxAgeMs);
+    if (existing.length === 0) return [point];
+    const last = existing[existing.length - 1]!;
+    if (point.t > last.t) {
+      const pruned = pruneSystemMonitorHistory(existing, nowMs, maxAgeMs);
+      return [...pruned, point];
+    }
+  }
+  const byTimestamp = new Map<number, SystemMonitorHistoryPoint>();
+  for (const point of existing) {
+    if (point.t >= minT) byTimestamp.set(point.t, point);
+  }
+  for (const point of incoming) {
+    if (point.t >= minT) byTimestamp.set(point.t, point);
+  }
+  return Array.from(byTimestamp.values()).sort((a, b) => a.t - b.t);
+}
+
 export function resolveSystemMonitorCwd(input: {
   readonly scratchWorkspaceRoot?: string | null | undefined;
   readonly cwd?: string | null | undefined;
   readonly workspaceRoots?: readonly string[];
 }): string | null {
-  const scratch = input.scratchWorkspaceRoot?.trim();
-  if (scratch) return scratch;
+  // The server creates its cwd on start; the scratch root only exists after the first scratch thread.
   const serverCwd = input.cwd?.trim();
   if (serverCwd) return serverCwd;
+  const scratch = input.scratchWorkspaceRoot?.trim();
+  if (scratch) return scratch;
   for (const root of input.workspaceRoots ?? []) {
     const trimmed = root.trim();
     if (trimmed) return trimmed;
@@ -588,6 +684,8 @@ export interface StartSystemMonitorSessionInput {
   readonly terminalAtoms: SystemMonitorTerminalAtoms;
   readonly intervalMs?: number;
   readonly historyLimit?: number;
+  readonly historyMaxAgeMs?: number;
+  readonly now?: () => number;
   readonly reconnecting?: boolean;
   readonly onUpdate: (updater: (current: SystemMonitorState) => SystemMonitorState) => void;
 }
@@ -606,6 +704,13 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
   const os = input.os;
   const intervalMs = input.intervalMs ?? SYSTEM_MONITOR_INTERVAL_MS;
   const historyLimit = input.historyLimit ?? SYSTEM_MONITOR_HISTORY;
+  const historyMaxAgeMs = input.historyMaxAgeMs ?? SYSTEM_MONITOR_HISTORY_MAX_AGE_MS;
+  const getNow =
+    input.now ??
+    (() => {
+      // @effect-diagnostics-next-line globalDate:off - Imperative session history pruning runs outside an Effect runtime.
+      return Date.now();
+    });
   let disposed = false;
   let everLive = Boolean(input.reconnecting);
   let reconnectFailures = 0;
@@ -757,10 +862,11 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
         await monitorDelay(SUBSHELL_SETTLE_MS);
         lines = rest;
       }
+      const batchSize = CHUNK_BATCH_SIZE[os];
       const totalLines = Math.max(1, lines.length);
-      for (let index = 0; index < lines.length; index += CHUNK_BATCH_SIZE) {
+      for (let index = 0; index < lines.length; index += batchSize) {
         if (disposed || attemptDisposed || attemptReceivedSample) return;
-        const batch = lines.slice(index, index + CHUNK_BATCH_SIZE).join("");
+        const batch = lines.slice(index, index + batchSize).join("");
         const written = await runAtomCommand(
           input.registry,
           input.terminalAtoms.write,
@@ -768,7 +874,9 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
           { reportFailure: false },
         );
         if (written._tag !== "Success" || disposed || attemptDisposed) return;
-        const sent = Math.min(lines.length, index + CHUNK_BATCH_SIZE);
+        // Slow links may need longer than one deadline to receive the whole script.
+        if (!attemptReceivedSample) resetDeadline(FIRST_SAMPLE_TIMEOUT_MS);
+        const sent = Math.min(lines.length, index + batchSize);
         input.onUpdate((current) =>
           current.phase === "installing" ? { ...current, progress: sent / totalLines } : current,
         );
@@ -785,7 +893,7 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
 
     input.onUpdate((current) => ({
       ...current,
-      status: current.samples.length > 0 ? current.status : "starting",
+      status: current.samples.length > 0 || isReconnect ? current.status : "starting",
       phase: isReconnect ? "reconnecting" : "opening",
       progress: null,
     }));
@@ -807,18 +915,14 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
       return;
     }
     if (opened._tag !== "Success") {
-      if (everLive) {
-        scheduleReconnect(false);
-        return;
-      }
-      input.onUpdate((current) => ({
-        ...current,
-        status: "error",
-        phase: "opening",
-        progress: null,
-      }));
+      if (!everLive) input.onUpdate((current) => ({ ...current, status: "error" }));
+      // The environment may still be connecting, so keep trying while someone is watching.
+      scheduleReconnect(false);
       return;
     }
+    input.onUpdate((current) =>
+      current.status === "error" ? { ...current, status: "starting" } : current,
+    );
 
     // @effect-diagnostics-next-line globalTimers:off - Attempt cleanup owns and clears this shell readiness timer.
     shellFallbackTimer = setTimeout(() => resolveShellReady?.(), SHELL_READY_FALLBACK_MS);
@@ -834,7 +938,7 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
       if (update.type === "none") return;
       resolveShellReady?.();
 
-      const { samples, rest } = extractSystemMonitorSamples(
+      const { samples, history, rest } = extractSystemMonitorSamples(
         update.type === "reset" ? update.data : pending + update.data,
       );
       pending = rest;
@@ -861,24 +965,34 @@ export function startSystemMonitorSession(input: StartSystemMonitorSessionInput)
         void streamInstall();
       }
 
-      if (samples.length === 0) return;
-      attemptReceivedSample = true;
-      everLive = true;
-      reconnectFailures = 0;
-      if (probeRetryTimer !== null) {
-        clearTimeout(probeRetryTimer);
-        probeRetryTimer = null;
+      if (samples.length === 0 && history.length === 0) return;
+      if (samples.length > 0) {
+        attemptReceivedSample = true;
+        everLive = true;
+        reconnectFailures = 0;
+        if (probeRetryTimer !== null) {
+          clearTimeout(probeRetryTimer);
+          probeRetryTimer = null;
+        }
+        if (deadlineTimer !== null) {
+          clearTimeout(deadlineTimer);
+          deadlineTimer = null;
+        }
+        resetWatchdog();
       }
-      if (deadlineTimer !== null) {
-        clearTimeout(deadlineTimer);
-        deadlineTimer = null;
-      }
-      resetWatchdog();
+      const nowMs = getNow();
       input.onUpdate((current) => ({
-        status: "live",
-        phase: "live",
-        progress: null,
-        samples: mergeSystemMonitorSamples(current.samples, samples, historyLimit),
+        status: samples.length > 0 ? "live" : current.status,
+        phase: samples.length > 0 ? "live" : current.phase,
+        progress: samples.length > 0 ? null : current.progress,
+        samples:
+          samples.length > 0
+            ? mergeSystemMonitorSamples(current.samples, samples, historyLimit)
+            : current.samples,
+        history:
+          history.length > 0
+            ? mergeSystemMonitorHistory(current.history, history, nowMs, historyMaxAgeMs)
+            : current.history,
       }));
     });
 
@@ -957,6 +1071,7 @@ interface SystemMonitorRegistryEntry {
   disposeSession: (() => void) | null;
   lingerTimer: ReturnType<typeof setTimeout> | null;
   cachedSamples: SystemMonitorSample[];
+  cachedHistory: readonly SystemMonitorHistoryPoint[];
   sessionKey: string | null;
 }
 
@@ -969,15 +1084,18 @@ export interface SystemMonitorSessionRegistry {
 /**
  * Shared sticky session registry keyed by `environmentId`. Keeps the remote monitor terminal
  * open for `lingerMs` after the last subscriber leaves, and caches recent samples in memory
- * (up to `cacheMaxAgeMs`) so reopening shows the previous graph immediately while reconnecting.
+ * (up to `cacheMaxAgeMs`) and history (up to `historyMaxAgeMs`) so reopening shows the previous
+ * graphs immediately while reconnecting.
  */
 export function createSystemMonitorRegistry(options?: {
   readonly lingerMs?: number;
   readonly cacheMaxAgeMs?: number;
+  readonly historyMaxAgeMs?: number;
   readonly now?: () => number;
 }): SystemMonitorSessionRegistry {
   const lingerMs = options?.lingerMs ?? SYSTEM_MONITOR_LINGER_MS;
   const cacheMaxAgeMs = options?.cacheMaxAgeMs ?? SYSTEM_MONITOR_CACHE_MAX_AGE_MS;
+  const historyMaxAgeMs = options?.historyMaxAgeMs ?? SYSTEM_MONITOR_HISTORY_MAX_AGE_MS;
   const getNow =
     options?.now ??
     (() => {
@@ -995,7 +1113,9 @@ export function createSystemMonitorRegistry(options?: {
       clearTimeout(entry.lingerTimer);
       entry.lingerTimer = null;
     }
-    entry.cachedSamples = pruneSystemMonitorCache(entry.state.samples, getNow(), cacheMaxAgeMs);
+    const nowMs = getNow();
+    entry.cachedSamples = pruneSystemMonitorCache(entry.state.samples, nowMs, cacheMaxAgeMs);
+    entry.cachedHistory = pruneSystemMonitorHistory(entry.state.history, nowMs, historyMaxAgeMs);
     const dispose = entry.disposeSession;
     entry.disposeSession = null;
     entry.sessionKey = null;
@@ -1005,6 +1125,7 @@ export function createSystemMonitorRegistry(options?: {
       phase: "opening",
       progress: null,
       samples: entry.cachedSamples,
+      history: entry.cachedHistory,
     };
   };
 
@@ -1018,6 +1139,7 @@ export function createSystemMonitorRegistry(options?: {
           disposeSession: null,
           lingerTimer: null,
           cachedSamples: [],
+          cachedHistory: [],
           sessionKey: null,
         };
         entries.set(input.environmentId, entry);
@@ -1038,6 +1160,7 @@ export function createSystemMonitorRegistry(options?: {
           phase: "opening",
           progress: null,
           samples: [],
+          history: [],
         };
         input.onState(entry.state);
       } else if (
@@ -1048,14 +1171,22 @@ export function createSystemMonitorRegistry(options?: {
         input.onState(entry.state);
       } else {
         if (entry.disposeSession !== null) stopSession(entry);
-        const cached = pruneSystemMonitorCache(entry.cachedSamples, getNow(), cacheMaxAgeMs);
+        const nowMs = getNow();
+        const cached = pruneSystemMonitorCache(entry.cachedSamples, nowMs, cacheMaxAgeMs);
+        const cachedHistory = pruneSystemMonitorHistory(
+          entry.cachedHistory,
+          nowMs,
+          historyMaxAgeMs,
+        );
         entry.cachedSamples = cached;
+        entry.cachedHistory = cachedHistory;
         const hasCached = cached.length > 0;
         entry.state = {
           status: hasCached ? "live" : "starting",
           phase: hasCached ? "reconnecting" : "opening",
           progress: null,
           samples: cached,
+          history: cachedHistory,
         };
         entry.sessionKey = nextKey;
         input.onState(entry.state);
@@ -1068,8 +1199,11 @@ export function createSystemMonitorRegistry(options?: {
           terminalAtoms: input.terminalAtoms,
           ...(input.intervalMs !== undefined ? { intervalMs: input.intervalMs } : {}),
           ...(input.historyLimit !== undefined ? { historyLimit: input.historyLimit } : {}),
+          historyMaxAgeMs,
+          now: getNow,
           reconnecting: hasCached,
           onUpdate: (updater) => {
+            const prevHistory = activeEntry.state.history;
             const next = updater(activeEntry.state);
             activeEntry.state = next;
             if (next.samples.length > 0) {
@@ -1078,6 +1212,9 @@ export function createSystemMonitorRegistry(options?: {
                 getNow(),
                 cacheMaxAgeMs,
               );
+            }
+            if (next.history !== prevHistory) {
+              activeEntry.cachedHistory = next.history;
             }
             notify(activeEntry);
           },
@@ -1112,13 +1249,16 @@ export function createSystemMonitorRegistry(options?: {
       if (entry.disposeSession !== null && entry.state.samples.length > 0) {
         return entry.state;
       }
-      const cached = pruneSystemMonitorCache(entry.cachedSamples, getNow(), cacheMaxAgeMs);
-      if (cached.length === 0) return null;
+      const nowMs = getNow();
+      const cached = pruneSystemMonitorCache(entry.cachedSamples, nowMs, cacheMaxAgeMs);
+      const cachedHistory = pruneSystemMonitorHistory(entry.cachedHistory, nowMs, historyMaxAgeMs);
+      if (cached.length === 0 && cachedHistory.length === 0) return null;
       return {
-        status: "live",
-        phase: "reconnecting",
+        status: cached.length > 0 ? "live" : "starting",
+        phase: cached.length > 0 ? "reconnecting" : "opening",
         progress: null,
         samples: cached,
+        history: cachedHistory,
       };
     },
     disposeAll: () => {

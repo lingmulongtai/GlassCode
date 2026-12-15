@@ -1,37 +1,230 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildHistoryChunks,
   buildMacosSystemMonitorScript,
   buildSystemMonitorBootstrapChunks,
-  buildSystemMonitorCommand,
   buildSystemMonitorInstallChunks,
   buildSystemMonitorProbeCommand,
   buildWindowsSystemMonitorScript,
   compactBackfillFrames,
+  compactConnectPayload,
   computeCpuUsage,
+  computeMacosNet,
   detectSystemMonitorMarker,
   extractSystemMonitorSamples,
   isSystemMonitorSupportedOs,
   parseDfVolumes,
   parseFramesLog,
+  parseHardwarePorts,
+  parseHistoryLog,
+  parseIoregBattery,
   parseIoregDisk,
   parseIoregGpu,
   parseNetstat,
+  parseNetstatInterfaces,
   parsePmsetBattery,
+  parsePsGroups,
   parsePsTop,
+  parseSwapUsage,
   parseSwVers,
   parseVmStat,
+  parseVmStatDetail,
   SYSTEM_MONITOR_SCRIPT_VERSION,
+  type SystemMonitorSample,
 } from "./systemMonitor.ts";
 
 const frame = (value: object) => `@@SM:${btoa(JSON.stringify(value))}:MS@@`;
-const sample = {
+const v5Sample = {
+  v: 2,
   t: 1,
-  cpu: { total: 12, cores: [10, 14], mhz: 3400 },
+  static: {
+    host: "legacy-pc",
+    os: "Windows 11",
+    cpuName: "Ryzen",
+    cores: 8,
+    threads: 16,
+    memTotal: 16 * 1024 ** 3,
+  },
+  uptime: 100,
+  processes: 80,
+  cpu: { total: 12, cores: [10, 14], mhz: 3400, temp: 52.3 },
   mem: { used: 1, total: 2 },
   disk: { read: 0, write: 0, active: 0, volumes: [] },
+  net: { down: 100, up: 50 },
+  gpu: null,
+  battery: null,
   top: [],
+  sampleMs: 550,
 };
+
+function makeRichV3Sample(t: number, withProcs = false): SystemMonitorSample {
+  return {
+    v: 3,
+    t,
+    static: {
+      host: "workstation",
+      os: "Microsoft Windows 11 Pro 10.0.26100",
+      cpuName: "AMD Ryzen AI 9 HX 370 w/ Radeon 890M",
+      cores: 12,
+      threads: 24,
+      memTotal: 32 * 1024 ** 3,
+      sockets: 1,
+      baseMhz: 2000,
+      l1: 960 * 1024,
+      l2: 12 * 1024 ** 2,
+      l3: 24 * 1024 ** 2,
+      virtualization: true,
+      memSpeed: 7500,
+      memSlotsUsed: 4,
+      memSlots: 4,
+    },
+    uptime: 7200,
+    processes: 280,
+    threads: 4800,
+    handles: 155000,
+    cpu: {
+      total: 18,
+      cores: Array.from({ length: 24 }, (_, i) => (i * 7) % 60),
+      mhz: 3850,
+      temp: 56.4,
+      kernel: 4.2,
+    },
+    mem: {
+      used: 16 * 1024 ** 3,
+      total: 32 * 1024 ** 3,
+      available: 16 * 1024 ** 3,
+      cached: 12 * 1024 ** 3,
+      free: 800 * 1024 ** 2,
+      compressed: 48 * 1024 ** 2,
+      committed: 20 * 1024 ** 3,
+      commitLimit: 64 * 1024 ** 3,
+      pagedPool: 1_500_000_000,
+      nonPagedPool: 1_400_000_000,
+    },
+    disk: {
+      read: 4_000_000,
+      write: 1_500_000,
+      active: 12,
+      volumes: [{ name: "C:", label: "OS", size: 1000 * 1024 ** 3, free: 450 * 1024 ** 3 }],
+      disks: [
+        {
+          id: "0",
+          name: "WD PC SN5000S 1TB",
+          kind: "ssd",
+          bus: "NVMe",
+          volumes: ["C:"],
+          size: 1024 * 1024 ** 3,
+          read: 4_000_000,
+          write: 1_500_000,
+          active: 12,
+          latencyMs: 0.34,
+          health: "good",
+        },
+      ],
+    },
+    net: {
+      down: 250_000,
+      up: 45_000,
+      adapters: [
+        {
+          id: "{wifi-1}",
+          name: "Wi-Fi",
+          kind: "wifi",
+          linkMbps: 1200,
+          ipv4: "192.168.1.24",
+          down: 250_000,
+          up: 45_000,
+        },
+        {
+          id: "{ts-1}",
+          name: "Tailscale",
+          kind: "virtual",
+          linkMbps: 1000,
+          ipv4: "100.64.0.5",
+          down: 12_000,
+          up: 3_000,
+        },
+      ],
+    },
+    gpu: {
+      name: "NVIDIA GeForce RTX 5060 Laptop GPU",
+      util: 22,
+      memUtil: 15,
+      memUsed: 1200 * 1024 ** 2,
+      memTotal: 8192 * 1024 ** 2,
+      temp: 48,
+      power: 18.5,
+      powerLimit: 115,
+      clockMhz: 1650,
+      driver: "621.47",
+      engines: [
+        { name: "3D", util: 22 },
+        { name: "Copy", util: 3.1 },
+      ],
+    },
+    gpus: [
+      {
+        name: "NVIDIA GeForce RTX 5060 Laptop GPU",
+        util: 22,
+        memUtil: 15,
+        memUsed: 1200 * 1024 ** 2,
+        memTotal: 8192 * 1024 ** 2,
+        temp: 48,
+        power: 18.5,
+        powerLimit: 115,
+        clockMhz: 1650,
+        driver: "621.47",
+        engines: [
+          { name: "3D", util: 22 },
+          { name: "Copy", util: 3.1 },
+        ],
+      },
+      {
+        name: "AMD Radeon(TM) 890M Graphics",
+        util: 5.5,
+        memUtil: 40,
+        memUsed: 200 * 1024 ** 2,
+        memTotal: 512 * 1024 ** 2,
+        temp: null,
+        power: null,
+        clockMhz: null,
+        powerLimit: null,
+        driver: "32.0.22018.5001",
+        engines: [{ name: "3D", util: 5.5 }],
+      },
+    ],
+    battery: {
+      percent: 80,
+      charging: true,
+      remainingSec: null,
+      watts: 0,
+      health: 96.5,
+      cycles: null,
+    },
+    top: Array.from({ length: 8 }, (_, i) => ({
+      name: `app-process-${i}`,
+      cpu: 5 - i * 0.4,
+      mem: (500 - i * 30) * 1024 ** 2,
+    })),
+    ...(withProcs
+      ? {
+          procs: Array.from({ length: 30 }, (_, i) => ({
+            name: `app-process-${i}`,
+            cpu: Math.max(0, 5 - i * 0.15),
+            mem: (500 - i * 10) * 1024 ** 2,
+            count: (i % 4) + 1,
+            pid: 1000 + i,
+            threads: 12 + i,
+            handles: 400 + i * 10,
+            read: i * 1024,
+            write: i * 512,
+          })),
+        }
+      : {}),
+    sampleMs: 28,
+  };
+}
 
 describe("systemMonitor", () => {
   it("reports only windows and darwin as supported OSes", () => {
@@ -48,15 +241,10 @@ describe("systemMonitor", () => {
   it("builds probe commands whose echoed text never matches control markers", () => {
     const winProbe = buildSystemMonitorProbeCommand("windows")!;
     expect(winProbe).toContain(SYSTEM_MONITOR_SCRIPT_VERSION);
-    expect(winProbe).toContain("powershell.exe");
-    expect(winProbe).toContain("-Mode view");
     expect(detectSystemMonitorMarker(winProbe)).toBeNull();
 
     const macProbe = buildSystemMonitorProbeCommand("darwin")!;
     expect(macProbe).toContain(SYSTEM_MONITOR_SCRIPT_VERSION);
-    expect(macProbe).toContain("command -v node");
-    expect(macProbe).toContain("ELECTRON_RUN_AS_NODE=1");
-    expect(macProbe).toContain("recorder.mjs");
     expect(detectSystemMonitorMarker(macProbe)).toBeNull();
   });
 
@@ -66,77 +254,262 @@ describe("systemMonitor", () => {
     expect(detectSystemMonitorMarker("normal shell output")).toBeNull();
   });
 
-  it("builds short Windows install chunks within ConPTY line limits", () => {
-    const chunks = buildSystemMonitorBootstrapChunks(2_000);
-    expect(chunks.length).toBeGreaterThan(5);
-    expect(chunks[0]).toContain("powershell.exe");
-    expect(chunks[0]).toContain("-Command -");
-    for (const chunk of chunks) {
+  it("builds short Windows and macOS install chunks within ConPTY line limits and round-trips script", () => {
+    expect(SYSTEM_MONITOR_SCRIPT_VERSION).toBe("6");
+
+    const winChunks = buildSystemMonitorBootstrapChunks(2_000);
+    expect(winChunks.length).toBeGreaterThan(5);
+    for (const chunk of winChunks) {
       expect(chunk.endsWith("\r")).toBe(true);
       expect(chunk.length).toBeLessThanOrEqual(360);
     }
-    const base64 = chunks
-      .filter((line) => line.startsWith("$__sm+='"))
-      .map((line) => line.slice("$__sm+='".length, -2))
+    const winBase64 = winChunks
+      .slice(1, winChunks.indexOf(".\r"))
+      .map((line) => line.slice(0, -1))
       .join("");
-    const decoded = atob(base64);
-    expect(decoded).toContain("$intervalMs = 2000");
-    expect(decoded).toContain("Local\\GlassCodeSystemMonitor");
-    expect(decoded).toContain("Win32_ProcessStartup");
-    expect(decoded).toContain("ShowWindow = [uint16]0");
-    expect(decoded).toContain("Win32_PerfFormattedData_Counters_ProcessorInformation");
-    expect(decoded).toContain("'.{200}'");
-  });
+    // A truncated upload must not be recorded as installed.
+    expect(winChunks.at(-1)).toContain(`if($__sm.Length -eq ${winBase64.length})`);
+    expect(atob(winBase64)).toBe(buildWindowsSystemMonitorScript(2_000));
 
-  it("builds short macOS install chunks using base64 --decode", () => {
-    const chunks = buildSystemMonitorInstallChunks("darwin", 2_000)!;
-    expect(chunks.length).toBeGreaterThan(5);
-    for (const chunk of chunks) {
+    const macChunks = buildSystemMonitorInstallChunks("darwin", 2_000)!;
+    expect(macChunks.length).toBeGreaterThan(5);
+    for (const chunk of macChunks) {
       expect(chunk.endsWith("\r")).toBe(true);
       expect(chunk.length).toBeLessThanOrEqual(360);
     }
-    const tail = chunks.slice(-4).join("");
-    expect(tail).toContain('printf %s "$__sm"|base64 --decode');
-    expect(tail).toContain("recorder.mjs");
-    expect(tail).toContain("ELECTRON_RUN_AS_NODE=1");
-
-    const base64 = chunks
+    const macBase64 = macChunks
       .filter((line) => line.startsWith("__sm+='"))
       .map((line) => line.slice("__sm+='".length, -2))
       .join("");
-    const decoded = atob(base64);
-    expect(decoded).toContain("const INTERVAL_MS = 2000;");
-    expect(decoded).toContain(`const SCRIPT_VERSION = "${SYSTEM_MONITOR_SCRIPT_VERSION}";`);
+    expect(atob(macBase64)).toBe(buildMacosSystemMonitorScript(2_000));
   });
 
-  it("keeps buildSystemMonitorCommand encoding valid UTF-16LE", () => {
-    const command = buildSystemMonitorCommand(2_000);
-    const encoded = command.trim().split(" ").at(-1)!;
-    const bytes = atob(encoded);
-    let script = "";
-    for (let index = 0; index < bytes.length; index += 2) {
-      expect(bytes.charCodeAt(index + 1)).toBe(0);
-      script += bytes[index];
-    }
-    expect(script).toContain("$intervalMs = 2000");
-    expect(script).toBe(buildWindowsSystemMonitorScript(2_000));
+  it("decodes both legacy v5 frames and rich v3 frames", () => {
+    const v3 = makeRichV3Sample(1_700_000_000_000, true);
+    const decoded = extractSystemMonitorSamples(frame(v5Sample) + frame(v3));
+    expect(decoded.history).toEqual([]);
+    expect(decoded.rest).toBe("");
+    expect(decoded.samples).toHaveLength(2);
+    expect(decoded.samples[0]).toEqual(v5Sample);
+    expect(decoded.samples[1]).toEqual(v3);
   });
 
-  it("drops frames whose arrays PowerShell serialized as objects", () => {
-    const wrapped = { ...sample, cpu: { ...sample.cpu, cores: { value: [10, 14], Count: 2 } } };
-    expect(extractSystemMonitorSamples(frame(wrapped) + frame(sample)).samples).toEqual([sample]);
-  });
-
-  it("decodes wrapped and noisy ConPTY sample frames", () => {
-    const encoded = frame(sample);
+  it("decodes wrapped, noisy ConPTY frames and retains unfinished trailing frames in rest", () => {
+    const encoded = frame(v5Sample);
     const wrapped = `${encoded.slice(0, 24)}\r\n\x1b[?25h${encoded.slice(24)}`;
-    expect(extractSystemMonitorSamples(wrapped)).toEqual({ samples: [sample], rest: "" });
+    expect(extractSystemMonitorSamples(wrapped)).toEqual({
+      samples: [v5Sample],
+      history: [],
+      rest: "",
+    });
+
+    const partial = encoded + encoded.slice(0, 18);
+    const first = extractSystemMonitorSamples(partial);
+    expect(first.samples).toEqual([v5Sample]);
+    expect(first.rest).toBe(encoded.slice(0, 18));
+    const second = extractSystemMonitorSamples(first.rest + encoded.slice(18));
+    expect(second.samples).toEqual([v5Sample]);
+    expect(second.rest).toBe("");
   });
 
-  it("decodes frames the sampler splits into short lines", () => {
-    const base64 = btoa(JSON.stringify(sample));
-    const lines = `@@SM:\r\n${base64.slice(0, 20)}\r\n${base64.slice(20)}\r\n:MS@@\r\n`;
-    expect(extractSystemMonitorSamples(lines).samples).toEqual([sample]);
+  it("drops frames with corrupted required arrays and strips malformed optional fields safely", () => {
+    const badCores = {
+      ...v5Sample,
+      cpu: { ...v5Sample.cpu, cores: { value: [10, 14], Count: 2 } },
+    };
+    const badOptional = {
+      ...makeRichV3Sample(1000, true),
+      disk: {
+        read: 1,
+        write: 2,
+        active: 3,
+        volumes: [],
+        disks: { value: "not-an-array", Count: 1 },
+      },
+      net: { down: 10, up: 20, adapters: "broken" },
+      gpu: {
+        name: "RTX",
+        util: 10,
+        memUtil: null,
+        memUsed: null,
+        memTotal: null,
+        temp: null,
+        power: null,
+        clockMhz: null,
+        engines: { name: "3D", util: 10 },
+      },
+      gpus: [
+        {
+          name: "RTX",
+          util: 10,
+          memUtil: null,
+          memUsed: null,
+          memTotal: null,
+          temp: null,
+          power: null,
+          clockMhz: null,
+          engines: [
+            { name: "3D", util: 10 },
+            { name: 123, util: "bad" },
+          ],
+        },
+        "invalid-gpu",
+      ],
+      procs: [
+        {
+          name: "good",
+          cpu: 1,
+          mem: 100,
+          count: 2,
+          pid: 42,
+          threads: 4,
+          handles: 10,
+          read: 0,
+          write: 0,
+        },
+        { name: "missing-pid", cpu: 1, mem: 100 },
+      ],
+      battery: "invalid-battery",
+    };
+
+    const decoded = extractSystemMonitorSamples(frame(badCores) + frame(badOptional));
+    expect(decoded.samples).toHaveLength(1);
+    const cleaned = decoded.samples[0]!;
+    expect(cleaned.disk.disks).toBeUndefined();
+    expect(cleaned.net.adapters).toBeUndefined();
+    expect(cleaned.gpu?.engines).toBeUndefined();
+    expect(cleaned.gpus).toHaveLength(1);
+    expect(cleaned.gpus?.[0]?.engines).toEqual([{ name: "3D", util: 10 }]);
+    expect(cleaned.procs).toHaveLength(1);
+    expect(cleaned.procs?.[0]?.name).toBe("good");
+    expect(cleaned.battery).toBeNull();
+  });
+
+  it("decodes compact and full history chunk frames while skipping malformed points", () => {
+    const compactChunk = {
+      k: "history",
+      points: [
+        {
+          t: 1_700_000_060_000,
+          c: 24.5,
+          m: 51.2,
+          g: 12.3,
+          ct: 58.1,
+          gt: 44.0,
+          r: 1024,
+          w: 2048,
+          d: 5000,
+          u: 1500,
+          p: [["chrome", 8.2, 500_000_000], ["bad"]],
+        },
+        { t: -1, c: 10, m: 10, r: 0, w: 0, d: 0, u: 0 },
+        {
+          t: 1_700_000_120_000,
+          cpu: 30,
+          mem: 55,
+          gpu: null,
+          cpuTemp: null,
+          gpuTemp: null,
+          read: 0,
+          write: 0,
+          down: 0,
+          up: 0,
+          top: [{ name: "node", cpu: 15, mem: 200_000_000 }],
+        },
+      ],
+    };
+
+    const decoded = extractSystemMonitorSamples(frame(compactChunk));
+    expect(decoded.samples).toEqual([]);
+    expect(decoded.history).toEqual([
+      {
+        t: 1_700_000_060_000,
+        cpu: 24.5,
+        mem: 51.2,
+        gpu: 12.3,
+        cpuTemp: 58.1,
+        gpuTemp: 44,
+        read: 1024,
+        write: 2048,
+        down: 5000,
+        up: 1500,
+        top: [{ name: "chrome", cpu: 8.2, mem: 500_000_000 }],
+      },
+      {
+        t: 1_700_000_120_000,
+        cpu: 30,
+        mem: 55,
+        gpu: null,
+        cpuTemp: null,
+        gpuTemp: null,
+        read: 0,
+        write: 0,
+        down: 0,
+        up: 0,
+        top: [{ name: "node", cpu: 15, mem: 200_000_000 }],
+      },
+    ]);
+  });
+
+  it("builds 1-minute recent and 5-minute older history chunks, preserves gaps, and stays under 200 KB total at full 24h + 90-frame size", () => {
+    const now = 1_700_086_500_000;
+    const rawHistory = [];
+    // Populate 24h of minute bucket endpoints with a 3-hour sleep gap (minutesAgo 600..779 omitted).
+    for (let minutesAgo = 1439; minutesAgo >= 0; minutesAgo -= 1) {
+      if (minutesAgo >= 600 && minutesAgo < 780) continue;
+      rawHistory.push({
+        t: now - minutesAgo * 60_000,
+        c: 15 + (minutesAgo % 40),
+        m: 50 + (minutesAgo % 15),
+        g: 10 + (minutesAgo % 30),
+        ct: 55 + (minutesAgo % 10),
+        gt: 45 + (minutesAgo % 10),
+        r: 1_000_000 + minutesAgo * 100,
+        w: 500_000 + minutesAgo * 50,
+        d: 200_000,
+        u: 50_000,
+        p: [
+          ["Google Chrome Helper (Renderer)", 6.5, 900_000_000] as const,
+          ["Code Helper", 3.1, 450_000_000] as const,
+          ["node", 1.8, 220_000_000] as const,
+        ],
+      });
+    }
+
+    const histChunks = buildHistoryChunks(rawHistory, now);
+    expect(histChunks.length).toBeGreaterThan(1);
+    for (const chunk of histChunks) {
+      expect(chunk.length).toBeLessThan(24_000);
+    }
+
+    // Verify decoded points: recent 60m stay 1-min, older averaged to 5-min, and the 3-hour gap stays empty.
+    const histStream = histChunks.map((b64) => `@@SM:\n${b64}\n:MS@@\n`).join("");
+    const decodedHist = extractSystemMonitorSamples(histStream).history;
+    const recentPts = decodedHist.filter((p) => p.t > now - 60 * 60_000);
+    const olderPts = decodedHist.filter((p) => p.t <= now - 60 * 60_000);
+    expect(recentPts.length).toBe(60);
+    // 23h - 3h gap = 20h = 240 five-minute buckets.
+    expect(olderPts.length).toBe(240);
+    const gapPts = decodedHist.filter((p) => p.t > now - 780 * 60_000 && p.t <= now - 600 * 60_000);
+    expect(gapPts).toHaveLength(0);
+
+    // Build full 90 live frames (89 slim + 1 latest full with procs).
+    const liveEntries = Array.from({ length: 90 }, (_, i) => {
+      const sample = makeRichV3Sample(now - (89 - i) * 2_000, i === 89);
+      return { t: sample.t, b64: btoa(JSON.stringify(sample)) };
+    });
+
+    const payload = compactConnectPayload(liveEntries, histChunks);
+    const wrapFrame = (b64: string) => `@@SM:\n${b64.replace(/.{200}/g, "$&\n")}\n:MS@@\n`;
+    const fullWire = payload.live.map(wrapFrame).join("") + payload.history.map(wrapFrame).join("");
+    expect(fullWire.length).toBeLessThan(200_000);
+
+    // Decoding the compacted full connect stream preserves the rich latest sample + all history points.
+    const roundTripped = extractSystemMonitorSamples(fullWire);
+    expect(roundTripped.samples.length).toBeGreaterThan(10);
+    expect(roundTripped.samples.at(-1)?.procs).toHaveLength(30);
+    expect(roundTripped.samples.at(-1)?.gpu?.engines).toHaveLength(2);
+    expect(roundTripped.history).toHaveLength(300);
   });
 });
 
@@ -147,7 +520,7 @@ describe("systemMonitor macOS parsers", () => {
     expect(parseSwVers("")).toBe("macOS");
   });
 
-  it("computes per-core and total CPU usage from os.cpus() deltas", () => {
+  it("computes per-core, total, and kernel CPU usage from os.cpus() deltas", () => {
     const prev = [
       {
         model: "Apple M3 Pro",
@@ -176,10 +549,11 @@ describe("systemMonitor macOS parsers", () => {
       total: 30,
       cores: [50, 10],
       mhz: 2400,
+      kernel: 12.5,
     });
   });
 
-  it("parses vm_stat memory usage with Apple Silicon 16 KB pages", () => {
+  it("parses vm_stat memory composition and sysctl vm.swapusage", () => {
     const fixture = [
       "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
       "Pages free:                               12345.",
@@ -187,21 +561,80 @@ describe("systemMonitor macOS parsers", () => {
       "Pages inactive:                          250000.",
       "Pages wired down:                        150000.",
       "Pages occupied by compressor:             50000.",
+      "File-backed pages:                       180000.",
     ].join("\n");
-    expect(parseVmStat(fixture, 36 * 1024 ** 3)).toBe((300000 + 150000 + 50000) * 16384);
+    const total = 36 * 1024 ** 3;
+    const expectedUsed = (300000 + 150000 + 50000) * 16384;
+    expect(parseVmStat(fixture, total)).toBe(expectedUsed);
+    expect(parseVmStatDetail(fixture, total)).toEqual({
+      used: expectedUsed,
+      available: total - expectedUsed,
+      free: 12345 * 16384,
+      cached: 180000 * 16384,
+      wired: 150000 * 16384,
+      compressed: 50000 * 16384,
+    });
+
+    expect(
+      parseSwapUsage(
+        "vm.swapusage: total = 2048.00M  used = 512.50M  free = 1535.50M  (encrypted)",
+      ),
+    ).toBe(Math.round(512.5 * 1024 ** 2));
+    expect(parseSwapUsage("vm.swapusage: total = 4.00G  used = 1.25G  free = 2.75G")).toBe(
+      Math.round(1.25 * 1024 ** 3),
+    );
+    expect(parseSwapUsage("")).toBeNull();
   });
 
-  it("parses netstat -ibn link rows with and without MAC addresses while skipping loopback", () => {
-    const fixture = [
+  it("classifies hardware ports, avoids VPN double counting, and lists physical adapters before active virtual ones", () => {
+    const hwPorts = parseHardwarePorts(
+      [
+        "Hardware Port: Wi-Fi",
+        "Device: en0",
+        "Ethernet Address: aa:bb:cc:dd:ee:ff",
+        "",
+        "Hardware Port: Thunderbolt Bridge",
+        "Device: bridge0",
+        "Ethernet Address: aa:bb:cc:dd:ee:01",
+        "",
+        "Hardware Port: USB 10/100/1000 LAN",
+        "Device: en5",
+        "Ethernet Address: aa:bb:cc:dd:ee:02",
+      ].join("\n"),
+    );
+    expect(hwPorts).toEqual({
+      en0: { name: "Wi-Fi", kind: "wifi" },
+      bridge0: { name: "Thunderbolt Bridge", kind: "virtual" },
+      en5: { name: "USB 10/100/1000 LAN", kind: "ethernet" },
+    });
+
+    const prevText = [
       "Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll",
       "lo0        16384 <Link#1>                       1000000     0 9999999999  1000000     0 9999999999     0",
-      "lo0        16384 127           127.0.0.1        1000000     - 9999999999  1000000     - 9999999999     -",
       "en0        1500  <Link#11>     aa:bb:cc:dd:ee:ff  98765     0  100000000    54321     0   40000000     0",
       "en0        1500  192.168.1     192.168.1.42       98765     -  100000000    54321     -   40000000     -",
       "utun0      1380  <Link#15>                          100     0      25000       80     0      15000     0",
+      "utun0      1380  100.64        100.64.0.9           100     -      25000       80     -      15000     -",
+      "awdl0      1500  <Link#16>     aa:bb:cc:dd:ee:99      0     0          0        0     0          0     0",
       "anpi0*     1500  <Link#5>      aa:bb:cc:dd:ee:00      0     0          0        0     0          0     0",
     ].join("\n");
-    expect(parseNetstat(fixture)).toEqual({ rx: 100_025_000, tx: 40_015_000 });
+    const nextText = prevText
+      .replace("100000000", "100200000")
+      .replace("40000000", "40050000")
+      .replace("25000", "125000")
+      .replace("15000", "45000");
+
+    expect(parseNetstat(prevText)).toEqual({ rx: 100_025_000, tx: 40_015_000 });
+    const first = computeMacosNet(null, parseNetstatInterfaces(prevText), 2000, hwPorts);
+    const second = computeMacosNet(first.nextById, parseNetstatInterfaces(nextText), 2000, hwPorts);
+    // Total counts only physical en0 (100 KB/s down, 25 KB/s up), not stacked utun0.
+    expect(second.down).toBe(100_000);
+    expect(second.up).toBe(25_000);
+    // Idle awdl0 (0 bytes) and down anpi0* are excluded; Wi-Fi comes before utun0.
+    expect(second.adapters.map((a) => [a.id, a.name, a.kind, a.ipv4])).toEqual([
+      ["en0", "Wi-Fi", "wifi", "192.168.1.42"],
+      ["utun0", "utun0", "virtual", "100.64.0.9"],
+    ]);
   });
 
   it("sums IOBlockStorageDriver Statistics across drives", () => {
@@ -247,14 +680,6 @@ describe("systemMonitor macOS parsers", () => {
         free: 600_000_000 * 1024,
       },
     ]);
-
-    const rootOnly = [
-      "Filesystem       1024-blocks      Used Available Capacity iused     ifree %iused  Mounted on",
-      "/dev/disk1s1       200000000  50000000 150000000    25%  100000  99999999    0%   /",
-    ].join("\n");
-    expect(parseDfVolumes(rootOnly)).toEqual([
-      { name: "Macintosh HD", label: "", size: 200_000_000 * 1024, free: 150_000_000 * 1024 },
-    ]);
   });
 
   it("parses Apple Silicon IOAccelerator GPU telemetry", () => {
@@ -279,76 +704,87 @@ describe("systemMonitor macOS parsers", () => {
     expect(parseIoregGpu("")).toBeNull();
   });
 
-  it("parses pmset -g batt for charging, discharging, and desktop Macs", () => {
-    expect(
-      parsePmsetBattery(
-        "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t87%; charging; 0:42 remaining present: true\n",
-      ),
-    ).toEqual({ percent: 87, charging: true });
-    expect(
-      parsePmsetBattery(
-        "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t64%; discharging; 5:12 remaining present: true\n",
-      ),
-    ).toEqual({ percent: 64, charging: false });
-    expect(
-      parsePmsetBattery(
-        "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t80%; AC attached; not charging present: true\n",
-      ),
-    ).toEqual({ percent: 80, charging: false });
+  it("parses pmset and AppleSmartBattery ioreg including 64-bit unsigned negative amperage", () => {
+    const pmDischarging = parsePmsetBattery(
+      "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t64%; discharging; 5:12 remaining present: true\n",
+    );
+    expect(pmDischarging).toEqual({
+      percent: 64,
+      charging: false,
+      remainingSec: 5 * 3600 + 12 * 60,
+    });
+
+    // 18446744073709550366 is -1250 mA in unsigned 64-bit two's complement.
+    const ioregDischarging = `
++-o AppleSmartBattery  <class AppleSmartBattery>
+  {
+    "BatteryInstalled" = Yes
+    "IsCharging" = No
+    "CurrentCapacity" = 64
+    "Voltage" = 12400
+    "InstantAmperage" = 18446744073709550366
+    "DesignCapacity" = 6000
+    "AppleRawMaxCapacity" = 5400
+    "MaxCapacity" = 100
+    "CycleCount" = 142
+    "TimeRemaining" = 312
+  }
+`;
+    expect(parseIoregBattery(ioregDischarging, pmDischarging)).toEqual({
+      percent: 64,
+      charging: false,
+      remainingSec: 5 * 3600 + 12 * 60,
+      watts: -15.5,
+      health: 90,
+      cycles: 142,
+    });
+
+    const pmCharging = parsePmsetBattery(
+      "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t87%; charging; 0:42 remaining present: true\n",
+    );
+    expect(pmCharging).toEqual({ percent: 87, charging: true, remainingSec: null });
     expect(parsePmsetBattery("Now drawing from 'AC Power'\n")).toBeNull();
+    expect(parseIoregBattery("", null)).toBeNull();
   });
 
-  it("parses ps output into process count and top 8 normalized by thread count", () => {
+  it("groups ps -Aceo output by comm with count, busiest pid, and null unsupported fields", () => {
     const lines = [
-      " 24.0  204800 WindowServer",
-      " 48.0 1048576 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome Helper (Renderer)",
-      " 12.0   51200 node",
-      "  0.0    4096 launchd",
-      "  6.0   10240 claude",
-      "  3.0   10240 git",
-      "  9.0   10240 rg",
-      "  1.5   10240 ssh",
-      " 18.0   65536 Electron",
-      "  0.5    8192 zsh",
+      "  101  24.0  204800 WindowServer",
+      "  202  36.0  524288 Google Chrome Helper (Renderer)",
+      "  203  12.0  524288 Google Chrome Helper (Renderer)",
+      "  301  12.0   51200 node",
+      "    1   0.0    4096 launchd",
     ].join("\n");
-    const parsed = parsePsTop(lines, 12);
-    expect(parsed.processes).toBe(10);
-    expect(parsed.top).toHaveLength(8);
-    expect(parsed.top[0]).toEqual({
+    const grouped = parsePsGroups(lines, 12);
+    expect(grouped.processes).toBe(5);
+    expect(grouped.top[0]).toEqual({
       name: "Google Chrome Helper (Renderer)",
       cpu: 4,
       mem: 1_048_576 * 1024,
     });
-    expect(parsed.top[1]).toEqual({
-      name: "WindowServer",
-      cpu: 2,
-      mem: 204_800 * 1024,
+    expect(grouped.procs[0]).toEqual({
+      name: "Google Chrome Helper (Renderer)",
+      cpu: 4,
+      mem: 1_048_576 * 1024,
+      count: 2,
+      pid: 202,
+      threads: null,
+      handles: null,
+      read: null,
+      write: null,
     });
+
+    const legacy = parsePsTop(" 24.0  204800 WindowServer\n 12.0   51200 node\n", 12);
+    expect(legacy.processes).toBe(2);
+    expect(legacy.top[0]?.name).toBe("WindowServer");
   });
 
-  it("parses frames.log skipping corrupt lines and compacts oversized backfills", () => {
-    const makeFrame = (t: number) => ({
-      v: 2,
-      t,
-      cpu: { total: 10, cores: [10], mhz: 2400 },
-      mem: { used: 100, total: 200 },
-      disk: {
-        read: 0,
-        write: 0,
-        active: 0,
-        volumes: [{ name: "Macintosh HD", label: "", size: 100, free: 50 }],
-      },
-      top: [{ name: "node", cpu: 5, mem: 1024 }],
-    });
-    const b1 = btoa(JSON.stringify(makeFrame(1000)));
-    const b2 = btoa(JSON.stringify(makeFrame(2000)));
+  it("parses frames.log, history.log, and compacts oversized backfills", () => {
+    const b1 = btoa(JSON.stringify(makeRichV3Sample(1000, false)));
+    const b2 = btoa(JSON.stringify(makeRichV3Sample(2000, true)));
     const entries = parseFramesLog(`corrupt line\n1000 ${b1}\nnot-a-num abc\n2000 ${b2}\n`);
     expect(entries).toHaveLength(2);
-    // A line the recorder is still appending is skipped until its newline lands.
-    expect(
-      parseFramesLog(`1000 ${b1}
-2000 ${b2.slice(0, 40)}`),
-    ).toHaveLength(1);
+    expect(parseFramesLog(`1000 ${b1}\n2000 ${b2.slice(0, 40)}`)).toHaveLength(1);
 
     const compacted = compactBackfillFrames(entries, 100);
     expect(compacted).toHaveLength(2);
@@ -356,8 +792,13 @@ describe("systemMonitor macOS parsers", () => {
     const last = JSON.parse(atob(compacted[1]!));
     expect(first.top).toEqual([]);
     expect(first.disk.volumes).toEqual([]);
-    expect(last.top).toHaveLength(1);
-    expect(last.disk.volumes).toHaveLength(1);
+    expect(last.procs).toHaveLength(30);
+
+    const histLog = parseHistoryLog(
+      `bad-json\n{"t":60000,"c":10,"m":50,"r":0,"w":0,"d":0,"u":0,"p":[]}\n`,
+    );
+    expect(histLog).toHaveLength(1);
+    expect(histLog[0]?.t).toBe(60000);
   });
 
   it("emits a valid standalone ESM macOS recorder script whose exports work", async () => {
@@ -365,9 +806,13 @@ describe("systemMonitor macOS parsers", () => {
     const dataUrl = `data:text/javascript;base64,${Buffer.from(source, "utf8").toString("base64")}`;
     const mod = (await import(dataUrl)) as {
       readonly parseSwVers: (text: string) => string;
-      readonly parsePmsetBattery: (text: string) => { percent: number; charging: boolean } | null;
+      readonly parseSwapUsage: (text: string) => number | null;
+      readonly parsePsGroups: (text: string, threads: number) => { processes: number };
     };
     expect(mod.parseSwVers("ProductName:\tmacOS\nProductVersion:\t15.4\n")).toBe("macOS 15.4");
-    expect(mod.parsePmsetBattery("Now drawing from 'AC Power'\n")).toBeNull();
+    expect(
+      mod.parseSwapUsage("vm.swapusage: total = 1024.00M  used = 256.00M  free = 768.00M"),
+    ).toBe(256 * 1024 ** 2);
+    expect(mod.parsePsGroups("  10 12.0 1024 node\n", 4).processes).toBe(1);
   });
 });

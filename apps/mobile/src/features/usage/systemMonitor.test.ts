@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildSystemMonitorCommand, extractSystemMonitorSamples } from "./systemMonitor";
+import { extractSystemMonitorSamples } from "./systemMonitor";
 
 const frame = (value: object) => `@@SM:${btoa(JSON.stringify(value))}:MS@@`;
 const sample = {
@@ -10,25 +10,6 @@ const sample = {
   disk: { read: 0, write: 0, active: 0, volumes: [] },
   top: [],
 };
-
-describe("buildSystemMonitorCommand", () => {
-  it("encodes the sampler as UTF-16LE for -EncodedCommand with the interval filled in", () => {
-    const command = buildSystemMonitorCommand(2_000);
-    expect(command.endsWith("\r")).toBe(true);
-    const encoded = command.trim().split(" ").at(-1)!;
-    const bytes = atob(encoded);
-    let script = "";
-    for (let index = 0; index < bytes.length; index += 2) {
-      expect(bytes.charCodeAt(index + 1)).toBe(0);
-      script += bytes[index];
-    }
-    expect(script).toContain("$intervalMs = 2000");
-    expect(script).not.toContain("__INTERVAL_MS__");
-    expect(script).toContain("@@SM:");
-    // Windows caps a command line at 32,767 characters.
-    expect(command.length).toBeLessThan(32_767);
-  });
-});
 
 describe("extractSystemMonitorSamples", () => {
   it("decodes frames split by terminal wraps and escape sequences", () => {
