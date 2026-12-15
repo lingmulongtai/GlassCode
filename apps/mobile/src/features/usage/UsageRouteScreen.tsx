@@ -27,7 +27,7 @@ import { formatUsageContractMismatch } from "@t3tools/shared/usageFormatCopy";
 import { usageSourceMessages } from "@t3tools/shared/usageFormat";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { memo, use, useMemo, useRef, useState, type ReactNode } from "react";
-import { Platform, View, type ScrollViewInstance } from "react-native";
+import { Platform, View, type ScrollViewInstance, type ViewInstance } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -145,6 +145,16 @@ function UsageScreen(props: {
   const selectSectionView = (nextView: UsageView) => {
     setView(nextView);
     scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  };
+  const revealInScroll = (target: ViewInstance) => {
+    const content = scrollViewRef.current?.getInnerViewRef();
+    if (!content) return;
+    target.measureLayout(content, (_x, y) => {
+      scrollViewRef.current?.scrollTo({
+        y: Math.max(0, y - glassHeaderTopInset - 12),
+        animated: true,
+      });
+    });
   };
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
@@ -478,6 +488,7 @@ function UsageScreen(props: {
                   }
                   active={isFocused && tabActive && appActive && !headerOnly}
                   wide={wide}
+                  onRevealDetail={revealInScroll}
                 />
               ) : accessPrompts.length > 0 ? (
                 <UsageAccessCard prompts={accessPrompts} />
