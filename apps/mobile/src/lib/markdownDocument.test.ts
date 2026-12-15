@@ -4,9 +4,9 @@ import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
-  markdownWithNativeMath,
   markdownWithTextDirection,
 } from "./markdownDocument";
+import { markdownWithNativeMath } from "./nativeMath";
 
 const BOM = "\uFEFF";
 const render = (markdown: string) =>
