@@ -8,6 +8,7 @@ import {
   inlineCodeFilePathCandidate,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
@@ -683,6 +684,70 @@ export function markdownWithTextDirection(markdown: string): string {
       if ("children" in node) node.children.forEach(mark);
     };
     mark(block);
+  }
+  return applyMarkdownEdits(markdown, edits);
+}
+
+const CJK_CHAR =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3005\u30FC]/u;
+const DOLLAR_TOUCHES_CJK =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3005\u30FC]\$|\$[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3005\u30FC]/u;
+const LINE_CONTAINER_PREFIX = /^[ \t>]*(?:(?:[-+*]|\d+[.)])[ \t]+[ \t>]*)*/;
+const ATX_HEADING = /^#{1,6}(?:[ \t]|$)/;
+
+/**
+ * md4c only opens and closes `$` at whitespace or punctuation, so formulas touching CJK prose stay
+ * raw. Rewrite CJK-adjacent `$` ranges to `\(` / `\[`, and give mid-line display formulas a break.
+ */
+export function markdownWithNativeMath(markdown: string): string {
+  if (!DOLLAR_TOUCHES_CJK.test(markdown)) return markdown;
+  const [bom, source] = splitLeadingBom(markdown);
+  const bomOffset = bom.length;
+  const edits: MarkdownEdit[] = [];
+  for (const range of markdownMathRanges(markdown)) {
+    if (!range.source.startsWith("$")) continue;
+    const start = range.start - bomOffset;
+    const end = range.end - bomOffset;
+    const before = start > 0 ? source[start - 1]! : "";
+    const after = source[end] ?? "";
+    if (!CJK_CHAR.test(before) && !CJK_CHAR.test(after)) continue;
+
+    const delimiterLength = range.source.startsWith("$$")
+      ? /^(\$+)/.exec(range.source)![1]!.length
+      : 1;
+    const body = range.source.slice(delimiterLength, range.source.length - delimiterLength);
+    // Keep shell variable pairs like `変数$HOMEと$PATHを` literal.
+    if (!range.display && CJK_CHAR.test(body.at(-1) ?? "") && /[A-Za-z0-9_{(@?]/.test(after)) {
+      continue;
+    }
+
+    if (!range.display) {
+      edits.push({ start, end, content: `\\(${body}\\)` });
+      continue;
+    }
+
+    let prefix = "";
+    if (!range.inTable && !/[\r\n]/.test(range.source)) {
+      const lineStart =
+        start === 0
+          ? 0
+          : Math.max(source.lastIndexOf("\n", start - 1), source.lastIndexOf("\r", start - 1)) + 1;
+      const nextBreak = source.slice(end).search(/[\r\n]/);
+      const lineEnd = nextBreak === -1 ? source.length : end + nextBreak;
+      const containerPrefixLength =
+        LINE_CONTAINER_PREFIX.exec(source.slice(lineStart, start))?.[0].length ?? 0;
+      const lineContentStart = lineStart + containerPrefixLength;
+      const beforeOnLine = source.slice(lineContentStart, start);
+      const afterOnLine = source.slice(end, lineEnd);
+      if (
+        beforeOnLine.trim() !== "" &&
+        afterOnLine.trim() !== "" &&
+        !ATX_HEADING.test(source.slice(lineContentStart, lineEnd))
+      ) {
+        prefix = "\n";
+      }
+    }
+    edits.push({ start, end, content: `${prefix}\\[${body}\\]` });
   }
   return applyMarkdownEdits(markdown, edits);
 }

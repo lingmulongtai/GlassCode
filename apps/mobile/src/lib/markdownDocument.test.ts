@@ -4,6 +4,7 @@ import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
+  markdownWithNativeMath,
   markdownWithTextDirection,
 } from "./markdownDocument";
 
@@ -26,6 +27,7 @@ describe("a leading byte-order mark", () => {
     ["angled Windows path destinations", render, "Open [app](<C:\\work\\app.ts>) now"],
     ["image paragraphs", render, "Caption\n![shot](https://example.com/a.png)"],
     ["file embeds", embed, "See ![doc](files/report.pdf) now"],
+    ["native math", markdownWithNativeMath, "関数$y$は、$x=1$のとき"],
     ["text direction", markdownWithTextDirection, "Hello مرحبا بالعالم كيف حالك\n\nOK مرحبا بكم"],
   ])("leaves %s where they are", (_name, transform, markdown) => {
     expect(transform(markdown)).not.toBe(markdown);
