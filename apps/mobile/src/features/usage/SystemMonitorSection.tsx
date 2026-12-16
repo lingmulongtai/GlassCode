@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Pressable, View, type ViewInstance } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -22,6 +22,8 @@ import { SystemMonitorProcesses } from "./SystemMonitorProcesses";
 import { useSystemMonitor, type SystemMonitorPhase } from "./useSystemMonitor";
 
 type SystemMonitorSubTab = "performance" | "processes" | "history";
+
+const EMPTY_HISTORY: readonly SystemMonitorHistoryPoint[] = [];
 
 function ConnectingCard(props: {
   readonly computer: string;
@@ -95,9 +97,10 @@ export function SystemMonitorSection(props: {
   const monitorState = useSystemMonitor(environmentId, props.active);
   const { status, phase, progress } = monitorState;
   const liveSamples = monitorState.samples;
-  const liveHistory = monitorState.history ?? [];
+  const liveHistory = monitorState.history ?? EMPTY_HISTORY;
 
   const [subTab, setSubTab] = useState<SystemMonitorSubTab>("performance");
+  const deferredSubTab = useDeferredValue(subTab);
   const [paused, setPaused] = useState(false);
   const [frozenSnapshot, setFrozenSnapshot] = useState<{
     readonly environmentId: EnvironmentId | null;
@@ -115,7 +118,7 @@ export function SystemMonitorSection(props: {
   const clock = useSystemMonitorDisplayClock({
     environmentKey: environmentId ?? "none",
     newestSampleMs: latest?.t ?? 0,
-    active: props.active && appActive && subTab === "performance",
+    active: props.active && appActive && deferredSubTab === "performance",
     paused: isPausedForCurrent,
     scrubbing,
     reduceMotion,
@@ -265,7 +268,7 @@ export function SystemMonitorSection(props: {
       </View>
 
       <View>
-        {subTab === "performance" ? (
+        {deferredSubTab === "performance" ? (
           <SystemMonitorPerformance
             samples={displayedSamples}
             latest={latest}
@@ -275,7 +278,7 @@ export function SystemMonitorSection(props: {
             onScrubActiveChange={setScrubbing}
             onRevealDetail={props.onRevealDetail}
           />
-        ) : subTab === "processes" ? (
+        ) : deferredSubTab === "processes" ? (
           <SystemMonitorProcesses
             samples={displayedSamples}
             latest={latest}

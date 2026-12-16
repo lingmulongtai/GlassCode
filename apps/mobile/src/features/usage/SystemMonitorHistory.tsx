@@ -1,5 +1,5 @@
 import { useGT, useLocale } from "gt-react-native";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -47,6 +47,7 @@ export function SystemMonitorHistory(props: {
   const gt = useGT();
   const locale = useLocale();
   const [rangeHours, setRangeHours] = useState<HistoryRangeHours>(1);
+  const deferredRangeHours = useDeferredValue(rangeHours);
   const [metric, setMetric] = useState<HistoryMetricKey>("cpu");
   const [overlayTemp, setOverlayTemp] = useState(false);
   const [cursorTimeMs, setCursorTimeMs] = useState<number | null>(null);
@@ -62,13 +63,13 @@ export function SystemMonitorHistory(props: {
 
   const historyNewestMs = props.history.at(-1)?.t ?? 0;
   const rawPoints = useMemo(
-    () => filterHistoryByRange(props.history, rangeHours),
-    [props.history, rangeHours],
+    () => filterHistoryByRange(props.history, deferredRangeHours),
+    [props.history, deferredRangeHours],
   );
-  const displayBucketMs = getHistoryDisplayBucketMs(rangeHours);
+  const displayBucketMs = getHistoryDisplayBucketMs(deferredRangeHours);
   const points = useMemo(
-    () => aggregateHistoryForRange(rawPoints, rangeHours, historyNewestMs || undefined),
-    [historyNewestMs, rangeHours, rawPoints],
+    () => aggregateHistoryForRange(rawPoints, deferredRangeHours, historyNewestMs || undefined),
+    [historyNewestMs, deferredRangeHours, rawPoints],
   );
 
   const hasGpu = useMemo(() => props.history.some((p) => p.gpu !== null), [props.history]);
@@ -110,7 +111,7 @@ export function SystemMonitorHistory(props: {
         : isHistoryPairGap(prevT, currT, gapRefMs),
     [displayBucketMs, gapRefMs],
   );
-  const windowMs = rangeHours * 3_600_000;
+  const windowMs = deferredRangeHours * 3_600_000;
   const startMs = endMs - windowMs;
 
   const cursorPoint = useMemo(() => {
@@ -309,7 +310,7 @@ export function SystemMonitorHistory(props: {
 
   const readoutText = (() => {
     if (!focusedPoint) return null;
-    const clockText = formatHistoryTimestamp(focusedPoint.t, rangeHours, locale, "readout");
+    const clockText = formatHistoryTimestamp(focusedPoint.t, deferredRangeHours, locale, "readout");
     switch (activeMetric) {
       case "cpu": {
         const base = gt("{time} · CPU {percent}%", {
@@ -545,7 +546,7 @@ export function SystemMonitorHistory(props: {
               key={`tick-${String(index)}`}
               className="text-[11px] tabular-nums text-foreground-muted"
             >
-              {formatHistoryTimestamp(tick, rangeHours, locale, "axis")}
+              {formatHistoryTimestamp(tick, deferredRangeHours, locale, "axis")}
             </Text>
           ))}
         </View>
@@ -565,12 +566,22 @@ export function SystemMonitorHistory(props: {
       {focusedPoint && focusedPoint.top.length > 0 ? (
         <MonitorCard className="gap-2">
           <Text className="text-sm font-t3-medium text-foreground">
-            {rangeHours > 24
+            {deferredRangeHours > 24
               ? gt("Busiest around {time}", {
-                  time: formatHistoryTimestamp(focusedPoint.t, rangeHours, locale, "readout"),
+                  time: formatHistoryTimestamp(
+                    focusedPoint.t,
+                    deferredRangeHours,
+                    locale,
+                    "readout",
+                  ),
                 })
               : gt("Busiest at {time}", {
-                  time: formatHistoryTimestamp(focusedPoint.t, rangeHours, locale, "readout"),
+                  time: formatHistoryTimestamp(
+                    focusedPoint.t,
+                    deferredRangeHours,
+                    locale,
+                    "readout",
+                  ),
                 })}
           </Text>
           {focusedPoint.top.map((proc, index) => (

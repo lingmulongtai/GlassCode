@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useRef, type ReactNode } from "react";
+import { act, Profiler, useRef, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -36,15 +37,31 @@ vi.mock("react-native", () => {
 
   return {
     Platform: { OS: "ios" },
-    View: ({ children }: { readonly children?: ReactNode }) => <div>{children}</div>,
+    View: ({
+      children,
+      onTouchStart,
+      onTouchEnd,
+      onTouchCancel,
+    }: {
+      readonly children?: ReactNode;
+      readonly onTouchStart?: () => void;
+      readonly onTouchEnd?: () => void;
+      readonly onTouchCancel?: () => void;
+    }) => (
+      <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}>
+        {children}
+      </div>
+    ),
     Pressable: ({
       children,
       accessibilityLabel,
+      onPress,
     }: {
       readonly children?: ReactNode;
       readonly accessibilityLabel?: string;
+      readonly onPress?: () => void;
     }) => (
-      <button type="button" aria-label={accessibilityLabel}>
+      <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
         {children}
       </button>
     ),
@@ -151,19 +168,41 @@ vi.mock("../../components/ui/Progress", () => ({
   Progress: () => null,
 }));
 vi.mock("../../components/ui/SearchField", () => ({
-  SearchField: ({ placeholder }: { readonly placeholder: string }) => (
-    <input placeholder={placeholder} />
+  SearchField: ({
+    placeholder,
+    value,
+    onChangeText,
+  }: {
+    readonly placeholder: string;
+    readonly value?: string;
+    readonly onChangeText?: (next: string) => void;
+  }) => (
+    <input
+      placeholder={placeholder}
+      value={value ?? ""}
+      onChange={(event) => onChangeText?.(event.target.value)}
+    />
   ),
 }));
 vi.mock("../../components/ui/SegmentedControl", () => ({
   SegmentedControl: ({
     options,
+    selected,
+    onSelect,
   }: {
     readonly options: readonly { readonly value: string | number; readonly label: string }[];
+    readonly selected: string | number;
+    readonly onSelect: (value: string | number) => void;
   }) => (
-    <div>
+    <div data-testid="segmented-control" data-selected={String(selected)}>
       {options.map((option) => (
-        <button key={String(option.value)} type="button">
+        <button
+          key={String(option.value)}
+          type="button"
+          data-option={String(option.value)}
+          aria-selected={option.value === selected}
+          onClick={() => onSelect(option.value)}
+        >
           {option.label}
         </button>
       ))}
@@ -366,7 +405,12 @@ const FULL_V6_SAMPLE: SystemMonitorSample = {
   sampleMs: 110,
 };
 
+const roots: Root[] = [];
+
 afterEach(() => {
+  for (const root of roots.splice(0)) act(() => root.unmount());
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
   mockState.monitor = {
     status: "live",
     phase: "live",
@@ -376,6 +420,25 @@ afterEach(() => {
   };
   mockState.reduceMotion = false;
 });
+
+function makeManyProcsSample(count: number, t = 1_700_000_020_000): SystemMonitorSample {
+  return {
+    ...FULL_V6_SAMPLE,
+    t,
+    processes: count,
+    procs: Array.from({ length: count }, (_, index) => ({
+      name: `proc-${String(index).padStart(2, "0")}`,
+      count: 1,
+      pid: 1000 + index,
+      cpu: Math.max(0.1, Number((40 - index * 0.5).toFixed(1))),
+      mem: (count - index) * 32 * 1024 ** 2,
+      threads: 4 + (index % 8),
+      handles: 80 + index,
+      read: index % 2 === 0 ? 10_000 * (index + 1) : 0,
+      write: index % 3 === 0 ? 20_000 * (index + 1) : 0,
+    })),
+  };
+}
 
 describe("SystemMonitorSection component rendering", () => {
   it("renders old v5 samples cleanly without optional fields, placeholder dashes, or colored fade boxes", () => {
@@ -523,5 +586,273 @@ describe("SystemMonitorSection component rendering", () => {
     );
     expect(emptyHistoryHtml).toContain("Recording history");
     expect(emptyHistoryHtml).toContain("Recorded so far");
+  });
+
+  it("commits the sub-tab selection urgently before mounting the deferred Processes pane and rows", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const sample = makeManyProcsSample(40);
+    mockState.monitor = {
+      status: "live",
+      phase: "live",
+      progress: null,
+      samples: [sample],
+      history: [],
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    const commits: {
+      readonly selected: string | null;
+      readonly hasPerformance: boolean;
+      readonly hasProcesses: boolean;
+      readonly renderedRows: number;
+    }[] = [];
+
+    const recordCommit = () => {
+      const control = container.querySelector('[data-testid="segmented-control"]');
+      const renderedRows = container.querySelectorAll('button[aria-label^="proc-"]').length;
+      commits.push({
+        selected: control?.getAttribute("data-selected") ?? null,
+        hasPerformance: container.textContent?.includes("Intel Core i5-13500HX") ?? false,
+        hasProcesses: container.textContent?.includes("40 processes") ?? false,
+        renderedRows,
+      });
+    };
+
+    act(() => {
+      root.render(
+        <Profiler id="section" onRender={recordCommit}>
+          <SystemMonitorSection
+            environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+            active
+            wide={false}
+          />
+        </Profiler>,
+      );
+    });
+
+    expect(commits.at(-1)).toEqual({
+      selected: "performance",
+      hasPerformance: true,
+      hasProcesses: false,
+      renderedRows: 0,
+    });
+
+    commits.length = 0;
+    const processesButton = container.querySelector(
+      'button[data-option="processes"]',
+    ) as HTMLButtonElement | null;
+    expect(processesButton).not.toBeNull();
+
+    act(() => {
+      processesButton!.click();
+    });
+
+    // Urgent commit updates the segmented control before the deferred pane swaps.
+    expect(commits[0]).toEqual({
+      selected: "processes",
+      hasPerformance: true,
+      hasProcesses: false,
+      renderedRows: 0,
+    });
+    // First Processes commit mounts only the initial screenful while showing total count.
+    expect(commits.some((c) => c.hasProcesses && c.renderedRows > 0 && c.renderedRows < 40)).toBe(
+      true,
+    );
+    // Final deferred commit finishes mounting all 40 rows.
+    expect(commits.at(-1)).toEqual({
+      selected: "processes",
+      hasPerformance: false,
+      hasProcesses: true,
+      renderedRows: 40,
+    });
+
+    // Switching back to Performance also commits the pill urgently before mounting Performance.
+    commits.length = 0;
+    const performanceButton = container.querySelector(
+      'button[data-option="performance"]',
+    ) as HTMLButtonElement | null;
+    expect(performanceButton).not.toBeNull();
+
+    act(() => {
+      performanceButton!.click();
+    });
+
+    expect(commits[0]).toEqual({
+      selected: "performance",
+      hasPerformance: false,
+      hasProcesses: true,
+      renderedRows: 40,
+    });
+    expect(commits.at(-1)).toEqual({
+      selected: "performance",
+      hasPerformance: true,
+      hasProcesses: false,
+      renderedRows: 0,
+    });
+  });
+
+  it("keeps all process rows mounted across live updates and searches over all rows", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const palette = getSystemMonitorPalette("dark");
+    const firstSample = makeManyProcsSample(40, 1_700_000_020_000);
+    const nextSample = makeManyProcsSample(40, 1_700_000_022_000);
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    const rowCounts: number[] = [];
+    const recordCommit = () => {
+      rowCounts.push(container.querySelectorAll('button[aria-label^="proc-"]').length);
+    };
+
+    act(() => {
+      root.render(
+        <Profiler id="processes" onRender={recordCommit}>
+          <SystemMonitorProcesses
+            samples={[firstSample]}
+            latest={firstSample}
+            wide={false}
+            palette={palette}
+            scheme="dark"
+          />
+        </Profiler>,
+      );
+    });
+
+    // First commit mounts the initial screenful; the deferred follow-up renders all 40 rows.
+    expect(rowCounts[0]).toBeGreaterThan(0);
+    expect(rowCounts[0]).toBeLessThan(40);
+    expect(rowCounts.at(-1)).toBe(40);
+
+    // Live sample updates never drop back to the short initial list.
+    rowCounts.length = 0;
+    act(() => {
+      root.render(
+        <Profiler id="processes" onRender={recordCommit}>
+          <SystemMonitorProcesses
+            samples={[firstSample, nextSample]}
+            latest={nextSample}
+            wide={false}
+            palette={palette}
+            scheme="dark"
+          />
+        </Profiler>,
+      );
+    });
+    expect(rowCounts.length).toBeGreaterThan(0);
+    expect(rowCounts.every((count) => count === 40)).toBe(true);
+
+    // Searching finds processes past the initial screenful and keeps the exact count label.
+    const searchInput = container.querySelector("input") as HTMLInputElement | null;
+    expect(searchInput).not.toBeNull();
+    act(() => {
+      const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set;
+      valueSetter!.call(searchInput, "proc-39");
+      searchInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("1 of 40 processes");
+    expect(container.querySelectorAll('button[aria-label^="proc-39"]').length).toBe(1);
+  });
+
+  it("commits History range selection urgently while keeping readout and busiest heading in sync", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const palette = getSystemMonitorPalette("dark");
+    const baseMs = 1_700_000_000_000;
+    const history: SystemMonitorHistoryPoint[] = [
+      {
+        t: baseMs - 48 * 3_600_000,
+        cpu: 25,
+        mem: 35,
+        gpu: 20,
+        cpuTemp: 50,
+        gpuTemp: 45,
+        read: 100_000,
+        write: 200_000,
+        down: 500_000,
+        up: 100_000,
+        top: [{ name: "rustc", cpu: 15, mem: 512 * 1024 ** 2 }],
+      },
+      {
+        t: baseMs,
+        cpu: 41,
+        mem: 39,
+        gpu: 42,
+        cpuTemp: 58,
+        gpuTemp: 52,
+        read: 349_000,
+        write: 6_700_000,
+        down: 11_500_000,
+        up: 2_000_000,
+        top: [{ name: "rustc", cpu: 22, mem: 981 * 1024 ** 2 }],
+      },
+    ];
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    const commits: {
+      readonly selected: string | null;
+      readonly busiestAt: boolean;
+      readonly busiestAround: boolean;
+    }[] = [];
+    const recordCommit = () => {
+      const control = container.querySelector('[data-testid="segmented-control"]');
+      const text = container.textContent ?? "";
+      commits.push({
+        selected: control?.getAttribute("data-selected") ?? null,
+        busiestAt: text.includes("Busiest at"),
+        busiestAround: text.includes("Busiest around"),
+      });
+    };
+
+    act(() => {
+      root.render(
+        <Profiler id="history" onRender={recordCommit}>
+          <SystemMonitorHistory
+            history={history}
+            samples={[FULL_V6_SAMPLE]}
+            wide={false}
+            palette={palette}
+          />
+        </Profiler>,
+      );
+    });
+
+    expect(commits.at(-1)).toEqual({
+      selected: "1",
+      busiestAt: true,
+      busiestAround: false,
+    });
+
+    commits.length = 0;
+    const sevenDayButton = container.querySelector(
+      'button[data-option="168"]',
+    ) as HTMLButtonElement | null;
+    expect(sevenDayButton).not.toBeNull();
+
+    act(() => {
+      sevenDayButton!.click();
+    });
+
+    // Urgent commit updates the range pill first while the chart/readout/heading stay on 1 h.
+    expect(commits[0]).toEqual({
+      selected: "168",
+      busiestAt: true,
+      busiestAround: false,
+    });
+    // Deferred commit updates the heading/readout/axis together to 7 d (> 24 h -> "Busiest around").
+    expect(commits.at(-1)).toEqual({
+      selected: "168",
+      busiestAt: false,
+      busiestAround: true,
+    });
   });
 });

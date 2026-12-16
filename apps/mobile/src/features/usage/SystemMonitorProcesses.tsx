@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View, type TextInputInstance } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -20,6 +20,8 @@ import {
   type SystemMonitorScheme,
 } from "./systemMonitorModel";
 import { MonitorCard } from "./SystemMonitorPrimitives";
+
+const INITIAL_PROCESS_ROWS = 16;
 
 function formatProcCpu(cpu: number): string {
   if (cpu <= 0) return "0%";
@@ -508,6 +510,15 @@ export function SystemMonitorProcesses(props: {
   const [direction, setDirection] = useState<SortDirection>("desc");
   const [expandedName, setExpandedName] = useState<string | null>(null);
   const [frozenOrder, setFrozenOrder] = useState<readonly string[] | null>(null);
+  const [showAllRows, setShowAllRows] = useState(false);
+
+  // React 19 bypasses useDeferredValue's initialValue when mounting inside a deferred parent render.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts only the first screenful first, then reveals remaining rows in a transition
+  useEffect(() => {
+    startTransition(() => {
+      setShowAllRows(true);
+    });
+  }, []);
 
   const normalized = useMemo(() => normalizeProcessRows(props.latest), [props.latest]);
   const availability = useMemo(() => computeProcessColumnAvailability(normalized), [normalized]);
@@ -576,6 +587,8 @@ export function SystemMonitorProcesses(props: {
       : gt("{count, plural, one {{count} process} other {{count} processes}}", {
           count: props.latest.processes,
         });
+
+  const visibleRows = showAllRows ? sortedRows : sortedRows.slice(0, INITIAL_PROCESS_ROWS);
 
   return (
     <View className="gap-3">
@@ -716,7 +729,7 @@ export function SystemMonitorProcesses(props: {
               </Text>
             </View>
           ) : (
-            sortedRows.map((row) => {
+            visibleRows.map((row) => {
               const isExpanded = expandedName === row.name;
               const cpuHeat = computeCellHeatAlpha(row.cpu, columnPeaks.cpuMax, props.scheme);
               const memHeat = computeCellHeatAlpha(row.mem, columnPeaks.memMax, props.scheme);
