@@ -15,10 +15,11 @@ import {
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  type ModelSelection,
+  ProviderInstanceId,
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
-  type ProviderInstanceId,
   PullRequestMergeMethod,
   type SpeechCustomWords,
   type SidebarProjectGroupingMode,
@@ -187,6 +188,8 @@ const ThreadProject = Schema.Struct({
   projectId: Schema.NonEmptyString,
 });
 const isThreadProject = Schema.is(ThreadProject);
+const isEnvironmentId = Schema.is(EnvironmentId);
+const isProviderInstanceId = Schema.is(ProviderInstanceId);
 
 export interface StoredGitHubDashboardWidget {
   readonly kind: string;
@@ -272,6 +275,10 @@ export interface Preferences {
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
+  readonly newThreadEnvironmentId?: EnvironmentId | null;
+  readonly newThreadModelSelection?: ModelSelection | null;
+  /** Unset means on: hide successful tool calls in chats without a project. */
+  readonly simpleProjectlessChats?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
     readonly provider: ProviderInstanceId;
@@ -405,6 +412,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workingShelfEnabled?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
+    newThreadEnvironmentId?: EnvironmentId | null;
+    newThreadModelSelection?: ModelSelection | null;
+    simpleProjectlessChats?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
     threadListSettledShelfExpanded?: boolean;
@@ -720,6 +730,28 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;
+  }
+  if (parsed.newThreadEnvironmentId === null) {
+    preferences.newThreadEnvironmentId = null;
+  } else if (isEnvironmentId(parsed.newThreadEnvironmentId)) {
+    preferences.newThreadEnvironmentId = parsed.newThreadEnvironmentId;
+  }
+  if (parsed.newThreadModelSelection === null) {
+    preferences.newThreadModelSelection = null;
+  } else if (
+    typeof parsed.newThreadModelSelection === "object" &&
+    parsed.newThreadModelSelection !== null &&
+    isProviderInstanceId(parsed.newThreadModelSelection.instanceId) &&
+    typeof parsed.newThreadModelSelection.model === "string" &&
+    parsed.newThreadModelSelection.model.trim().length > 0
+  ) {
+    preferences.newThreadModelSelection = {
+      instanceId: parsed.newThreadModelSelection.instanceId,
+      model: parsed.newThreadModelSelection.model.trim(),
+    };
+  }
+  if (typeof parsed.simpleProjectlessChats === "boolean") {
+    preferences.simpleProjectlessChats = parsed.simpleProjectlessChats;
   }
   if (isThreadProject(parsed.lastThreadProject)) {
     preferences.lastThreadProject = parsed.lastThreadProject;

@@ -13,6 +13,7 @@ vi.mock("expo-sqlite", () => ({
   openDatabaseAsync: vi.fn(),
 }));
 
+import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as MobileDatabase from "./mobile-database";
 import * as MobilePreferences from "./mobile-preferences";
 import * as MobileSecureStorage from "./mobile-secure-storage";
@@ -190,6 +191,50 @@ describe("mobile voice preferences persistence", () => {
         JSON.stringify({ lastSeenGlassCodeVersion: "   ", baseFontSize: 16 }),
       );
       expect(yield* blankStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
+
+  it.effect("persists and sanitizes chat default preferences", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      const environmentId = EnvironmentId.make("env-mac");
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      yield* store.savePatch({
+        newThreadEnvironmentId: environmentId,
+        newThreadModelSelection: {
+          instanceId,
+          model: "claude-sonnet-4-6",
+          options: [{ id: "effort", value: "high" }],
+        },
+        simpleProjectlessChats: false,
+      });
+      // Stored newThreadModelSelection strips options to instanceId + model only.
+      expect(yield* store.load).toEqual({
+        newThreadEnvironmentId: environmentId,
+        newThreadModelSelection: { instanceId, model: "claude-sonnet-4-6" },
+        simpleProjectlessChats: false,
+      });
+
+      yield* store.savePatch({
+        newThreadEnvironmentId: null,
+        newThreadModelSelection: null,
+        simpleProjectlessChats: true,
+      });
+      expect(yield* store.load).toEqual({
+        newThreadEnvironmentId: null,
+        newThreadModelSelection: null,
+        simpleProjectlessChats: true,
+      });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({
+          newThreadEnvironmentId: "",
+          newThreadModelSelection: { instanceId: "", model: "   " },
+          simpleProjectlessChats: "yes",
+          baseFontSize: 16,
+        }),
+      );
+      expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
     }),
   );
 });
