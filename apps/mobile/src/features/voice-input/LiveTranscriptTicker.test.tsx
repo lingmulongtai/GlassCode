@@ -45,17 +45,40 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
 }));
 
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => ({}),
+}));
+vi.mock("expo-haptics", () => ({
+  ImpactFeedbackStyle: { Light: "light" },
+  NotificationFeedbackType: { Success: "success" },
+  impactAsync: vi.fn(async () => {}),
+  notificationAsync: vi.fn(async () => {}),
+}));
+vi.mock("react-native-gesture-handler", () => ({
+  Gesture: { Pan: () => ({ onBegin: () => ({ onUpdate: () => ({ onFinalize: () => ({}) }) }) }) },
+  GestureDetector: (props: { readonly children?: ReactNode }) => props.children,
+}));
+vi.mock("react-native-keyboard-controller", () => ({
+  useKeyboardState: () => 0,
+}));
 vi.mock("react-native-reanimated", () => ({
   default: {
     View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+    createAnimatedComponent: (Component: unknown) => Component,
   },
+  cancelAnimation: vi.fn(),
   Easing: { out: () => () => 0, cubic: () => 0, inOut: () => () => 0, quad: () => 0 },
   Extrapolation: { CLAMP: "clamp" },
   FadeIn: { duration: () => ({ reduceMotion: () => ({}) }) },
-  ReduceMotion: { System: "system" },
+  ReduceMotion: { Never: "never", System: "system" },
   interpolate: () => 0,
+  runOnJS: (fn: unknown) => fn,
+  useAnimatedProps: () => ({}),
   useAnimatedStyle: () => ({}),
   useDerivedValue: () => ({ value: 0 }),
+  useReducedMotion: () => false,
+  useSharedValue: (value: unknown) => ({ value, get: () => value, set: () => {} }),
+  withSpring: (value: number) => value,
   withTiming: (value: number) => value,
 }));
 
@@ -101,6 +124,13 @@ vi.mock("./ComposerDictationControl", () => ({
   CompactVoiceWaveform: () => null,
   DictationElapsedTime: () => null,
 }));
+vi.mock("../../state/preferences", () => ({
+  mobilePreferencesAtom: {},
+  saveMobilePreferences: {},
+}));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: () => vi.fn(),
+}));
 vi.mock("./VoiceInputProvider", () => ({
   useVoiceElapsedSeconds: () => 0,
   useVoiceInputAvailability: () => true,
@@ -134,6 +164,7 @@ function createSnapshot(overrides?: Partial<VoiceInputSnapshot>): VoiceInputSnap
     resultsByOwner: new Map<string, VoiceDictationResult>(),
     activeResultOwnerKey: null,
     focusedSendError: null,
+    sendStatus: null,
     ...overrides,
   };
 }

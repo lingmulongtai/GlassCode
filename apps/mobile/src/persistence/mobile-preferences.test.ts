@@ -237,4 +237,35 @@ describe("mobile voice preferences persistence", () => {
       expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
     }),
   );
+
+  it.effect("persists and sanitizes voiceFloat preferences without disturbing deviceFloat", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({
+        deviceFloat: { corner: "top-right", width: 200 },
+        voiceFloat: { side: "left", width: 248, bottom: 132 },
+      });
+      expect(yield* store.load).toEqual({
+        deviceFloat: { corner: "top-right", width: 200 },
+        voiceFloat: { side: "left", width: 248, bottom: 132 },
+      });
+
+      const clampedStore = yield* makeStore(
+        JSON.stringify({
+          voiceFloat: { side: "right", width: 90, bottom: -12 },
+        }),
+      );
+      expect(yield* clampedStore.load).toEqual({
+        voiceFloat: { side: "right", width: 168, bottom: 0 },
+      });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({
+          voiceFloat: { side: "center", width: 240 },
+          baseFontSize: 16,
+        }),
+      );
+      expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
 });

@@ -22,7 +22,10 @@ import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import type { Preferences } from "../../persistence/mobile-preferences";
+import { environmentPresentations } from "../../state/presentation";
 import { environmentShell } from "../../state/shell";
+import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
+import { threadOutboxManager } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
@@ -33,7 +36,12 @@ import {
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { withLivePreview } from "./livePreviewTranscriber";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
-import { VoiceInputSession, type VoiceInputSnapshot } from "./voiceInputSession";
+import {
+  VoiceInputSession,
+  type VoiceInputSnapshot,
+  type VoiceOutboxDeliveryUpdate,
+  type VoiceOutboxSendWatch,
+} from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   deviceVoiceCleanupAtom,
@@ -193,6 +201,123 @@ function resolveActiveProjectContext(
   }
 }
 
+function isOfflineConnectionState(state: string | undefined): boolean {
+  return state === "offline" || state === "error" || state === "unsupported";
+}
+
+function createOutboxSendWatch(
+  registry: AtomRegistry.AtomRegistry,
+  ownerKey: string,
+): VoiceOutboxSendWatch {
+  const readQueue = () =>
+    registry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[ownerKey] ?? [];
+  const existingIds = new Set(readQueue().map((entry) => entry.messageId));
+  let capturedMessageId: string | null = null;
+  let disposed = false;
+
+  const captureFromQueue = () => {
+    if (capturedMessageId !== null) return;
+    for (const entry of readQueue()) {
+      if (!existingIds.has(entry.messageId)) {
+        capturedMessageId = entry.messageId;
+        return;
+      }
+    }
+  };
+
+  let preUnsub: (() => void) | null = registry.subscribe(
+    threadOutboxManager.queuedMessagesByThreadKeyAtom,
+    captureFromQueue,
+  );
+  const stopPreWatch = () => {
+    preUnsub?.();
+    preUnsub = null;
+  };
+
+  const scoped = parseScopedThreadKey(ownerKey);
+  const readOffline = (): boolean => {
+    if (!scoped) return false;
+    try {
+      const presentation = registry.get(
+        environmentPresentations.presentationAtom(scoped.environmentId),
+      );
+      return isOfflineConnectionState(presentation?.connection.phase);
+    } catch {
+      return false;
+    }
+  };
+
+  return {
+    dispose: () => {
+      disposed = true;
+      stopPreWatch();
+    },
+    watch: (explicitMessageId, onUpdate) => {
+      captureFromQueue();
+      stopPreWatch();
+      if (disposed) return () => {};
+      const messageId = explicitMessageId !== undefined ? explicitMessageId : capturedMessageId;
+      if (messageId === null) {
+        onUpdate({ kind: "sent" });
+        return () => {};
+      }
+
+      let settled = false;
+      let unsubQueue: (() => void) | null = null;
+      let unsubErrors: (() => void) | null = null;
+      let unsubPresentation: (() => void) | null = null;
+      const cleanup = () => {
+        settled = true;
+        unsubQueue?.();
+        unsubQueue = null;
+        unsubErrors?.();
+        unsubErrors = null;
+        unsubPresentation?.();
+        unsubPresentation = null;
+      };
+      const emit = (update: VoiceOutboxDeliveryUpdate) => {
+        if (settled) return;
+        cleanup();
+        onUpdate(update);
+      };
+
+      const evaluate = () => {
+        if (settled) return;
+        const composerError = registry.get(threadComposerErrorsAtom)[ownerKey];
+        if (composerError && composerError.messageId === messageId) {
+          emit({ kind: "failed", reason: composerError.message });
+          return;
+        }
+        const stillQueued = readQueue().some((entry) => entry.messageId === messageId);
+        if (!stillQueued) {
+          emit({ kind: "sent" });
+          return;
+        }
+        if (readOffline()) {
+          emit({ kind: "waiting" });
+        }
+      };
+
+      evaluate();
+      if (settled) return () => {};
+
+      unsubQueue = registry.subscribe(threadOutboxManager.queuedMessagesByThreadKeyAtom, evaluate);
+      unsubErrors = registry.subscribe(threadComposerErrorsAtom, evaluate);
+      if (scoped) {
+        try {
+          unsubPresentation = registry.subscribe(
+            environmentPresentations.presentationAtom(scoped.environmentId),
+            evaluate,
+          );
+        } catch {
+          unsubPresentation = null;
+        }
+      }
+      return cleanup;
+    },
+  };
+}
+
 export const voiceInputAvailableAtom = Atom.make((get) => {
   const route = get(voiceRouteAtom);
   if (route) return route.transcriber !== null;
@@ -331,6 +456,7 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
     getAutoStopMinutes: () => registry.get(voiceAutoStopMinutesAtom),
+    beginOutboxSendWatch: (ownerKey) => createOutboxSendWatch(registry, ownerKey),
   });
   get.subscribe(voiceRouteAtom, () => {
     session.dismissAutoStopNotice();
@@ -435,6 +561,7 @@ export function useGlobalVoiceInput() {
     sendResult: (ownerKey?: string) => session.sendResult(ownerKey),
     resumeFromResult: (ownerKey?: string) => session.resumeFromResult(ownerKey),
     dismissResult: (ownerKey?: string) => session.dismissResult(ownerKey),
+    dismissSendStatus: () => session.dismissSendStatus(),
     clearFocusedSendError: (ownerKey?: string) => session.clearFocusedSendError(ownerKey),
     cancel: () => {
       session.dismissAutoStopNotice();

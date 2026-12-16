@@ -1053,7 +1053,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 environmentId: targetEnvironmentId,
                 threadId: targetThreadId,
               });
-              return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+              return result.ok
+                ? { ok: true, messageId: result.messageId ?? undefined }
+                : { ok: false, reason: result.reason };
             }
             if (!mounted) {
               return {

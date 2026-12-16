@@ -20,8 +20,12 @@ vi.mock("expo-audio", () => ({
 
 import {
   createVoiceInputTarget,
+  VOICE_SEND_SENT_DISPLAY_MS,
+  VOICE_SEND_WAITING_DISPLAY_MS,
+  VOICE_SEND_WAITING_TIMEOUT_MS,
   VoiceInputSession,
   type VoiceInputSessionDependencies,
+  type VoiceOutboxDeliveryUpdate,
   type VoiceRecordingSample,
 } from "./voiceInputSession";
 
@@ -29,7 +33,11 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "configureRecording" | "releaseRecording" | "sampleRecording" | "getAutoStopMinutes"
+      | "configureRecording"
+      | "releaseRecording"
+      | "sampleRecording"
+      | "getAutoStopMinutes"
+      | "beginOutboxSendWatch"
     >
   >,
 ) {
@@ -762,5 +770,243 @@ describe("global voice input", () => {
     expect(drafts.get("thread-b")).toBe("spoken text");
     expect(session.getSnapshot().resultsByOwner.has("thread-b")).toBe(false);
     session.dispose();
+  });
+
+  it("tracks sending -> sent confirmation until the outbox delivers, then clears after 2.5s", async () => {
+    vi.useFakeTimers();
+    let emitOutbox: ((update: VoiceOutboxDeliveryUpdate) => void) | null = null;
+    const unsub = vi.fn();
+    let draftText = "";
+    const { session } = createSession({
+      beginOutboxSendWatch: () => ({
+        watch: (_messageId, onUpdate) => {
+          emitOutbox = onUpdate;
+          return unsub;
+        },
+      }),
+    });
+    try {
+      await session.start({
+        ...createVoiceInputTarget(
+          "env:thread-1",
+          () => draftText,
+          (text) => {
+            draftText = text;
+          },
+          { start: 0, end: 0 },
+          async () => {
+            draftText = "";
+            return { ok: true, messageId: "msg-1" };
+          },
+        ),
+        label: "Deploy thread",
+      });
+
+      const outcome = await session.stopAndSend();
+      expect(outcome).toEqual({ ok: true, messageId: "msg-1" });
+      // Still waiting on outbox -> stays in "sending", never premature "sent".
+      expect(session.getSnapshot().sendStatus).toEqual({
+        ownerKey: "env:thread-1",
+        label: "Deploy thread",
+        phase: "sending",
+      });
+      expect(session.getSnapshot().resultsByOwner.size).toBe(0);
+
+      emitOutbox!({ kind: "sent" });
+      expect(session.getSnapshot().sendStatus).toEqual({
+        ownerKey: "env:thread-1",
+        label: "Deploy thread",
+        phase: "sent",
+      });
+
+      vi.advanceTimersByTime(VOICE_SEND_SENT_DISPLAY_MS - 1);
+      expect(session.getSnapshot().sendStatus?.phase).toBe("sent");
+
+      vi.advanceTimersByTime(1);
+      expect(session.getSnapshot().sendStatus).toBeNull();
+    } finally {
+      session.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows waiting instead of sent when still queued after 4s and clears after 3s", async () => {
+    vi.useFakeTimers();
+    const unsub = vi.fn();
+    let draftText = "";
+    const { session } = createSession({
+      beginOutboxSendWatch: () => ({
+        watch: () => unsub,
+      }),
+    });
+    try {
+      await session.start({
+        ...createVoiceInputTarget(
+          "env:thread-2",
+          () => draftText,
+          (text) => {
+            draftText = text;
+          },
+          { start: 0, end: 0 },
+          async () => {
+            draftText = "";
+            return { ok: true, messageId: "msg-2" };
+          },
+        ),
+        label: "Offline chat",
+      });
+      await session.stop();
+      await session.sendResult("env:thread-2");
+
+      expect(session.getSnapshot().sendStatus).toEqual({
+        ownerKey: "env:thread-2",
+        label: "Offline chat",
+        phase: "sending",
+      });
+
+      vi.advanceTimersByTime(VOICE_SEND_WAITING_TIMEOUT_MS);
+      expect(unsub).toHaveBeenCalledOnce();
+      expect(session.getSnapshot().sendStatus).toEqual({
+        ownerKey: "env:thread-2",
+        label: "Offline chat",
+        phase: "waiting",
+      });
+
+      vi.advanceTimersByTime(VOICE_SEND_WAITING_DISPLAY_MS - 1);
+      expect(session.getSnapshot().sendStatus?.phase).toBe("waiting");
+
+      vi.advanceTimersByTime(1);
+      expect(session.getSnapshot().sendStatus).toBeNull();
+    } finally {
+      session.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("restores the error pill when outbox delivery fails asynchronously", async () => {
+    vi.useFakeTimers();
+    let emitOutbox: ((update: VoiceOutboxDeliveryUpdate) => void) | null = null;
+    let draftText = "";
+    const { session } = createSession({
+      beginOutboxSendWatch: () => ({
+        watch: (_messageId, onUpdate) => {
+          emitOutbox = onUpdate;
+          return () => {};
+        },
+      }),
+    });
+    try {
+      await session.start({
+        ...createVoiceInputTarget(
+          "env:thread-3",
+          () => draftText,
+          (text) => {
+            draftText = text;
+          },
+          { start: 0, end: 0 },
+          async () => {
+            draftText = "";
+            return { ok: true, messageId: "msg-3" };
+          },
+        ),
+        label: "Build thread",
+      });
+      await session.stopAndSend();
+      expect(session.getSnapshot().sendStatus?.phase).toBe("sending");
+
+      emitOutbox!({ kind: "failed", reason: "Model unavailable" });
+      expect(session.getSnapshot().sendStatus).toBeNull();
+      expect(session.getSnapshot().resultsByOwner.get("env:thread-3")).toMatchObject({
+        sending: false,
+        sendError: "Model unavailable",
+      });
+    } finally {
+      session.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("replaces send confirmation immediately on new dictation, opening that chat, or tap dismiss, and skips when focused", async () => {
+    vi.useFakeTimers();
+    let draftText = "";
+    const { session } = createSession();
+    try {
+      // Unfocused send -> enters "sent", replaced immediately by starting a new dictation.
+      await session.start({
+        ...createVoiceInputTarget(
+          "env:thread-a",
+          () => draftText,
+          (text) => {
+            draftText = text;
+          },
+          { start: 0, end: 0 },
+          async () => {
+            draftText = "";
+            return { ok: true };
+          },
+        ),
+        label: "Chat A",
+      });
+      await session.stopAndSend();
+      expect(session.getSnapshot().sendStatus?.phase).toBe("sent");
+
+      await session.start({
+        ...createVoiceInputTarget(
+          "env:thread-b",
+          () => "",
+          () => {},
+          { start: 0, end: 0 },
+          async () => ({ ok: true }),
+        ),
+        label: "Chat B",
+      });
+      expect(session.getSnapshot().sendStatus).toBeNull();
+
+      // Finish & send Chat B -> opening another chat keeps it; opening Chat B replaces it immediately.
+      await session.stopAndSend();
+      expect(session.getSnapshot().sendStatus).toEqual({
+        ownerKey: "env:thread-b",
+        label: "Chat B",
+        phase: "sent",
+      });
+      session.setOwnerFocused("env:thread-a", true);
+      expect(session.getSnapshot().sendStatus?.ownerKey).toBe("env:thread-b");
+      session.setOwnerFocused("env:thread-b", true);
+      expect(session.getSnapshot().sendStatus).toBeNull();
+
+      // Focused destination never shows floating confirmation.
+      await session.start({
+        ...createVoiceInputTarget(
+          "env:thread-b",
+          () => "",
+          () => {},
+          { start: 0, end: 0 },
+          async () => ({ ok: true }),
+        ),
+        label: "Chat B",
+      });
+      await session.stopAndSend();
+      expect(session.getSnapshot().sendStatus).toBeNull();
+
+      // Tap dismiss clears confirmation immediately.
+      session.setOwnerFocused("env:thread-b", false);
+      await session.start({
+        ...createVoiceInputTarget(
+          "env:thread-b",
+          () => "",
+          () => {},
+          { start: 0, end: 0 },
+          async () => ({ ok: true }),
+        ),
+        label: "Chat B",
+      });
+      await session.stopAndSend();
+      expect(session.getSnapshot().sendStatus?.phase).toBe("sent");
+      session.dismissSendStatus();
+      expect(session.getSnapshot().sendStatus).toBeNull();
+    } finally {
+      session.dispose();
+      vi.useRealTimers();
+    }
   });
 });

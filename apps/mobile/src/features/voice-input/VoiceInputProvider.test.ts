@@ -50,6 +50,32 @@ vi.mock("../../state/shell", async () => {
     },
   };
 });
+vi.mock("../../state/presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentPresentations: {
+      presentationAtom: Atom.family(() => Atom.make({ connection: { phase: "connected" } })),
+    },
+  };
+});
+vi.mock("../../state/thread-outbox", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    threadOutboxManager: {
+      queuedMessagesByThreadKeyAtom: Atom.make<
+        Record<string, ReadonlyArray<{ readonly messageId: string }>>
+      >({}),
+    },
+  };
+});
+vi.mock("../../state/thread-composer-error", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    threadComposerErrorsAtom: Atom.make<
+      Record<string, { readonly message: string; readonly messageId: string | null }>
+    >({}),
+  };
+});
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -62,6 +88,7 @@ import { setAudioModeAsync } from "expo-audio";
 import type { MicrophoneEntry } from "../../lib/microphonePriority";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom } from "../../state/preferences";
+import { threadOutboxManager } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { localVoiceTranscriberAtom, voiceInputAtom } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
@@ -222,5 +249,77 @@ it("defers the initial local voice availability probe past cold-start mount", as
   } finally {
     registry.dispose();
     vi.useRealTimers();
+  }
+});
+
+it("detects outbox delivery for unfocused sends even when sendDraft returns only { ok: true }", async () => {
+  const registry = AtomRegistry.make();
+  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+    uri: "file:///voice.m4a",
+    prepareToRecordAsync: async () => {},
+    record() {},
+    stop: async () => {},
+    getStatus: () => ({
+      canRecord: true,
+      isRecording: false,
+      durationMillis: 0,
+      fileSize: 0,
+      mediaServicesDidReset: false,
+      url: null,
+    }),
+    addListener: () => ({ remove() {} }),
+    getAvailableInputs: () => [],
+    setInput: vi.fn(),
+    release() {},
+  });
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<Record<string, unknown>>>,
+    AsyncResult.success({}),
+  );
+  registry.set(localVoiceTranscriberAtom, {
+    prepare: async () => ({ locale: "en-US", transcribe: async () => "ship it" }),
+  });
+  const outboxAtom = threadOutboxManager.queuedMessagesByThreadKeyAtom as unknown as Atom.Writable<
+    Record<string, ReadonlyArray<{ readonly messageId: string }>>
+  >;
+  registry.set(outboxAtom, {});
+  const { session } = registry.get(voiceInputAtom);
+  try {
+    let draftText = "";
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-9",
+        () => draftText,
+        (text) => {
+          draftText = text;
+        },
+        { start: 0, end: 0 },
+        async () => {
+          draftText = "";
+          // Mimic ThreadComposer's unfocused path: enqueues to outbox, returns only { ok: true }.
+          registry.set(outboxAtom, { "env:thread-9": [{ messageId: "outbox-msg-9" }] });
+          return { ok: true };
+        },
+      ),
+      label: "Release thread",
+    });
+
+    await session.stopAndSend();
+    expect(session.getSnapshot().sendStatus).toEqual({
+      ownerKey: "env:thread-9",
+      label: "Release thread",
+      phase: "sending",
+    });
+
+    // Outbox drains -> transitions to "sent".
+    registry.set(outboxAtom, {});
+    expect(session.getSnapshot().sendStatus).toEqual({
+      ownerKey: "env:thread-9",
+      label: "Release thread",
+      phase: "sent",
+    });
+  } finally {
+    session.cancel();
+    registry.dispose();
   }
 });

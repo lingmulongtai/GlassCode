@@ -1,13 +1,228 @@
-import { act, useEffect, useSyncExternalStore } from "react";
-import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { AsyncResult } from "effect/reactivity";
+import { act, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const harness = vi.hoisted(() => ({
-  session: null as import("./voiceInputSession").VoiceInputSession | null,
+import {
+  createVoiceInputTarget,
+  VoiceInputSession,
+  type VoiceInputSnapshot,
+  type VoiceOutboxDeliveryUpdate,
+} from "./voiceInputSession";
+
+const harness = vi.hoisted(() => {
+  const makeGestureChain = () => {
+    const chain: Record<string, (...args: unknown[]) => unknown> = {};
+    for (const method of [
+      "enabled",
+      "minDistance",
+      "onTouchesDown",
+      "onBegin",
+      "onStart",
+      "onUpdate",
+      "onEnd",
+      "onFinalize",
+    ]) {
+      chain[method] = () => chain;
+    }
+    return chain;
+  };
+  return {
+    session: null as VoiceInputSession | null,
+    preferences: {} as Record<string, unknown>,
+    savePreferences: vi.fn(),
+    impactAsync: vi.fn(async () => {}),
+    notificationAsync: vi.fn(async () => {}),
+    makeGestureChain,
+  };
+});
+
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => AsyncResult.success(harness.preferences),
 }));
-
 vi.mock("@react-navigation/native", () => ({
   useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]),
+}));
+vi.mock("expo-haptics", () => ({
+  ImpactFeedbackStyle: { Light: "light" },
+  NotificationFeedbackType: { Success: "success" },
+  impactAsync: harness.impactAsync,
+  notificationAsync: harness.notificationAsync,
+}));
+vi.mock("gt-react-native", () => ({
+  msg: (value: string) => value,
+  useGT: () => (value: string, vars?: Record<string, unknown>) =>
+    vars ? value.replace(/\{(\w+)\}/g, (_match, key: string) => String(vars[key] ?? "")) : value,
+  useMessages: () => (value: string) => value,
+}));
+vi.mock("react-native", () => ({
+  Linking: { openSettings: vi.fn() },
+  Platform: { OS: "android" },
+  StyleSheet: { absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
+  useWindowDimensions: () => ({ width: 400, height: 840 }),
+  View: (props: {
+    readonly children?: ReactNode;
+    readonly accessibilityLabel?: string;
+    readonly accessibilityRole?: string;
+    readonly accessibilityActions?: ReadonlyArray<{
+      readonly name: string;
+      readonly label?: string;
+    }>;
+    readonly onAccessibilityAction?: (event: {
+      readonly nativeEvent: { readonly actionName: string };
+    }) => void;
+    readonly className?: string;
+  }) => (
+    <div
+      data-a11y-label={props.accessibilityLabel}
+      data-a11y-role={props.accessibilityRole}
+      data-class={props.className}
+      data-actions={props.accessibilityActions?.map((action) => action.name).join(",")}
+    >
+      {props.accessibilityActions?.map((action) => (
+        <button
+          key={action.name}
+          type="button"
+          aria-label={`a11y:${action.name}`}
+          onClick={() =>
+            props.onAccessibilityAction?.({ nativeEvent: { actionName: action.name } })
+          }
+        />
+      ))}
+      {props.children}
+    </div>
+  ),
+  Pressable: (props: {
+    readonly children?: ReactNode;
+    readonly accessibilityLabel?: string;
+    readonly accessibilityLiveRegion?: string;
+    readonly disabled?: boolean;
+    readonly onPress?: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel}
+      aria-live={props.accessibilityLiveRegion === "polite" ? "polite" : undefined}
+      disabled={props.disabled}
+      onClick={() => props.onPress?.()}
+    >
+      {props.children}
+    </button>
+  ),
+}));
+vi.mock("react-native-gesture-handler", () => ({
+  Gesture: {
+    Pan: () => harness.makeGestureChain(),
+  },
+  GestureDetector: (props: { readonly children?: ReactNode }) => <>{props.children}</>,
+}));
+vi.mock("react-native-keyboard-controller", () => ({
+  useKeyboardState: (selector: (state: { isVisible: boolean; height: number }) => unknown) =>
+    selector({ isVisible: false, height: 0 }),
+}));
+vi.mock("react-native-reanimated", () => {
+  const AnimatedView = (props: { readonly children?: ReactNode; readonly className?: string }) => (
+    <div data-animated-view data-class={props.className}>
+      {props.children}
+    </div>
+  );
+  return {
+    default: {
+      View: AnimatedView,
+      createAnimatedComponent: (Component: unknown) => Component,
+    },
+    cancelAnimation: vi.fn(),
+    Easing: { out: () => () => 0, cubic: () => 0, quad: () => 0 },
+    Extrapolation: { CLAMP: "clamp" },
+    FadeIn: { duration: () => ({ reduceMotion: () => ({}) }) },
+    interpolate: (_value: number, _input: number[], output: number[]) => output[0] ?? 0,
+    ReduceMotion: { Never: "never", System: "system" },
+    runOnJS: (fn: (...args: unknown[]) => unknown) => fn,
+    useAnimatedProps: (fn: () => unknown) => {
+      fn();
+      return {};
+    },
+    useAnimatedStyle: (fn: () => unknown) => {
+      fn();
+      return {};
+    },
+    useDerivedValue: (fn: () => number) => ({ value: fn() }),
+    useReducedMotion: () => false,
+    useSharedValue: <T,>(initial: T) => {
+      const box = {
+        value: initial,
+        get() {
+          return box.value;
+        },
+        set(next: T) {
+          box.value = next;
+        },
+      };
+      return box;
+    },
+    withSpring: <T,>(target: T, _config?: unknown, callback?: (finished?: boolean) => void) => {
+      callback?.(true);
+      return target;
+    },
+    withTiming: <T,>(target: T, _config?: unknown, callback?: (finished?: boolean) => void) => {
+      callback?.(true);
+      return target;
+    },
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 44, bottom: 24, left: 0, right: 0 }),
+}));
+vi.mock("react-native-screens", () => ({
+  FullWindowOverlay: (props: { readonly children?: ReactNode }) => <>{props.children}</>,
+}));
+vi.mock("../../components/ui/AppActivityIndicator", () => ({
+  AppActivityIndicator: () => <span data-testid="spinner" />,
+}));
+vi.mock("../../components/ui/AppSymbol", () => ({
+  SymbolView: (props: { readonly name: string }) => <span data-symbol={props.name} />,
+}));
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
+}));
+vi.mock("../../components/ui/GlassSurface", () => ({
+  GlassSurface: (props: { readonly children?: ReactNode }) => (
+    <div data-testid="glass-surface">{props.children}</div>
+  ),
+}));
+vi.mock("../../components/ui/useAndroidControlSizing", () => ({
+  useAndroidControlSizing: () => ({ fabSize: 56, scale: 1 }),
+}));
+vi.mock("../../state/preferences", () => ({
+  mobilePreferencesAtom: {},
+  saveMobilePreferences: {},
+}));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: () => harness.savePreferences,
+}));
+vi.mock("../layout/workspace/floating-workspace-tabs", () => ({
+  FLOATING_TABS: { bottom: 16 },
+  floatingTabsMetrics: () => ({ height: 64 }),
+}));
+vi.mock("../layout/workspace/navigation-tabs", () => ({
+  useEnabledNavigationTabs: () => ["threads", "settings"],
+}));
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+  useAndroidFloatingTabs: () => true,
+  useAppearancePreferences: () => ({ themeAppearance: "dark" }),
+}));
+vi.mock("./ComposerDictationControl", () => ({
+  CompactVoiceWaveform: () => <span data-testid="waveform" />,
+  DictationElapsedTime: (props: { readonly seconds: number }) => (
+    <span data-testid="elapsed-time">{props.seconds}s</span>
+  ),
+}));
+vi.mock("./LiveTranscriptTicker", () => ({
+  LiveTranscriptTicker: (props: { readonly text: string; readonly onPress?: () => void }) => (
+    <button type="button" data-testid="ticker" onClick={() => props.onPress?.()}>
+      {props.text}
+    </button>
+  ),
 }));
 vi.mock("./VoiceInputProvider", () => ({
   useGlobalVoiceInput: () => {
@@ -15,10 +230,38 @@ vi.mock("./VoiceInputProvider", () => ({
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     return { ...snapshot, isAvailable: true, isBusy: false, session };
   },
+  useVoiceInputSession: () => ({
+    session: harness.session!,
+    audioLevels: { value: [0, 0, 0, 0, 0, 0, 0, 0] },
+  }),
+  useVoiceInputAvailability: () => true,
+  useVoiceInputSnapshotSelector: <T,>(
+    selector: (snapshot: VoiceInputSnapshot) => T,
+    isEqual: (left: T, right: T) => boolean = Object.is,
+  ) => {
+    const session = harness.session!;
+    const cached = useRef<{ has: boolean; value: T }>({ has: false, value: undefined as T });
+    return useSyncExternalStore(session.subscribe, () => {
+      const next = selector(session.getSnapshot());
+      if (cached.current.has && isEqual(cached.current.value, next)) {
+        return cached.current.value;
+      }
+      cached.current = { has: true, value: next };
+      return next;
+    });
+  },
+  useVoiceElapsedSeconds: () => {
+    const session = harness.session!;
+    return useSyncExternalStore(session.subscribe, () => session.getSnapshot().elapsedSeconds);
+  },
+  useVoicePartialTranscript: () => {
+    const session = harness.session!;
+    return useSyncExternalStore(session.subscribe, () => session.getSnapshot().partialTranscript);
+  },
 }));
 
+import { GlobalVoiceInputControl } from "./GlobalVoiceInputControl";
 import { useVoiceInputController } from "./useVoiceInputController";
-import { VoiceInputSession } from "./voiceInputSession";
 
 function Composer(props: { readonly hidden: boolean }) {
   useVoiceInputController({
@@ -33,8 +276,15 @@ function Composer(props: { readonly hidden: boolean }) {
   return null;
 }
 
-function setup() {
-  const session = new VoiceInputSession({
+function createTestSession(
+  outboxWatcher?: (ownerKey: string) => {
+    watch: (
+      messageId: string | null | undefined,
+      onUpdate: (update: VoiceOutboxDeliveryUpdate) => void,
+    ) => () => void;
+  },
+) {
+  return new VoiceInputSession({
     recorder: {
       uri: "file:///voice.m4a",
       prepareToRecordAsync: async () => {},
@@ -42,7 +292,7 @@ function setup() {
       stop: async () => {},
     },
     getTranscriber: () => ({
-      prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
+      prepare: async () => ({ locale: "en-US", transcribe: async () => "hello there" }),
     }),
     requestPermission: async () => ({ granted: true, canAskAgain: true }),
     configureRecording: async () => {},
@@ -51,7 +301,12 @@ function setup() {
     sampleRecording: () => null,
     publishAudioLevels: () => {},
     keepAwake: () => () => {},
+    ...(outboxWatcher ? { beginOutboxSendWatch: outboxWatcher } : {}),
   });
+}
+
+function setup() {
+  const session = createTestSession();
   harness.session = session;
   const root = createRoot(document.createElement("div"));
   return {
@@ -77,4 +332,235 @@ it("unfocuses a hidden composer so the global dictation controls can show", () =
 
   voice.render(false);
   expect(voice.isFocused()).toBe(true);
+});
+
+describe("GlobalVoiceInputControl", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    harness.preferences = {};
+    harness.savePreferences.mockReset();
+    harness.impactAsync.mockReset();
+    harness.notificationAsync.mockReset();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    harness.session?.dispose();
+    harness.session = null;
+    container.remove();
+  });
+
+  it("moves the floating pill to the opposite side via the arrow button and stores the preference", async () => {
+    const session = createTestSession();
+    harness.session = session;
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-1",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+        async () => ({ ok: true }),
+      ),
+      label: "Main chat",
+    });
+
+    act(() => {
+      root.render(
+        <GlobalVoiceInputControl>
+          <div>App</div>
+        </GlobalVoiceInputControl>,
+      );
+    });
+
+    const expandButton = container.querySelector(
+      'button[aria-label*="dictating into Main chat"]',
+    ) as HTMLButtonElement | null;
+    expect(expandButton).not.toBeNull();
+    act(() => {
+      expandButton!.click();
+    });
+
+    const moveLeftButton = container.querySelector(
+      'button[aria-label="Move to left side"]',
+    ) as HTMLButtonElement | null;
+    expect(moveLeftButton).not.toBeNull();
+    act(() => {
+      moveLeftButton!.click();
+    });
+
+    expect(harness.savePreferences).toHaveBeenCalledWith({
+      voiceFloat: { side: "left" },
+    });
+
+    const moveRightButton = container.querySelector(
+      'button[aria-label="Move to right side"]',
+    ) as HTMLButtonElement | null;
+    expect(moveRightButton).not.toBeNull();
+    act(() => {
+      moveRightButton!.click();
+    });
+
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      voiceFloat: { side: "right" },
+    });
+  });
+
+  it("keeps all action buttons at narrowest width (168 dp) while dropping waveform and time", async () => {
+    harness.preferences = { voiceFloat: { side: "left", width: 168 } };
+    const session = createTestSession();
+    harness.session = session;
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-narrow",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+        async () => ({ ok: true }),
+      ),
+      label: "Narrow chat",
+    });
+
+    act(() => {
+      root.render(
+        <GlobalVoiceInputControl>
+          <div>App</div>
+        </GlobalVoiceInputControl>,
+      );
+    });
+
+    const expandButton = container.querySelector(
+      'button[aria-label*="dictating into Narrow chat"]',
+    ) as HTMLButtonElement | null;
+    act(() => {
+      expandButton!.click();
+    });
+
+    expect(container.querySelector('button[aria-label="Cancel dictation"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Move to right side"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Finish dictation"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Finish and send"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="waveform"]')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="elapsed-time"]').length).toBe(1);
+    const isAndroidRender = container.querySelector('[data-testid="glass-surface"]') !== null;
+    const animatedViews = Array.from(container.querySelectorAll("[data-animated-view]"));
+    if (isAndroidRender) {
+      expect(
+        animatedViews.every((el) => !(el.getAttribute("data-class") ?? "").includes("shadow-md")),
+      ).toBe(true);
+    } else {
+      expect(
+        animatedViews.some((el) => (el.getAttribute("data-class") ?? "").includes("bg-card")),
+      ).toBe(true);
+    }
+  });
+
+  it("renders Sending… -> Sent confirmation with polite live region, haptic, and tap-to-dismiss", async () => {
+    let emitOutbox: ((update: VoiceOutboxDeliveryUpdate) => void) | null = null;
+    const session = createTestSession(() => ({
+      watch: (_messageId, onUpdate) => {
+        emitOutbox = onUpdate;
+        return () => {};
+      },
+    }));
+    harness.session = session;
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-send",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+        async () => ({ ok: true, messageId: "msg-send" }),
+      ),
+      label: "Release chat",
+    });
+
+    act(() => {
+      root.render(
+        <GlobalVoiceInputControl>
+          <div>App</div>
+        </GlobalVoiceInputControl>,
+      );
+    });
+
+    await act(async () => {
+      await session.stopAndSend();
+    });
+
+    const sendingButton = container.querySelector('button[aria-live="polite"]');
+    expect(sendingButton?.getAttribute("aria-label")).toBe("Sending…, Release chat");
+    expect(harness.notificationAsync).not.toHaveBeenCalled();
+
+    act(() => {
+      emitOutbox!({ kind: "sent" });
+    });
+
+    const sentButton = container.querySelector(
+      'button[aria-live="polite"]',
+    ) as HTMLButtonElement | null;
+    expect(sentButton?.getAttribute("aria-label")).toBe("Sent, Release chat");
+    expect(container.querySelector('[data-symbol="checkmark.circle.fill"]')).not.toBeNull();
+    expect(harness.notificationAsync).toHaveBeenCalledWith("success");
+
+    act(() => {
+      sentButton!.click();
+    });
+    expect(session.getSnapshot().sendStatus).toBeNull();
+  });
+
+  it("supports grip accessibility actions for width, height, and switching sides", async () => {
+    harness.preferences = { voiceFloat: { side: "right", width: 220, bottom: 120 } };
+    const session = createTestSession();
+    harness.session = session;
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-a11y",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+      ),
+      label: "A11y chat",
+    });
+
+    act(() => {
+      root.render(
+        <GlobalVoiceInputControl>
+          <div>App</div>
+        </GlobalVoiceInputControl>,
+      );
+    });
+
+    const expandButton = container.querySelector(
+      'button[aria-label*="dictating into A11y chat"]',
+    ) as HTMLButtonElement | null;
+    act(() => expandButton!.click());
+
+    const incBtn = container.querySelector(
+      'button[aria-label="a11y:increment"]',
+    ) as HTMLButtonElement;
+    act(() => incBtn.click());
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      voiceFloat: { side: "right", width: 244, bottom: 120 },
+    });
+
+    const moveUpBtn = container.querySelector(
+      'button[aria-label="a11y:moveUp"]',
+    ) as HTMLButtonElement;
+    act(() => moveUpBtn.click());
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      voiceFloat: { side: "right", width: 244, bottom: 160 },
+    });
+
+    const switchBtn = container.querySelector(
+      'button[aria-label="a11y:switchSide"]',
+    ) as HTMLButtonElement;
+    act(() => switchBtn.click());
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      voiceFloat: { side: "left", width: 244, bottom: 160 },
+    });
+  });
 });

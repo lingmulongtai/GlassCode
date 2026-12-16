@@ -23,9 +23,34 @@ const PARTIAL_TRANSCRIPT_THROTTLE_MS = 200;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
+export const VOICE_SEND_WAITING_TIMEOUT_MS = 4_000;
+export const VOICE_SEND_SENT_DISPLAY_MS = 2_500;
+export const VOICE_SEND_WAITING_DISPLAY_MS = 3_000;
+
 export type VoiceSendDraftResult =
-  | { readonly ok: true }
+  | { readonly ok: true; readonly messageId?: string | null }
   | { readonly ok: false; readonly reason: string };
+
+export type VoiceSendStatusPhase = "sending" | "sent" | "waiting";
+
+export type VoiceSendStatus = {
+  readonly ownerKey: string;
+  readonly label: string | null;
+  readonly phase: VoiceSendStatusPhase;
+};
+
+export type VoiceOutboxDeliveryUpdate =
+  | { readonly kind: "sent" }
+  | { readonly kind: "waiting" }
+  | { readonly kind: "failed"; readonly reason: string };
+
+export interface VoiceOutboxSendWatch {
+  readonly watch: (
+    messageId: string | null | undefined,
+    onUpdate: (update: VoiceOutboxDeliveryUpdate) => void,
+  ) => () => void;
+  readonly dispose?: () => void;
+}
 
 export type VoiceFinishAction = "done" | "send";
 
@@ -75,6 +100,7 @@ export type VoiceInputSnapshot = {
   readonly resultsByOwner: ReadonlyMap<string, VoiceDictationResult>;
   readonly activeResultOwnerKey: string | null;
   readonly focusedSendError: VoiceFocusedSendError | null;
+  readonly sendStatus: VoiceSendStatus | null;
 };
 
 export type VoiceRecordingSample = {
@@ -94,6 +120,8 @@ export type VoiceInputSessionDependencies = Omit<
   readonly keepAwake: () => () => void;
   /** Configured auto-stop duration in minutes; defaults to 5 minutes. */
   readonly getAutoStopMinutes?: () => VoiceAutoStopMinutes;
+  /** Observes outbox delivery so "Sent" is only shown once the message actually leaves the phone. */
+  readonly beginOutboxSendWatch?: (ownerKey: string) => VoiceOutboxSendWatch;
 };
 
 type CommittedDraftRecord = {
@@ -187,6 +215,7 @@ export class VoiceInputSession {
     resultsByOwner: new Map(),
     activeResultOwnerKey: null,
     focusedSendError: null,
+    sendStatus: null,
   };
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
@@ -199,6 +228,10 @@ export class VoiceInputSession {
   private activeAutoStopMinutes: VoiceAutoStopMinutes = DEFAULT_VOICE_AUTO_STOP_MINUTES;
   private totalAutoStopMinutes: number = DEFAULT_VOICE_AUTO_STOP_MINUTES;
   private pendingAutoStop: VoiceAutoStopNotice | null = null;
+  private sendStatusSequence = 0;
+  private sendStatusWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  private sendStatusDismissTimer: ReturnType<typeof setTimeout> | null = null;
+  private unsubscribeOutboxWatch: (() => void) | null = null;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
     this.dependencies = dependencies;
@@ -248,7 +281,8 @@ export class VoiceInputSession {
   setOwnerFocused(ownerKey: string, focused: boolean): void {
     const hadFocus = this.snapshot.focusedOwners.has(ownerKey);
     const hasResultToClear = focused && this.snapshot.resultsByOwner.has(ownerKey);
-    if (hadFocus === focused && !hasResultToClear) return;
+    const hasSendStatusToClear = focused && this.snapshot.sendStatus?.ownerKey === ownerKey;
+    if (hadFocus === focused && !hasResultToClear && !hasSendStatusToClear) return;
     const focusedOwners = new Set(this.snapshot.focusedOwners);
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
@@ -265,12 +299,27 @@ export class VoiceInputSession {
         activeResultOwnerKey === ownerKey ? lastMapKey(nextResults) : activeResultOwnerKey;
     }
 
+    let sendStatus = this.snapshot.sendStatus;
+    if (hasSendStatusToClear) {
+      this.sendStatusSequence += 1;
+      this.clearSendStatusResources();
+      sendStatus = null;
+    }
+
     this.publish({
       ...this.snapshot,
       focusedOwners,
       resultsByOwner,
       activeResultOwnerKey,
+      sendStatus,
     });
+  }
+
+  dismissSendStatus(): void {
+    if (this.snapshot.sendStatus === null) return;
+    this.sendStatusSequence += 1;
+    this.clearSendStatusResources();
+    this.publish({ ...this.snapshot, sendStatus: null });
   }
 
   cancel(ownerKey?: string | null): void {
@@ -283,16 +332,23 @@ export class VoiceInputSession {
     this.pendingAutoStop = null;
     this.pendingFinishAction = null;
     this.committedThisRun = null;
+    const clearSendStatus = this.snapshot.sendStatus !== null;
+    if (clearSendStatus) {
+      this.sendStatusSequence += 1;
+      this.clearSendStatusResources();
+    }
     if (
       this.snapshot.autoStopNotice !== null ||
       this.snapshot.finishAction !== null ||
-      this.snapshot.focusedSendError !== null
+      this.snapshot.focusedSendError !== null ||
+      clearSendStatus
     ) {
       this.publish({
         ...this.snapshot,
         autoStopNotice: null,
         finishAction: null,
         focusedSendError: null,
+        sendStatus: null,
       });
     }
     this.controller.cancel();
@@ -331,6 +387,12 @@ export class VoiceInputSession {
         activeResultOwnerKey === target.ownerKey ? lastMapKey(nextResults) : activeResultOwnerKey;
     }
 
+    const hadSendStatus = this.snapshot.sendStatus !== null;
+    if (hadSendStatus) {
+      this.sendStatusSequence += 1;
+      this.clearSendStatusResources();
+    }
+
     const nextCanSend = target.sendDraft !== undefined;
     if (
       this.snapshot.autoStopNotice !== null ||
@@ -338,7 +400,8 @@ export class VoiceInputSession {
       this.snapshot.finishAction !== null ||
       this.snapshot.canSend !== nextCanSend ||
       this.snapshot.focusedSendError !== null ||
-      resultsByOwner !== this.snapshot.resultsByOwner
+      resultsByOwner !== this.snapshot.resultsByOwner ||
+      hadSendStatus
     ) {
       this.publish({
         ...this.snapshot,
@@ -349,6 +412,7 @@ export class VoiceInputSession {
         resultsByOwner,
         activeResultOwnerKey,
         focusedSendError: null,
+        sendStatus: null,
       });
     }
     return this.controller.start();
@@ -391,33 +455,89 @@ export class VoiceInputSession {
     if (!existing || existing.sending || !stored?.target.sendDraft) return null;
 
     const seq = this.bumpSendSequence(key);
-    const sendingResults = new Map(this.snapshot.resultsByOwner);
-    sendingResults.set(key, { ...existing, sending: true, sendError: null });
-    this.publish({
-      ...this.snapshot,
-      resultsByOwner: sendingResults,
-      activeResultOwnerKey: key,
-    });
+    const isFocused = this.snapshot.focusedOwners.has(key);
+    const outboxWatch = !isFocused ? (this.dependencies.beginOutboxSendWatch?.(key) ?? null) : null;
+    const fallbackResult: Omit<VoiceDictationResult, "sending" | "sendError"> = {
+      ownerKey: existing.ownerKey,
+      label: existing.label,
+      insertedText: existing.insertedText,
+      draftText: existing.draftText,
+      canSend: existing.canSend,
+    };
 
-    const outcome = await this.invokeSendDraft(stored.target.sendDraft);
-    if (this.sendSequenceByOwner.get(key) !== seq) return outcome;
-
-    if (outcome.ok) {
-      this.removeResultAndPublish(key, { clearMatchingAutoStop: true });
-      return outcome;
-    }
-
-    if (!this.snapshot.resultsByOwner.has(key)) return outcome;
-    const failedResults = new Map(this.snapshot.resultsByOwner);
-    const latest = failedResults.get(key);
-    if (latest) {
-      failedResults.set(key, { ...latest, sending: false, sendError: outcome.reason });
+    if (!isFocused) {
+      this.sendStatusSequence += 1;
+      this.clearSendStatusResources();
+      const nextResults = new Map(this.snapshot.resultsByOwner);
+      nextResults.delete(key);
       this.publish({
         ...this.snapshot,
-        resultsByOwner: failedResults,
+        resultsByOwner: nextResults,
+        activeResultOwnerKey:
+          this.snapshot.activeResultOwnerKey === key
+            ? lastMapKey(nextResults)
+            : this.snapshot.activeResultOwnerKey,
+        sendStatus: { ownerKey: key, label: existing.label, phase: "sending" },
+      });
+    } else {
+      const sendingResults = new Map(this.snapshot.resultsByOwner);
+      sendingResults.set(key, { ...existing, sending: true, sendError: null });
+      this.publish({
+        ...this.snapshot,
+        resultsByOwner: sendingResults,
         activeResultOwnerKey: key,
       });
     }
+
+    const outcome = await this.invokeSendDraft(stored.target.sendDraft);
+    if (this.sendSequenceByOwner.get(key) !== seq) {
+      outboxWatch?.dispose?.();
+      return outcome;
+    }
+
+    if (outcome.ok) {
+      this.removeResultAndPublish(key, { clearMatchingAutoStop: true });
+      if (!this.snapshot.focusedOwners.has(key)) {
+        this.beginAwaitingOutboxDelivery({
+          ownerKey: key,
+          label: existing.label,
+          messageId: outcome.messageId,
+          outboxWatch,
+          fallback: { stored, result: fallbackResult },
+        });
+      } else {
+        outboxWatch?.dispose?.();
+        this.clearSendStatusForOwner(key);
+      }
+      return outcome;
+    }
+
+    outboxWatch?.dispose?.();
+    this.clearSendStatusForOwner(key);
+    if (this.snapshot.focusedOwners.has(key)) {
+      this.resultTargets.delete(key);
+      const nextResults = new Map(this.snapshot.resultsByOwner);
+      nextResults.delete(key);
+      this.publish({
+        ...this.snapshot,
+        resultsByOwner: nextResults,
+        activeResultOwnerKey:
+          this.snapshot.activeResultOwnerKey === key
+            ? lastMapKey(nextResults)
+            : this.snapshot.activeResultOwnerKey,
+        focusedSendError: { ownerKey: key, reason: outcome.reason },
+      });
+      return outcome;
+    }
+
+    this.resultTargets.set(key, stored);
+    const failedResults = new Map(this.snapshot.resultsByOwner);
+    failedResults.set(key, { ...fallbackResult, sending: false, sendError: outcome.reason });
+    this.publish({
+      ...this.snapshot,
+      resultsByOwner: failedResults,
+      activeResultOwnerKey: key,
+    });
     return outcome;
   }
 
@@ -512,6 +632,8 @@ export class VoiceInputSession {
     this.controller.dispose();
     this.stopRecordingActivity();
     this.clearPartialThrottle();
+    this.sendStatusSequence += 1;
+    this.clearSendStatusResources();
     this.listeners.clear();
   }
 
@@ -541,44 +663,63 @@ export class VoiceInputSession {
   ): Promise<VoiceSendDraftResult> {
     const { ownerKey } = committed;
     const seq = this.bumpSendSequence(ownerKey);
-    this.resultTargets.set(ownerKey, {
+    const stored: StoredResultTarget = {
       target: committed.target,
       committed: {
         ownerKey,
         text: committed.draftText,
         selection: committed.selection,
       },
-    });
+    };
+    const fallbackResult: Omit<VoiceDictationResult, "sending" | "sendError"> = {
+      ownerKey,
+      label: committed.label,
+      insertedText: committed.insertedText,
+      draftText: committed.draftText,
+      canSend: true,
+    };
     const isFocused = this.snapshot.focusedOwners.has(ownerKey);
+    const outboxWatch = !isFocused
+      ? (this.dependencies.beginOutboxSendWatch?.(ownerKey) ?? null)
+      : null;
+
     if (!isFocused) {
-      const nextResults = new Map(this.snapshot.resultsByOwner);
-      nextResults.set(ownerKey, {
-        ownerKey,
-        label: committed.label,
-        insertedText: committed.insertedText,
-        draftText: committed.draftText,
-        canSend: true,
-        sending: true,
-        sendError: null,
-      });
+      this.sendStatusSequence += 1;
+      this.clearSendStatusResources();
       this.publish({
         ...this.snapshot,
         finishAction: null,
-        resultsByOwner: nextResults,
-        activeResultOwnerKey: ownerKey,
+        sendStatus: { ownerKey, label: committed.label, phase: "sending" },
       });
     } else if (this.snapshot.finishAction !== null) {
       this.publish({ ...this.snapshot, finishAction: null });
     }
 
     const outcome = await this.invokeSendDraft(committed.target.sendDraft!);
-    if (this.sendSequenceByOwner.get(ownerKey) !== seq) return outcome;
-
-    if (outcome.ok) {
-      this.removeResultAndPublish(ownerKey, { clearMatchingAutoStop: true });
+    if (this.sendSequenceByOwner.get(ownerKey) !== seq) {
+      outboxWatch?.dispose?.();
       return outcome;
     }
 
+    if (outcome.ok) {
+      this.removeResultAndPublish(ownerKey, { clearMatchingAutoStop: true });
+      if (!this.snapshot.focusedOwners.has(ownerKey)) {
+        this.beginAwaitingOutboxDelivery({
+          ownerKey,
+          label: committed.label,
+          messageId: outcome.messageId,
+          outboxWatch,
+          fallback: { stored, result: fallbackResult },
+        });
+      } else {
+        outboxWatch?.dispose?.();
+        this.clearSendStatusForOwner(ownerKey);
+      }
+      return outcome;
+    }
+
+    outboxWatch?.dispose?.();
+    this.clearSendStatusForOwner(ownerKey);
     if (this.snapshot.focusedOwners.has(ownerKey)) {
       this.resultTargets.delete(ownerKey);
       const nextResults = new Map(this.snapshot.resultsByOwner);
@@ -595,13 +736,10 @@ export class VoiceInputSession {
       return outcome;
     }
 
+    this.resultTargets.set(ownerKey, stored);
     const nextResults = new Map(this.snapshot.resultsByOwner);
     nextResults.set(ownerKey, {
-      ownerKey,
-      label: committed.label,
-      insertedText: committed.insertedText,
-      draftText: committed.draftText,
-      canSend: true,
+      ...fallbackResult,
       sending: false,
       sendError: outcome.reason,
     });
@@ -611,6 +749,112 @@ export class VoiceInputSession {
       activeResultOwnerKey: ownerKey,
     });
     return outcome;
+  }
+
+  private beginAwaitingOutboxDelivery(input: {
+    readonly ownerKey: string;
+    readonly label: string | null;
+    readonly messageId: string | null | undefined;
+    readonly outboxWatch: VoiceOutboxSendWatch | null;
+    readonly fallback: {
+      readonly stored: StoredResultTarget;
+      readonly result: Omit<VoiceDictationResult, "sending" | "sendError">;
+    };
+  }): void {
+    this.clearSendStatusResources();
+    if (this.snapshot.focusedOwners.has(input.ownerKey)) {
+      input.outboxWatch?.dispose?.();
+      if (this.snapshot.sendStatus !== null) {
+        this.publish({ ...this.snapshot, sendStatus: null });
+      }
+      return;
+    }
+
+    const watchSeq = ++this.sendStatusSequence;
+    const settle = (update: VoiceOutboxDeliveryUpdate) => {
+      if (this.sendStatusSequence !== watchSeq) return;
+      this.clearSendStatusResources();
+      if (this.snapshot.focusedOwners.has(input.ownerKey)) {
+        if (this.snapshot.sendStatus !== null) {
+          this.publish({ ...this.snapshot, sendStatus: null });
+        }
+        return;
+      }
+      if (update.kind === "failed") {
+        this.resultTargets.set(input.ownerKey, input.fallback.stored);
+        const nextResults = new Map(this.snapshot.resultsByOwner);
+        nextResults.set(input.ownerKey, {
+          ...input.fallback.result,
+          sending: false,
+          sendError: update.reason,
+        });
+        this.publish({
+          ...this.snapshot,
+          sendStatus: null,
+          resultsByOwner: nextResults,
+          activeResultOwnerKey: input.ownerKey,
+        });
+        return;
+      }
+      const phase: VoiceSendStatusPhase = update.kind === "sent" ? "sent" : "waiting";
+      const displayMs =
+        phase === "sent" ? VOICE_SEND_SENT_DISPLAY_MS : VOICE_SEND_WAITING_DISPLAY_MS;
+      this.publish({
+        ...this.snapshot,
+        sendStatus: { ownerKey: input.ownerKey, label: input.label, phase },
+      });
+      this.sendStatusDismissTimer = setTimeout(() => {
+        if (this.sendStatusSequence !== watchSeq) return;
+        this.sendStatusDismissTimer = null;
+        if (this.snapshot.sendStatus !== null) {
+          this.publish({ ...this.snapshot, sendStatus: null });
+        }
+      }, displayMs);
+    };
+
+    if (input.outboxWatch === null || input.messageId === null) {
+      input.outboxWatch?.dispose?.();
+      settle({ kind: "sent" });
+      return;
+    }
+
+    if (
+      this.snapshot.sendStatus?.ownerKey !== input.ownerKey ||
+      this.snapshot.sendStatus.phase !== "sending"
+    ) {
+      this.publish({
+        ...this.snapshot,
+        sendStatus: { ownerKey: input.ownerKey, label: input.label, phase: "sending" },
+      });
+    }
+
+    this.sendStatusWaitTimer = setTimeout(() => {
+      if (this.sendStatusSequence !== watchSeq) return;
+      settle({ kind: "waiting" });
+    }, VOICE_SEND_WAITING_TIMEOUT_MS);
+
+    const unsub = input.outboxWatch.watch(input.messageId, settle);
+    if (this.sendStatusSequence === watchSeq && this.sendStatusWaitTimer !== null) {
+      this.unsubscribeOutboxWatch = unsub;
+    } else {
+      unsub();
+    }
+  }
+
+  private clearSendStatusForOwner(ownerKey: string): void {
+    if (this.snapshot.sendStatus?.ownerKey !== ownerKey) return;
+    this.sendStatusSequence += 1;
+    this.clearSendStatusResources();
+    this.publish({ ...this.snapshot, sendStatus: null });
+  }
+
+  private clearSendStatusResources(): void {
+    if (this.sendStatusWaitTimer !== null) clearTimeout(this.sendStatusWaitTimer);
+    this.sendStatusWaitTimer = null;
+    if (this.sendStatusDismissTimer !== null) clearTimeout(this.sendStatusDismissTimer);
+    this.sendStatusDismissTimer = null;
+    this.unsubscribeOutboxWatch?.();
+    this.unsubscribeOutboxWatch = null;
   }
 
   private async invokeSendDraft(
@@ -680,6 +924,7 @@ export class VoiceInputSession {
     let finishAction = this.snapshot.finishAction;
     let resultsByOwner = this.snapshot.resultsByOwner;
     let activeResultOwnerKey = this.snapshot.activeResultOwnerKey;
+    let sendStatus = this.snapshot.sendStatus;
 
     if (state.phase !== previousPhase) {
       if (previousPhase === "recording") {
@@ -694,6 +939,11 @@ export class VoiceInputSession {
         autoStopWarningSeconds = null;
         autoStopNotice = null;
         finishAction = null;
+        if (sendStatus !== null) {
+          this.sendStatusSequence += 1;
+          this.clearSendStatusResources();
+          sendStatus = null;
+        }
       }
       if (state.phase === "idle" || state.phase === "error") {
         partialTranscript = "";
@@ -709,20 +959,15 @@ export class VoiceInputSession {
           const committed = this.committedThisRun;
           const isFocused = this.snapshot.focusedOwners.has(committed.ownerKey);
           if (this.pendingFinishAction === "send") {
-            // Keep committedThisRun for stopAndSend(); show immediate sending state off-screen so the pill does not flash away.
+            // Keep committedThisRun for stopAndSend(); morph directly into Sending… off-screen.
             if (!isFocused) {
-              const nextResults = new Map(resultsByOwner);
-              nextResults.set(committed.ownerKey, {
+              this.sendStatusSequence += 1;
+              this.clearSendStatusResources();
+              sendStatus = {
                 ownerKey: committed.ownerKey,
                 label: committed.label,
-                insertedText: committed.insertedText,
-                draftText: committed.draftText,
-                canSend: committed.target.sendDraft !== undefined,
-                sending: true,
-                sendError: null,
-              });
-              resultsByOwner = nextResults;
-              activeResultOwnerKey = committed.ownerKey;
+                phase: "sending",
+              };
             }
           } else {
             this.committedThisRun = null;
@@ -771,6 +1016,7 @@ export class VoiceInputSession {
       autoStopNotice,
       resultsByOwner,
       activeResultOwnerKey,
+      sendStatus,
     });
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();

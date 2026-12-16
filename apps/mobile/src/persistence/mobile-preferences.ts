@@ -64,6 +64,11 @@ import {
   type VoiceSpeechLanguage,
 } from "../features/voice-input/voicePreferences";
 import { isOnDeviceSpeechModelId } from "../features/voice-input/onDeviceSpeechModels";
+import {
+  sanitizeVoiceFloatPreference,
+  type VoiceFloatPreference,
+  type VoiceFloatSide,
+} from "../features/voice-input/voiceFloatGeometry";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
@@ -83,6 +88,13 @@ export interface TabletPaneWidths {
   readonly sidebar?: TabletPaneWidthByOrientation;
   readonly inspector?: TabletPaneWidthByOrientation;
 }
+export type DeviceFloatCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
+export interface DeviceFloatPreference {
+  readonly corner: DeviceFloatCorner;
+  readonly width: number;
+}
+export type { VoiceFloatPreference, VoiceFloatSide };
 const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -311,6 +323,10 @@ export interface Preferences {
   readonly skippedGlassCodeUpdateVersion?: string | null;
   /** Last GlassCode app version whose What's new sheet was seen (or recorded on fresh install). */
   readonly lastSeenGlassCodeVersion?: string | null;
+  /** Saved corner and width for the floating device preview window. */
+  readonly deviceFloat?: DeviceFloatPreference;
+  /** Saved dock side, width, and vertical offset for the floating voice dictation window. */
+  readonly voiceFloat?: VoiceFloatPreference;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -441,6 +457,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     asciiAnimals?: AsciiAnimalsSettings;
     skippedGlassCodeUpdateVersion?: string | null;
     lastSeenGlassCodeVersion?: string | null;
+    deviceFloat?: DeviceFloatPreference;
+    voiceFloat?: VoiceFloatPreference;
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -863,6 +881,29 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     parsed.lastSeenGlassCodeVersion.trim().length > 0
   ) {
     preferences.lastSeenGlassCodeVersion = parsed.lastSeenGlassCodeVersion.trim();
+  }
+  if (typeof parsed.deviceFloat === "object" && parsed.deviceFloat !== null) {
+    const rawFloat = parsed.deviceFloat as unknown as Record<string, unknown>;
+    const corner = rawFloat.corner;
+    const width = rawFloat.width;
+    if (
+      (corner === "top-left" ||
+        corner === "top-right" ||
+        corner === "bottom-left" ||
+        corner === "bottom-right") &&
+      typeof width === "number" &&
+      Number.isFinite(width) &&
+      width > 0
+    ) {
+      preferences.deviceFloat = {
+        corner,
+        width: Math.min(1000, Math.max(40, Math.round(width))),
+      };
+    }
+  }
+  const voiceFloat = sanitizeVoiceFloatPreference(parsed.voiceFloat);
+  if (voiceFloat !== undefined) {
+    preferences.voiceFloat = voiceFloat;
   }
   return preferences;
 }
