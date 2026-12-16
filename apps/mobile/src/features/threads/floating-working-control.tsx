@@ -192,15 +192,7 @@ export function FloatingWorkingControl(props: {
     }
     const first = measuredWidthRef.current === null;
     measuredWidthRef.current = width;
-    capsuleWidth.set(
-      first
-        ? width
-        : isAndroid
-          ? reducedMotion
-            ? width
-            : withSpring(width, COMPOSER_SPRING_CONFIG)
-          : withTiming(width, CONTROL_TIMING),
-    );
+    capsuleWidth.set(first || isAndroid ? width : withTiming(width, CONTROL_TIMING));
   };
   const hasStatus = props.status !== null;
   const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
@@ -318,9 +310,10 @@ export function FloatingWorkingControl(props: {
       reducedMotion: Boolean(reducedMotion),
       mode: "vertical-edge",
     });
+    const hasWidth = androidCapsuleMeasuredWidth.value > 0 || (capsuleWidth.value ?? 0) > 0;
     return {
       bottom: Math.max(0, frame.height - 2),
-      opacity: frame.opacity,
+      opacity: hasWidth ? frame.opacity : 0,
     };
   });
   const androidScrollBubbleStyle = useAnimatedStyle(() => {
@@ -394,7 +387,7 @@ export function FloatingWorkingControl(props: {
       <View
         pointerEvents={statusInteractive ? "box-none" : "none"}
         className={`h-11 items-center justify-center overflow-hidden${isWorkingStatus ? " rounded-full" : ""}`}
-        style={isAndroid ? { height: ANDROID_CONTROL_HEIGHT } : undefined}
+        style={isAndroid ? { height: ANDROID_CONTROL_HEIGHT, maxWidth: labelWidth } : undefined}
       >
         {workingPhase !== null ? (
           <ActivityPillFill
@@ -404,22 +397,37 @@ export function FloatingWorkingControl(props: {
             running={hasCapsule}
           />
         ) : null}
-        <Animated.View className="h-11" style={capsuleSizerStyle} />
-        <View
-          pointerEvents={statusInteractive ? "box-none" : "none"}
-          className="absolute h-11 items-center justify-center"
-          style={{ width: labelWidth }}
-        >
+        {isAndroid ? (
           <FloatingStatusLabel
             key={
-              props.status.kind === "extension"
+              props.status.kind === "extension" || props.status.kind === "working"
                 ? props.status.kind
                 : `${props.status.kind}:${props.status.label}`
             }
             status={props.status}
+            inFlow
             onLayout={handleLabelLayout}
           />
-        </View>
+        ) : (
+          <>
+            <Animated.View className="h-11" style={capsuleSizerStyle} />
+            <View
+              pointerEvents={statusInteractive ? "box-none" : "none"}
+              className="absolute h-11 items-center justify-center"
+              style={{ width: labelWidth }}
+            >
+              <FloatingStatusLabel
+                key={
+                  props.status.kind === "extension" || props.status.kind === "working"
+                    ? props.status.kind
+                    : `${props.status.kind}:${props.status.label}`
+                }
+                status={props.status}
+                onLayout={handleLabelLayout}
+              />
+            </View>
+          </>
+        )}
       </View>
     ) : null;
 
@@ -788,6 +796,7 @@ export function FloatingWorkingControl(props: {
 
 function FloatingStatusLabel(props: {
   readonly status: FloatingWorkingStatus;
+  readonly inFlow?: boolean;
   readonly onLayout: (event: LayoutChangeEvent) => void;
 }) {
   if (props.status.kind === "working") {
@@ -796,6 +805,8 @@ function FloatingStatusLabel(props: {
         key="working"
         accessibilityLabel={props.status.label}
         onLayout={props.onLayout}
+        animated={false}
+        inFlow={props.inFlow}
       >
         <Text
           className="shrink font-t3-medium text-xs text-white"
@@ -816,6 +827,7 @@ function FloatingStatusLabel(props: {
         onLayout={props.onLayout}
         className="gap-1.5"
         animated={false}
+        inFlow={props.inFlow}
       >
         <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
           {props.status.label}
@@ -833,6 +845,7 @@ function FloatingStatusLabel(props: {
         className="gap-2"
         onLayout={props.onLayout}
         onPress={props.status.onPress}
+        inFlow={props.inFlow}
       >
         <SymbolView name="text.bubble" size={13} tintColorClassName="accent-foreground" />
         <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
@@ -850,6 +863,7 @@ function FloatingStatusLabel(props: {
         className="gap-2"
         onLayout={props.onLayout}
         onPress={props.status.onPress}
+        inFlow={props.inFlow}
       >
         <View className="h-2 w-2 rounded-full bg-red-500" />
         <Text
@@ -868,6 +882,7 @@ function FloatingStatusLabel(props: {
         accessibilityLabel={props.status.label}
         className="gap-2"
         onLayout={props.onLayout}
+        inFlow={props.inFlow}
       >
         {props.status.unresponsive ? (
           <SymbolView
@@ -892,6 +907,7 @@ function FloatingStatusLabel(props: {
         accessibilityLabel={props.status.accessibilityLabel}
         className="gap-2"
         onLayout={props.onLayout}
+        inFlow={props.inFlow}
       >
         <SymbolView
           name="target"
@@ -911,6 +927,7 @@ function FloatingStatusLabel(props: {
       accessibilityLabel={props.status.label}
       className="gap-1.5"
       onLayout={props.onLayout}
+      inFlow={props.inFlow}
     >
       <SymbolView
         name="arrow.triangle.branch"
@@ -933,6 +950,7 @@ function FloatingStatusLabel(props: {
 
 function StatusLabelRow(props: {
   readonly animated?: boolean;
+  readonly inFlow?: boolean;
   readonly accessibilityLabel?: string;
   readonly accessibilityRole?: "button";
   readonly className?: string;
@@ -942,27 +960,37 @@ function StatusLabelRow(props: {
 }) {
   const reducedMotion = useReducedMotion();
   const rowClassName = `h-11 flex-row items-center px-4 ${props.className ?? ""}`;
+  const inner = props.onPress ? (
+    <Pressable
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityRole={props.accessibilityRole}
+      className={`${rowClassName} active:opacity-70`}
+      onPress={props.onPress}
+    >
+      {props.children}
+    </Pressable>
+  ) : (
+    <View accessible accessibilityLabel={props.accessibilityLabel} className={rowClassName}>
+      {props.children}
+    </View>
+  );
+  // Android renders labels in-flow so pill width tracks label changes immediately without Reanimated layout clipping.
+  if (props.inFlow) {
+    return (
+      <View className="max-w-full" onLayout={props.onLayout}>
+        {inner}
+      </View>
+    );
+  }
+  const disableFade = props.animated === false || reducedMotion;
   return (
     <Animated.View
       className="absolute max-w-full"
-      entering={props.animated === false || reducedMotion ? undefined : LABEL_ENTERING}
-      exiting={props.animated === false || reducedMotion ? undefined : LABEL_EXITING}
+      entering={disableFade ? undefined : LABEL_ENTERING}
+      exiting={disableFade ? undefined : LABEL_EXITING}
       onLayout={props.onLayout}
     >
-      {props.onPress ? (
-        <Pressable
-          accessibilityLabel={props.accessibilityLabel}
-          accessibilityRole={props.accessibilityRole}
-          className={`${rowClassName} active:opacity-70`}
-          onPress={props.onPress}
-        >
-          {props.children}
-        </Pressable>
-      ) : (
-        <View accessible accessibilityLabel={props.accessibilityLabel} className={rowClassName}>
-          {props.children}
-        </View>
-      )}
+      {inner}
     </Animated.View>
   );
 }

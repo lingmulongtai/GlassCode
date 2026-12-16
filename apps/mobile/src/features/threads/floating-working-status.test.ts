@@ -263,7 +263,7 @@ describe("deriveFloatingWorkingPhase", () => {
     ).toBe("searching");
   });
 
-  it("falls back to working for unknown tools, completed items, or empty feeds", () => {
+  it("falls back to working for unknown tools or streaming assistant text, holds the latest tool phase between calls, and shows thinking before active work begins", () => {
     expect(
       deriveFloatingWorkingPhase({
         feed: [group(RUN_2, [makeActivity(dynamicToolItem("custom_mcp_action", RUN_2))])],
@@ -272,6 +272,7 @@ describe("deriveFloatingWorkingPhase", () => {
       }),
     ).toBe("working");
 
+    // Between back-to-back tool calls before assistant text arrives, hold the latest tool's phase so the pill does not flicker.
     expect(
       deriveFloatingWorkingPhase({
         feed: [
@@ -286,6 +287,37 @@ describe("deriveFloatingWorkingPhase", () => {
         activeRunId: RUN_2,
         isWorking: true,
       }),
+    ).toBe("running-command");
+
+    // Once the assistant begins streaming its response after tools finish, settle back to working.
+    expect(
+      deriveFloatingWorkingPhase({
+        feed: [
+          group(RUN_2, [
+            makeActivity({
+              ...baseFields(RUN_2, "completed"),
+              type: "command_execution",
+              input: "ls",
+            }),
+          ]),
+          {
+            type: "message",
+            id: "msg-reply",
+            createdAt: "2026-12-17T00:00:05.000Z",
+            runId: RUN_2,
+            message: {
+              id: "msg-reply",
+              role: "assistant",
+              text: "Here is what changed.",
+              createdAt: "2026-12-17T00:00:05.000Z",
+              runId: RUN_2,
+              streaming: true,
+            },
+          } as unknown as ThreadFeedEntry,
+        ],
+        activeRunId: RUN_2,
+        isWorking: true,
+      }),
     ).toBe("working");
 
     expect(
@@ -294,7 +326,7 @@ describe("deriveFloatingWorkingPhase", () => {
         activeRunId: RUN_2,
         isWorking: true,
       }),
-    ).toBe("working");
+    ).toBe("thinking");
   });
 
   it("picks the latest in-progress activity in the active run and ignores previous runs", () => {
@@ -329,7 +361,7 @@ describe("deriveFloatingWorkingPhase", () => {
       "editing",
     );
 
-    // If active run has no in-progress item, do not leak RUN_1's stale running item.
+    // If active run has no in-progress item, do not leak RUN_1's stale running command.
     const onlyStalePrevRun: ThreadFeedEntry[] = [
       group(RUN_1, [
         makeActivity({
@@ -347,7 +379,7 @@ describe("deriveFloatingWorkingPhase", () => {
     ];
     expect(
       deriveFloatingWorkingPhase({ feed: onlyStalePrevRun, activeRunId: RUN_2, isWorking: true }),
-    ).toBe("working");
+    ).toBe("searching");
   });
 
   it("supports synthetic thinking and live work-toggle rows", () => {

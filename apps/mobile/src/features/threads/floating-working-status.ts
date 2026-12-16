@@ -274,6 +274,9 @@ export function deriveFloatingWorkingPhase(
   }
 
   const activeRunId = input.activeRunId;
+  let sawActiveRunWork = false;
+  let latestCompletedPhase: FloatingWorkingPhase | null = null;
+  let sawAssistantMessageAfterActivity = false;
   for (let i = input.feed.length - 1; i >= 0; i -= 1) {
     const entry = input.feed[i]!;
     const entryRunId = entry.type === "message" ? entry.message.runId : entry.runId;
@@ -287,8 +290,12 @@ export function deriveFloatingWorkingPhase(
         if (activeRunId !== null && activity.runId !== null && activity.runId !== activeRunId) {
           continue;
         }
+        sawActiveRunWork = true;
         if (activity.lifecycleStatus === "inProgress") {
           return classifyActivityWorkingPhase(activity);
+        }
+        if (latestCompletedPhase === null && !sawAssistantMessageAfterActivity) {
+          latestCompletedPhase = classifyActivityWorkingPhase(activity);
         }
       }
       continue;
@@ -301,10 +308,23 @@ export function deriveFloatingWorkingPhase(
     if (entry.type === "work-toggle" && entry.live) {
       return phaseFromSummaryKind(entry.summaryKind);
     }
+
+    if (entry.type === "message" && entry.message.role === "assistant") {
+      sawActiveRunWork = true;
+      sawAssistantMessageAfterActivity = true;
+    }
+  }
+
+  if (latestCompletedPhase !== null) {
+    return latestCompletedPhase;
   }
 
   if (input.interactionMode === "plan") {
     return "planning";
+  }
+
+  if (!sawActiveRunWork) {
+    return "thinking";
   }
 
   return "working";
