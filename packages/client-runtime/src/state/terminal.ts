@@ -493,7 +493,7 @@ export const SYSTEM_MONITOR_INTERVAL_MS = 2_000;
 export const SYSTEM_MONITOR_HISTORY = 90;
 export const SYSTEM_MONITOR_LINGER_MS = 60_000;
 export const SYSTEM_MONITOR_CACHE_MAX_AGE_MS = 10 * 60_000;
-export const SYSTEM_MONITOR_HISTORY_MAX_AGE_MS = 24 * 60 * 60_000;
+export const SYSTEM_MONITOR_HISTORY_MAX_AGE_MS = 184 * 24 * 60 * 60_000;
 export const SYSTEM_MONITOR_WATCHDOG_MS = 15_000;
 const FIRST_SAMPLE_TIMEOUT_MS = 25_000;
 const PROBE_RETRY_MS = 5_000;
@@ -512,7 +512,7 @@ export interface SystemMonitorState {
   readonly phase: SystemMonitorPhase;
   readonly progress: number | null;
   readonly samples: readonly SystemMonitorSample[];
-  /** Coarse points for the last 24 hours, oldest first. */
+  /** Bucketed history points (up to 184 days), oldest first. */
   readonly history: readonly SystemMonitorHistoryPoint[];
 }
 

@@ -651,15 +651,17 @@ describe("system monitor session", () => {
     expect(pruned.map((s) => s.t)).toEqual([BASE_SAMPLE_TIME]);
   });
 
-  it("merges and prunes 24h history sorted/deduped without rebuilding when nothing changed", () => {
+  it("merges and prunes 184d history sorted/deduped without rebuilding when nothing changed", () => {
+    expect(SYSTEM_MONITOR_HISTORY_MAX_AGE_MS).toBe(184 * 24 * 60 * 60_000);
     const expired = makeHistoryPoint(BASE_SAMPLE_TIME - SYSTEM_MONITOR_HISTORY_MAX_AGE_MS - 1, 5);
+    const longPoint = makeHistoryPoint(BASE_SAMPLE_TIME - 180 * 24 * 60 * 60_000, 12);
     const h1 = makeHistoryPoint(BASE_SAMPLE_TIME - 120_000, 10);
     const h2 = makeHistoryPoint(BASE_SAMPLE_TIME - 60_000, 20);
     const h2Updated = makeHistoryPoint(BASE_SAMPLE_TIME - 60_000, 25);
     const h3 = makeHistoryPoint(BASE_SAMPLE_TIME, 30);
 
-    const initial = mergeSystemMonitorHistory([], [h2, expired, h1], BASE_SAMPLE_TIME);
-    expect(initial.map((p) => p.t)).toEqual([h1.t, h2.t]);
+    const initial = mergeSystemMonitorHistory([], [h2, expired, longPoint, h1], BASE_SAMPLE_TIME);
+    expect(initial.map((p) => p.t)).toEqual([longPoint.t, h1.t, h2.t]);
 
     // Empty incoming with no expired points preserves the exact array reference.
     expect(mergeSystemMonitorHistory(initial, [], BASE_SAMPLE_TIME)).toBe(initial);
@@ -667,7 +669,7 @@ describe("system monitor session", () => {
 
     // Fast-path append of a newer point + dedupe replacement on out-of-order point.
     const appended = mergeSystemMonitorHistory(initial, [h3], BASE_SAMPLE_TIME);
-    expect(appended.map((p) => p.t)).toEqual([h1.t, h2.t, h3.t]);
+    expect(appended.map((p) => p.t)).toEqual([longPoint.t, h1.t, h2.t, h3.t]);
     const deduped = mergeSystemMonitorHistory(appended, [h2Updated], BASE_SAMPLE_TIME);
     expect(deduped.find((p) => p.t === h2.t)?.cpu).toBe(25);
   });
