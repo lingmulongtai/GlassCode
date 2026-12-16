@@ -156,6 +156,8 @@ const SEMU_MAGIC = 0x53454d55;
 const SEMU_HEADER_BYTES = 16;
 const SEMU_FLAG_KEY = 1;
 const SOFT_DECODE_QUEUE = 8;
+// A starting decoder queues every frame; restarting it before that backlog drains only starts over.
+const COLD_DECODE_QUEUE = 120;
 // expo-device-hub 0.15.3 serve-emu input.js MAX_TEXT_BYTES limits packets to 300 UTF-8 bytes.
 const ANDROID_MAX_TEXT_BYTES = 300;
 // The pinned hub queue depth is 128; the client does not read queue rejections.
@@ -437,6 +439,7 @@ export function createDeviceStreamClient(
   let controller: AbortController | null = null;
   const retryTimers = new Map<"video" | "input", ReturnType<typeof setTimeout>>();
   let primeController: AbortController | null = null;
+  let probeController: AbortController | null = null;
   let videoDecoder: VideoDecoder | null = null;
   let decodedVideoGeneration: number | null = null;
   let iosInputAdmitted = false;
@@ -446,6 +449,13 @@ export function createDeviceStreamClient(
   let screen: DeviceScreenSize | null = null;
   let firstFrame = false;
   let configuring = false;
+  let pendingPackets: {
+    readonly isKey: boolean;
+    readonly data: Uint8Array;
+    readonly timestamp: number | null;
+  }[] = [];
+  let pendingOverflow = false;
+  let decoderWarm = false;
   let mjpeg = false;
   // Without WebCodecs an iOS feed tries WebRTC before MJPEG and drops to MJPEG once if a
   // first-frame window passes without video. Cleared then, so MJPEG errors cannot bounce it.
@@ -611,6 +621,10 @@ export function createDeviceStreamClient(
       videoDecoder?.close();
     } catch {}
     videoDecoder = null;
+    decoderWarm = false;
+    configuring = false;
+    pendingPackets = [];
+    pendingOverflow = false;
     awaitingKeyframe = true;
   };
 
@@ -634,6 +648,7 @@ export function createDeviceStreamClient(
         try {
           if (videoDecoder === decoder && (!avcc || feedGeneration === videoGeneration)) {
             decodedVideoGeneration = feedGeneration;
+            if (decoder.decodeQueueSize <= SOFT_DECODE_QUEUE) decoderWarm = true;
             paint(frame, frame.displayWidth, frame.displayHeight);
           }
         } finally {
@@ -679,7 +694,7 @@ export function createDeviceStreamClient(
       if (!isKey) return;
       awaitingKeyframe = false;
     }
-    if (videoDecoder.decodeQueueSize > SOFT_DECODE_QUEUE) {
+    if (videoDecoder.decodeQueueSize > (decoderWarm ? SOFT_DECODE_QUEUE : COLD_DECODE_QUEUE)) {
       if (!avcc) {
         recoverDecoder();
         return;
@@ -895,8 +910,11 @@ export function createDeviceStreamClient(
   };
 
   const probeStreamSettings = async (): Promise<WebRtcSettings | null> => {
+    probeController?.abort();
     const probe = new AbortController();
+    probeController = probe;
     const timeout = setTimeout(() => probe.abort(), TRANSPORT_PROBE_TIMEOUT_MS);
+    probe.signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
     try {
       const response = await fetch(httpUrl(`/api?device=${device}`), {
         signal: probe.signal,
@@ -911,6 +929,7 @@ export function createDeviceStreamClient(
       return null;
     } finally {
       clearTimeout(timeout);
+      if (probeController === probe) probeController = null;
     }
   };
 
@@ -1280,9 +1299,26 @@ export function createDeviceStreamClient(
     ws.onerror = () => ws.close();
   };
 
+  const queuePending = (isKey: boolean, data: Uint8Array, pts: number | null) => {
+    if (pendingOverflow) return;
+    if (pendingPackets.length === 0) {
+      if (isKey) pendingPackets.push({ isKey: true, data, timestamp: pts });
+      return;
+    }
+    if (pendingPackets.length >= COLD_DECODE_QUEUE) {
+      pendingPackets = [];
+      pendingOverflow = true;
+      return;
+    }
+    pendingPackets.push({ isKey, data, timestamp: pts });
+  };
+
   /** `inputOnly` keeps a socket for input beside a WebRTC feed, so its reconnects leave video alone. */
-  const connectAndroid = (inputOnly = false) => {
-    if (stopped) return;
+  const connectAndroid = (
+    inputOnly = false,
+    deferClose?: (runClose: () => void) => boolean,
+  ): WebSocket | null => {
+    if (stopped) return null;
     const ws = new WebSocket(
       wsUrl(`/ws?device=${device}&${inputOnly ? "video=0" : "frame-meta=1"}`),
     );
@@ -1300,7 +1336,6 @@ export function createDeviceStreamClient(
         // next keyframe carries a fresh SPS, so the decoder is rebuilt from it.
         if (isVideoSessionMessage(event.data)) {
           closeDecoder();
-          configuring = false;
           connecting();
           requestKeyframe();
         }
@@ -1310,12 +1345,19 @@ export function createDeviceStreamClient(
       const packet = parseSemuPacket(event.data);
       const needsScan =
         packet.isKey === null ||
-        (packet.isKey && (!videoDecoder || videoDecoder.state !== "configured"));
+        (!configuring && packet.isKey && (!videoDecoder || videoDecoder.state !== "configured"));
       const scanned = needsScan ? scanAccessUnit(packet.data) : null;
       const isKey = packet.isKey ?? scanned?.isKey ?? false;
+      if (configuring) {
+        queuePending(isKey, packet.data, packet.timestamp);
+        return;
+      }
       if (scanned?.sps && (!videoDecoder || videoDecoder.state !== "configured")) {
-        if (configuring) return;
         configuring = true;
+        pendingPackets = isKey
+          ? [{ isKey: true, data: packet.data, timestamp: packet.timestamp }]
+          : [];
+        pendingOverflow = false;
         const epoch = decoderEpoch;
         const isCurrent = () => !stopped && socket === ws;
         void configureDecoder({ codec: avcCodecString(scanned.sps) }, isCurrent).then(
@@ -1323,7 +1365,19 @@ export function createDeviceStreamClient(
             if (!isCurrent() || epoch !== decoderEpoch) return;
             configuring = false;
             awaitingKeyframe = true;
-            if (configured) requestKeyframe();
+            const packets = pendingPackets;
+            const overflowed = pendingOverflow;
+            pendingPackets = [];
+            pendingOverflow = false;
+            if (!configured) return;
+            if (overflowed || packets.length === 0) {
+              requestKeyframe();
+              return;
+            }
+            for (const pending of packets) {
+              if (!isCurrent() || epoch !== decoderEpoch) break;
+              decode(pending.isKey, pending.data, pending.timestamp);
+            }
           },
         );
         return;
@@ -1339,35 +1393,64 @@ export function createDeviceStreamClient(
       socket = null;
       closeDecoder();
       if (stopped) return;
-      events.onInputConnected(false, event.reason || `closed ${event.code}`);
-      if (
-        event.code === 1008 ||
-        event.code === 4401 ||
-        (event.code === 1006 && access.query.wsTicket)
-      )
-        return handleUnauthorized();
-      if (!inputOnly) {
-        configuring = false;
-        connecting(event.reason || undefined);
-      }
-      // A full socket re-probes, so one failed /api read does not pin SEMU on a WebRTC host.
-      scheduleRetry("input", () => (inputOnly ? connectAndroid(true) : void startAndroid()));
+      const finishClose = () => {
+        if (stopped) return;
+        events.onInputConnected(false, event.reason || `closed ${event.code}`);
+        if (
+          event.code === 1008 ||
+          event.code === 4401 ||
+          (event.code === 1006 && access.query.wsTicket)
+        )
+          return handleUnauthorized();
+        if (!inputOnly) connecting(event.reason || undefined);
+        // A full socket re-probes, so one failed /api read does not pin SEMU on a WebRTC host.
+        scheduleRetry("input", () => (inputOnly ? connectAndroid(true) : void startAndroid()));
+      };
+      if (deferClose?.(finishClose)) return;
+      finishClose();
     };
     ws.onerror = () => ws.close();
+    return ws;
+  };
+
+  const startAndroidWebRtc = (settings: WebRtcSettings) => {
+    if (typeof RTCPeerConnection === "undefined")
+      return fail(resolve(msg("This browser cannot receive the device's WebRTC stream.")));
+    if (!target.videoOnly) connectAndroid(true);
+    void readWebRtc(settings);
   };
 
   const startAndroid = async () => {
     const session = generation;
+    if (!useWebCodecs) {
+      const settings = await probeWebRtc();
+      if (stopped || generation !== session) return;
+      if (settings) startAndroidWebRtc(settings);
+      else
+        fail(
+          resolve(msg("This browser cannot decode the Android stream (WebCodecs unavailable).")),
+        );
+      return;
+    }
+    const pending: { probe: boolean; close: (() => void) | null } = { probe: true, close: null };
+    const semuSocket = connectAndroid(false, (runClose) => {
+      if (!pending.probe) return false;
+      pending.close = runClose;
+      return true;
+    });
     const settings = await probeWebRtc();
+    pending.probe = false;
     if (stopped || generation !== session) return;
-    if (settings) {
-      if (typeof RTCPeerConnection === "undefined")
-        return fail(resolve(msg("This browser cannot receive the device's WebRTC stream.")));
-      if (!target.videoOnly) connectAndroid(true);
-      void readWebRtc(settings);
-    } else if (useWebCodecs) connectAndroid();
-    else
-      fail(resolve(msg("This browser cannot decode the Android stream (WebCodecs unavailable).")));
+    if (settings && !firstFrame) {
+      if (socket === semuSocket) {
+        socket = null;
+        semuSocket?.close();
+      }
+      closeDecoder();
+      startAndroidWebRtc(settings);
+      return;
+    }
+    pending.close?.();
   };
 
   const start = () => {
@@ -1414,6 +1497,8 @@ export function createDeviceStreamClient(
     retryTimers.clear();
     primeController?.abort();
     primeController = null;
+    probeController?.abort();
+    probeController = null;
     controller?.abort();
     controller = null;
     closePeer();

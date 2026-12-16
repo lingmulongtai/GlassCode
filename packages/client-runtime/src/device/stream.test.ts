@@ -107,6 +107,7 @@ describe("native device stream transport", () => {
     client.start();
     const socket = await opened;
     socket.onclose?.({ code: 1006, reason: "" });
+    await vi.advanceTimersByTimeAsync(0);
     expect(events.onUnauthorized).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
     client.stop();
@@ -356,7 +357,7 @@ function recoveryFixture(
     close() {
       this.state = "closed";
     }
-    decode = vi.fn();
+    decode = vi.fn<(chunk: { type: string; timestamp: number; data: Uint8Array }) => void>();
     readonly callbacks: { output: (frame: VideoFrame) => void; error: () => void };
     constructor(callbacks: { output: (frame: VideoFrame) => void; error: () => void }) {
       this.callbacks = callbacks;
@@ -364,7 +365,19 @@ function recoveryFixture(
     }
   }
   vi.stubGlobal("VideoDecoder", Decoder);
-  vi.stubGlobal("EncodedVideoChunk", vi.fn());
+  vi.stubGlobal(
+    "EncodedVideoChunk",
+    class {
+      readonly type: string;
+      readonly timestamp: number;
+      readonly data: Uint8Array;
+      constructor(init: { type: string; timestamp: number; data: Uint8Array }) {
+        this.type = init.type;
+        this.timestamp = init.timestamp;
+        this.data = init.data;
+      }
+    },
+  );
   const videoBodies: ReadableStreamDefaultController<Uint8Array>[] = [];
   const signals: AbortSignal[] = [];
   const fetch = vi.fn((url: string, init: RequestInit) => {
@@ -630,6 +643,383 @@ describe("shared device stream readiness and recovery", () => {
     expect(events.onStatus).not.toHaveBeenCalled();
     client.stop();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("Android stream startup", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const semuFrame = (isKey: boolean, pts: bigint, payload: number[]) => {
+    const buffer = new ArrayBuffer(16 + payload.length);
+    const view = new DataView(buffer);
+    view.setUint32(0, 0x53454d55);
+    view.setUint8(4, 1);
+    view.setUint8(5, isKey ? 1 : 0);
+    view.setBigUint64(8, pts);
+    new Uint8Array(buffer).set(payload, 16);
+    return buffer;
+  };
+
+  const spsPayload = [0, 0, 0, 1, 0x67, 0x64, 0, 0x1f, 0, 0, 1, 0x65];
+  const deltaPayload = [0, 0, 1, 0x41, 0x01];
+
+  function setupParallel(options: { wsTicket?: string; withWebRtc?: boolean } = {}) {
+    vi.useFakeTimers();
+    const sockets: Socket[] = [];
+    class Socket {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = "";
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: ArrayBuffer | string }) => void) | null = null;
+      onclose: ((event: { code: number; reason: string }) => void) | null = null;
+      send = vi.fn();
+      close = vi.fn(() => {
+        this.onclose?.({ code: 1000, reason: "" });
+      });
+      readonly url: string;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+    }
+    const decoders: Decoder[] = [];
+    class Decoder {
+      static isConfigSupported = vi.fn(async () => ({ supported: true }));
+      state = "unconfigured";
+      decodeQueueSize = 0;
+      configure() {
+        this.state = "configured";
+      }
+      close() {
+        this.state = "closed";
+      }
+      decode = vi.fn<(chunk: { type: string; timestamp: number; data: Uint8Array }) => void>();
+      readonly callbacks: { output: (frame: VideoFrame) => void; error: () => void };
+      constructor(callbacks: { output: (frame: VideoFrame) => void; error: () => void }) {
+        this.callbacks = callbacks;
+        decoders.push(this);
+      }
+    }
+    vi.stubGlobal("WebSocket", Socket);
+    vi.stubGlobal("VideoDecoder", Decoder);
+    vi.stubGlobal(
+      "EncodedVideoChunk",
+      class {
+        readonly type: string;
+        readonly timestamp: number;
+        readonly data: Uint8Array;
+        constructor(init: { type: string; timestamp: number; data: Uint8Array }) {
+          this.type = init.type;
+          this.timestamp = init.timestamp;
+          this.data = init.data;
+        }
+      },
+    );
+    const peers: Peer[] = [];
+    class Peer {
+      iceGatheringState = "complete";
+      connectionState = "connected";
+      localDescription = { type: "offer", sdp: "offer-sdp" };
+      ontrack: ((event: { streams: unknown[]; track: unknown }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      close = vi.fn();
+      createOffer = vi.fn(async () => this.localDescription);
+      setLocalDescription = vi.fn(async () => {});
+      setRemoteDescription = vi.fn(async () => {});
+      addTransceiver = vi.fn(() => ({ setCodecPreferences: vi.fn() }));
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+      constructor() {
+        peers.push(this);
+      }
+    }
+    if (options.withWebRtc !== false) {
+      vi.stubGlobal("RTCPeerConnection", Peer);
+      vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [] }) });
+      vi.stubGlobal("document", {
+        createElement: () => ({
+          muted: false,
+          playsInline: false,
+          style: { cssText: "" },
+          srcObject: null,
+          videoWidth: 400,
+          videoHeight: 800,
+          setAttribute: vi.fn(),
+          remove: vi.fn(),
+          play: vi.fn(async () => {}),
+          requestVideoFrameCallback: vi.fn(),
+        }),
+        body: { append: vi.fn() },
+      });
+    }
+    let resolveProbe!: (response: Response) => void;
+    const fetch = vi.fn((url: string) => {
+      if (url.includes("/api?")) {
+        return new Promise<Response>((resolve) => {
+          resolveProbe = resolve;
+        });
+      }
+      return Promise.resolve(Response.json({ type: "answer", sdp: "answer-sdp" }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const events = {
+      onStatus: vi.fn(),
+      onScreen: vi.fn(),
+      onUnauthorized: vi.fn(),
+      onMjpegFallback: vi.fn(),
+      onInputConnected: vi.fn(),
+    };
+    const present = vi.fn(() => true);
+    const client = createDeviceStreamClient(
+      {
+        platform: "android",
+        deviceId: "emulator-5554",
+        access: {
+          httpBase: "https://test/api/device-hub",
+          wsBase: "wss://test/api/device-hub",
+          credentials: true,
+          query: options.wsTicket ? { wsTicket: options.wsTicket } : {},
+        },
+      },
+      { present },
+      events,
+    );
+    const paintDecodedFrame = (index = decoders.length - 1) => {
+      decoders[index]!.callbacks.output({
+        displayWidth: 400,
+        displayHeight: 800,
+        close: vi.fn(),
+      } as unknown as VideoFrame);
+    };
+    return {
+      client,
+      events,
+      fetch,
+      sockets,
+      decoders,
+      Decoder,
+      peers,
+      present,
+      paintDecodedFrame,
+      answerProbe: (body: unknown) => resolveProbe(Response.json(body)),
+    };
+  }
+
+  it("decodes the first keyframe and queued deltas after configure without reset-video", async () => {
+    const { client, sockets, Decoder, decoders } = recoveryFixture("android");
+    let resolveSupport!: (support: { supported: boolean }) => void;
+    Decoder.isConfigSupported.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSupport = resolve;
+        }),
+    );
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = sockets[0]!;
+    ws.onmessage?.({ data: semuFrame(true, 100n, spsPayload) });
+    ws.onmessage?.({ data: semuFrame(false, 200n, deltaPayload) });
+    ws.onmessage?.({ data: semuFrame(false, 300n, deltaPayload) });
+    resolveSupport({ supported: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(decoders).toHaveLength(1);
+    const chunks = decoders[0]!.decode.mock.calls.map(([chunk]) => [chunk.type, chunk.timestamp]);
+    expect(chunks).toEqual([
+      ["key", 100],
+      ["delta", 200],
+      ["delta", 300],
+    ]);
+    expect(ws.send).not.toHaveBeenCalled();
+    client.stop();
+  });
+
+  it("bounds pending startup packets and requests a keyframe without decoding orphaned deltas", async () => {
+    const { client, sockets, Decoder, decoders } = recoveryFixture("android");
+    let resolveSupport!: (support: { supported: boolean }) => void;
+    Decoder.isConfigSupported.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSupport = resolve;
+        }),
+    );
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = sockets[0]!;
+    ws.onmessage?.({ data: semuFrame(true, 1n, spsPayload) });
+    for (let i = 0; i < 120; i++) {
+      ws.onmessage?.({ data: semuFrame(false, BigInt(i + 2), deltaPayload) });
+    }
+    resolveSupport({ supported: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(decoders).toHaveLength(1);
+    expect(decoders[0]!.decode).not.toHaveBeenCalled();
+    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "reset-video", ack: false }));
+    ws.onmessage?.({ data: semuFrame(false, 999n, deltaPayload) });
+    expect(decoders[0]!.decode).not.toHaveBeenCalled();
+    client.stop();
+  });
+
+  it("does not restart a cold decoder with >8 queued frames, but restarts a warm one", async () => {
+    const { client, sockets, decoders, decodedFrame } = recoveryFixture("android");
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = sockets[0]!;
+    ws.onmessage?.({ data: semuFrame(true, 1n, spsPayload) });
+    await vi.advanceTimersByTimeAsync(0);
+    const decoder = decoders[0]!;
+    decoder.decodeQueueSize = 9;
+    ws.onmessage?.({ data: semuFrame(false, 2n, deltaPayload) });
+    expect(decoder.state).toBe("configured");
+    expect(decoder.decode).toHaveBeenCalledTimes(2);
+    expect(ws.send).not.toHaveBeenCalled();
+
+    // Still cold while output fires above the soft queue threshold.
+    decodedFrame();
+    ws.onmessage?.({ data: semuFrame(false, 3n, deltaPayload) });
+    expect(decoder.state).toBe("configured");
+    expect(ws.send).not.toHaveBeenCalled();
+
+    // Draining to <= 8 warms the decoder so >8 triggers a restart.
+    decoder.decodeQueueSize = 8;
+    decodedFrame();
+    decoder.decodeQueueSize = 9;
+    ws.onmessage?.({ data: semuFrame(false, 4n, deltaPayload) });
+    expect(decoder.state).toBe("closed");
+    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "reset-video", ack: false }));
+    client.stop();
+  });
+
+  it("drops stale pending packets after a video-session message", async () => {
+    const { client, sockets, Decoder, decoders } = recoveryFixture("android");
+    let resolveFirst!: (support: { supported: boolean }) => void;
+    Decoder.isConfigSupported.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = sockets[0]!;
+    ws.onmessage?.({ data: semuFrame(true, 10n, spsPayload) });
+    ws.onmessage?.({ data: semuFrame(false, 20n, deltaPayload) });
+    ws.onmessage?.({ data: JSON.stringify({ type: "video-session" }) });
+    resolveFirst({ supported: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(decoders).toHaveLength(0);
+    ws.onmessage?.({ data: semuFrame(true, 30n, spsPayload) });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(decoders).toHaveLength(1);
+    expect(decoders[0]!.decode.mock.calls.map(([chunk]) => chunk.timestamp)).toEqual([30]);
+    client.stop();
+  });
+
+  it("opens the SEMU socket before the WebRTC probe answers when WebCodecs is available", async () => {
+    const { client, fetch, sockets, answerProbe } = setupParallel();
+    client.start();
+
+    expect(sockets.map((socket) => socket.url)).toEqual([
+      "wss://test/api/device-hub/vendor/serve-emu/ws?device=emulator-5554&frame-meta=1",
+    ]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://test/api/device-hub/vendor/serve-emu/api?device=emulator-5554",
+    ]);
+
+    answerProbe({});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]!.close).not.toHaveBeenCalled();
+    client.stop();
+  });
+
+  it("silently drops the SEMU socket and decoder and switches to WebRTC when the probe advertises it", async () => {
+    const { client, events, sockets, decoders, peers, answerProbe } = setupParallel({
+      wsTicket: "ticket-1",
+    });
+    client.start();
+    const semu = sockets[0]!;
+    semu.onopen?.();
+    semu.onmessage?.({ data: semuFrame(true, 1n, spsPayload) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(decoders[0]?.state).toBe("configured");
+
+    answerProbe({ stream: { transport: "webrtc" } });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(semu.close).toHaveBeenCalledOnce();
+    expect(decoders[0]?.state).toBe("closed");
+    expect(events.onUnauthorized).not.toHaveBeenCalled();
+    expect(events.onInputConnected).not.toHaveBeenCalledWith(false, expect.anything());
+    expect(sockets.map((socket) => socket.url)).toEqual([
+      "wss://test/api/device-hub/vendor/serve-emu/ws?device=emulator-5554&frame-meta=1&wsTicket=ticket-1",
+      "wss://test/api/device-hub/vendor/serve-emu/ws?device=emulator-5554&video=0&wsTicket=ticket-1",
+    ]);
+    expect(peers).toHaveLength(1);
+    client.stop();
+  });
+
+  it("fails cleanly when the parallel probe advertises WebRTC without RTCPeerConnection", async () => {
+    const { client, events, sockets, answerProbe } = setupParallel({ withWebRtc: false });
+    client.start();
+    const semu = sockets[0]!;
+
+    answerProbe({ stream: { transport: "webrtc" } });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(semu.close).toHaveBeenCalledOnce();
+    expect(events.onStatus).toHaveBeenLastCalledWith("error", expect.stringContaining("WebRTC"));
+    expect(sockets).toHaveLength(1);
+    client.stop();
+  });
+
+  it("does not call onUnauthorized when the SEMU socket closes 1006 while the probe is pending on a WebRTC host", async () => {
+    const { client, events, sockets, peers, answerProbe } = setupParallel({
+      wsTicket: "ticket-1",
+    });
+    client.start();
+    const semu = sockets[0]!;
+
+    semu.onclose?.({ code: 1006, reason: "" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(events.onUnauthorized).not.toHaveBeenCalled();
+    expect(events.onInputConnected).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(1);
+
+    answerProbe({ stream: { transport: "webrtc" } });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(events.onUnauthorized).not.toHaveBeenCalled();
+    expect(events.onInputConnected).not.toHaveBeenCalledWith(false, expect.anything());
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.url).toContain("video=0");
+    expect(peers).toHaveLength(1);
+    client.stop();
+  });
+
+  it("ignores a late WebRTC probe answer once a SEMU frame has already been painted", async () => {
+    const { client, sockets, decoders, peers, paintDecodedFrame, answerProbe } = setupParallel();
+    client.start();
+    const semu = sockets[0]!;
+    semu.onmessage?.({ data: semuFrame(true, 1n, spsPayload) });
+    await vi.advanceTimersByTimeAsync(0);
+    paintDecodedFrame();
+
+    answerProbe({ stream: { transport: "webrtc" } });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(semu.close).not.toHaveBeenCalled();
+    expect(decoders[0]?.state).toBe("configured");
+    expect(sockets).toHaveLength(1);
+    expect(peers).toHaveLength(0);
+    client.stop();
   });
 });
 
