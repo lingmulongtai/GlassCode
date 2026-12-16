@@ -76,6 +76,71 @@ fun canReleaseGlassTabLanding(
   return externalPager == null || kotlin.math.abs(externalPager - landing) < 0.02f
 }
 
+/** Pending user-initiated segment target held until React commits or supersedes it. */
+data class GlassSegmentPendingRelease(
+  val targetIndex: Int,
+  val baseSelectedIndex: Int,
+)
+
+data class GlassSegmentSelectionUpdate(
+  val pending: GlassSegmentPendingRelease?,
+  val shouldDispatchSelect: Boolean,
+)
+
+/**
+ * Reconcile a pending segment release against React's latest `selectedIndex`.
+ * Holds `targetIndex` while React still reports `baseSelectedIndex`, and clears it
+ * once React commits `targetIndex` or supersedes it with any other index.
+ */
+fun reconcileGlassSegmentPendingRelease(
+  pending: GlassSegmentPendingRelease?,
+  selectedIndex: Int,
+  segmentCount: Int,
+): GlassSegmentPendingRelease? {
+  if (pending == null || segmentCount <= 0) return null
+  if (pending.targetIndex !in 0 until segmentCount) return null
+  val clampedSelected = selectedIndex.coerceIn(0, segmentCount - 1)
+  if (clampedSelected == pending.targetIndex) return null
+  if (clampedSelected != pending.baseSelectedIndex) return null
+  return pending
+}
+
+/**
+ * Resolve a segment tap, drag release, or accessibility click against React's latest committed
+ * index and any pending release so rapid A->B->A changes are never swallowed while JS is busy.
+ */
+fun resolveGlassSegmentSelection(
+  currentPending: GlassSegmentPendingRelease?,
+  selectedIndex: Int,
+  targetIndex: Int,
+  segmentCount: Int,
+): GlassSegmentSelectionUpdate {
+  if (segmentCount <= 0) {
+    return GlassSegmentSelectionUpdate(pending = null, shouldDispatchSelect = false)
+  }
+  val clampedSelected = selectedIndex.coerceIn(0, segmentCount - 1)
+  val clampedTarget = targetIndex.coerceIn(0, segmentCount - 1)
+  val activePending = reconcileGlassSegmentPendingRelease(
+    pending = currentPending,
+    selectedIndex = clampedSelected,
+    segmentCount = segmentCount,
+  )
+  val effectiveSelected = activePending?.targetIndex ?: clampedSelected
+  val shouldDispatch = clampedTarget != effectiveSelected
+  val nextPending = if (clampedTarget == clampedSelected) {
+    null
+  } else {
+    GlassSegmentPendingRelease(
+      targetIndex = clampedTarget,
+      baseSelectedIndex = clampedSelected,
+    )
+  }
+  return GlassSegmentSelectionUpdate(
+    pending = nextPending,
+    shouldDispatchSelect = shouldDispatch,
+  )
+}
+
 /** Relative movement avoids jumping when a switch is grabbed away from its thumb center. */
 fun glassSwitchPosition(from: Float, delta: Float, travel: Float, rtl: Boolean): Float {
   if (travel <= 0f) return from.coerceIn(0f, 1f)

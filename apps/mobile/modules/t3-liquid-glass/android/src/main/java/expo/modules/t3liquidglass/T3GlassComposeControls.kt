@@ -756,6 +756,7 @@ class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
 
 private const val SEGMENT_HOLD_TO_SCRUB_MS = 80L
 private const val SEGMENT_INACTIVE_HOLD_TO_SCRUB_MS = 140L
+private const val SEGMENT_PENDING_RELEASE_TIMEOUT_MS = 2_000L
 
 @Composable
 private fun GlassSegmentedComposable(
@@ -772,24 +773,47 @@ private fun GlassSegmentedComposable(
   val reduceMotion = LocalGlassReduceMotion.current
   val hostView = LocalView.current
   val haptic by rememberUpdatedState(LocalHapticFeedback.current)
+  val selectedIndex = selected.coerceIn(labels.indices)
   val latestLabels by rememberUpdatedState(labels)
-  val latestSelected by rememberUpdatedState(selected)
+  val latestSelected by rememberUpdatedState(selectedIndex)
   val latestSelect by rememberUpdatedState(onSelect)
   val lensBackdrop = rememberComposeGlassBackdrop()
   var dragPosition by remember { mutableStateOf<Float?>(null) }
   var releaseStartPosition by remember { mutableStateOf<Float?>(null) }
   var releaseVelocitySlots by remember { mutableFloatStateOf(0f) }
-  var releasedSegment by remember { mutableStateOf<Int?>(null) }
+  var pendingRelease by remember { mutableStateOf<GlassSegmentPendingRelease?>(null) }
   var activeSegmentPressed by remember { mutableStateOf(false) }
   var dragSpeedSlotsPerSec by remember { mutableFloatStateOf(0f) }
   val dragVelocity = remember { GlassDragVelocityEstimator() }
   val lifted = activeSegmentPressed || dragPosition != null
   GlassLiftHaptics(lifted)
 
-  val selectedIndex = selected.coerceIn(labels.indices)
+  val activePending = reconcileGlassSegmentPendingRelease(
+    pending = pendingRelease,
+    selectedIndex = selectedIndex,
+    segmentCount = labels.size,
+  )
+  val effectiveSelected = activePending?.targetIndex ?: selectedIndex
   val animPosition = remember { Animatable(selectedIndex.toFloat()) }
   val isDragging = dragPosition != null
-  val settleTarget = (releasedSegment ?: selectedIndex).toFloat()
+  val settleTarget = effectiveSelected.toFloat()
+
+  fun commitSegmentSelection(targetIndex: Int, playHaptic: Boolean) {
+    val count = latestLabels.size
+    if (count <= 0) return
+    val clamped = targetIndex.coerceIn(0, count - 1)
+    val update = resolveGlassSegmentSelection(
+      currentPending = pendingRelease,
+      selectedIndex = latestSelected,
+      targetIndex = clamped,
+      segmentCount = count,
+    )
+    pendingRelease = update.pending
+    if (update.shouldDispatchSelect) {
+      if (playHaptic) GlobalGlassHaptics.gate.performOnCompose(haptic)
+      latestSelect(clamped)
+    }
+  }
 
   LaunchedEffect(isDragging, settleTarget, speed, reduceMotion) {
     if (isDragging) {
@@ -834,24 +858,19 @@ private fun GlassSegmentedComposable(
   }
 
   val settledPosition = animPosition.value
-  val canReleaseLanding = canReleaseGlassTabLanding(
-    releasedTab = releasedSegment,
-    selectedIndex = selectedIndex,
-    settledPosition = settledPosition,
-    externalPager = null,
-  )
-  LaunchedEffect(releasedSegment, canReleaseLanding) {
-    if (canReleaseLanding) {
-      releasedSegment = null
-    } else if (releasedSegment != null) {
-      delay(350L)
-      releasedSegment = null
+  LaunchedEffect(pendingRelease, activePending, isDragging) {
+    if (pendingRelease != null && activePending == null) {
+      pendingRelease = null
+    } else if (activePending != null && !isDragging) {
+      // Hold the released segment through slow JS commits; revert only if React never accepts it.
+      delay(SEGMENT_PENDING_RELEASE_TIMEOUT_MS)
+      pendingRelease = null
     }
   }
 
   val logical = resolveGlassTabLogicalPosition(
     dragPosition = dragPosition,
-    releasedTab = releasedSegment,
+    releasedTab = activePending?.targetIndex,
     externalPager = null,
     animatedPosition = settledPosition,
     tabCount = labels.size,
@@ -920,7 +939,6 @@ private fun GlassSegmentedComposable(
               }
               if (event == null) {
                 isScrubbing = true
-                releasedSegment = null
                 hostView.parent?.requestDisallowInterceptTouchEvent(true)
                 if (!startedOnActive) grabOffset = 0f
                 val startPos = if (!startedOnActive && !hasMovedHorizontally) {
@@ -948,13 +966,9 @@ private fun GlassSegmentedComposable(
                   } else {
                     tappedIdx
                   }
-                  releasedSegment = finalIdx
+                  commitSegmentSelection(finalIdx, playHaptic = !isScrubbing)
                   dragPosition = null
                   activeSegmentPressed = false
-                  if (finalIdx != latestSelected) {
-                    if (!isScrubbing) GlobalGlassHaptics.gate.performOnCompose(haptic)
-                    latestSelect(finalIdx)
-                  }
                 }
                 break
               }
@@ -971,7 +985,6 @@ private fun GlassSegmentedComposable(
                 if (startedOnActive) 2.dp.toPx() else viewConfiguration.touchSlop * 0.45f
               if (!isScrubbing && dx > startScrubThreshold && (startedOnActive || dx > dy)) {
                 isScrubbing = true
-                releasedSegment = null
                 hostView.parent?.requestDisallowInterceptTouchEvent(true)
                 if (!startedOnActive) grabOffset = 0f
                 val startPos = glassTabClampedDragPosition(currentFingerPos, grabOffset, latestLabels.size)
@@ -1138,10 +1151,10 @@ private fun GlassSegmentedComposable(
               }
               .semantics(mergeDescendants = true) {
                 role = Role.Tab
-                this.selected = index == selectedIndex
+                this.selected = index == effectiveSelected
                 contentDescription = label
                 onClick {
-                  latestSelect(index)
+                  commitSegmentSelection(index, playHaptic = false)
                   true
                 }
               },
