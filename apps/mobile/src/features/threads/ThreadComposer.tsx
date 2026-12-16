@@ -1223,7 +1223,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   useEffect(() => () => disposeSettingsSheetPresentation(), []);
 
   const onPressPreview = (source: FilePreviewSource) => {
-    wasExpandedBeforePreviewRef.current = isFocused;
+    wasExpandedBeforePreviewRef.current = isFocused && !isVoiceInputPresented;
     setPreviewVideo(null);
     setPreviewFile(
       (current) =>
@@ -1399,7 +1399,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 ? undefined
                 : (id) => cancelPreparingComposerAttachment(composerDraftKey, id)
             }
-            onPressPreview={isSubmissionLocked ? undefined : onPressPreview}
+            onPressPreview={onPressPreview}
             onPressVideo={isSubmissionLocked ? undefined : onPressVideo}
             onPressDocument={
               isSubmissionLocked
@@ -1802,7 +1802,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       size={30}
                       borderRadius={8}
                       compact
-                      onPressPreview={isSubmissionLocked ? undefined : onPressPreview}
+                      onPressPreview={onPressPreview}
                       onPressVideo={isSubmissionLocked ? undefined : onPressVideo}
                     />
                   ))}
