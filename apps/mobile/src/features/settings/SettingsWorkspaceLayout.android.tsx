@@ -96,6 +96,7 @@ const SETTINGS_SEARCH_PICKER_ROUTES = new Set([
   "SettingsVoiceModels",
   "SettingsDeviceVoiceModels",
   "SettingsVoiceCleanupModel",
+  "SettingsChatDefaultModel",
 ]);
 
 function usesStationaryCompactWorkspaceHeader(routeName: string): boolean {

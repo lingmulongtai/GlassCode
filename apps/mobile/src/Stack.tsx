@@ -119,6 +119,8 @@ import {
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
+import { SettingsChatDefaultComputerRouteScreen } from "./features/settings/SettingsChatDefaultComputerRouteScreen";
+import { SettingsChatDefaultModelRouteScreen } from "./features/settings/SettingsChatDefaultModelRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
@@ -212,6 +214,8 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
+  SettingsChatDefaultComputer: msg("Default computer"),
+  SettingsChatDefaultModel: msg("Default model"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -420,6 +424,15 @@ const SETTINGS_SCREENS = {
     screen: SettingsFollowUpRouteScreen,
     linking: "settings/follow-ups",
     options: settingsPage(),
+  }),
+  SettingsChatDefaultComputer: createNativeStackScreen({
+    screen: SettingsChatDefaultComputerRouteScreen,
+    linking: "settings/chat/default-computer",
+    options: settingsPage(),
+  }),
+  SettingsChatDefaultModel: createNativeStackScreen({
+    screen: SettingsChatDefaultModelRouteScreen,
+    options: SEARCH_SHEET_ROUTE,
   }),
   SettingsScheduledTasks: createNativeStackScreen({
     screen: SettingsScheduledTasksRouteScreen,

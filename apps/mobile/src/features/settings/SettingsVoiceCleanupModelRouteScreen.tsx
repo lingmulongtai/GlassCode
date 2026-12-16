@@ -2,25 +2,17 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import { useGT } from "gt-react-native";
-import { useMemo, useState } from "react";
-import { Platform } from "react-native";
+import { useMemo } from "react";
 
-import { EmptyState } from "../../components/ui/EmptyState";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
-import { ListSection } from "../../components/ui/ListSection";
 import { buildModelOptions } from "../../lib/modelOptions";
-import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
-
-const sameModel = (left: ModelSelection | null | undefined, right: ModelSelection | null) =>
-  left != null &&
-  right !== null &&
-  left.instanceId === right.instanceId &&
-  left.model === right.model;
+import {
+  sameModelSelection,
+  SettingsModelPickerSheet,
+} from "./components/SettingsModelPickerSheet";
 
 /** Picks the model an environment uses to clean up dictated text, so a rate-limited one can be avoided. */
 export function SettingsVoiceCleanupModelRouteScreen({
@@ -39,14 +31,9 @@ export function SettingsVoiceCleanupModelRouteScreen({
     () => buildModelOptions(config, chosen, undefined, null),
     [config, chosen],
   );
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? models.filter((option) =>
-        `${option.label} ${option.providerLabel}`.toLowerCase().includes(needle),
-      )
-    : models;
-  const defaultLabel = models.find((option) => sameModel(textGeneration, option.selection))?.label;
+  const defaultLabel = models.find((option) =>
+    sameModelSelection(textGeneration, option.selection),
+  )?.label;
 
   const choose = (selection: ModelSelection | null) => {
     void updateSettings({
@@ -57,63 +44,21 @@ export function SettingsVoiceCleanupModelRouteScreen({
   };
 
   return (
-    <PullRequestSearchSheet
+    <SettingsModelPickerSheet
       title={gt("Cleanup model")}
-      placeholder={gt("Search models")}
       closeAccessibilityLabel={gt("Close cleanup models")}
-      clearAccessibilityLabel={gt("Clear search")}
-      query={query}
-      onQueryChange={setQuery}
-      glassBackdrop
-    >
-      {({ paddingBottom }) => (
-        <NativeScrollView
-          className="flex-1"
-          contentInsetAdjustmentBehavior="automatic"
-          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom, paddingTop: 12, gap: 12 }}
-        >
-          {!needle ? (
-            <ListSection
-              footer={gt(
-                "Pick a model with quota left; cleanup fails while the chosen model is rate limited.",
-              )}
-            >
-              <ListChoiceRow
-                label={gt("Same as text generation")}
-                {...(defaultLabel ? { description: defaultLabel } : {})}
-                selected={chosen === null}
-                onPress={() => choose(null)}
-              />
-            </ListSection>
-          ) : null}
-          {visible.length > 0 ? (
-            <ListSection>
-              {visible.map((item, index) => (
-                <ListChoiceRow
-                  key={item.key}
-                  label={item.label}
-                  description={item.providerLabel}
-                  selected={sameModel(chosen, item.selection)}
-                  separated={index > 0}
-                  onPress={() => choose(item.selection)}
-                />
-              ))}
-            </ListSection>
-          ) : (
-            <EmptyState
-              title={needle ? gt("No models match") : gt("No available models")}
-              detail={
-                needle
-                  ? gt("Try another model or provider name.")
-                  : gt("Connect a provider on this environment first.")
-              }
-            />
-          )}
-        </NativeScrollView>
-      )}
-    </PullRequestSearchSheet>
+      models={models}
+      selected={chosen}
+      defaultOption={{
+        label: gt("Same as text generation"),
+        ...(defaultLabel ? { description: defaultLabel } : {}),
+        footer: gt(
+          "Pick a model with quota left; cleanup fails while the chosen model is rate limited.",
+        ),
+      }}
+      emptyDetail={gt("Connect a provider on this environment first.")}
+      onSelect={choose}
+    />
   );
 }
 
@@ -125,7 +70,7 @@ export function VoiceCleanupModelRow(props: { readonly environmentId: Environmen
   const effective = resolveSpeechPostProcessingModelSelection(config.settings, config.providers);
   const label =
     buildModelOptions(config, effective, undefined, null).find((option) =>
-      sameModel(effective, option.selection),
+      sameModelSelection(effective, option.selection),
     )?.label ?? effective.model;
   return (
     <ListRow
