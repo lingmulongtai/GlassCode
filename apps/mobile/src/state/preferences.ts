@@ -104,7 +104,14 @@ export function createMobilePreferencesState(
     return yield* (
       "transform" in update ? store.update(update.transform) : store.savePatch(staged.patch)
     ).pipe(
-      Effect.tap((saved) => Effect.sync(() => registry.set(confirmedPreferencesAtom, saved))),
+      Effect.tap((saved) =>
+        Effect.sync(() =>
+          registry.set(confirmedPreferencesAtom, {
+            ...registry.get(confirmedPreferencesAtom),
+            ...saved,
+          }),
+        ),
+      ),
       Effect.ensuring(Effect.sync(() => settlePatch(registry, staged.patch, staged.version))),
     );
   });

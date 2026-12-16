@@ -38,6 +38,12 @@ import {
 } from "../../../lib/materialYouPalette";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
 import { normalizeCustomAccentHex } from "../../../lib/liquidGlassTheme";
+import {
+  DEFAULT_EFFORT_COLOR_STOPS,
+  isDefaultEffortColorStops,
+  normalizeEffortColorStops,
+  type EffortColorStops,
+} from "../../threads/effortEnergy";
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
@@ -66,6 +72,11 @@ interface AppearancePreferencesContextValue {
   readonly themeMode: MobileThemeMode;
   readonly accentColor: string | null;
   readonly setAccentColor: (value: string | null) => void;
+  readonly composerEffortColorsEnabled: boolean;
+  readonly setComposerEffortColorsEnabled: (value: boolean) => void;
+  readonly effortColors: EffortColorStops;
+  readonly customEffortColors: EffortColorStops | null;
+  readonly setEffortColors: (value: EffortColorStops | null) => void;
   readonly asciiAnimalsEnabled?: boolean;
   readonly androidNavigationStyle: AndroidNavigationStyle;
   readonly setAndroidNavigationStyle: (value: AndroidNavigationStyle) => void;
@@ -360,6 +371,27 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const mathRenderingEnabled = storedPreferences?.mathRenderingEnabled !== false;
   const setMathRenderingEnabled = (value: boolean) =>
     updatePreferences({ mathRenderingEnabled: value });
+  const composerEffortColorsEnabled = storedPreferences?.composerEffortColorsEnabled !== false;
+  const setComposerEffortColorsEnabled = (value: boolean) =>
+    updatePreferences({ composerEffortColorsEnabled: value });
+  const storedEffortColors = normalizeEffortColorStops(storedPreferences?.effortColors);
+  const storedStop0 = storedEffortColors?.[0];
+  const storedStop1 = storedEffortColors?.[1];
+  const storedStop2 = storedEffortColors?.[2];
+  const storedStop3 = storedEffortColors?.[3];
+  const customEffortColors = useMemo<EffortColorStops | null>(() => {
+    if (!storedStop0 || !storedStop1 || !storedStop2 || !storedStop3) return null;
+    const candidate: EffortColorStops = [storedStop0, storedStop1, storedStop2, storedStop3];
+    return isDefaultEffortColorStops(candidate) ? null : candidate;
+  }, [storedStop0, storedStop1, storedStop2, storedStop3]);
+  const effortColors = customEffortColors ?? DEFAULT_EFFORT_COLOR_STOPS;
+  const setEffortColors = (value: EffortColorStops | null) => {
+    const normalized = value === null ? null : normalizeEffortColorStops(value);
+    updatePreferences({
+      effortColors:
+        normalized === null || isDefaultEffortColorStops(normalized) ? undefined : normalized,
+    });
+  };
   const asciiAnimalsEnabled = storedPreferences?.asciiAnimals?.enabled === true;
 
   const value = useMemo(
@@ -370,6 +402,11 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       accentColor,
       setAccentColor,
+      composerEffortColorsEnabled,
+      setComposerEffortColorsEnabled,
+      effortColors,
+      customEffortColors,
+      setEffortColors,
       asciiAnimalsEnabled,
       androidNavigationStyle,
       setAndroidNavigationStyle,
@@ -403,6 +440,11 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       accentColor,
       setAccentColor,
+      composerEffortColorsEnabled,
+      setComposerEffortColorsEnabled,
+      effortColors,
+      customEffortColors,
+      setEffortColors,
       asciiAnimalsEnabled,
       androidNavigationStyle,
       setAndroidNavigationStyle,

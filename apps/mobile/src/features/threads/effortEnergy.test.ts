@@ -3,12 +3,15 @@ import type { ProviderOptionDescriptor } from "@t3tools/contracts";
 
 import {
   classifyOptionPillEffect,
+  DEFAULT_EFFORT_COLOR_STOPS,
+  EFFORT_COLOR_PRESETS,
   EFFORT_PALETTE,
   EFFORT_RESTING_STARS,
   EFFORT_SPARK_POOL,
   EFFORT_SPARK_POOL_SIZE,
   FAST_ENERGY_COLORS,
   interpolateEffortColor,
+  normalizeEffortColorStops,
   resolveComposerEnergy,
   resolveComposerEnergyState,
   resolveEffortBurstConfig,
@@ -20,9 +23,11 @@ import {
   resolveEffortTrackGradient,
   resolveEffortTrackHeight,
   resolveTickStopX,
+  resolveTopEffortEnergyColors,
   resolveVisibleTickIndices,
   TOP_EFFORT_ENERGY_COLORS,
   ULTRACODE_RAINBOW_COLORS,
+  type EffortColorStops,
 } from "./effortEnergy";
 
 describe("effortEnergy", () => {
@@ -301,5 +306,156 @@ describe("effortEnergy", () => {
       ultracode: false,
       fast: false,
     });
+  });
+
+  it("supports custom effort color stops while keeping default output unchanged", () => {
+    const ocean: EffortColorStops = ["#38BDF8", "#22D3EE", "#2DD4BF", "#34D399"];
+
+    // Passing DEFAULT_EFFORT_COLOR_STOPS matches omitting stops byte-identically.
+    expect(interpolateEffortColor(0.5, DEFAULT_EFFORT_COLOR_STOPS)).toBe(
+      interpolateEffortColor(0.5),
+    );
+    expect(resolveEffortTrackGradient(1, DEFAULT_EFFORT_COLOR_STOPS)).toEqual(
+      resolveEffortTrackGradient(1),
+    );
+    expect(resolveEffortLabelColor(0.75, false, DEFAULT_EFFORT_COLOR_STOPS)).toBe(
+      resolveEffortLabelColor(0.75, false),
+    );
+    expect(resolveTopEffortEnergyColors(DEFAULT_EFFORT_COLOR_STOPS)).toEqual(
+      TOP_EFFORT_ENERGY_COLORS,
+    );
+
+    // Custom stops interpolate at 0, 0.5, 0.75, 1 and end on stop 4 without warmGold.
+    expect(interpolateEffortColor(0, ocean)).toBe("#38BDF8");
+    expect(interpolateEffortColor(0.5, ocean)).toBe("#22D3EE");
+    expect(interpolateEffortColor(0.75, ocean)).toBe("#2DD4BF");
+    expect(interpolateEffortColor(1, ocean)).toBe("#34D399");
+
+    expect(resolveEffortTrackGradient(0, ocean)).toEqual([
+      { offset: "0%", color: "#38BDF8" },
+      { offset: "100%", color: "#38BDF8" },
+    ]);
+    expect(resolveEffortTrackGradient(0.75, ocean)).toEqual([
+      { offset: "0%", color: "#38BDF8" },
+      { offset: "67%", color: "#22D3EE" },
+      { offset: "100%", color: "#2DD4BF" },
+    ]);
+    expect(resolveEffortTrackGradient(1, ocean)).toEqual([
+      { offset: "0%", color: "#38BDF8" },
+      { offset: "50%", color: "#22D3EE" },
+      { offset: "75%", color: "#2DD4BF" },
+      { offset: "100%", color: "#34D399" },
+    ]);
+
+    // Custom top-effort ring loops [s0, s1, s2, s3, s2, s1, s0].
+    expect(resolveTopEffortEnergyColors(ocean)).toEqual([
+      "#38BDF8",
+      "#22D3EE",
+      "#2DD4BF",
+      "#34D399",
+      "#2DD4BF",
+      "#22D3EE",
+      "#38BDF8",
+    ]);
+
+    // Labels use custom stops in dark mode and darken ~40% in light mode.
+    expect(resolveEffortLabelColor(1, true, ocean)).toBe("#34D399");
+    expect(resolveEffortLabelColor(1, false, ocean)).toBe("#1F7F5C");
+
+    // resolveComposerEnergy applies custom stops to effort and top-effort, leaving ultracode/fast fixed.
+    const customMid = resolveComposerEnergy({
+      effortRatio: 0.5,
+      hasEffort: true,
+      isTopStop: false,
+      ultracode: false,
+      fast: false,
+      effortColors: ocean,
+      isDark: true,
+    });
+    expect(customMid).toMatchObject({
+      kind: "effort",
+      borderColor: "rgba(34, 211, 238, 0.55)",
+      labelColor: "#22D3EE",
+    });
+
+    const customTop = resolveComposerEnergy({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: false,
+      fast: false,
+      effortColors: ocean,
+      isDark: true,
+    });
+    expect(customTop).toMatchObject({
+      kind: "top-effort",
+      colors: ["#38BDF8", "#22D3EE", "#2DD4BF", "#34D399", "#2DD4BF", "#22D3EE", "#38BDF8"],
+      labelColor: "#34D399",
+    });
+
+    const customUltracode = resolveComposerEnergy({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: true,
+      fast: false,
+      effortColors: ocean,
+      isDark: true,
+    });
+    expect(customUltracode?.colors).toEqual(ULTRACODE_RAINBOW_COLORS);
+
+    const customFast = resolveComposerEnergy({
+      effortRatio: 0.5,
+      hasEffort: true,
+      isTopStop: false,
+      ultracode: false,
+      fast: true,
+      effortColors: ocean,
+      isDark: true,
+    });
+    expect(customFast?.colors).toEqual(FAST_ENERGY_COLORS);
+
+    expect(EFFORT_COLOR_PRESETS.map((preset) => preset.id)).toEqual([
+      "glasscode",
+      "ocean",
+      "sunset",
+      "aurora",
+      "ember",
+      "mono",
+    ]);
+  });
+
+  it("returns null from resolveComposerEnergy when enabled is false", () => {
+    for (const variant of [
+      { effortRatio: 0.5, hasEffort: true, isTopStop: false, ultracode: false, fast: false },
+      { effortRatio: 1, hasEffort: true, isTopStop: true, ultracode: false, fast: false },
+      { effortRatio: 1, hasEffort: true, isTopStop: true, ultracode: true, fast: false },
+      { effortRatio: 0.5, hasEffort: true, isTopStop: false, ultracode: false, fast: true },
+    ]) {
+      expect(
+        resolveComposerEnergy({
+          ...variant,
+          enabled: false,
+          effortColors: ["#38BDF8", "#22D3EE", "#2DD4BF", "#34D399"],
+          isDark: true,
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it("normalizes valid 4-stop effort hex arrays and rejects invalid inputs", () => {
+    expect(normalizeEffortColorStops(["#38bdf8", "22d3ee", " #2dd4bf ", "#34d399"])).toEqual([
+      "#38BDF8",
+      "#22D3EE",
+      "#2DD4BF",
+      "#34D399",
+    ]);
+    expect(normalizeEffortColorStops(["#38BDF8", "#22D3EE", "#2DD4BF"])).toBeNull();
+    expect(normalizeEffortColorStops(["#38BDF8", "#22D3EE", "#2DD4BF", "not-a-hex"])).toBeNull();
+    expect(
+      normalizeEffortColorStops(["#38BDF8", "#22D3EE", "#2DD4BF", "#34D399", "#FFFFFF"]),
+    ).toBeNull();
+    expect(normalizeEffortColorStops("#38BDF8")).toBeNull();
+    expect(normalizeEffortColorStops(null)).toBeNull();
   });
 });

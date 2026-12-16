@@ -5,6 +5,8 @@ import {
 import type { ModelSelection, ProviderOptionDescriptor } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, isClaudeUltrathinkPrompt } from "@t3tools/shared/model";
 
+import { normalizeCustomAccentHex } from "../../lib/liquidGlassTheme";
+
 export const EFFORT_PALETTE = {
   calmBlue: "#6E9BFF",
   indigo: "#8B7BFF",
@@ -65,6 +67,64 @@ export const EFFORT_SPARK_POOL_SIZE = 14;
 export const EFFORT_MAX_ALL_TICK_STOPS = 5;
 export const EFFORT_COMPACT_FONT_SCALE_THRESHOLD = 1.15;
 
+export type EffortColorStops = readonly [string, string, string, string];
+
+export const DEFAULT_EFFORT_COLOR_STOPS: EffortColorStops = [
+  EFFORT_PALETTE.calmBlue,
+  EFFORT_PALETTE.indigo,
+  EFFORT_PALETTE.violet,
+  EFFORT_PALETTE.magenta,
+];
+
+export type EffortColorPresetId = "glasscode" | "ocean" | "sunset" | "aurora" | "ember" | "mono";
+
+export interface EffortColorPreset {
+  readonly id: EffortColorPresetId;
+  readonly stops: EffortColorStops;
+}
+
+export const EFFORT_COLOR_PRESETS: ReadonlyArray<EffortColorPreset> = [
+  { id: "glasscode", stops: DEFAULT_EFFORT_COLOR_STOPS },
+  { id: "ocean", stops: ["#38BDF8", "#22D3EE", "#2DD4BF", "#34D399"] },
+  { id: "sunset", stops: ["#FBBF24", "#FB923C", "#F87171", "#F472B6"] },
+  { id: "aurora", stops: ["#34D399", "#22D3EE", "#818CF8", "#E879F9"] },
+  { id: "ember", stops: ["#F59E0B", "#F97316", "#EF4444", "#DC2626"] },
+  { id: "mono", stops: ["#94A3B8", "#CBD5E1", "#E2E8F0", "#FFFFFF"] },
+];
+
+const EFFORT_STOP_POSITIONS = [0, 0.5, 0.75, 1] as const;
+
+export function normalizeEffortColorStops(value: unknown): EffortColorStops | null {
+  if (!Array.isArray(value) || value.length !== 4) return null;
+  const s0 = normalizeCustomAccentHex(value[0]);
+  const s1 = normalizeCustomAccentHex(value[1]);
+  const s2 = normalizeCustomAccentHex(value[2]);
+  const s3 = normalizeCustomAccentHex(value[3]);
+  if (!s0 || !s1 || !s2 || !s3) return null;
+  return [s0, s1, s2, s3];
+}
+
+export function sameEffortColorStops(a: EffortColorStops, b: EffortColorStops): boolean {
+  return (
+    a[0].toUpperCase() === b[0].toUpperCase() &&
+    a[1].toUpperCase() === b[1].toUpperCase() &&
+    a[2].toUpperCase() === b[2].toUpperCase() &&
+    a[3].toUpperCase() === b[3].toUpperCase()
+  );
+}
+
+export function isDefaultEffortColorStops(stops: EffortColorStops | null | undefined): boolean {
+  return stops == null || sameEffortColorStops(stops, DEFAULT_EFFORT_COLOR_STOPS);
+}
+
+export function resolveTopEffortEnergyColors(stops?: EffortColorStops): ReadonlyArray<string> {
+  if (isDefaultEffortColorStops(stops)) {
+    return TOP_EFFORT_ENERGY_COLORS;
+  }
+  const [s0, s1, s2, s3] = stops!;
+  return [s0, s1, s2, s3, s2, s1, s0];
+}
+
 const EFFORT_COLOR_STOPS: ReadonlyArray<{
   readonly t: number;
   readonly hex: string;
@@ -122,51 +182,75 @@ export function resolveEffortRatio(
   return clamp01(activeIndex / (stopCount - 1));
 }
 
-export function interpolateEffortColor(t: number): string {
-  const clamped = clamp01(t);
-  for (let index = 0; index < EFFORT_COLOR_STOPS.length - 1; index += 1) {
-    const start = EFFORT_COLOR_STOPS[index]!;
-    const end = EFFORT_COLOR_STOPS[index + 1]!;
-    if (clamped <= end.t) {
-      const span = end.t - start.t;
-      const local = span > 0 ? (clamped - start.t) / span : 0;
-      const r = start.rgb[0] + (end.rgb[0] - start.rgb[0]) * local;
-      const g = start.rgb[1] + (end.rgb[1] - start.rgb[1]) * local;
-      const b = start.rgb[2] + (end.rgb[2] - start.rgb[2]) * local;
-      return `#${toHexByte(r)}${toHexByte(g)}${toHexByte(b)}`;
-    }
-  }
-  return EFFORT_PALETTE.magenta;
+function parseHexRgb(hex: string): readonly [number, number, number] {
+  const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex);
+  if (!match) return [0, 0, 0];
+  return [
+    Number.parseInt(match[1]!, 16),
+    Number.parseInt(match[2]!, 16),
+    Number.parseInt(match[3]!, 16),
+  ];
 }
 
-export function resolveEffortTrackGradient(t: number): ReadonlyArray<EffortGradientStop> {
+function darkenHex(hex: string, amount: number): string {
+  const [r, g, b] = parseHexRgb(hex);
+  const scale = 1 - clamp01(amount);
+  return `#${toHexByte(r * scale)}${toHexByte(g * scale)}${toHexByte(b * scale)}`;
+}
+
+export function interpolateEffortColor(t: number, stops?: EffortColorStops): string {
+  if (isDefaultEffortColorStops(stops)) {
+    return interpolateStops(EFFORT_COLOR_STOPS, t);
+  }
+  const resolvedStops = EFFORT_STOP_POSITIONS.map((position, index) => ({
+    t: position,
+    rgb: parseHexRgb(stops![index]!),
+  }));
+  return interpolateStops(resolvedStops, t);
+}
+
+export function resolveEffortTrackGradient(
+  t: number,
+  stops?: EffortColorStops,
+): ReadonlyArray<EffortGradientStop> {
   const clamped = clamp01(t);
+  const isDefault = isDefaultEffortColorStops(stops);
+  const activeStops = isDefault ? DEFAULT_EFFORT_COLOR_STOPS : stops!;
   if (clamped <= 0) {
     return [
-      { offset: "0%", color: EFFORT_PALETTE.calmBlue },
-      { offset: "100%", color: EFFORT_PALETTE.calmBlue },
+      { offset: "0%", color: activeStops[0] },
+      { offset: "100%", color: activeStops[0] },
     ];
   }
   if (clamped >= 1) {
+    if (isDefault) {
+      return [
+        { offset: "0%", color: EFFORT_PALETTE.calmBlue },
+        { offset: "42%", color: EFFORT_PALETTE.indigo },
+        { offset: "66%", color: EFFORT_PALETTE.violet },
+        { offset: "86%", color: EFFORT_PALETTE.magenta },
+        { offset: "100%", color: EFFORT_PALETTE.warmGold },
+      ];
+    }
     return [
-      { offset: "0%", color: EFFORT_PALETTE.calmBlue },
-      { offset: "42%", color: EFFORT_PALETTE.indigo },
-      { offset: "66%", color: EFFORT_PALETTE.violet },
-      { offset: "86%", color: EFFORT_PALETTE.magenta },
-      { offset: "100%", color: EFFORT_PALETTE.warmGold },
+      { offset: "0%", color: activeStops[0] },
+      { offset: "50%", color: activeStops[1] },
+      { offset: "75%", color: activeStops[2] },
+      { offset: "100%", color: activeStops[3] },
     ];
   }
-  const stops: EffortGradientStop[] = [{ offset: "0%", color: EFFORT_PALETTE.calmBlue }];
-  for (const milestone of EFFORT_COLOR_STOPS) {
-    if (milestone.t > 0 && milestone.t < clamped) {
-      stops.push({
-        offset: `${Math.round((milestone.t / clamped) * 100)}%`,
-        color: milestone.hex,
+  const gradientStops: EffortGradientStop[] = [{ offset: "0%", color: activeStops[0] }];
+  for (let index = 1; index < EFFORT_STOP_POSITIONS.length; index += 1) {
+    const position = EFFORT_STOP_POSITIONS[index]!;
+    if (position < clamped) {
+      gradientStops.push({
+        offset: `${Math.round((position / clamped) * 100)}%`,
+        color: activeStops[index]!,
       });
     }
   }
-  stops.push({ offset: "100%", color: interpolateEffortColor(clamped) });
-  return stops;
+  gradientStops.push({ offset: "100%", color: interpolateEffortColor(clamped, stops) });
+  return gradientStops;
 }
 
 export function resolveEffortTrackHeight(t: number): number {
@@ -322,8 +406,14 @@ function hexWithAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-export function resolveEffortLabelColor(t: number, isDark: boolean): string {
-  return isDark ? interpolateEffortColor(t) : interpolateStops(EFFORT_LIGHT_LABEL_STOPS, t);
+export function resolveEffortLabelColor(
+  t: number,
+  isDark: boolean,
+  stops?: EffortColorStops,
+): string {
+  if (isDark) return interpolateEffortColor(t, stops);
+  if (isDefaultEffortColorStops(stops)) return interpolateStops(EFFORT_LIGHT_LABEL_STOPS, t);
+  return darkenHex(interpolateEffortColor(t, stops), 0.4);
 }
 
 export type ComposerEnergyKind = "ultracode" | "fast" | "top-effort" | "effort";
@@ -347,9 +437,14 @@ export function resolveComposerEnergy(input: {
   readonly isTopStop: boolean;
   readonly ultracode: boolean;
   readonly fast: boolean;
+  readonly enabled?: boolean;
+  readonly effortColors?: EffortColorStops;
   readonly isDark?: boolean;
   readonly active?: boolean;
 }): ComposerEnergySpec | null {
+  if (input.enabled === false) {
+    return null;
+  }
   const isDark = input.isDark ?? true;
   const active = input.active ?? true;
 
@@ -386,14 +481,14 @@ export function resolveComposerEnergy(input: {
   if (input.isTopStop && input.hasEffort) {
     return {
       kind: "top-effort",
-      colors: TOP_EFFORT_ENERGY_COLORS,
+      colors: resolveTopEffortEnergyColors(input.effortColors),
       variant: "ring",
       periodMs: 5000,
       stroke: 1.5,
       glow: 4.5,
       fillAlpha: 0,
       borderColor: null,
-      labelColor: isDark ? EFFORT_PALETTE.magenta : "#A21CAF",
+      labelColor: resolveEffortLabelColor(1, isDark, input.effortColors),
       running: active,
     };
   }
@@ -408,8 +503,8 @@ export function resolveComposerEnergy(input: {
       stroke: 1.25,
       glow: 0,
       fillAlpha: 0,
-      borderColor: hexWithAlpha(interpolateEffortColor(ratio), 0.55),
-      labelColor: resolveEffortLabelColor(ratio, isDark),
+      borderColor: hexWithAlpha(interpolateEffortColor(ratio, input.effortColors), 0.55),
+      labelColor: resolveEffortLabelColor(ratio, isDark, input.effortColors),
       running: false,
     };
   }

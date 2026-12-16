@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import { CodeAppearanceSection } from "./appearance/sections/CodeAppearanceSection";
+import { ComposerAppearanceSection } from "./appearance/sections/ComposerAppearanceSection";
 import { LiquidGlassAppearanceSection } from "./appearance/sections/LiquidGlassAppearanceSection";
 import { TerminalAppearanceSection } from "./appearance/sections/TerminalAppearanceSection";
 import { TextAppearanceSection } from "./appearance/sections/TextAppearanceSection";
@@ -30,6 +31,7 @@ export function SettingsAppearanceRouteScreen() {
         }}
       >
         <ThemeAppearanceSection />
+        <ComposerAppearanceSection />
         {Platform.OS === "android" ? <LiquidGlassAppearanceSection /> : null}
         {Platform.OS === "android" ? <WallpaperAppearanceSection /> : null}
         {Platform.OS === "android" ? <WorkspaceNavigationSettingsSection /> : null}

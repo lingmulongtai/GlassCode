@@ -37,6 +37,7 @@ import {
   type AsciiAnimalsSettings,
 } from "../lib/asciiAnimalsBackground";
 import { normalizeCustomAccentHex } from "../lib/liquidGlassTheme";
+import { normalizeEffortColorStops, type EffortColorStops } from "../features/threads/effortEnergy";
 import {
   isWallpaperTheme,
   isWallpaperUpdateInterval,
@@ -241,6 +242,10 @@ export interface Preferences {
   readonly darkThemeId?: MobileThemeId;
   readonly themeMode?: MobileThemeMode;
   readonly accentColor?: string | null;
+  /** Unset means on: tint the composer border/label and show effort glow. */
+  readonly composerEffortColorsEnabled?: boolean;
+  /** Four custom #RRGGBB hex stops mapped to t = 0, 0.5, 0.75, 1. Unset uses the GlassCode palette. */
+  readonly effortColors?: EffortColorStops;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly tabletNavigationSide?: TabletNavigationSide;
   readonly tabletPaneWidths?: TabletPaneWidths;
@@ -444,6 +449,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
     glassDeveloperSettings?: GlassDeveloperSettings;
     accentColor?: string | null;
+    composerEffortColorsEnabled?: boolean;
+    effortColors?: EffortColorStops;
     hapticsEnabled?: boolean;
     headerCornerRadius?: number;
     wallpaperEnabled?: boolean;
@@ -822,6 +829,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   } else if (typeof parsed.accentColor === "string") {
     const normalizedAccent = normalizeCustomAccentHex(parsed.accentColor);
     if (normalizedAccent !== null) preferences.accentColor = normalizedAccent;
+  }
+  if (typeof parsed.composerEffortColorsEnabled === "boolean") {
+    preferences.composerEffortColorsEnabled = parsed.composerEffortColorsEnabled;
+  }
+  const normalizedEffortColors = normalizeEffortColorStops(parsed.effortColors);
+  if (normalizedEffortColors !== null) {
+    preferences.effortColors = normalizedEffortColors;
   }
   if (typeof parsed.hapticsEnabled === "boolean") {
     preferences.hapticsEnabled = parsed.hapticsEnabled;

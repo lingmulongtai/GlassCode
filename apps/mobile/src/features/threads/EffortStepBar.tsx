@@ -36,18 +36,21 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { EnergyGlow } from "../../components/ui/EnergyGlow";
 import { cn } from "../../lib/cn";
 import {
+  DEFAULT_EFFORT_COLOR_STOPS,
   EFFORT_PALETTE,
   EFFORT_RESTING_STARS,
   EFFORT_SPARK_POOL,
-  TOP_EFFORT_ENERGY_COLORS,
   interpolateEffortColor,
+  isDefaultEffortColorStops,
   resolveEffortBurstConfig,
   resolveEffortHaptic,
   resolveEffortLabelColor,
   resolveEffortRatio,
   resolveEffortTrackGradient,
   resolveTickStopX,
+  resolveTopEffortEnergyColors,
   resolveVisibleTickIndices,
+  type EffortColorStops,
   type EffortSparkSpec,
 } from "./effortEnergy";
 
@@ -228,6 +231,7 @@ export type EffortStepBarProps = {
   readonly isDark: boolean;
   readonly reduceMotion: boolean;
   readonly running?: boolean;
+  readonly effortColors?: EffortColorStops;
   readonly onSelectIndex: (index: number) => void;
   readonly onTopStopReached?: () => void;
 };
@@ -262,9 +266,11 @@ export function EffortStepBar(props: EffortStepBarProps) {
   const isTopStop = stopCount > 1 && activeRatio >= 1;
   const animateIdle = isTopStop && !props.reduceMotion && props.running !== false;
   const innerTrackWidth = Math.max(0, barWidth - EFFORT_THUMB_SIZE);
-  const activeColor = interpolateEffortColor(activeRatio);
-  const activeLabelColor = resolveEffortLabelColor(activeRatio, props.isDark);
-  const trackGradientStops = resolveEffortTrackGradient(activeRatio);
+  const effortColors = props.effortColors ?? DEFAULT_EFFORT_COLOR_STOPS;
+  const activeColor = interpolateEffortColor(activeRatio, effortColors);
+  const activeLabelColor = resolveEffortLabelColor(activeRatio, props.isDark, effortColors);
+  const trackGradientStops = resolveEffortTrackGradient(activeRatio, effortColors);
+  const topEffortColors = resolveTopEffortEnergyColors(effortColors);
   const visibleTickIndices = resolveVisibleTickIndices(stopCount, fontScale);
   const tickRowHeight = Math.max(22, Math.ceil(16 * Math.min(fontScale, 2)) + 6);
 
@@ -571,9 +577,10 @@ export function EffortStepBar(props: EffortStepBarProps) {
   const fillGradientId = `effort-fill-${gradientUid}`;
   const sweepGradientId = `effort-sweep-${gradientUid}`;
   const glowGradientId = `effort-glow-${gradientUid}`;
+  const isDefaultColors = isDefaultEffortColorStops(effortColors);
   const burstPalette: readonly [string, string, string] = isTopStop
-    ? [EFFORT_PALETTE.magenta, EFFORT_PALETTE.warmGold, "#FFFFFF"]
-    : [activeColor, "#FFFFFF", EFFORT_PALETTE.violet];
+    ? [effortColors[3], isDefaultColors ? EFFORT_PALETTE.warmGold : effortColors[2], "#FFFFFF"]
+    : [activeColor, "#FFFFFF", effortColors[2]];
   const middleSlotWidth =
     stopCount > 2 ? Math.max(48, Math.floor(innerTrackWidth / (stopCount - 1))) : 0;
 
@@ -654,7 +661,7 @@ export function EffortStepBar(props: EffortStepBarProps) {
             >
               {isTopStop ? (
                 <EnergyGlow
-                  colors={TOP_EFFORT_ENERGY_COLORS}
+                  colors={topEffortColors}
                   variant="fill"
                   cornerRadius={999}
                   fillAlpha={1}

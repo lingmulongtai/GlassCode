@@ -751,7 +751,7 @@ export type ComposerModelQuickPopoverProps = {
 
 export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps) {
   const gt = useGT();
-  const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
+  const { themeAppearance, themeVariables: colors, effortColors } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const isAndroid = Platform.OS === "android";
   const insets = useSafeAreaInsets();
@@ -1159,6 +1159,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               isDark={isDark}
               reduceMotion={reduceMotion}
               running={menu.phase === "open"}
+              effortColors={effortColors}
               onTopStopReached={() => triggerPopoverWash(0.28)}
               onSelectIndex={(index) => {
                 const choice = primarySelectChoices[index];
@@ -1325,9 +1326,9 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
       <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 100 100">
         <Defs>
           <LinearGradient id={washGradientId} x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0%" stopColor={EFFORT_PALETTE.indigo} stopOpacity="0.82" />
-            <Stop offset="52%" stopColor={EFFORT_PALETTE.violet} stopOpacity="0.94" />
-            <Stop offset="100%" stopColor={EFFORT_PALETTE.magenta} stopOpacity="0.92" />
+            <Stop offset="0%" stopColor={effortColors[1]} stopOpacity="0.82" />
+            <Stop offset="52%" stopColor={effortColors[2]} stopOpacity="0.94" />
+            <Stop offset="100%" stopColor={effortColors[3]} stopOpacity="0.92" />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width="100" height="100" fill={`url(#${washGradientId})`} />

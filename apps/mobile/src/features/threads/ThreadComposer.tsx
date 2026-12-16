@@ -768,7 +768,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const gt = useGT();
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
-  const { themeAppearance, themeVariables: materialTheme } = useAppearancePreferences();
+  const {
+    themeAppearance,
+    themeVariables: materialTheme,
+    composerEffortColorsEnabled,
+    effortColors,
+  } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
   const foregroundColor = useUniwindTheme()["--color-foreground"];
@@ -1448,6 +1453,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       selection: currentModelSelection,
       reportedSelection: props.reportedModelSelection,
     }),
+    enabled: composerEffortColorsEnabled,
+    effortColors,
     isDark: themeAppearance === "dark",
     active: !props.hidden && isFocusedScreen && !reducedMotion,
   });

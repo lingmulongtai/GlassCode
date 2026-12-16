@@ -268,4 +268,43 @@ describe("mobile voice preferences persistence", () => {
       expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
     }),
   );
+
+  it.effect("persists and sanitizes composerEffortColorsEnabled and effortColors", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({
+        composerEffortColorsEnabled: false,
+        effortColors: ["#38bdf8", "#22d3ee", "#2dd4bf", "#34d399"],
+      });
+      expect(yield* store.load).toEqual({
+        composerEffortColorsEnabled: false,
+        effortColors: ["#38BDF8", "#22D3EE", "#2DD4BF", "#34D399"],
+      });
+
+      yield* store.savePatch({
+        composerEffortColorsEnabled: true,
+        effortColors: undefined,
+      });
+      expect(yield* store.load).toEqual({
+        composerEffortColorsEnabled: true,
+      });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({
+          composerEffortColorsEnabled: "yes",
+          effortColors: ["#38BDF8", "#22D3EE", "bad", "#34D399"],
+          baseFontSize: 16,
+        }),
+      );
+      expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
+
+      const shortTupleStore = yield* makeStore(
+        JSON.stringify({
+          effortColors: ["#38BDF8", "#22D3EE", "#2DD4BF"],
+          baseFontSize: 16,
+        }),
+      );
+      expect(yield* shortTupleStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
 });

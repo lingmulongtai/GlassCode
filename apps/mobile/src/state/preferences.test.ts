@@ -233,4 +233,42 @@ describe("mobile preferences state", () => {
       registry.dispose();
     }),
   );
+
+  it.effect("keeps a cleared optional preference removed across subsequent saves", () =>
+    Effect.gen(function* () {
+      let persisted: MobilePreferences.Preferences = {
+        effortColors: ["#38BDF8", "#22D3EE", "#2DD4BF", "#34D399"],
+      };
+      const state = makePreferencesState({
+        load: Effect.succeed(persisted),
+        savePatch: (patch) =>
+          Effect.sync(() => {
+            const next = { ...persisted, ...patch };
+            persisted = JSON.parse(JSON.stringify(next)) as MobilePreferences.Preferences;
+            return next;
+          }),
+      });
+      const registry = AtomRegistry.make();
+      const unmount = registry.mount(state.preferencesAtom);
+      yield* AtomRegistry.getResult(registry, state.preferencesAtom, { suspendOnWaiting: true });
+
+      yield* state.savePreferences.run(registry, { effortColors: undefined });
+      const afterClear = AsyncResult.getOrElse(
+        registry.get(state.preferencesAtom),
+        (): MobilePreferences.Preferences => ({}),
+      );
+      expect(afterClear.effortColors).toBeUndefined();
+
+      yield* state.savePreferences.run(registry, { composerEffortColorsEnabled: false });
+      const resolved = AsyncResult.getOrElse(
+        registry.get(state.preferencesAtom),
+        (): MobilePreferences.Preferences => ({}),
+      );
+      expect(resolved.effortColors).toBeUndefined();
+      expect(resolved.composerEffortColorsEnabled).toBe(false);
+
+      unmount();
+      registry.dispose();
+    }),
+  );
 });
