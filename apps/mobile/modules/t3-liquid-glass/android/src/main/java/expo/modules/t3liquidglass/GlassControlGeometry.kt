@@ -3,27 +3,37 @@ package expo.modules.t3liquidglass
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
 
-/** Logical tab position, with the lens centred under the finger and clamped to end tabs. */
+/** Unclamped logical tab position with slot centres at 0..count-1; callers coerce as needed. */
 fun glassTabPosition(x: Float, width: Float, count: Int, rtl: Boolean): Float {
   if (count <= 1 || width <= 0f) return 0f
   val last = (count - 1).toFloat()
-  val visual = (x / width * count - 0.5f).coerceIn(0f, last)
+  val visual = x / width * count - 0.5f
   return if (rtl) last - visual else visual
 }
 
-/** Preserve where the finger grabbed a tab instead of snapping the lens to its center. */
-fun glassTabDragPosition(
-  anchor: Float,
-  delta: Float,
-  slotWidth: Float,
-  count: Int,
-  rtl: Boolean,
-): Float {
-  if (count <= 1 || slotWidth <= 0f) return 0f
-  return (anchor + delta / slotWidth * if (rtl) -1f else 1f).coerceIn(0f, (count - 1).toFloat())
+/**
+ * Decay a trailing grab offset so the pill reaches an end tab no later than the finger
+ * reaches its centre, and trim slack beyond the ends so reversing has no dead zone.
+ */
+fun fadeGlassTabGrabOffset(offset: Float, from: Float, to: Float, count: Int): Float {
+  if (count <= 1 || !offset.isFinite() || !from.isFinite() || !to.isFinite()) return 0f
+  val last = (count - 1).toFloat()
+  val travel = to - from
+  if (!travel.isFinite()) return 0f
+  var next = offset
+  if (offset * travel < 0f) {
+    val remaining = if (travel > 0f) last - from else from
+    val rate = if (remaining > 0f) min(2f, abs(offset) / remaining) else 2f
+    val reduced = (abs(offset) - abs(travel) * rate).coerceAtLeast(0f)
+    next = if (offset < 0f) -reduced else reduced
+  }
+  val trimmed = next.coerceIn(min(0f, -to), max(0f, last - to))
+  return if (trimmed == 0f) 0f else trimmed
 }
 
 /** Map a continuous finger coordinate + preserved grab offset onto valid tab coordinates 1:1. */

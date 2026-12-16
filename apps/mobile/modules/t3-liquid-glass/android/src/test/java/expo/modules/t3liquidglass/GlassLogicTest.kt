@@ -1,5 +1,7 @@
 package expo.modules.t3liquidglass
 
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -7,19 +9,67 @@ import org.junit.Test
 
 class GlassLogicTest {
   @Test
-  fun tabPositionClampsAndRespectsRtl() {
-    assertEquals(0f, glassTabPosition(0f, 300f, 3, rtl = false), 0.001f)
+  fun tabPositionIsUnclampedAndRespectsRtl() {
+    assertEquals(-0.5f, glassTabPosition(0f, 300f, 3, rtl = false), 0.001f)
     assertEquals(1f, glassTabPosition(150f, 300f, 3, rtl = false), 0.001f)
-    assertEquals(2f, glassTabPosition(300f, 300f, 3, rtl = false), 0.001f)
-    assertEquals(2f, glassTabPosition(0f, 300f, 3, rtl = true), 0.001f)
-    assertEquals(0f, glassTabPosition(300f, 300f, 3, rtl = true), 0.001f)
+    assertEquals(2.5f, glassTabPosition(300f, 300f, 3, rtl = false), 0.001f)
+    assertEquals(2.5f, glassTabPosition(0f, 300f, 3, rtl = true), 0.001f)
+    assertEquals(1f, glassTabPosition(150f, 300f, 3, rtl = true), 0.001f)
+    assertEquals(-0.5f, glassTabPosition(300f, 300f, 3, rtl = true), 0.001f)
   }
 
   @Test
-  fun dragPositionPreservesAnchorAndReversesInRtl() {
-    assertEquals(1.5f, glassTabDragPosition(1f, 50f, 100f, 4, rtl = false), 0.001f)
-    assertEquals(0.5f, glassTabDragPosition(1f, 50f, 100f, 4, rtl = true), 0.001f)
-    assertEquals(3f, glassTabDragPosition(2f, 500f, 100f, 4, rtl = false), 0.001f)
+  fun grabOffsetFadeReachesEndTabsSmoothlyWithoutDeadZone() {
+    fun fingerSteps(from: Float, to: Float, step: Float = 0.05f): List<Float> {
+      val count = (abs(to - from) / step).roundToInt()
+      return List(count) { i -> from + (to - from) * (i + 1) / count }
+    }
+
+    fun simulateDrag(
+      startFinger: Float,
+      startPill: Float,
+      moves: List<Float>,
+      count: Int,
+    ): List<Float> {
+      var prevFinger = startFinger
+      var offset = startPill - startFinger
+      var prevPill = glassTabClampedDragPosition(prevFinger, offset, count)
+      val trace = mutableListOf(prevPill)
+      for (nextFinger in moves) {
+        offset = fadeGlassTabGrabOffset(offset, prevFinger, nextFinger, count)
+        val nextPill = glassTabClampedDragPosition(nextFinger, offset, count)
+        val fingerStep = nextFinger - prevFinger
+        val pillStep = nextPill - prevPill
+        assertTrue(abs(pillStep) <= abs(fingerStep) * 3f + 0.001f)
+        assertTrue(pillStep * fingerStep >= 0f)
+        trace.add(nextPill)
+        prevFinger = nextFinger
+        prevPill = nextPill
+      }
+      return trace
+    }
+
+    assertEquals(2f, simulateDrag(0.4f, 0f, fingerSteps(0.4f, 2.0f), 3).last(), 0.001f)
+    assertEquals(0f, simulateDrag(2.6f, 3f, fingerSteps(2.6f, 0.0f), 4).last(), 0.001f)
+
+    val toZero = fingerSteps(3.4f, 0.0f)
+    val backToThree = fingerSteps(0.0f, 3.0f)
+    val roundTrip = simulateDrag(3.4f, 3f, toZero + backToThree, 4)
+    assertEquals(0f, roundTrip[toZero.size], 0.001f)
+    assertEquals(3f, roundTrip.last(), 0.001f)
+
+    assertEquals(2f, simulateDrag(2.2f, 1.7f, fingerSteps(2.2f, 2.4f), 3).last(), 0.001f)
+
+    val toEnd = fingerSteps(0.6f, 2.0f)
+    val turnaround = simulateDrag(0.6f, 1f, toEnd + listOf(1.95f), 3)
+    assertEquals(2f, turnaround[toEnd.size], 0.001f)
+    assertEquals(1.95f, turnaround.last(), 0.001f)
+    assertTrue(turnaround.last() < 2f)
+
+    assertEquals(0f, fadeGlassTabGrabOffset(-0.4f, 0f, 1f, 1), 0.001f)
+    assertEquals(0f, fadeGlassTabGrabOffset(Float.NaN, 0f, 1f, 3), 0.001f)
+    assertEquals(0f, fadeGlassTabGrabOffset(-0.4f, Float.POSITIVE_INFINITY, 1f, 3), 0.001f)
+    assertEquals(0f, fadeGlassTabGrabOffset(-0.4f, 0f, Float.NEGATIVE_INFINITY, 3), 0.001f)
   }
 
   @Test

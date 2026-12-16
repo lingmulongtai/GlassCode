@@ -436,7 +436,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
             var currentFingerPos = fingerTabPos(down.position.x)
             val tappedIdx = currentFingerPos.roundToInt().coerceIn(0, latestTabs.lastIndex)
             val startedOnActive = shouldGrabActiveGlassTab(currentFingerPos, latestLogical)
-            var grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
+            var grabOffset = 0f
             var isScrubbing = false
             var hasMovedHorizontally = false
             var lastHapticIndex = resolveGlassTabHighlightIndex(latestLogical, latestTabs.size)
@@ -466,7 +466,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
                 if (event == null) {
                   isScrubbing = true
                   releasedTab = null
-                  if (!startedOnActive) grabOffset = 0f
+                  grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
                   val startPos = if (!startedOnActive && !hasMovedHorizontally) {
                     tappedIdx.toFloat()
                   } else {
@@ -505,6 +505,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
                   }
                   break
                 }
+                val previousFingerPos = currentFingerPos
                 currentFingerPos = fingerTabPos(change.position.x)
                 val dx = abs(change.position.x - down.position.x)
                 val dy = abs(change.position.y - down.position.y)
@@ -518,12 +519,17 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
                 if (!isScrubbing && dx > startScrubThreshold && (startedOnActive || dx > dy)) {
                   isScrubbing = true
                   releasedTab = null
-                  if (!startedOnActive) grabOffset = 0f
-                  val startPos = glassTabClampedDragPosition(currentFingerPos, grabOffset, latestTabs.size)
-                  dragVelocity.reset(startPos, SystemClock.uptimeMillis())
+                  grabOffset = if (startedOnActive) latestLogical - previousFingerPos else 0f
+                  dragVelocity.clear()
                 }
                 if (isScrubbing) {
                   change.consume()
+                  grabOffset = fadeGlassTabGrabOffset(
+                    grabOffset,
+                    previousFingerPos,
+                    currentFingerPos,
+                    latestTabs.size,
+                  )
                   applyScrubPosition(currentFingerPos, grabOffset)
                 }
               }

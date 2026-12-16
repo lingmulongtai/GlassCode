@@ -905,7 +905,7 @@ private fun GlassSegmentedComposable(
           var currentFingerPos = fingerSegmentPos(down.position.x)
           val tappedIdx = currentFingerPos.roundToInt().coerceIn(0, latestLabels.lastIndex)
           val startedOnActive = shouldGrabActiveGlassTab(currentFingerPos, latestLogical)
-          var grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
+          var grabOffset = 0f
           var isScrubbing = false
           var hasMovedHorizontally = false
           var lastHapticIndex = resolveGlassTabHighlightIndex(latestLogical, latestLabels.size)
@@ -936,7 +936,7 @@ private fun GlassSegmentedComposable(
               if (event == null) {
                 isScrubbing = true
                 hostView.parent?.requestDisallowInterceptTouchEvent(true)
-                if (!startedOnActive) grabOffset = 0f
+                grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
                 val startPos = if (!startedOnActive && !hasMovedHorizontally) {
                   tappedIdx.toFloat()
                 } else {
@@ -968,6 +968,7 @@ private fun GlassSegmentedComposable(
                 }
                 break
               }
+              val previousFingerPos = currentFingerPos
               currentFingerPos = fingerSegmentPos(change.position.x)
               val dx = abs(change.position.x - down.position.x)
               val dy = abs(change.position.y - down.position.y)
@@ -982,12 +983,17 @@ private fun GlassSegmentedComposable(
               if (!isScrubbing && dx > startScrubThreshold && (startedOnActive || dx > dy)) {
                 isScrubbing = true
                 hostView.parent?.requestDisallowInterceptTouchEvent(true)
-                if (!startedOnActive) grabOffset = 0f
-                val startPos = glassTabClampedDragPosition(currentFingerPos, grabOffset, latestLabels.size)
-                dragVelocity.reset(startPos, SystemClock.uptimeMillis())
+                grabOffset = if (startedOnActive) latestLogical - previousFingerPos else 0f
+                dragVelocity.clear()
               }
               if (isScrubbing) {
                 change.consume()
+                grabOffset = fadeGlassTabGrabOffset(
+                  grabOffset,
+                  previousFingerPos,
+                  currentFingerPos,
+                  latestLabels.size,
+                )
                 applyScrubPosition(currentFingerPos, grabOffset)
               }
             }
