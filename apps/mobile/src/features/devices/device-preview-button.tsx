@@ -1,5 +1,5 @@
 import { Plural, T, useGT, Var } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -8,6 +8,7 @@ export function DevicePreviewButton(props: {
   readonly count: number;
   readonly onPress: () => void;
   readonly compact?: boolean;
+  readonly maxWidth?: number;
 }) {
   const compact = props.compact ?? true;
   const gt = useGT();
@@ -19,10 +20,11 @@ export function DevicePreviewButton(props: {
       })}
       accessibilityHint={gt("Watch and control devices open in this thread")}
       onPress={props.onPress}
+      style={!compact && props.maxWidth !== undefined ? { maxWidth: props.maxWidth } : undefined}
       className={
         compact
           ? "size-11 shrink-0 items-center justify-center rounded-full active:bg-subtle"
-          : "h-11 shrink-0 flex-row items-center justify-center gap-2 rounded-full px-4 active:bg-subtle"
+          : "h-11 shrink flex-row items-center justify-center gap-2 rounded-full px-4 active:bg-subtle"
       }
     >
       <SymbolView
@@ -32,7 +34,14 @@ export function DevicePreviewButton(props: {
         type="monochrome"
       />
       {!compact ? (
-        <AppText className="font-t3-medium text-xs text-foreground">
+        <AppText
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={
+            Platform.OS === "android" ? { includeFontPadding: false, paddingRight: 2 } : undefined
+          }
+          className="min-w-0 shrink font-t3-medium text-xs text-foreground"
+        >
           <T>
             <Plural
               n={props.count}

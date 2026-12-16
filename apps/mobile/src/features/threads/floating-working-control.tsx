@@ -117,7 +117,12 @@ export function FloatingWorkingControl(props: {
   const agents = props.agents;
   const hasAgents = agents !== null;
   // Only reserve the scroll button's slot while it is visible.
-  const reservedWidth = props.showScrollToEnd ? CONTROL_HEIGHT + 32 : 16;
+  const reservedWidth = props.showScrollToEnd
+    ? isAndroid
+      ? ANDROID_CONTROL_HEIGHT + 36
+      : CONTROL_HEIGHT + 32
+    : 16;
+  const maxPreviewWidth = Math.max(44, Math.min(overlayWidth, windowWidth) - reservedWidth);
   const availableLabelWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
@@ -260,13 +265,15 @@ export function FloatingWorkingControl(props: {
       mode: "vertical-edge",
     });
     return {
-      // Keep the last measured width while collapsing after capsuleContent empties so it
-      // retracts cleanly into its bottom edge instead of snapping horizontally to 0.
-      ...(w > 0 && !hasCapsule ? { width: w } : null),
+      // Hold the last measured width while collapsing via minWidth so Reanimated never
+      // leaves a stale fixed width pinned when wider content re-enters the capsule.
+      minWidth: w > 0 && !hasCapsule ? w : 0,
       height: frame.height,
       borderRadius: frame.borderRadius,
       opacity: frame.opacity,
       overflow: "hidden",
+      // The glass is taller than the rem-based h-11 row inside it.
+      justifyContent: "center",
     };
   });
   const androidCapsuleGlassProps = useAnimatedProps(() => {
@@ -406,12 +413,17 @@ export function FloatingWorkingControl(props: {
       ) : null}
       {hasPreview ? (
         <View
-          className="h-11 flex-row items-center"
+          className="h-11 shrink flex-row items-center"
+          style={previewCompact ? undefined : { maxWidth: maxPreviewWidth }}
           onLayout={(event) => setPreviewWidth(settleWidth(event.nativeEvent.layout.width))}
         >
           {hasStatus ? <View className="h-4 w-px bg-border" /> : null}
           {props.devicePreview !== null ? (
-            <DevicePreviewButton {...props.devicePreview} compact={previewCompact} />
+            <DevicePreviewButton
+              {...props.devicePreview}
+              compact={previewCompact}
+              maxWidth={previewCompact ? undefined : maxPreviewWidth}
+            />
           ) : null}
           {props.browserPreview !== null ? (
             <BrowserPreviewButton {...props.browserPreview} compact={previewCompact} />
