@@ -1483,8 +1483,13 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         if (hasPriorSiblings && outermostScope != null) outermostScope.structuralLocalVersion else -1L
       val styleRevision = T3GlassRuntimeState.revision
       val effectiveVeilColor =
-        if (!hasContentScopes && outermostScope != null) {
-          GlassPriorSiblingBackdrop.findAncestorBackdropVeilColor(this)
+        if (!hasContentScopes) {
+          val ancestorVeil = GlassPriorSiblingBackdrop.findAncestorBackdropVeilColor(this)
+          if (ancestorVeil == 0 && sampleContent) {
+            T3GlassBackdropRegistry.findUnsampledScopeVeilColor(windowBounds, windowToken, this)
+          } else {
+            ancestorVeil
+          }
         } else {
           0
         }

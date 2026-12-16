@@ -770,8 +770,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeBackdrop
   return runCatching {
     val settingsRevision = T3GlassRuntimeState.revision
     val effectiveVeilColor =
-      if (drawNativeLayer && !hasContentScopes && outermostScope != null) {
-        GlassPriorSiblingBackdrop.findAncestorBackdropVeilColor(hostView)
+      if (drawNativeLayer && !hasContentScopes) {
+        val ancestorVeil = GlassPriorSiblingBackdrop.findAncestorBackdropVeilColor(hostView)
+        if (ancestorVeil == 0 && wantsContentBackdrop) {
+          T3GlassBackdropRegistry.findUnsampledScopeVeilColor(consumerBounds, hostView.windowToken, hostView)
+        } else {
+          ancestorVeil
+        }
       } else {
         0
       }

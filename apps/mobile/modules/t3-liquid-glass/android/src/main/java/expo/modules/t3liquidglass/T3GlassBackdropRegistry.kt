@@ -1,6 +1,7 @@
 package expo.modules.t3liquidglass
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -1719,6 +1720,35 @@ object T3GlassBackdropRegistry {
       drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
       coversConsumer = { scope -> scope.coversConsumerBounds(consumerBounds, consumerWindowToken) },
     )
+  }
+
+  /**
+   * Reading veil behind [consumerView] from a scope that is not sampled because it hosts a WebView;
+   * without it the lens shows the bare wallpaper and turns bright over a dark chat.
+   */
+  internal fun findUnsampledScopeVeilColor(
+    consumerBounds: GlassIntRect,
+    consumerWindowToken: Any?,
+    consumerView: View,
+  ): Int {
+    if (activeContentScopes.none { it.hostsWebView }) return 0
+    val location = IntArray(2)
+    return sampleableContentScopes(
+      scopes = activeContentScopes,
+      containsConsumer = { scope -> isDescendantOf(consumerView, scope) },
+      isAncestorScope = { ancestor, scope -> isDescendantOf(scope, ancestor) },
+      canDraw = { scope ->
+        scope.getLocationInWindow(location)
+        scope.hostsWebView &&
+          scope.isShown &&
+          Color.alpha(scope.veilColor) > 0 &&
+          isSameWindow(scope.windowToken, consumerWindowToken) &&
+          consumerBounds.overlaps(location[0], location[1], scope.width, scope.height)
+      },
+      isConsumerAncestorOfScope = { scope -> isDescendantOf(scope, consumerView) },
+      isDrawnAfterConsumer = { scope -> compareViewDrawOrder(scope, consumerView) > 0 },
+      drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
+    ).lastOrNull()?.veilColor ?: 0
   }
 
   internal fun sampledScopesVersion(scopes: List<T3GlassBackdropScopeView>): Long {
