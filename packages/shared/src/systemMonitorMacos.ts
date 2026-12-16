@@ -721,10 +721,42 @@ function buildHistoryChunks(rawPoints, nowMs, maxChunkB64) {
   }
   for (const pt of recent) combined.push(pt);
 
+  return chunkHistoryPoints(combined, chunkLimit, Infinity);
+}
+
+const LONG_HOUR_MS = 3600000;
+const LONG_SIX_HOUR_MS = 6 * 3600000;
+const LONG_DAY_MS = 24 * 3600000;
+const LONG_7D_MS = 7 * LONG_DAY_MS;
+const LONG_31D_MS = 31 * LONG_DAY_MS;
+const LONG_184D_MS = 184 * LONG_DAY_MS;
+
+function getLocalTzOffsetMs(nowMs) {
+  const off = -new Date(nowMs).getTimezoneOffset() * 60000;
+  return off === 0 ? 0 : off;
+}
+
+function longBucketKey(t, sizeMs, tzOffsetMs) {
+  return Math.floor((t - 1 + tzOffsetMs) / sizeMs);
+}
+
+function longBucketEnd(key, sizeMs, tzOffsetMs) {
+  return (key + 1) * sizeMs - tzOffsetMs;
+}
+
+function chunkHistoryPoints(points, maxChunkB64, maxPointsPerChunk) {
+  const chunkLimit = typeof maxChunkB64 === "number" ? maxChunkB64 : 23500;
+  const maxPts = typeof maxPointsPerChunk === "number" ? maxPointsPerChunk : 60;
   const chunks = [];
   let cur = [];
-  for (const pt of combined) {
+  for (const pt of points) {
     cur.push(pt);
+    if (cur.length > maxPts) {
+      cur.pop();
+      chunks.push(encodeAsciiBase64(JSON.stringify({ k: "history", points: cur })));
+      cur = [pt];
+      continue;
+    }
     const b64 = encodeAsciiBase64(JSON.stringify({ k: "history", points: cur }));
     if (b64.length > chunkLimit && cur.length > 1) {
       cur.pop();
@@ -736,6 +768,169 @@ function buildHistoryChunks(rawPoints, nowMs, maxChunkB64) {
     chunks.push(encodeAsciiBase64(JSON.stringify({ k: "history", points: cur })));
   }
   return chunks;
+}
+
+function buildCompleteHourPoints(minutePoints, lastLongT, nowMs, tzOffsetMs) {
+  const tz = typeof tzOffsetMs === "number" ? tzOffsetMs : getLocalTzOffsetMs(nowMs);
+  const byHour = new Map();
+  const remaining = [];
+  for (const pt of minutePoints) {
+    if (!pt || typeof pt.t !== "number" || pt.t <= lastLongT) continue;
+    const hk = longBucketKey(pt.t, LONG_HOUR_MS, tz);
+    const end = longBucketEnd(hk, LONG_HOUR_MS, tz);
+    if (end <= nowMs && end > lastLongT) {
+      let arr = byHour.get(hk);
+      if (!arr) {
+        arr = [];
+        byHour.set(hk, arr);
+      }
+      arr.push(pt);
+    } else if (end > nowMs) {
+      remaining.push(pt);
+    }
+  }
+  const flushed = [];
+  let nextLastLongT = lastLongT;
+  const sortedKeys = Array.from(byHour.keys()).sort((a, b) => a - b);
+  for (const hk of sortedKeys) {
+    const end = longBucketEnd(hk, LONG_HOUR_MS, tz);
+    const avg = averageWireHistoryBucket(byHour.get(hk));
+    avg.t = end;
+    flushed.push(avg);
+    if (end > nextLastLongT) nextLastLongT = end;
+  }
+  remaining.sort((a, b) => a.t - b.t);
+  return { flushed, remaining, lastLongT: nextLastLongT };
+}
+
+function compactLongHistory(points, nowMs, tzOffsetMs) {
+  const tz = typeof tzOffsetMs === "number" ? tzOffsetMs : getLocalTzOffsetMs(nowMs);
+  const cut184 = nowMs - LONG_184D_MS;
+  const cut31 = nowMs - LONG_31D_MS;
+  const cut7 = nowMs - LONG_7D_MS;
+  let changed = false;
+  const kept = [];
+  let prevT = -Infinity;
+  let wasSorted = true;
+  for (const pt of points) {
+    if (!pt || typeof pt.t !== "number" || !Number.isFinite(pt.t) || pt.t < cut184) {
+      changed = true;
+      continue;
+    }
+    if (pt.t < prevT) wasSorted = false;
+    prevT = pt.t;
+    kept.push(pt);
+  }
+  if (!wasSorted) {
+    kept.sort((a, b) => a.t - b.t);
+    changed = true;
+  }
+  const dayBuckets = new Map();
+  const sixBuckets = new Map();
+  const hourPoints = [];
+  for (const pt of kept) {
+    const dk = longBucketKey(pt.t, LONG_DAY_MS, tz);
+    const dayEnd = longBucketEnd(dk, LONG_DAY_MS, tz);
+    if (dayEnd < cut31) {
+      let entry = dayBuckets.get(dk);
+      if (!entry) {
+        entry = { end: dayEnd, pts: [] };
+        dayBuckets.set(dk, entry);
+      }
+      entry.pts.push(pt);
+      continue;
+    }
+    const sk = longBucketKey(pt.t, LONG_SIX_HOUR_MS, tz);
+    const sixEnd = longBucketEnd(sk, LONG_SIX_HOUR_MS, tz);
+    if (sixEnd < cut7) {
+      let entry = sixBuckets.get(sk);
+      if (!entry) {
+        entry = { end: sixEnd, pts: [] };
+        sixBuckets.set(sk, entry);
+      }
+      entry.pts.push(pt);
+      continue;
+    }
+    hourPoints.push(pt);
+  }
+  const out = [];
+  for (const dk of Array.from(dayBuckets.keys()).sort((a, b) => a - b)) {
+    const entry = dayBuckets.get(dk);
+    if (entry.pts.length === 1 && entry.pts[0].t === entry.end) {
+      out.push(entry.pts[0]);
+    } else {
+      const avg = averageWireHistoryBucket(entry.pts);
+      avg.t = entry.end;
+      out.push(avg);
+      changed = true;
+    }
+  }
+  for (const sk of Array.from(sixBuckets.keys()).sort((a, b) => a - b)) {
+    const entry = sixBuckets.get(sk);
+    if (entry.pts.length === 1 && entry.pts[0].t === entry.end) {
+      out.push(entry.pts[0]);
+    } else {
+      const avg = averageWireHistoryBucket(entry.pts);
+      avg.t = entry.end;
+      out.push(avg);
+      changed = true;
+    }
+  }
+  for (const pt of hourPoints) out.push(pt);
+  return { points: out, changed };
+}
+
+function buildLongHistoryChunks(longPoints, first24hT, nowMs, maxChunkB64) {
+  const cut184 = nowMs - LONG_184D_MS;
+  const filtered = longPoints
+    .filter(
+      (p) =>
+        p &&
+        typeof p.t === "number" &&
+        p.t >= cut184 &&
+        p.t <= nowMs + 120000 &&
+        (first24hT == null || p.t < first24hT),
+    )
+    .sort((a, b) => a.t - b.t)
+    .map(normalizeWireHistoryPoint);
+  if (filtered.length === 0) return [];
+  return chunkHistoryPoints(filtered, maxChunkB64, 60);
+}
+
+function xmlEscape(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function buildMacosLaunchAgentPlist(execPath, scriptPath, isElectron) {
+  const envBlock = isElectron
+    ? "\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>ELECTRON_RUN_AS_NODE</key>\n    <string>1</string>\n  </dict>"
+    : "";
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
+    '<plist version="1.0">\n' +
+    "<dict>\n" +
+    "  <key>Label</key>\n" +
+    "  <string>com.glasscode.system-monitor</string>\n" +
+    "  <key>ProgramArguments</key>\n" +
+    "  <array>\n" +
+    "    <string>" + xmlEscape(execPath) + "</string>\n" +
+    "    <string>" + xmlEscape(scriptPath) + "</string>\n" +
+    "    <string>record</string>\n" +
+    "  </array>\n" +
+    "  <key>RunAtLoad</key>\n" +
+    "  <true/>\n" +
+    "  <key>ProcessType</key>\n" +
+    "  <string>Background</string>" +
+    envBlock +
+    "\n</dict>\n" +
+    "</plist>\n"
+  );
 }
 
 function frameWireLength(b64) {
@@ -891,6 +1086,32 @@ interface MacosParsersModule {
     nowMs: number,
     maxChunkB64?: number,
   ) => string[];
+  readonly buildCompleteHourPoints: (
+    minutePoints: ReadonlyArray<WireHistoryPoint | SystemMonitorHistoryPoint>,
+    lastLongT: number,
+    nowMs: number,
+    tzOffsetMs?: number,
+  ) => {
+    readonly flushed: WireHistoryPoint[];
+    readonly remaining: Array<WireHistoryPoint | SystemMonitorHistoryPoint>;
+    readonly lastLongT: number;
+  };
+  readonly compactLongHistory: (
+    points: ReadonlyArray<WireHistoryPoint | SystemMonitorHistoryPoint>,
+    nowMs: number,
+    tzOffsetMs?: number,
+  ) => { readonly points: WireHistoryPoint[]; readonly changed: boolean };
+  readonly buildLongHistoryChunks: (
+    longPoints: ReadonlyArray<WireHistoryPoint | SystemMonitorHistoryPoint>,
+    first24hT: number | null,
+    nowMs: number,
+    maxChunkB64?: number,
+  ) => string[];
+  readonly buildMacosLaunchAgentPlist: (
+    execPath: string,
+    scriptPath: string,
+    isElectron: boolean,
+  ) => string;
   readonly compactBackfillFrames: (
     entries: readonly FrameLogEntry[],
     maxBytes?: number,
@@ -908,7 +1129,7 @@ function loadMacosParsers(): MacosParsersModule {
   if (cachedParsers) return cachedParsers;
   // Lazy evaluation keeps web/mobile runtime free of dynamic code execution while unit tests execute the exact shipped parser source.
   const factory = new Function(
-    `${MACOS_PARSERS_JS}\nreturn { parseSwVers, computeCpuUsage, parseVmStat, parseVmStatDetail, parseSwapUsage, parseHardwarePorts, parseNetstatInterfaces, parseNetstat, computeMacosNet, parseIoregDisk, parseDfVolumes, parseIoregGpu, parsePmsetBattery, parseIoregBattery, parsePsGroups, parsePsTop, parseFramesLog, parseHistoryLog, buildHistoryChunks, compactBackfillFrames, compactConnectPayload };`,
+    `${MACOS_PARSERS_JS}\nreturn { parseSwVers, computeCpuUsage, parseVmStat, parseVmStatDetail, parseSwapUsage, parseHardwarePorts, parseNetstatInterfaces, parseNetstat, computeMacosNet, parseIoregDisk, parseDfVolumes, parseIoregGpu, parsePmsetBattery, parseIoregBattery, parsePsGroups, parsePsTop, parseFramesLog, parseHistoryLog, buildHistoryChunks, buildCompleteHourPoints, compactLongHistory, buildLongHistoryChunks, buildMacosLaunchAgentPlist, compactBackfillFrames, compactConnectPayload };`,
   ) as () => MacosParsersModule;
   cachedParsers = factory();
   return cachedParsers;
@@ -964,6 +1185,28 @@ export const buildHistoryChunks = (
   nowMs: number,
   maxChunkB64?: number,
 ): string[] => loadMacosParsers().buildHistoryChunks(rawPoints, nowMs, maxChunkB64);
+export const buildCompleteHourPoints = (
+  minutePoints: ReadonlyArray<WireHistoryPoint | SystemMonitorHistoryPoint>,
+  lastLongT: number,
+  nowMs: number,
+  tzOffsetMs?: number,
+) => loadMacosParsers().buildCompleteHourPoints(minutePoints, lastLongT, nowMs, tzOffsetMs);
+export const compactLongHistory = (
+  points: ReadonlyArray<WireHistoryPoint | SystemMonitorHistoryPoint>,
+  nowMs: number,
+  tzOffsetMs?: number,
+) => loadMacosParsers().compactLongHistory(points, nowMs, tzOffsetMs);
+export const buildLongHistoryChunks = (
+  longPoints: ReadonlyArray<WireHistoryPoint | SystemMonitorHistoryPoint>,
+  first24hT: number | null,
+  nowMs: number,
+  maxChunkB64?: number,
+): string[] => loadMacosParsers().buildLongHistoryChunks(longPoints, first24hT, nowMs, maxChunkB64);
+export const buildMacosLaunchAgentPlist = (
+  execPath: string,
+  scriptPath: string,
+  isElectron: boolean,
+): string => loadMacosParsers().buildMacosLaunchAgentPlist(execPath, scriptPath, isElectron);
 export const compactBackfillFrames = (
   entries: readonly FrameLogEntry[],
   maxBytes?: number,
@@ -1047,18 +1290,22 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const INTERVAL_MS = __INTERVAL_MS__;
+const IDLE_INTERVAL_MS = 10000;
+const IDLE_HEARTBEAT_MS = 15000;
 const HISTORY_LIMIT = __HISTORY__;
 const HISTORY_LOG_MAX = 1440;
 const HISTORY_LOG_TRIM = 1584;
 const SCRIPT_VERSION = "__VERSION__";
-const HEARTBEAT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const HEARTBEAT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const DIR = path.join(os.homedir(), ".glasscode", "system-monitor");
 const VERSION_FILE = path.join(DIR, "version");
 const FRAMES_FILE = path.join(DIR, "frames.log");
 const LATEST_FILE = path.join(DIR, "latest.b64");
 const HISTORY_FILE = path.join(DIR, "history.log");
+const LONG_HISTORY_FILE = path.join(DIR, "history-long.log");
 const PID_FILE = path.join(DIR, "recorder.pid");
 const HEARTBEAT_FILE = path.join(DIR, "viewer.heartbeat");
+const LAUNCH_AGENT_FILE = path.join(os.homedir(), "Library", "LaunchAgents", "com.glasscode.system-monitor.plist");
 const TEMPS_SWIFT = __TEMPS_SWIFT__;
 const TEMPS_BIN = path.join(DIR, "temps-" + SCRIPT_VERSION);
 let temps = { cpu: null, gpu: null };
@@ -1110,6 +1357,10 @@ export {
   parseFramesLog,
   parseHistoryLog,
   buildHistoryChunks,
+  buildCompleteHourPoints,
+  compactLongHistory,
+  buildLongHistoryChunks,
+  buildMacosLaunchAgentPlist,
   compactBackfillFrames,
   compactConnectPayload,
 };
@@ -1130,8 +1381,46 @@ function runCmd(cmd, args) {
 function writeAtomic(filePath, content) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = filePath + "." + process.pid + ".tmp";
-  fs.writeFileSync(tmp, content, "utf8");
-  fs.renameSync(tmp, filePath);
+  try {
+    fs.writeFileSync(tmp, content, "utf8");
+    fs.renameSync(tmp, filePath);
+    return true;
+  } catch {
+    try { fs.unlinkSync(tmp); } catch {}
+    return false;
+  }
+}
+
+function localDateKey(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+}
+
+function getHeartbeatAgeMs() {
+  try {
+    return Math.max(0, Date.now() - fs.statSync(HEARTBEAT_FILE).mtimeMs);
+  } catch {
+    return 0;
+  }
+}
+
+function registerAutostart(scriptPath) {
+  if (process.env.GLASSCODE_MONITOR_NO_AUTOSTART === "1") return;
+  try {
+    const plist = buildMacosLaunchAgentPlist(
+      process.execPath,
+      scriptPath,
+      Boolean(process.versions && process.versions.electron),
+    );
+    if (readTextSafe(LAUNCH_AGENT_FILE) !== plist) {
+      writeAtomic(LAUNCH_AGENT_FILE, plist);
+    }
+  } catch {}
+}
+
+function removeAutostart() {
+  if (process.env.GLASSCODE_MONITOR_NO_AUTOSTART === "1") return;
+  try { fs.unlinkSync(LAUNCH_AGENT_FILE); } catch {}
 }
 
 function readTextSafe(filePath) {
@@ -1215,7 +1504,7 @@ function collectStaticInfo() {
   };
 }
 
-function collectSample(staticInfo, hwPorts, prev, includeProcs) {
+function collectSample(staticInfo, hwPorts, prev, includeProcs, isIdle) {
   const started = Date.now();
   const nowCpus = os.cpus();
   const curNetList = parseNetstatInterfaces(runCmd("netstat", ["-ibn"]));
@@ -1226,16 +1515,21 @@ function collectSample(staticInfo, hwPorts, prev, includeProcs) {
   const cpu = computeCpuUsage(prev.cpus, nowCpus);
   const memDetail = parseVmStatDetail(runCmd("vm_stat", []), staticInfo.memTotal);
   const swapUsed = parseSwapUsage(runCmd("sysctl", ["vm.swapusage"]));
-  const volumes = prev.tickCount % 5 === 0 || !prev.volumes ? parseDfVolumes(runCmd("df", ["-kl"])) : prev.volumes;
+  const slowMod = isIdle ? 6 : 5;
+  const refreshSlow = prev.tickCount % slowMod === 0;
+  const volumes = refreshSlow || !prev.volumes ? parseDfVolumes(runCmd("df", ["-kl"])) : prev.volumes;
   const rawGpu = parseIoregGpu(runCmd("ioreg", ["-r", "-d", "1", "-c", "IOAccelerator", "-w0"]));
   const gpu = rawGpu ? { ...rawGpu, temp: temps.gpu ?? rawGpu.temp } : null;
-  const pmsetBatt = parsePmsetBattery(runCmd("pmset", ["-g", "batt"]));
-  const battery =
-    prev.tickCount % 5 === 0 || !prev.battery
-      ? parseIoregBattery(runCmd("ioreg", ["-r", "-c", "AppleSmartBattery", "-w0"]), pmsetBatt)
-      : pmsetBatt
-        ? { ...prev.battery, percent: pmsetBatt.percent, charging: pmsetBatt.charging, remainingSec: pmsetBatt.charging ? null : (pmsetBatt.remainingSec ?? prev.battery.remainingSec) }
-        : prev.battery;
+  let battery = prev.battery;
+  if (refreshSlow || !prev.battery) {
+    const pmsetBatt = parsePmsetBattery(runCmd("pmset", ["-g", "batt"]));
+    battery = parseIoregBattery(runCmd("ioreg", ["-r", "-c", "AppleSmartBattery", "-w0"]), pmsetBatt);
+  } else if (!isIdle) {
+    const pmsetBatt = parsePmsetBattery(runCmd("pmset", ["-g", "batt"]));
+    if (pmsetBatt) {
+      battery = { ...prev.battery, percent: pmsetBatt.percent, charging: pmsetBatt.charging, remainingSec: pmsetBatt.charging ? null : (pmsetBatt.remainingSec ?? prev.battery.remainingSec) };
+    }
+  }
   const ps = includeProcs || !prev.ps
     ? parsePsGroups(runCmd("ps", ["-Aceo", "pid=,pcpu=,rss=,comm="]), staticInfo.threads)
     : prev.ps;
@@ -1403,17 +1697,24 @@ async function runOnce() {
   process.stdout.write(JSON.stringify(full, null, 2) + "\n");
 }
 
-function shouldExitRecorder() {
+function getRecorderExitReason() {
   const installedVersion = readTextSafe(VERSION_FILE).trim();
-  if (installedVersion && installedVersion !== SCRIPT_VERSION) return true;
-  try {
-    const stat = fs.statSync(HEARTBEAT_FILE);
-    if (Date.now() - stat.mtimeMs > HEARTBEAT_MAX_AGE_MS) return true;
-  } catch {}
-  return false;
+  if (installedVersion && installedVersion !== SCRIPT_VERSION) return "version";
+  if (fs.existsSync(HEARTBEAT_FILE) && getHeartbeatAgeMs() > HEARTBEAT_MAX_AGE_MS) return "expired";
+  return null;
 }
 
-async function runRecord() {
+function compactLongHistoryFile(nowMs) {
+  const raw = parseHistoryLog(readTextSafe(LONG_HISTORY_FILE));
+  const res = compactLongHistory(raw, nowMs, getLocalTzOffsetMs(nowMs));
+  if (res.changed) {
+    const body = res.points.map((p) => JSON.stringify(p)).join("\n") + (res.points.length ? "\n" : "");
+    writeAtomic(LONG_HISTORY_FILE, body);
+  }
+  return res.points;
+}
+
+async function runRecord(scriptPath) {
   fs.mkdirSync(DIR, { recursive: true });
   const existing = readRecorderPid();
   if (existing && existing.pid !== process.pid && isPidAlive(existing.pid)) {
@@ -1430,12 +1731,43 @@ async function runRecord() {
   const claimed = readRecorderPid();
   if (!claimed || claimed.pid !== process.pid) return;
 
-  if (!fs.existsSync(HEARTBEAT_FILE)) touchHeartbeat();
+  if (fs.existsSync(HEARTBEAT_FILE)) {
+    if (getHeartbeatAgeMs() > HEARTBEAT_MAX_AGE_MS) {
+      removeAutostart();
+      return;
+    }
+  } else {
+    touchHeartbeat();
+  }
+  registerAutostart(scriptPath);
 
   const ring = parseFramesLog(readTextSafe(FRAMES_FILE))
     .slice(-HISTORY_LIMIT)
     .map((e) => e.t + " " + e.b64);
-  let histLines = parseHistoryLog(readTextSafe(HISTORY_FILE)).length;
+  const startNowMs = Date.now();
+  const initialLong = compactLongHistoryFile(startNowMs);
+  let lastLongT = initialLong.length > 0 ? initialLong[initialLong.length - 1].t : 0;
+  const initHist = parseHistoryLog(readTextSafe(HISTORY_FILE));
+  let histLines = initHist.length;
+  let pendingMin = initHist.filter((p) => p.t > lastLongT).sort((a, b) => a.t - b.t);
+
+  const flushLongHours = (nowMs) => {
+    if (pendingMin.length === 0) return;
+    const tzOff = getLocalTzOffsetMs(nowMs);
+    if (longBucketEnd(longBucketKey(pendingMin[0].t, LONG_HOUR_MS, tzOff), LONG_HOUR_MS, tzOff) > nowMs) return;
+    const res = buildCompleteHourPoints(pendingMin, lastLongT, nowMs, tzOff);
+    if (res.flushed.length > 0) {
+      try {
+        fs.appendFileSync(LONG_HISTORY_FILE, res.flushed.map((p) => JSON.stringify(p)).join("\n") + "\n");
+        lastLongT = res.lastLongT;
+        pendingMin = res.remaining;
+      } catch {}
+    } else {
+      pendingMin = res.remaining;
+    }
+  };
+  flushLongHours(startNowMs);
+  let lastCompDate = localDateKey(startNowMs);
 
   startTemps();
   const staticInfo = collectStaticInfo();
@@ -1458,11 +1790,22 @@ async function runRecord() {
 
   let appended = HISTORY_LIMIT;
   let bucket = null;
+  let wasIdle = false;
   while (true) {
-    if (shouldExitRecorder()) break;
+    const exitReason = getRecorderExitReason();
+    if (exitReason === "expired") {
+      removeAutostart();
+      break;
+    }
+    if (exitReason === "version") break;
+
+    const isIdle = fs.existsSync(HEARTBEAT_FILE) && getHeartbeatAgeMs() > IDLE_HEARTBEAT_MS;
+    if (wasIdle && !isIdle) prev.tickCount = 0;
+    wasIdle = isIdle;
+
     const loopStart = Date.now();
-    const includeProcs = prev.tickCount % 2 === 0;
-    const { slim, full, next } = collectSample(staticInfo, hwPorts, prev, includeProcs);
+    const includeProcs = isIdle ? true : prev.tickCount % 2 === 0;
+    const { slim, full, next } = collectSample(staticInfo, hwPorts, prev, includeProcs, isIdle);
     prev = next;
     const slimB64 = encodeAsciiBase64(JSON.stringify(slim));
     const fullB64 = includeProcs ? encodeAsciiBase64(JSON.stringify(full)) : slimB64;
@@ -1494,14 +1837,41 @@ async function runRecord() {
           histLines = kept.length;
         }
       } catch {}
+      if (point.t > lastLongT) {
+        pendingMin.push(point);
+        flushLongHours(slim.t);
+      }
       bucket = createMinuteBucket(bKey);
     } else if (!bucket) {
       bucket = createMinuteBucket(bKey);
     }
     addSampleToBucket(bucket, slim);
 
-    const wait = INTERVAL_MS - (Date.now() - loopStart);
-    if (wait > 0) await sleep(wait);
+    const todayKey = localDateKey(slim.t);
+    if (todayKey !== lastCompDate) {
+      lastCompDate = todayKey;
+      compactLongHistoryFile(slim.t);
+    }
+
+    const targetMs = isIdle ? IDLE_INTERVAL_MS : INTERVAL_MS;
+    let wait = targetMs - (Date.now() - loopStart);
+    if (wait > 0) {
+      if (isIdle) {
+        while (wait > 0) {
+          await sleep(Math.min(1000, wait));
+          if (!fs.existsSync(HEARTBEAT_FILE) || getHeartbeatAgeMs() <= IDLE_HEARTBEAT_MS) {
+            const remActive = INTERVAL_MS - (Date.now() - loopStart);
+            if (remActive > 0) await sleep(remActive);
+            break;
+          }
+          const installedVersion = readTextSafe(VERSION_FILE).trim();
+          if (installedVersion && installedVersion !== SCRIPT_VERSION) break;
+          wait = targetMs - (Date.now() - loopStart);
+        }
+      } else {
+        await sleep(wait);
+      }
+    }
   }
 }
 
@@ -1538,14 +1908,22 @@ async function runView(scriptPath) {
   }
   const rawHist = parseHistoryLog(readTextSafe(HISTORY_FILE));
   try { lastHistSize = fs.statSync(HISTORY_FILE).size; } catch { lastHistSize = 0; }
+  const viewNowMs = Date.now();
+  const cutoff24h = viewNowMs - 24 * 60 * 60 * 1000;
+  let first24hT = null;
   for (const pt of rawHist) {
     if (pt.t > lastHistT) lastHistT = pt.t;
+    if (pt.t >= cutoff24h && pt.t <= viewNowMs + 120000 && (first24hT === null || pt.t < first24hT)) {
+      first24hT = pt.t;
+    }
   }
-  const histChunks = buildHistoryChunks(rawHist, Date.now());
+  const histChunks = buildHistoryChunks(rawHist, viewNowMs);
   const payload = compactConnectPayload(initial, histChunks);
+  const longChunks = buildLongHistoryChunks(parseHistoryLog(readTextSafe(LONG_HISTORY_FILE)), first24hT, viewNowMs);
   for (const b64 of payload.live) emitFrame(b64);
   if (initial.length > 0) lastT = initial[initial.length - 1].t;
   for (const b64 of payload.history) emitFrame(b64);
+  for (const b64 of longChunks) emitFrame(b64);
 
   let lastHb = Date.now();
   let lastNewFrame = Date.now();
@@ -1605,7 +1983,7 @@ if (isMain) {
     void runView(currentFile);
   } else {
     // The temperature helper's pipe would otherwise keep a stopped recorder alive.
-    void runRecord().then(() => process.exit(0));
+    void runRecord(currentFile).then(() => process.exit(0));
   }
 }
 `;

@@ -1,9 +1,13 @@
 // Live system stats recorder/viewer scripts, probe/install bootstrap builders, and base64 frame codec.
 import {
+  buildCompleteHourPoints,
   buildHistoryChunks,
+  buildLongHistoryChunks,
+  buildMacosLaunchAgentPlist,
   buildMacosSystemMonitorScript as buildMacosScriptWithVersion,
   compactBackfillFrames,
   compactConnectPayload,
+  compactLongHistory,
   computeCpuUsage,
   computeMacosNet,
   parseDfVolumes,
@@ -33,9 +37,13 @@ import {
 } from "./systemMonitorMacos.ts";
 
 export {
+  buildCompleteHourPoints,
   buildHistoryChunks,
+  buildLongHistoryChunks,
+  buildMacosLaunchAgentPlist,
   compactBackfillFrames,
   compactConnectPayload,
+  compactLongHistory,
   computeCpuUsage,
   computeMacosNet,
   parseDfVolumes,
@@ -64,7 +72,7 @@ export {
   type WireHistoryPoint,
 };
 
-export const SYSTEM_MONITOR_SCRIPT_VERSION = "6";
+export const SYSTEM_MONITOR_SCRIPT_VERSION = "7";
 const SYSTEM_MONITOR_DEFAULT_INTERVAL_MS = 2_000;
 const SYSTEM_MONITOR_DEFAULT_HISTORY = 90;
 const SYSTEM_MONITOR_INSTALL_MARKER = "@@SM-INSTALL@@";
@@ -244,9 +252,18 @@ const WINDOWS_SYSTEM_MONITOR_SCRIPT = String.raw`param([string]$Mode = 'record')
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
 $intervalMs = __INTERVAL_MS__
+$idleIntervalMs = 10000
+$idleHbMs = 15000.0
+$hbMaxAgeMs = 2592000000.0
 $history = __HISTORY__
 $histLogMax = 1440
 $histLogTrim = 1584
+$longHourMs = [int64]3600000
+$longSixHourMs = [int64]21600000
+$longDayMs = [int64]86400000
+$long7dMs = [int64]604800000
+$long31dMs = [int64]2678400000
+$long184dMs = [int64]15897600000
 $scriptVersion = '__VERSION__'
 $dir = [IO.Path]::Combine($env:USERPROFILE, '.glasscode', 'system-monitor')
 [IO.Directory]::CreateDirectory($dir) | Out-Null
@@ -255,6 +272,7 @@ $verFile = [IO.Path]::Combine($dir, 'version')
 $frmFile = [IO.Path]::Combine($dir, 'frames.log')
 $latFile = [IO.Path]::Combine($dir, 'latest.b64')
 $hstFile = [IO.Path]::Combine($dir, 'history.log')
+$longFile = [IO.Path]::Combine($dir, 'history-long.log')
 $pidFile = [IO.Path]::Combine($dir, 'recorder.pid')
 $hbFile = [IO.Path]::Combine($dir, 'viewer.heartbeat')
 $utf8 = New-Object Text.UTF8Encoding($false)
@@ -273,6 +291,21 @@ function Write-Atomic($p, $t) {
   try { [IO.File]::Move($tmp, $p) } catch {}
 }
 
+function Write-AtomicSafe($p, $t) {
+  $tmp = "$p.$PID.tmp"
+  try {
+    [IO.File]::WriteAllText($tmp, $t, $utf8)
+    for ($i = 0; $i -lt 4; $i++) {
+      try {
+        if ([IO.File]::Exists($p)) { [IO.File]::Replace($tmp, $p, [NullString]::Value, $true) } else { [IO.File]::Move($tmp, $p) }
+        return $true
+      } catch { Start-Sleep -Milliseconds 25 }
+    }
+  } catch {}
+  try { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } } catch {}
+  return $false
+}
+
 function Read-Text($p) {
   if (-not [IO.File]::Exists($p)) { return '' }
   try {
@@ -289,6 +322,46 @@ function Read-Lines($p) {
 }
 
 function Touch-Hb { Write-Atomic $hbFile ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()) }
+
+function Get-HbAgeMs {
+  if (-not [IO.File]::Exists($hbFile)) { return [double]0 }
+  try { return [math]::Max([double]0, ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($hbFile)).TotalMilliseconds) } catch { return [double]0 }
+}
+
+function Get-TzOffsetMs {
+  return [int64][TimeZoneInfo]::Local.GetUtcOffset([DateTimeOffset]::Now).TotalMilliseconds
+}
+
+function Get-LongBucketKey($t, $sizeMs, $tzOff) {
+  return [int64][math]::Floor(([double]([int64]$t - 1 + [int64]$tzOff)) / [double]$sizeMs)
+}
+
+function Get-LongBucketEnd($key, $sizeMs, $tzOff) {
+  return ([int64]$key + 1) * [int64]$sizeMs - [int64]$tzOff
+}
+
+function Register-Autostart {
+  if ($env:GLASSCODE_MONITOR_NO_AUTOSTART -eq '1') { return }
+  try {
+    $vbsPath = [IO.Path]::Combine($dir, 'start.vbs')
+    $crlf = [string][char]13 + [char]10
+    $vbs = 'Set sh = CreateObject("WScript.Shell")' + $crlf + 'p = sh.ExpandEnvironmentStrings("%USERPROFILE%") & "\.glasscode\system-monitor\recorder.ps1"' + $crlf + 'sh.Run "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & p & """ -Mode record", 0, False' + $crlf
+    if ((Read-Text $vbsPath) -ne $vbs) { Write-AtomicSafe $vbsPath $vbs | Out-Null }
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $runVal = 'wscript.exe //B //Nologo "' + $vbsPath + '"'
+    $cur = $null
+    try { $cur = (Get-ItemProperty -Path $runKey -Name 'GlassCodeSystemMonitor' -EA 0).GlassCodeSystemMonitor } catch {}
+    if ("$cur" -ne $runVal) {
+      if (-not (Test-Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }
+      Set-ItemProperty -Path $runKey -Name 'GlassCodeSystemMonitor' -Value $runVal -Type String
+    }
+  } catch {}
+}
+
+function Unregister-Autostart {
+  if ($env:GLASSCODE_MONITOR_NO_AUTOSTART -eq '1') { return }
+  try { Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'GlassCodeSystemMonitor' -EA 0 } catch {}
+}
 
 function Parse-FrameLine($l) {
   $s = "$l".Trim()
@@ -374,35 +447,47 @@ function Parse-HistLines($lines) {
   return ,$out
 }
 
+function Get-Prop($o, $k1, $k2) {
+  if ($o -is [Collections.IDictionary]) {
+    if ($o.Contains($k1)) { return $o[$k1] }
+    if ($k2 -and $o.Contains($k2)) { return $o[$k2] }
+    return $null
+  }
+  if ($o.PSObject.Properties[$k1]) { return $o.$k1 }
+  if ($k2 -and $o.PSObject.Properties[$k2]) { return $o.$k2 }
+  return $null
+}
+
 function Norm-HistPoint($p) {
   $tp = New-Object Collections.Generic.List[object]
-  $rawP = if ($p.PSObject.Properties['p']) { @($p.p) } elseif ($p.PSObject.Properties['top']) { @($p.top) } else { @() }
+  $rawVal = Get-Prop $p 'p' 'top'
+  $rawP = if ($null -ne $rawVal) { @($rawVal) } else { @() }
   foreach ($x in $rawP) {
     if ($tp.Count -ge 3) { break }
     if ($x -is [Array] -and $x.Length -ge 3) {
       $nm = "$($x[0])"
       if ($nm.Length -gt 48) { $nm = $nm.Substring(0, 48) }
-      $tp.Add(@($nm, [math]::Round([double]$x[1], 1), [int64]$x[2]))
-    } elseif ($x -and $x.PSObject.Properties['name']) {
-      $nm = "$($x.name)"
+      $tp.Add([object[]]@($nm, [math]::Round([double]$x[1], 1), [int64]$x[2]))
+    } elseif ($x -and ($null -ne (Get-Prop $x 'name' $null))) {
+      $nm = "$(Get-Prop $x 'name' $null)"
       if ($nm.Length -gt 48) { $nm = $nm.Substring(0, 48) }
-      $tp.Add(@($nm, [math]::Round([double]$x.cpu, 1), [int64]$x.mem))
+      $tp.Add([object[]]@($nm, [math]::Round([double](Get-Prop $x 'cpu' $null), 1), [int64](Get-Prop $x 'mem' $null)))
     }
   }
-  $gv = if ($p.PSObject.Properties['g']) { $p.g } elseif ($p.PSObject.Properties['gpu']) { $p.gpu } else { $null }
-  $ctv = if ($p.PSObject.Properties['ct']) { $p.ct } elseif ($p.PSObject.Properties['cpuTemp']) { $p.cpuTemp } else { $null }
-  $gtv = if ($p.PSObject.Properties['gt']) { $p.gt } elseif ($p.PSObject.Properties['gpuTemp']) { $p.gpuTemp } else { $null }
+  $gv = Get-Prop $p 'g' 'gpu'
+  $ctv = Get-Prop $p 'ct' 'cpuTemp'
+  $gtv = Get-Prop $p 'gt' 'gpuTemp'
   return [ordered]@{
-    t = [int64]$p.t
-    c = [math]::Round([double]$(if ($p.PSObject.Properties['c']) { $p.c } else { $p.cpu }), 1)
-    m = [math]::Round([double]$(if ($p.PSObject.Properties['m']) { $p.m } else { $p.mem }), 1)
+    t = [int64](Get-Prop $p 't' $null)
+    c = [math]::Round([double](Get-Prop $p 'c' 'cpu'), 1)
+    m = [math]::Round([double](Get-Prop $p 'm' 'mem'), 1)
     g = if ($null -ne $gv) { [math]::Round([double]$gv, 1) } else { $null }
     ct = if ($null -ne $ctv) { [math]::Round([double]$ctv, 1) } else { $null }
     gt = if ($null -ne $gtv) { [math]::Round([double]$gtv, 1) } else { $null }
-    r = [int64]$(if ($p.PSObject.Properties['r']) { $p.r } else { $p.read })
-    w = [int64]$(if ($p.PSObject.Properties['w']) { $p.w } else { $p.write })
-    d = [int64]$(if ($p.PSObject.Properties['d']) { $p.d } else { $p.down })
-    u = [int64]$(if ($p.PSObject.Properties['u']) { $p.u } else { $p.up })
+    r = [int64](Get-Prop $p 'r' 'read')
+    w = [int64](Get-Prop $p 'w' 'write')
+    d = [int64](Get-Prop $p 'd' 'down')
+    u = [int64](Get-Prop $p 'u' 'up')
     p = $tp.ToArray()
   }
 }
@@ -476,6 +561,123 @@ function Build-HistChunks($rawPts, $nowMs) {
   return ,$chunks
 }
 
+function Build-CompleteHourPoints($minPts, $lastLongT, $nowMs, $tzOff) {
+  $byHour = New-Object 'Collections.Generic.SortedDictionary[int64,object]'
+  $rem = New-Object Collections.Generic.List[object]
+  foreach ($pt in $minPts) {
+    $t = [int64]$pt.t
+    if ($t -le $lastLongT) { continue }
+    $hk = Get-LongBucketKey $t $longHourMs $tzOff
+    $end = Get-LongBucketEnd $hk $longHourMs $tzOff
+    if ($end -le $nowMs -and $end -gt $lastLongT) {
+      if (-not $byHour.ContainsKey($hk)) { $byHour[$hk] = New-Object Collections.Generic.List[object] }
+      $byHour[$hk].Add($pt)
+    } elseif ($end -gt $nowMs) {
+      $rem.Add($pt)
+    }
+  }
+  $flushed = New-Object Collections.Generic.List[object]
+  $nextLast = [int64]$lastLongT
+  foreach ($kv in $byHour.GetEnumerator()) {
+    $end = Get-LongBucketEnd $kv.Key $longHourMs $tzOff
+    $avg = Avg-HistBucket $kv.Value
+    $avg['t'] = $end
+    $flushed.Add($avg)
+    if ($end -gt $nextLast) { $nextLast = $end }
+  }
+  $remSorted = New-Object Collections.Generic.List[object]
+  foreach ($rp in @($rem | Sort-Object { [int64]$_.t })) { $remSorted.Add($rp) }
+  return @{ flushed = $flushed; remaining = $remSorted; lastLongT = $nextLast }
+}
+
+function Compact-LongHist($pts, $nowMs, $tzOff) {
+  $cut184 = [int64]$nowMs - $long184dMs
+  $cut31 = [int64]$nowMs - $long31dMs
+  $cut7 = [int64]$nowMs - $long7dMs
+  $changed = $false
+  $kept = New-Object Collections.Generic.List[object]
+  $prevT = [int64]-1
+  $wasSorted = $true
+  foreach ($pt in $pts) {
+    $t = [int64]$pt.t
+    if ($t -lt $cut184) { $changed = $true; continue }
+    if ($t -lt $prevT) { $wasSorted = $false }
+    $prevT = $t
+    $kept.Add($pt)
+  }
+  if (-not $wasSorted) {
+    $sorted = New-Object Collections.Generic.List[object]
+    foreach ($sp in @($kept | Sort-Object { [int64]$_.t })) { $sorted.Add($sp) }
+    $kept = $sorted
+    $changed = $true
+  }
+  $dayB = New-Object 'Collections.Generic.SortedDictionary[int64,object]'
+  $sixB = New-Object 'Collections.Generic.SortedDictionary[int64,object]'
+  $hrPts = New-Object Collections.Generic.List[object]
+  foreach ($pt in $kept) {
+    $t = [int64]$pt.t
+    $dk = Get-LongBucketKey $t $longDayMs $tzOff
+    $dayEnd = Get-LongBucketEnd $dk $longDayMs $tzOff
+    if ($dayEnd -lt $cut31) {
+      if (-not $dayB.ContainsKey($dk)) { $dayB[$dk] = @{ end = $dayEnd; pts = (New-Object Collections.Generic.List[object]) } }
+      $dayB[$dk].pts.Add($pt)
+      continue
+    }
+    $sk = Get-LongBucketKey $t $longSixHourMs $tzOff
+    $sixEnd = Get-LongBucketEnd $sk $longSixHourMs $tzOff
+    if ($sixEnd -lt $cut7) {
+      if (-not $sixB.ContainsKey($sk)) { $sixB[$sk] = @{ end = $sixEnd; pts = (New-Object Collections.Generic.List[object]) } }
+      $sixB[$sk].pts.Add($pt)
+      continue
+    }
+    $hrPts.Add($pt)
+  }
+  $out = New-Object Collections.Generic.List[object]
+  foreach ($kv in $dayB.GetEnumerator()) {
+    $e = $kv.Value
+    if ($e.pts.Count -eq 1 -and [int64]$e.pts[0].t -eq $e.end) {
+      $out.Add($e.pts[0])
+    } else {
+      $avg = Avg-HistBucket $e.pts
+      $avg['t'] = $e.end
+      $out.Add($avg)
+      $changed = $true
+    }
+  }
+  foreach ($kv in $sixB.GetEnumerator()) {
+    $e = $kv.Value
+    if ($e.pts.Count -eq 1 -and [int64]$e.pts[0].t -eq $e.end) {
+      $out.Add($e.pts[0])
+    } else {
+      $avg = Avg-HistBucket $e.pts
+      $avg['t'] = $e.end
+      $out.Add($avg)
+      $changed = $true
+    }
+  }
+  foreach ($hp in $hrPts) { $out.Add($hp) }
+  return @{ points = $out; changed = $changed }
+}
+
+function Build-LongHistChunks($longPts, $first24hT, $nowMs) {
+  $chunks = New-Object Collections.Generic.List[string]
+  if ($longPts.Count -eq 0) { return ,$chunks }
+  $cut184 = [int64]$nowMs - $long184dMs
+  $maxT = [int64]$nowMs + 120000
+  $filtered = @($longPts | Where-Object {
+    $t = [int64]$_.t
+    $t -ge $cut184 -and $t -le $maxT -and ($null -eq $first24hT -or $t -lt [int64]$first24hT)
+  } | Sort-Object { [int64]$_.t })
+  if ($filtered.Count -eq 0) { return ,$chunks }
+  $norm = New-Object Collections.Generic.List[object]
+  foreach ($fp in $filtered) { $norm.Add((Norm-HistPoint $fp)) }
+  for ($i = 0; $i -lt $norm.Count; $i += 60) {
+    $part = $norm.GetRange($i, [math]::Min(60, $norm.Count - $i)).ToArray()
+    $chunks.Add((Encode-B64 ([ordered]@{ k = 'history'; points = $part })))
+  }
+  return ,$chunks
+}
+
 function Test-Rec {
   $raw = Read-Text $pidFile
   if (-not $raw) { return $false }
@@ -509,8 +711,15 @@ if ($Mode -eq 'view') {
   if ($init.Count -gt 0) { Write-Frame $init[$init.Count - 1][1] }
   $rawHist = Parse-HistLines (Read-Lines $hstFile)
   if ([IO.File]::Exists($hstFile)) { try { $lastHistLen = (New-Object IO.FileInfo($hstFile)).Length } catch {} }
-  foreach ($hp in $rawHist) { if ([int64]$hp.t -gt $lastHistT) { $lastHistT = [int64]$hp.t } }
-  $histChunks = Build-HistChunks $rawHist ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+  $viewNowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $cut24View = $viewNowMs - 86400000
+  $first24hT = $null
+  foreach ($hp in $rawHist) {
+    $hpt = [int64]$hp.t
+    if ($hpt -gt $lastHistT) { $lastHistT = $hpt }
+    if ($hpt -ge $cut24View -and $hpt -le ($viewNowMs + 120000) -and ($null -eq $first24hT -or $hpt -lt $first24hT)) { $first24hT = $hpt }
+  }
+  $histChunks = Build-HistChunks $rawHist $viewNowMs
   $histWire = 0
   foreach ($hc in $histChunks) { $histWire += Frame-WireLen $hc }
   $liveBudget = [math]::Max(24000, 195000 - $histWire)
@@ -547,6 +756,8 @@ if ($Mode -eq 'view') {
     $lastT = $init[$init.Count - 1][0]
   }
   foreach ($hc in $histChunks) { Write-Frame $hc }
+  $longChunks = Build-LongHistChunks (Parse-HistLines (Read-Lines $longFile)) $first24hT $viewNowMs
+  foreach ($lc in $longChunks) { Write-Frame $lc }
   $vc = [Diagnostics.Stopwatch]::StartNew()
   $lhb = $vc.ElapsedMilliseconds; $lf = $vc.ElapsedMilliseconds
   while ($true) {
@@ -586,12 +797,51 @@ if (-not $aq) { $mx.Dispose(); exit 0 }
 
 try {
   Write-Atomic $pidFile (([ordered]@{ pid = $PID; version = $scriptVersion }) | ConvertTo-Json -Compress)
-  if (-not [IO.File]::Exists($hbFile)) { Touch-Hb }
+  if ([IO.File]::Exists($hbFile)) {
+    if ((Get-HbAgeMs) -gt $hbMaxAgeMs) { Unregister-Autostart; return }
+  } else {
+    Touch-Hb
+  }
+  Register-Autostart
+
+  function Invoke-LongCompaction($nowMs) {
+    $rawL = Parse-HistLines (Read-Lines $longFile)
+    $res = Compact-LongHist $rawL $nowMs (Get-TzOffsetMs)
+    if ($res.changed) {
+      $lines = New-Object Collections.Generic.List[string]
+      foreach ($p in $res.points) { $lines.Add((Encode-Json (Norm-HistPoint $p))) }
+      $body = if ($lines.Count -gt 0) { [string]::Join($nl, $lines) + $nl } else { '' }
+      Write-AtomicSafe $longFile $body | Out-Null
+    }
+    return ,$res.points
+  }
 
   $ring = New-Object Collections.Generic.List[string]
   foreach ($e in (Parse-Frames (Read-Lines $frmFile))) { $ring.Add("$($e[0]) $($e[1])") }
   while ($ring.Count -gt $history) { $ring.RemoveAt(0) }
-  $histLines = (Parse-HistLines (Read-Lines $hstFile)).Count
+  $startNowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $initLong = Invoke-LongCompaction $startNowMs
+  $lastLongT = if ($initLong.Count -gt 0) { [int64]$initLong[$initLong.Count - 1].t } else { [int64]0 }
+  $initHist = Parse-HistLines (Read-Lines $hstFile)
+  $histLines = $initHist.Count
+  $pendingMin = New-Object Collections.Generic.List[object]
+  foreach ($hp in @($initHist | Where-Object { [int64]$_.t -gt $lastLongT } | Sort-Object { [int64]$_.t })) { $pendingMin.Add($hp) }
+  if ($pendingMin.Count -gt 0) {
+    $startTz = Get-TzOffsetMs
+    if ((Get-LongBucketEnd (Get-LongBucketKey ([int64]$pendingMin[0].t) $longHourMs $startTz) $longHourMs $startTz) -le $startNowMs) {
+      $bf = Build-CompleteHourPoints $pendingMin $lastLongT $startNowMs $startTz
+      if ($bf.flushed.Count -gt 0) {
+        try {
+          $fl = New-Object Collections.Generic.List[string]
+          foreach ($fp in $bf.flushed) { $fl.Add((Encode-Json $fp)) }
+          [IO.File]::AppendAllText($longFile, [string]::Join($nl, $fl) + $nl, $utf8)
+          $lastLongT = [int64]$bf.lastLongT
+          $pendingMin = $bf.remaining
+        } catch {}
+      } else { $pendingMin = $bf.remaining }
+    }
+  }
+  $lastCompDate = [DateTime]::Now.Date
 
   Add-Type -AssemblyName Microsoft.VisualBasic, System.Windows.Forms
   Add-Type -TypeDefinition @'
@@ -1381,6 +1631,7 @@ public static class SmMon {
 
   $vols = Get-Vols; $pCnt = 0; $pTh = $null; $pH = $null; $top = @(); $procs = @(); $compWs = $null
   $nvData = $null; $battWatts = $null; $ti = 0; $apd = $history
+  $lastSmiMs = [int64]-1; $lastBattMs = [int64]-1; $lastVolsMs = [int64]-1; $wasIdle = $false
   $bKeyCur = [int64]-1
   $bAcc = $null
 
@@ -1441,38 +1692,53 @@ public static class SmMon {
         if ($iv -and $iv -ne $scriptVersion) { break }
       }
     }
-    if (($ti % 15) -eq 0 -and [IO.File]::Exists($hbFile) -and (([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($hbFile)).TotalHours -gt 24)) { break }
+    $hbExists = [IO.File]::Exists($hbFile)
+    $hbAge = if ($hbExists) { Get-HbAgeMs } else { [double]0 }
+    if ($hbExists -and $hbAge -gt $hbMaxAgeMs) { Unregister-Autostart; break }
+    $isIdle = ($hbExists -and $hbAge -gt $idleHbMs)
+    if ($wasIdle -and -not $isIdle) { $ti = 0 }
+    $wasIdle = $isIdle
 
     $t0 = $clk.ElapsedMilliseconds
     $pdh = [SmMon]::CollectPdh()
     $memA = [SmMon]::SampleMem()
     $now = $clk.ElapsedMilliseconds
     $ems = [math]::Max(1, $now - $lTick)
+    $pw = [Windows.Forms.SystemInformation]::PowerStatus
+    $onAc = (-not $hasBatt) -or ("$($pw.PowerLineStatus)" -eq 'Online')
 
-    $includeProcs = (($ti % 2) -eq 0)
+    $includeProcs = if ($isIdle) { $true } else { (($ti % 2) -eq 0) }
     if ($includeProcs) {
       $pr = [SmMon]::SampleProcs([math]::Max(1, $now - $lPTick), $th)
       $pCnt = [int]$pr[0]; $pTh = [int]$pr[1]; $pH = [int]$pr[2]
       $compWs = if ([int64]$pr[3] -ge 0) { [int64]$pr[3] } else { $null }
       $top = $pr[4]; $procs = $pr[5]; $lPTick = $now
     }
-    if (($ti % 5) -eq 0) { $vols = Get-Vols }
-    if ($smi -and (($ti % 2) -eq 0)) {
-      $ln = [SmMon]::QuerySmi($smi)
-      if ($ln) {
-        $p = $ln -split ',\s*'
-        $mu = To-Num $p[3]; $mt = To-Num $p[4]
-        $dv = if ($p.Length -gt 9 -and $p[9] -and $p[9] -notmatch 'N/A') { $p[9].Trim() } else { $null }
-        $nvData = @{
-          name = $p[0].Trim(); util = To-Num $p[1]; memUtil = To-Num $p[2]
-          memUsed = if ($null -ne $mu) { [int64]($mu * 1MB) } else { $null }
-          memTotal = if ($null -ne $mt) { [int64]($mt * 1MB) } else { $null }
-          temp = To-Num $p[5]; power = To-Num $p[6]; powerLimit = To-Num $p[7]
-          clockMhz = To-Num $p[8]; driver = $dv
-        }
-      } else { $nvData = $null }
+    $doVols = if ($isIdle) { $lastVolsMs -lt 0 -or ($now - $lastVolsMs) -ge 60000 } else { (($ti % 5) -eq 0) }
+    if ($doVols) { $vols = Get-Vols; $lastVolsMs = $now }
+    if ($smi) {
+      $doSmi = if ($isIdle) { $onAc -and ($lastSmiMs -lt 0 -or ($now - $lastSmiMs) -ge 60000) } else { (($ti % 2) -eq 0) }
+      if ($doSmi) {
+        $ln = [SmMon]::QuerySmi($smi)
+        $lastSmiMs = $now
+        if ($ln) {
+          $p = $ln -split ',\s*'
+          $mu = To-Num $p[3]; $mt = To-Num $p[4]
+          $dv = if ($p.Length -gt 9 -and $p[9] -and $p[9] -notmatch 'N/A') { $p[9].Trim() } else { $null }
+          $nvData = @{
+            name = $p[0].Trim(); util = To-Num $p[1]; memUtil = To-Num $p[2]
+            memUsed = if ($null -ne $mu) { [int64]($mu * 1MB) } else { $null }
+            memTotal = if ($null -ne $mt) { [int64]($mt * 1MB) } else { $null }
+            temp = To-Num $p[5]; power = To-Num $p[6]; powerLimit = To-Num $p[7]
+            clockMhz = To-Num $p[8]; driver = $dv
+          }
+        } else { $nvData = $null }
+      } elseif ($isIdle) {
+        $nvData = $null
+      }
     }
-    if ($hasBatt -and (($ti % 5) -eq 0)) {
+    $doBatt = $hasBatt -and $(if ($isIdle) { $lastBattMs -lt 0 -or ($now - $lastBattMs) -ge 60000 } else { (($ti % 5) -eq 0) })
+    if ($doBatt) {
       $bw = $null
       if ($cim) {
         $bs = @(Get-CimInstance -CimSession $cim -Namespace root\wmi BatteryStatus)[0]
@@ -1487,6 +1753,7 @@ public static class SmMon {
         if ($bi -and $bi[0] -ne 0 -and $bi[4] -ne [int]::MinValue) { $bw = [math]::Round($bi[4] / 1000.0, 1) }
       }
       $battWatts = $bw
+      $lastBattMs = $now
     }
     $ti++
 
@@ -1578,7 +1845,6 @@ public static class SmMon {
       $gpusFull.Insert(0, $gf); $gpusSlim.Insert(0, $gf)
     }
 
-    $pw = [Windows.Forms.SystemInformation]::PowerStatus
     $battObj = $null
     if ($pw.BatteryChargeStatus -ne 'NoSystemBattery') {
       $chg = ("$($pw.PowerLineStatus)" -eq 'Online')
@@ -1656,6 +1922,22 @@ public static class SmMon {
           $histLines = $kl.Count
         }
       } catch {}
+      if ([int64]$hPt['t'] -gt $lastLongT) {
+        $pendingMin.Add($hPt)
+        $tzOff = Get-TzOffsetMs
+        if ((Get-LongBucketEnd (Get-LongBucketKey ([int64]$pendingMin[0].t) $longHourMs $tzOff) $longHourMs $tzOff) -le $ts) {
+          $flRes = Build-CompleteHourPoints $pendingMin $lastLongT $ts $tzOff
+          if ($flRes.flushed.Count -gt 0) {
+            try {
+              $fl = New-Object Collections.Generic.List[string]
+              foreach ($fp in $flRes.flushed) { $fl.Add(([SmMon]::ToJson($fp))) }
+              [IO.File]::AppendAllText($longFile, [string]::Join($nl, $fl) + $nl, $utf8)
+              $lastLongT = [int64]$flRes.lastLongT
+              $pendingMin = $flRes.remaining
+            } catch {}
+          } else { $pendingMin = $flRes.remaining }
+        }
+      }
       $bAcc = New-Bucket $bk; $bKeyCur = $bk
     } elseif ($null -eq $bAcc) {
       $bAcc = New-Bucket $bk; $bKeyCur = $bk
@@ -1665,9 +1947,34 @@ public static class SmMon {
     $gTp0 = if ($gpusSlim.Count -gt 0) { $gpusSlim[0]['temp'] } else { $null }
     Add-Bucket $bAcc $cTot $mPct $gUt0 $tz $gTp0 $dkR $dkW $netDown $netUp $top
 
+    $today = [DateTime]::Now.Date
+    if ($today -ne $lastCompDate) {
+      $lastCompDate = $today
+      Invoke-LongCompaction $ts | Out-Null
+    }
+
     $lTick = $now
-    $w = $intervalMs - ($clk.ElapsedMilliseconds - $t0)
-    if ($w -gt 0) { Start-Sleep -Milliseconds $w }
+    $targetMs = if ($isIdle) { $idleIntervalMs } else { $intervalMs }
+    $w = $targetMs - ($clk.ElapsedMilliseconds - $t0)
+    if ($w -gt 0) {
+      if ($isIdle) {
+        while ($w -gt 0) {
+          Start-Sleep -Milliseconds ([math]::Min(1000, $w))
+          if (-not [IO.File]::Exists($hbFile) -or (Get-HbAgeMs) -le $idleHbMs) {
+            $remAct = $intervalMs - ($clk.ElapsedMilliseconds - $t0)
+            if ($remAct -gt 0) { Start-Sleep -Milliseconds $remAct }
+            break
+          }
+          if ([IO.File]::Exists($verFile)) {
+            $vm2 = [IO.File]::GetLastWriteTimeUtc($verFile).Ticks
+            if ($vm2 -ne $verMtime) { break }
+          }
+          $w = $targetMs - ($clk.ElapsedMilliseconds - $t0)
+        }
+      } else {
+        Start-Sleep -Milliseconds $w
+      }
+    }
   }
 } finally {
   try { [SmMon]::ClosePdh() } catch {}

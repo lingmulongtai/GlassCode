@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildCompleteHourPoints,
   buildHistoryChunks,
+  buildLongHistoryChunks,
+  buildMacosLaunchAgentPlist,
   buildMacosSystemMonitorScript,
   buildSystemMonitorBootstrapChunks,
   buildSystemMonitorInstallChunks,
@@ -9,6 +12,7 @@ import {
   buildWindowsSystemMonitorScript,
   compactBackfillFrames,
   compactConnectPayload,
+  compactLongHistory,
   computeCpuUsage,
   computeMacosNet,
   detectSystemMonitorMarker,
@@ -255,7 +259,7 @@ describe("systemMonitor", () => {
   });
 
   it("builds short Windows and macOS install chunks within ConPTY line limits and round-trips script", () => {
-    expect(SYSTEM_MONITOR_SCRIPT_VERSION).toBe("6");
+    expect(SYSTEM_MONITOR_SCRIPT_VERSION).toBe("7");
 
     const winChunks = buildSystemMonitorBootstrapChunks(2_000);
     expect(winChunks.length).toBeGreaterThan(5);
@@ -814,5 +818,176 @@ describe("systemMonitor macOS parsers", () => {
       mod.parseSwapUsage("vm.swapusage: total = 1024.00M  used = 256.00M  free = 768.00M"),
     ).toBe(256 * 1024 ** 2);
     expect(mod.parsePsGroups("  10 12.0 1024 node\n", 4).processes).toBe(1);
+  });
+
+  it("compacts long history across 1h/6h/1d tiers with idempotence and never merges straddling buckets", () => {
+    const HOUR = 3_600_000;
+    const DAY = 24 * HOUR;
+    const tzOffsetMs = 9 * HOUR; // UTC+9
+    // Local time 2026-07-15 15:00+09:00 -> UTC 2026-07-15 06:00Z.
+    const localMidnightNow = Date.UTC(2026, 6, 15, 0, 0, 0) - tzOffsetMs;
+    const nowMs = localMidnightNow + 15 * HOUR;
+    const mk = (t: number, c: number) => ({
+      t,
+      c,
+      m: 50,
+      g: c,
+      ct: 60,
+      gt: 50,
+      r: 1000,
+      w: 500,
+      d: 2000,
+      u: 1000,
+      p: [["node", c / 2, 100_000_000]] as const,
+    });
+
+    // 1) Older than 184d -> dropped.
+    const tooOld = mk(nowMs - 185 * DAY, 10);
+
+    // 2) Day wholly older than 31d (33 days ago local): 4 six-hour points -> merges into 1 daily point at local midnight.
+    const day33Start = localMidnightNow - 33 * DAY;
+    const day33Pts = [6, 12, 18, 24].map((h, i) => mk(day33Start + h * HOUR, 10 + i * 10));
+
+    // 3) Day straddling 31d cutoff (31 days ago local: 00:00..24:00, cutoff is 15:00):
+    //    dayEnd = localMidnightNow - 30d > cut31 (localMidnightNow - 31d + 15h) -> must NOT merge to 1 day!
+    //    Its 6h buckets (ending at 06, 12, 18, 24) are all < cut7 -> stay as 4 six-hour points.
+    const day31Start = localMidnightNow - 31 * DAY;
+    const straddle31Pts = [6, 12, 18, 24].map((h) => mk(day31Start + h * HOUR, 30));
+
+    // 4) 6h bucket wholly older than 7d (7 days ago local 06:00..12:00, end 12:00 < cutoff 15:00):
+    //    6 hourly points -> merges into one 6h point at 12:00.
+    const day7Start = localMidnightNow - 7 * DAY;
+    const whole6hPts = [7, 8, 9, 10, 11, 12].map((h) => mk(day7Start + h * HOUR, 20));
+
+    // 5) 6h bucket straddling 7d cutoff (7 days ago local 12:00..18:00, end 18:00 > cutoff 15:00):
+    //    hourly points at 13, 14, 15, 16, 17, 18 -> must NOT merge even though 13 & 14 < cutoff!
+    const straddle7Pts = [13, 14, 15, 16, 17, 18].map((h) => mk(day7Start + h * HOUR, 40));
+
+    // 6) Recent hourly point (2 days ago) -> untouched.
+    const recentPt = mk(localMidnightNow - 2 * DAY + 10 * HOUR, 55);
+
+    const input = [tooOld, ...day33Pts, ...straddle31Pts, ...whole6hPts, ...straddle7Pts, recentPt];
+    const first = compactLongHistory(input, nowMs, tzOffsetMs);
+    expect(first.changed).toBe(true);
+
+    // Expect: 1 daily (day33) + 4 six-hour (day31 straddling) + 1 six-hour (day7 06..12) + 6 hourly (day7 12..18 straddling) + 1 recent = 13.
+    expect(first.points).toHaveLength(13);
+    expect(first.points[0]!.t).toBe(day33Start + 24 * HOUR);
+    expect(first.points[0]!.c).toBe(25);
+    expect(first.points.slice(1, 5).map((p) => p.t)).toEqual([
+      day31Start + 6 * HOUR,
+      day31Start + 12 * HOUR,
+      day31Start + 18 * HOUR,
+      day31Start + 24 * HOUR,
+    ]);
+    expect(first.points[5]!.t).toBe(day7Start + 12 * HOUR);
+    expect(first.points[5]!.c).toBe(20);
+    expect(first.points.slice(6, 12).map((p) => p.t)).toEqual(
+      [13, 14, 15, 16, 17, 18].map((h) => day7Start + h * HOUR),
+    );
+    expect(first.points[12]!.t).toBe(recentPt.t);
+
+    // Idempotence: running compaction again at the same timestamp changes nothing.
+    const second = compactLongHistory(first.points, nowMs, tzOffsetMs);
+    expect(second.changed).toBe(false);
+    expect(second.points).toEqual(first.points);
+  });
+
+  it("backfills complete (including partly recorded) hours after restart and keeps the current hour pending", () => {
+    const HOUR = 3_600_000;
+    const MIN = 60_000;
+    const tzOffsetMs = 9 * HOUR;
+    const hour10End = Date.UTC(2026, 6, 15, 10, 0, 0) - tzOffsetMs;
+    const nowMs = hour10End + 2 * HOUR + 15 * MIN; // 12:15 local
+    const mk = (t: number, c: number) => ({
+      t,
+      c,
+      m: 40,
+      g: null,
+      ct: 55,
+      gt: null,
+      r: 0,
+      w: 0,
+      d: 0,
+      u: 0,
+      p: [["node", c, 100]] as const,
+    });
+
+    const minutePoints = [
+      // Already in history-long.log (t <= lastLongT) -> skipped
+      mk(hour10End - 10 * MIN, 99),
+      mk(hour10End, 99),
+      // Partly recorded hour 10:00..11:00 (only 3 minutes) -> complete at 12:15!
+      mk(hour10End + 10 * MIN, 10),
+      mk(hour10End + 20 * MIN, 20),
+      mk(hour10End + 30 * MIN, 30),
+      // Complete hour 11:00..12:00 closing right at 12:00 -> complete!
+      mk(hour10End + HOUR + 59 * MIN, 40),
+      mk(hour10End + 2 * HOUR, 60),
+      // Current in-progress hour 12:00..13:00 -> stays pending
+      mk(hour10End + 2 * HOUR + 5 * MIN, 70),
+      mk(hour10End + 2 * HOUR + 10 * MIN, 80),
+    ];
+
+    const res = buildCompleteHourPoints(minutePoints, hour10End, nowMs, tzOffsetMs);
+    expect(res.flushed.map((p) => [p.t, p.c])).toEqual([
+      [hour10End + HOUR, 20],
+      [hour10End + 2 * HOUR, 50],
+    ]);
+    expect(res.lastLongT).toBe(hour10End + 2 * HOUR);
+    expect(res.remaining.map((p) => p.t)).toEqual([
+      hour10End + 2 * HOUR + 5 * MIN,
+      hour10End + 2 * HOUR + 10 * MIN,
+    ]);
+  });
+
+  it("chunks long history strictly older than the 24h history without overlap and caps chunks at 60 points", () => {
+    const HOUR = 3_600_000;
+    const nowMs = Date.UTC(2026, 6, 15, 12, 0, 0);
+    const first24hT = nowMs - 24 * HOUR;
+    const longPts = Array.from({ length: 130 }, (_, i) => ({
+      t: first24hT - (125 - i) * HOUR, // 125 older than first24hT, 5 at/newer than first24hT
+      c: 20,
+      m: 50,
+      g: null,
+      ct: null,
+      gt: null,
+      r: 0,
+      w: 0,
+      d: 0,
+      u: 0,
+      p: [] as const,
+    }));
+
+    const chunks = buildLongHistoryChunks(longPts, first24hT, nowMs);
+    expect(chunks.length).toBe(3); // 60 + 60 + 5 = 125
+    const decoded = extractSystemMonitorSamples(
+      chunks.map((c) => `@@SM:\n${c}\n:MS@@\n`).join(""),
+    ).history;
+    expect(decoded).toHaveLength(125);
+    expect(decoded.every((p) => p.t < first24hT)).toBe(true);
+  });
+
+  it("builds XML-escaped macOS LaunchAgent plists with Electron env only when needed and no KeepAlive", () => {
+    const nodePlist = buildMacosLaunchAgentPlist(
+      "/usr/local/bin/node",
+      "/Users/A&B's <Mac>/.glasscode/system-monitor/recorder.mjs",
+      false,
+    );
+    expect(nodePlist).toContain("<key>RunAtLoad</key>");
+    expect(nodePlist).toContain("<string>Background</string>");
+    expect(nodePlist).toContain(
+      "<string>/Users/A&amp;B&apos;s &lt;Mac&gt;/.glasscode/system-monitor/recorder.mjs</string>",
+    );
+    expect(nodePlist).not.toContain("ELECTRON_RUN_AS_NODE");
+    expect(nodePlist).not.toContain("KeepAlive");
+
+    const electronPlist = buildMacosLaunchAgentPlist(
+      "/Applications/T3 Code.app/Contents/MacOS/T3 Code",
+      "/Users/test/.glasscode/system-monitor/recorder.mjs",
+      true,
+    );
+    expect(electronPlist).toContain("<key>ELECTRON_RUN_AS_NODE</key>");
+    expect(electronPlist).not.toContain("KeepAlive");
   });
 });
