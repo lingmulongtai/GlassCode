@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.45"
+            VERSION="2.4.46"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -387,9 +387,14 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **System Monitor No Longer Crashes**: Opening Usage → System closed the app when the computer had slept, restarted or just updated its recorder. Live charts now leave out readings from before such a gap.
+          - **Glowing Effort Composer & Custom Effort Colors**: The closed composer now shows the active model name alongside a multi-color gradient border and soft halftone dot aura matched to your effort level, staying animated at the top effort level, in Ultracode (rainbow) and in Fast mode (gold). Turn composer coloring on or off and customize the four effort stops or pick from six presets in **Settings → Appearance → Composer**.
+          - **Live Activity Pill Above the Composer**: While an agent works, the floating status pill shows what it is doing (*Thinking*, *Searching*, *Planning*, *Running command*, *Editing files*, *Working*) on a phase-matched animated AGSL shader with a tiny origami cat perched on the edge.
+          - **Voice-Reactive Glow, Movable Dictation Window & Taller Waveforms**: Dictation surfaces pulse with an audio-reactive Liquid Glass glow at the bottom, waveforms are taller and easier to read, and the off-screen dictation pill can be dragged, resized, docked left or right (remembered across launches), and confirms **Sent** once your message actually reaches the computer. You can also open attached images while dictating.
+          - **GlassCode Image Viewer & Fast Floating Device Preview**: Full-screen image previews now use GlassCode's Liquid Glass header, share/download menu, and zoom/swipe-to-close transitions; Android device previews open in a draggable, pinch-resizable floating PiP window with faster first-frame startup and zero reload when maximizing.
+          - **New Chats Without a Project & Dark Glass Polish**: New chats start clean without a project by default with a time-of-day greeting, simple view, and configurable defaults in **Settings → Chat**; dark menus, dialogs, picker cards, and chats with embedded charts or web views keep consistent dark Liquid Glass contrast, and floating subagent/device pills and tab drags are aligned and smoother.
 
           ### Earlier Releases
+          - **System Monitor No Longer Crashes**: Opening Usage → System closed the app when the computer had slept, restarted or just updated its recorder. Live charts now leave out readings from before such a gap.
           - **System Monitor, Half-Year History & Math in Chat**: Usage → System is a full task manager for your Windows PC or Mac, with live charts, a searchable process list and up to half a year of history; it adds a small background recorder to the computer's login items (\`GlassCodeSystemMonitor\` in Task Manager → Startup apps on Windows, a LaunchAgent on macOS) that removes itself after 30 days without a viewer, so update every device you use; formulas in chat render as real math; tabs stay where you tap.
           - **Liquid Glass Motion, Configurable Widgets & Tablet Layout**: Every glass menu, sheet, dialog, toast and the composer now moves as real glass that refracts what is under it (menus grow out of their button, sheets refract the chat, the composer grows line by line); switches, sliders and tabs get liquid thumbs; the Usage and Agents widgets show live data again at any size from 1×1 to 4×4 with a per-widget Settings screen from the long-press menu; tablets get seamless split headers, a resizable sidebar and section navigation for GitHub and Usage.
           - **Changelog, In-App Actions Runs & Real Glass**: The update sheet shows what's in the new version and stays open while it downloads, the first launch after an update shows what's new, and Settings → About keeps the release notes; GitHub Actions run links from chat open inside the app with live job status and a re-run for failed jobs; the composer glass refracts the chat under it, voice model pickers and environment cards become Liquid Glass, and the app is dark mode only.
