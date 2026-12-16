@@ -613,6 +613,24 @@ describe("resolveNewTaskScratchTarget", () => {
     ).toEqual({ kind: "draft", project: serverScratch });
   });
 
+  it("reuses another machine's scratch project when every machine is offline", () => {
+    const serverScratch = makeProject("scratch-srv", "server", {
+      workspaceRoot: "/scratch/server",
+    });
+    expect(
+      resolveNewTaskScratchTarget({
+        environments: [
+          { environmentId: macId, connectionState: "offline" },
+          { environmentId: serverId, connectionState: "offline" },
+        ],
+        serverConfigs: configs,
+        projects: [serverScratch],
+        preferredEnvironmentId: null,
+        lastUsedEnvironmentId: null,
+      }),
+    ).toEqual({ kind: "draft", project: serverScratch });
+  });
+
   it("opens the project picker when no machine offers scratch", () => {
     expect(
       resolveNewTaskScratchTarget({

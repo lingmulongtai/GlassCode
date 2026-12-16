@@ -136,13 +136,18 @@ export function resolveNewTaskScratchTarget(input: {
   });
   if (!option) return { kind: "pick" };
 
-  const scratchRoot = input.serverConfigs.get(option.environmentId)?.scratchWorkspaceRoot;
-  const existing = input.projects.find(
+  const scratchProjects = input.projects.filter(
     (project) =>
-      project.environmentId === option.environmentId &&
       project.archivedAt == null &&
-      isScratchProject(project, scratchRoot),
+      isScratchProject(
+        project,
+        input.serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot,
+      ),
   );
+  // Offline, a new scratch project cannot be created, so any computer that already has one wins.
+  const existing =
+    scratchProjects.find((project) => project.environmentId === option.environmentId) ??
+    (option.ready ? undefined : scratchProjects[0]);
   if (existing) return { kind: "draft", project: existing };
   return { kind: "openScratch", environmentId: option.environmentId };
 }
