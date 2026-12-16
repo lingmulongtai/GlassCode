@@ -2,20 +2,23 @@ import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { createContext, useContext, useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { Modal, View } from "react-native";
-import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
 import { useMediaActions } from "../../state/mediaActions";
+import type { MediaActionsSource } from "../../lib/mediaActionsSource";
+import { AndroidImageViewer } from "./AndroidImageViewer.android";
 import type {
+  FilePreviewImage,
   FilePreviewImages,
   FilePreviewModalProps,
   FilePreviewViewerProps,
   ResolvedFilePreviewDocument,
 } from "./FilePreviewModal.types";
 import { FilePreviewSession } from "./FilePreviewSession";
+import { formatGalleryPosition } from "./imageViewerGeometry";
 import { MediaPreviewHeader } from "../MediaPreviewHeader";
 
 export type {
@@ -133,43 +136,64 @@ type ImagePreviewProps = {
   readonly onRequestClose: () => void;
 };
 
-const ImagePreviewContext = createContext<
-  (ImagePreviewProps & { readonly getSaveImageSignal: () => AbortSignal }) | null
->(null);
-
-// Keyed by page so swiping away clears the busy state and aborts pending share preparation.
-function ImagePreviewHeader(header: { readonly imageIndex: number }) {
-  return <ImagePreviewPageHeader key={header.imageIndex} imageIndex={header.imageIndex} />;
-}
-
-function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
-  const props = useContext(ImagePreviewContext)!;
-  const source = props.source.images[header.imageIndex];
+function ImagePreviewHeaderWithActions(props: {
+  readonly title: string;
+  readonly actionsSource: MediaActionsSource;
+  readonly galleryPosition: string | null;
+  readonly topInset: number;
+  readonly onClose: () => void;
+  readonly onOpenFile: () => void;
+  readonly getSaveImageSignal: () => AbortSignal;
+}) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
-  const mediaActions = useMediaActions(source?.actionsSource, props.onRequestClose, {
+  const mediaActions = useMediaActions(props.actionsSource, props.onOpenFile, {
     getSaveImageSignal: props.getSaveImageSignal,
   });
   return (
-    <View className="bg-black/70" style={{ paddingTop: insets.top }}>
-      <MediaPreviewHeader
-        title={source?.name ?? gt("Image")}
-        media={mediaActions}
-        closeAccessibilityLabel={gt("Close image")}
-        onClose={props.onRequestClose}
-      />
-    </View>
+    <MediaPreviewHeader
+      title={props.title}
+      media={mediaActions}
+      galleryPosition={props.galleryPosition}
+      closeAccessibilityLabel={gt("Close image")}
+      onClose={props.onClose}
+      topInset={props.topInset}
+    />
   );
 }
 
-// Images still resolving show the viewer's loading page, and remount by key once their URL arrives.
-function imageViewingProps(source: FilePreviewImages) {
-  return {
-    images: source.images.map((image) => (image.uri ? { uri: image.uri } : {})),
-    keyExtractor: (_: unknown, index: number) => source.images[index]?.uri ?? `pending:${index}`,
-    // Stays fixed: react-native-image-viewing remounts the Modal and replays its fade when it changes.
-    imageIndex: source.selectedIndex,
-  };
+// Keyed by page so swiping away clears the busy state and aborts pending share preparation.
+function ImagePreviewPageHeader(props: {
+  readonly image: FilePreviewImage | undefined;
+  readonly galleryPosition: string | null;
+  readonly onClose: () => void;
+  readonly onOpenFile: () => void;
+  readonly getSaveImageSignal: () => AbortSignal;
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const title = props.image?.name ?? gt("Image");
+  if (props.image?.actionsSource) {
+    return (
+      <ImagePreviewHeaderWithActions
+        title={title}
+        actionsSource={props.image.actionsSource}
+        galleryPosition={props.galleryPosition}
+        topInset={insets.top}
+        onClose={props.onClose}
+        onOpenFile={props.onOpenFile}
+        getSaveImageSignal={props.getSaveImageSignal}
+      />
+    );
+  }
+  return (
+    <MediaPreviewHeader
+      title={title}
+      galleryPosition={props.galleryPosition}
+      closeAccessibilityLabel={gt("Close image")}
+      onClose={props.onClose}
+      topInset={insets.top}
+    />
+  );
 }
 
 function ImagePreview(props: ImagePreviewProps) {
@@ -189,37 +213,36 @@ function ImagePreview(props: ImagePreviewProps) {
     [],
   );
   return (
-    <ImagePreviewContext value={{ ...props, getSaveImageSignal }}>
-      <ImageViewing
-        {...imageViewingProps(props.source)}
-        visible
-        presentationStyle="fullScreen"
-        onRequestClose={props.onRequestClose}
-        swipeToCloseEnabled={false}
-        doubleTapToZoomEnabled
-        HeaderComponent={ImagePreviewHeader}
-      />
-    </ImagePreviewContext>
+    <AndroidImageViewer
+      source={props.source}
+      onRequestClose={props.onRequestClose}
+      renderHeader={({ imageIndex, total, onClose }) => (
+        <ImagePreviewPageHeader
+          key={imageIndex}
+          image={props.source.images[imageIndex]}
+          galleryPosition={formatGalleryPosition(imageIndex, total)}
+          onClose={onClose}
+          onOpenFile={props.onRequestClose}
+          getSaveImageSignal={getSaveImageSignal}
+        />
+      )}
+    />
   );
+}
+
+function filterVisibleImages(source: FilePreviewImages): FilePreviewImages {
+  const selected = source.images[source.selectedIndex];
+  const images = source.images.filter((image) => !image.failed);
+  const index = selected ? images.indexOf(selected) : -1;
+  return { ...source, images, selectedIndex: Math.max(0, index) };
 }
 
 function AndroidFilePreview(props: FilePreviewViewerProps) {
   const { source } = props;
   if (source.kind === "pdf") return <PdfDocumentPreview {...props} source={source} />;
   if (source.kind !== "image") return <DocumentPreview {...props} source={source} />;
-  const selected = source.images[source.selectedIndex]!;
-  const images = source.images.filter((image) => !image.failed);
-  const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
-  if (selected.actionsSource)
-    return <ImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
   return (
-    <ImageViewing
-      {...imageViewingProps(gallery)}
-      visible
-      onRequestClose={props.onRequestClose}
-      swipeToCloseEnabled={false}
-      doubleTapToZoomEnabled
-    />
+    <ImagePreview source={filterVisibleImages(source)} onRequestClose={props.onRequestClose} />
   );
 }
 

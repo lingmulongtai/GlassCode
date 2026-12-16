@@ -242,6 +242,12 @@ vi.mock("react-native-reanimated", () => {
     FadeIn: transition,
     FadeInDown: transition,
     FadeInUp: transition,
+    ReduceMotion: { System: "system" },
+    cancelAnimation: () => {},
+    useAnimatedStyle: (factory: () => object) => factory(),
+    useReducedMotion: () => false,
+    useSharedValue: <T>(value: T) => ({ value, get: () => value, set: () => {} }),
+    withSpring: <T>(value: T) => value,
   };
 });
 vi.mock("react-native-safe-area-context", () => ({

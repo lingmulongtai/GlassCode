@@ -1,4 +1,4 @@
-import { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { act, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import {
@@ -15,7 +15,6 @@ import type {
   downloadAttachmentForPreview,
 } from "../../lib/attachmentDownload";
 import type { downloadAndShareAttachment } from "../../lib/attachmentDownload";
-import type { useMediaActions } from "../../state/mediaActions";
 
 const harness = vi.hoisted(() => ({
   refreshAssetUrl:
@@ -23,9 +22,13 @@ const harness = vi.hoisted(() => ({
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
+  copyText: vi.fn(),
   previews: [] as unknown[],
   mounts: 0,
   presentationFinished: false,
+  useRealViewer: false,
+  backHandlers: [] as Array<() => boolean>,
+  singleTapOnEnd: null as ((event: unknown, success: boolean) => void) | null,
 }));
 
 vi.mock("../../state/assets", () => ({
@@ -44,23 +47,196 @@ vi.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => 
 vi.mock("./Dialog", () => ({ alert: harness.alert }));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("./SheetHeader", () => ({ SheetHeader: () => null }));
-vi.mock("./AppText", () => ({ AppText: () => null }));
-vi.mock("../PdfPreview", () => ({ PdfPreview: () => null }));
-vi.mock("../MediaPreviewHeader", () => ({
-  MediaPreviewHeader: ({ media }: { media: ReturnType<typeof useMediaActions> }) =>
-    media.actions
-      .filter(({ id }) => id === "save" || id === "save-image")
-      .map(({ id, disabled, run, title }) => (
-        <button
-          key={id}
-          data-action={id === "save" ? "share" : id}
-          disabled={disabled}
-          onClick={run}
-        >
-          {title}
-        </button>
-      )),
+vi.mock("./AppText", () => ({
+  AppText: (props: { readonly children?: ReactNode; readonly ellipsizeMode?: string }) => (
+    <span data-ellipsize={props.ellipsizeMode}>{props.children}</span>
+  ),
 }));
+vi.mock("./AppActivityIndicator", () => ({
+  AppActivityIndicator: () => <span data-testid="activity-indicator" />,
+}));
+vi.mock("./AppSymbol", () => ({
+  SymbolView: (props: { readonly name: unknown }) => (
+    <span
+      data-symbol={
+        typeof props.name === "string"
+          ? props.name
+          : (props.name as { readonly android?: string }).android
+      }
+    />
+  ),
+}));
+vi.mock("./useAndroidControlSizing", () => ({
+  useAndroidControlSizing: () => ({ scale: 1, iconSize: 20 }),
+}));
+vi.mock("./GlassSurface", () => ({
+  ANDROID_DARK_FLOATING_GLASS_SHADE: "rgba(10, 13, 22, 0.72)",
+  GlassSurface: ({ children }: { readonly children?: ReactNode }) => (
+    <div data-testid="glass-surface">{children}</div>
+  ),
+}));
+vi.mock("./OverlayPortal", () => ({
+  OverlayPortal: ({ children }: { readonly children?: ReactNode }) => (
+    <div data-testid="overlay-portal">{children}</div>
+  ),
+}));
+vi.mock("./Menu", () => ({
+  Menu: (props: {
+    readonly actions: readonly {
+      readonly id?: string;
+      readonly title: string;
+      readonly image?: string;
+      readonly attributes?: { readonly disabled?: boolean };
+    }[];
+    readonly onPressAction?: (event: { readonly nativeEvent: { readonly event: string } }) => void;
+    readonly children?: ReactNode;
+  }) => (
+    <div data-testid="glass-menu">
+      {props.children}
+      {props.actions.map((action) => (
+        <button
+          key={action.id ?? action.title}
+          type="button"
+          data-menu-action={action.id}
+          data-menu-icon={action.image}
+          disabled={action.attributes?.disabled}
+          onClick={() => action.id && props.onPressAction?.({ nativeEvent: { event: action.id } })}
+        >
+          {action.title}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+vi.mock("@react-native-menu/menu", () => ({
+  MenuView: ({ children }: { readonly children?: ReactNode }) => (
+    <div data-testid="native-menu">{children}</div>
+  ),
+}));
+vi.mock("../../lib/backHandler", () => ({
+  useHardwareBack: (active: boolean, onBack: () => boolean) => {
+    if (active) harness.backHandlers.push(onBack);
+  },
+}));
+vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: harness.copyText }));
+vi.mock("../../native/T3LiquidGlass", () => ({
+  pulseNativeGlassBackdrop: vi.fn(),
+  triggerGlassSegmentTick: vi.fn(),
+  T3GlassBackdropScopeView: ({ children }: { readonly children?: ReactNode }) => (
+    <div data-testid="glass-backdrop-scope">{children}</div>
+  ),
+}));
+vi.mock("react-native-svg", () => ({
+  default: ({ children }: { readonly children?: ReactNode }) => <svg>{children}</svg>,
+  Defs: ({ children }: { readonly children?: ReactNode }) => <defs>{children}</defs>,
+  LinearGradient: ({ children }: { readonly children?: ReactNode }) => (
+    <linearGradient>{children}</linearGradient>
+  ),
+  Rect: () => <rect />,
+  Stop: () => <stop />,
+}));
+vi.mock("react-native-gesture-handler", () => {
+  const makeTap = () => {
+    let taps = 1;
+    const gesture = {
+      hitSlop: () => gesture,
+      numberOfTaps(count: number) {
+        taps = count;
+        return gesture;
+      },
+      maxDuration: () => gesture,
+      maxDeltaX: () => gesture,
+      maxDeltaY: () => gesture,
+      onEnd(cb: (event: unknown, success: boolean) => void) {
+        if (taps === 1) harness.singleTapOnEnd = cb;
+        return gesture;
+      },
+    };
+    return gesture;
+  };
+  const makeChain = () => {
+    const gesture = {
+      maxPointers: () => gesture,
+      minDistance: () => gesture,
+      onStart: () => gesture,
+      onUpdate: () => gesture,
+      onFinalize: () => gesture,
+    };
+    return gesture;
+  };
+  return {
+    Gesture: {
+      Pinch: makeChain,
+      Pan: makeChain,
+      Tap: makeTap,
+      Exclusive: (...gestures: unknown[]) => gestures,
+      Simultaneous: (...gestures: unknown[]) => gestures,
+    },
+    GestureDetector: ({ children }: { readonly children?: ReactNode }) => <>{children}</>,
+  };
+});
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: (props: {
+      readonly children?: ReactNode;
+      readonly testID?: string;
+      readonly pointerEvents?: string;
+    }) => (
+      <div data-testid={props.testID} data-pointer-events={props.pointerEvents}>
+        {props.children}
+      </div>
+    ),
+  },
+  cancelAnimation: () => {},
+  Easing: { out: () => () => 0, quad: () => 0, cubic: () => 0 },
+  ReduceMotion: { Never: "never", System: "system" },
+  runOnJS:
+    <T extends (...args: never[]) => unknown>(fn: T) =>
+    (...args: Parameters<T>) =>
+      fn(...args),
+  useAnimatedStyle: () => ({}),
+  useReducedMotion: () => false,
+  useSharedValue: <T,>(initial: T) => {
+    const sv = {
+      value: initial,
+      get: () => sv.value,
+      set: (next: T) => {
+        sv.value = next;
+      },
+    };
+    return sv;
+  },
+  withDecay: () => 0,
+  withSpring: <T,>(toValue: T, _config?: unknown, cb?: (finished?: boolean) => void) => {
+    cb?.(true);
+    return toValue;
+  },
+  withTiming: <T,>(toValue: T, _config?: unknown, cb?: (finished?: boolean) => void) => {
+    cb?.(true);
+    return toValue;
+  },
+}));
+vi.mock("../PdfPreview", () => ({ PdfPreview: () => null }));
+vi.mock("../MediaPreviewHeader", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../MediaPreviewHeader")>();
+  return {
+    MediaPreviewHeader: (props: Parameters<typeof actual.MediaPreviewHeader>[0]) =>
+      harness.useRealViewer
+        ? actual.MediaPreviewHeader(props)
+        : (props.media?.actions ?? [])
+            .filter(({ id }) => id === "save" || id === "save-image")
+            .map(({ id, disabled, run, title }) => (
+              <button
+                key={id}
+                data-action={id === "save" ? "share" : id}
+                disabled={disabled}
+                onClick={run}
+              >
+                {title}
+              </button>
+            )),
+  };
+});
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
@@ -76,40 +252,94 @@ vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-haptics", () => ({ notificationAsync: vi.fn() }));
 vi.mock("react-native", () => ({
+  Image: (props: { readonly source?: { readonly uri?: string } }) => (
+    <img src={props.source?.uri} />
+  ),
   Modal: () => null,
   Platform: { OS: "android", Version: 35 },
-  View: ({ children }: { children: ReactNode }) => children,
-}));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
-vi.mock("react-native-image-viewing", () => ({
-  default: function ImageViewing(props: {
-    images: readonly { uri?: string }[];
-    imageIndex: number;
-    HeaderComponent?: ComponentType<{ imageIndex: number }>;
-  }) {
-    useState(() => harness.mounts++);
-    harness.previews.push({
-      kind: "image",
-      images: props.images,
-      selectedIndex: props.imageIndex,
-    });
-    const [index, setIndex] = useState(props.imageIndex);
-    const Header = props.HeaderComponent;
-    if (!Header) return null;
-    return (
-      <>
-        <Header imageIndex={index} />
-        {props.images.map(({ uri }, imageIndex) => (
-          <button key={uri} data-page={imageIndex} onClick={() => setIndex(imageIndex)} />
-        ))}
-      </>
-    );
+  Pressable: (props: {
+    readonly children?: ReactNode;
+    readonly onPress?: () => void;
+    readonly accessibilityLabel?: string;
+  }) => (
+    <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
+      {props.children}
+    </button>
+  ),
+  StyleSheet: {
+    absoluteFill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+    hairlineWidth: 1,
+    flatten: (style: unknown) => style ?? {},
   },
+  View: (props: {
+    readonly children?: ReactNode;
+    readonly testID?: string;
+    readonly accessibilityViewIsModal?: boolean;
+    readonly accessibilityLabel?: string;
+    readonly accessibilityState?: { readonly busy?: boolean };
+    readonly ref?: (node: unknown) => (() => void) | void;
+  }) => (
+    <div
+      data-testid={props.testID}
+      data-modal={props.accessibilityViewIsModal ? "true" : undefined}
+      aria-label={props.accessibilityLabel}
+      data-busy={props.accessibilityState?.busy ? "true" : undefined}
+      ref={(el) => {
+        if (!props.ref || !el) return;
+        return props.ref({
+          measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) =>
+            cb(20, 220, 140, 140),
+        });
+      }}
+    >
+      {props.children}
+    </div>
+  ),
+  useWindowDimensions: () => ({ width: 400, height: 800, scale: 3, fontScale: 1 }),
 }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }),
+}));
+vi.mock("./AndroidImageViewer.android", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./AndroidImageViewer.android")>();
+  return {
+    AndroidImageViewer: function MockOrRealAndroidImageViewer(
+      props: Parameters<typeof actual.AndroidImageViewer>[0],
+    ) {
+      if (harness.useRealViewer) {
+        return <actual.AndroidImageViewer {...props} />;
+      }
+      useState(() => harness.mounts++);
+      harness.previews.push({
+        kind: "image",
+        images: props.source.images,
+        selectedIndex: props.source.selectedIndex,
+      });
+      const [index, setIndex] = useState(props.source.selectedIndex);
+      return (
+        <>
+          {props.renderHeader({
+            imageIndex: index,
+            total: props.source.images.length,
+            onClose: props.onRequestClose,
+          })}
+          {props.source.images.map(({ uri }, imageIndex) => (
+            <button
+              key={uri ?? `pending:${imageIndex}`}
+              data-page={imageIndex}
+              onClick={() => setIndex(imageIndex)}
+            />
+          ))}
+        </>
+      );
+    },
+  };
+});
 
 import { FilePreviewModal as AndroidFilePreviewModal } from "./FilePreviewModal.android";
 import type { FilePreviewItem, FilePreviewViewerProps } from "./FilePreviewModal.types";
 import { FilePreviewSession } from "./FilePreviewSession";
+import { measurePresentationSource, PresentationSource } from "./NativePresentation.android";
 
 function Viewer(props: FilePreviewViewerProps) {
   useState(() => harness.mounts++);
@@ -418,4 +648,101 @@ it("does not carry a presented viewer over to a different item that is still res
   expect(
     harness.refreshAssetUrl.mock.calls.filter(([, r]) => r.url.endsWith("b.pdf")),
   ).toHaveLength(1);
+});
+
+it("handles Android viewer menu actions, hardware back, chrome toggle, no-action drafts, and thumbnail measurement", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.useRealViewer = true;
+  harness.backHandlers.length = 0;
+  harness.singleTapOnEnd = null;
+  harness.copyText.mockReset();
+
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await using _cleanup = {
+    [Symbol.asyncDispose]: async () => {
+      harness.useRealViewer = false;
+      await act(async () => root.unmount());
+    },
+  };
+
+  const threadId = ThreadId.make("thread-viewer");
+  const path = "/repo/assets/shot.png";
+  const resource = { _tag: "media-file" as const, threadId, path };
+  const onRequestClose = vi.fn();
+
+  await act(async () => {
+    root.render(
+      <>
+        <PresentationSource identifier="thumb-shot">
+          <div />
+        </PresentationSource>
+        <AndroidFilePreviewModal
+          source={{
+            kind: "image",
+            uri: "https://assets.test/shot.png",
+            name: "shot.png",
+            sourceIdentifier: "thumb-shot",
+            actionsSource: {
+              environmentId,
+              threadId,
+              resource,
+              reference: { kind: "file", path, relativePath: "assets/shot.png" },
+              name: "shot.png",
+              mimeType: "image/png",
+            },
+          }}
+          onRequestClose={onRequestClose}
+        />
+      </>,
+    );
+  });
+
+  // PresentationSource registered its view ref for open/close transition measurement.
+  expect(await measurePresentationSource("thumb-shot")).toEqual({
+    x: 20,
+    y: 220,
+    width: 140,
+    height: 140,
+  });
+
+  // Menu actions trigger and carry app icons in original order.
+  const copyButton = container.querySelector<HTMLButtonElement>(
+    "[data-menu-action='copy-full-path']",
+  );
+  expect(copyButton?.dataset.menuIcon).toBe("doc.on.doc");
+  await act(async () => copyButton!.click());
+  expect(harness.copyText).toHaveBeenCalledWith(path);
+
+  // Single tap toggles chrome visibility.
+  const chrome = () => container.querySelector("[data-testid='android-image-viewer-chrome']");
+  expect(chrome()?.getAttribute("data-pointer-events")).toBe("box-none");
+  await act(async () => harness.singleTapOnEnd?.({}, true));
+  expect(chrome()?.getAttribute("data-pointer-events")).toBe("none");
+  await act(async () => harness.singleTapOnEnd?.({}, true));
+  expect(chrome()?.getAttribute("data-pointer-events")).toBe("box-none");
+
+  // Hardware back closes the viewer.
+  await act(async () => {
+    expect(harness.backHandlers.at(-1)?.()).toBe(true);
+  });
+  expect(onRequestClose).toHaveBeenCalledOnce();
+
+  // Draft image without actionsSource shows title and close, without overflow menu.
+  const onDraftClose = vi.fn();
+  await act(async () => {
+    root.render(
+      <AndroidFilePreviewModal
+        source={{ kind: "image", uri: "file:///draft/pic.png", name: "pic.png" }}
+        onRequestClose={onDraftClose}
+      />,
+    );
+  });
+  expect(container.textContent).toContain("pic.png");
+  expect(container.querySelector("[data-testid='glass-menu']")).toBeNull();
+  expect(await measurePresentationSource("thumb-shot")).toBeNull();
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>("[aria-label='Close image']")!.click();
+  });
+  expect(onDraftClose).toHaveBeenCalledOnce();
 });

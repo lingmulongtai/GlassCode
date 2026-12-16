@@ -134,6 +134,7 @@ function OpenVideoPreviewModal(props: {
           media={mediaActions}
           closeAccessibilityLabel={gt("Close video")}
           onClose={props.onRequestClose}
+          inModal
         />
         {playback.uri === null && !playback.unavailable ? (
           <View className="flex-1 items-center justify-center gap-3 px-6">
