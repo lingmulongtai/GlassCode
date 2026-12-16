@@ -72,7 +72,7 @@ function MetadataPill(props: { readonly label: string; readonly mono?: boolean }
       <Text
         className={cn(
           "text-2xs text-foreground-secondary",
-          props.mono ? "font-t3-mono" : "font-t3-medium",
+          props.mono ? "font-mono" : "font-t3-medium",
         )}
         numberOfLines={1}
       >

@@ -544,7 +544,7 @@ export function GitHubActivityCard({
                 {item.count !== null ? (
                   <>
                     {item.count.toLocaleString()}{" "}
-                    <Text textRole="footnote" className="font-t3-normal text-foreground">
+                    <Text textRole="footnote" className="font-sans font-normal text-foreground">
                       ({share}%)
                     </Text>
                   </>

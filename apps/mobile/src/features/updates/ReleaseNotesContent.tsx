@@ -35,7 +35,7 @@ function renderInlineSpans(spans: readonly ReleaseNoteInlineSpan[]) {
     }
     if (span.kind === "code") {
       return (
-        <Text key={key} className="font-t3-mono text-foreground">
+        <Text key={key} className="font-mono text-foreground">
           {span.text}
         </Text>
       );

@@ -385,7 +385,7 @@ const PhoneDeviceTile = memo(function PhoneDeviceTile(props: {
           </View>
           <View className="flex-row items-baseline gap-1.5">
             <Text
-              className="shrink-0 text-lg font-t3-normal tabular-nums text-foreground"
+              className="shrink-0 text-lg font-sans tabular-nums text-foreground"
               style={{ fontWeight: "300" }}
               numberOfLines={1}
             >

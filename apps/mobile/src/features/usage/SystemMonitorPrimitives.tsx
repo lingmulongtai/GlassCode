@@ -219,7 +219,7 @@ export function MetricReadout(props: {
       </Text>
       <View className="flex-row items-baseline gap-1">
         <Text
-          className="text-2xl font-t3-normal tabular-nums text-foreground"
+          className="text-2xl font-sans tabular-nums text-foreground"
           style={{ fontWeight: "300" }}
           numberOfLines={1}
           adjustsFontSizeToFit
@@ -228,7 +228,7 @@ export function MetricReadout(props: {
           {props.value}
         </Text>
         {props.unit ? (
-          <Text className="text-xs font-t3-normal text-foreground-muted" numberOfLines={1}>
+          <Text className="text-xs font-sans text-foreground-muted" numberOfLines={1}>
             {props.unit}
           </Text>
         ) : null}
