@@ -4,7 +4,7 @@ import { cn } from "~/lib/utils";
 
 const WAVEFORM_BAR_COUNT = 24;
 const WAVEFORM_BAR_IDS = Array.from({ length: WAVEFORM_BAR_COUNT }, (_, index) => String(index));
-const WAVEFORM_REST_SCALE = 0.2;
+const WAVEFORM_REST_SCALE = 0.12;
 
 export const VoiceWaveform = memo(function VoiceWaveform(props: { level: number }) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -18,7 +18,8 @@ export const VoiceWaveform = memo(function VoiceWaveform(props: { level: number 
     levels[levels.length - 1] = props.level;
     barsRef.current.forEach((bar, index) => {
       if (!bar) return;
-      const level = levels[index] ?? 0;
+      // Normal speech meters around 0.2-0.4; the curve lifts it without clipping loud input.
+      const level = (levels[index] ?? 0) ** 0.6;
       bar.style.opacity = String(0.3 + level * 0.55);
       bar.style.transform = `scaleY(${prefersReducedMotion ? 0.4 : Math.max(WAVEFORM_REST_SCALE, level)})`;
     });
@@ -27,7 +28,7 @@ export const VoiceWaveform = memo(function VoiceWaveform(props: { level: number 
   return (
     <div
       aria-hidden
-      className="flex h-4 min-w-0 flex-1 items-center justify-end gap-0.5 overflow-hidden"
+      className="flex h-6 min-w-0 flex-1 items-center justify-end gap-0.5 overflow-hidden"
     >
       {WAVEFORM_BAR_IDS.map((id, index) => (
         <span
