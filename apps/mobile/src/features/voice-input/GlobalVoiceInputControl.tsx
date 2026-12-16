@@ -47,6 +47,7 @@ import { COMPOSER_SPRING_CONFIG, clamp01 } from "../../components/composerMotion
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { EnergyGlow } from "../../components/ui/EnergyGlow";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
@@ -58,6 +59,7 @@ import {
   useAndroidFloatingTabs,
   useAppearancePreferences,
 } from "../settings/appearance/AppearancePreferencesProvider";
+import { VOICE_LIQUID_GLOW_COLORS, computeVoiceGlowLevel } from "../threads/effortEnergy";
 import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationControl";
 import { LiveTranscriptTicker } from "./LiveTranscriptTicker";
 import {
@@ -1471,6 +1473,7 @@ function EdgeDictationPill(props: {
     height: interpolate(gripActive.value, [0, 1], [22, 26], Extrapolation.CLAMP),
     opacity: interpolate(gripActive.value, [0, 1], [0.45, 0.85], Extrapolation.CLAMP),
   }));
+  const voiceGlowLevel = useDerivedValue(() => computeVoiceGlowLevel(audioLevels.value));
 
   const collapsedStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.4], [1, 0], Extrapolation.CLAMP),
@@ -1988,6 +1991,16 @@ function EdgeDictationPill(props: {
         >
           <View />
         </AnimatedGlassSurface>
+        {phase === "recording" && activeSendStatus === null ? (
+          <EnergyGlow
+            colors={VOICE_LIQUID_GLOW_COLORS}
+            variant="voice-glow"
+            cornerRadius={0}
+            animatedVoiceLevel={voiceGlowLevel}
+            periodMs={3600}
+            running={!reducedMotion && !isExiting}
+          />
+        ) : null}
         {innerRow}
       </Animated.View>
     );

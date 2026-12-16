@@ -103,6 +103,9 @@ vi.mock("../../components/ui/AppActivityIndicator", () => ({
 vi.mock("../../components/ui/AppSymbol", () => ({
   SymbolView: () => null,
 }));
+vi.mock("../../components/ui/EnergyGlow", () => ({
+  EnergyGlow: () => null,
+}));
 vi.mock("../../components/ui/GlassSurface", () => ({
   GlassSurface: (props: { readonly children?: ReactNode }) => props.children,
 }));

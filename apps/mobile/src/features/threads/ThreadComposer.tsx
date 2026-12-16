@@ -1618,6 +1618,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <ComposerSurface
           animateLayout={isAndroid ? androidAnimate : false}
           energy={composerEnergy}
+          voiceRecording={voiceInput.state.phase === "recording"}
+          voiceAudioLevels={voiceInput.audioLevels}
           animatedHeight={isAndroid ? totalSurfaceHeight : undefined}
           expansion={isAndroid ? surfaceExpansion : undefined}
           compactHeight={isAndroid ? compactSurfaceHeight : undefined}

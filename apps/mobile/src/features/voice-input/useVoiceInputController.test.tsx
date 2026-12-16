@@ -185,6 +185,9 @@ vi.mock("../../components/ui/AppSymbol", () => ({
 vi.mock("../../components/ui/AppText", () => ({
   AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
 }));
+vi.mock("../../components/ui/EnergyGlow", () => ({
+  EnergyGlow: () => null,
+}));
 vi.mock("../../components/ui/GlassSurface", () => ({
   GlassSurface: (props: { readonly children?: ReactNode }) => (
     <div data-testid="glass-surface">{props.children}</div>
