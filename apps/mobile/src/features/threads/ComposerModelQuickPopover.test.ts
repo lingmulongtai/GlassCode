@@ -11,7 +11,13 @@ vi.mock("react-native", () => ({
   Platform: { OS: "android" },
   Pressable: () => null,
   ScrollView: () => null,
-  StyleSheet: { hairlineWidth: 1, absoluteFill: {}, flatten: (value: unknown) => value },
+  StyleSheet: {
+    hairlineWidth: 1,
+    absoluteFill: {},
+    create: <T>(styles: T) => styles,
+    flatten: (value: unknown) => value,
+  },
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
   View: () => null,
 }));
 vi.mock("react-native-gesture-handler", () => ({
@@ -22,15 +28,45 @@ vi.mock("react-native-keyboard-controller", () => ({
   useKeyboardState: () => false,
 }));
 vi.mock("react-native-reanimated", () => ({
+  default: { View: () => null },
+  cancelAnimation: vi.fn(),
+  Easing: {
+    out: (fn: unknown) => fn,
+    inOut: (fn: unknown) => fn,
+    quad: (value: number) => value,
+    cubic: (value: number) => value,
+  },
+  ReduceMotion: { Never: "never" },
   runOnJS:
     <Args extends unknown[]>(fn: (...args: Args) => void) =>
     (...args: Args) =>
       fn(...args),
+  useAnimatedStyle: () => ({}),
+  useSharedValue: <T>(initial: T) => ({
+    value: initial,
+    get: () => initial,
+    set: () => undefined,
+  }),
+  withSequence: (...values: unknown[]) => values[0],
+  withSpring: <T>(value: T) => value,
+  withTiming: <T>(value: T) => value,
+}));
+vi.mock("react-native-svg", () => ({
+  default: () => null,
+  Circle: () => null,
+  Defs: () => null,
+  LinearGradient: () => null,
+  Path: () => null,
+  RadialGradient: () => null,
+  Rect: () => null,
+  Stop: () => null,
 }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 vi.mock("expo-haptics", () => ({
+  ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy" },
+  impactAsync: vi.fn(),
   selectionAsync: vi.fn(),
 }));
 vi.mock("../../components/ProviderIcon", () => ({

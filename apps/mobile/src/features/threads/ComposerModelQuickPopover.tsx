@@ -24,24 +24,26 @@ import {
   use,
   useCallback,
   useEffect,
-  useEffectEvent,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import {
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-  type AccessibilityActionEvent,
-  type ViewInstance,
-} from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Platform, Pressable, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
-import { runOnJS } from "react-native-reanimated";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import {
@@ -72,7 +74,15 @@ import {
 import { WindowHingeContext } from "../../native/window-hinge-context";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  classifyOptionPillEffect,
+  EFFORT_PALETTE,
+  type OptionPillEffectKind,
+} from "./effortEnergy";
+import { EffortSparkBurst, EffortStepBar, resolveEffortBarStopIndex } from "./EffortStepBar";
 import { selectableChoices } from "./thread-settings-options";
+
+export { resolveEffortBarStopIndex };
 
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 8;
@@ -80,10 +90,13 @@ const POPOVER_DESIRED_WIDTH = 312;
 const POPOVER_CORNER_RADIUS = GLASS_MORPH_CONSTANTS.defaultMenuCornerRadius;
 const ALL_MODELS_HIGHLIGHT_KEY = "__all_models__";
 const FALLBACK_MODEL_LIMIT = 6;
-const EFFORT_THUMB_SIZE = 20;
-const EFFORT_THUMB_RADIUS = EFFORT_THUMB_SIZE / 2;
-const EFFORT_TRACK_HEIGHT = 6;
-const EFFORT_TOUCH_HEIGHT = 36;
+const PILL_BORDER_WIDTH = 1.5;
+const PILL_SWEEP_WIDTH = 52;
+const FAST_STREAKS = [
+  { topRatio: 0.24, width: 22, delay: 0 },
+  { topRatio: 0.52, width: 30, delay: 0.1 },
+  { topRatio: 0.78, width: 18, delay: 0.18 },
+] as const;
 
 const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly provider: ProviderInstanceId;
@@ -247,15 +260,6 @@ export function resolveQuickPopoverModels(input: {
   return { allOptions, models: fallback, hasFavorites: false };
 }
 
-/** Maps a horizontal touch coordinate along the effort track to a clamped stop index. */
-export function resolveEffortBarStopIndex(x: number, width: number, stopCount: number): number {
-  if (stopCount <= 1 || !Number.isFinite(width) || width <= 0 || !Number.isFinite(x)) {
-    return 0;
-  }
-  const clampedRatio = Math.min(1, Math.max(0, x / width));
-  return Math.min(stopCount - 1, Math.max(0, Math.round(clampedRatio * (stopCount - 1))));
-}
-
 /** Applies a quick-popover select or boolean option change via the shared trait pipeline. */
 export function resolveQuickOptionChange(input: {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
@@ -338,236 +342,434 @@ function ProviderMark(props: { readonly option: ModelOption; readonly size?: num
   );
 }
 
-function EffortStepBar(props: {
-  readonly descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>;
-  readonly choices: ReadonlyArray<
-    Extract<ProviderOptionDescriptor, { type: "select" }>["options"][number]
-  >;
-  readonly activeIndex: number;
-  readonly currentValueLabel: string;
-  readonly ultrathinkPromptControlled: boolean;
-  readonly disabled: boolean;
-  readonly primaryColor: string;
-  readonly isDark: boolean;
-  readonly onSelectIndex: (index: number) => void;
+function FastSpeedStreak(props: {
+  readonly progress: ReturnType<typeof useSharedValue<number>>;
+  readonly pillWidth: ReturnType<typeof useSharedValue<number>>;
+  readonly top: number;
+  readonly width: number;
+  readonly delay: number;
+  readonly color: string;
 }) {
-  const [barWidth, setBarWidth] = useState(0);
-  const lastCommittedIndexRef = useRef<number | null>(null);
-  const stopCount = props.choices.length;
-  const safeActiveIndex = Math.min(Math.max(0, props.activeIndex), Math.max(0, stopCount - 1));
-  const activeRatio =
-    stopCount > 1 ? (props.ultrathinkPromptControlled ? 1 : safeActiveIndex / (stopCount - 1)) : 0;
-  const innerTrackWidth = Math.max(0, barWidth - EFFORT_THUMB_SIZE);
-
-  const commitStopIndex = useEffectEvent((nextIndex: number, forceCommit: boolean) => {
-    if (props.disabled || stopCount <= 1) {
-      return;
+  const { progress, pillWidth, top, width, delay, color } = props;
+  const streakStyle = useAnimatedStyle(() => {
+    const raw = progress.value;
+    if (raw <= delay || raw >= 1) {
+      return { opacity: 0, transform: [{ translateX: -width }] };
     }
-    const clamped = Math.min(stopCount - 1, Math.max(0, nextIndex));
-    if (
-      !forceCommit &&
-      (lastCommittedIndexRef.current === clamped || clamped === safeActiveIndex)
-    ) {
-      return;
-    }
-    if (clamped === safeActiveIndex && !props.ultrathinkPromptControlled) {
-      lastCommittedIndexRef.current = clamped;
-      return;
-    }
-    lastCommittedIndexRef.current = clamped;
-    void Haptics.selectionAsync();
-    props.onSelectIndex(clamped);
+    const local = Math.min(1, (raw - delay) / (1 - delay));
+    const travel = pillWidth.value + width * 1.4;
+    const opacity = local < 0.2 ? local / 0.2 : Math.max(0, 1 - (local - 0.2) / 0.8);
+    return {
+      opacity: opacity * 0.9,
+      transform: [{ translateX: -width + local * travel }],
+    };
   });
-
-  const handleTrackTouch = useEffectEvent((x: number, isStartOrTap: boolean) => {
-    if (innerTrackWidth <= 0) {
-      return;
-    }
-    if (isStartOrTap) {
-      lastCommittedIndexRef.current = null;
-    }
-    const nextIndex = resolveEffortBarStopIndex(
-      x - EFFORT_THUMB_RADIUS,
-      innerTrackWidth,
-      stopCount,
-    );
-    commitStopIndex(nextIndex, isStartOrTap);
-  });
-
-  const resetCommitTracker = useEffectEvent(() => {
-    lastCommittedIndexRef.current = null;
-  });
-
-  const [barGesture] = useState(() => {
-    const pan = Gesture.Pan()
-      .minDistance(2)
-      .failOffsetY([-20, 20])
-      .onStart((event) => {
-        runOnJS(handleTrackTouch)(event.x, true);
-      })
-      .onUpdate((event) => {
-        runOnJS(handleTrackTouch)(event.x, false);
-      })
-      .onFinalize(() => {
-        runOnJS(resetCommitTracker)();
-      });
-    const tap = Gesture.Tap().onEnd((event) => {
-      runOnJS(handleTrackTouch)(event.x, true);
-    });
-    return Gesture.Race(pan, tap);
-  });
-
-  const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
-    if (props.disabled) return;
-    if (event.nativeEvent.actionName === "increment" && safeActiveIndex < stopCount - 1) {
-      commitStopIndex(safeActiveIndex + 1, true);
-    } else if (event.nativeEvent.actionName === "decrement" && safeActiveIndex > 0) {
-      commitStopIndex(safeActiveIndex - 1, true);
-    }
-  };
-
-  const trackBackground = props.isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.11)";
-  const inactiveDotColor = props.isDark ? "rgba(255, 255, 255, 0.36)" : "rgba(0, 0, 0, 0.24)";
-  const thumbBg = props.isDark ? "#F8FAFC" : "#FFFFFF";
-  const thumbBorder = props.isDark ? "rgba(255, 255, 255, 0.45)" : "rgba(0, 0, 0, 0.14)";
 
   return (
-    <View className={cn("px-3 py-2", props.disabled && "opacity-55")}>
-      <View className="mb-1 flex-row items-center justify-between gap-2">
-        <Text className="text-xs font-t3-medium text-foreground-muted" numberOfLines={1}>
-          {props.descriptor.label}
-        </Text>
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        {
+          position: "absolute",
+          left: 0,
+          top,
+          width,
+          height: 2,
+          borderRadius: 999,
+          backgroundColor: color,
+        },
+        streakStyle,
+      ]}
+    />
+  );
+}
+
+function BooleanOptionPill(props: {
+  readonly descriptor: Extract<ProviderOptionDescriptor, { type: "boolean" }>;
+  readonly active: boolean;
+  readonly isDark: boolean;
+  readonly reduceMotion: boolean;
+  readonly primaryTextColor: string;
+  readonly onToggle: (nextValue: boolean) => void;
+  readonly onTriggerPopoverWash: (peakOpacity: number) => void;
+}) {
+  // Saving a toggle re-renders the whole composer, so the pill shows the new state first.
+  const [pendingActive, setPendingActive] = useState<boolean | null>(null);
+  if (pendingActive !== null && pendingActive === props.active) {
+    setPendingActive(null);
+  }
+  const active = pendingActive ?? props.active;
+  const toggle = (nextActive: boolean) => {
+    setPendingActive(nextActive);
+    requestAnimationFrame(() => props.onToggle(nextActive));
+  };
+  const effectKind: OptionPillEffectKind = classifyOptionPillEffect(props.descriptor);
+  const gradientUid = useId().replaceAll(":", "");
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const pillWidthSv = useSharedValue(0);
+  const iconScale = useSharedValue(1);
+  const iconTranslateX = useSharedValue(0);
+  const iconRotateDeg = useSharedValue(0);
+  const sweepProgress = useSharedValue(0);
+  const streakProgress = useSharedValue(0);
+  const burstProgress = useSharedValue(0);
+  const burstOriginX = useSharedValue(0);
+  const burstCount = useSharedValue(10);
+  const burstReach = useSharedValue(34);
+  const burstRingRadius = useSharedValue(26);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs measured pill dimensions into UI-thread worklets for sweeps and bursts
+  useLayoutEffect(() => {
+    pillWidthSv.set(size.width);
+    burstOriginX.set(size.width / 2);
+  }, [burstOriginX, pillWidthSv, size.width]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels one-shot pill animations on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(iconScale);
+      cancelAnimation(iconTranslateX);
+      cancelAnimation(iconRotateDeg);
+      cancelAnimation(sweepProgress);
+      cancelAnimation(streakProgress);
+      cancelAnimation(burstProgress);
+    },
+    [burstProgress, iconRotateDeg, iconScale, iconTranslateX, streakProgress, sweepProgress],
+  );
+
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: iconTranslateX.value },
+      { scale: iconScale.value },
+      { rotate: `${iconRotateDeg.value}deg` },
+    ],
+  }));
+
+  const sweepStyle = useAnimatedStyle(() => {
+    const p = sweepProgress.value;
+    if (p <= 0 || p >= 1) {
+      return { opacity: 0, transform: [{ translateX: -PILL_SWEEP_WIDTH }] };
+    }
+    const travel = pillWidthSv.value + PILL_SWEEP_WIDTH;
+    return {
+      opacity: p < 0.18 ? p / 0.18 : Math.max(0, 1 - (p - 0.18) / 0.82),
+      transform: [{ translateX: -PILL_SWEEP_WIDTH + p * travel }],
+    };
+  });
+
+  const handlePress = () => {
+    const nextActive = !active;
+    if (!nextActive) {
+      void Haptics.selectionAsync();
+      toggle(false);
+      return;
+    }
+
+    if (effectKind === "ultracode") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+      if (!props.reduceMotion) {
+        cancelAnimation(iconScale);
+        iconScale.set(
+          withSequence(
+            withTiming(1.32, {
+              duration: 130,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withSpring(1, {
+              damping: 12,
+              stiffness: 320,
+              mass: 0.65,
+              reduceMotion: ReduceMotion.Never,
+            }),
+          ),
+        );
+        cancelAnimation(sweepProgress);
+        sweepProgress.set(0);
+        sweepProgress.set(
+          withTiming(1, {
+            duration: 460,
+            easing: Easing.out(Easing.cubic),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        );
+        burstOriginX.set(size.width / 2);
+        burstCount.set(10);
+        burstReach.set(34);
+        burstRingRadius.set(26);
+        cancelAnimation(burstProgress);
+        burstProgress.set(0);
+        burstProgress.set(
+          withTiming(1, {
+            duration: 550,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        );
+        props.onTriggerPopoverWash(0.18);
+      }
+    } else if (effectKind === "fast") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      if (!props.reduceMotion) {
+        cancelAnimation(iconScale);
+        iconScale.set(
+          withSequence(
+            withTiming(1.3, {
+              duration: 90,
+              easing: Easing.out(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withTiming(0.94, {
+              duration: 80,
+              easing: Easing.inOut(Easing.quad),
+              reduceMotion: ReduceMotion.Never,
+            }),
+            withSpring(1, {
+              damping: 14,
+              stiffness: 340,
+              mass: 0.6,
+              reduceMotion: ReduceMotion.Never,
+            }),
+          ),
+        );
+        cancelAnimation(iconTranslateX);
+        iconTranslateX.set(
+          withSequence(
+            withTiming(-2.5, { duration: 45, reduceMotion: ReduceMotion.Never }),
+            withTiming(3, { duration: 55, reduceMotion: ReduceMotion.Never }),
+            withTiming(-2, { duration: 50, reduceMotion: ReduceMotion.Never }),
+            withTiming(1.5, { duration: 45, reduceMotion: ReduceMotion.Never }),
+            withTiming(0, { duration: 55, reduceMotion: ReduceMotion.Never }),
+          ),
+        );
+        cancelAnimation(iconRotateDeg);
+        iconRotateDeg.set(
+          withSequence(
+            withTiming(-12, { duration: 55, reduceMotion: ReduceMotion.Never }),
+            withTiming(10, { duration: 65, reduceMotion: ReduceMotion.Never }),
+            withTiming(-6, { duration: 55, reduceMotion: ReduceMotion.Never }),
+            withTiming(0, { duration: 75, reduceMotion: ReduceMotion.Never }),
+          ),
+        );
+        cancelAnimation(streakProgress);
+        streakProgress.set(0);
+        streakProgress.set(
+          withTiming(1, {
+            duration: 380,
+            easing: Easing.out(Easing.cubic),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        );
+      }
+    } else {
+      void Haptics.selectionAsync();
+    }
+
+    toggle(true);
+  };
+
+  const isSpecialActive = active && effectKind !== "default";
+  const borderGradId = `pill-border-${gradientUid}`;
+  const fillGradId = `pill-fill-${gradientUid}`;
+  const sweepGradId = `pill-sweep-${gradientUid}`;
+  const radius = Math.max(0, (size.height - PILL_BORDER_WIDTH) / 2);
+  const iconTintColor =
+    active && effectKind === "ultracode"
+      ? props.isDark
+        ? "#FFFFFF"
+        : "#7E22CE"
+      : active && effectKind === "fast"
+        ? props.isDark
+          ? EFFORT_PALETTE.fastYellow
+          : "#B45309"
+        : active
+          ? props.primaryTextColor
+          : undefined;
+
+  return (
+    <View
+      style={{ position: "relative" }}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        if (width > 0 && height > 0 && (width !== size.width || height !== size.height)) {
+          setSize({ width, height });
+        }
+      }}
+    >
+      {isSpecialActive && size.width > PILL_BORDER_WIDTH && size.height > PILL_BORDER_WIDTH ? (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { borderRadius: 999, overflow: "hidden" }]}
+        >
+          <Svg width={size.width} height={size.height}>
+            <Defs>
+              {effectKind === "ultracode" ? (
+                <>
+                  <LinearGradient id={borderGradId} x1="0" y1="0" x2="1" y2="0">
+                    <Stop offset="0%" stopColor={EFFORT_PALETTE.calmBlue} />
+                    <Stop offset="36%" stopColor={EFFORT_PALETTE.violet} />
+                    <Stop offset="72%" stopColor={EFFORT_PALETTE.magenta} />
+                    <Stop offset="100%" stopColor={EFFORT_PALETTE.warmGold} />
+                  </LinearGradient>
+                  <LinearGradient id={fillGradId} x1="0" y1="0" x2="1" y2="0">
+                    <Stop
+                      offset="0%"
+                      stopColor={EFFORT_PALETTE.calmBlue}
+                      stopOpacity={props.isDark ? "0.28" : "0.2"}
+                    />
+                    <Stop
+                      offset="38%"
+                      stopColor={EFFORT_PALETTE.violet}
+                      stopOpacity={props.isDark ? "0.28" : "0.2"}
+                    />
+                    <Stop
+                      offset="72%"
+                      stopColor={EFFORT_PALETTE.magenta}
+                      stopOpacity={props.isDark ? "0.28" : "0.2"}
+                    />
+                    <Stop
+                      offset="100%"
+                      stopColor={EFFORT_PALETTE.warmGold}
+                      stopOpacity={props.isDark ? "0.28" : "0.2"}
+                    />
+                  </LinearGradient>
+                </>
+              ) : (
+                <>
+                  <LinearGradient id={borderGradId} x1="0" y1="0" x2="1" y2="0">
+                    <Stop offset="0%" stopColor={EFFORT_PALETTE.fastYellow} />
+                    <Stop offset="100%" stopColor={EFFORT_PALETTE.fastOrange} />
+                  </LinearGradient>
+                  <LinearGradient id={fillGradId} x1="0" y1="0" x2="1" y2="0">
+                    <Stop
+                      offset="0%"
+                      stopColor={EFFORT_PALETTE.fastYellow}
+                      stopOpacity={props.isDark ? "0.24" : "0.22"}
+                    />
+                    <Stop
+                      offset="100%"
+                      stopColor={EFFORT_PALETTE.fastOrange}
+                      stopOpacity={props.isDark ? "0.24" : "0.22"}
+                    />
+                  </LinearGradient>
+                </>
+              )}
+            </Defs>
+            <Rect
+              x={PILL_BORDER_WIDTH / 2}
+              y={PILL_BORDER_WIDTH / 2}
+              width={size.width - PILL_BORDER_WIDTH}
+              height={size.height - PILL_BORDER_WIDTH}
+              rx={radius}
+              ry={radius}
+              fill={`url(#${fillGradId})`}
+              stroke={`url(#${borderGradId})`}
+              strokeWidth={PILL_BORDER_WIDTH}
+            />
+          </Svg>
+
+          {effectKind === "ultracode" ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                {
+                  position: "absolute",
+                  top: 0,
+                  bottom: 0,
+                  left: 0,
+                  width: PILL_SWEEP_WIDTH,
+                },
+                sweepStyle,
+              ]}
+            >
+              <Svg width={PILL_SWEEP_WIDTH} height={size.height}>
+                <Defs>
+                  <LinearGradient id={sweepGradId} x1="0" y1="0" x2="1" y2="0">
+                    <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
+                    <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.68" />
+                    <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+                  </LinearGradient>
+                </Defs>
+                <Rect
+                  x={0}
+                  y={0}
+                  width={PILL_SWEEP_WIDTH}
+                  height={size.height}
+                  fill={`url(#${sweepGradId})`}
+                />
+              </Svg>
+            </Animated.View>
+          ) : null}
+
+          {effectKind === "fast"
+            ? FAST_STREAKS.map((streak, index) => (
+                <FastSpeedStreak
+                  key={streak.topRatio}
+                  progress={streakProgress}
+                  pillWidth={pillWidthSv}
+                  top={Math.round(size.height * streak.topRatio)}
+                  width={streak.width}
+                  delay={streak.delay}
+                  color={index === 1 ? "#FFFFFF" : EFFORT_PALETTE.fastYellow}
+                />
+              ))
+            : null}
+        </View>
+      ) : null}
+
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityLabel={props.descriptor.label}
+        accessibilityState={{ checked: active }}
+        onPress={handlePress}
+        style={{ borderWidth: PILL_BORDER_WIDTH }}
+        className={cn(
+          "min-h-[32px] flex-row items-center gap-1.5 rounded-full px-2.5 py-1 active:opacity-75",
+          isSpecialActive
+            ? "border-transparent bg-transparent"
+            : active
+              ? "border-primary/50 bg-primary/20"
+              : "border-border/40 bg-subtle/60",
+        )}
+      >
+        <Animated.View style={iconStyle}>
+          <SymbolView
+            name={booleanDescriptorIcon(props.descriptor)}
+            size={13}
+            tintColor={iconTintColor}
+            tintColorClassName={iconTintColor ? undefined : "accent-icon-muted"}
+            type="monochrome"
+          />
+        </Animated.View>
         <Text
-          className="text-xs font-t3-semibold"
-          style={{ color: props.primaryColor }}
+          className={cn(
+            "text-xs font-t3-medium",
+            active && effectKind === "default" ? "text-primary-text" : "text-foreground",
+          )}
+          style={
+            active && effectKind === "fast"
+              ? { color: props.isDark ? "#FFE07D" : "#92400E" }
+              : active && effectKind === "ultracode"
+                ? { color: props.isDark ? "#FFFFFF" : "#6B21A8" }
+                : undefined
+          }
           numberOfLines={1}
         >
-          {props.currentValueLabel}
+          {props.descriptor.label}
         </Text>
-      </View>
+      </Pressable>
 
-      <GestureDetector gesture={barGesture}>
-        <View
-          accessible
-          accessibilityRole="adjustable"
-          accessibilityLabel={props.descriptor.label}
-          accessibilityValue={{
-            min: 0,
-            max: stopCount - 1,
-            now: safeActiveIndex,
-            text: props.currentValueLabel,
-          }}
-          accessibilityState={{ disabled: props.disabled }}
-          accessibilityActions={[
-            { name: "decrement", label: props.choices[Math.max(0, safeActiveIndex - 1)]?.label },
-            {
-              name: "increment",
-              label: props.choices[Math.min(stopCount - 1, safeActiveIndex + 1)]?.label,
-            },
-          ]}
-          onAccessibilityAction={handleAccessibilityAction}
-          collapsable={false}
-          onLayout={(event) => {
-            const width = event.nativeEvent.layout.width;
-            if (width > 0 && width !== barWidth) {
-              setBarWidth(width);
-            }
-          }}
-          style={{
-            height: EFFORT_TOUCH_HEIGHT,
-            justifyContent: "center",
-            paddingHorizontal: EFFORT_THUMB_RADIUS,
-          }}
-        >
-          <View
-            style={{
-              height: EFFORT_TRACK_HEIGHT,
-              borderRadius: 999,
-              backgroundColor: trackBackground,
-              justifyContent: "center",
-            }}
-          >
-            <View
-              style={{
-                position: "absolute",
-                left: 0,
-                top: 0,
-                bottom: 0,
-                width: `${activeRatio * 100}%`,
-                borderRadius: 999,
-                backgroundColor: props.primaryColor,
-              }}
-            />
-            {props.choices.map((choice, index) => {
-              const ratio = stopCount > 1 ? index / (stopCount - 1) : 0;
-              const filled = props.ultrathinkPromptControlled || index <= safeActiveIndex;
-              return (
-                <View
-                  key={choice.id}
-                  pointerEvents="none"
-                  style={{
-                    position: "absolute",
-                    left: `${ratio * 100}%`,
-                    width: 4,
-                    height: 4,
-                    marginLeft: -2,
-                    borderRadius: 999,
-                    backgroundColor: filled ? "rgba(255, 255, 255, 0.72)" : inactiveDotColor,
-                  }}
-                />
-              );
-            })}
-            <View
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                left: `${activeRatio * 100}%`,
-                marginLeft: -EFFORT_THUMB_RADIUS,
-                width: EFFORT_THUMB_SIZE,
-                height: EFFORT_THUMB_SIZE,
-                borderRadius: EFFORT_THUMB_RADIUS,
-                backgroundColor: thumbBg,
-                borderWidth: 1,
-                borderColor: thumbBorder,
-                shadowColor: "#000000",
-                shadowOpacity: props.isDark ? 0.35 : 0.18,
-                shadowRadius: 4,
-                shadowOffset: { width: 0, height: 1 },
-                elevation: 3,
-              }}
-            />
-          </View>
-        </View>
-      </GestureDetector>
-
-      <View className="mt-0.5 flex-row items-center justify-between gap-1">
-        {props.choices.map((choice, index) => {
-          const selected = !props.ultrathinkPromptControlled && index === safeActiveIndex;
-          return (
-            <Pressable
-              key={choice.id}
-              accessibilityRole="button"
-              accessibilityLabel={`${props.descriptor.label}: ${choice.label}`}
-              accessibilityState={{ selected, disabled: props.disabled }}
-              disabled={props.disabled}
-              onPress={() => commitStopIndex(index, true)}
-              className="min-w-0 flex-1 items-center py-0.5 active:opacity-65"
-            >
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.7}
-                className={cn(
-                  "text-2xs",
-                  selected ? "font-t3-semibold text-foreground" : "text-foreground-muted",
-                )}
-              >
-                {choice.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {effectKind === "ultracode" ? (
+        <EffortSparkBurst
+          originX={burstOriginX}
+          originY={size.height > 0 ? size.height / 2 : 16}
+          progress={burstProgress}
+          count={burstCount}
+          reach={burstReach}
+          ringRadius={burstRingRadius}
+          palette={[EFFORT_PALETTE.magenta, EFFORT_PALETTE.warmGold, "#FFFFFF"]}
+        />
+      ) : null}
     </View>
   );
 }
@@ -599,6 +801,42 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
   const { scale, menuItemHeight } = useAndroidControlSizing();
   const reduceMotion = useReduceMotionEnabled();
   const windowHinge = use(WindowHingeContext);
+  const washGradientId = `popover-energy-wash-${useId().replaceAll(":", "")}`;
+  const energyWashOpacity = useSharedValue(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels popover energy wash animation on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(energyWashOpacity);
+    },
+    [energyWashOpacity],
+  );
+
+  const triggerPopoverWash = useCallback(
+    (peakOpacity: number) => {
+      if (reduceMotion) return;
+      cancelAnimation(energyWashOpacity);
+      energyWashOpacity.set(
+        withSequence(
+          withTiming(peakOpacity, {
+            duration: 210,
+            easing: Easing.out(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          }),
+          withTiming(0, {
+            duration: 490,
+            easing: Easing.inOut(Easing.quad),
+            reduceMotion: ReduceMotion.Never,
+          }),
+        ),
+      );
+    },
+    [energyWashOpacity, reduceMotion],
+  );
+
+  const energyWashStyle = useAnimatedStyle(() => ({
+    opacity: energyWashOpacity.value,
+  }));
 
   const preferences = useAtomValue(mobilePreferencesAtom);
   const legacyFavorites = AsyncResult.isSuccess(preferences)
@@ -664,6 +902,8 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
 
   const open = () => {
     if (anchorNode === null) return;
+    cancelAnimation(energyWashOpacity);
+    energyWashOpacity.set(0);
     const requestSessionId = allocatePopoverSessionId();
     setMenu((current) =>
       current.phase === "closed" || current.phase === "pending"
@@ -923,13 +1163,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                   <ProviderMark option={option} size={16} />
                 </View>
                 <View className="min-w-0 flex-1">
-                  <Text
-                    className={cn(
-                      "text-sm text-foreground",
-                      selected ? "font-t3-semibold" : "font-t3-medium",
-                    )}
-                    numberOfLines={1}
-                  >
+                  <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
                     {option.label}
                   </Text>
                 </View>
@@ -958,14 +1192,16 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               }}
             />
             <EffortStepBar
+              key={`${props.currentModelSelection.instanceId}:${props.currentModelSelection.model}`}
               descriptor={primarySelectDescriptor}
               choices={primarySelectChoices}
               activeIndex={primarySelectActiveIndex}
               currentValueLabel={primarySelectValueLabel}
               ultrathinkPromptControlled={promptTraits.ultrathinkPromptControlled}
               disabled={promptTraits.ultrathinkInBodyText}
-              primaryColor={primaryTextColor}
               isDark={isDark}
+              reduceMotion={reduceMotion}
+              onTopStopReached={() => triggerPopoverWash(0.28)}
               onSelectIndex={(index) => {
                 const choice = primarySelectChoices[index];
                 if (choice) {
@@ -987,44 +1223,18 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               }}
             />
             <View className="flex-row flex-wrap gap-2 px-3 py-1.5">
-              {booleanDescriptors.map((descriptor) => {
-                const active = descriptor.currentValue === true;
-                return (
-                  <Pressable
-                    key={descriptor.id}
-                    accessibilityRole="switch"
-                    accessibilityLabel={descriptor.label}
-                    accessibilityState={{ checked: active }}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      applyOption(descriptor.id, !active);
-                    }}
-                    className={cn(
-                      "min-h-[32px] flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 active:opacity-75",
-                      active ? "border-primary/50 bg-primary/20" : "border-border/40 bg-subtle/60",
-                    )}
-                  >
-                    <SymbolView
-                      name={booleanDescriptorIcon(descriptor)}
-                      size={13}
-                      tintColor={active ? primaryTextColor : undefined}
-                      tintColorClassName={active ? undefined : "accent-icon-muted"}
-                      type="monochrome"
-                    />
-                    <Text
-                      className={cn(
-                        "text-xs",
-                        active
-                          ? "font-t3-semibold text-primary-text"
-                          : "font-t3-medium text-foreground",
-                      )}
-                      numberOfLines={1}
-                    >
-                      {descriptor.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {booleanDescriptors.map((descriptor) => (
+                <BooleanOptionPill
+                  key={descriptor.id}
+                  descriptor={descriptor}
+                  active={descriptor.currentValue === true}
+                  isDark={isDark}
+                  reduceMotion={reduceMotion}
+                  primaryTextColor={primaryTextColor}
+                  onToggle={(nextValue) => applyOption(descriptor.id, nextValue)}
+                  onTriggerPopoverWash={triggerPopoverWash}
+                />
+              ))}
 
               {extraSelectDescriptors.map((descriptor) => {
                 const choices = selectableChoices(descriptor);
@@ -1054,8 +1264,9 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                       void Haptics.selectionAsync();
                       applyOption(descriptor.id, nextChoice.id);
                     }}
+                    style={{ borderWidth: PILL_BORDER_WIDTH }}
                     className={cn(
-                      "min-h-[32px] flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 active:opacity-75",
+                      "min-h-[32px] flex-row items-center gap-1.5 rounded-full px-2.5 py-1 active:opacity-75",
                       isNonDefault
                         ? "border-primary/50 bg-primary/20"
                         : "border-border/40 bg-subtle/60",
@@ -1070,10 +1281,8 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                     />
                     <Text
                       className={cn(
-                        "text-xs",
-                        isNonDefault
-                          ? "font-t3-semibold text-primary-text"
-                          : "font-t3-medium text-foreground",
+                        "text-xs font-t3-medium",
+                        isNonDefault ? "text-primary-text" : "text-foreground",
                       )}
                       numberOfLines={1}
                     >
@@ -1145,6 +1354,28 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
     </AndroidAnchoredMenuContent>
   );
 
+  const energyWashOverlay = (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFill,
+        { borderRadius: POPOVER_CORNER_RADIUS, overflow: "hidden" },
+        energyWashStyle,
+      ]}
+    >
+      <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 100 100">
+        <Defs>
+          <LinearGradient id={washGradientId} x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0%" stopColor={EFFORT_PALETTE.indigo} stopOpacity="0.82" />
+            <Stop offset="52%" stopColor={EFFORT_PALETTE.violet} stopOpacity="0.94" />
+            <Stop offset="100%" stopColor={EFFORT_PALETTE.magenta} stopOpacity="0.92" />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100" height="100" fill={`url(#${washGradientId})`} />
+      </Svg>
+    </Animated.View>
+  );
+
   return (
     <>
       <View ref={setAnchorNode} collapsable={false} className={props.className}>
@@ -1197,6 +1428,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                     blurRadius={20}
                     refraction={0.26}
                   >
+                    {energyWashOverlay}
                     {popoverBody}
                   </AndroidAnchoredMenuGlass>
                 ) : (
@@ -1205,6 +1437,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                     cornerRadius={POPOVER_CORNER_RADIUS}
                     fallbackClassName="bg-popover"
                   >
+                    {energyWashOverlay}
                     {popoverBody}
                   </AndroidAnchoredMenuGlass>
                 )}
