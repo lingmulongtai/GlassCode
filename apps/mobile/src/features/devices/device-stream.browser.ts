@@ -103,6 +103,21 @@ export function start(configuration: DeviceStreamConfiguration) {
         ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height)
         : Math.min(screen.width, screen.height) / Math.max(screen.width, screen.height)
       : 9 / 19.5;
+    if (
+      screen &&
+      Number.isFinite(screen.width) &&
+      Number.isFinite(screen.height) &&
+      screen.width > 0 &&
+      screen.height > 0
+    ) {
+      const long = Math.max(screen.width, screen.height);
+      const short = Math.min(screen.width, screen.height);
+      post({
+        type: "screen",
+        width: landscape ? long : short,
+        height: landscape ? short : long,
+      });
+    }
     const rotation =
       platform === "ios" && screen && screen.width <= screen.height
         ? screen.orientation === "landscape_left"

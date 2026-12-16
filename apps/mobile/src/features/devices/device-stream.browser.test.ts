@@ -34,11 +34,29 @@ function viewerFixture(supported: boolean) {
     },
   );
   vi.stubGlobal("EncodedVideoChunk", vi.fn());
+  const sockets: Array<{ emitMessage: (data: ArrayBuffer) => void }> = [];
   vi.stubGlobal(
     "WebSocket",
     class {
       static OPEN = 1;
-      readyState = 0;
+      readyState = 1;
+      onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
+      private listeners = new Map<string, Array<(event: { data: ArrayBuffer }) => void>>();
+      constructor() {
+        sockets.push(this);
+      }
+      addEventListener(type: string, listener: (event: { data: ArrayBuffer }) => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(listener);
+        this.listeners.set(type, list);
+      }
+      removeEventListener() {}
+      emitMessage(data: ArrayBuffer) {
+        this.onmessage?.({ data });
+        for (const listener of this.listeners.get("message") ?? []) {
+          listener({ data });
+        }
+      }
       send() {}
       close() {}
     },
@@ -59,7 +77,12 @@ function viewerFixture(supported: boolean) {
       ),
     );
   });
-  vi.stubGlobal("ReactNativeWebView", { postMessage() {} });
+  const posted: unknown[] = [];
+  vi.stubGlobal("ReactNativeWebView", {
+    postMessage(data: string) {
+      posted.push(JSON.parse(data));
+    },
+  });
   start({
     platform: "ios",
     deviceId: "sim",
@@ -82,7 +105,7 @@ function viewerFixture(supported: boolean) {
       reconnectingControls: "Reconnecting device controls...",
     },
   });
-  return { configured, requested, videoBodies };
+  return { configured, requested, videoBodies, posted, sockets };
 }
 
 describe("native iOS simulator viewer", () => {
@@ -109,4 +132,26 @@ describe("native iOS simulator viewer", () => {
       }
     },
   );
+
+  it("posts displayed screen dimensions after orientation changes", async () => {
+    try {
+      const { posted, sockets } = viewerFixture(true);
+      await vi.advanceTimersByTimeAsync(0);
+      const emitConfig = (payload: object) => {
+        const encoded = new TextEncoder().encode(JSON.stringify(payload));
+        const packet = new Uint8Array(1 + encoded.length);
+        packet[0] = 0x82;
+        packet.set(encoded, 1);
+        for (const socket of sockets) socket.emitMessage(packet.buffer);
+      };
+      emitConfig({ width: 1179, height: 2556, orientation: "portrait" });
+      expect(posted).toContainEqual({ type: "screen", width: 1179, height: 2556 });
+      emitConfig({ width: 1179, height: 2556, orientation: "landscape_left" });
+      expect(posted).toContainEqual({ type: "screen", width: 2556, height: 1179 });
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });

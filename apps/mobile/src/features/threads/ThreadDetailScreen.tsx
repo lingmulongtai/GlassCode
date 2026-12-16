@@ -174,6 +174,13 @@ import { editPendingThreadMessage } from "../../state/edit-pending-thread-messag
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
+import { ThreadDeviceFloat } from "../devices/ThreadDeviceFloat";
+import {
+  deviceFloatStore,
+  deviceFloatThreadKey,
+  useIsDeviceFloatClosed,
+  useIsEmbeddedDevicePreviewActive,
+} from "../devices/deviceFloatState";
 import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
@@ -492,6 +499,13 @@ function ThreadDetailBody(
     props.environmentId,
     props.selectedThread.id,
   );
+  const deviceFloatClosed = useIsDeviceFloatClosed(props.environmentId, props.selectedThread.id);
+  const embeddedDevicePreviewActive = useIsEmbeddedDevicePreviewActive(
+    props.environmentId,
+    props.selectedThread.id,
+  );
+  const showDevicePreviewPill =
+    devicePreviewCount > 0 && deviceFloatClosed && !embeddedDevicePreviewActive;
   const openDevicePreview = () => {
     Keyboard.dismiss();
     if (
@@ -501,9 +515,8 @@ function ThreadDetailBody(
       )
     )
       return;
-    navigation.navigate("ThreadDevicePreview", {
-      environmentId: props.environmentId,
-      threadId: props.selectedThread.id,
+    deviceFloatStore.dispatch(deviceFloatThreadKey(props.environmentId, props.selectedThread.id), {
+      type: "reopen",
     });
   };
   const serverBrowserEnabled =
@@ -998,7 +1011,7 @@ function ThreadDetailBody(
     showWorkingControl ||
     queuedCount > 0 ||
     agentsSegment !== null ||
-    devicePreviewCount > 0 ||
+    showDevicePreviewPill ||
     browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
   // A palette message result opens the thread at that message: earlier
@@ -1836,7 +1849,7 @@ function ThreadDetailBody(
               }
               lift={floatingControlLift}
               devicePreview={
-                devicePreviewCount > 0
+                showDevicePreviewPill
                   ? { count: devicePreviewCount, onPress: openDevicePreview }
                   : null
               }
@@ -2375,6 +2388,21 @@ function ThreadDetailBody(
           enabled={serverBrowserEnabled}
           top={navigationHeaderHeight + 8}
           onOpen={openBrowserPreview}
+        />
+      ) : null}
+
+      {showContent && devicePreviewCount > 0 ? (
+        <ThreadDeviceFloat
+          key={selectedThreadKey}
+          environmentId={props.environmentId}
+          threadId={props.selectedThread.id}
+          topInset={navigationHeaderHeight}
+          bottomInset={
+            estimatedOverlayHeight + (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0)
+          }
+          keyboardOffset={composerKeyboardOffset}
+          leftInset={controlInsets.left}
+          rightInset={controlInsets.right}
         />
       ) : null}
 

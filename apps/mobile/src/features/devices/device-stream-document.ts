@@ -63,6 +63,23 @@ export function deviceStreamMessage(data: string) {
       return { type: message.type, connected: message.connected } as const;
     }
     if (
+      message.type === "screen" &&
+      "width" in message &&
+      "height" in message &&
+      typeof message.width === "number" &&
+      typeof message.height === "number" &&
+      Number.isFinite(message.width) &&
+      Number.isFinite(message.height) &&
+      message.width > 0 &&
+      message.height > 0
+    ) {
+      return {
+        type: message.type,
+        width: message.width,
+        height: message.height,
+      } as const;
+    }
+    if (
       message.type === "status" &&
       "status" in message &&
       (message.status === "connecting" ||
