@@ -344,6 +344,8 @@ export interface SystemMonitorChartProps {
   readonly maxGapMs?: number | null;
   /** Break line using a per-pair predicate (used by mixed-bucket History). */
   readonly isGap?: SampleGapPredicate | null;
+  /** Draw a short horizontal dash for isolated single-point runs (used by History). */
+  readonly showSinglePoints?: boolean;
   /** Animate vertical scale changes over ~250 ms via pure native scaleY transform. */
   readonly animateScale?: boolean;
   /** Scrub interaction mode: "hold" (press-and-hold on live detail) or "horizontal" (pan/tap on History). */
@@ -370,6 +372,7 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
   verticalGridStepMs,
   maxGapMs = null,
   isGap = null,
+  showSinglePoints = false,
   animateScale = false,
   scrubMode = "none",
   cursorTimeMs = null,
@@ -524,6 +527,7 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
         padBottom: framed ? 2 : 1,
         maxGapMs,
         isGap,
+        showSinglePoints,
       }),
     }));
   }, [
@@ -538,6 +542,7 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
     minValue,
     pxPerMs,
     safeWindowMs,
+    showSinglePoints,
     svgEndMs,
     svgOriginMs,
     width,
@@ -746,7 +751,7 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
         <G key={s.id}>
           {s.segments.map((seg, segIndex) => (
             <G key={`${s.id}-${String(segIndex)}`}>
-              {(s.fillOpacity ?? defaultFillOpacity) > 0 ? (
+              {(s.fillOpacity ?? defaultFillOpacity) > 0 && seg.areaPath ? (
                 <Path d={seg.areaPath} fill={`url(#${idPrefix}_g_${String(seriesIndex)})`} />
               ) : null}
               <Path

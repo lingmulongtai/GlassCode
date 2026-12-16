@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { themeColorContrastRatio } from "../../lib/mobileTheme";
 import type { SystemMonitorHistoryPoint, SystemMonitorSample } from "./systemMonitor";
 import {
+  aggregateHistoryForRange,
   buildMonotoneCubicForRun,
   buildMonotoneSeriesPaths,
   buildSystemMonitorDevices,
@@ -18,6 +19,8 @@ import {
   extractProcessTrend,
   filterAndSortProcesses,
   filterHistoryByRange,
+  formatHistoryTimestamp,
+  getHistoryPointResolutionMs,
   getSystemMonitorPalette,
   isHistoryPairGap,
   LIVE_CLOCK_MAX_SPEED,
@@ -726,5 +729,173 @@ describe("history range filtering, mixed-bucket gap detection, and cursor lookup
     expect(isHistoryPairGap(baseT + 175 * 60_000, baseT + 180 * 60_000, newestMs)).toBe(false);
     // Pair crossing the 60-min boundary with 15 min sleep (170 -> 185 = 15 min > 12.5 min): broken.
     expect(isHistoryPairGap(baseT + 170 * 60_000, baseT + 185 * 60_000, newestMs)).toBe(true);
+  });
+
+  it("computes multi-tier nominal resolutions and gap thresholds across 1m..1d tiers", () => {
+    const MIN = 60_000;
+    const HOUR = 60 * MIN;
+    const DAY = 24 * HOUR;
+    const newest = 1_800_000_000_000;
+
+    expect(getHistoryPointResolutionMs(newest - 30 * MIN, newest)).toBe(MIN);
+    expect(getHistoryPointResolutionMs(newest - 60 * MIN, newest)).toBe(MIN);
+    expect(getHistoryPointResolutionMs(newest - 61 * MIN, newest)).toBe(5 * MIN);
+    expect(getHistoryPointResolutionMs(newest - 24 * HOUR, newest)).toBe(5 * MIN);
+    expect(getHistoryPointResolutionMs(newest - 25 * HOUR, newest)).toBe(HOUR);
+    expect(getHistoryPointResolutionMs(newest - 7 * DAY, newest)).toBe(HOUR);
+    expect(getHistoryPointResolutionMs(newest - 8 * DAY, newest)).toBe(6 * HOUR);
+    expect(getHistoryPointResolutionMs(newest - 31 * DAY, newest)).toBe(6 * HOUR);
+    expect(getHistoryPointResolutionMs(newest - 32 * DAY, newest)).toBe(DAY);
+
+    // 2.5x resolution at the older point:
+    expect(isHistoryPairGap(newest - 3 * DAY, newest - 3 * DAY + 2 * HOUR, newest)).toBe(false);
+    expect(isHistoryPairGap(newest - 3 * DAY, newest - 3 * DAY + 3 * HOUR, newest)).toBe(true);
+    expect(isHistoryPairGap(newest - 15 * DAY, newest - 15 * DAY + 14 * HOUR, newest)).toBe(false);
+    expect(isHistoryPairGap(newest - 15 * DAY, newest - 15 * DAY + 16 * HOUR, newest)).toBe(true);
+    expect(isHistoryPairGap(newest - 60 * DAY, newest - 60 * DAY + 2 * DAY, newest)).toBe(false);
+    expect(isHistoryPairGap(newest - 60 * DAY, newest - 60 * DAY + 3 * DAY, newest)).toBe(true);
+  });
+
+  it("aggregates long ranges into equal buckets with resolution weights, null exclusions, top-3 merge, and clamped end", () => {
+    const MIN = 60_000;
+    const HOUR = 60 * MIN;
+    const tzOffsetMs = 0;
+    // Day boundary at UTC midnight; newest is 10:30 on day 10.
+    const day10Start = Date.UTC(2026, 6, 15, 0, 0, 0);
+    const newest = day10Start + 10 * HOUR + 30 * MIN;
+
+    // Raw points for ranges <= 24h stay untouched.
+    const pA: SystemMonitorHistoryPoint = {
+      t: newest - 10 * MIN, // <= 60m -> weight 1 min
+      cpu: 100,
+      mem: 80,
+      gpu: null,
+      cpuTemp: 70,
+      gpuTemp: null,
+      read: 1000,
+      write: 0,
+      down: 0,
+      up: 0,
+      top: [
+        { name: "burst", cpu: 60, mem: 100 },
+        { name: "steady", cpu: 20, mem: 200 },
+      ],
+    };
+    const pB: SystemMonitorHistoryPoint = {
+      t: newest - 2 * HOUR, // <= 24h -> weight 5 min (5x heavier than pA)
+      cpu: 40,
+      mem: 20,
+      gpu: 30,
+      cpuTemp: null,
+      gpuTemp: 50,
+      read: 400,
+      write: 0,
+      down: 0,
+      up: 0,
+      top: [
+        { name: "steady", cpu: 30, mem: 400 },
+        { name: "bg1", cpu: 5, mem: 50 },
+        { name: "bg2", cpu: 2, mem: 50 },
+      ],
+    };
+    const pC: SystemMonitorHistoryPoint = {
+      t: newest,
+      cpu: 100,
+      mem: 80,
+      gpu: 60,
+      cpuTemp: 70,
+      gpuTemp: null,
+      read: 1000,
+      write: 0,
+      down: 0,
+      up: 0,
+      top: [{ name: "steady", cpu: 10, mem: 300 }],
+    };
+
+    expect(aggregateHistoryForRange([pB, pA, pC], 24, newest, tzOffsetMs)).toEqual([pB, pA, pC]);
+
+    // 184d (1-day buckets): all three fall into day10Start..day10Start+24h.
+    // Weights: pB = 5m, pA = 1m, pC = 1m -> total = 7m.
+    const daily = aggregateHistoryForRange([pB, pA, pC], 4416, newest, tzOffsetMs);
+    expect(daily).toHaveLength(1);
+    const d = daily[0]!;
+    // Clamped to min(bucketEnd, newest) = newest.
+    expect(d.t).toBe(newest);
+    // Weighted CPU: (40*5 + 100*1 + 100*1) / 7 = 400 / 7 = 57.1
+    expect(d.cpu).toBe(57.1);
+    // GPU excludes pA (null): (30*5 + 60*1) / 6 = 35
+    expect(d.gpu).toBe(35);
+    // cpuTemp excludes pB (null): (70*1 + 70*1) / 2 = 70
+    expect(d.cpuTemp).toBe(70);
+    // gpuTemp only pB: 50
+    expect(d.gpuTemp).toBe(50);
+    // top: limited to 3; steady cpu = (30*5 + 20*1 + 10*1)/7 = 25.7, plain avg mem = (400+200+300)/3 = 300
+    expect(d.top).toHaveLength(3);
+    expect(d.top[0]).toEqual({ name: "steady", cpu: 25.7, mem: 300 });
+    expect(d.top[1]).toEqual({ name: "burst", cpu: 8.6, mem: 100 });
+    expect(d.top[2]).toEqual({ name: "bg1", cpu: 3.6, mem: 50 });
+
+    // An hour watched live leaves minute points beside the hourly ones and must not outweigh them.
+    const sixHoursEnd = newest - 3 * 24 * 3_600_000 - ((newest + tzOffsetMs) % (6 * 3_600_000));
+    const watched = Array.from({ length: 59 }, (_, i) => ({
+      ...pB,
+      t: sixHoursEnd - 3_600_000 + (i + 1) * 60_000,
+      cpu: 100,
+    }));
+    const quiet = [5, 4, 3, 2, 1].map((h) => ({ ...pB, t: sixHoursEnd - h * 3_600_000, cpu: 10 }));
+    const mixed = aggregateHistoryForRange(
+      [...quiet, ...watched, { ...pB, t: sixHoursEnd, cpu: 100 }],
+      720,
+      newest,
+      tzOffsetMs,
+    );
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0]!.cpu).toBe(25);
+
+    // Complete daily bucket ending at local midnight labels the day it covers, not the next day.
+    const dec15MidnightEnd = new Date(2026, 11, 16, 0, 0, 0).getTime();
+    expect(formatHistoryTimestamp(dec15MidnightEnd, 4416, "en-US", "readout")).toContain("15");
+    expect(formatHistoryTimestamp(dec15MidnightEnd, 4416, "en-US", "readout")).not.toContain("16");
+  });
+
+  it("draws a 3 px horizontal dash for isolated single-point runs only when showSinglePoints is enabled", () => {
+    const samples = [
+      { t: 0, value: 50 },
+      { t: 10_000, value: null },
+      { t: 20_000, value: 30 },
+      { t: 22_000, value: 70 },
+    ];
+
+    const liveDefault = buildMonotoneSeriesPaths({
+      samples,
+      originMs: 0,
+      pxPerMs: 0.01,
+      height: 100,
+      minValue: 0,
+      maxValue: 100,
+    });
+    // Live chart default: single-point run beside null draws nothing.
+    expect(liveDefault).toHaveLength(1);
+    expect(liveDefault[0]!.points).toHaveLength(2);
+
+    const withDashes = buildMonotoneSeriesPaths({
+      samples,
+      originMs: 0,
+      pxPerMs: 0.01,
+      height: 100,
+      minValue: 0,
+      maxValue: 100,
+      showSinglePoints: true,
+    });
+    expect(withDashes).toHaveLength(2);
+    expect(withDashes[0]!.points).toHaveLength(1);
+    expect(withDashes[0]!.areaPath).toBe("");
+    // Centered 3 px horizontal dash at x = 0: M-1.50,y L1.50,y.
+    const match = withDashes[0]!.strokePath.match(/^M([-\d.]+),([-\d.]+) L([-\d.]+),([-\d.]+)$/);
+    expect(match).not.toBeNull();
+    expect(Number(match![3]) - Number(match![1])).toBeCloseTo(3, 2);
+    expect(Number(match![2])).toBeCloseTo(Number(match![4]), 2);
+    // The 2-point run is identical to liveDefault.
+    expect(withDashes[1]).toEqual(liveDefault[0]);
   });
 });

@@ -284,6 +284,7 @@ export function buildMonotoneSeriesPaths(input: {
   readonly padBottom?: number;
   readonly maxGapMs?: number | null;
   readonly isGap?: SampleGapPredicate | null;
+  readonly showSinglePoints?: boolean;
 }): readonly MonotoneCubicSegmentPaths[] {
   const padTop = input.padTop ?? 2;
   const padBottom = input.padBottom ?? 1;
@@ -332,6 +333,12 @@ export function buildMonotoneSeriesPaths(input: {
 
   const segments: MonotoneCubicSegmentPaths[] = [];
   for (const run of runs) {
+    if (run.length === 1 && input.showSinglePoints) {
+      const point = run[0]!;
+      const strokePath = `M${fmtCoord(point.x - 1.5)},${fmtCoord(point.y)} L${fmtCoord(point.x + 1.5)},${fmtCoord(point.y)}`;
+      segments.push({ strokePath, areaPath: "", points: run });
+      continue;
+    }
     const built = buildMonotoneCubicForRun(run, baselineY);
     if (built) segments.push(built);
   }
@@ -995,7 +1002,7 @@ export function extractProcessTrend(
   });
 }
 
-export type HistoryRangeHours = 1 | 6 | 24;
+export type HistoryRangeHours = 1 | 6 | 24 | 168 | 720 | 4416;
 export type HistoryMetricKey = "cpu" | "mem" | "gpu" | "temp" | "disk" | "net";
 
 export function filterHistoryByRange(
@@ -1012,18 +1019,177 @@ export function filterHistoryByRange(
 export const HISTORY_RECENT_WINDOW_MS = 60 * 60_000;
 export const HISTORY_RECENT_MAX_GAP_MS = 2.5 * 60_000;
 export const HISTORY_OLDER_MAX_GAP_MS = 12.5 * 60_000;
+const HISTORY_HOUR_MS = 3_600_000;
+const HISTORY_SIX_HOUR_MS = 6 * HISTORY_HOUR_MS;
+const HISTORY_DAY_MS = 24 * HISTORY_HOUR_MS;
+const HISTORY_WEEK_MS = 7 * HISTORY_DAY_MS;
+const HISTORY_MONTH_MS = 31 * HISTORY_DAY_MS;
 
-/**
- * Per-pair gap rule for mixed-bucket history (1 min for the last 60 min, 5 min for older data):
- * pairs whose older point precedes `newestMs - 60 min` (older pairs and the pair crossing the
- * 60 min boundary) allow 12.5 min; pairs fully inside the last 60 min allow 2.5 min.
- */
+export function getHistoryPointResolutionMs(pointT: number, newestMs: number): number {
+  const ageMs = Math.max(0, newestMs - pointT);
+  if (ageMs <= HISTORY_RECENT_WINDOW_MS) return 60_000;
+  if (ageMs <= HISTORY_DAY_MS) return 5 * 60_000;
+  if (ageMs <= HISTORY_WEEK_MS) return HISTORY_HOUR_MS;
+  if (ageMs <= HISTORY_MONTH_MS) return HISTORY_SIX_HOUR_MS;
+  return HISTORY_DAY_MS;
+}
+
 export function isHistoryPairGap(prevT: number, currT: number, newestMs: number): boolean {
-  const threshold =
-    prevT < newestMs - HISTORY_RECENT_WINDOW_MS
-      ? HISTORY_OLDER_MAX_GAP_MS
-      : HISTORY_RECENT_MAX_GAP_MS;
-  return currT - prevT > threshold;
+  return currT - prevT > 2.5 * getHistoryPointResolutionMs(prevT, newestMs);
+}
+
+export function getHistoryDisplayBucketMs(rangeHours: HistoryRangeHours): number | null {
+  if (rangeHours <= 24) return null;
+  if (rangeHours === 168) return HISTORY_HOUR_MS;
+  if (rangeHours === 720) return HISTORY_SIX_HOUR_MS;
+  return HISTORY_DAY_MS;
+}
+
+export function aggregateHistoryForRange(
+  points: readonly SystemMonitorHistoryPoint[],
+  rangeHours: HistoryRangeHours,
+  newestMs?: number,
+  tzOffsetMs?: number,
+): readonly SystemMonitorHistoryPoint[] {
+  if (points.length === 0) return [];
+  const bucketMs = getHistoryDisplayBucketMs(rangeHours);
+  if (bucketMs === null) return points;
+
+  const refNewestMs = newestMs ?? points[points.length - 1]!.t;
+  const tzOff =
+    tzOffsetMs !== undefined
+      ? tzOffsetMs
+      : -new Date(refNewestMs).getTimezoneOffset() * 60_000 || 0;
+
+  const buckets = new Map<
+    number,
+    { readonly pt: SystemMonitorHistoryPoint; readonly w: number }[]
+  >();
+  let prevT = Number.NEGATIVE_INFINITY;
+  for (const pt of points) {
+    // Minute points from a long live session sit beside coarser ones, so time covered is the weight.
+    const w = Math.min(getHistoryPointResolutionMs(pt.t, refNewestMs), pt.t - prevT);
+    prevT = pt.t;
+    const key = Math.floor((pt.t - 1 + tzOff) / bucketMs);
+    let arr = buckets.get(key);
+    if (!arr) {
+      arr = [];
+      buckets.set(key, arr);
+    }
+    arr.push({ pt, w });
+  }
+
+  const out: SystemMonitorHistoryPoint[] = [];
+  const sortedKeys = Array.from(buckets.keys()).sort((a, b) => a - b);
+  for (const key of sortedKeys) {
+    const group = buckets.get(key)!;
+    const bucketEnd = (key + 1) * bucketMs - tzOff;
+    let totalW = 0;
+    let cpuSum = 0;
+    let memSum = 0;
+    let gpuSum = 0;
+    let gpuW = 0;
+    let ctSum = 0;
+    let ctW = 0;
+    let gtSum = 0;
+    let gtW = 0;
+    let readSum = 0;
+    let writeSum = 0;
+    let downSum = 0;
+    let upSum = 0;
+    const procs = new Map<string, { cpuWeighted: number; memSum: number; memCount: number }>();
+
+    for (const { pt, w } of group) {
+      totalW += w;
+      cpuSum += pt.cpu * w;
+      memSum += pt.mem * w;
+      readSum += pt.read * w;
+      writeSum += pt.write * w;
+      downSum += pt.down * w;
+      upSum += pt.up * w;
+      if (pt.gpu !== null) {
+        gpuSum += pt.gpu * w;
+        gpuW += w;
+      }
+      if (pt.cpuTemp !== null) {
+        ctSum += pt.cpuTemp * w;
+        ctW += w;
+      }
+      if (pt.gpuTemp !== null) {
+        gtSum += pt.gpuTemp * w;
+        gtW += w;
+      }
+      for (const proc of pt.top) {
+        let acc = procs.get(proc.name);
+        if (!acc) {
+          acc = { cpuWeighted: 0, memSum: 0, memCount: 0 };
+          procs.set(proc.name, acc);
+        }
+        acc.cpuWeighted += proc.cpu * w;
+        acc.memSum += proc.mem;
+        acc.memCount += 1;
+      }
+    }
+
+    const denom = Math.max(1, totalW);
+    const top = Array.from(procs.entries())
+      .map(([name, acc]) => ({
+        name,
+        cpu: Math.round((acc.cpuWeighted / denom) * 10) / 10,
+        mem: Math.round(acc.memSum / Math.max(1, acc.memCount)),
+      }))
+      .sort((a, b) => b.cpu - a.cpu || b.mem - a.mem)
+      .slice(0, 3);
+
+    out.push({
+      t: Math.min(bucketEnd, refNewestMs),
+      cpu: Math.round((cpuSum / denom) * 10) / 10,
+      mem: Math.round((memSum / denom) * 10) / 10,
+      gpu: gpuW > 0 ? Math.round((gpuSum / gpuW) * 10) / 10 : null,
+      cpuTemp: ctW > 0 ? Math.round((ctSum / ctW) * 10) / 10 : null,
+      gpuTemp: gtW > 0 ? Math.round((gtSum / gtW) * 10) / 10 : null,
+      read: Math.round(readSum / denom),
+      write: Math.round(writeSum / denom),
+      down: Math.round(downSum / denom),
+      up: Math.round(upSum / denom),
+      top,
+    });
+  }
+  return out;
+}
+
+export function formatHistoryTimestamp(
+  timestampMs: number,
+  rangeHours: HistoryRangeHours,
+  locale: string,
+  purpose: "axis" | "readout",
+): string {
+  // Bucket timestamps mark the bucket end, so stepping back 1 ms labels daily/period buckets by the day they cover.
+  const displayMs = rangeHours > 24 ? timestampMs - 1 : timestampMs;
+  const date = new Date(displayMs);
+  if (rangeHours <= 24) {
+    try {
+      return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(date);
+    } catch {
+      return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    }
+  }
+  if (rangeHours === 168 && purpose === "readout") {
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+      }).format(date);
+    } catch {
+      return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, "0")}:00`;
+    }
+  }
+  try {
+    return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date);
+  } catch {
+    return `${date.getMonth() + 1}/${date.getDate()}`;
+  }
 }
 
 /** Finds the nearest history point to a target timestamp within `[startMs, endMs]`. */

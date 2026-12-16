@@ -13,9 +13,12 @@ import {
 } from "./systemMonitor";
 import { SystemMonitorChart, type SystemMonitorChartSeries } from "./SystemMonitorChart";
 import {
+  aggregateHistoryForRange,
   filterHistoryByRange,
   formatCompactRate,
   formatDurationShort,
+  formatHistoryTimestamp,
+  getHistoryDisplayBucketMs,
   isHistoryPairGap,
   lookupNearestHistoryPoint,
   nextNiceRateStep,
@@ -25,18 +28,6 @@ import {
   type SystemMonitorPalette,
 } from "./systemMonitorModel";
 import { MonitorCard } from "./SystemMonitorPrimitives";
-
-function formatClockTime(timestampMs: number, locale: string): string {
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(timestampMs));
-  } catch {
-    const d = new Date(timestampMs);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  }
-}
 
 const METRIC_COLOR_KEY: Record<HistoryMetricKey, SystemMonitorColorKey> = {
   cpu: "cpu",
@@ -64,11 +55,20 @@ export function SystemMonitorHistory(props: {
     { value: 1 as const, label: gt("1 h") },
     { value: 6 as const, label: gt("6 h") },
     { value: 24 as const, label: gt("24 h") },
+    { value: 168 as const, label: gt("7 d") },
+    { value: 720 as const, label: gt("30 d") },
+    { value: 4416 as const, label: gt("6 mo") },
   ];
 
-  const points = useMemo(
+  const historyNewestMs = props.history.at(-1)?.t ?? 0;
+  const rawPoints = useMemo(
     () => filterHistoryByRange(props.history, rangeHours),
     [props.history, rangeHours],
+  );
+  const displayBucketMs = getHistoryDisplayBucketMs(rangeHours);
+  const points = useMemo(
+    () => aggregateHistoryForRange(rawPoints, rangeHours, historyNewestMs || undefined),
+    [historyNewestMs, rangeHours, rawPoints],
   );
 
   const hasGpu = useMemo(() => props.history.some((p) => p.gpu !== null), [props.history]);
@@ -102,10 +102,13 @@ export function SystemMonitorHistory(props: {
   }, [props.history, props.samples]);
 
   const endMs = points.at(-1)?.t ?? props.samples.at(-1)?.t ?? 0;
-  const historyNewestMs = points.at(-1)?.t ?? props.history.at(-1)?.t ?? endMs;
+  const gapRefMs = historyNewestMs || endMs;
   const isGap = useCallback(
-    (prevT: number, currT: number) => isHistoryPairGap(prevT, currT, historyNewestMs),
-    [historyNewestMs],
+    (prevT: number, currT: number) =>
+      displayBucketMs !== null
+        ? currT - prevT > 2.5 * displayBucketMs
+        : isHistoryPairGap(prevT, currT, gapRefMs),
+    [displayBucketMs, gapRefMs],
   );
   const windowMs = rangeHours * 3_600_000;
   const startMs = endMs - windowMs;
@@ -306,7 +309,7 @@ export function SystemMonitorHistory(props: {
 
   const readoutText = (() => {
     if (!focusedPoint) return null;
-    const clockText = formatClockTime(focusedPoint.t, locale);
+    const clockText = formatHistoryTimestamp(focusedPoint.t, rangeHours, locale, "readout");
     switch (activeMetric) {
       case "cpu": {
         const base = gt("{time} · CPU {percent}%", {
@@ -389,7 +392,7 @@ export function SystemMonitorHistory(props: {
   return (
     <View className="gap-3">
       <View className={cn("gap-3", props.wide && "flex-row items-center justify-between")}>
-        <View className={cn(props.wide ? "w-[220px]" : "w-full")}>
+        <View className={cn(props.wide ? "w-[360px]" : "w-full")}>
           <SegmentedControl
             options={rangeOptions}
             selected={rangeHours}
@@ -522,6 +525,7 @@ export function SystemMonitorHistory(props: {
           frameBorderColor={props.palette.frameBorder}
           gridColor={props.palette.gridLine}
           isGap={isGap}
+          showSinglePoints
           scrubMode="horizontal"
           cursorTimeMs={cursorPoint?.t ?? null}
           cursorColor={props.palette.cursorLine}
@@ -541,7 +545,7 @@ export function SystemMonitorHistory(props: {
               key={`tick-${String(index)}`}
               className="text-[11px] tabular-nums text-foreground-muted"
             >
-              {formatClockTime(tick, locale)}
+              {formatHistoryTimestamp(tick, rangeHours, locale, "axis")}
             </Text>
           ))}
         </View>
@@ -561,7 +565,13 @@ export function SystemMonitorHistory(props: {
       {focusedPoint && focusedPoint.top.length > 0 ? (
         <MonitorCard className="gap-2">
           <Text className="text-sm font-t3-medium text-foreground">
-            {gt("Busiest at {time}", { time: formatClockTime(focusedPoint.t, locale) })}
+            {rangeHours > 24
+              ? gt("Busiest around {time}", {
+                  time: formatHistoryTimestamp(focusedPoint.t, rangeHours, locale, "readout"),
+                })
+              : gt("Busiest at {time}", {
+                  time: formatHistoryTimestamp(focusedPoint.t, rangeHours, locale, "readout"),
+                })}
           </Text>
           {focusedPoint.top.map((proc, index) => (
             <View
