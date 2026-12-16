@@ -4,6 +4,8 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.ContextWrapper
 import android.database.ContentObserver
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -59,6 +61,8 @@ abstract class BaseGlassComposeView(
     // Lifted thumbs and lenses grow past the control bounds, as in CodexBar-android.
     clipChildren = false
     clipToPadding = false
+    // Gesture Handler lets touches through groups without a background, so content below would steal taps.
+    background = ColorDrawable(Color.TRANSPARENT)
   }
   private var composeHostView: ComposeView? = null
   private var boundLifecycleOwner: LifecycleOwner? = null
