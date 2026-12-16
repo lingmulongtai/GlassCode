@@ -14,9 +14,11 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
+  useProject,
   useThreadReportedModelSelection,
 } from "../../state/entities";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
@@ -197,11 +199,12 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
-import type {
-  PendingApproval,
-  PendingUserInput,
-  ThreadFeedEntry,
-  ThreadFeedLatestRun,
+import {
+  resolveThreadToolCallVisibility,
+  type PendingApproval,
+  type PendingUserInput,
+  type ThreadFeedEntry,
+  type ThreadFeedLatestRun,
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
@@ -565,9 +568,27 @@ function ThreadDetailBody(
   });
   const composerError = useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null;
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const toolCallVisibility = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.toolCallVisibility ?? "showAll")
-    : "showAll";
+  const threadProject = useProject({
+    environmentId: props.environmentId,
+    projectId: props.selectedThread.projectId,
+  });
+  const isScratchThread =
+    threadProject !== null
+      ? isScratchProject(threadProject, props.serverConfig?.scratchWorkspaceRoot)
+      : props.projectWorkspaceRoot !== null &&
+        isScratchProject(
+          { workspaceRoot: props.projectWorkspaceRoot },
+          props.serverConfig?.scratchWorkspaceRoot,
+        );
+  const toolCallVisibility = resolveThreadToolCallVisibility({
+    preference: AsyncResult.isSuccess(preferences)
+      ? preferences.value.toolCallVisibility
+      : undefined,
+    isScratchThread,
+    simpleProjectlessChats: AsyncResult.isSuccess(preferences)
+      ? preferences.value.simpleProjectlessChats
+      : undefined,
+  });
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);

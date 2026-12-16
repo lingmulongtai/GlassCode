@@ -1725,6 +1725,18 @@ export interface ThreadFeedDisplay {
   readonly revealedMessageId: MessageId | null;
 }
 
+export function resolveThreadToolCallVisibility(input: {
+  readonly preference: ToolCallVisibility | undefined;
+  readonly isScratchThread: boolean;
+  readonly simpleProjectlessChats: boolean | undefined;
+}): ToolCallVisibility {
+  const base = input.preference ?? "showAll";
+  if (input.isScratchThread && input.simpleProjectlessChats !== false && base === "showAll") {
+    return "hideSuccessful";
+  }
+  return base;
+}
+
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
   toolCallVisibility: "showAll",
   revealedMessageId: null,

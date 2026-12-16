@@ -24,6 +24,7 @@ import {
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
+  resolveThreadToolCallVisibility,
   messageFoldRunId,
   type ThreadFeedCache,
   type ThreadFeedEntry,
@@ -1554,6 +1555,51 @@ describe("buildThreadFeed", () => {
       "wake",
       "thinking:",
     ]);
+  });
+
+  it("applies simple view to scratch threads only when toolCallVisibility is showAll and simpleProjectlessChats is not false", () => {
+    expect(
+      resolveThreadToolCallVisibility({
+        preference: undefined,
+        isScratchThread: true,
+        simpleProjectlessChats: undefined,
+      }),
+    ).toBe("hideSuccessful");
+    expect(
+      resolveThreadToolCallVisibility({
+        preference: "showAll",
+        isScratchThread: true,
+        simpleProjectlessChats: true,
+      }),
+    ).toBe("hideSuccessful");
+    expect(
+      resolveThreadToolCallVisibility({
+        preference: "showAll",
+        isScratchThread: true,
+        simpleProjectlessChats: false,
+      }),
+    ).toBe("showAll");
+    expect(
+      resolveThreadToolCallVisibility({
+        preference: "showAll",
+        isScratchThread: false,
+        simpleProjectlessChats: true,
+      }),
+    ).toBe("showAll");
+    expect(
+      resolveThreadToolCallVisibility({
+        preference: "hideAll",
+        isScratchThread: true,
+        simpleProjectlessChats: true,
+      }),
+    ).toBe("hideAll");
+    expect(
+      resolveThreadToolCallVisibility({
+        preference: "zen",
+        isScratchThread: true,
+        simpleProjectlessChats: true,
+      }),
+    ).toBe("zen");
   });
 });
 
