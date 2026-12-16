@@ -19,6 +19,7 @@ import Animated, {
   type SharedValue,
   useAnimatedProps,
   useAnimatedStyle,
+  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withSpring,
@@ -32,6 +33,7 @@ import {
   REDUCED_MOTION_FADE_MS,
   computeGlassBubbleFrame,
 } from "../../components/composerMotion";
+import { ActivityPillFill } from "../../components/ui/ActivityPillFill";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -40,7 +42,12 @@ import { GlassSurface } from "../../components/ui/GlassSurface";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
-import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
+import { ActivityPillCat } from "./ActivityPillCat";
+import {
+  computeActivityPillCatLayout,
+  type FloatingStatusAction,
+  type FloatingWorkingStatus,
+} from "./floating-working-status";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
 const CONTROL_HEIGHT = 38.5;
@@ -75,6 +82,12 @@ function settleWidth(next: number) {
   return (current: number) => (Math.abs(current - next) < 1 ? current : next);
 }
 
+const WORKING_LABEL_TEXT_STYLE = {
+  textShadowColor: "rgba(0, 0, 0, 0.35)",
+  textShadowOffset: { width: 0, height: 0.5 },
+  textShadowRadius: 2,
+} as const;
+
 const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_INSET;
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
 
@@ -101,8 +114,15 @@ export function FloatingWorkingControl(props: {
   const [queueWidth, setQueueWidth] = useState(0);
   const [actionWidth, setActionWidth] = useState(0);
   const [extensionWidth, setExtensionWidth] = useState(0);
+  const [statusWidth, setStatusWidth] = useState(0);
+  const [iosGlassCapsuleFrame, setIosGlassCapsuleFrame] = useState<{
+    readonly x: number;
+    readonly width: number;
+  } | null>(null);
   const extensionStatus = props.extensionStatus ?? null;
   const extensionOnly = props.status?.kind === "extension";
+  const workingPhase = props.status?.kind === "working" ? props.status.phase : null;
+  const isWorkingStatus = workingPhase !== null;
   const useGlass = NATIVE_LIQUID_GLASS_SUPPORTED && !extensionOnly;
   const actions: ReadonlyArray<FloatingStatusAction> =
     props.status?.kind === "goal"
@@ -166,6 +186,7 @@ export function FloatingWorkingControl(props: {
   const measuredWidthRef = useRef<number | null>(null);
   const handleLabelLayout = (event: LayoutChangeEvent) => {
     const width = event.nativeEvent.layout.width;
+    setStatusWidth(settleWidth(width));
     if (width === measuredWidthRef.current) {
       return;
     }
@@ -276,7 +297,7 @@ export function FloatingWorkingControl(props: {
       justifyContent: "center",
     };
   });
-  const androidCapsuleGlassProps = useAnimatedProps(() => {
+  const androidCapsuleCornerRadius = useDerivedValue(() => {
     const frame = computeGlassBubbleFrame({
       progress: androidCapsulePresence.value,
       targetWidth: androidCapsuleMeasuredWidth.value || ANDROID_CONTROL_HEIGHT,
@@ -284,7 +305,23 @@ export function FloatingWorkingControl(props: {
       reducedMotion: Boolean(reducedMotion),
       mode: "vertical-edge",
     });
-    return { cornerRadius: frame.borderRadius };
+    return frame.borderRadius;
+  });
+  const androidCapsuleGlassProps = useAnimatedProps(() => ({
+    cornerRadius: androidCapsuleCornerRadius.value,
+  }));
+  const androidCatStyle = useAnimatedStyle(() => {
+    const frame = computeGlassBubbleFrame({
+      progress: androidCapsulePresence.value,
+      targetWidth: androidCapsuleMeasuredWidth.value,
+      targetHeight: ANDROID_CONTROL_HEIGHT,
+      reducedMotion: Boolean(reducedMotion),
+      mode: "vertical-edge",
+    });
+    return {
+      bottom: Math.max(0, frame.height - 2),
+      opacity: frame.opacity,
+    };
   });
   const androidScrollBubbleStyle = useAnimatedStyle(() => {
     const frame = computeGlassBubbleFrame({
@@ -343,12 +380,30 @@ export function FloatingWorkingControl(props: {
     hasQueue ||
     hasAgents ||
     hasPreview;
+  const hasTrailingSegments =
+    extensionStatus !== null || actions.length > 0 || hasPreview || hasAgents || hasQueue;
+  const catLayout = computeActivityPillCatLayout({
+    pillHeight: isAndroid ? ANDROID_CONTROL_HEIGHT : 44,
+    statusWidth,
+    hasTrailingSegments,
+  });
+  const catHorizontalStyle =
+    catLayout.left !== undefined ? { left: catLayout.left } : { right: catLayout.right };
   const statusContent =
     props.status !== null ? (
       <View
         pointerEvents={statusInteractive ? "box-none" : "none"}
-        className="h-11 items-center justify-center overflow-hidden"
+        className={`h-11 items-center justify-center overflow-hidden${isWorkingStatus ? " rounded-full" : ""}`}
+        style={isAndroid ? { height: ANDROID_CONTROL_HEIGHT } : undefined}
       >
+        {workingPhase !== null ? (
+          <ActivityPillFill
+            phase={workingPhase}
+            cornerRadius={ANDROID_CONTROL_HEIGHT / 2}
+            animatedCornerRadius={isAndroid ? androidCapsuleCornerRadius : undefined}
+            running={hasCapsule}
+          />
+        ) : null}
         <Animated.View className="h-11" style={capsuleSizerStyle} />
         <View
           pointerEvents={statusInteractive ? "box-none" : "none"}
@@ -519,8 +574,21 @@ export function FloatingWorkingControl(props: {
                 >
                   {null}
                 </AnimatedGlassSurface>
-                <View className="h-11 items-center justify-center">{capsuleContent}</View>
+                <View
+                  className="items-center justify-center"
+                  style={{ height: ANDROID_CONTROL_HEIGHT }}
+                >
+                  {capsuleContent}
+                </View>
               </Animated.View>
+              {isWorkingStatus ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[{ position: "absolute" }, catHorizontalStyle, androidCatStyle]}
+                >
+                  <ActivityPillCat running={hasCapsule} />
+                </Animated.View>
+              ) : null}
             </View>
           ) : null}
 
@@ -592,45 +660,94 @@ export function FloatingWorkingControl(props: {
       exiting={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_EXITING}
     >
       {hasCapsule && useGlass ? (
-        <UniwindGlassContainer
-          spacing={GLASS_MERGE_SPACING}
-          pointerEvents="box-none"
-          className="flex-row items-center gap-4"
-        >
-          <AnimatedGlassView
-            colorScheme={props.colorScheme}
-            glassEffectStyle="regular"
-            isInteractive={capsuleInteractive}
-            pointerEvents={capsuleInteractive ? "box-none" : "none"}
-            className="h-11 items-center justify-center overflow-hidden rounded-full"
-            style={capsuleStyle}
+        <View pointerEvents="box-none">
+          <UniwindGlassContainer
+            spacing={GLASS_MERGE_SPACING}
+            pointerEvents="box-none"
+            className="flex-row items-center gap-4"
           >
-            {capsuleContent}
-          </AnimatedGlassView>
+            <AnimatedGlassView
+              colorScheme={props.colorScheme}
+              glassEffectStyle="regular"
+              isInteractive={capsuleInteractive}
+              pointerEvents={capsuleInteractive ? "box-none" : "none"}
+              className="h-11 items-center justify-center overflow-hidden rounded-full"
+              style={capsuleStyle}
+              onLayout={(event) => {
+                const { x, width } = event.nativeEvent.layout;
+                setIosGlassCapsuleFrame((current) =>
+                  current !== null &&
+                  Math.abs(current.x - x) < 1 &&
+                  Math.abs(current.width - width) < 1
+                    ? current
+                    : { x, width },
+                );
+              }}
+            >
+              {capsuleContent}
+            </AnimatedGlassView>
 
-          <AnimatedGlassView
-            colorScheme={props.colorScheme}
-            glassEffectStyle={{ style: props.showScrollToEnd ? "regular" : "none", animate: true }}
-            isInteractive
-            pointerEvents={props.showScrollToEnd ? "auto" : "none"}
-            accessibilityElementsHidden={!props.showScrollToEnd}
-            importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
-            className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
-            style={arrowTransformStyle}
-          >
-            <Animated.View style={arrowContentStyle}>
-              <ScrollToEndButton disabled={!props.showScrollToEnd} onPress={props.onScrollToEnd} />
+            <AnimatedGlassView
+              colorScheme={props.colorScheme}
+              glassEffectStyle={{
+                style: props.showScrollToEnd ? "regular" : "none",
+                animate: true,
+              }}
+              isInteractive
+              pointerEvents={props.showScrollToEnd ? "auto" : "none"}
+              accessibilityElementsHidden={!props.showScrollToEnd}
+              importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
+              className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
+              style={arrowTransformStyle}
+            >
+              <Animated.View style={arrowContentStyle}>
+                <ScrollToEndButton
+                  disabled={!props.showScrollToEnd}
+                  onPress={props.onScrollToEnd}
+                />
+              </Animated.View>
+            </AnimatedGlassView>
+          </UniwindGlassContainer>
+          {isWorkingStatus && iosGlassCapsuleFrame !== null ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                {
+                  position: "absolute",
+                  left: iosGlassCapsuleFrame.x,
+                  width: iosGlassCapsuleFrame.width,
+                  bottom: 0,
+                  height: 44,
+                },
+                capsuleStyle,
+              ]}
+            >
+              <View
+                pointerEvents="none"
+                style={[{ position: "absolute", bottom: catLayout.bottom }, catHorizontalStyle]}
+              >
+                <ActivityPillCat running={hasCapsule} />
+              </View>
             </Animated.View>
-          </AnimatedGlassView>
-        </UniwindGlassContainer>
+          ) : null}
+        </View>
       ) : hasCapsule ? (
         <View pointerEvents="box-none" className="flex-row items-center gap-4">
           <Animated.View
             pointerEvents={capsuleInteractive ? "box-none" : "none"}
-            className="h-11 items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
             style={capsuleStyle}
           >
-            {capsuleContent}
+            <View className="h-11 items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10">
+              {capsuleContent}
+            </View>
+            {isWorkingStatus ? (
+              <View
+                pointerEvents="none"
+                style={[{ position: "absolute", bottom: catLayout.bottom }, catHorizontalStyle]}
+              >
+                <ActivityPillCat running={hasCapsule} />
+              </View>
+            ) : null}
           </Animated.View>
 
           <Animated.View
@@ -673,6 +790,23 @@ function FloatingStatusLabel(props: {
   readonly status: FloatingWorkingStatus;
   readonly onLayout: (event: LayoutChangeEvent) => void;
 }) {
+  if (props.status.kind === "working") {
+    return (
+      <StatusLabelRow
+        key="working"
+        accessibilityLabel={props.status.label}
+        onLayout={props.onLayout}
+      >
+        <Text
+          className="shrink font-t3-medium text-xs text-white"
+          style={WORKING_LABEL_TEXT_STYLE}
+          numberOfLines={1}
+        >
+          {props.status.label}
+        </Text>
+      </StatusLabelRow>
+    );
+  }
   if (props.status.kind === "extension") {
     return (
       <StatusLabelRow

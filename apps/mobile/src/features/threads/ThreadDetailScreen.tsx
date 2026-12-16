@@ -229,6 +229,8 @@ import {
 } from "./floating-working-control";
 import {
   connectionFloatingStatus,
+  deriveFloatingWorkingPhase,
+  floatingWorkingPhaseLabel,
   type FloatingStatusAction,
   type FloatingWorkingStatus,
 } from "./floating-working-status";
@@ -1003,6 +1005,27 @@ function ThreadDetailBody(
     }
     if (extensionStatus !== null && contentPresentationKind === "ready") {
       return { kind: "extension", ...extensionStatus };
+    }
+    const waitingForWorktree = props.worktreeSetup != null && !props.worktreeSetup.turnStarted;
+    const isAgentWorking =
+      !props.draftMode &&
+      contentPresentationKind === "ready" &&
+      !waitingForWorktree &&
+      (props.activeWorkStartedAt !== null ||
+        props.runlessWorkActive === true ||
+        (props.activeThreadBusy && props.activityRun?.status !== "preparing"));
+    const workingPhase = deriveFloatingWorkingPhase({
+      feed: props.selectedThreadFeed,
+      activeRunId: props.activityRun?.runId ?? props.selectedThread.runtime?.activeRunId ?? null,
+      isWorking: isAgentWorking,
+      interactionMode: props.selectedThread.interactionMode,
+    });
+    if (workingPhase !== null) {
+      return {
+        kind: "working",
+        phase: workingPhase,
+        label: floatingWorkingPhaseLabel(workingPhase, messages),
+      };
     }
     return null;
   })();

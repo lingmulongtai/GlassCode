@@ -1,0 +1,437 @@
+import {
+  NodeId,
+  PlanId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { describe, expect, it } from "vite-plus/test";
+
+import type { ThreadFeedActivity, ThreadFeedEntry } from "../../lib/threadActivity";
+import {
+  ACTIVITY_PILL_CAT_HEIGHT,
+  ACTIVITY_PILL_CAT_WIDTH,
+  computeActivityPillCatLayout,
+  deriveFloatingWorkingPhase,
+  floatingWorkingPhaseLabel,
+} from "./floating-working-status";
+
+const THREAD_ID = ThreadId.make("thread-1");
+const RUN_1 = RunId.make("run-1");
+const RUN_2 = RunId.make("run-2");
+const NOW = DateTime.makeUnsafe("2026-12-17T00:00:00.000Z");
+
+let nextId = 1;
+
+function makeActivity(
+  item: OrchestrationV2TurnItem,
+  options?: {
+    readonly lifecycleStatus?: ThreadFeedActivity["lifecycleStatus"];
+    readonly workEntryOverrides?: Partial<ThreadFeedActivity["workEntry"]>;
+  },
+): ThreadFeedActivity {
+  const id = `activity-${nextId++}`;
+  const projectedItem: OrchestrationV2ProjectedTurnItem = {
+    position: nextId,
+    visibility: "local",
+    sourceThreadId: THREAD_ID,
+    sourceItemId: item.id,
+    item,
+  };
+  const lifecycleStatus =
+    options?.lifecycleStatus ??
+    (item.status === "running" || item.status === "pending" || item.status === "waiting"
+      ? "inProgress"
+      : "completed");
+  return {
+    id,
+    createdAt: "2026-12-17T00:00:00.000Z",
+    runId: item.runId,
+    attemptId: null,
+    summary: item.title ?? item.type,
+    detail: null,
+    canExpand: false,
+    fetchesDetail: false,
+    getFullDetail: () => null,
+    getCopyText: () => "",
+    icon: "wrench",
+    logo: null,
+    toolLike: true,
+    prominent: false,
+    status: lifecycleStatus === "completed" ? "success" : "neutral",
+    lifecycleStatus,
+    workEntry: {
+      id: item.id,
+      createdAt: "2026-12-17T00:00:00.000Z",
+      label: item.title ?? item.type,
+      tone: item.type === "reasoning" ? "thinking" : "tool",
+      itemType: item.type,
+      toolLifecycleStatus: lifecycleStatus,
+      structuredPayload: item,
+      ...(item.type === "dynamic_tool"
+        ? { toolTitle: item.toolName ?? undefined, toolData: { input: item.input } }
+        : { toolData: item }),
+      ...options?.workEntryOverrides,
+    },
+    projectedItem,
+  };
+}
+
+function baseFields(runId: RunId, status: OrchestrationV2TurnItem["status"] = "running") {
+  return {
+    id: TurnItemId.make(`item-${nextId++}`),
+    threadId: THREAD_ID,
+    runId,
+    nodeId: NodeId.make("node-1"),
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: nextId,
+    status,
+    title: null,
+    startedAt: NOW,
+    updatedAt: NOW,
+    completedAt: status === "completed" ? NOW : null,
+  };
+}
+
+function group(runId: RunId, activities: ReadonlyArray<ThreadFeedActivity>): ThreadFeedEntry {
+  return {
+    type: "activity-group",
+    id: `group-${nextId++}`,
+    createdAt: "2026-12-17T00:00:00.000Z",
+    runId,
+    activities,
+  };
+}
+
+function dynamicToolItem(
+  toolName: string,
+  runId: RunId = RUN_2,
+  status: OrchestrationV2TurnItem["status"] = "running",
+  input: unknown = {},
+): OrchestrationV2TurnItem {
+  return {
+    ...baseFields(runId, status),
+    type: "dynamic_tool",
+    toolName,
+    input,
+  };
+}
+
+describe("deriveFloatingWorkingPhase", () => {
+  it("returns null when not working", () => {
+    const feed = [
+      group(RUN_2, [
+        makeActivity({
+          ...baseFields(RUN_2, "running"),
+          type: "reasoning",
+          text: "Analyzing",
+          streaming: true,
+        }),
+      ]),
+    ];
+    expect(deriveFloatingWorkingPhase({ feed, activeRunId: RUN_2, isWorking: false })).toBeNull();
+  });
+
+  it("maps reasoning to thinking", () => {
+    const feed = [
+      group(RUN_2, [
+        makeActivity({
+          ...baseFields(RUN_2, "running"),
+          type: "reasoning",
+          text: "Considering edge cases",
+          streaming: true,
+        }),
+      ]),
+    ];
+    expect(deriveFloatingWorkingPhase({ feed, activeRunId: RUN_2, isWorking: true })).toBe(
+      "thinking",
+    );
+  });
+
+  it("maps web_search, file_search, grep, glob, read and fetch dynamic tools to searching", () => {
+    const searchItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      { ...baseFields(RUN_2), type: "web_search", patterns: ["agsl android"] },
+      { ...baseFields(RUN_2), type: "file_search", pattern: "*.kt" },
+      dynamicToolItem("Grep", RUN_2),
+      dynamicToolItem("Glob", RUN_2),
+      dynamicToolItem("Read", RUN_2),
+      dynamicToolItem("WebFetch", RUN_2),
+      dynamicToolItem("default_api:read_file", RUN_2),
+      dynamicToolItem("mcp__docs__search", RUN_2),
+    ];
+
+    for (const item of searchItems) {
+      const phase = deriveFloatingWorkingPhase({
+        feed: [group(RUN_2, [makeActivity(item)])],
+        activeRunId: RUN_2,
+        isWorking: true,
+      });
+      expect(phase, `expected searching for ${item.type}`).toBe("searching");
+    }
+  });
+
+  it("maps command_execution and terminal dynamic tools to running-command", () => {
+    const commandItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      { ...baseFields(RUN_2), type: "command_execution", input: "vp test run" },
+      dynamicToolItem("Bash", RUN_2),
+      dynamicToolItem("run_command", RUN_2),
+      dynamicToolItem("terminal", RUN_2),
+    ];
+
+    for (const item of commandItems) {
+      const phase = deriveFloatingWorkingPhase({
+        feed: [group(RUN_2, [makeActivity(item)])],
+        activeRunId: RUN_2,
+        isWorking: true,
+      });
+      expect(phase, `expected running-command for ${item.type}`).toBe("running-command");
+    }
+  });
+
+  it("maps file_change and edit/write/patch dynamic tools to editing", () => {
+    const editItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      { ...baseFields(RUN_2), type: "file_change", fileName: "App.tsx" },
+      dynamicToolItem("Edit", RUN_2),
+      dynamicToolItem("Write", RUN_2),
+      dynamicToolItem("apply_patch", RUN_2),
+      dynamicToolItem("default_api:edit_file", RUN_2),
+    ];
+
+    for (const item of editItems) {
+      const phase = deriveFloatingWorkingPhase({
+        feed: [group(RUN_2, [makeActivity(item)])],
+        activeRunId: RUN_2,
+        isWorking: true,
+      });
+      expect(phase, `expected editing for ${item.type}`).toBe("editing");
+    }
+  });
+
+  it("maps plan items, todo tools, and plan mode fallback to planning", () => {
+    const planItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      {
+        ...baseFields(RUN_2),
+        type: "proposed_plan",
+        planId: PlanId.make("plan-1"),
+        markdown: "# Plan",
+        streaming: true,
+      },
+      {
+        ...baseFields(RUN_2),
+        type: "todo_list",
+        planId: PlanId.make("plan-2"),
+        steps: [],
+      },
+      dynamicToolItem("TodoWrite", RUN_2),
+      dynamicToolItem("update_steps", RUN_2),
+      dynamicToolItem("EnterPlanMode", RUN_2),
+    ];
+
+    for (const item of planItems) {
+      const phase = deriveFloatingWorkingPhase({
+        feed: [group(RUN_2, [makeActivity(item)])],
+        activeRunId: RUN_2,
+        isWorking: true,
+      });
+      expect(phase, `expected planning for ${item.type}`).toBe("planning");
+    }
+
+    // Plan mode fallback when no specific in-progress activity exists
+    expect(
+      deriveFloatingWorkingPhase({
+        feed: [],
+        activeRunId: RUN_2,
+        isWorking: true,
+        interactionMode: "plan",
+      }),
+    ).toBe("planning");
+
+    // Active tool still takes precedence over plan mode fallback
+    expect(
+      deriveFloatingWorkingPhase({
+        feed: [group(RUN_2, [makeActivity({ ...baseFields(RUN_2), type: "file_search" })])],
+        activeRunId: RUN_2,
+        isWorking: true,
+        interactionMode: "plan",
+      }),
+    ).toBe("searching");
+  });
+
+  it("falls back to working for unknown tools, completed items, or empty feeds", () => {
+    expect(
+      deriveFloatingWorkingPhase({
+        feed: [group(RUN_2, [makeActivity(dynamicToolItem("custom_mcp_action", RUN_2))])],
+        activeRunId: RUN_2,
+        isWorking: true,
+      }),
+    ).toBe("working");
+
+    expect(
+      deriveFloatingWorkingPhase({
+        feed: [
+          group(RUN_2, [
+            makeActivity({
+              ...baseFields(RUN_2, "completed"),
+              type: "command_execution",
+              input: "ls",
+            }),
+          ]),
+        ],
+        activeRunId: RUN_2,
+        isWorking: true,
+      }),
+    ).toBe("working");
+
+    expect(
+      deriveFloatingWorkingPhase({
+        feed: [],
+        activeRunId: RUN_2,
+        isWorking: true,
+      }),
+    ).toBe("working");
+  });
+
+  it("picks the latest in-progress activity in the active run and ignores previous runs", () => {
+    const feed: ThreadFeedEntry[] = [
+      group(RUN_1, [
+        makeActivity({
+          ...baseFields(RUN_1, "running"),
+          type: "command_execution",
+          input: "stale command from earlier run",
+        }),
+      ]),
+      group(RUN_2, [
+        makeActivity({
+          ...baseFields(RUN_2, "running"),
+          type: "file_search",
+          pattern: "*.ts",
+        }),
+        makeActivity({
+          ...baseFields(RUN_2, "running"),
+          type: "file_change",
+          fileName: "foo.ts",
+        }),
+        makeActivity({
+          ...baseFields(RUN_2, "completed"),
+          type: "command_execution",
+          input: "finished",
+        }),
+      ]),
+    ];
+
+    expect(deriveFloatingWorkingPhase({ feed, activeRunId: RUN_2, isWorking: true })).toBe(
+      "editing",
+    );
+
+    // If active run has no in-progress item, do not leak RUN_1's stale running item.
+    const onlyStalePrevRun: ThreadFeedEntry[] = [
+      group(RUN_1, [
+        makeActivity({
+          ...baseFields(RUN_1, "running"),
+          type: "command_execution",
+          input: "stale",
+        }),
+      ]),
+      group(RUN_2, [
+        makeActivity({
+          ...baseFields(RUN_2, "completed"),
+          type: "file_search",
+        }),
+      ]),
+    ];
+    expect(
+      deriveFloatingWorkingPhase({ feed: onlyStalePrevRun, activeRunId: RUN_2, isWorking: true }),
+    ).toBe("working");
+  });
+
+  it("supports synthetic thinking and live work-toggle rows", () => {
+    expect(
+      deriveFloatingWorkingPhase({
+        feed: [
+          {
+            type: "thinking",
+            id: "live-thinking",
+            createdAt: "2026-12-17T00:00:00.000Z",
+            runId: RUN_2,
+          },
+        ],
+        activeRunId: RUN_2,
+        isWorking: true,
+      }),
+    ).toBe("thinking");
+
+    expect(
+      deriveFloatingWorkingPhase({
+        feed: [
+          {
+            type: "work-toggle",
+            id: "live-toggle",
+            createdAt: "2026-12-17T00:00:00.000Z",
+            runId: RUN_2,
+            groupId: "g1",
+            hiddenCount: 2,
+            expanded: false,
+            summary: "Running command",
+            summaryKind: "command",
+            hasFailure: false,
+            live: true,
+            shimmer: true,
+          },
+        ],
+        activeRunId: RUN_2,
+        isWorking: true,
+      }),
+    ).toBe("running-command");
+  });
+});
+
+describe("floatingWorkingPhaseLabel", () => {
+  it("returns localized labels for every phase", () => {
+    expect(floatingWorkingPhaseLabel("thinking")).toBe("Thinking…");
+    expect(floatingWorkingPhaseLabel("searching")).toBe("Searching…");
+    expect(floatingWorkingPhaseLabel("running-command")).toBe("Running command…");
+    expect(floatingWorkingPhaseLabel("editing")).toBe("Editing files…");
+    expect(floatingWorkingPhaseLabel("planning")).toBe("Planning…");
+    expect(floatingWorkingPhaseLabel("working")).toBe("Working…");
+  });
+});
+
+describe("computeActivityPillCatLayout", () => {
+  it("perches near the right end of a standalone pill without overhanging", () => {
+    expect(
+      computeActivityPillCatLayout({
+        pillHeight: 44,
+        statusWidth: 120,
+        hasTrailingSegments: false,
+      }),
+    ).toEqual({ bottom: 42, right: 12 });
+  });
+
+  it("stays anchored over the status segment when trailing segments are present", () => {
+    const layout = computeActivityPillCatLayout({
+      pillHeight: 44,
+      statusWidth: 120,
+      hasTrailingSegments: true,
+    });
+    expect(layout.bottom).toBe(42);
+    expect(layout.right).toBeUndefined();
+    expect(layout.left).toBe(120 - ACTIVITY_PILL_CAT_WIDTH - 12);
+    expect(ACTIVITY_PILL_CAT_HEIGHT).toBeGreaterThanOrEqual(18);
+    expect(ACTIVITY_PILL_CAT_HEIGHT).toBeLessThanOrEqual(22);
+  });
+
+  it("clamps left inset for narrow status segments", () => {
+    const layout = computeActivityPillCatLayout({
+      pillHeight: 44,
+      statusWidth: 30,
+      hasTrailingSegments: true,
+    });
+    expect(layout.left).toBe(12);
+  });
+});

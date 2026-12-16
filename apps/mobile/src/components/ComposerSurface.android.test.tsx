@@ -10,6 +10,8 @@ const harness = vi.hoisted(() => ({
   reducedMotion: false,
   glassPropsList: [] as Array<Record<string, unknown>>,
   glowPropsList: [] as Array<Record<string, unknown>>,
+  activityPillFillPropsList: [] as Array<Record<string, unknown>>,
+  activityPillCatPropsList: [] as Array<Record<string, unknown>>,
   fabPropsList: [] as Array<Record<string, unknown>>,
   animatedViewStyles: [] as Array<unknown>,
 }));
@@ -157,6 +159,27 @@ vi.mock("./ui/EnergyGlow", () => ({
   },
 }));
 
+vi.mock("./ui/ActivityPillFill", () => ({
+  ActivityPillFill: (props: Record<string, unknown>) => {
+    harness.activityPillFillPropsList.push(props);
+    return (
+      <div
+        data-activity-pill-fill="true"
+        data-phase={String(props.phase ?? "")}
+        data-running={String(Boolean(props.running))}
+      />
+    );
+  },
+  useActivityPillVisible: () => true,
+}));
+
+vi.mock("../features/threads/ActivityPillCat", () => ({
+  ActivityPillCat: (props: Record<string, unknown>) => {
+    harness.activityPillCatPropsList.push(props);
+    return <div data-activity-pill-cat="true" data-running={String(Boolean(props.running))} />;
+  },
+}));
+
 vi.mock("./ui/GlassSurface", () => ({
   GlassSurface: (props: Record<string, unknown>) => {
     harness.glassPropsList.push(props);
@@ -264,6 +287,8 @@ afterEach(() => {
   harness.reducedMotion = false;
   harness.glassPropsList.length = 0;
   harness.glowPropsList.length = 0;
+  harness.activityPillFillPropsList.length = 0;
+  harness.activityPillCatPropsList.length = 0;
   harness.fabPropsList.length = 0;
   harness.animatedViewStyles.length = 0;
 });
@@ -482,6 +507,49 @@ describe("FloatingWorkingControl Android Liquid Glass chrome", () => {
         expect.objectContaining({ cornerRadius: expect.any(Number) }),
       );
     }
+
+    for (const style of harness.animatedViewStyles as Array<Record<string, unknown>>) {
+      const transforms = Array.isArray(style.transform)
+        ? (style.transform as Array<Record<string, unknown>>)
+        : [];
+      const hasScale = transforms.some(
+        (entry) => "scale" in entry || "scaleX" in entry || "scaleY" in entry,
+      );
+      expect(hasScale).toBe(false);
+    }
+    expect(harness.activityPillFillPropsList).toHaveLength(0);
+    expect(harness.activityPillCatPropsList).toHaveLength(0);
+  });
+
+  it("renders animated ActivityPillFill behind working status text and perches ActivityPillCat without scale transforms", () => {
+    const markup = renderToStaticMarkup(
+      <FloatingWorkingControl
+        colorScheme="dark"
+        status={{ kind: "working", phase: "thinking", label: "Thinking…" }}
+        devicePreview={null}
+        browserPreview={null}
+        showScrollToEnd={true}
+        onScrollToEnd={() => {}}
+        agents={null}
+        onOpenAgents={() => {}}
+        queuedCount={0}
+        onOpenQueue={() => {}}
+      />,
+    );
+
+    expect(harness.activityPillFillPropsList).toHaveLength(1);
+    expect(harness.activityPillFillPropsList[0]).toMatchObject({
+      phase: "thinking",
+      running: true,
+    });
+    expect(harness.activityPillCatPropsList).toHaveLength(1);
+    expect(harness.activityPillCatPropsList[0]).toMatchObject({ running: true });
+    expect(markup).toContain("Thinking…");
+
+    const fillPos = markup.indexOf('data-activity-pill-fill="true"');
+    const textPos = markup.indexOf("Thinking…");
+    expect(fillPos).toBeGreaterThanOrEqual(0);
+    expect(textPos).toBeGreaterThan(fillPos);
 
     for (const style of harness.animatedViewStyles as Array<Record<string, unknown>>) {
       const transforms = Array.isArray(style.transform)
