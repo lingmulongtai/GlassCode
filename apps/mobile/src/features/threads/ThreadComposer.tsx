@@ -36,7 +36,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ComponentProps, ReactNode } from "react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, View, type ViewStyle } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -85,6 +85,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useOptionalScreenFocused } from "../../components/ui/ScreenContent";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import {
   ComposerAttachmentStrip,
@@ -102,7 +103,6 @@ import {
   COMPOSER_BOTTOM_GUTTER,
   COMPOSER_TRANSITION_DURATION_MS,
   ComposerSurface,
-  INLINE_EDITOR_MIN_WIDTH,
   useComposerChrome,
   useCompactComposerEditor,
 } from "../../components/ComposerSurface";
@@ -119,7 +119,12 @@ import {
   ComposerToolbarRow,
 } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { ComposerModelControl } from "../../components/ComposerModelControl";
+import {
+  ComposerModelControl,
+  resolveCompactModelControlLayout,
+  THREAD_COMPOSER_INLINE_EDITOR_MIN_WIDTH,
+} from "../../components/ComposerModelControl";
+import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -154,6 +159,7 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerModelQuickPopover } from "./ComposerModelQuickPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
+import { resolveComposerEnergy, resolveComposerEnergyState } from "./effortEnergy";
 import { resolveComposerMenuSelection, useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -254,7 +260,12 @@ function ThreadComposerDictationLiveDraftSlot(props: {
 const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlSlot(props: {
   readonly draftKey: string;
   readonly ultrathinkPrompt: string;
-  readonly isExpanded: boolean;
+  readonly iconOnly: boolean;
+  readonly showSuffix: boolean;
+  readonly revealLabel: boolean;
+  readonly showChevron: boolean;
+  readonly maxWidth: ViewStyle["maxWidth"];
+  readonly labelColor: string | undefined;
   readonly serverConfig: ThreadComposerProps["serverConfig"];
   readonly cwd: string | null;
   readonly projectId: ThreadComposerProps["selectedThread"]["projectId"];
@@ -281,9 +292,9 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
   const popoverPrompt = wantsLivePrompt ? liveDraft.text : props.ultrathinkPrompt;
 
   return (
-    // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
+    // Only controls showing a label can truncate; shrinking an icon-only control clips the icon.
     <ComposerModelQuickPopover
-      className={props.isExpanded ? "min-w-0 shrink" : "shrink-0"}
+      className={props.iconOnly ? "shrink-0" : "min-w-0 shrink"}
       serverConfig={props.serverConfig}
       cwd={props.cwd}
       projectId={props.projectId}
@@ -305,7 +316,12 @@ const ThreadComposerModelControlSlot = memo(function ThreadComposerModelControlS
           reportedSelection={props.reportedModelSelection}
           prompt={props.ultrathinkPrompt}
           surfaceColor={props.surfaceColor}
-          iconOnly={!props.isExpanded}
+          labelColor={props.labelColor}
+          iconOnly={props.iconOnly}
+          showSuffix={props.showSuffix}
+          revealLabel={props.revealLabel}
+          showChevron={props.showChevron}
+          maxWidth={props.maxWidth}
           revealProgress={props.revealProgress}
           onPress={() => {
             setPopoverLiveGeneration(props.editorFocusGeneration);
@@ -759,6 +775,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
+  const isFocusedScreen = useOptionalScreenFocused();
   const [isFocused, setIsFocused] = useState(false);
   const [hasInteracted, setHasInteracted] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -1418,29 +1435,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
-  const modelControl = (
-    <ThreadComposerModelControlSlot
-      draftKey={composerDraftKey}
-      ultrathinkPrompt={shellDraft.ultrathinkPrompt}
-      isExpanded={compactEditor.isExpanded}
-      serverConfig={props.serverConfig}
-      cwd={props.projectCwd}
-      projectId={props.selectedThread.projectId}
-      currentModelSelection={currentModelSelection}
-      reportedModelSelection={props.reportedModelSelection}
-      lockedProviderInstanceId={lockedProviderInstanceId}
-      currentModelOption={currentModelOption}
-      provider={selectedProviderStatus?.driver}
-      surfaceColor={composerPanel}
-      usesLargeControls={usesLargeControls}
-      revealProgress={isAndroid ? compactEditor.expansion : undefined}
-      editorFocusGeneration={editorFocusGeneration}
-      onChangePrompt={props.onChangeDraftMessage}
-      onSelectModel={handleQuickSelectModel}
-      onUpdateModelOptions={handleQuickUpdateModelOptions}
-      onOpenFullSettings={openSettings}
-    />
-  );
+  const currentModelDescriptors = resolveProviderOptionDescriptors({
+    capabilities: currentModelOption?.capabilities,
+    selections: currentModelSelection.options,
+  });
+  const composerEnergy = resolveComposerEnergy({
+    ...resolveComposerEnergyState({
+      descriptors: currentModelDescriptors,
+      prompt: shellDraft.ultrathinkPrompt,
+      selection: currentModelSelection,
+      reportedSelection: props.reportedModelSelection,
+    }),
+    isDark: themeAppearance === "dark",
+    active: !props.hidden && isFocusedScreen && !reducedMotion,
+  });
 
   const compactBeforeSend =
     props.compactBeforeSend && !showResumeAction && queuedEdit === null
@@ -1475,6 +1483,45 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         onPress={compactBeforeSend.toggleKeepFullHistory}
       />
     ) : null;
+
+  const hasCompactAttachments = stripAttachments.length > 0 || preparingAttachments.length > 0;
+  const modelControlLayout = resolveCompactModelControlLayout({
+    isExpanded: compactEditor.isExpanded,
+    hasAttachments: hasCompactAttachments,
+    hasCompactChip: compactControl !== null,
+    rowWidth: compactRowWidth,
+    hasMicButton: voiceInput.isAvailable,
+    usesLargeControls,
+  });
+
+  const modelControl = (
+    <ThreadComposerModelControlSlot
+      draftKey={composerDraftKey}
+      ultrathinkPrompt={shellDraft.ultrathinkPrompt}
+      iconOnly={modelControlLayout.iconOnly}
+      showSuffix={modelControlLayout.showSuffix}
+      revealLabel={modelControlLayout.revealLabel}
+      showChevron={modelControlLayout.showChevron}
+      maxWidth={modelControlLayout.maxWidth}
+      labelColor={composerEnergy?.labelColor}
+      serverConfig={props.serverConfig}
+      cwd={props.projectCwd}
+      projectId={props.selectedThread.projectId}
+      currentModelSelection={currentModelSelection}
+      reportedModelSelection={props.reportedModelSelection}
+      lockedProviderInstanceId={lockedProviderInstanceId}
+      currentModelOption={currentModelOption}
+      provider={selectedProviderStatus?.driver}
+      surfaceColor={composerPanel}
+      usesLargeControls={usesLargeControls}
+      revealProgress={isAndroid ? compactEditor.expansion : undefined}
+      editorFocusGeneration={editorFocusGeneration}
+      onChangePrompt={props.onChangeDraftMessage}
+      onSelectModel={handleQuickSelectModel}
+      onUpdateModelOptions={handleQuickUpdateModelOptions}
+      onOpenFullSettings={openSettings}
+    />
+  );
 
   return (
     <Animated.View
@@ -1561,6 +1608,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
         <ComposerSurface
           animateLayout={isAndroid ? androidAnimate : false}
+          energy={composerEnergy}
           animatedHeight={isAndroid ? totalSurfaceHeight : undefined}
           expansion={isAndroid ? surfaceExpansion : undefined}
           compactHeight={isAndroid ? compactSurfaceHeight : undefined}
@@ -1694,12 +1742,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 style={[
                   {
                     minWidth:
-                      compactEditor.isExpanded ||
-                      stripAttachments.length > 0 ||
-                      preparingAttachments.length > 0 ||
-                      compactControl !== null
+                      compactEditor.isExpanded || hasCompactAttachments || compactControl !== null
                         ? 0
-                        : INLINE_EDITOR_MIN_WIDTH,
+                        : THREAD_COMPOSER_INLINE_EDITOR_MIN_WIDTH,
                   },
                   compactEditor.containerStyle,
                   compactEditor.isExpanded ? { flex: 0, width: 0 } : undefined,
@@ -1838,14 +1883,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               >
                 <Animated.View
                   key={
-                    isAndroid
+                    isAndroid || (!hasCompactAttachments && compactControl === null)
                       ? "toolbar-controls"
                       : compactEditor.isExpanded
                         ? "expanded"
                         : "compact"
                   }
                   className="min-w-0 shrink flex-row items-center"
-                  entering={compactEditor.toolbarControlsEntering}
+                  entering={
+                    !hasCompactAttachments && compactControl === null
+                      ? undefined
+                      : compactEditor.toolbarControlsEntering
+                  }
                 >
                   {compactControl}
                   {modelControl}

@@ -50,11 +50,15 @@ export function ComposerInlineControl(props: {
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly renderIcon?: (size: number) => ReactNode;
   readonly label: string;
+  readonly labelColor?: string;
   readonly labelEllipsizeMode?: ComponentProps<typeof Text>["ellipsizeMode"];
   readonly suffix?: ReactNode;
   readonly suffixWidth?: number;
+  readonly showSuffix?: boolean;
   /** Show only the icon and chevron; the label still names the control for accessibility. */
   readonly iconOnly?: boolean;
+  /** Animate label visibility alongside revealProgress (false keeps a compact label steady on expand). */
+  readonly revealLabel?: boolean;
   /** Android: expansion progress (0..1) revealing the label from the moving edge without FadeIn pop. */
   readonly revealProgress?: SharedValue<number>;
   readonly maxWidth?: ViewStyle["maxWidth"];
@@ -68,10 +72,11 @@ export function ComposerInlineControl(props: {
   const reducedMotion = useReducedMotion();
   const isAndroid = Platform.OS === "android";
   // Keep the picker anchored to its parent while the editor changes height.
-  const animatesLabel = props.iconOnly !== undefined;
+  const animatesLabel = props.iconOnly !== undefined && props.revealLabel !== false;
   const iconSize = props.size === "large" ? 20 : smallIconSize;
   const revealProgress = props.revealProgress;
   const usesEdgeReveal = isAndroid && revealProgress !== undefined;
+  const revealsLabelEdge = usesEdgeReveal && props.revealLabel !== false;
   const labelRevealStyle = useAnimatedStyle(() => {
     if (!usesEdgeReveal || !revealProgress) return {};
     const p = revealProgress.value;
@@ -91,6 +96,8 @@ export function ComposerInlineControl(props: {
   return (
     <Animated.View
       style={{
+        minWidth: 0,
+        flexShrink: props.iconOnly ? 0 : 1,
         maxWidth: props.maxWidth ?? 190,
         overflow: animatesLabel || usesEdgeReveal ? "hidden" : undefined,
       }}
@@ -102,7 +109,7 @@ export function ComposerInlineControl(props: {
         accessibilityState={
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
-        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        className="h-[44px] flex-row items-center gap-1.5 rounded-xl px-1.5 active:bg-subtle"
         disabled={props.disabled || props.static}
         onPress={props.onPress}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
@@ -130,31 +137,34 @@ export function ComposerInlineControl(props: {
         ) : null}
         {props.iconOnly ? null : (
           <Animated.View
-            className="shrink overflow-hidden"
+            className="min-w-0 shrink overflow-hidden"
             entering={
               !usesEdgeReveal && animatesLabel && !reducedMotion
                 ? INLINE_CONTROL_LABEL_ENTERING
                 : undefined
             }
-            style={usesEdgeReveal ? labelRevealStyle : undefined}
+            style={revealsLabelEdge ? labelRevealStyle : undefined}
           >
             <Text
               className={cn(
                 props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
-                props.tone === "warning"
-                  ? "text-warning-foreground"
-                  : props.emphasized || props.selected
-                    ? "text-foreground"
-                    : "text-foreground-muted",
+                props.labelColor
+                  ? undefined
+                  : props.tone === "warning"
+                    ? "text-warning-foreground"
+                    : props.emphasized || props.selected
+                      ? "text-foreground"
+                      : "text-foreground-muted",
               )}
+              style={props.labelColor ? { color: props.labelColor } : undefined}
               numberOfLines={1}
-              ellipsizeMode={props.labelEllipsizeMode}
+              ellipsizeMode={props.labelEllipsizeMode ?? "tail"}
             >
               {props.label}
             </Text>
           </Animated.View>
         )}
-        {!props.iconOnly && props.suffix ? (
+        {!props.iconOnly && props.showSuffix !== false && props.suffix ? (
           <Animated.View
             className={cn(
               "min-w-0 overflow-hidden",
@@ -169,8 +179,13 @@ export function ComposerInlineControl(props: {
           <SymbolView
             name={props.chevronDirection === "right" ? "chevron.right" : "chevron.down"}
             size={Math.round((props.size === "large" ? 12 : 10) * scale)}
+            tintColor={props.labelColor}
             tintColorClassName={
-              props.emphasized || props.selected ? "accent-icon" : "accent-icon-muted"
+              props.labelColor
+                ? undefined
+                : props.emphasized || props.selected
+                  ? "accent-icon"
+                  : "accent-icon-muted"
             }
             type="monochrome"
           />

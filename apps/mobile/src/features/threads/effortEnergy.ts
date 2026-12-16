@@ -1,3 +1,10 @@
+import {
+  getPromptControlledTraits,
+  selectableProviderOptionChoices,
+} from "@t3tools/client-runtime/model-traits";
+import type { ModelSelection, ProviderOptionDescriptor } from "@t3tools/contracts";
+import { getProviderOptionCurrentValue, isClaudeUltrathinkPrompt } from "@t3tools/shared/model";
+
 export const EFFORT_PALETTE = {
   calmBlue: "#6E9BFF",
   indigo: "#8B7BFF",
@@ -7,6 +14,52 @@ export const EFFORT_PALETTE = {
   fastYellow: "#FFD54A",
   fastOrange: "#FF9F43",
 } as const;
+
+/** Wrapped color loops (last equals first) for continuous native ring/fill shaders. */
+export const ULTRACODE_RAINBOW_COLORS: ReadonlyArray<string> = [
+  "#FF3B5C",
+  "#FF8A1F",
+  "#FFE033",
+  "#2EE66B",
+  "#18E0F0",
+  "#3B82FF",
+  "#9B5CFF",
+  "#FF4FD8",
+  "#FF3B5C",
+];
+
+export const FAST_ENERGY_COLORS: ReadonlyArray<string> = [
+  "#E09A28",
+  "#E88C24",
+  "#F59E0B",
+  "#FFD54A",
+  "#FFF3B0",
+  "#FFD54A",
+  "#E69628",
+  "#D98A22",
+  "#E09A28",
+];
+
+export const TOP_EFFORT_ENERGY_COLORS: ReadonlyArray<string> = [
+  EFFORT_PALETTE.calmBlue,
+  EFFORT_PALETTE.indigo,
+  EFFORT_PALETTE.violet,
+  EFFORT_PALETTE.magenta,
+  EFFORT_PALETTE.warmGold,
+  EFFORT_PALETTE.magenta,
+  EFFORT_PALETTE.indigo,
+  EFFORT_PALETTE.calmBlue,
+];
+
+const EFFORT_LIGHT_LABEL_STOPS: ReadonlyArray<{
+  readonly t: number;
+  readonly rgb: readonly [number, number, number];
+}> = [
+  { t: 0, rgb: [0x1d, 0x4e, 0xd8] },
+  { t: 0.5, rgb: [0x4f, 0x46, 0xe5] },
+  { t: 0.75, rgb: [0x7c, 0x3a, 0xed] },
+  { t: 1, rgb: [0xa2, 0x1c, 0xaf] },
+];
 
 export const EFFORT_SPARK_POOL_SIZE = 14;
 export const EFFORT_MAX_ALL_TICK_STOPS = 5;
@@ -237,4 +290,188 @@ export function classifyOptionPillEffect(descriptor: {
     return "fast";
   }
   return "default";
+}
+
+function interpolateStops(
+  stops: ReadonlyArray<{ readonly t: number; readonly rgb: readonly [number, number, number] }>,
+  t: number,
+): string {
+  const clamped = clamp01(t);
+  for (let index = 0; index < stops.length - 1; index += 1) {
+    const start = stops[index]!;
+    const end = stops[index + 1]!;
+    if (clamped <= end.t) {
+      const span = end.t - start.t;
+      const local = span > 0 ? (clamped - start.t) / span : 0;
+      const r = start.rgb[0] + (end.rgb[0] - start.rgb[0]) * local;
+      const g = start.rgb[1] + (end.rgb[1] - start.rgb[1]) * local;
+      const b = start.rgb[2] + (end.rgb[2] - start.rgb[2]) * local;
+      return `#${toHexByte(r)}${toHexByte(g)}${toHexByte(b)}`;
+    }
+  }
+  const last = stops[stops.length - 1]!;
+  return `#${toHexByte(last.rgb[0])}${toHexByte(last.rgb[1])}${toHexByte(last.rgb[2])}`;
+}
+
+function hexWithAlpha(hex: string, alpha: number): string {
+  const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex);
+  if (!match) return hex;
+  const r = Number.parseInt(match[1]!, 16);
+  const g = Number.parseInt(match[2]!, 16);
+  const b = Number.parseInt(match[3]!, 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function resolveEffortLabelColor(t: number, isDark: boolean): string {
+  return isDark ? interpolateEffortColor(t) : interpolateStops(EFFORT_LIGHT_LABEL_STOPS, t);
+}
+
+export type ComposerEnergyKind = "ultracode" | "fast" | "top-effort" | "effort";
+
+export type ComposerEnergySpec = {
+  readonly kind: ComposerEnergyKind;
+  readonly colors: ReadonlyArray<string>;
+  readonly variant: "ring" | "ring-fill" | null;
+  readonly periodMs: number;
+  readonly stroke: number;
+  readonly glow: number;
+  readonly fillAlpha: number;
+  readonly borderColor: string | null;
+  readonly labelColor: string;
+  readonly running: boolean;
+};
+
+export function resolveComposerEnergy(input: {
+  readonly effortRatio: number;
+  readonly hasEffort: boolean;
+  readonly isTopStop: boolean;
+  readonly ultracode: boolean;
+  readonly fast: boolean;
+  readonly isDark?: boolean;
+  readonly active?: boolean;
+}): ComposerEnergySpec | null {
+  const isDark = input.isDark ?? true;
+  const active = input.active ?? true;
+
+  if (input.ultracode) {
+    return {
+      kind: "ultracode",
+      colors: ULTRACODE_RAINBOW_COLORS,
+      variant: "ring-fill",
+      periodMs: input.fast ? 1900 : 3200,
+      stroke: 2,
+      glow: 10,
+      fillAlpha: isDark ? 0.08 : 0.06,
+      borderColor: null,
+      labelColor: isDark ? "#F0ABFC" : "#7E22CE",
+      running: active,
+    };
+  }
+
+  if (input.fast) {
+    return {
+      kind: "fast",
+      colors: FAST_ENERGY_COLORS,
+      variant: "ring",
+      periodMs: 2600,
+      stroke: 1.5,
+      glow: 4.5,
+      fillAlpha: 0,
+      borderColor: null,
+      labelColor: isDark ? EFFORT_PALETTE.fastYellow : "#B45309",
+      running: active,
+    };
+  }
+
+  if (input.isTopStop && input.hasEffort) {
+    return {
+      kind: "top-effort",
+      colors: TOP_EFFORT_ENERGY_COLORS,
+      variant: "ring",
+      periodMs: 5000,
+      stroke: 1.5,
+      glow: 4.5,
+      fillAlpha: 0,
+      borderColor: null,
+      labelColor: isDark ? EFFORT_PALETTE.magenta : "#A21CAF",
+      running: active,
+    };
+  }
+
+  if (input.hasEffort) {
+    const ratio = clamp01(input.effortRatio);
+    return {
+      kind: "effort",
+      colors: [],
+      variant: null,
+      periodMs: 0,
+      stroke: 1.25,
+      glow: 0,
+      fillAlpha: 0,
+      borderColor: hexWithAlpha(interpolateEffortColor(ratio), 0.55),
+      labelColor: resolveEffortLabelColor(ratio, isDark),
+      running: false,
+    };
+  }
+
+  return null;
+}
+
+export function resolveComposerEnergyState(input: {
+  readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+  readonly prompt: string;
+  readonly selection?: ModelSelection | null;
+  readonly reportedSelection?: ModelSelection | null;
+}): {
+  readonly effortRatio: number;
+  readonly hasEffort: boolean;
+  readonly isTopStop: boolean;
+  readonly ultracode: boolean;
+  readonly fast: boolean;
+} {
+  const promptTraits = getPromptControlledTraits(input.descriptors, input.prompt);
+  const primary = promptTraits.primarySelectDescriptor;
+  const choices = primary ? selectableProviderOptionChoices(primary) : [];
+  const hasEffort = primary !== null && choices.length >= 2;
+
+  let activeIndex = 0;
+  if (hasEffort && primary) {
+    const currentValue = getProviderOptionCurrentValue(
+      primary,
+      input.selection,
+      input.reportedSelection,
+    );
+    const matched = choices.findIndex((choice) => choice.id === currentValue);
+    if (matched >= 0) {
+      activeIndex = matched;
+    } else {
+      const defaultIndex = choices.findIndex((choice) => choice.isDefault);
+      activeIndex = defaultIndex >= 0 ? defaultIndex : 0;
+    }
+  }
+
+  const ultrathinkActive =
+    hasEffort &&
+    (promptTraits.ultrathinkPromptControlled || isClaudeUltrathinkPrompt(input.prompt));
+  const effortRatio = hasEffort
+    ? resolveEffortRatio(activeIndex, choices.length, ultrathinkActive)
+    : 0;
+  const isTopStop = hasEffort && (ultrathinkActive || effortRatio >= 1);
+
+  let ultracode = false;
+  let fast = false;
+  for (const descriptor of input.descriptors) {
+    if (descriptor.type !== "boolean") continue;
+    const currentValue = getProviderOptionCurrentValue(
+      descriptor,
+      input.selection,
+      input.reportedSelection,
+    );
+    if (currentValue !== true) continue;
+    const effect = classifyOptionPillEffect(descriptor);
+    if (effect === "ultracode") ultracode = true;
+    else if (effect === "fast") fast = true;
+  }
+
+  return { effortRatio, hasEffort, isTopStop, ultracode, fast };
 }

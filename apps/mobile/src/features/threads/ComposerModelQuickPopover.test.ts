@@ -5,11 +5,28 @@ import {
   type ProviderOptionDescriptor,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+const popoverHarness = vi.hoisted(() => ({
+  glowCalls: [] as Array<Record<string, unknown>>,
+  pressableProps: [] as Array<Record<string, unknown>>,
+}));
 
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },
-  Pressable: () => null,
+  Pressable: (props: Record<string, unknown>) => {
+    popoverHarness.pressableProps.push(props);
+    return createElement(
+      "button",
+      {
+        type: "button",
+        "aria-checked": (props.accessibilityState as { checked?: boolean } | undefined)?.checked,
+      },
+      props.children as ReactNode,
+    );
+  },
   ScrollView: () => null,
   StyleSheet: {
     hairlineWidth: 1,
@@ -18,7 +35,7 @@ vi.mock("react-native", () => ({
     flatten: (value: unknown) => value,
   },
   useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
-  View: () => null,
+  View: (props: { readonly children?: ReactNode }) => createElement("div", null, props.children),
 }));
 vi.mock("react-native-gesture-handler", () => ({
   Gesture: { Pan: () => ({}), Tap: () => ({}), Race: () => ({}) },
@@ -28,7 +45,9 @@ vi.mock("react-native-keyboard-controller", () => ({
   useKeyboardState: () => false,
 }));
 vi.mock("react-native-reanimated", () => ({
-  default: { View: () => null },
+  default: {
+    View: (props: { readonly children?: ReactNode }) => props.children ?? null,
+  },
   cancelAnimation: vi.fn(),
   Easing: {
     out: (fn: unknown) => fn,
@@ -36,17 +55,19 @@ vi.mock("react-native-reanimated", () => ({
     quad: (value: number) => value,
     cubic: (value: number) => value,
   },
-  ReduceMotion: { Never: "never" },
+  ReduceMotion: { Never: "never", System: "system" },
   runOnJS:
     <Args extends unknown[]>(fn: (...args: Args) => void) =>
     (...args: Args) =>
       fn(...args),
   useAnimatedStyle: () => ({}),
+  useReducedMotion: () => false,
   useSharedValue: <T>(initial: T) => ({
     value: initial,
     get: () => initial,
     set: () => undefined,
   }),
+  withRepeat: <T>(value: T) => value,
   withSequence: (...values: unknown[]) => values[0],
   withSpring: <T>(value: T) => value,
   withTiming: <T>(value: T) => value,
@@ -84,6 +105,12 @@ vi.mock("../../components/ui/AppSymbol", () => ({
 vi.mock("../../components/ui/AppText", () => ({
   AppText: () => null,
 }));
+vi.mock("../../components/ui/EnergyGlow", () => ({
+  EnergyGlow: (props: Record<string, unknown>) => {
+    popoverHarness.glowCalls.push(props);
+    return null;
+  },
+}));
 vi.mock("../../components/ui/GlassSurface", () => ({
   GlassSurface: () => null,
 }));
@@ -110,11 +137,19 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 }));
 
 import {
+  BooleanOptionPill,
+  reconcilePendingOptionToggle,
   resolveEffortBarStopIndex,
   resolveQuickOptionChange,
   resolveQuickPopoverModels,
 } from "./ComposerModelQuickPopover";
+import { FAST_ENERGY_COLORS, ULTRACODE_RAINBOW_COLORS } from "./effortEnergy";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
+
+afterEach(() => {
+  popoverHarness.glowCalls.length = 0;
+  popoverHarness.pressableProps.length = 0;
+});
 
 function makeServerConfig(options?: {
   readonly favorites?: ReadonlyArray<{
@@ -459,6 +494,149 @@ describe("resolveQuickOptionChange", () => {
         { id: "ultracode", value: true },
       ],
       nextPrompt: null,
+    });
+  });
+});
+
+describe("BooleanOptionPill", () => {
+  it("reconciles pending toggle immediately before committed state catches up", () => {
+    expect(reconcilePendingOptionToggle(null, false)).toEqual({ active: false, nextPending: null });
+    expect(reconcilePendingOptionToggle(true, false)).toEqual({ active: true, nextPending: true });
+    expect(reconcilePendingOptionToggle(true, true)).toEqual({ active: true, nextPending: null });
+    expect(reconcilePendingOptionToggle(false, true)).toEqual({
+      active: false,
+      nextPending: false,
+    });
+    expect(reconcilePendingOptionToggle(false, false)).toEqual({
+      active: false,
+      nextPending: null,
+    });
+  });
+
+  it("fires wash immediately and defers onToggle commit to requestAnimationFrame", () => {
+    const queuedFrames: Array<() => void> = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      queuedFrames.push(() => cb(0));
+      return queuedFrames.length;
+    }) as typeof requestAnimationFrame;
+
+    try {
+      const onToggle = vi.fn();
+      const onWash = vi.fn();
+      const descriptor: Extract<ProviderOptionDescriptor, { type: "boolean" }> = {
+        id: "ultracode",
+        label: "Ultracode",
+        type: "boolean",
+        currentValue: false,
+      };
+
+      const inactiveMarkup = renderToStaticMarkup(
+        createElement(BooleanOptionPill, {
+          descriptor,
+          active: false,
+          isDark: true,
+          reduceMotion: false,
+          running: true,
+          primaryTextColor: "#6E9BFF",
+          onToggle,
+          onTriggerPopoverWash: onWash,
+        }),
+      );
+      expect(inactiveMarkup).toContain('aria-checked="false"');
+      expect(popoverHarness.glowCalls).toHaveLength(0);
+
+      const onPress = popoverHarness.pressableProps.at(-1)!.onPress as () => void;
+      onPress();
+      expect(onToggle).not.toHaveBeenCalled();
+      expect(onWash).toHaveBeenCalledWith(0.18);
+
+      for (const frame of queuedFrames.splice(0)) frame();
+      expect(onToggle).toHaveBeenCalledWith(true);
+
+      const activeMarkup = renderToStaticMarkup(
+        createElement(BooleanOptionPill, {
+          descriptor,
+          active: true,
+          isDark: true,
+          reduceMotion: false,
+          running: true,
+          primaryTextColor: "#6E9BFF",
+          onToggle,
+          onTriggerPopoverWash: onWash,
+        }),
+      );
+      expect(activeMarkup).toContain('aria-checked="true"');
+      expect(popoverHarness.glowCalls.at(-1)).toMatchObject({
+        colors: ULTRACODE_RAINBOW_COLORS,
+        variant: "ring-fill",
+        running: true,
+      });
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+    }
+  });
+
+  it("renders a running gold ring-fill for Fast mode and halts under reduced motion or when closed", () => {
+    const descriptor: Extract<ProviderOptionDescriptor, { type: "boolean" }> = {
+      id: "fastMode",
+      label: "Fast",
+      type: "boolean",
+      currentValue: true,
+    };
+
+    renderToStaticMarkup(
+      createElement(BooleanOptionPill, {
+        descriptor,
+        active: true,
+        isDark: true,
+        reduceMotion: false,
+        running: true,
+        primaryTextColor: "#6E9BFF",
+        onToggle: vi.fn(),
+        onTriggerPopoverWash: vi.fn(),
+      }),
+    );
+    expect(popoverHarness.glowCalls.at(-1)).toMatchObject({
+      colors: FAST_ENERGY_COLORS,
+      variant: "ring-fill",
+      running: true,
+    });
+
+    renderToStaticMarkup(
+      createElement(BooleanOptionPill, {
+        descriptor,
+        active: true,
+        isDark: true,
+        reduceMotion: true,
+        running: true,
+        primaryTextColor: "#6E9BFF",
+        onToggle: vi.fn(),
+        onTriggerPopoverWash: vi.fn(),
+      }),
+    );
+    expect(popoverHarness.glowCalls.at(-1)).toMatchObject({
+      colors: FAST_ENERGY_COLORS,
+      variant: "ring-fill",
+      running: false,
+    });
+
+    renderToStaticMarkup(
+      createElement(BooleanOptionPill, {
+        descriptor,
+        active: true,
+        isDark: true,
+        reduceMotion: false,
+        running: false,
+        primaryTextColor: "#6E9BFF",
+        onToggle: vi.fn(),
+        onTriggerPopoverWash: vi.fn(),
+      }),
+    );
+    expect(popoverHarness.glowCalls.at(-1)).toMatchObject({
+      colors: FAST_ENERGY_COLORS,
+      variant: "ring-fill",
+      running: false,
     });
   });
 });

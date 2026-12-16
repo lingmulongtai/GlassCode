@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts";
 
 import {
   classifyOptionPillEffect,
@@ -6,16 +7,22 @@ import {
   EFFORT_RESTING_STARS,
   EFFORT_SPARK_POOL,
   EFFORT_SPARK_POOL_SIZE,
+  FAST_ENERGY_COLORS,
   interpolateEffortColor,
+  resolveComposerEnergy,
+  resolveComposerEnergyState,
   resolveEffortBurstConfig,
   resolveEffortGlow,
   resolveEffortHaptic,
+  resolveEffortLabelColor,
   resolveEffortRatio,
   resolveEffortSparkCount,
   resolveEffortTrackGradient,
   resolveEffortTrackHeight,
   resolveTickStopX,
   resolveVisibleTickIndices,
+  TOP_EFFORT_ENERGY_COLORS,
+  ULTRACODE_RAINBOW_COLORS,
 } from "./effortEnergy";
 
 describe("effortEnergy", () => {
@@ -89,5 +96,210 @@ describe("effortEnergy", () => {
     expect(classifyOptionPillEffect({ id: "fastMode", label: "Fast" })).toBe("fast");
     expect(classifyOptionPillEffect({ id: "speed", label: "Speed" })).toBe("fast");
     expect(classifyOptionPillEffect({ id: "webSearch", label: "Web Search" })).toBe("default");
+  });
+
+  it("resolves composer energy across every state and both themes", () => {
+    expect(
+      resolveComposerEnergy({
+        effortRatio: 0,
+        hasEffort: false,
+        isTopStop: false,
+        ultracode: false,
+        fast: false,
+        isDark: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveComposerEnergy({
+        effortRatio: 0,
+        hasEffort: false,
+        isTopStop: false,
+        ultracode: false,
+        fast: false,
+        isDark: false,
+      }),
+    ).toBeNull();
+
+    const ultracodeDark = resolveComposerEnergy({
+      effortRatio: 0.5,
+      hasEffort: true,
+      isTopStop: false,
+      ultracode: true,
+      fast: false,
+      isDark: true,
+    });
+    expect(ultracodeDark).toMatchObject({
+      kind: "ultracode",
+      colors: ULTRACODE_RAINBOW_COLORS,
+      variant: "ring-fill",
+      periodMs: 3200,
+      stroke: 2,
+      glow: 10,
+      fillAlpha: 0.08,
+      borderColor: null,
+      running: true,
+    });
+    expect(ULTRACODE_RAINBOW_COLORS[0]).toBe(ULTRACODE_RAINBOW_COLORS.at(-1));
+
+    const ultracodeFastLight = resolveComposerEnergy({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: true,
+      fast: true,
+      isDark: false,
+    });
+    expect(ultracodeFastLight).toMatchObject({
+      kind: "ultracode",
+      periodMs: 1900,
+      fillAlpha: 0.06,
+      running: true,
+    });
+    expect(ultracodeFastLight!.labelColor).not.toBe(ultracodeDark!.labelColor);
+
+    const fastDark = resolveComposerEnergy({
+      effortRatio: 0.5,
+      hasEffort: true,
+      isTopStop: false,
+      ultracode: false,
+      fast: true,
+      isDark: true,
+    });
+    const fastLight = resolveComposerEnergy({
+      effortRatio: 0.5,
+      hasEffort: true,
+      isTopStop: false,
+      ultracode: false,
+      fast: true,
+      isDark: false,
+    });
+    expect(fastDark).toMatchObject({
+      kind: "fast",
+      colors: FAST_ENERGY_COLORS,
+      variant: "ring",
+      periodMs: 2600,
+      stroke: 1.5,
+      fillAlpha: 0,
+      borderColor: null,
+      running: true,
+    });
+    expect(FAST_ENERGY_COLORS[0]).toBe(FAST_ENERGY_COLORS.at(-1));
+    expect(fastLight!.labelColor).not.toBe(fastDark!.labelColor);
+
+    const topDark = resolveComposerEnergy({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: false,
+      fast: false,
+      isDark: true,
+    });
+    const topLight = resolveComposerEnergy({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: false,
+      fast: false,
+      isDark: false,
+    });
+    expect(topDark).toMatchObject({
+      kind: "top-effort",
+      colors: TOP_EFFORT_ENERGY_COLORS,
+      variant: "ring",
+      periodMs: 5000,
+      stroke: 1.5,
+      fillAlpha: 0,
+      borderColor: null,
+      running: true,
+    });
+    expect(TOP_EFFORT_ENERGY_COLORS[0]).toBe(TOP_EFFORT_ENERGY_COLORS.at(-1));
+    expect(topLight!.labelColor).not.toBe(topDark!.labelColor);
+
+    const midDark = resolveComposerEnergy({
+      effortRatio: 0.5,
+      hasEffort: true,
+      isTopStop: false,
+      ultracode: false,
+      fast: false,
+      isDark: true,
+    });
+    const midLight = resolveComposerEnergy({
+      effortRatio: 0.5,
+      hasEffort: true,
+      isTopStop: false,
+      ultracode: false,
+      fast: false,
+      isDark: false,
+    });
+    expect(midDark).toMatchObject({
+      kind: "effort",
+      colors: [],
+      variant: null,
+      glow: 0,
+      fillAlpha: 0,
+      borderColor: "rgba(139, 123, 255, 0.55)",
+      labelColor: EFFORT_PALETTE.indigo,
+      running: false,
+    });
+    expect(midLight!.borderColor).toBe("rgba(139, 123, 255, 0.55)");
+    expect(midLight!.labelColor).toBe(resolveEffortLabelColor(0.5, false));
+    expect(midLight!.labelColor).not.toBe(midDark!.labelColor);
+
+    const inactive = resolveComposerEnergy({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: true,
+      fast: false,
+      isDark: true,
+      active: false,
+    });
+    expect(inactive!.running).toBe(false);
+  });
+
+  it("extracts effort, ultrathink prompt control, ultracode, and fast from resolved descriptors", () => {
+    const descriptors: ReadonlyArray<ProviderOptionDescriptor> = [
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select",
+        options: [
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium", isDefault: true },
+          { id: "high", label: "High" },
+          { id: "ultrathink", label: "Ultrathink" },
+        ],
+        currentValue: "low",
+        promptInjectedValues: ["ultrathink"],
+      },
+      { id: "ultracode", label: "Ultracode", type: "boolean", currentValue: false },
+      { id: "fastMode", label: "Fast", type: "boolean", currentValue: true },
+    ];
+
+    expect(resolveComposerEnergyState({ descriptors, prompt: "fix bug" })).toEqual({
+      effortRatio: 0,
+      hasEffort: true,
+      isTopStop: false,
+      ultracode: false,
+      fast: true,
+    });
+
+    expect(
+      resolveComposerEnergyState({ descriptors, prompt: "please ultrathink about this" }),
+    ).toEqual({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: false,
+      fast: true,
+    });
+
+    expect(resolveComposerEnergyState({ descriptors: [], prompt: "ultrathink" })).toEqual({
+      effortRatio: 0,
+      hasEffort: false,
+      isTopStop: false,
+      ultracode: false,
+      fast: false,
+    });
   });
 });

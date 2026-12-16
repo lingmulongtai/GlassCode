@@ -1,5 +1,6 @@
 import type { ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
+import type { ViewStyle } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import {
   buildTraitsTriggerDisplay,
@@ -11,6 +12,67 @@ import { AppText as Text } from "./ui/AppText";
 import { ComposerInlineControl } from "./ComposerToolbar";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
+export const THREAD_COMPOSER_INLINE_EDITOR_MIN_WIDTH = "29%";
+const COMPACT_MODEL_MAX_ROW_RATIO = 0.44;
+const COMPACT_EDITOR_MIN_RATIO = 0.29;
+const COMPACT_CHEVRON_MIN_BUDGET_DP = 122;
+
+export function resolveCompactModelControlLayout(input: {
+  readonly isExpanded: boolean;
+  readonly hasAttachments: boolean;
+  readonly hasCompactChip: boolean;
+  readonly rowWidth: number;
+  readonly hasMicButton: boolean;
+  readonly usesLargeControls?: boolean;
+}): {
+  readonly iconOnly: boolean;
+  readonly showSuffix: boolean;
+  readonly revealLabel: boolean;
+  readonly showChevron: boolean;
+  readonly maxWidth: ViewStyle["maxWidth"];
+} {
+  const crowded = input.hasAttachments || input.hasCompactChip;
+  if (input.isExpanded) {
+    return {
+      iconOnly: false,
+      showSuffix: true,
+      revealLabel: crowded,
+      showChevron: true,
+      maxWidth: "100%",
+    };
+  }
+  if (crowded) {
+    return {
+      iconOnly: true,
+      showSuffix: false,
+      revealLabel: true,
+      showChevron: true,
+      maxWidth: undefined,
+    };
+  }
+  if (input.rowWidth <= 0) {
+    return {
+      iconOnly: false,
+      showSuffix: false,
+      revealLabel: false,
+      showChevron: true,
+      maxWidth: 148,
+    };
+  }
+  const fixedButtonsWidth = (input.usesLargeControls ? 106 : 88) + (input.hasMicButton ? 44 : 0);
+  const maxByRatio = Math.floor(input.rowWidth * COMPACT_MODEL_MAX_ROW_RATIO);
+  const editorMinWidth = Math.ceil(input.rowWidth * COMPACT_EDITOR_MIN_RATIO);
+  const available = Math.max(76, input.rowWidth - fixedButtonsWidth - editorMinWidth);
+  const maxWidth = Math.min(maxByRatio, available);
+  return {
+    iconOnly: false,
+    showSuffix: false,
+    revealLabel: false,
+    showChevron: maxWidth >= COMPACT_CHEVRON_MIN_BUDGET_DP,
+    maxWidth,
+  };
+}
+
 export function ComposerModelControl(props: {
   readonly modelOption: ModelOption | null;
   readonly selection: ModelSelection | null;
@@ -18,9 +80,14 @@ export function ComposerModelControl(props: {
   readonly reportedSelection?: ModelSelection | null | undefined;
   readonly prompt: string;
   readonly surfaceColor: string;
+  readonly labelColor?: string;
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
+  readonly showSuffix?: boolean;
+  readonly revealLabel?: boolean;
+  readonly showChevron?: boolean;
+  readonly maxWidth?: ViewStyle["maxWidth"];
   readonly revealProgress?: SharedValue<number>;
   readonly onPress: () => void;
 }) {
@@ -87,8 +154,12 @@ export function ComposerModelControl(props: {
         )
       }
       label={providerNameLabel ?? shortLabel}
-      labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
+      labelColor={props.labelColor}
+      labelEllipsizeMode={providerNameLabel ? "middle" : "tail"}
       iconOnly={props.iconOnly}
+      showSuffix={props.showSuffix}
+      revealLabel={props.revealLabel}
+      showChevron={props.showChevron}
       revealProgress={props.revealProgress}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
@@ -117,7 +188,7 @@ export function ComposerModelControl(props: {
           </Text>
         ) : undefined
       }
-      maxWidth="100%"
+      maxWidth={props.maxWidth ?? "100%"}
       onPress={props.onPress}
     />
   );

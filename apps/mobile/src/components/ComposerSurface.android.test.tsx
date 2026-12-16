@@ -9,6 +9,7 @@ const harness = vi.hoisted(() => ({
   os: "android" as "android" | "ios",
   reducedMotion: false,
   glassPropsList: [] as Array<Record<string, unknown>>,
+  glowPropsList: [] as Array<Record<string, unknown>>,
   fabPropsList: [] as Array<Record<string, unknown>>,
   animatedViewStyles: [] as Array<unknown>,
 }));
@@ -100,6 +101,7 @@ vi.mock("react-native-reanimated", () => {
       View: AnimatedView,
       createAnimatedComponent,
     },
+    cancelAnimation: vi.fn(),
     FadeIn: {
       duration: () => ({
         delay: () => ({ reduceMotion: () => ({}) }),
@@ -140,6 +142,19 @@ vi.mock("expo-glass-effect", () => ({
 
 vi.mock("uniwind", () => ({
   withUniwind: <T,>(component: T) => component,
+}));
+
+vi.mock("./ui/EnergyGlow", () => ({
+  EnergyGlow: (props: Record<string, unknown>) => {
+    harness.glowPropsList.push(props);
+    return (
+      <div
+        data-energy-glow="true"
+        data-variant={String(props.variant ?? "")}
+        data-running={String(Boolean(props.running))}
+      />
+    );
+  },
 }));
 
 vi.mock("./ui/GlassSurface", () => ({
@@ -230,6 +245,7 @@ vi.mock("../features/threads/thread-work-log", () => ({
 import type { SharedValue } from "react-native-reanimated";
 import { ComposerSurface, useCompactComposerEditor } from "./ComposerSurface";
 import { ScrollComposeButton } from "./ScrollComposeButton.android";
+import { resolveComposerEnergy } from "../features/threads/effortEnergy";
 import { FloatingWorkingControl } from "../features/threads/floating-working-control";
 
 function sharedValue<T>(value: T): SharedValue<T> {
@@ -247,6 +263,7 @@ afterEach(() => {
   harness.os = "android";
   harness.reducedMotion = false;
   harness.glassPropsList.length = 0;
+  harness.glowPropsList.length = 0;
   harness.fabPropsList.length = 0;
   harness.animatedViewStyles.length = 0;
 });
@@ -344,6 +361,73 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
     expect(captured!.editorProps.style).toEqual({ flex: 1 });
     expect(captured!.editorProps.singleLineCentered).toBe(true);
     expect(captured!.editorProps.scrollEnabled).toBe(false);
+  });
+
+  it("renders Android energy glow above glass and below content with animated corner radius", () => {
+    const energy = resolveComposerEnergy({
+      effortRatio: 1,
+      hasEffort: true,
+      isTopStop: true,
+      ultracode: true,
+      fast: false,
+      isDark: true,
+      active: true,
+    });
+    const markup = renderToStaticMarkup(
+      <ComposerSurface
+        style={{ borderRadius: 27, overflow: "hidden", paddingVertical: 2 }}
+        energy={energy}
+        animatedHeight={sharedValue(132)}
+        expansion={sharedValue(1)}
+        compactHeight={54}
+        expandedBorderRadius={22}
+      >
+        <span>Composer body</span>
+      </ComposerSurface>,
+    );
+
+    expect(harness.glowPropsList).toHaveLength(1);
+    const glow = harness.glowPropsList[0]!;
+    expect(glow.variant).toBe("ring-fill");
+    expect(glow.running).toBe(true);
+    expect((glow.animatedCornerRadius as SharedValue<number>).value).toBe(22);
+
+    const glassPos = markup.indexOf('data-glass-surface="true"');
+    const glowPos = markup.indexOf('data-energy-glow="true"');
+    const contentPos = markup.indexOf("Composer body");
+    expect(glassPos).toBeGreaterThanOrEqual(0);
+    expect(glowPos).toBeGreaterThan(glassPos);
+    expect(contentPos).toBeGreaterThan(glowPos);
+  });
+
+  it("renders a static 55%-alpha border without a glow view for non-top effort levels", () => {
+    const energy = resolveComposerEnergy({
+      effortRatio: 0.5,
+      hasEffort: true,
+      isTopStop: false,
+      ultracode: false,
+      fast: false,
+      isDark: true,
+    });
+    renderToStaticMarkup(
+      <ComposerSurface
+        style={{ borderRadius: 27, overflow: "hidden", paddingVertical: 2 }}
+        energy={energy}
+        animatedHeight={sharedValue(54)}
+        expansion={sharedValue(0)}
+        compactHeight={54}
+        expandedBorderRadius={22}
+      >
+        <span>Effort border</span>
+      </ComposerSurface>,
+    );
+
+    expect(harness.glowPropsList).toHaveLength(0);
+    const borderLayer = harness.animatedViewStyles.find(
+      (style) => (style as Record<string, unknown>).borderColor === "rgba(139, 123, 255, 0.55)",
+    ) as Record<string, unknown> | undefined;
+    expect(borderLayer).toBeDefined();
+    expect(borderLayer!.borderRadius).toBe(27);
   });
 });
 

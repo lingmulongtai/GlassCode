@@ -54,6 +54,7 @@ import {
 } from "../../components/ui/AndroidAnchoredMenuMotion.android";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { EnergyGlow } from "../../components/ui/EnergyGlow";
 import { GLASS_MORPH_CONSTANTS } from "../../components/ui/glassMorph";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -77,6 +78,8 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import {
   classifyOptionPillEffect,
   EFFORT_PALETTE,
+  FAST_ENERGY_COLORS,
+  ULTRACODE_RAINBOW_COLORS,
   type OptionPillEffectKind,
 } from "./effortEnergy";
 import { EffortSparkBurst, EffortStepBar, resolveEffortBarStopIndex } from "./EffortStepBar";
@@ -384,21 +387,32 @@ function FastSpeedStreak(props: {
   );
 }
 
-function BooleanOptionPill(props: {
+export function reconcilePendingOptionToggle(
+  pendingActive: boolean | null,
+  committedActive: boolean,
+): { readonly active: boolean; readonly nextPending: boolean | null } {
+  if (pendingActive !== null && pendingActive === committedActive) {
+    return { active: committedActive, nextPending: null };
+  }
+  return { active: pendingActive ?? committedActive, nextPending: pendingActive };
+}
+
+export function BooleanOptionPill(props: {
   readonly descriptor: Extract<ProviderOptionDescriptor, { type: "boolean" }>;
   readonly active: boolean;
   readonly isDark: boolean;
   readonly reduceMotion: boolean;
+  readonly running: boolean;
   readonly primaryTextColor: string;
   readonly onToggle: (nextValue: boolean) => void;
   readonly onTriggerPopoverWash: (peakOpacity: number) => void;
 }) {
   // Saving a toggle re-renders the whole composer, so the pill shows the new state first.
   const [pendingActive, setPendingActive] = useState<boolean | null>(null);
-  if (pendingActive !== null && pendingActive === props.active) {
-    setPendingActive(null);
+  const { active, nextPending } = reconcilePendingOptionToggle(pendingActive, props.active);
+  if (nextPending !== pendingActive) {
+    setPendingActive(nextPending);
   }
-  const active = pendingActive ?? props.active;
   const toggle = (nextActive: boolean) => {
     setPendingActive(nextActive);
     requestAnimationFrame(() => props.onToggle(nextActive));
@@ -569,10 +583,7 @@ function BooleanOptionPill(props: {
   };
 
   const isSpecialActive = active && effectKind !== "default";
-  const borderGradId = `pill-border-${gradientUid}`;
-  const fillGradId = `pill-fill-${gradientUid}`;
   const sweepGradId = `pill-sweep-${gradientUid}`;
-  const radius = Math.max(0, (size.height - PILL_BORDER_WIDTH) / 2);
   const iconTintColor =
     active && effectKind === "ultracode"
       ? props.isDark
@@ -596,79 +607,25 @@ function BooleanOptionPill(props: {
         }
       }}
     >
-      {isSpecialActive && size.width > PILL_BORDER_WIDTH && size.height > PILL_BORDER_WIDTH ? (
+      {isSpecialActive ? (
         <View
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, { borderRadius: 999, overflow: "hidden" }]}
         >
-          <Svg width={size.width} height={size.height}>
-            <Defs>
-              {effectKind === "ultracode" ? (
-                <>
-                  <LinearGradient id={borderGradId} x1="0" y1="0" x2="1" y2="0">
-                    <Stop offset="0%" stopColor={EFFORT_PALETTE.calmBlue} />
-                    <Stop offset="36%" stopColor={EFFORT_PALETTE.violet} />
-                    <Stop offset="72%" stopColor={EFFORT_PALETTE.magenta} />
-                    <Stop offset="100%" stopColor={EFFORT_PALETTE.warmGold} />
-                  </LinearGradient>
-                  <LinearGradient id={fillGradId} x1="0" y1="0" x2="1" y2="0">
-                    <Stop
-                      offset="0%"
-                      stopColor={EFFORT_PALETTE.calmBlue}
-                      stopOpacity={props.isDark ? "0.28" : "0.2"}
-                    />
-                    <Stop
-                      offset="38%"
-                      stopColor={EFFORT_PALETTE.violet}
-                      stopOpacity={props.isDark ? "0.28" : "0.2"}
-                    />
-                    <Stop
-                      offset="72%"
-                      stopColor={EFFORT_PALETTE.magenta}
-                      stopOpacity={props.isDark ? "0.28" : "0.2"}
-                    />
-                    <Stop
-                      offset="100%"
-                      stopColor={EFFORT_PALETTE.warmGold}
-                      stopOpacity={props.isDark ? "0.28" : "0.2"}
-                    />
-                  </LinearGradient>
-                </>
-              ) : (
-                <>
-                  <LinearGradient id={borderGradId} x1="0" y1="0" x2="1" y2="0">
-                    <Stop offset="0%" stopColor={EFFORT_PALETTE.fastYellow} />
-                    <Stop offset="100%" stopColor={EFFORT_PALETTE.fastOrange} />
-                  </LinearGradient>
-                  <LinearGradient id={fillGradId} x1="0" y1="0" x2="1" y2="0">
-                    <Stop
-                      offset="0%"
-                      stopColor={EFFORT_PALETTE.fastYellow}
-                      stopOpacity={props.isDark ? "0.24" : "0.22"}
-                    />
-                    <Stop
-                      offset="100%"
-                      stopColor={EFFORT_PALETTE.fastOrange}
-                      stopOpacity={props.isDark ? "0.24" : "0.22"}
-                    />
-                  </LinearGradient>
-                </>
-              )}
-            </Defs>
-            <Rect
-              x={PILL_BORDER_WIDTH / 2}
-              y={PILL_BORDER_WIDTH / 2}
-              width={size.width - PILL_BORDER_WIDTH}
-              height={size.height - PILL_BORDER_WIDTH}
-              rx={radius}
-              ry={radius}
-              fill={`url(#${fillGradId})`}
-              stroke={`url(#${borderGradId})`}
-              strokeWidth={PILL_BORDER_WIDTH}
-            />
-          </Svg>
+          <EnergyGlow
+            colors={effectKind === "ultracode" ? ULTRACODE_RAINBOW_COLORS : FAST_ENERGY_COLORS}
+            variant="ring-fill"
+            cornerRadius={999}
+            strokeWidth={PILL_BORDER_WIDTH}
+            glowWidth={effectKind === "ultracode" ? 3.5 : 2.5}
+            fillAlpha={
+              effectKind === "ultracode" ? (props.isDark ? 0.22 : 0.16) : props.isDark ? 0.2 : 0.16
+            }
+            periodMs={effectKind === "ultracode" ? 2400 : 2200}
+            running={props.running && !props.reduceMotion}
+          />
 
-          {effectKind === "ultracode" ? (
+          {effectKind === "ultracode" && size.height > 0 ? (
             <Animated.View
               pointerEvents="none"
               style={[
@@ -701,7 +658,7 @@ function BooleanOptionPill(props: {
             </Animated.View>
           ) : null}
 
-          {effectKind === "fast"
+          {effectKind === "fast" && size.height > 0
             ? FAST_STREAKS.map((streak, index) => (
                 <FastSpeedStreak
                   key={streak.topRatio}
@@ -1201,6 +1158,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               disabled={promptTraits.ultrathinkInBodyText}
               isDark={isDark}
               reduceMotion={reduceMotion}
+              running={menu.phase === "open"}
               onTopStopReached={() => triggerPopoverWash(0.28)}
               onSelectIndex={(index) => {
                 const choice = primarySelectChoices[index];
@@ -1230,6 +1188,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                   active={descriptor.currentValue === true}
                   isDark={isDark}
                   reduceMotion={reduceMotion}
+                  running={menu.phase === "open"}
                   primaryTextColor={primaryTextColor}
                   onToggle={(nextValue) => applyOption(descriptor.id, nextValue)}
                   onTriggerPopoverWash={triggerPopoverWash}

@@ -1,9 +1,12 @@
-import { memo, useState, type ReactNode } from "react";
+import { memo, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { I18nManager, Platform, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import Animated, {
+  cancelAnimation,
+  Easing,
   FadeIn,
   type LayoutAnimationFunction,
   ReduceMotion,
+  runOnJS,
   type SharedValue,
   useAnimatedProps,
   useAnimatedStyle,
@@ -23,6 +26,7 @@ import {
   useAppearancePreferences,
 } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { compactEditorInsets } from "../features/threads/compactEditorInsets";
+import type { ComposerEnergySpec } from "../features/threads/effortEnergy";
 import {
   useDeviceType,
   useDuoBottomBarInset,
@@ -40,6 +44,7 @@ import {
   computeExpandedEditorFrame,
   shouldCommitComposerContentSize,
 } from "./composerMotion";
+import { EnergyGlow } from "./ui/EnergyGlow";
 import { GlassSurface } from "./ui/GlassSurface";
 
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
@@ -321,11 +326,153 @@ const AndroidComposerGlassBackdrop = memo(function AndroidComposerGlassBackdrop(
   );
 });
 
+const COMPOSER_ENERGY_FADE_MS = 250;
+
+type ActiveGlowEnergy = ComposerEnergySpec & { readonly variant: "ring" | "ring-fill" };
+
+function sameGlowSpec(a: ActiveGlowEnergy | null, b: ActiveGlowEnergy | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.kind === b.kind &&
+    a.variant === b.variant &&
+    a.periodMs === b.periodMs &&
+    a.stroke === b.stroke &&
+    a.glow === b.glow &&
+    a.fillAlpha === b.fillAlpha &&
+    a.running === b.running &&
+    a.colors.length === b.colors.length &&
+    a.colors.every((color, index) => color === b.colors[index])
+  );
+}
+
+function useComposerEnergyFade(
+  energy: ComposerEnergySpec | null | undefined,
+  reducedMotion: boolean,
+) {
+  const activeGlow: ActiveGlowEnergy | null =
+    energy && energy.variant !== null && energy.colors.length >= 2
+      ? { ...energy, variant: energy.variant }
+      : null;
+  const activeBorder = activeGlow === null && energy?.borderColor ? energy.borderColor : null;
+
+  const [glowSlot, setGlowSlot] = useState<{
+    readonly spec: ActiveGlowEnergy | null;
+    readonly generation: number;
+  }>(() => ({ spec: activeGlow, generation: 0 }));
+
+  if (activeGlow !== null && !sameGlowSpec(glowSlot.spec, activeGlow)) {
+    setGlowSlot({
+      spec: activeGlow,
+      generation: glowSlot.spec === null ? glowSlot.generation + 1 : glowSlot.generation,
+    });
+  }
+
+  const [borderSlot, setBorderSlot] = useState<{
+    readonly color: string | null;
+    readonly generation: number;
+  }>(() => ({ color: activeBorder, generation: 0 }));
+
+  if (activeBorder !== null && borderSlot.color !== activeBorder) {
+    setBorderSlot({
+      color: activeBorder,
+      generation: borderSlot.color === null ? borderSlot.generation + 1 : borderSlot.generation,
+    });
+  }
+
+  const glowOpacity = useSharedValue(activeGlow !== null ? 1 : 0);
+  const borderOpacity = useSharedValue(activeBorder !== null ? 1 : 0);
+
+  const clearGlow = useEffectEvent((expectedGeneration: number) => {
+    setGlowSlot((current) =>
+      current.generation === expectedGeneration && current.spec !== null
+        ? { spec: null, generation: current.generation }
+        : current,
+    );
+  });
+
+  const clearBorder = useEffectEvent((expectedGeneration: number) => {
+    setBorderSlot((current) =>
+      current.generation === expectedGeneration && current.color !== null
+        ? { color: null, generation: current.generation }
+        : current,
+    );
+  });
+
+  const glowActive = activeGlow !== null;
+  const glowMounted = glowSlot.spec !== null;
+  const glowGeneration = glowSlot.generation;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades composer glow opacity on the UI thread and unmounts after fade-out
+  useEffect(() => {
+    if (!glowMounted) return;
+    const duration = reducedMotion ? REDUCED_MOTION_FADE_MS : COMPOSER_ENERGY_FADE_MS;
+    const target = glowActive ? 1 : 0;
+    glowOpacity.set(
+      withTiming(
+        target,
+        { duration, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System },
+        (finished) => {
+          if (finished && !glowActive) {
+            runOnJS(clearGlow)(glowGeneration);
+          }
+        },
+      ),
+    );
+  }, [glowActive, glowGeneration, glowMounted, glowOpacity, reducedMotion]);
+
+  const borderActive = activeBorder !== null;
+  const borderMounted = borderSlot.color !== null;
+  const borderGeneration = borderSlot.generation;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades static effort border opacity on the UI thread and unmounts after fade-out
+  useEffect(() => {
+    if (!borderMounted) return;
+    const duration = reducedMotion ? REDUCED_MOTION_FADE_MS : COMPOSER_ENERGY_FADE_MS;
+    const target = borderActive ? 1 : 0;
+    borderOpacity.set(
+      withTiming(
+        target,
+        { duration, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System },
+        (finished) => {
+          if (finished && !borderActive) {
+            runOnJS(clearBorder)(borderGeneration);
+          }
+        },
+      ),
+    );
+  }, [borderActive, borderGeneration, borderMounted, borderOpacity, reducedMotion]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending energy fade animations on unmount
+  useEffect(
+    () => () => {
+      cancelAnimation(glowOpacity);
+      cancelAnimation(borderOpacity);
+    },
+    [borderOpacity, glowOpacity],
+  );
+
+  const glowStyle = useAnimatedStyle(() => ({
+    opacity: glowOpacity.value,
+  }));
+
+  const borderStyle = useAnimatedStyle(() => ({
+    opacity: borderOpacity.value,
+  }));
+
+  return {
+    glow: glowSlot.spec,
+    glowActive,
+    glowStyle,
+    borderColor: borderSlot.color,
+    borderStyle,
+  };
+}
+
 interface ComposerSurfaceProps {
   readonly children: ReactNode;
   readonly style: ViewStyle;
   readonly animateLayout?: boolean;
   readonly tone?: "warning";
+  readonly energy?: ComposerEnergySpec | null;
   /** Android: single UI-thread height driving clip, glass lens, and inner content together. */
   readonly animatedHeight?: SharedValue<number>;
   /** Android: expansion progress (0 = compact pill, 1 = expanded rounded rect). */
@@ -397,6 +544,7 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
   const androidInnerRadiusStyle = useAnimatedStyle(() => ({
     borderRadius: animatedBorderRadius.value,
   }));
+  const energyFade = useComposerEnergyFade(props.energy, Boolean(reducedMotion));
 
   return (
     <Animated.View collapsable={false} style={[ANDROID_CLIP_BASE_STYLE, androidClipStyle]}>
@@ -406,6 +554,35 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
         fallbackColor={colors["--color-composer-surface"]}
         animatedBorderRadius={animatedBorderRadius}
       />
+      {energyFade.glow ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[ANDROID_GLASS_FILL_STYLE, energyFade.glowStyle]}
+        >
+          <EnergyGlow
+            colors={energyFade.glow.colors}
+            variant={energyFade.glow.variant}
+            cornerRadius={compactRadius}
+            animatedCornerRadius={animatedBorderRadius}
+            strokeWidth={energyFade.glow.stroke}
+            glowWidth={energyFade.glow.glow}
+            fillAlpha={energyFade.glow.fillAlpha}
+            periodMs={energyFade.glow.periodMs}
+            running={energyFade.glow.running && energyFade.glowActive}
+          />
+        </Animated.View>
+      ) : null}
+      {energyFade.borderColor ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            ANDROID_GLASS_FILL_STYLE,
+            androidInnerRadiusStyle,
+            { borderWidth: 1.25, borderColor: energyFade.borderColor },
+            energyFade.borderStyle,
+          ]}
+        />
+      ) : null}
       <Animated.View
         collapsable={false}
         className={props.tone === "warning" ? "bg-warning" : undefined}
@@ -431,6 +608,7 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
   const colors = useUniwindTheme();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const reducedMotion = useReducedMotion();
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false;
@@ -448,6 +626,7 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
     ...(borderCurve ? { borderCurve } : {}),
   }));
   const layoutTransition = shouldAnimate ? COMPOSER_LAYOUT_TRANSITION : undefined;
+  const energyFade = useComposerEnergyFade(props.energy, Boolean(reducedMotion));
 
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
@@ -484,6 +663,36 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
       >
         {null}
       </AnimatedGlassSurface>
+      {energyFade.glow ? (
+        <Animated.View
+          pointerEvents="none"
+          layout={layoutTransition}
+          style={[ANDROID_GLASS_FILL_STYLE, animatedShapeStyle, energyFade.glowStyle]}
+        >
+          <EnergyGlow
+            colors={energyFade.glow.colors}
+            variant={energyFade.glow.variant}
+            cornerRadius={targetBorderRadius || 27}
+            strokeWidth={energyFade.glow.stroke}
+            glowWidth={energyFade.glow.glow}
+            fillAlpha={energyFade.glow.fillAlpha}
+            periodMs={energyFade.glow.periodMs}
+            running={false}
+          />
+        </Animated.View>
+      ) : null}
+      {energyFade.borderColor ? (
+        <Animated.View
+          pointerEvents="none"
+          layout={layoutTransition}
+          style={[
+            ANDROID_GLASS_FILL_STYLE,
+            animatedShapeStyle,
+            { borderWidth: 1.25, borderColor: energyFade.borderColor },
+            energyFade.borderStyle,
+          ]}
+        />
+      ) : null}
       <Animated.View
         collapsable={false}
         className={props.tone === "warning" ? "bg-warning" : undefined}
