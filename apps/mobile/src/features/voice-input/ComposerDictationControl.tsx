@@ -96,7 +96,7 @@ const DRAFT_TOOLBAR_ENTERING = toolbarFlip(90, 0);
 const DRAFT_TOOLBAR_EXITING = toolbarFlip(0, 90);
 const DICTATION_TOOLBAR_ENTERING = toolbarFlip(-90, 0);
 const DICTATION_TOOLBAR_EXITING = toolbarFlip(0, -90);
-const WAVEFORM_BAR_HEIGHT = 32;
+const WAVEFORM_BAR_HEIGHT = 38;
 const WAVEFORM_MIN_BAR_HEIGHT = 2;
 const WAVEFORM_BAR_SPACING = 5;
 const WAVEFORM_TIMING = {
@@ -273,7 +273,8 @@ const WaveformBar = memo(function WaveformBar(props: {
   const animatedStyle = useAnimatedStyle(() => {
     const from = previousLevels.value[sampleIndex] ?? 0;
     const to = audioLevels.value[sampleIndex] ?? 0;
-    const level = from + (to - from) * progress.value;
+    // Normal speech meters around 0.2-0.4; the curve lifts it without clipping loud input.
+    const level = (from + (to - from) * progress.value) ** 0.7;
     return {
       opacity: 0.22 + level * 0.78,
       transform: [
@@ -293,7 +294,7 @@ const WaveformBar = memo(function WaveformBar(props: {
 });
 
 const COMPACT_WAVEFORM_BAR_COUNT = 8;
-const COMPACT_WAVEFORM_BAR_HEIGHT = 14;
+const COMPACT_WAVEFORM_BAR_HEIGHT = 24;
 
 export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
