@@ -4,6 +4,7 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { NavigationRow } from "../../components/ui/NavigationRow";
+import { PickerGlassCard } from "../../components/ui/PickerGlassCard";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
@@ -395,9 +396,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         >
           {scratchOption !== null && listScopes.length > 0 ? (
             Platform.OS === "android" ? (
-              <View collapsable={false} className="overflow-hidden rounded-[28px] bg-grouped-card">
+              <PickerGlassCard>
                 <NavigationRow
-                  className="bg-grouped-card"
+                  className="bg-transparent active:bg-subtle"
                   title={gt("No project")}
                   subtitle={gt("Start a task without a project")}
                   disabled={!canStartScratch}
@@ -411,7 +412,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     />
                   }
                 />
-              </View>
+              </PickerGlassCard>
             ) : (
               <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
                 <Pressable
@@ -451,13 +452,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
             )
           ) : null}
           {listScopes.length === 0 ? (
-            <View
-              collapsable={false}
-              className={cn(
-                "items-center gap-3 px-6 py-8",
-                Platform.OS !== "android" && "rounded-[24px] bg-grouped-card",
-              )}
-            >
+            <PickerGlassCard className="items-center gap-3 rounded-[24px] px-6 py-8">
               {projectEmptyState.loading ? (
                 <AppActivityIndicator colorClassName="accent-icon-muted" />
               ) : null}
@@ -522,7 +517,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   ) : null}
                 </>
               )}
-            </View>
+            </PickerGlassCard>
           ) : visibleScopes.length === 0 ? (
             <View className="items-center gap-2 px-6 py-8">
               <Text className="text-center text-lg font-t3-bold text-foreground">
@@ -533,14 +528,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               </Text>
             </View>
           ) : (
-            <View
-              collapsable={false}
-              className={
-                Platform.OS === "android"
-                  ? "overflow-hidden rounded-[28px] bg-grouped-card"
-                  : "overflow-hidden rounded-[24px] bg-grouped-card"
-              }
-            >
+            <PickerGlassCard className="rounded-[24px]">
               {visibleScopes.map((scope, scopeIndex) => {
                 const hasMultipleProjects = scope.projects.length > 1;
                 const selectionTarget = getProjectScopeSelectionTarget(
@@ -551,7 +539,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                 if (Platform.OS === "android") {
                   return (
                     <NavigationRow
-                      className="bg-grouped-card"
+                      className="bg-transparent active:bg-subtle"
                       key={scope.key}
                       title={scope.title}
                       subtitle={
@@ -634,7 +622,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   </View>
                 );
               })}
-            </View>
+            </PickerGlassCard>
           )}
         </ScrollView>
       </ScreenContent>

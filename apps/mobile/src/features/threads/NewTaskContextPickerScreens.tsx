@@ -27,7 +27,9 @@ import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { androidWallpaperTextShadow, PickerGlassCard } from "../../components/ui/PickerGlassCard";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -75,7 +77,12 @@ function EnvironmentPickerRow(props: {
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt("Offline"));
   return (
-    <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
+    <View
+      className={cn(
+        "bg-grouped-card android:bg-transparent",
+        !props.isLast && "border-b border-border-subtle",
+      )}
+    >
       <View className="flex-row items-center">
         <Pressable
           accessibilityRole="radio"
@@ -155,7 +162,7 @@ function ToggleRow(props: {
   readonly onValueChange: (value: boolean) => void;
 }) {
   return (
-    <View className="min-h-14 flex-row items-center gap-3 bg-grouped-card px-4 py-3">
+    <View className="min-h-14 flex-row items-center gap-3 bg-grouped-card px-4 py-3 android:bg-transparent">
       <Text
         className={cn(
           "min-w-0 flex-1 text-base text-foreground",
@@ -174,18 +181,8 @@ function ToggleRow(props: {
   );
 }
 
-function PickerSurface(props: { readonly children: ReactNode }) {
-  return (
-    <View
-      className={
-        Platform.OS === "android"
-          ? "overflow-hidden rounded-[28px] bg-grouped-card"
-          : "overflow-hidden rounded-2xl bg-grouped-card"
-      }
-    >
-      {props.children}
-    </View>
-  );
+function PickerSurface(props: { readonly children: ReactNode; readonly className?: string }) {
+  return <PickerGlassCard className={props.className}>{props.children}</PickerGlassCard>;
 }
 
 export function NewTaskEnvironmentPickerRouteScreen() {
@@ -194,7 +191,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   return (
-    <View className="flex-1 bg-sheet" collapsable={false}>
+    <View className="flex-1 bg-sheet android:bg-transparent" collapsable={false}>
       <AppBar title={gt("Environment")} hideBottomBorder onBack={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
@@ -350,6 +347,9 @@ export function NewTaskRepositoriesPickerRouteScreen() {
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
+  const isAndroid = Platform.OS === "android";
+  const wallpaperShadow = androidWallpaperTextShadow(themeAppearance === "dark");
   const choices = flow.worktreeRepositoryChoices;
   const selection = flow.worktreeRepositorySelection;
   const selected = new Set(selection.selected);
@@ -367,7 +367,11 @@ export function NewTaskRepositoriesPickerRouteScreen() {
   const header =
     choices === null || choices.length === 0 ? null : (
       <View className="gap-3 pb-3">
-        <Text textRole="footnote" className="px-1 text-foreground-muted">
+        <Text
+          textRole="footnote"
+          className={isAndroid ? "px-1 text-foreground" : "px-1 text-foreground-muted"}
+          style={wallpaperShadow}
+        >
           {selection.needsChoice
             ? gt("Choose the repositories this thread works on.")
             : gt("Each gets its own worktree on the thread's branch.")}
@@ -390,25 +394,71 @@ export function NewTaskRepositoriesPickerRouteScreen() {
         </View>
       </View>
     );
+  const emptyRepositories = (
+    <>
+      {choices === null ? <AppActivityIndicator /> : null}
+      <Text className="text-center text-sm text-foreground-muted">
+        {choices === null ? gt("Loading repositories…") : gt("This project tracks no repositories")}
+      </Text>
+    </>
+  );
   return (
-    <View className="flex-1 bg-sheet" collapsable={false}>
+    <View className="flex-1 bg-sheet android:bg-transparent" collapsable={false}>
       <AppBar title={gt("Repositories")} hideBottomBorder onBack={() => navigation.goBack()} />
       <ScreenContent>
         {choices === null || choices.length === 0 ? (
-          <View className="flex-1 items-center justify-center gap-3 px-4">
-            {choices === null ? <AppActivityIndicator /> : null}
-            <Text className="text-center text-sm text-foreground-muted">
-              {choices === null
-                ? gt("Loading repositories…")
-                : gt("This project tracks no repositories")}
-            </Text>
+          <View className="flex-1 items-center justify-center px-4">
+            {isAndroid ? (
+              <PickerGlassCard className="w-full items-center gap-3 px-6 py-8">
+                {emptyRepositories}
+              </PickerGlassCard>
+            ) : (
+              <View className="items-center gap-3">{emptyRepositories}</View>
+            )}
+          </View>
+        ) : isAndroid ? (
+          <View
+            className="flex-1 px-4 pt-4"
+            style={{ paddingBottom: Math.max(insets.bottom, 16) + 16 }}
+          >
+            {header}
+            <PickerGlassCard className="flex-1">
+              <LegendList
+                renderScrollComponent={NativeScrollView}
+                alwaysBounceVertical={false}
+                automaticallyAdjustsScrollIndicatorInsets
+                className="flex-1 bg-transparent"
+                contentInsetAdjustmentBehavior="automatic"
+                data={choices}
+                extraData={selection.selected}
+                keyExtractor={(choice) => choice.repositoryPath}
+                renderItem={({ item, index }) => (
+                  <SelectionRow
+                    icon="folder"
+                    role="checkbox"
+                    transparentOnAndroid
+                    isFirst={index === 0}
+                    isLast={index === choices.length - 1}
+                    onPress={() => toggle(item.repositoryPath)}
+                    selected={selected.has(item.repositoryPath)}
+                    subtitle={
+                      item.relativePath !== undefined && item.relativePath !== item.name
+                        ? item.relativePath
+                        : undefined
+                    }
+                    title={item.name}
+                  />
+                )}
+                showsVerticalScrollIndicator={false}
+              />
+            </PickerGlassCard>
           </View>
         ) : (
           <LegendList
             renderScrollComponent={NativeScrollView}
             alwaysBounceVertical={false}
             automaticallyAdjustsScrollIndicatorInsets
-            className="flex-1 bg-sheet android:bg-sheet-solid"
+            className="flex-1 bg-sheet"
             contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={{
               paddingBottom: Math.max(insets.bottom, 16) + 16,
@@ -492,10 +542,12 @@ export function BranchPickerScreen(props: {
     paddingTop: 16,
   };
 
+  const isAndroid = Platform.OS === "android";
   const renderBranch = ({ item, index }: { readonly item: VcsRef; readonly index: number }) => (
     <SelectionRow
       icon="arrow.triangle.branch"
       disabled={props.selectionDisabled ?? false}
+      transparentOnAndroid={isAndroid}
       isFirst={index === 0}
       isLast={index === props.branches.length - 1}
       onPress={() => props.onSelect(item)}
@@ -506,24 +558,39 @@ export function BranchPickerScreen(props: {
   );
 
   const branchListHeader = props.worktree ? (
-    <View
-      className={cn(
-        "mb-3 overflow-hidden",
-        Platform.OS === "android" ? "rounded-[28px]" : "rounded-2xl",
-      )}
-    >
+    <PickerSurface className="mb-3">
       <ToggleRow
         onValueChange={props.worktree.onChangeStartFromOrigin}
         title={gt("Start from remote")}
         value={props.worktree.startFromOrigin}
       />
-    </View>
+    </PickerSurface>
   ) : null;
+
+  const emptyBranches = (
+    <>
+      {props.loading ? <AppActivityIndicator /> : null}
+      <Text className="text-center text-sm text-foreground-muted">
+        {props.loading
+          ? gt("Loading branches…")
+          : props.error
+            ? props.error
+            : props.query
+              ? gt("No matching branches")
+              : gt("No branches available")}
+      </Text>
+      {!props.loading && props.error ? (
+        <View className="self-center">
+          <Button label={gt("Try again")} tone="secondary" onPress={props.onRefresh} />
+        </View>
+      ) : null}
+    </>
+  );
 
   const branchContent =
     props.branches.length === 0 ? (
       <ScrollView
-        className="flex-1 bg-sheet android:bg-sheet-solid"
+        className="flex-1 bg-sheet android:bg-transparent"
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, paddingTop: 16 }}
         scrollEnabled={false}
@@ -531,35 +598,64 @@ export function BranchPickerScreen(props: {
       >
         {branchListHeader}
         <View
-          className="flex-1 items-center justify-center gap-3 px-4"
+          className="flex-1 items-center justify-center"
           style={{
             marginBottom: searchToolbarInset,
           }}
         >
-          {props.loading ? <AppActivityIndicator /> : null}
-          <Text className="text-center text-sm text-foreground-muted">
-            {props.loading
-              ? gt("Loading branches…")
-              : props.error
-                ? props.error
-                : props.query
-                  ? gt("No matching branches")
-                  : gt("No branches available")}
-          </Text>
-          {!props.loading && props.error ? (
-            <View className="self-center">
-              <Button label={gt("Try again")} tone="secondary" onPress={props.onRefresh} />
-            </View>
-          ) : null}
+          {isAndroid ? (
+            <PickerGlassCard className="w-full items-center gap-3 px-6 py-8">
+              {emptyBranches}
+            </PickerGlassCard>
+          ) : (
+            <View className="items-center gap-3 px-4">{emptyBranches}</View>
+          )}
         </View>
       </ScrollView>
+    ) : isAndroid ? (
+      <View
+        className="flex-1 px-4 pt-4"
+        style={{
+          paddingBottom: searchToolbarInset
+            ? searchToolbarInset + 16
+            : Math.max(insets.bottom, 16) + 16,
+        }}
+      >
+        {branchListHeader}
+        <PickerGlassCard className="flex-1">
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            alwaysBounceVertical={false}
+            automaticallyAdjustsScrollIndicatorInsets
+            className="flex-1 bg-transparent"
+            contentInsetAdjustmentBehavior="automatic"
+            data={props.branches}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            keyExtractor={(branch) =>
+              `${branch.remoteName ?? "local"}:${branch.name}:${branch.worktreePath ?? ""}`
+            }
+            ListFooterComponent={
+              props.refreshing ? (
+                <View className="items-center py-4">
+                  <AppActivityIndicator />
+                </View>
+              ) : null
+            }
+            onEndReached={props.hasMore ? props.onLoadMore : undefined}
+            onEndReachedThreshold={0.35}
+            renderItem={renderBranch}
+            showsVerticalScrollIndicator={false}
+          />
+        </PickerGlassCard>
+      </View>
     ) : (
       <LegendList
         renderScrollComponent={NativeScrollView}
         alwaysBounceVertical={false}
         automaticallyAdjustsScrollIndicatorInsets
         automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-        className="flex-1 bg-sheet android:bg-sheet-solid"
+        className="flex-1 bg-sheet"
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={branchListContentStyle}
         data={props.branches}
@@ -584,7 +680,7 @@ export function BranchPickerScreen(props: {
     );
 
   return (
-    <View className="flex-1 bg-sheet" collapsable={false}>
+    <View className="flex-1 bg-sheet android:bg-transparent" collapsable={false}>
       <AppBar
         title={props.title}
         hideBottomBorder

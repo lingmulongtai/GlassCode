@@ -74,6 +74,9 @@ vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => true,
   useNavigation: () => harness.navigation,
 }));
+vi.mock("../../components/ui/PickerGlassCard", () => ({
+  PickerGlassCard: ({ children }: { children?: ReactNode }) => <>{children}</>,
+}));
 vi.mock("../../components/ui/NavigationRow", () => ({
   NavigationRow: (props: { title: string; disabled?: boolean; onPress?: () => void }) => (
     <button aria-label={props.title} disabled={props.disabled === true} onClick={props.onPress}>

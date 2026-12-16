@@ -20,12 +20,22 @@ export function SelectionRow(props: {
   readonly isLast?: boolean;
   readonly subtitle?: string;
   readonly title: string;
+  /** Leaves the Android row transparent so an enclosing PickerGlassCard supplies the surface. */
+  readonly transparentOnAndroid?: boolean;
 }) {
   const role = props.role ?? "radio";
+  const isTransparentAndroid = Platform.OS === "android" && props.transparentOnAndroid === true;
   const row =
     Platform.OS === "android" ? (
       <NavigationRow
-        className="bg-grouped-card"
+        className={
+          isTransparentAndroid
+            ? cn(
+                "bg-transparent active:bg-subtle",
+                !props.isLast && "border-b border-border-subtle",
+              )
+            : "bg-grouped-card"
+        }
         title={props.title}
         subtitle={props.subtitle}
         leading={
@@ -89,7 +99,7 @@ export function SelectionRow(props: {
         ) : null}
       </Pressable>
     );
-  if (!props.isFirst && !props.isLast) return row;
+  if (isTransparentAndroid || (!props.isFirst && !props.isLast)) return row;
   return (
     <View
       className={cn(
