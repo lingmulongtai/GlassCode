@@ -36,6 +36,8 @@ const ThemedAndroidGlassSurfaceView = withUniwind(T3GlassSurfaceView, {
   style: { fromClassName: "className" },
 });
 
+export const ANDROID_DARK_FLOATING_GLASS_SHADE = "rgba(10, 13, 22, 0.72)";
+
 interface ExpoNativeViewRef {
   readonly getNativeRef?: () => ViewInstance | null;
 }
@@ -51,6 +53,8 @@ interface GlassSurfaceProps extends ViewProps {
   readonly fallbackColor?: ColorValue;
   readonly fallbackClassName?: string;
   readonly rimColor?: ColorValue;
+  /** Android: translucent shade rendered behind children, clipped by the surface radius. */
+  readonly shadeColor?: ColorValue;
   readonly tuningGroup?: GlassSurfaceGroup;
   readonly backdropChannel?: "beneath" | "wallpaper" | "content" | "none";
   readonly cornerRadius?: number;
@@ -84,6 +88,7 @@ export function GlassSurface({
   fallbackColor,
   fallbackClassName,
   rimColor,
+  shadeColor,
   tuningGroup = "containers",
   backdropChannel = "beneath",
   cornerRadius,
@@ -221,6 +226,12 @@ export function GlassSurface({
           saturation={saturation}
           style={[containerRadiusStyle, style]}
         >
+          {shadeColor ? (
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: shadeColor }]}
+            />
+          ) : null}
           {children}
         </ThemedAndroidGlassSurfaceView>
       </GlassPanelDepthContext>

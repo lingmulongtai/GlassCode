@@ -1,12 +1,5 @@
 import type { ReactNode } from "react";
-import {
-  Platform,
-  StyleSheet,
-  View,
-  type StyleProp,
-  type TextStyle,
-  type ViewStyle,
-} from "react-native";
+import { Platform, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
@@ -43,15 +36,10 @@ export function PickerGlassCard(props: {
         blurRadius={16}
         refraction={0.18}
         rimColor={isDark ? ANDROID_DARK_PICKER_RIM : undefined}
+        shadeColor={isDark ? ANDROID_DARK_PICKER_SHADE : undefined}
         className={cn("overflow-hidden", props.className)}
         style={props.style}
       >
-        {isDark ? (
-          <View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { backgroundColor: ANDROID_DARK_PICKER_SHADE }]}
-          />
-        ) : null}
         {props.children}
       </GlassSurface>
     );

@@ -8,6 +8,9 @@ const renderedClicks = vi.hoisted(() => [] as Array<() => void>);
 const pendingCloseCallbacks = vi.hoisted(() => [] as Array<(finished?: boolean) => void>);
 const windowMetrics = vi.hoisted(() => ({ width: 412, height: 915 }));
 const capturedViewMaxWidths = vi.hoisted(() => [] as number[]);
+const appearanceState = vi.hoisted(() => ({
+  themeAppearance: "dark" as "dark" | "light",
+}));
 
 vi.mock("react-native-reanimated", () => ({
   default: {
@@ -110,17 +113,30 @@ vi.mock("../../i18n/messages", () => ({
   m: (text: string) => text,
 }));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({
-    themeAppearance: "dark",
-    themeVariables: {
-      "--color-foreground": "#ffffff",
-      "--color-foreground-secondary": "#d0d0d0",
-      "--color-danger-foreground": "#ff6961",
-      "--color-prominent-action": "#6e9bff",
-      "--color-prominent-action-foreground": "#000000",
-      "--color-focus": "#6e9bff",
-    },
-  }),
+  useAppearancePreferences: () =>
+    appearanceState.themeAppearance === "dark"
+      ? {
+          themeAppearance: "dark",
+          themeVariables: {
+            "--color-foreground": "#ffffff",
+            "--color-foreground-secondary": "#d0d0d0",
+            "--color-danger-foreground": "#ff6961",
+            "--color-prominent-action": "#6e9bff",
+            "--color-prominent-action-foreground": "#000000",
+            "--color-focus": "#6e9bff",
+          },
+        }
+      : {
+          themeAppearance: "light",
+          themeVariables: {
+            "--color-foreground": "#000000",
+            "--color-foreground-secondary": "#333333",
+            "--color-danger-foreground": "#a82018",
+            "--color-prominent-action": "#2f6bff",
+            "--color-prominent-action-foreground": "#ffffff",
+            "--color-focus": "#2f6bff",
+          },
+        },
 }));
 vi.mock("../../features/settings/appearance/useScaledTextRole", () => ({
   useScaledTextRole: () => ({}),
@@ -128,20 +144,48 @@ vi.mock("../../features/settings/appearance/useScaledTextRole", () => ({
 vi.mock("../../lib/backHandler", () => ({
   useHardwareBack: () => {},
 }));
-vi.mock("../../lib/mobileTheme", () => ({ themeColorWithContrast: () => "#ffffff" }));
+vi.mock("../../lib/mobileTheme", () => ({ themeColorWithContrast: () => "#c92a2a" }));
 vi.mock("./AppSymbol", () => ({
   SymbolView: () => null,
 }));
 vi.mock("./AppText", () => ({
-  AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
+  AppText: (props: { readonly children?: ReactNode; readonly style?: unknown }) => {
+    const flat = Array.isArray(props.style)
+      ? Object.assign({}, ...props.style.filter(Boolean))
+      : (props.style ?? {});
+    return (
+      <span data-text-color={typeof flat.color === "string" ? flat.color : undefined}>
+        {props.children}
+      </span>
+    );
+  },
 }));
 vi.mock("./GlassSurface", () => ({
-  GlassSurface: (props: { readonly children?: ReactNode }) => (
-    <div data-glass-surface="true">{props.children}</div>
-  ),
+  ANDROID_DARK_FLOATING_GLASS_SHADE: "rgba(10, 13, 22, 0.72)",
+  GlassSurface: (props: {
+    readonly children?: ReactNode;
+    readonly shadeColor?: string;
+    readonly style?: unknown;
+  }) => {
+    const flat = Array.isArray(props.style)
+      ? Object.assign({}, ...props.style.filter(Boolean))
+      : (props.style ?? {});
+    return (
+      <div
+        data-glass-surface="true"
+        data-shade-color={props.shadeColor ?? undefined}
+        data-background-color={
+          typeof flat.backgroundColor === "string" ? flat.backgroundColor : undefined
+        }
+      >
+        {props.children}
+      </div>
+    );
+  },
 }));
 
 import * as Dialog from "./Dialog.android";
+import { ANDROID_DARK_FLOATING_GLASS_SHADE } from "./GlassSurface";
 
 const roots: Root[] = [];
 
@@ -162,6 +206,7 @@ afterEach(() => {
   capturedViewMaxWidths.length = 0;
   windowMetrics.width = 412;
   windowMetrics.height = 915;
+  appearanceState.themeAppearance = "dark";
   document.body.innerHTML = "";
 });
 
@@ -379,4 +424,97 @@ it("uses 360dp maxWidth on phones and expands to 560dp centered maxWidth on tabl
   windowMetrics.width = 1280;
   act(() => Dialog.alert("Tablet dialog", undefined, [{ text: "OK" }]));
   expect(capturedViewMaxWidths).toContain(560);
+});
+
+it("shades the dialog panel only in dark mode without double-shading action buttons", () => {
+  appearanceState.themeAppearance = "dark";
+  const darkHost = mountHost();
+  act(() =>
+    Dialog.confirm({
+      title: "Archive thread",
+      confirmText: "Archive",
+      onConfirm: () => {},
+    }),
+  );
+
+  const darkSurfaces = [...darkHost.container.querySelectorAll("[data-glass-surface='true']")];
+  expect(darkSurfaces[0]?.getAttribute("data-shade-color")).toBe(ANDROID_DARK_FLOATING_GLASS_SHADE);
+  for (const buttonSurface of darkSurfaces.slice(1)) {
+    expect(buttonSurface.getAttribute("data-shade-color")).toBeNull();
+  }
+
+  appearanceState.themeAppearance = "light";
+  act(() =>
+    Dialog.confirm({
+      title: "Archive thread light",
+      confirmText: "Archive",
+      onConfirm: () => {},
+    }),
+  );
+  const lightSurfaces = [...darkHost.container.querySelectorAll("[data-glass-surface='true']")];
+  for (const surface of lightSurfaces) {
+    expect(surface.getAttribute("data-shade-color")).toBeNull();
+  }
+});
+
+it("applies opaque backgroundColor fills with intended label colors to primary and destructive dialog buttons", () => {
+  appearanceState.themeAppearance = "dark";
+  const { container } = mountHost();
+  act(() =>
+    Dialog.confirm({
+      title: "Save changes",
+      confirmText: "Save",
+      onConfirm: () => {},
+    }),
+  );
+
+  const cancelButton = container.querySelector('button[aria-label="Cancel"]')!;
+  const saveButton = container.querySelector('button[aria-label="Save"]')!;
+  expect(
+    cancelButton
+      .querySelector("[data-glass-surface='true']")
+      ?.getAttribute("data-background-color"),
+  ).toBeNull();
+  expect(
+    saveButton.querySelector("[data-glass-surface='true']")?.getAttribute("data-background-color"),
+  ).toBe("#6e9bff");
+  expect(saveButton.querySelector("[data-text-color]")?.getAttribute("data-text-color")).toBe(
+    "#000000",
+  );
+
+  act(() =>
+    Dialog.confirm({
+      title: "Delete thread",
+      confirmText: "Delete",
+      destructive: true,
+      onConfirm: () => {},
+    }),
+  );
+  const deleteButton = container.querySelector('button[aria-label="Delete"]')!;
+  expect(
+    deleteButton
+      .querySelector("[data-glass-surface='true']")
+      ?.getAttribute("data-background-color"),
+  ).toBe("#c92a2a");
+  expect(deleteButton.querySelector("[data-text-color]")?.getAttribute("data-text-color")).toBe(
+    "#ffffff",
+  );
+
+  appearanceState.themeAppearance = "light";
+  act(() =>
+    Dialog.confirm({
+      title: "Save changes light",
+      confirmText: "Save",
+      onConfirm: () => {},
+    }),
+  );
+  const lightSaveButton = container.querySelector('button[aria-label="Save"]')!;
+  expect(
+    lightSaveButton
+      .querySelector("[data-glass-surface='true']")
+      ?.getAttribute("data-background-color"),
+  ).toBe("#2f6bff");
+  expect(lightSaveButton.querySelector("[data-text-color]")?.getAttribute("data-text-color")).toBe(
+    "#ffffff",
+  );
 });

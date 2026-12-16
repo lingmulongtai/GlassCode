@@ -54,6 +54,7 @@ const harness = vi.hoisted(() => ({
   pendingOverlayMeasures: [] as Array<() => void>,
   pendingContentLayouts: [] as Array<() => void>,
   reduceMotion: false,
+  themeAppearance: "dark" as "dark" | "light",
   keyboardVisible: false,
   backActive: false,
   backHandler: null as (() => boolean) | null,
@@ -413,15 +414,20 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeAppearance: "dark", themeVariables: {} }),
+  useAppearancePreferences: () => ({
+    themeAppearance: harness.themeAppearance,
+    themeVariables: {},
+  }),
 }));
 vi.mock("../../lib/appState", () => ({
   useReduceMotionEnabled: () => harness.reduceMotion,
 }));
 vi.mock("./GlassSurface", () => ({
+  ANDROID_DARK_FLOATING_GLASS_SHADE: "rgba(10, 13, 22, 0.72)",
   GlassSurface: (props: {
     readonly children?: ReactNode;
     readonly cornerRadius?: number;
+    readonly shadeColor?: string;
     readonly animatedProps?: Record<string, unknown>;
     readonly style?: unknown;
   }) => {
@@ -430,6 +436,7 @@ vi.mock("./GlassSurface", () => ({
     return (
       <div
         data-glass-surface="true"
+        data-shade-color={props.shadeColor ?? undefined}
         data-corner-radius={
           props.cornerRadius !== undefined ? String(props.cornerRadius) : undefined
         }
@@ -493,8 +500,10 @@ import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import {
   ANDROID_MENU_MOTION,
   AndroidAnchoredMenuContent,
+  AndroidAnchoredMenuGlass,
   AndroidAnchoredMenuSurface,
 } from "./AndroidAnchoredMenuMotion.android";
+import { ANDROID_DARK_FLOATING_GLASS_SHADE } from "./GlassSurface";
 
 const roots: Root[] = [];
 
@@ -511,6 +520,7 @@ afterEach(() => {
   harness.pendingOverlayMeasures = [];
   harness.pendingContentLayouts = [];
   harness.reduceMotion = false;
+  harness.themeAppearance = "dark";
   harness.keyboardVisible = false;
   harness.backActive = false;
   harness.backHandler = null;
@@ -1116,4 +1126,58 @@ it("keeps top-right menu row content pinned without negative horizontal shift so
   for (const node of translatedNodes) {
     expect(Number(node.getAttribute("data-translate-x"))).toBe(0);
   }
+});
+
+it("applies the shared dark floating shade to anchored menu glass in dark mode and omits it in light mode", () => {
+  harness.themeAppearance = "dark";
+  const darkMenu = mountMenu(
+    <AndroidAnchoredMenu actions={[{ id: "open", title: "Open" }]}>
+      <span>More</span>
+    </AndroidAnchoredMenu>,
+  );
+  act(() => (darkMenu.container.firstElementChild as HTMLButtonElement).click());
+  expect(
+    darkMenu.container
+      .querySelector("[data-glass-surface='true']")
+      ?.getAttribute("data-shade-color"),
+  ).toBe(ANDROID_DARK_FLOATING_GLASS_SHADE);
+
+  harness.themeAppearance = "light";
+  const lightMenu = mountMenu(
+    <AndroidAnchoredMenu actions={[{ id: "open", title: "Open" }]}>
+      <span>More</span>
+    </AndroidAnchoredMenu>,
+  );
+  act(() => (lightMenu.container.firstElementChild as HTMLButtonElement).click());
+  expect(
+    lightMenu.container
+      .querySelector("[data-glass-surface='true']")
+      ?.getAttribute("data-shade-color"),
+  ).toBeNull();
+});
+
+it("defaults AndroidAnchoredMenuGlass shadeColor in dark mode and omits it in light mode", () => {
+  harness.themeAppearance = "dark";
+  const darkPopover = mountMenu(
+    <AndroidAnchoredMenuGlass>
+      <span>Popover</span>
+    </AndroidAnchoredMenuGlass>,
+  );
+  expect(
+    darkPopover.container
+      .querySelector("[data-glass-surface='true']")
+      ?.getAttribute("data-shade-color"),
+  ).toBe(ANDROID_DARK_FLOATING_GLASS_SHADE);
+
+  harness.themeAppearance = "light";
+  const lightPopover = mountMenu(
+    <AndroidAnchoredMenuGlass>
+      <span>Popover</span>
+    </AndroidAnchoredMenuGlass>,
+  );
+  expect(
+    lightPopover.container
+      .querySelector("[data-glass-surface='true']")
+      ?.getAttribute("data-shade-color"),
+  ).toBeNull();
 });

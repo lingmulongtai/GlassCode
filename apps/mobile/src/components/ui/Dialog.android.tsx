@@ -46,7 +46,7 @@ import {
   DIALOG_SCRIM_CLOSE_DURATION_MS,
   DIALOG_SCRIM_OPEN_DURATION_MS,
 } from "./dialogMotion.android";
-import { GlassSurface } from "./GlassSurface";
+import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "./GlassSurface";
 
 const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
 
@@ -561,6 +561,7 @@ function DialogPresentation(props: DialogPresentationProps) {
             paddingVertical: 10,
             alignItems: "center",
             justifyContent: "center",
+            ...(isPrimary ? { backgroundColor: fillColor } : {}),
           }}
         >
           <AppText style={[bodyTypography, { color: textColor, fontWeight: "600" }]}>
@@ -635,6 +636,7 @@ function DialogPresentation(props: DialogPresentationProps) {
             tintColor={isDark ? "rgba(22, 26, 38, 0.58)" : "rgba(248, 250, 255, 0.78)"}
             fallbackColor={isDark ? "rgba(18, 22, 34, 0.92)" : "rgba(255, 255, 255, 0.96)"}
             rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+            shadeColor={isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined}
             blurRadius={20}
             refraction={0.26}
             style={[

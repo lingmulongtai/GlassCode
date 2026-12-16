@@ -5,11 +5,20 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 const nativeViewSpy = vi.fn<(props: Record<string, unknown>) => void>();
 const outerViewSpy = vi.fn<(props: Record<string, unknown>) => void>();
+const iosGlassViewSpy = vi.fn<(props: Record<string, unknown>) => void>();
 const fakeHostInstance = { __nativeTag: 42 } as unknown as ViewInstance;
+const testState = vi.hoisted(() => ({
+  os: "android" as "android" | "ios",
+  glassApiAvailable: false,
+  themeAppearance: "dark" as "dark" | "light",
+}));
 
 vi.mock("expo-glass-effect", () => ({
-  GlassView: () => null,
-  isGlassEffectAPIAvailable: () => false,
+  GlassView: (props: Record<string, unknown> & { readonly children?: ReactNode }) => {
+    iosGlassViewSpy(props);
+    return <div data-ios-glass-view="true">{props.children}</div>;
+  },
+  isGlassEffectAPIAvailable: () => testState.glassApiAvailable,
 }));
 
 vi.mock("uniwind", () => ({
@@ -17,7 +26,11 @@ vi.mock("uniwind", () => ({
 }));
 
 vi.mock("react-native", () => ({
-  Platform: { OS: "android" },
+  Platform: {
+    get OS() {
+      return testState.os;
+    },
+  },
   StyleSheet: {
     absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
     flatten: (style: unknown) => {
@@ -37,7 +50,7 @@ vi.mock("react-native", () => ({
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
     asciiAnimalsEnabled: false,
-    themeAppearance: "dark",
+    themeAppearance: testState.themeAppearance,
     themeVariables: { "--color-glass-fallback": "#181d2a" },
   }),
 }));
@@ -55,11 +68,16 @@ vi.mock("../../native/T3LiquidGlass", () => ({
 }));
 
 import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
-import { GlassSurface } from "./GlassSurface";
+import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "./GlassSurface";
+import { PickerGlassCard } from "./PickerGlassCard";
 
 afterEach(() => {
   nativeViewSpy.mockClear();
   outerViewSpy.mockClear();
+  iosGlassViewSpy.mockClear();
+  testState.os = "android";
+  testState.glassApiAvailable = false;
+  testState.themeAppearance = "dark";
 });
 
 it("renders T3GlassSurfaceView directly as the Android host and forwards ref, cornerRadius, and children", () => {
@@ -180,4 +198,73 @@ it("nests wallpaper-channel cards inside PaneSheetChromeContext while keeping co
     nested: false,
     cornerRadius: 24,
   });
+});
+
+it("renders shadeColor on Android as a pointerEvents-none absolute-fill View before children", () => {
+  const markup = renderToStaticMarkup(
+    <GlassSurface cornerRadius={22} shadeColor={ANDROID_DARK_FLOATING_GLASS_SHADE}>
+      <span>panel content</span>
+    </GlassSurface>,
+  );
+
+  expect(nativeViewSpy).toHaveBeenCalledTimes(1);
+  expect(nativeViewSpy.mock.calls[0]?.[0]).not.toHaveProperty("shadeColor");
+  expect(outerViewSpy).toHaveBeenCalledTimes(1);
+  expect(outerViewSpy.mock.calls[0]?.[0]).toMatchObject({
+    pointerEvents: "none",
+    style: [
+      { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+      { backgroundColor: ANDROID_DARK_FLOATING_GLASS_SHADE },
+    ],
+  });
+  expect(markup.indexOf('data-outer-view="true"')).toBeLessThan(markup.indexOf("panel content"));
+});
+
+it("ignores shadeColor on iOS for both native GlassView and fallback View", () => {
+  testState.os = "ios";
+  testState.glassApiAvailable = true;
+  renderToStaticMarkup(
+    <GlassSurface shadeColor={ANDROID_DARK_FLOATING_GLASS_SHADE}>
+      <span>ios glass</span>
+    </GlassSurface>,
+  );
+  expect(iosGlassViewSpy).toHaveBeenCalledTimes(1);
+  expect(iosGlassViewSpy.mock.calls[0]?.[0]).not.toHaveProperty("shadeColor");
+  expect(outerViewSpy).not.toHaveBeenCalled();
+
+  iosGlassViewSpy.mockClear();
+  testState.glassApiAvailable = false;
+  renderToStaticMarkup(
+    <GlassSurface shadeColor={ANDROID_DARK_FLOATING_GLASS_SHADE}>
+      <span>ios fallback</span>
+    </GlassSurface>,
+  );
+  expect(outerViewSpy).toHaveBeenCalledTimes(1);
+  expect(outerViewSpy.mock.calls[0]?.[0]).not.toHaveProperty("shadeColor");
+});
+
+it("shades PickerGlassCard via GlassSurface in dark mode and omits the shade in light mode", () => {
+  testState.themeAppearance = "dark";
+  renderToStaticMarkup(
+    <PickerGlassCard>
+      <span>dark picker</span>
+    </PickerGlassCard>,
+  );
+  expect(outerViewSpy).toHaveBeenCalledTimes(1);
+  expect(outerViewSpy.mock.calls[0]?.[0]).toMatchObject({
+    pointerEvents: "none",
+    style: [
+      { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+      { backgroundColor: "rgba(10, 13, 22, 0.5)" },
+    ],
+  });
+
+  outerViewSpy.mockClear();
+  testState.themeAppearance = "light";
+  renderToStaticMarkup(
+    <PickerGlassCard>
+      <span>light picker</span>
+    </PickerGlassCard>,
+  );
+  expect(outerViewSpy).not.toHaveBeenCalled();
 });

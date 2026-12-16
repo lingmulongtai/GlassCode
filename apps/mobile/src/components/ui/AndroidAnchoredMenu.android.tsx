@@ -449,6 +449,9 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
             collapsable={false}
             pointerEvents={menu.phase === "closing" ? "none" : "auto"}
             className="absolute inset-0"
+            // Gesture Handler looks through views without a background, so a detector
+            // under the menu (image viewer, device window) would take its taps.
+            style={{ backgroundColor: "rgba(0, 0, 0, 0.01)" }}
             onLayout={measureOverlay}
           >
             <Pressable accessible={false} className="absolute inset-0" onPress={dismissMenu} />

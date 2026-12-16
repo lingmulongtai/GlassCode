@@ -31,8 +31,9 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import type { MenuTransformOrigin, MenuVerticalPlacement } from "../../lib/menu-placement";
-import { GlassSurface } from "./GlassSurface";
+import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "./GlassSurface";
 import {
   GLASS_MORPH_CONSTANTS,
   deriveAnchorCornerRadius,
@@ -119,11 +120,13 @@ export type AndroidAnchoredMenuGlassProps = Omit<ComponentProps<typeof GlassSurf
 export function AndroidAnchoredMenuGlass({
   children,
   cornerRadius,
+  shadeColor,
   selectionWashColor,
   animateCornerRadius = true,
   style,
   ...glassProps
 }: AndroidAnchoredMenuGlassProps) {
+  const isDark = useAppearancePreferences().themeAppearance === "dark";
   const motion = use(MenuMotionContext);
   const fallbackWidth = useSharedValue(1);
   const fallbackHeight = useSharedValue(1);
@@ -163,6 +166,7 @@ export function AndroidAnchoredMenuGlass({
     <AnimatedGlassSurface
       {...glassProps}
       cornerRadius={resolvedCornerRadius}
+      shadeColor={shadeColor ?? (isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined)}
       animatedProps={animateCornerRadius ? glassAnimatedProps : undefined}
       style={[StyleSheet.absoluteFill, styles.glassFill, glassRadiusStyle, style]}
     >

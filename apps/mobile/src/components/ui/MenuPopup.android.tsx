@@ -9,7 +9,7 @@ import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAndroidAnchoredMenuHighlightedActionKey } from "./AndroidAnchoredMenuMotion.android";
 import { isAppSymbolName, SymbolView } from "./AppSymbol.android";
 import { AppText } from "./AppText";
-import { GlassSurface } from "./GlassSurface";
+import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "./GlassSurface";
 import type { MenuPopupProps } from "./MenuPopup";
 
 // Keep MenuPopupItems exported for SplitButton.android.tsx's Compose TrailingButton dropdown.
@@ -374,6 +374,7 @@ export function MenuPopup(props: MenuPopupProps) {
       tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
       fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
       rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+      shadeColor={isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined}
       blurRadius={20}
       refraction={0.26}
     >
