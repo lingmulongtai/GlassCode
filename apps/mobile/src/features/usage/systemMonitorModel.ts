@@ -372,6 +372,24 @@ export function trimSamplesForLiveWindow(
   return startIdx === 0 ? samples : samples.slice(startIdx);
 }
 
+/** A held chart keeps up to this many windows of samples so scrubbing never erodes its left edge. */
+const LIVE_MAX_WINDOWS = 3;
+
+/**
+ * Drops samples from before a recording gap (sleep, restart, update). The live SVG is as wide as its
+ * samples' time span, and Android kills the app when a view's bitmap exceeds 100 MB.
+ */
+export function dropStaleLiveSamples(
+  samples: readonly ChartDataSample[],
+  newestMs: number,
+  windowMs: number,
+): readonly ChartDataSample[] {
+  const oldestMs = newestMs - windowMs * LIVE_MAX_WINDOWS;
+  return samples.length === 0 || samples[0]!.t >= oldestMs
+    ? samples
+    : samples.filter((sample) => sample.t >= oldestMs);
+}
+
 const RATE_SCALE_STEPS = [1, 2, 5] as const;
 export const DEFAULT_MIN_RATE_SCALE_BPS = 1_000;
 

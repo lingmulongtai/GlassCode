@@ -27,6 +27,7 @@ import {
   computeSvgAnchoredLeft,
   createLiveClockState,
   DISPLAY_CLOCK_LAG_MS,
+  dropStaleLiveSamples,
   evaluateRunningClockMs,
   LIVE_CLOCK_SNAP_THRESHOLD_MS,
   planLiveClockTiming,
@@ -464,9 +465,14 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
       };
     }
 
-    // A held chart keeps every sample, so a long scrub never erodes its left edge.
-    const trimmed = isFlowing
+    const bounded = isLiveClock
       ? series.map((s) => ({
+          ...s,
+          samples: dropStaleLiveSamples(s.samples, newest, safeWindowMs),
+        }))
+      : series;
+    const trimmed = isFlowing
+      ? bounded.map((s) => ({
           ...s,
           samples: trimSamplesForLiveWindow(
             s.samples,
@@ -477,7 +483,7 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
             2,
           ),
         }))
-      : series;
+      : bounded;
 
     let minT = Number.POSITIVE_INFINITY;
     let maxT = Number.NEGATIVE_INFINITY;

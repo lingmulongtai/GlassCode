@@ -30,6 +30,7 @@ import {
   normalizeProcessRows,
   planLiveClockTiming,
   resolveSelectedDevice,
+  dropStaleLiveSamples,
   trimSamplesForLiveWindow,
   updateRateScaleWithHysteresis,
   type MonotoneCubicSegmentPaths,
@@ -211,6 +212,19 @@ describe("monotone cubic spline", () => {
       maxGapMs: 6_000,
     });
     expect(segments).toHaveLength(3);
+  });
+
+  it("drops live samples from before a recording gap but keeps the scrub reserve", () => {
+    const newestMs = 1_797_402_168_000;
+    const beforeGap = [newestMs - 6.5 * 3_600_000, newestMs - 6.5 * 3_600_000 + 2_000];
+    const recent = [newestMs - 170_000, newestMs - 100_000, newestMs - 2_000, newestMs];
+    const toSamples = (times: readonly number[]) => times.map((t) => ({ t, value: 10 }));
+
+    const kept = dropStaleLiveSamples(toSamples([...beforeGap, ...recent]), newestMs, 60_000);
+    expect(kept.map((sample) => sample.t)).toEqual(recent);
+
+    const continuous = toSamples(recent);
+    expect(dropStaleLiveSamples(continuous, newestMs, 60_000)).toBe(continuous);
   });
 
   it("trims 3 min of held live samples to the 60 s window without changing the visible curve", () => {
