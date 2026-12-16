@@ -82,8 +82,12 @@ vi.mock("../../state/use-model-option-memory", () => ({
   rememberModelOptions: vi.fn(),
   withRememberedModelOptions: (value: unknown) => value,
 }));
+vi.mock("../../state/preferences", () => ({
+  mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
+}));
 vi.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
+  modelOptionMemoryAtom: Atom.make({}),
   useComposerDraft: mocks.drafts,
   getComposerDraftSnapshot: mocks.snapshot,
   createNewTaskDraft: mocks.createDraft,

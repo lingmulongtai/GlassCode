@@ -1,4 +1,10 @@
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import * as Dialog from "../../components/ui/Dialog";
 import {
   WorkspaceColumnsRendererContext,
   WorkspacePresentationHostContext,
@@ -76,6 +82,8 @@ import {
 import type { TabletPaneWidths, ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
+import { projectEnvironment } from "../../state/projects";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -111,7 +119,11 @@ import {
 } from "./workspace/WorkspaceTabsContext";
 import { HomeListOptionsProvider } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
-import { newTaskDestination, newTaskFilteredProject } from "../threads/new-task-project-selection";
+import {
+  newTaskDestination,
+  newTaskFilteredProject,
+  resolveNewTaskScratchTarget,
+} from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
 import { WORKSPACE_PANE_SPRING, WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
@@ -310,6 +322,7 @@ function AdaptiveWorkspaceLayoutContent(
   },
 ) {
   const gt = useGT();
+  const m = useMessages();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { themeAppearance } = useAppearancePreferences();
   const projectGroupingMode = props.projectGroupingMode;
@@ -731,6 +744,8 @@ function AdaptiveWorkspaceLayoutContent(
     handleSelectDetail({ name: "Thread", params });
 
   const projects = useProjects();
+  const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
+  const pendingScratchRef = useRef(false);
   const compactAndroidOnHomeOrSettings =
     Platform.OS === "android" &&
     showsCompactAndroidFloatingTabs(layout.usesSplitView, props.workspaceRouteName);
@@ -766,31 +781,91 @@ function AdaptiveWorkspaceLayoutContent(
       appAtomRegistry.get(savedConnectionsByIdAtom)[listFilters.environmentId] !== undefined
         ? listFilters.environmentId
         : null;
+    const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+
+    if (saved?.useLastProjectForNewThreads !== true) {
+      const lastUsedEnvironmentId = environmentId
+        ? EnvironmentId.make(environmentId)
+        : (listEnvironmentId ??
+          (saved?.lastThreadProject
+            ? EnvironmentId.make(saved.lastThreadProject.environmentId)
+            : null));
+      const target = resolveNewTaskScratchTarget({
+        environments,
+        serverConfigs: appAtomRegistry.get(environmentServerConfigsAtom),
+        projects,
+        preferredEnvironmentId: saved?.newThreadEnvironmentId ?? null,
+        lastUsedEnvironmentId,
+      });
+      if (target.kind === "draft") {
+        handleSelectThreadRoute({
+          draft: {
+            requestId: uuidv4(),
+            environmentId: String(target.project.environmentId),
+            projectId: String(target.project.id),
+          },
+        });
+        return;
+      }
+      if (target.kind === "pick") {
+        navigation.dispatch(CommonActions.navigate("NewTaskProject"));
+        return;
+      }
+      if (pendingScratchRef.current) return;
+      pendingScratchRef.current = true;
+      void openScratch({ environmentId: target.environmentId, input: {} }).then(
+        (result) => {
+          pendingScratchRef.current = false;
+          if (result._tag === "Failure") {
+            if (!isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              Dialog.alert(
+                gt("Could not start without a project"),
+                errorDisplayMessage(error, m) ??
+                  gt("The folder for threads without a project could not be created."),
+              );
+            }
+            return;
+          }
+          handleSelectThreadRoute({
+            draft: {
+              requestId: uuidv4(),
+              environmentId: String(result.value.environmentId),
+              projectId: String(result.value.id),
+            },
+          });
+        },
+        () => {
+          pendingScratchRef.current = false;
+        },
+      );
+      return;
+    }
+
     const filteredScope = resolveHomeProjectFilterScope(
       buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
       projects,
       { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
     );
     const connectedEnvironmentIds = new Set(
-      appAtomRegistry
-        .get(workspaceConnections.environmentsAtom)
+      environments
         .filter((environment) => environment.connectionState === "connected")
         .map((environment) => environment.environmentId),
     );
     const destination = newTaskDestination({
       projects,
       requestId: uuidv4(),
-      useLastProject: saved?.useLastProjectForNewThreads,
+      useLastProject: saved.useLastProjectForNewThreads,
       currentProject: environmentId && projectId ? { environmentId, projectId } : undefined,
       filteredProject: filteredScope
         ? newTaskFilteredProject(
             filteredScope,
             listEnvironmentId,
             connectedEnvironmentIds,
-            saved?.lastThreadProject,
+            saved.lastThreadProject,
           )
         : undefined,
-      lastProject: saved?.lastThreadProject,
+      lastProject: saved.lastThreadProject,
     });
     // Without a project the draft would only push the picker over itself a frame later; open it directly.
     if (destination.draft.projectId === undefined) {

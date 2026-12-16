@@ -1,5 +1,6 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
@@ -87,6 +88,7 @@ export function resolveNewTaskScratchOption(input: {
   }>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
   readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly preferredEnvironmentId?: EnvironmentId | null;
 }) {
   const offering = input.environments.filter(
     (environment) =>
@@ -101,9 +103,79 @@ export function resolveNewTaskScratchOption(input: {
   );
   const candidates = ready.length > 0 ? ready : offering;
   const environment =
-    candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
+    (input.preferredEnvironmentId != null
+      ? candidates.find((candidate) => candidate.environmentId === input.preferredEnvironmentId)
+      : undefined) ??
+    (input.selectedEnvironmentId != null
+      ? candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId)
+      : undefined) ??
     candidates[0];
   return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
+}
+
+export type NewTaskScratchTarget =
+  | { readonly kind: "draft"; readonly project: EnvironmentProject }
+  | { readonly kind: "openScratch"; readonly environmentId: EnvironmentId }
+  | { readonly kind: "pick" };
+
+export function resolveNewTaskScratchTarget(input: {
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly connectionState: EnvironmentConnectionPhase;
+  }>;
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly preferredEnvironmentId: EnvironmentId | null;
+  readonly lastUsedEnvironmentId: EnvironmentId | null;
+}): NewTaskScratchTarget {
+  const option = resolveNewTaskScratchOption({
+    environments: input.environments,
+    serverConfigs: input.serverConfigs,
+    preferredEnvironmentId: input.preferredEnvironmentId,
+    selectedEnvironmentId: input.lastUsedEnvironmentId,
+  });
+  if (!option) return { kind: "pick" };
+
+  const scratchRoot = input.serverConfigs.get(option.environmentId)?.scratchWorkspaceRoot;
+  const existing = input.projects.find(
+    (project) =>
+      project.environmentId === option.environmentId &&
+      project.archivedAt == null &&
+      isScratchProject(project, scratchRoot),
+  );
+  if (existing) return { kind: "draft", project: existing };
+  return { kind: "openScratch", environmentId: option.environmentId };
+}
+
+export function resolveDefaultModelEnvironmentId(input: {
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly connectionState: EnvironmentConnectionPhase;
+  }>;
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
+  readonly preferredEnvironmentId: EnvironmentId | null;
+  readonly lastUsedEnvironmentId: EnvironmentId | null;
+}): EnvironmentId | null {
+  if (
+    input.preferredEnvironmentId != null &&
+    input.environments.some(
+      (environment) => environment.environmentId === input.preferredEnvironmentId,
+    )
+  ) {
+    return input.preferredEnvironmentId;
+  }
+  const scratchOption = resolveNewTaskScratchOption({
+    environments: input.environments,
+    serverConfigs: input.serverConfigs,
+    selectedEnvironmentId: input.lastUsedEnvironmentId,
+  });
+  if (scratchOption) return scratchOption.environmentId;
+  return (
+    input.environments.find((environment) => environment.connectionState === "connected")
+      ?.environmentId ??
+    input.environments[0]?.environmentId ??
+    null
+  );
 }
 
 /** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */
@@ -196,7 +268,7 @@ export function resolveDraftProjectSelection(
     return { kind: "pick" };
   }
   const last =
-    draft.useLastProject === false
+    draft.useLastProject !== true
       ? undefined
       : projects.find(
           (project) =>
@@ -243,7 +315,7 @@ export function newTaskDestination(options: {
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
   const project =
-    options.useLastProject === false
+    options.useLastProject !== true
       ? undefined
       : (find(options.currentProject) ??
         find(options.filteredProject) ??

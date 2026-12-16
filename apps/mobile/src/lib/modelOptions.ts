@@ -295,13 +295,18 @@ export function resolveDefaultableModelSelection(
 
 export function resolveNewTaskModelSelection(input: {
   readonly draftSelection: ModelSelection | null;
+  readonly newThreadDefaultSelection?: ModelSelection | null;
   readonly projectDefaultSelection: ModelSelection | null;
   readonly stickySelection: ModelSelection | null;
+  readonly isScratchDraft?: boolean;
   readonly modelOptions: ReadonlyArray<ModelOption>;
 }): ModelSelection | null {
+  const orderedDefault = input.isScratchDraft
+    ? (input.newThreadDefaultSelection ?? input.projectDefaultSelection)
+    : (input.projectDefaultSelection ?? input.newThreadDefaultSelection);
   return (
     input.draftSelection ??
-    input.projectDefaultSelection ??
+    orderedDefault ??
     input.stickySelection ??
     input.modelOptions.find((option) => option.isDefault && !option.isUnavailable)?.selection ??
     input.modelOptions.find((option) => !option.isUnavailable)?.selection ??

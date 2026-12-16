@@ -40,7 +40,9 @@ import {
 } from "../../lib/modelOptions";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -53,6 +55,7 @@ import {
   createNewTaskDraft,
   getComposerDraftSnapshot,
   isNewTaskDraftKey,
+  modelOptionMemoryAtom,
   removeComposerDraftAttachment,
   replaceComposerDraftAttachments,
   retargetNewTaskDraft,
@@ -366,6 +369,12 @@ export function NewTaskFlowProvider(
 
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
   const storedStickyModelSelection = useStickyComposerModelSelection();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const storedNewThreadModelSelection = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.newThreadModelSelection ?? null)
+    : null;
+  // Subscribe so remembered options apply once composer state finishes hydrating.
+  useAtomValue(modelOptionMemoryAtom);
   const modelSelectionNow = useNowMinuteMs();
   const projectDefaults = useNewTaskProjectDefaults(selectedProject);
   const isScratchDraft = projectDefaults.isScratch;
@@ -466,6 +475,14 @@ export function NewTaskFlowProvider(
     selectedProjectDraft.modelSelection ?? null,
     selectedProject?.id ?? null,
   );
+  const resolvedNewThreadModelSelection = resolveDefaultableModelSelection(
+    selectedEnvironmentServerConfig,
+    storedNewThreadModelSelection,
+    selectedProject?.id ?? null,
+  );
+  const newThreadDefaultModelSelection = resolvedNewThreadModelSelection
+    ? withRememberedModelOptions(resolvedNewThreadModelSelection)
+    : null;
   const projectDefaultModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     projectSettings.settings.defaultModelSelection,
@@ -476,23 +493,37 @@ export function NewTaskFlowProvider(
     storedStickyModelSelection,
     selectedProject?.id ?? null,
   );
+  const fallbackModelSelection = isScratchDraft
+    ? (draftModelSelection ??
+      newThreadDefaultModelSelection ??
+      projectDefaultModelSelection ??
+      stickyModelSelection)
+    : (draftModelSelection ??
+      projectDefaultModelSelection ??
+      newThreadDefaultModelSelection ??
+      stickyModelSelection);
   const modelOptions = buildModelOptions(
     selectedEnvironmentServerConfig,
-    draftModelSelection ?? projectDefaultModelSelection ?? stickyModelSelection,
+    fallbackModelSelection,
     undefined,
     selectedProject?.id ?? null,
   );
 
   const selectedDefaultModel = resolveNewTaskModelSelection({
     draftSelection: draftModelSelection,
+    newThreadDefaultSelection: newThreadDefaultModelSelection,
     projectDefaultSelection: projectDefaultModelSelection,
     stickySelection: stickyModelSelection,
+    isScratchDraft,
     modelOptions,
   });
   const selectedModel = resolveNewThreadModelSelection({
     defaultSelection: selectedDefaultModel,
     explicitSelection:
-      draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
+      draftModelSelection ??
+      (projectDefaultModelSelection || newThreadDefaultModelSelection
+        ? null
+        : stickyModelSelection),
     fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
     providers: selectedEnvironmentServerConfig?.providers ?? [],
     ...(selectedEnvironmentServerConfig

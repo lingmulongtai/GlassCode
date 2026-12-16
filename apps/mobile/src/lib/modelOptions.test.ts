@@ -601,9 +601,13 @@ describe("mobile model options", () => {
     expect(resolveDefaultableModelSelection(null, legacy, null)).toBe(legacy);
   });
 
-  it("resolves new tasks from draft, project, sticky, then provider defaults", () => {
+  it("resolves new tasks from draft, project, new-thread default, sticky, then provider defaults", () => {
     const draft = { instanceId: ProviderInstanceId.make("codex"), model: "draft" };
     const project = { instanceId: ProviderInstanceId.make("codex"), model: "project" };
+    const newThreadDefault = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "chat-default",
+    };
     const sticky = { instanceId: ProviderInstanceId.make("codex"), model: "sticky" };
     const providerDefault = {
       selection: { instanceId: ProviderInstanceId.make("codex"), model: "default" },
@@ -613,23 +617,37 @@ describe("mobile model options", () => {
       draftSelection: ModelSelection | null,
       projectDefaultSelection: ModelSelection | null,
       stickySelection: ModelSelection | null,
+      newThreadDefaultSelection: ModelSelection | null = null,
+      isScratchDraft = false,
     ) =>
       resolveNewTaskModelSelection({
         draftSelection,
+        newThreadDefaultSelection,
         projectDefaultSelection,
         stickySelection,
+        isScratchDraft,
         modelOptions: [providerDefault],
       });
 
-    expect(resolve(draft, project, sticky)).toBe(draft);
-    expect(resolve(null, project, sticky)).toBe(project);
-    expect(resolve(null, null, sticky)).toBe(sticky);
-    expect(resolve(null, null, null)).toBe(providerDefault.selection);
+    // Project draft: draft > project default > newThreadModelSelection > last used > provider default.
+    expect(resolve(draft, project, sticky, newThreadDefault, false)).toBe(draft);
+    expect(resolve(null, project, sticky, newThreadDefault, false)).toBe(project);
+    expect(resolve(null, null, sticky, newThreadDefault, false)).toBe(newThreadDefault);
+    expect(resolve(null, null, sticky, null, false)).toBe(sticky);
+    expect(resolve(null, null, null, null, false)).toBe(providerDefault.selection);
+
+    // No project draft: draft > newThreadModelSelection > project/environment default > last used > provider default.
+    expect(resolve(draft, project, sticky, newThreadDefault, true)).toBe(draft);
+    expect(resolve(null, project, sticky, newThreadDefault, true)).toBe(newThreadDefault);
+    expect(resolve(null, project, sticky, null, true)).toBe(project);
+    expect(resolve(null, null, sticky, null, true)).toBe(sticky);
+    expect(resolve(null, null, null, null, true)).toBe(providerDefault.selection);
 
     const unavailable = { ...providerDefault, isUnavailable: true };
     expect(
       resolveNewTaskModelSelection({
         draftSelection: null,
+        newThreadDefaultSelection: null,
         projectDefaultSelection: null,
         stickySelection: null,
         modelOptions: [unavailable],

@@ -8,9 +8,11 @@ import {
   isSameRepository,
   newTaskDestination,
   newTaskFilteredProject,
+  resolveDefaultModelEnvironmentId,
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
+  resolveNewTaskScratchTarget,
   workspaceFolderName,
 } from "./new-task-project-selection";
 
@@ -276,18 +278,24 @@ describe("resolveDraftProjectSelection", () => {
     ).toEqual({ kind: "pick" });
   });
 
-  it("starts a share draft in the last project when Use last project is on", () => {
+  it("starts a share draft in the last project only when Use last project is on", () => {
     const scopes = [makeScope([projects[0]!]), makeScope([projects[1]!])];
     const shareDraft = {
       incomingShareId: "share",
       pickerClosed: false,
-      useLastProject: undefined,
+      useLastProject: true,
       lastProject: { environmentId: "environment", projectId: "t3code-2" },
     };
     expect(resolveDraftProjectSelection(null, projects, scopes, shareDraft)).toEqual({
       kind: "select",
       project: projects[1],
     });
+    expect(
+      resolveDraftProjectSelection(null, projects, scopes, {
+        ...shareDraft,
+        useLastProject: undefined,
+      }),
+    ).toEqual({ kind: "pick" });
     expect(
       resolveDraftProjectSelection(null, projects, scopes, {
         ...shareDraft,
@@ -370,11 +378,11 @@ describe("newTaskDestination", () => {
     });
   });
 
-  it("treats an unset preference as on", () => {
+  it("treats an unset preference as off", () => {
     const projects = [makeProject("first"), makeProject("current")];
-    expect(destination({ useLastProject: undefined, projects, current: projects[1] })).toEqual({
-      draft: { requestId: "request", environmentId: "environment", projectId: "current" },
-    });
+    expect(destination({ useLastProject: undefined, projects, current: projects[1] })).toEqual(
+      picker,
+    );
   });
 
   it("starts in the remembered project of its own environment when there is no current one", () => {
@@ -496,5 +504,159 @@ describe("resolveNewTaskScratchOption", () => {
         selectedEnvironmentId: environmentId,
       }),
     ).toEqual({ environmentId, ready: true });
+  });
+
+  it("prefers preferredEnvironmentId over selectedEnvironmentId when connected, and falls back when offline or removed", () => {
+    const thirdId = EnvironmentId.make("third");
+    const serverConfigs = new Map([
+      [environmentId, { scratchWorkspaceRoot: "/scratch" }],
+      [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
+      [thirdId, { scratchWorkspaceRoot: "/third-scratch" }],
+    ]);
+    expect(
+      resolveNewTaskScratchOption({
+        environments: [
+          { environmentId, connectionState: "connected" },
+          { environmentId: otherId, connectionState: "connected" },
+          { environmentId: thirdId, connectionState: "connected" },
+        ],
+        serverConfigs,
+        preferredEnvironmentId: thirdId,
+        selectedEnvironmentId: otherId,
+      }),
+    ).toEqual({ environmentId: thirdId, ready: true });
+
+    // Preferred machine is offline -> falls back to connected last-used machine.
+    expect(
+      resolveNewTaskScratchOption({
+        environments: [
+          { environmentId, connectionState: "connected" },
+          { environmentId: otherId, connectionState: "connected" },
+          { environmentId: thirdId, connectionState: "offline" },
+        ],
+        serverConfigs,
+        preferredEnvironmentId: thirdId,
+        selectedEnvironmentId: otherId,
+      }),
+    ).toEqual({ environmentId: otherId, ready: true });
+
+    // Preferred machine no longer exists -> falls back to connected selected/first machine.
+    expect(
+      resolveNewTaskScratchOption({
+        environments: [
+          { environmentId, connectionState: "connected" },
+          { environmentId: otherId, connectionState: "connected" },
+        ],
+        serverConfigs,
+        preferredEnvironmentId: thirdId,
+        selectedEnvironmentId: null,
+      }),
+    ).toEqual({ environmentId, ready: true });
+  });
+});
+
+describe("resolveNewTaskScratchTarget", () => {
+  const macId = EnvironmentId.make("mac");
+  const serverId = EnvironmentId.make("server");
+  const configs = new Map([
+    [macId, { scratchWorkspaceRoot: "/scratch/mac" }],
+    [serverId, { scratchWorkspaceRoot: "/scratch/server" }],
+  ]);
+
+  it("opens an existing unarchived scratch project synchronously, including offline", () => {
+    const scratch = makeProject("scratch-mac", "mac", { workspaceRoot: "/scratch/mac" });
+    expect(
+      resolveNewTaskScratchTarget({
+        environments: [{ environmentId: macId, connectionState: "offline" }],
+        serverConfigs: configs,
+        projects: [scratch],
+        preferredEnvironmentId: macId,
+        lastUsedEnvironmentId: null,
+      }),
+    ).toEqual({ kind: "draft", project: scratch });
+  });
+
+  it("requests openScratch when the machine has no scratch project or only an archived one", () => {
+    const archivedScratch = {
+      ...makeProject("scratch-mac", "mac", { workspaceRoot: "/scratch/mac" }),
+      archivedAt: "2026-07-02T00:00:00.000Z",
+    };
+    expect(
+      resolveNewTaskScratchTarget({
+        environments: [{ environmentId: macId, connectionState: "connected" }],
+        serverConfigs: configs,
+        projects: [archivedScratch],
+        preferredEnvironmentId: macId,
+        lastUsedEnvironmentId: null,
+      }),
+    ).toEqual({ kind: "openScratch", environmentId: macId });
+  });
+
+  it("falls back to a connected machine when the preferred machine is offline", () => {
+    const serverScratch = makeProject("scratch-srv", "server", {
+      workspaceRoot: "/scratch/server",
+    });
+    expect(
+      resolveNewTaskScratchTarget({
+        environments: [
+          { environmentId: macId, connectionState: "offline" },
+          { environmentId: serverId, connectionState: "connected" },
+        ],
+        serverConfigs: configs,
+        projects: [
+          makeProject("scratch-mac", "mac", { workspaceRoot: "/scratch/mac" }),
+          serverScratch,
+        ],
+        preferredEnvironmentId: macId,
+        lastUsedEnvironmentId: macId,
+      }),
+    ).toEqual({ kind: "draft", project: serverScratch });
+  });
+
+  it("opens the project picker when no machine offers scratch", () => {
+    expect(
+      resolveNewTaskScratchTarget({
+        environments: [{ environmentId: macId, connectionState: "connected" }],
+        serverConfigs: new Map([[macId, {}]]),
+        projects: [makeProject("app", "mac")],
+        preferredEnvironmentId: macId,
+        lastUsedEnvironmentId: macId,
+      }),
+    ).toEqual({ kind: "pick" });
+  });
+});
+
+describe("resolveDefaultModelEnvironmentId", () => {
+  const macId = EnvironmentId.make("mac");
+  const serverId = EnvironmentId.make("server");
+  const configs = new Map([
+    [macId, { scratchWorkspaceRoot: "/scratch/mac" }],
+    [serverId, { scratchWorkspaceRoot: "/scratch/server" }],
+  ]);
+
+  it("uses the explicit default computer when it still exists, otherwise the machine a new chat would use", () => {
+    expect(
+      resolveDefaultModelEnvironmentId({
+        environments: [
+          { environmentId: macId, connectionState: "offline" },
+          { environmentId: serverId, connectionState: "connected" },
+        ],
+        serverConfigs: configs,
+        preferredEnvironmentId: macId,
+        lastUsedEnvironmentId: serverId,
+      }),
+    ).toBe(macId);
+
+    expect(
+      resolveDefaultModelEnvironmentId({
+        environments: [
+          { environmentId: macId, connectionState: "offline" },
+          { environmentId: serverId, connectionState: "connected" },
+        ],
+        serverConfigs: configs,
+        preferredEnvironmentId: null,
+        lastUsedEnvironmentId: macId,
+      }),
+    ).toBe(serverId);
   });
 });
