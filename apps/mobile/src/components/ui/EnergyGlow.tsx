@@ -18,15 +18,21 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 
-export type EnergyGlowVariant = "ring" | "fill" | "ring-fill";
+export type EnergyGlowVariant = "ring" | "fill" | "ring-fill" | "halftone-aura" | "voice-glow";
+export type EnergyGlowFlowMode = "perimeter" | "horizontal";
 
 export interface EnergyGlowProps {
   readonly colors: ReadonlyArray<string>;
   readonly variant: EnergyGlowVariant;
+  readonly flowMode?: EnergyGlowFlowMode;
   readonly cornerRadius: number;
   readonly animatedCornerRadius?: SharedValue<number>;
   readonly strokeWidth?: number;
   readonly glowWidth?: number;
+  readonly auraPadding?: number;
+  readonly dotStrength?: number;
+  readonly voiceLevel?: number;
+  readonly animatedVoiceLevel?: SharedValue<number>;
   readonly fillAlpha?: number;
   readonly periodMs?: number;
   readonly running?: boolean;
@@ -37,9 +43,13 @@ export interface EnergyGlowProps {
 interface NativeEnergyGlowProps extends ViewProps {
   readonly colors: ReadonlyArray<number>;
   readonly variant: EnergyGlowVariant;
+  readonly flowMode: EnergyGlowFlowMode;
   readonly cornerRadius: number;
   readonly strokeWidth: number;
   readonly glowWidth: number;
+  readonly auraPadding: number;
+  readonly dotStrength: number;
+  readonly voiceLevel: number;
   readonly fillAlpha: number;
   readonly periodMs: number;
   readonly running: boolean;
@@ -89,11 +99,14 @@ function toNativeColorInt(color: string): number {
 
 function AndroidAnimatedEnergyGlow(props: {
   readonly nativeProps: NativeEnergyGlowProps;
-  readonly animatedCornerRadius: SharedValue<number>;
+  readonly animatedCornerRadius?: SharedValue<number>;
+  readonly animatedVoiceLevel?: SharedValue<number>;
 }) {
   const animatedCornerRadius = props.animatedCornerRadius;
+  const animatedVoiceLevel = props.animatedVoiceLevel;
   const animatedProps = useAnimatedProps(() => ({
-    cornerRadius: animatedCornerRadius.value,
+    ...(animatedCornerRadius ? { cornerRadius: animatedCornerRadius.value } : {}),
+    ...(animatedVoiceLevel ? { voiceLevel: animatedVoiceLevel.value } : {}),
   }));
   if (!AnimatedNativeEnergyGlowView) return null;
   return <AnimatedNativeEnergyGlowView {...props.nativeProps} animatedProps={animatedProps} />;
@@ -106,6 +119,36 @@ function FallbackStillEnergyGlow(props: EnergyGlowProps) {
   const fillAlpha = props.fillAlpha ?? 0;
   const intensity = props.intensity ?? 1;
   const primaryColor = props.colors[0] ?? "#6E9BFF";
+  if (props.variant === "halftone-aura") {
+    return null;
+  }
+  if (props.variant === "voice-glow") {
+    return (
+      <View
+        pointerEvents="none"
+        accessible={false}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderRadius: props.cornerRadius,
+            overflow: "hidden",
+            justifyContent: "flex-end",
+            opacity: intensity,
+          },
+          props.style,
+        ]}
+      >
+        <View
+          style={{
+            height: "36%",
+            backgroundColor: themeColorWithAlpha(primaryColor, 0.2),
+          }}
+        />
+      </View>
+    );
+  }
   const drawsRing = props.variant === "ring" || props.variant === "ring-fill";
   const drawsFill = props.variant === "fill" || props.variant === "ring-fill";
   const isSmallEnoughForSvg =
@@ -209,9 +252,13 @@ export function EnergyGlow(props: EnergyGlowProps) {
       importantForAccessibility: "no-hide-descendants",
       colors: props.colors.map(toNativeColorInt),
       variant: props.variant,
+      flowMode: props.flowMode ?? "perimeter",
       cornerRadius: props.cornerRadius,
       strokeWidth: props.strokeWidth ?? 1.5,
       glowWidth: props.glowWidth ?? 0,
+      auraPadding: props.auraPadding ?? 0,
+      dotStrength: props.dotStrength ?? 0,
+      voiceLevel: props.voiceLevel ?? 0,
       fillAlpha: props.fillAlpha ?? 0,
       periodMs: props.periodMs ?? 3200,
       running,
@@ -219,15 +266,18 @@ export function EnergyGlow(props: EnergyGlowProps) {
       style: [StyleSheet.absoluteFill, props.style],
     };
 
-    if (props.animatedCornerRadius && AnimatedNativeEnergyGlowView) {
+    const needsAnimatedProps =
+      props.animatedCornerRadius !== undefined || props.animatedVoiceLevel !== undefined;
+    if (needsAnimatedProps && AnimatedNativeEnergyGlowView) {
       return (
         <AndroidAnimatedEnergyGlow
           nativeProps={nativeProps}
           animatedCornerRadius={props.animatedCornerRadius}
+          animatedVoiceLevel={props.animatedVoiceLevel}
         />
       );
     }
-    if (!props.animatedCornerRadius && NativeEnergyGlowView) {
+    if (!needsAnimatedProps && NativeEnergyGlowView) {
       return <NativeEnergyGlowView {...nativeProps} />;
     }
   }

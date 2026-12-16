@@ -3,6 +3,7 @@ import type { ProviderOptionDescriptor } from "@t3tools/contracts";
 
 import {
   classifyOptionPillEffect,
+  computeVoiceGlowLevel,
   DEFAULT_EFFORT_COLOR_STOPS,
   EFFORT_COLOR_PRESETS,
   EFFORT_PALETTE,
@@ -14,6 +15,7 @@ import {
   normalizeEffortColorStops,
   resolveComposerEnergy,
   resolveComposerEnergyState,
+  resolveEffortAuraColors,
   resolveEffortBurstConfig,
   resolveEffortGlow,
   resolveEffortHaptic,
@@ -27,6 +29,7 @@ import {
   resolveVisibleTickIndices,
   TOP_EFFORT_ENERGY_COLORS,
   ULTRACODE_RAINBOW_COLORS,
+  VOICE_LIQUID_GLOW_COLORS,
   type EffortColorStops,
 } from "./effortEnergy";
 
@@ -182,8 +185,11 @@ describe("effortEnergy", () => {
       kind: "fast",
       colors: FAST_ENERGY_COLORS,
       variant: "ring",
+      flowMode: "perimeter",
+      auraPadding: 24,
+      dotStrength: 0.88,
       periodMs: 2600,
-      stroke: 1.5,
+      stroke: 1.75,
       fillAlpha: 0,
       borderColor: null,
       running: true,
@@ -211,8 +217,11 @@ describe("effortEnergy", () => {
       kind: "top-effort",
       colors: TOP_EFFORT_ENERGY_COLORS,
       variant: "ring",
+      flowMode: "perimeter",
+      auraPadding: 24,
+      dotStrength: 0.92,
       periodMs: 5000,
-      stroke: 1.5,
+      stroke: 1.75,
       fillAlpha: 0,
       borderColor: null,
       running: true,
@@ -238,14 +247,16 @@ describe("effortEnergy", () => {
     });
     expect(midDark).toMatchObject({
       kind: "effort",
-      colors: [],
-      variant: null,
-      glow: 0,
+      variant: "ring",
+      flowMode: "horizontal",
+      auraPadding: 21,
+      dotStrength: 0.67,
       fillAlpha: 0,
       borderColor: "rgba(139, 123, 255, 0.55)",
       labelColor: EFFORT_PALETTE.indigo,
       running: false,
     });
+    expect(midDark!.colors.length).toBeGreaterThanOrEqual(3);
     expect(midLight!.borderColor).toBe("rgba(139, 123, 255, 0.55)");
     expect(midLight!.labelColor).toBe(resolveEffortLabelColor(0.5, false));
     expect(midLight!.labelColor).not.toBe(midDark!.labelColor);
@@ -457,5 +468,28 @@ describe("effortEnergy", () => {
     ).toBeNull();
     expect(normalizeEffortColorStops("#38BDF8")).toBeNull();
     expect(normalizeEffortColorStops(null)).toBeNull();
+  });
+
+  it("derives multi-stop horizontal aura gradients from custom effort stops and computes perceptual voice glow", () => {
+    const ocean: EffortColorStops = ["#38BDF8", "#22D3EE", "#2DD4BF", "#34D399"];
+    expect(resolveEffortAuraColors(0, ocean)).toEqual([
+      "#38BDF8",
+      interpolateEffortColor(0.32, ocean),
+      "#22D3EE",
+    ]);
+    expect(resolveEffortAuraColors(0.85, ocean)).toEqual([
+      "#38BDF8",
+      "#22D3EE",
+      "#2DD4BF",
+      interpolateEffortColor(0.85, ocean),
+    ]);
+
+    expect(VOICE_LIQUID_GLOW_COLORS[0]).toBe(VOICE_LIQUID_GLOW_COLORS.at(-1));
+    expect(computeVoiceGlowLevel([])).toBe(0);
+    expect(computeVoiceGlowLevel([0, 0, 0, 0, 0, 0])).toBe(0);
+    const speech = computeVoiceGlowLevel([0, 0, 0.2, 0.3, 0.4, 0.35]);
+    expect(speech).toBeGreaterThan(0.35);
+    expect(speech).toBeLessThan(0.8);
+    expect(computeVoiceGlowLevel([2, 2, 2])).toBe(1);
   });
 });

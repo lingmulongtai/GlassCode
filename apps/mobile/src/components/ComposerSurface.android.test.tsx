@@ -388,7 +388,7 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
     expect(captured!.editorProps.scrollEnabled).toBe(false);
   });
 
-  it("renders Android energy glow above glass and below content with animated corner radius", () => {
+  it("renders Android halftone aura behind glass and inner ring glow above glass for Ultracode", () => {
     const energy = resolveComposerEnergy({
       effortRatio: 1,
       hasEffort: true,
@@ -411,21 +411,33 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
       </ComposerSurface>,
     );
 
-    expect(harness.glowPropsList).toHaveLength(1);
-    const glow = harness.glowPropsList[0]!;
-    expect(glow.variant).toBe("ring-fill");
-    expect(glow.running).toBe(true);
-    expect((glow.animatedCornerRadius as SharedValue<number>).value).toBe(22);
+    expect(harness.glowPropsList).toHaveLength(2);
+    const [aura, innerGlow] = harness.glowPropsList;
+    expect(aura).toMatchObject({
+      variant: "halftone-aura",
+      flowMode: "perimeter",
+      auraPadding: 26,
+      dotStrength: 1,
+      running: true,
+    });
+    expect(innerGlow).toMatchObject({
+      variant: "ring-fill",
+      flowMode: "perimeter",
+      running: true,
+    });
+    expect((innerGlow!.animatedCornerRadius as SharedValue<number>).value).toBe(22);
 
+    const auraPos = markup.indexOf('data-energy-glow="true"');
     const glassPos = markup.indexOf('data-glass-surface="true"');
-    const glowPos = markup.indexOf('data-energy-glow="true"');
+    const innerGlowPos = markup.indexOf('data-energy-glow="true"', glassPos);
     const contentPos = markup.indexOf("Composer body");
-    expect(glassPos).toBeGreaterThanOrEqual(0);
-    expect(glowPos).toBeGreaterThan(glassPos);
-    expect(contentPos).toBeGreaterThan(glowPos);
+    expect(auraPos).toBeGreaterThanOrEqual(0);
+    expect(glassPos).toBeGreaterThan(auraPos);
+    expect(innerGlowPos).toBeGreaterThan(glassPos);
+    expect(contentPos).toBeGreaterThan(innerGlowPos);
   });
 
-  it("renders a static 55%-alpha border without a glow view for non-top effort levels", () => {
+  it("renders a static horizontal gradient ring and halftone aura for non-top effort levels", () => {
     const energy = resolveComposerEnergy({
       effortRatio: 0.5,
       hasEffort: true,
@@ -447,12 +459,39 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
       </ComposerSurface>,
     );
 
-    expect(harness.glowPropsList).toHaveLength(0);
-    const borderLayer = harness.animatedViewStyles.find(
-      (style) => (style as Record<string, unknown>).borderColor === "rgba(139, 123, 255, 0.55)",
-    ) as Record<string, unknown> | undefined;
-    expect(borderLayer).toBeDefined();
-    expect(borderLayer!.borderRadius).toBe(27);
+    expect(harness.glowPropsList).toHaveLength(2);
+    expect(harness.glowPropsList[0]).toMatchObject({
+      variant: "halftone-aura",
+      flowMode: "horizontal",
+      running: false,
+    });
+    expect(harness.glowPropsList[1]).toMatchObject({
+      variant: "ring",
+      flowMode: "horizontal",
+      running: false,
+    });
+  });
+
+  it("renders reactive Liquid Glass voice glow inside the Android composer while recording", () => {
+    renderToStaticMarkup(
+      <ComposerSurface
+        style={{ borderRadius: 27, overflow: "hidden", paddingVertical: 2 }}
+        voiceRecording
+        voiceAudioLevels={sharedValue<ReadonlyArray<number>>([0.1, 0.2, 0.4, 0.6, 0.8, 0.7])}
+        animatedHeight={sharedValue(54)}
+        expansion={sharedValue(0)}
+        compactHeight={54}
+        expandedBorderRadius={22}
+      >
+        <span>Recording</span>
+      </ComposerSurface>,
+    );
+
+    expect(harness.glowPropsList).toHaveLength(1);
+    const voiceGlow = harness.glowPropsList[0]!;
+    expect(voiceGlow.variant).toBe("voice-glow");
+    expect(voiceGlow.running).toBe(true);
+    expect((voiceGlow.animatedVoiceLevel as SharedValue<number>).value).toBeGreaterThan(0.5);
   });
 });
 

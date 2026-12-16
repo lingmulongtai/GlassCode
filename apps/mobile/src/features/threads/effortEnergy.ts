@@ -416,12 +416,42 @@ export function resolveEffortLabelColor(
   return darkenHex(interpolateEffortColor(t, stops), 0.4);
 }
 
+export const VOICE_LIQUID_GLOW_COLORS: ReadonlyArray<string> = [
+  "#FF7A45",
+  "#FF4FD8",
+  "#8B5CFF",
+  "#22D3EE",
+  "#FF7A45",
+];
+
+/** Perceptual voice amplitude (0..1) from the latest waveform samples; safe inside Reanimated worklets. */
+export function computeVoiceGlowLevel(levels: ReadonlyArray<number>): number {
+  "worklet";
+  const count = levels.length;
+  if (count === 0) return 0;
+  const sampleCount = count < 6 ? count : 6;
+  const start = count - sampleCount;
+  let sum = 0;
+  let peak = 0;
+  for (let index = start; index < count; index += 1) {
+    const raw = levels[index] ?? 0;
+    const clamped = raw < 0 ? 0 : raw > 1 ? 1 : raw;
+    sum += clamped;
+    if (clamped > peak) peak = clamped;
+  }
+  const combined = (sum / sampleCount) * 0.55 + peak * 0.45;
+  return combined <= 0 ? 0 : combined >= 1 ? 1 : combined ** 0.65;
+}
+
 export type ComposerEnergyKind = "ultracode" | "fast" | "top-effort" | "effort";
 
 export type ComposerEnergySpec = {
   readonly kind: ComposerEnergyKind;
   readonly colors: ReadonlyArray<string>;
   readonly variant: "ring" | "ring-fill" | null;
+  readonly flowMode: "perimeter" | "horizontal";
+  readonly auraPadding: number;
+  readonly dotStrength: number;
   readonly periodMs: number;
   readonly stroke: number;
   readonly glow: number;
@@ -430,6 +460,31 @@ export type ComposerEnergySpec = {
   readonly labelColor: string;
   readonly running: boolean;
 };
+
+export function resolveEffortAuraColors(
+  t: number,
+  stops?: EffortColorStops,
+): ReadonlyArray<string> {
+  const activeStops = stops ?? DEFAULT_EFFORT_COLOR_STOPS;
+  const ratio = clamp01(t);
+  if (ratio <= 0.15) {
+    return [activeStops[0], interpolateEffortColor(0.32, activeStops), activeStops[1]];
+  }
+  if (ratio <= 0.65) {
+    return [
+      activeStops[0],
+      activeStops[1],
+      interpolateEffortColor(Math.max(0.55, ratio), activeStops),
+      activeStops[2],
+    ];
+  }
+  return [
+    activeStops[0],
+    activeStops[1],
+    activeStops[2],
+    interpolateEffortColor(ratio, activeStops),
+  ];
+}
 
 export function resolveComposerEnergy(input: {
   readonly effortRatio: number;
@@ -453,6 +508,9 @@ export function resolveComposerEnergy(input: {
       kind: "ultracode",
       colors: ULTRACODE_RAINBOW_COLORS,
       variant: "ring-fill",
+      flowMode: "perimeter",
+      auraPadding: 26,
+      dotStrength: 1,
       periodMs: input.fast ? 1900 : 3200,
       stroke: 2,
       glow: 10,
@@ -468,9 +526,12 @@ export function resolveComposerEnergy(input: {
       kind: "fast",
       colors: FAST_ENERGY_COLORS,
       variant: "ring",
+      flowMode: "perimeter",
+      auraPadding: 24,
+      dotStrength: 0.88,
       periodMs: 2600,
-      stroke: 1.5,
-      glow: 4.5,
+      stroke: 1.75,
+      glow: 6.5,
       fillAlpha: 0,
       borderColor: null,
       labelColor: isDark ? EFFORT_PALETTE.fastYellow : "#B45309",
@@ -483,9 +544,12 @@ export function resolveComposerEnergy(input: {
       kind: "top-effort",
       colors: resolveTopEffortEnergyColors(input.effortColors),
       variant: "ring",
+      flowMode: "perimeter",
+      auraPadding: 24,
+      dotStrength: 0.92,
       periodMs: 5000,
-      stroke: 1.5,
-      glow: 4.5,
+      stroke: 1.75,
+      glow: 6.5,
       fillAlpha: 0,
       borderColor: null,
       labelColor: resolveEffortLabelColor(1, isDark, input.effortColors),
@@ -497,11 +561,14 @@ export function resolveComposerEnergy(input: {
     const ratio = clamp01(input.effortRatio);
     return {
       kind: "effort",
-      colors: [],
-      variant: null,
+      colors: resolveEffortAuraColors(ratio, input.effortColors),
+      variant: "ring",
+      flowMode: "horizontal",
+      auraPadding: Math.round(18 + ratio * 5),
+      dotStrength: Number((0.48 + ratio * 0.38).toFixed(2)),
       periodMs: 0,
-      stroke: 1.25,
-      glow: 0,
+      stroke: Number((1.45 + ratio * 0.25).toFixed(2)),
+      glow: Number((3.5 + ratio * 3).toFixed(2)),
       fillAlpha: 0,
       borderColor: hexWithAlpha(interpolateEffortColor(ratio, input.effortColors), 0.55),
       labelColor: resolveEffortLabelColor(ratio, isDark, input.effortColors),

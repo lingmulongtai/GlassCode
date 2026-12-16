@@ -1,5 +1,5 @@
 import { memo, useEffect, useEffectEvent, useState, type ReactNode } from "react";
-import { I18nManager, Platform, type LayoutChangeEvent, type ViewStyle } from "react-native";
+import { I18nManager, Platform, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -26,7 +26,11 @@ import {
   useAppearancePreferences,
 } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { compactEditorInsets } from "../features/threads/compactEditorInsets";
-import type { ComposerEnergySpec } from "../features/threads/effortEnergy";
+import {
+  VOICE_LIQUID_GLOW_COLORS,
+  computeVoiceGlowLevel,
+  type ComposerEnergySpec,
+} from "../features/threads/effortEnergy";
 import {
   useDeviceType,
   useDuoBottomBarInset,
@@ -266,6 +270,7 @@ export const INLINE_EDITOR_MIN_WIDTH = "40%";
 const INLINE_EDITOR_HEIGHT = 36;
 
 const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
+const ANDROID_AURA_HOST_STYLE = { position: "relative", overflow: "visible" } as const;
 const ANDROID_CLIP_BASE_STYLE = { overflow: "hidden" } as const;
 const ANDROID_GLASS_BASE_STYLE = { position: "absolute", top: 0, left: 0, right: 0 } as const;
 const ANDROID_GLASS_FILL_STYLE = {
@@ -336,6 +341,9 @@ function sameGlowSpec(a: ActiveGlowEnergy | null, b: ActiveGlowEnergy | null): b
   return (
     a.kind === b.kind &&
     a.variant === b.variant &&
+    a.flowMode === b.flowMode &&
+    a.auraPadding === b.auraPadding &&
+    a.dotStrength === b.dotStrength &&
     a.periodMs === b.periodMs &&
     a.stroke === b.stroke &&
     a.glow === b.glow &&
@@ -473,6 +481,8 @@ interface ComposerSurfaceProps {
   readonly animateLayout?: boolean;
   readonly tone?: "warning";
   readonly energy?: ComposerEnergySpec | null;
+  readonly voiceRecording?: boolean;
+  readonly voiceAudioLevels?: SharedValue<ReadonlyArray<number>>;
   /** Android: single UI-thread height driving clip, glass lens, and inner content together. */
   readonly animatedHeight?: SharedValue<number>;
   /** Android: expansion progress (0 = compact pill, 1 = expanded rounded rect). */
@@ -545,62 +555,108 @@ function AndroidComposerSurface(props: ComposerSurfaceProps) {
     borderRadius: animatedBorderRadius.value,
   }));
   const energyFade = useComposerEnergyFade(props.energy, Boolean(reducedMotion));
+  const voiceAudioLevels = props.voiceAudioLevels;
+  const voiceLevel = useDerivedValue(() =>
+    voiceAudioLevels ? computeVoiceGlowLevel(voiceAudioLevels.value) : 0,
+  );
+  const auraPadding = energyFade.glow?.auraPadding ?? 0;
 
   return (
-    <Animated.View collapsable={false} style={[ANDROID_CLIP_BASE_STYLE, androidClipStyle]}>
-      <AndroidComposerGlassBackdrop
-        compactRadius={compactRadius}
-        isDark={isDark}
-        fallbackColor={colors["--color-composer-surface"]}
-        animatedBorderRadius={animatedBorderRadius}
-      />
-      {energyFade.glow ? (
+    <View collapsable={false} style={ANDROID_AURA_HOST_STYLE}>
+      {energyFade.glow && auraPadding > 0 ? (
         <Animated.View
           pointerEvents="none"
-          style={[ANDROID_GLASS_FILL_STYLE, energyFade.glowStyle]}
+          style={[
+            {
+              position: "absolute",
+              top: -auraPadding,
+              bottom: -auraPadding,
+              left: -auraPadding,
+              right: -auraPadding,
+            },
+            energyFade.glowStyle,
+          ]}
         >
           <EnergyGlow
             colors={energyFade.glow.colors}
-            variant={energyFade.glow.variant}
+            variant="halftone-aura"
+            flowMode={energyFade.glow.flowMode}
             cornerRadius={compactRadius}
             animatedCornerRadius={animatedBorderRadius}
-            strokeWidth={energyFade.glow.stroke}
-            glowWidth={energyFade.glow.glow}
-            fillAlpha={energyFade.glow.fillAlpha}
+            auraPadding={auraPadding}
+            dotStrength={energyFade.glow.dotStrength}
             periodMs={energyFade.glow.periodMs}
             running={energyFade.glow.running && energyFade.glowActive}
           />
         </Animated.View>
       ) : null}
-      {energyFade.borderColor ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            ANDROID_GLASS_FILL_STYLE,
-            androidInnerRadiusStyle,
-            { borderWidth: 1.25, borderColor: energyFade.borderColor },
-            energyFade.borderStyle,
-          ]}
+      <Animated.View collapsable={false} style={[ANDROID_CLIP_BASE_STYLE, androidClipStyle]}>
+        <AndroidComposerGlassBackdrop
+          compactRadius={compactRadius}
+          isDark={isDark}
+          fallbackColor={colors["--color-composer-surface"]}
+          animatedBorderRadius={animatedBorderRadius}
         />
-      ) : null}
-      <Animated.View
-        collapsable={false}
-        className={props.tone === "warning" ? "bg-warning" : undefined}
-        onLayout={usesExternalHeight ? undefined : handleFallbackContentLayout}
-        style={
-          usesExternalHeight
-            ? [props.style, ANDROID_EXTERNAL_CONTENT_STYLE]
-            : [
-                props.style,
-                ANDROID_CLIP_BASE_STYLE,
-                androidInnerRadiusStyle,
-                usesMeasuredClip ? ANDROID_GLASS_BASE_STYLE : undefined,
-              ]
-        }
-      >
-        {props.children}
+        {energyFade.glow ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[ANDROID_GLASS_FILL_STYLE, energyFade.glowStyle]}
+          >
+            <EnergyGlow
+              colors={energyFade.glow.colors}
+              variant={energyFade.glow.variant}
+              flowMode={energyFade.glow.flowMode}
+              cornerRadius={compactRadius}
+              animatedCornerRadius={animatedBorderRadius}
+              strokeWidth={energyFade.glow.stroke}
+              glowWidth={energyFade.glow.glow}
+              fillAlpha={energyFade.glow.fillAlpha}
+              periodMs={energyFade.glow.periodMs}
+              running={energyFade.glow.running && energyFade.glowActive}
+            />
+          </Animated.View>
+        ) : null}
+        {props.voiceRecording ? (
+          <EnergyGlow
+            colors={VOICE_LIQUID_GLOW_COLORS}
+            variant="voice-glow"
+            cornerRadius={compactRadius}
+            animatedCornerRadius={animatedBorderRadius}
+            animatedVoiceLevel={voiceLevel}
+            periodMs={3600}
+            running={!reducedMotion}
+          />
+        ) : null}
+        {energyFade.borderColor ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              ANDROID_GLASS_FILL_STYLE,
+              androidInnerRadiusStyle,
+              { borderWidth: 1.25, borderColor: energyFade.borderColor },
+              energyFade.borderStyle,
+            ]}
+          />
+        ) : null}
+        <Animated.View
+          collapsable={false}
+          className={props.tone === "warning" ? "bg-warning" : undefined}
+          onLayout={usesExternalHeight ? undefined : handleFallbackContentLayout}
+          style={
+            usesExternalHeight
+              ? [props.style, ANDROID_EXTERNAL_CONTENT_STYLE]
+              : [
+                  props.style,
+                  ANDROID_CLIP_BASE_STYLE,
+                  androidInnerRadiusStyle,
+                  usesMeasuredClip ? ANDROID_GLASS_BASE_STYLE : undefined,
+                ]
+          }
+        >
+          {props.children}
+        </Animated.View>
       </Animated.View>
-    </Animated.View>
+    </View>
   );
 }
 
