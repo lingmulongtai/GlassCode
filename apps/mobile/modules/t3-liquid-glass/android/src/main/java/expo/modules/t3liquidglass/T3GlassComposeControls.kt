@@ -802,17 +802,13 @@ private fun GlassSegmentedComposable(
     val count = latestLabels.size
     if (count <= 0) return
     val clamped = targetIndex.coerceIn(0, count - 1)
-    val update = resolveGlassSegmentSelection(
-      currentPending = pendingRelease,
-      selectedIndex = latestSelected,
-      targetIndex = clamped,
-      segmentCount = count,
-    )
-    pendingRelease = update.pending
-    if (update.shouldDispatchSelect) {
-      if (playHaptic) GlobalGlassHaptics.gate.performOnCompose(haptic)
-      latestSelect(clamped)
-    }
+    val current = latestSelected
+    val shown = reconcileGlassSegmentPendingRelease(pendingRelease, current, count)?.targetIndex ?: current
+    if (playHaptic && clamped != shown) GlobalGlassHaptics.gate.performOnCompose(haptic)
+    pendingRelease =
+      if (clamped == current) null else GlassSegmentPendingRelease(targetIndex = clamped, baseSelectedIndex = current)
+    // `current` can still be an earlier tap's commit, so every tap is reported: the last one wins.
+    latestSelect(clamped)
   }
 
   LaunchedEffect(isDragging, settleTarget, speed, reduceMotion) {

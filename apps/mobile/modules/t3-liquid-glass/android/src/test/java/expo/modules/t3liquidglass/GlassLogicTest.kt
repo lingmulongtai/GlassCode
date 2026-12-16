@@ -130,78 +130,15 @@ class GlassLogicTest {
   }
 
   @Test
-  fun segmentPendingReleaseHoldsSlowCommitAllowsRapidRoundTripAndYieldsToExternalSelection() {
-    // Tap A(0) -> B(1): pending holds target 1 while React still reports 0.
-    val tapB = resolveGlassSegmentSelection(
-      currentPending = null,
-      selectedIndex = 0,
-      targetIndex = 1,
-      segmentCount = 3,
-    )
-    assertTrue(tapB.shouldDispatchSelect)
-    assertEquals(GlassSegmentPendingRelease(targetIndex = 1, baseSelectedIndex = 0), tapB.pending)
-    assertEquals(
-      tapB.pending,
-      reconcileGlassSegmentPendingRelease(tapB.pending, selectedIndex = 0, segmentCount = 3),
-    )
+  fun segmentPendingReleaseHoldsUntilReactCommitsOrSupersedesIt() {
+    val pending = GlassSegmentPendingRelease(targetIndex = 1, baseSelectedIndex = 0)
+    fun reconcile(selectedIndex: Int, segmentCount: Int = 3) =
+      reconcileGlassSegmentPendingRelease(pending, selectedIndex, segmentCount)
 
-    // Re-tapping B(1) while pending does not dispatch a duplicate event.
-    val tapBAgain = resolveGlassSegmentSelection(
-      currentPending = tapB.pending,
-      selectedIndex = 0,
-      targetIndex = 1,
-      segmentCount = 3,
-    )
-    assertFalse(tapBAgain.shouldDispatchSelect)
-    assertEquals(tapB.pending, tapBAgain.pending)
-
-    // Rapid A(0) -> B(1) -> A(0) while React still reports 0 dispatches A(0) instead of swallowing it.
-    val tapBackA = resolveGlassSegmentSelection(
-      currentPending = tapB.pending,
-      selectedIndex = 0,
-      targetIndex = 0,
-      segmentCount = 3,
-    )
-    assertTrue(tapBackA.shouldDispatchSelect)
-    assertEquals(null, tapBackA.pending)
-
-    // Rapid A(0) -> B(1) -> C(2) while React still reports 0 retargets pending to C(2).
-    val tapC = resolveGlassSegmentSelection(
-      currentPending = tapB.pending,
-      selectedIndex = 0,
-      targetIndex = 2,
-      segmentCount = 3,
-    )
-    assertTrue(tapC.shouldDispatchSelect)
-    assertEquals(GlassSegmentPendingRelease(targetIndex = 2, baseSelectedIndex = 0), tapC.pending)
-
-    // Once React commits the pending target B(1), pending clears cleanly.
-    assertEquals(
-      null,
-      reconcileGlassSegmentPendingRelease(tapB.pending, selectedIndex = 1, segmentCount = 3),
-    )
-
-    // If React changes to another index C(2) while B(1) is pending, React wins immediately.
-    assertEquals(
-      null,
-      reconcileGlassSegmentPendingRelease(tapB.pending, selectedIndex = 2, segmentCount = 3),
-    )
-
-    // Shrinking options drops out-of-range pending releases safely.
-    assertEquals(
-      null,
-      reconcileGlassSegmentPendingRelease(tapC.pending, selectedIndex = 0, segmentCount = 2),
-    )
-
-    // Tapping the already-settled segment with no pending release is a no-op.
-    val tapSame = resolveGlassSegmentSelection(
-      currentPending = null,
-      selectedIndex = 0,
-      targetIndex = 0,
-      segmentCount = 3,
-    )
-    assertFalse(tapSame.shouldDispatchSelect)
-    assertEquals(null, tapSame.pending)
+    assertEquals(pending, reconcile(selectedIndex = 0))
+    assertEquals(null, reconcile(selectedIndex = 1))
+    assertEquals(null, reconcile(selectedIndex = 2))
+    assertEquals(null, reconcile(selectedIndex = 0, segmentCount = 1))
   }
 
   @Test

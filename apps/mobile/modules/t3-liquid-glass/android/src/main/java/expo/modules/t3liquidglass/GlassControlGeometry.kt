@@ -82,11 +82,6 @@ data class GlassSegmentPendingRelease(
   val baseSelectedIndex: Int,
 )
 
-data class GlassSegmentSelectionUpdate(
-  val pending: GlassSegmentPendingRelease?,
-  val shouldDispatchSelect: Boolean,
-)
-
 /**
  * Reconcile a pending segment release against React's latest `selectedIndex`.
  * Holds `targetIndex` while React still reports `baseSelectedIndex`, and clears it
@@ -103,42 +98,6 @@ fun reconcileGlassSegmentPendingRelease(
   if (clampedSelected == pending.targetIndex) return null
   if (clampedSelected != pending.baseSelectedIndex) return null
   return pending
-}
-
-/**
- * Resolve a segment tap, drag release, or accessibility click against React's latest committed
- * index and any pending release so rapid A->B->A changes are never swallowed while JS is busy.
- */
-fun resolveGlassSegmentSelection(
-  currentPending: GlassSegmentPendingRelease?,
-  selectedIndex: Int,
-  targetIndex: Int,
-  segmentCount: Int,
-): GlassSegmentSelectionUpdate {
-  if (segmentCount <= 0) {
-    return GlassSegmentSelectionUpdate(pending = null, shouldDispatchSelect = false)
-  }
-  val clampedSelected = selectedIndex.coerceIn(0, segmentCount - 1)
-  val clampedTarget = targetIndex.coerceIn(0, segmentCount - 1)
-  val activePending = reconcileGlassSegmentPendingRelease(
-    pending = currentPending,
-    selectedIndex = clampedSelected,
-    segmentCount = segmentCount,
-  )
-  val effectiveSelected = activePending?.targetIndex ?: clampedSelected
-  val shouldDispatch = clampedTarget != effectiveSelected
-  val nextPending = if (clampedTarget == clampedSelected) {
-    null
-  } else {
-    GlassSegmentPendingRelease(
-      targetIndex = clampedTarget,
-      baseSelectedIndex = clampedSelected,
-    )
-  }
-  return GlassSegmentSelectionUpdate(
-    pending = nextPending,
-    shouldDispatchSelect = shouldDispatch,
-  )
 }
 
 /** Relative movement avoids jumping when a switch is grabbed away from its thumb center. */
