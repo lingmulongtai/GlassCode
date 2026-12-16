@@ -89,6 +89,7 @@ import {
 } from "../keyboard/hardwareKeyboardCommands";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
 import { resolveDraftProjectSelection } from "./new-task-project-selection";
+import { pickNewChatGreeting } from "./newChatGreeting";
 import {
   resolveNewTaskBranchLabel,
   resolveNewTaskWorkspaceLabel,
@@ -174,6 +175,16 @@ export function NewTaskDraftScreen(props: {
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
+  const greetingKey = props.draftId ?? creationMetadata.threadId;
+  const [greetingState, setGreetingState] = useState<{
+    readonly key: string;
+    readonly line: string;
+  } | null>(() =>
+    flow.isScratchDraft ? { key: greetingKey, line: pickNewChatGreeting(greetingKey) } : null,
+  );
+  if (flow.isScratchDraft && greetingState?.key !== greetingKey) {
+    setGreetingState({ key: greetingKey, line: pickNewChatGreeting(greetingKey) });
+  }
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const goBack = useWorkspaceBackNavigation();
@@ -808,10 +819,13 @@ export function NewTaskDraftScreen(props: {
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
   const hero = flow.isScratchDraft ? (
     <View className="items-center gap-2 px-6" testID="new-task-hero">
-      <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-        <T>What should we work on?</T>
+      <Text
+        className="text-center text-2xl font-t3-medium tracking-tight text-foreground"
+        numberOfLines={2}
+      >
+        {greetingState ? m(greetingState.line) : ""}
       </Text>
-      <View className="flex-row flex-wrap items-center justify-center gap-x-1">
+      <View className="flex-row flex-wrap items-center justify-center gap-x-1 opacity-75">
         <ComposerInlineControl
           accessibilityHint={gt("Opens the project picker")}
           accessibilityLabel={gt("No project")}
@@ -1045,7 +1059,11 @@ export function NewTaskDraftScreen(props: {
 
   if (!flow.selectedModel) {
     return (
-      <ThreadScreenFallback header={<AppBar title={gt("New thread")} onBack={goBack} />}>
+      <ThreadScreenFallback
+        header={
+          <AppBar title={flow.isScratchDraft ? gt("New chat") : gt("New thread")} onBack={goBack} />
+        }
+      >
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
           <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
             {environmentControl}
@@ -1094,7 +1112,12 @@ export function NewTaskDraftScreen(props: {
       <ThreadScreenBinding
         environmentId={selectedProject.environmentId}
         header={
-          <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
+          <DraftThreadHeader
+            thread={thread}
+            project={selectedProject}
+            cwd={flow.workspaceCwd}
+            isScratch={flow.isScratchDraft}
+          />
         }
         draftMode={{
           content: heroViewport,

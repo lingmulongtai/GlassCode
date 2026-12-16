@@ -15,9 +15,29 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
+import { AppBar } from "../../components/ui/AppBar";
+import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadHeader } from "./ThreadHeader";
 
 export function DraftThreadHeader(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly project: EnvironmentProject;
+  readonly cwd: string | null;
+  readonly isScratch?: boolean;
+}) {
+  if (props.isScratch) {
+    return <ScratchDraftThreadHeader />;
+  }
+  return <ProjectDraftThreadHeader thread={props.thread} project={props.project} cwd={props.cwd} />;
+}
+
+function ScratchDraftThreadHeader() {
+  const gt = useGT();
+  const goBack = useWorkspaceBackNavigation();
+  return <AppBar title={gt("New chat")} subtitle="" onBackToList={goBack} hideBottomBorder />;
+}
+
+function ProjectDraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject;
   readonly cwd: string | null;
