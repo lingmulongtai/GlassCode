@@ -897,6 +897,8 @@ private fun GlassSegmentedComposable(
         awaitEachGesture {
           val down = awaitFirstDown(requireUnconsumed = false)
           if (latestLabels.isEmpty()) return@awaitEachGesture
+          // Claim the touch at once: one fast move event is enough for the page swipe to take it.
+          hostView.parent?.requestDisallowInterceptTouchEvent(true)
           val inset = 2.dp.toPx()
           fun fingerSegmentPos(x: Float): Float {
             val trackWidth = (size.width - 2f * inset).coerceAtLeast(1f)
@@ -935,7 +937,6 @@ private fun GlassSegmentedComposable(
               }
               if (event == null) {
                 isScrubbing = true
-                hostView.parent?.requestDisallowInterceptTouchEvent(true)
                 grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
                 val startPos = if (!startedOnActive && !hasMovedHorizontally) {
                   tappedIdx.toFloat()
@@ -975,14 +976,13 @@ private fun GlassSegmentedComposable(
               if (dx > 2.dp.toPx()) {
                 hasMovedHorizontally = true
               }
-              if (!isScrubbing && dy > viewConfiguration.touchSlop * 1.5f && dy > dx * 1.5f) {
+              if (!isScrubbing && dy > viewConfiguration.touchSlop && dy > dx) {
                 break
               }
               val startScrubThreshold =
                 if (startedOnActive) 2.dp.toPx() else viewConfiguration.touchSlop * 0.45f
               if (!isScrubbing && dx > startScrubThreshold && (startedOnActive || dx > dy)) {
                 isScrubbing = true
-                hostView.parent?.requestDisallowInterceptTouchEvent(true)
                 grabOffset = if (startedOnActive) latestLogical - previousFingerPos else 0f
                 dragVelocity.clear()
               }
