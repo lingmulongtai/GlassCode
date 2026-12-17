@@ -14,9 +14,19 @@ import type { ThreadFeedActivity, ThreadFeedEntry } from "../../lib/threadActivi
 export type FloatingWorkingPhase =
   | "thinking"
   | "searching"
-  | "running-command"
-  | "editing"
+  | "web-searching"
+  | "reading"
   | "planning"
+  | "editing"
+  | "running-command"
+  | "testing"
+  | "building"
+  | "git"
+  | "browsing"
+  | "using-device"
+  | "subagents"
+  | "compacting"
+  | "replying"
   | "working";
 
 export interface FloatingStatusAction {
@@ -125,7 +135,75 @@ const EDITING_TOOL_TOKENS = new Set([
   "insertfile",
 ]);
 
-const SEARCHING_TOOL_TOKENS = new Set([
+const SUBAGENT_TOOL_TOKENS = new Set([
+  "delegatetask",
+  "invokesubagent",
+  "definesubagent",
+  "managesubagents",
+  "swarm",
+  "runworkflow",
+  "agent",
+  "spawnagent",
+  "taskstatus",
+  "taskcancel",
+  "backgroundwait",
+  "sendmessage",
+  "subagent",
+]);
+
+const BROWSER_TOOL_TOKENS = new Set([
+  "htmlpreview",
+  "htmlrender",
+  "browser",
+  "browseropen",
+  "playwright",
+  "navigate",
+  "openurl",
+  "clickelement",
+]);
+
+const DEVICE_TOOL_TOKENS = new Set([
+  "cuarepl",
+  "computeruse",
+  "cuadriver",
+  "agentdevice",
+  "devicelist",
+  "deviceopen",
+  "deviceclose",
+  "devicescreenshot",
+]);
+
+const GIT_TOOL_TOKENS = new Set([
+  "linkpullrequest",
+  "linkpullrequests",
+  "unlinkpullrequest",
+  "unlinkpullrequests",
+  "listthreadpullrequests",
+  "watchpullrequest",
+  "unwatchpullrequest",
+  "writepullrequestguides",
+  "readpullrequestguide",
+  "pullrequestread",
+  "pullrequestlist",
+  "pullrequestcreate",
+  "pullrequestupdate",
+  "pullrequestrespond",
+  "pullrequestmerge",
+  "pullrequestreview",
+  "pullrequestsearch",
+  "listissues",
+  "readissue",
+  "createissue",
+  "commentonissue",
+  "setissuestate",
+  "linkissue",
+  "unlinkissue",
+  "listthreadissues",
+  "cilogs",
+  "cirerun",
+]);
+
+const WEB_SEARCH_TOOL_TOKENS = new Set([
   "websearch",
   "searchweb",
   "webfetch",
@@ -133,17 +211,10 @@ const SEARCHING_TOOL_TOKENS = new Set([
   "fetchurl",
   "readurl",
   "readurlcontent",
-  "grep",
-  "grepsearch",
-  "ripgrep",
-  "rg",
-  "glob",
-  "find",
-  "findbyname",
-  "findfiles",
-  "filesearch",
-  "codesearch",
-  "search",
+  "httpget",
+]);
+
+const READING_TOOL_TOKENS = new Set([
   "read",
   "readfile",
   "viewfile",
@@ -155,10 +226,48 @@ const SEARCHING_TOOL_TOKENS = new Set([
   "cat",
   "readresource",
   "listresources",
-  "toolsearch",
   "imageview",
   "readterminal",
+  "fileread",
 ]);
+
+const SEARCHING_TOOL_TOKENS = new Set([
+  "grep",
+  "grepsearch",
+  "ripgrep",
+  "rg",
+  "glob",
+  "find",
+  "findbyname",
+  "findfiles",
+  "filesearch",
+  "codesearch",
+  "search",
+  "toolsearch",
+]);
+
+const TESTING_COMMAND_PATTERN =
+  /\b(?:vitest|jest|pytest|mocha|ava|rspec|phpunit|playwright\s+test|karma|cypress|ctest|go\s+test|cargo\s+test|dotnet\s+test|flutter\s+test|swift\s+test|bun\s+test|deno\s+test|(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:test|lint|typecheck|check)|vp(?:\.cmd)?\s+(?:test|lint|check|run\s+(?:test|typecheck|check(?::changed)?|i18n:check))|gradlew(?:\.bat)?\s+[^\n]*test\w*|typecheck|tsc\b[^\n]*--noEmit|oxlint|eslint|check[:-]changed|biome\s+check|ruff\s+check|mypy|pyright|flake8)\b/iu;
+
+const BUILDING_COMMAND_PATTERN =
+  /\b(?:vite\s+build|vp(?:\.cmd)?\s+(?:build|pack|run\s+build)|next\s+build|nuxt\s+build|webpack|esbuild|rollup|tsup|cargo\s+(?:build|check|clippy)|go\s+build|gradlew(?:\.bat)?\s+[^\n]*(?:assemble\w*|bundle\w*|build\w*|compile\w*)|xcodebuild|swift\s+build|flutter\s+build|docker\s+build|expo\s+(?:export|prebuild|run:)|eas\s+build|(?:npm|pnpm|yarn)\s+(?:run\s+build|build|install|ci)|pip\s+install|uv\s+sync|cmake|ninja|make\b)\b/iu;
+
+const GIT_COMMAND_PATTERN = /(?:^|[;&|\n]\s*)(?:git|gh)(?:\.exe)?\s+/iu;
+
+const DEVICE_COMMAND_PATTERN =
+  /(?:^|[;&|\n]\s*)(?:adb|agent-device|xcrun\s+simctl|emulator|idb)(?:\.exe|\.cmd)?\b/iu;
+
+export function classifyCommandWorkingPhase(
+  command: string | null | undefined,
+): FloatingWorkingPhase {
+  const trimmed = command?.trim();
+  if (!trimmed) return "running-command";
+  if (TESTING_COMMAND_PATTERN.test(trimmed)) return "testing";
+  if (BUILDING_COMMAND_PATTERN.test(trimmed)) return "building";
+  if (GIT_COMMAND_PATTERN.test(trimmed)) return "git";
+  if (DEVICE_COMMAND_PATTERN.test(trimmed)) return "using-device";
+  return "running-command";
+}
 
 function normalizeToolLeafToken(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -176,19 +285,60 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function extractWorkEntryCommand(
+  workEntry: WorkLogPresentationEntry,
+  item?: OrchestrationV2TurnItem,
+): string | undefined {
+  if (item?.type === "command_execution" && item.input.trim().length > 0) {
+    return item.input;
+  }
+  if (workEntry.rawCommand?.trim()) return workEntry.rawCommand;
+  if (workEntry.command?.trim()) return workEntry.command;
+  const itemInput = item?.type === "dynamic_tool" ? asRecord(item.input) : undefined;
+  if (typeof itemInput?.command === "string" && itemInput.command.trim().length > 0) {
+    return itemInput.command;
+  }
+  if (typeof itemInput?.CommandLine === "string" && itemInput.CommandLine.trim().length > 0) {
+    return itemInput.CommandLine;
+  }
+  const data = asRecord(workEntry.toolData);
+  const rawInput = asRecord(data?.rawInput) ?? asRecord(data?.input);
+  for (const candidate of [data?.command, rawInput?.command, rawInput?.CommandLine]) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate;
+    }
+  }
+  return workEntry.detail ?? workEntry.toolTitle ?? workEntry.label;
+}
+
 function phaseFromSummaryKind(kind: ToolGroupSummaryKind): FloatingWorkingPhase {
   switch (kind) {
     case "reasoning":
       return "thinking";
+    case "read":
+      return "reading";
     case "search":
+      return "web-searching";
     case "file-search":
     case "code-search":
-    case "read":
       return "searching";
     case "command":
       return "running-command";
     case "edit":
       return "editing";
+    case "browser":
+      return "browsing";
+    case "device":
+      return "using-device";
+    case "pull-request":
+    case "link-pr":
+    case "unlink-pr":
+    case "list-prs":
+    case "watch-pr":
+    case "unwatch-pr":
+      return "git";
+    case "agent-tool":
+      return "subagents";
     default:
       return "working";
   }
@@ -200,10 +350,19 @@ export function classifyWorkEntryWorkingPhase(
 ): FloatingWorkingPhase {
   const itemType = item?.type ?? workEntry.itemType;
   if (itemType === "reasoning") return "thinking";
+  if (itemType === "compaction") return "compacting";
+  if (itemType === "subagent") return "subagents";
   if (itemType === "proposed_plan" || itemType === "todo_list") return "planning";
-  if (itemType === "command_execution") return "running-command";
+  if (itemType === "web_search") return "web-searching";
+  if (itemType === "file_search") return "searching";
   if (itemType === "file_change") return "editing";
-  if (itemType === "file_search" || itemType === "web_search") return "searching";
+  if (itemType === "command_execution") {
+    return classifyCommandWorkingPhase(extractWorkEntryCommand(workEntry, item));
+  }
+
+  const surface = item?.toolSurface ?? workEntry.toolSurface;
+  if (surface === "browser") return "browsing";
+  if (surface === "computer") return "using-device";
 
   const data = asRecord(workEntry.toolData);
   const rawToolName =
@@ -214,9 +373,32 @@ export function classifyWorkEntryWorkingPhase(
         : (workEntry.toolTitle ?? workEntry.label);
   const token = normalizeToolLeafToken(rawToolName);
 
-  // Check planning/todo tools before generic write/edit classification so `TodoWrite` maps to planning.
-  if (token !== null && PLANNING_TOOL_TOKENS.has(token)) {
-    return "planning";
+  if (token !== null) {
+    if (SUBAGENT_TOOL_TOKENS.has(token)) return "subagents";
+    if (BROWSER_TOOL_TOKENS.has(token) || token.startsWith("preview")) return "browsing";
+    if (DEVICE_TOOL_TOKENS.has(token) || token.startsWith("device")) return "using-device";
+    if (GIT_TOOL_TOKENS.has(token) || token.startsWith("pullrequest")) return "git";
+    // Check planning/todo tools before generic write/edit classification so `TodoWrite` maps to planning.
+    if (PLANNING_TOOL_TOKENS.has(token)) return "planning";
+    if (WEB_SEARCH_TOOL_TOKENS.has(token)) return "web-searching";
+    if (READING_TOOL_TOKENS.has(token)) return "reading";
+  }
+
+  const groupAction = toolGroupAction(workEntry);
+  if (groupAction === "browser") return "browsing";
+  if (groupAction === "device") return "using-device";
+  if (
+    groupAction === "link-pr" ||
+    groupAction === "unlink-pr" ||
+    groupAction === "list-prs" ||
+    groupAction === "watch-pr" ||
+    groupAction === "unwatch-pr"
+  ) {
+    return "git";
+  }
+
+  if (workEntry.viewedImagePath !== undefined || workEntry.requestKind === "file-read") {
+    return "reading";
   }
 
   const classified = classifyToolActivity({
@@ -228,25 +410,29 @@ export function classifyWorkEntryWorkingPhase(
       ...(rawToolName ? { toolName: rawToolName } : {}),
     },
   });
-  if (classified === "command") return "running-command";
+  if (classified === "command") {
+    return classifyCommandWorkingPhase(extractWorkEntryCommand(workEntry, item));
+  }
   if (classified === "file_change") return "editing";
-  if (classified === "search" || classified === "read") return "searching";
+  if (classified === "read") return "reading";
+  if (classified === "search") return "searching";
 
   if (token !== null) {
-    if (COMMAND_TOOL_TOKENS.has(token)) return "running-command";
+    if (COMMAND_TOOL_TOKENS.has(token)) {
+      return classifyCommandWorkingPhase(extractWorkEntryCommand(workEntry, item));
+    }
     if (EDITING_TOOL_TOKENS.has(token)) return "editing";
+    if (READING_TOOL_TOKENS.has(token)) return "reading";
     if (SEARCHING_TOOL_TOKENS.has(token)) return "searching";
   }
 
-  const groupAction = toolGroupAction(workEntry);
-  if (groupAction === "command") return "running-command";
+  if (groupAction === "command") {
+    return classifyCommandWorkingPhase(extractWorkEntryCommand(workEntry, item));
+  }
   if (groupAction === "edit") return "editing";
-  if (
-    groupAction === "search" ||
-    groupAction === "file-search" ||
-    groupAction === "code-search" ||
-    groupAction === "read"
-  ) {
+  if (groupAction === "read") return "reading";
+  if (groupAction === "search") return "web-searching";
+  if (groupAction === "file-search" || groupAction === "code-search") {
     return "searching";
   }
 
@@ -277,6 +463,7 @@ export function deriveFloatingWorkingPhase(
   let sawActiveRunWork = false;
   let latestCompletedPhase: FloatingWorkingPhase | null = null;
   let sawAssistantMessageAfterActivity = false;
+  let sawLatestAssistantReply = false;
   for (let i = input.feed.length - 1; i >= 0; i -= 1) {
     const entry = input.feed[i]!;
     const entryRunId = entry.type === "message" ? entry.message.runId : entry.runId;
@@ -311,8 +498,18 @@ export function deriveFloatingWorkingPhase(
 
     if (entry.type === "message" && entry.message.role === "assistant") {
       sawActiveRunWork = true;
+      if (
+        latestCompletedPhase === null &&
+        (entry.message.streaming || entry.message.text.trim().length > 0)
+      ) {
+        sawLatestAssistantReply = true;
+      }
       sawAssistantMessageAfterActivity = true;
     }
+  }
+
+  if (sawLatestAssistantReply) {
+    return "replying";
   }
 
   if (latestCompletedPhase !== null) {
@@ -339,12 +536,32 @@ export function floatingWorkingPhaseLabel(
       return resolve(msg("Thinking…"));
     case "searching":
       return resolve(msg("Searching…", { $context: "agent activity status pill" }));
-    case "running-command":
-      return resolve(msg("Running command…"));
-    case "editing":
-      return resolve(msg("Editing files…"));
+    case "web-searching":
+      return resolve(msg("Searching web…", { $context: "agent activity status pill" }));
+    case "reading":
+      return resolve(msg("Reading files…", { $context: "agent activity status pill" }));
     case "planning":
       return resolve(msg("Planning…"));
+    case "editing":
+      return resolve(msg("Editing files…"));
+    case "running-command":
+      return resolve(msg("Running command…"));
+    case "testing":
+      return resolve(msg("Running tests…", { $context: "agent activity status pill" }));
+    case "building":
+      return resolve(msg("Building…", { $context: "agent activity status pill" }));
+    case "git":
+      return resolve(msg("Syncing Git…", { $context: "agent activity status pill" }));
+    case "browsing":
+      return resolve(msg("Using browser…", { $context: "agent activity status pill" }));
+    case "using-device":
+      return resolve(msg("Using device…", { $context: "agent activity status pill" }));
+    case "subagents":
+      return resolve(msg("Running agents…", { $context: "agent activity status pill" }));
+    case "compacting":
+      return resolve(msg("Compacting…", { $context: "agent activity status pill" }));
+    case "replying":
+      return resolve(msg("Replying…", { $context: "agent activity status pill" }));
     case "working":
       return resolve(msg("Working…", { $context: "agent activity status pill" }));
   }

@@ -1,6 +1,8 @@
 import {
   NodeId,
   PlanId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -14,9 +16,11 @@ import type { ThreadFeedActivity, ThreadFeedEntry } from "../../lib/threadActivi
 import {
   ACTIVITY_PILL_CAT_HEIGHT,
   ACTIVITY_PILL_CAT_WIDTH,
+  classifyCommandWorkingPhase,
   computeActivityPillCatLayout,
   deriveFloatingWorkingPhase,
   floatingWorkingPhaseLabel,
+  type FloatingWorkingPhase,
 } from "./floating-working-status";
 
 const THREAD_ID = ThreadId.make("thread-1");
@@ -154,43 +158,134 @@ describe("deriveFloatingWorkingPhase", () => {
     );
   });
 
-  it("maps web_search, file_search, grep, glob, read and fetch dynamic tools to searching", () => {
-    const searchItems: ReadonlyArray<OrchestrationV2TurnItem> = [
-      { ...baseFields(RUN_2), type: "web_search", patterns: ["agsl android"] },
+  it("separates local search, web search, and file reading into distinct phases", () => {
+    const localSearchItems: ReadonlyArray<OrchestrationV2TurnItem> = [
       { ...baseFields(RUN_2), type: "file_search", pattern: "*.kt" },
       dynamicToolItem("Grep", RUN_2),
       dynamicToolItem("Glob", RUN_2),
-      dynamicToolItem("Read", RUN_2),
-      dynamicToolItem("WebFetch", RUN_2),
-      dynamicToolItem("default_api:read_file", RUN_2),
       dynamicToolItem("mcp__docs__search", RUN_2),
     ];
+    for (const item of localSearchItems) {
+      expect(
+        deriveFloatingWorkingPhase({
+          feed: [group(RUN_2, [makeActivity(item)])],
+          activeRunId: RUN_2,
+          isWorking: true,
+        }),
+        `expected searching for ${item.type}`,
+      ).toBe("searching");
+    }
 
-    for (const item of searchItems) {
-      const phase = deriveFloatingWorkingPhase({
-        feed: [group(RUN_2, [makeActivity(item)])],
-        activeRunId: RUN_2,
-        isWorking: true,
-      });
-      expect(phase, `expected searching for ${item.type}`).toBe("searching");
+    const webSearchItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      { ...baseFields(RUN_2), type: "web_search", patterns: ["agsl android"] },
+      dynamicToolItem("WebFetch", RUN_2),
+      dynamicToolItem("default_api:search_web", RUN_2),
+    ];
+    for (const item of webSearchItems) {
+      expect(
+        deriveFloatingWorkingPhase({
+          feed: [group(RUN_2, [makeActivity(item)])],
+          activeRunId: RUN_2,
+          isWorking: true,
+        }),
+        `expected web-searching for ${item.type}`,
+      ).toBe("web-searching");
+    }
+
+    const readItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      dynamicToolItem("Read", RUN_2),
+      dynamicToolItem("default_api:read_file", RUN_2),
+      dynamicToolItem("view_file", RUN_2),
+      dynamicToolItem("ls", RUN_2),
+    ];
+    for (const item of readItems) {
+      expect(
+        deriveFloatingWorkingPhase({
+          feed: [group(RUN_2, [makeActivity(item)])],
+          activeRunId: RUN_2,
+          isWorking: true,
+        }),
+        `expected reading for ${item.type}`,
+      ).toBe("reading");
     }
   });
 
-  it("maps command_execution and terminal dynamic tools to running-command", () => {
-    const commandItems: ReadonlyArray<OrchestrationV2TurnItem> = [
-      { ...baseFields(RUN_2), type: "command_execution", input: "vp test run" },
-      dynamicToolItem("Bash", RUN_2),
-      dynamicToolItem("run_command", RUN_2),
-      dynamicToolItem("terminal", RUN_2),
+  it("classifies shell commands into testing, building, git, using-device, or running-command", () => {
+    expect(classifyCommandWorkingPhase("vp test run foo.test.ts")).toBe("testing");
+    expect(classifyCommandWorkingPhase("pnpm run typecheck")).toBe("testing");
+    expect(classifyCommandWorkingPhase("node scripts/check-changed.ts")).toBe("testing");
+    expect(classifyCommandWorkingPhase("./gradlew assembleRelease")).toBe("building");
+    expect(classifyCommandWorkingPhase("vite build")).toBe("building");
+    expect(classifyCommandWorkingPhase("pnpm install")).toBe("building");
+    expect(classifyCommandWorkingPhase('git commit -m "fix test"')).toBe("git");
+    expect(classifyCommandWorkingPhase("gh run watch 12345")).toBe("git");
+    expect(classifyCommandWorkingPhase("adb devices")).toBe("using-device");
+    expect(classifyCommandWorkingPhase("node scripts/seed.mjs")).toBe("running-command");
+
+    const commandItems: ReadonlyArray<readonly [OrchestrationV2TurnItem, FloatingWorkingPhase]> = [
+      [{ ...baseFields(RUN_2), type: "command_execution", input: "vp test run" }, "testing"],
+      [{ ...baseFields(RUN_2), type: "command_execution", input: "pnpm build" }, "building"],
+      [{ ...baseFields(RUN_2), type: "command_execution", input: "git status" }, "git"],
+      [{ ...baseFields(RUN_2), type: "command_execution", input: "adb logcat" }, "using-device"],
+      [{ ...baseFields(RUN_2), type: "command_execution", input: "echo hello" }, "running-command"],
+      [dynamicToolItem("Bash", RUN_2, "running", { command: "pytest tests/" }), "testing"],
+      [dynamicToolItem("run_command", RUN_2), "running-command"],
+      [dynamicToolItem("terminal", RUN_2), "running-command"],
     ];
 
-    for (const item of commandItems) {
+    for (const [item, expected] of commandItems) {
       const phase = deriveFloatingWorkingPhase({
         feed: [group(RUN_2, [makeActivity(item)])],
         activeRunId: RUN_2,
         isWorking: true,
       });
-      expect(phase, `expected running-command for ${item.type}`).toBe("running-command");
+      expect(phase, `expected ${expected} for ${item.type}`).toBe(expected);
+    }
+  });
+
+  it("maps browser, device, git/PR, subagent, and compaction items to dedicated phases", () => {
+    const cases: ReadonlyArray<readonly [OrchestrationV2TurnItem, FloatingWorkingPhase]> = [
+      [dynamicToolItem("preview_open", RUN_2), "browsing"],
+      [dynamicToolItem("html_preview", RUN_2), "browsing"],
+      [dynamicToolItem("device_open", RUN_2), "using-device"],
+      [dynamicToolItem("cua_repl", RUN_2), "using-device"],
+      [dynamicToolItem("pull_request_create", RUN_2), "git"],
+      [dynamicToolItem("ci_logs", RUN_2), "git"],
+      [dynamicToolItem("delegate_task", RUN_2), "subagents"],
+      [dynamicToolItem("invoke_subagent", RUN_2), "subagents"],
+      [
+        {
+          ...baseFields(RUN_2),
+          type: "subagent",
+          subagentId: NodeId.make("sub-1"),
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          childThreadId: null,
+          prompt: "Inspect files",
+          result: null,
+        },
+        "subagents",
+      ],
+      [
+        {
+          ...baseFields(RUN_2),
+          type: "compaction",
+          driver: ProviderDriverKind.make("claudeAgent"),
+        },
+        "compacting",
+      ],
+    ];
+
+    for (const [item, expected] of cases) {
+      expect(
+        deriveFloatingWorkingPhase({
+          feed: [group(RUN_2, [makeActivity(item)])],
+          activeRunId: RUN_2,
+          isWorking: true,
+        }),
+        `expected ${expected} for ${item.type}`,
+      ).toBe(expected);
     }
   });
 
@@ -263,7 +358,7 @@ describe("deriveFloatingWorkingPhase", () => {
     ).toBe("searching");
   });
 
-  it("falls back to working for unknown tools or streaming assistant text, holds the latest tool phase between calls, and shows thinking before active work begins", () => {
+  it("falls back to working for unknown tools, shows replying for streaming assistant text, holds the latest tool phase between calls, and shows thinking before active work begins", () => {
     expect(
       deriveFloatingWorkingPhase({
         feed: [group(RUN_2, [makeActivity(dynamicToolItem("custom_mcp_action", RUN_2))])],
@@ -289,7 +384,7 @@ describe("deriveFloatingWorkingPhase", () => {
       }),
     ).toBe("running-command");
 
-    // Once the assistant begins streaming its response after tools finish, settle back to working.
+    // Once the assistant begins streaming its response after tools finish, switch to replying.
     expect(
       deriveFloatingWorkingPhase({
         feed: [
@@ -318,7 +413,7 @@ describe("deriveFloatingWorkingPhase", () => {
         activeRunId: RUN_2,
         isWorking: true,
       }),
-    ).toBe("working");
+    ).toBe("replying");
 
     expect(
       deriveFloatingWorkingPhase({
@@ -427,9 +522,19 @@ describe("floatingWorkingPhaseLabel", () => {
   it("returns localized labels for every phase", () => {
     expect(floatingWorkingPhaseLabel("thinking")).toBe("Thinking…");
     expect(floatingWorkingPhaseLabel("searching")).toBe("Searching…");
-    expect(floatingWorkingPhaseLabel("running-command")).toBe("Running command…");
-    expect(floatingWorkingPhaseLabel("editing")).toBe("Editing files…");
+    expect(floatingWorkingPhaseLabel("web-searching")).toBe("Searching web…");
+    expect(floatingWorkingPhaseLabel("reading")).toBe("Reading files…");
     expect(floatingWorkingPhaseLabel("planning")).toBe("Planning…");
+    expect(floatingWorkingPhaseLabel("editing")).toBe("Editing files…");
+    expect(floatingWorkingPhaseLabel("running-command")).toBe("Running command…");
+    expect(floatingWorkingPhaseLabel("testing")).toBe("Running tests…");
+    expect(floatingWorkingPhaseLabel("building")).toBe("Building…");
+    expect(floatingWorkingPhaseLabel("git")).toBe("Syncing Git…");
+    expect(floatingWorkingPhaseLabel("browsing")).toBe("Using browser…");
+    expect(floatingWorkingPhaseLabel("using-device")).toBe("Using device…");
+    expect(floatingWorkingPhaseLabel("subagents")).toBe("Running agents…");
+    expect(floatingWorkingPhaseLabel("compacting")).toBe("Compacting…");
+    expect(floatingWorkingPhaseLabel("replying")).toBe("Replying…");
     expect(floatingWorkingPhaseLabel("working")).toBe("Working…");
   });
 });
