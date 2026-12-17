@@ -64,20 +64,70 @@ export const ACTIVITY_PILL_FALLBACK_PALETTES: Record<
     solid: "#1E2128",
     rim: "rgba(255, 255, 255, 0.38)",
   },
+  "web-searching": {
+    stops: ["#081124", "#124894", "#2292D8"],
+    solid: "#0E2448",
+    rim: "rgba(255, 255, 255, 0.36)",
+  },
+  reading: {
+    stops: ["#0C111E", "#224B84", "#5463A6"],
+    solid: "#162440",
+    rim: "rgba(255, 255, 255, 0.36)",
+  },
   planning: {
     stops: ["#0E56B2", "#263156", "#B82434"],
     solid: "#1D325E",
     rim: "rgba(255, 255, 255, 0.36)",
+  },
+  editing: {
+    stops: ["#140D1E", "#9C4836", "#842E80"],
+    solid: "#2A1833",
+    rim: "rgba(255, 255, 255, 0.34)",
   },
   "running-command": {
     stops: ["#0A1014", "#12564A", "#197080"],
     solid: "#0F292B",
     rim: "rgba(255, 255, 255, 0.32)",
   },
-  editing: {
-    stops: ["#140D1E", "#9C4836", "#842E80"],
-    solid: "#2A1833",
+  testing: {
+    stops: ["#09130D", "#2E7A32", "#1A7C62"],
+    solid: "#122C1D",
     rim: "rgba(255, 255, 255, 0.34)",
+  },
+  building: {
+    stops: ["#160E09", "#9A4A1A", "#C47D24"],
+    solid: "#2D1A0E",
+    rim: "rgba(255, 255, 255, 0.34)",
+  },
+  git: {
+    stops: ["#172236", "#392634", "#B84226"],
+    solid: "#2A1F2A",
+    rim: "rgba(255, 255, 255, 0.34)",
+  },
+  browsing: {
+    stops: ["#0C1D42", "#1A5AA8", "#128496"],
+    solid: "#112D4E",
+    rim: "rgba(255, 255, 255, 0.35)",
+  },
+  "using-device": {
+    stops: ["#150E2A", "#362B8A", "#9E2478"],
+    solid: "#241845",
+    rim: "rgba(255, 255, 255, 0.36)",
+  },
+  subagents: {
+    stops: ["#140C24", "#582C9A", "#2C78B8"],
+    solid: "#22163D",
+    rim: "rgba(255, 255, 255, 0.36)",
+  },
+  compacting: {
+    stops: ["#0E101C", "#3E4775", "#6B679E"],
+    solid: "#1C2038",
+    rim: "rgba(255, 255, 255, 0.35)",
+  },
+  replying: {
+    stops: ["#0A1224", "#1F589E", "#488EC4"],
+    solid: "#122746",
+    rim: "rgba(255, 255, 255, 0.36)",
   },
   working: {
     stops: ["#0C101C", "#223A70", "#4A3680"],

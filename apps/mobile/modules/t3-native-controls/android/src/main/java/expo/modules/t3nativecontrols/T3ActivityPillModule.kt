@@ -29,8 +29,11 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.views.ExpoView
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 class T3ActivityPillModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -38,7 +41,7 @@ class T3ActivityPillModule : Module() {
 
     View(T3ActivityPillView::class) {
       Prop("phase") { view: T3ActivityPillView, value: String? ->
-        view.setPhase(value ?: PHASE_WORKING)
+        view.setPhase(value ?: ActivityPillVisuals.PHASE_WORKING)
       }
       Prop("cornerRadius") { view: T3ActivityPillView, value: Float? ->
         if (value != null && value.isFinite()) {
@@ -56,9 +59,472 @@ class T3ActivityPillModule : Module() {
       }
     }
   }
+}
+
+internal data class ActivityPillPhaseSpec(
+  val bgTopLab: FloatArray,
+  val bgBottomLab: FloatArray,
+  val colorALab: FloatArray,
+  val colorBLab: FloatArray,
+  val colorCLab: FloatArray,
+  val colorDLab: FloatArray,
+  val wAurora: Float,
+  val wSmoke: Float,
+  val wSplit: Float,
+  val wScan: Float,
+  val speed: Float,
+  val glowIntensity: Float,
+  val rightEndGlow: Float,
+  val scanDirection: Float,
+  val splitSeamBoost: Float,
+)
+
+/**
+ * Pure Kotlin perceptual OKLab color conversion and interruptible exponential smoothing for all
+ * activity pill phases. Runs with zero heap allocations per frame on the UI thread.
+ */
+internal object ActivityPillVisuals {
+  const val PHASE_WORKING = "working"
+  const val SMOOTH_TAU_SEC = 0.24f
+  const val SETTLE_EPSILON = 0.002f
+
+  fun srgbToLinear(c: Float): Float {
+    val clamped = c.coerceIn(0f, 1f)
+    return if (clamped <= 0.04045f) {
+      clamped / 12.92f
+    } else {
+      ((clamped + 0.055f) / 1.055f).toDouble().pow(2.4).toFloat()
+    }
+  }
+
+  fun linearToSrgb(c: Float): Float {
+    val clamped = c.coerceIn(0f, 1f)
+    return if (clamped <= 0.0031308f) {
+      12.92f * clamped
+    } else {
+      (1.055 * clamped.toDouble().pow(1.0 / 2.4) - 0.055).toFloat().coerceIn(0f, 1f)
+    }
+  }
+
+  fun srgbToOklab(r: Float, g: Float, b: Float): FloatArray {
+    val lr = srgbToLinear(r)
+    val lg = srgbToLinear(g)
+    val lb = srgbToLinear(b)
+
+    val l = 0.4122214708f * lr + 0.5363325363f * lg + 0.0514459929f * lb
+    val m = 0.2119034982f * lr + 0.6806995451f * lg + 0.1073969566f * lb
+    val s = 0.0883024619f * lr + 0.2817188376f * lg + 0.6299787005f * lb
+
+    val lCbrt = Math.cbrt(l.toDouble()).toFloat()
+    val mCbrt = Math.cbrt(m.toDouble()).toFloat()
+    val sCbrt = Math.cbrt(s.toDouble()).toFloat()
+
+    return floatArrayOf(
+      0.2104542553f * lCbrt + 0.7936177850f * mCbrt - 0.0040720468f * sCbrt,
+      1.9779984951f * lCbrt - 2.4285922050f * mCbrt + 0.4505937099f * sCbrt,
+      0.0259040371f * lCbrt + 0.7827717662f * mCbrt - 0.8086757660f * sCbrt,
+    )
+  }
+
+  fun oklabToSrgbInto(lab: FloatArray, out: FloatArray) {
+    val bigL = lab[0]
+    val a = lab[1]
+    val b = lab[2]
+
+    val lPrime = bigL + 0.3963377774f * a + 0.2158037573f * b
+    val mPrime = bigL - 0.1055613458f * a - 0.0638541728f * b
+    val sPrime = bigL - 0.0894841775f * a - 1.2914855480f * b
+
+    val l = lPrime * lPrime * lPrime
+    val m = mPrime * mPrime * mPrime
+    val s = sPrime * sPrime * sPrime
+
+    val lr = +4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s
+    val lg = -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s
+    val lb = -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s
+
+    out[0] = linearToSrgb(lr)
+    out[1] = linearToSrgb(lg)
+    out[2] = linearToSrgb(lb)
+  }
+
+  private fun lab(r: Float, g: Float, b: Float): FloatArray = srgbToOklab(r, g, b)
+
+  private val SPEC_THINKING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.032f, 0.042f, 0.088f),
+    bgBottomLab = lab(0.055f, 0.078f, 0.148f),
+    colorALab = lab(0.98f, 0.46f, 0.14f),
+    colorBLab = lab(0.18f, 0.86f, 0.48f),
+    colorCLab = lab(0.12f, 0.78f, 0.96f),
+    colorDLab = lab(0.60f, 0.30f, 0.96f),
+    wAurora = 1f, wSmoke = 0f, wSplit = 0f, wScan = 0f,
+    speed = 1.0f, glowIntensity = 0.82f, rightEndGlow = 0.14f, scanDirection = 0f, splitSeamBoost = 0.24f,
+  )
+
+  private val SPEC_SEARCHING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.045f, 0.050f, 0.062f),
+    bgBottomLab = lab(0.068f, 0.074f, 0.090f),
+    colorALab = lab(0.24f, 0.26f, 0.30f),
+    colorBLab = lab(0.32f, 0.35f, 0.40f),
+    colorCLab = lab(0.56f, 0.59f, 0.65f),
+    colorDLab = lab(0.76f, 0.80f, 0.86f),
+    wAurora = 0f, wSmoke = 1f, wSplit = 0f, wScan = 0f,
+    speed = 0.95f, glowIntensity = 0.85f, rightEndGlow = 0.42f, scanDirection = 0f, splitSeamBoost = 0.20f,
+  )
+
+  private val SPEC_WEB_SEARCHING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.028f, 0.056f, 0.118f),
+    bgBottomLab = lab(0.048f, 0.102f, 0.205f),
+    colorALab = lab(0.10f, 0.42f, 0.86f),
+    colorBLab = lab(0.08f, 0.66f, 0.96f),
+    colorCLab = lab(0.32f, 0.82f, 0.98f),
+    colorDLab = lab(0.72f, 0.93f, 1.00f),
+    wAurora = 0f, wSmoke = 1f, wSplit = 0f, wScan = 0f,
+    speed = 1.10f, glowIntensity = 0.82f, rightEndGlow = 0.32f, scanDirection = 0f, splitSeamBoost = 0.24f,
+  )
+
+  private val SPEC_READING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.040f, 0.052f, 0.092f),
+    bgBottomLab = lab(0.072f, 0.095f, 0.162f),
+    colorALab = lab(0.22f, 0.54f, 0.88f),
+    colorBLab = lab(0.46f, 0.72f, 0.98f),
+    colorCLab = lab(0.62f, 0.66f, 0.96f),
+    colorDLab = lab(0.84f, 0.90f, 1.00f),
+    wAurora = 0f, wSmoke = 0f, wSplit = 0f, wScan = 1f,
+    speed = 1.0f, glowIntensity = 0.78f, rightEndGlow = 0.18f, scanDirection = 1f, splitSeamBoost = 0.20f,
+  )
+
+  private val SPEC_PLANNING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.036f, 0.044f, 0.095f),
+    bgBottomLab = lab(0.062f, 0.075f, 0.145f),
+    colorALab = lab(0.05f, 0.20f, 0.66f),
+    colorBLab = lab(0.08f, 0.68f, 0.92f),
+    colorCLab = lab(0.52f, 0.06f, 0.14f),
+    colorDLab = lab(0.92f, 0.18f, 0.24f),
+    wAurora = 0f, wSmoke = 0f, wSplit = 1f, wScan = 0f,
+    speed = 1.0f, glowIntensity = 0.86f, rightEndGlow = 0.14f, scanDirection = 0f, splitSeamBoost = 0.34f,
+  )
+
+  private val SPEC_EDITING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.058f, 0.038f, 0.085f),
+    bgBottomLab = lab(0.110f, 0.065f, 0.140f),
+    colorALab = lab(0.95f, 0.54f, 0.18f),
+    colorBLab = lab(0.92f, 0.34f, 0.44f),
+    colorCLab = lab(0.82f, 0.26f, 0.68f),
+    colorDLab = lab(0.56f, 0.32f, 0.92f),
+    wAurora = 1f, wSmoke = 0f, wSplit = 0f, wScan = 0f,
+    speed = 0.92f, glowIntensity = 0.78f, rightEndGlow = 0.15f, scanDirection = 0f, splitSeamBoost = 0.22f,
+  )
+
+  private val SPEC_RUNNING_COMMAND = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.032f, 0.048f, 0.058f),
+    bgBottomLab = lab(0.055f, 0.105f, 0.115f),
+    colorALab = lab(0.08f, 0.76f, 0.52f),
+    colorBLab = lab(0.10f, 0.70f, 0.78f),
+    colorCLab = lab(0.16f, 0.64f, 0.88f),
+    colorDLab = lab(0.42f, 0.90f, 0.68f),
+    wAurora = 1f, wSmoke = 0f, wSplit = 0f, wScan = 0f,
+    speed = 1.08f, glowIntensity = 0.76f, rightEndGlow = 0.14f, scanDirection = 0f, splitSeamBoost = 0.22f,
+  )
+
+  private val SPEC_TESTING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.030f, 0.056f, 0.044f),
+    bgBottomLab = lab(0.054f, 0.116f, 0.082f),
+    colorALab = lab(0.42f, 0.88f, 0.22f),
+    colorBLab = lab(0.14f, 0.84f, 0.48f),
+    colorCLab = lab(0.16f, 0.80f, 0.72f),
+    colorDLab = lab(0.68f, 0.95f, 0.36f),
+    wAurora = 1f, wSmoke = 0f, wSplit = 0f, wScan = 0f,
+    speed = 1.24f, glowIntensity = 0.80f, rightEndGlow = 0.16f, scanDirection = 0f, splitSeamBoost = 0.24f,
+  )
+
+  private val SPEC_BUILDING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.064f, 0.044f, 0.030f),
+    bgBottomLab = lab(0.128f, 0.080f, 0.046f),
+    colorALab = lab(0.88f, 0.38f, 0.12f),
+    colorBLab = lab(0.96f, 0.62f, 0.16f),
+    colorCLab = lab(0.98f, 0.78f, 0.28f),
+    colorDLab = lab(0.94f, 0.48f, 0.22f),
+    wAurora = 1f, wSmoke = 0f, wSplit = 0f, wScan = 0f,
+    speed = 1.12f, glowIntensity = 0.80f, rightEndGlow = 0.16f, scanDirection = 0f, splitSeamBoost = 0.24f,
+  )
+
+  private val SPEC_GIT = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.050f, 0.044f, 0.058f),
+    bgBottomLab = lab(0.095f, 0.068f, 0.088f),
+    colorALab = lab(0.14f, 0.22f, 0.36f),
+    colorBLab = lab(0.28f, 0.44f, 0.64f),
+    colorCLab = lab(0.76f, 0.24f, 0.16f),
+    colorDLab = lab(0.96f, 0.44f, 0.24f),
+    wAurora = 0f, wSmoke = 0f, wSplit = 1f, wScan = 0f,
+    speed = 0.95f, glowIntensity = 0.82f, rightEndGlow = 0.16f, scanDirection = 0f, splitSeamBoost = 0.30f,
+  )
+
+  private val SPEC_BROWSING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.030f, 0.052f, 0.105f),
+    bgBottomLab = lab(0.055f, 0.105f, 0.185f),
+    colorALab = lab(0.10f, 0.32f, 0.76f),
+    colorBLab = lab(0.20f, 0.58f, 0.96f),
+    colorCLab = lab(0.06f, 0.56f, 0.68f),
+    colorDLab = lab(0.22f, 0.86f, 0.88f),
+    wAurora = 0f, wSmoke = 0f, wSplit = 1f, wScan = 0f,
+    speed = 1.05f, glowIntensity = 0.82f, rightEndGlow = 0.18f, scanDirection = 0f, splitSeamBoost = 0.32f,
+  )
+
+  private val SPEC_USING_DEVICE = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.052f, 0.036f, 0.096f),
+    bgBottomLab = lab(0.092f, 0.058f, 0.165f),
+    colorALab = lab(0.22f, 0.18f, 0.68f),
+    colorBLab = lab(0.40f, 0.34f, 0.94f),
+    colorCLab = lab(0.68f, 0.14f, 0.56f),
+    colorDLab = lab(0.94f, 0.28f, 0.74f),
+    wAurora = 0f, wSmoke = 0f, wSplit = 1f, wScan = 0f,
+    speed = 1.08f, glowIntensity = 0.84f, rightEndGlow = 0.18f, scanDirection = 0f, splitSeamBoost = 0.32f,
+  )
+
+  private val SPEC_SUBAGENTS = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.050f, 0.034f, 0.098f),
+    bgBottomLab = lab(0.092f, 0.062f, 0.175f),
+    colorALab = lab(0.46f, 0.24f, 0.86f),
+    colorBLab = lab(0.74f, 0.32f, 0.92f),
+    colorCLab = lab(0.22f, 0.72f, 0.96f),
+    colorDLab = lab(0.84f, 0.62f, 1.00f),
+    wAurora = 0f, wSmoke = 1f, wSplit = 0f, wScan = 0f,
+    speed = 1.15f, glowIntensity = 0.82f, rightEndGlow = 0.26f, scanDirection = 0f, splitSeamBoost = 0.26f,
+  )
+
+  private val SPEC_COMPACTING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.044f, 0.046f, 0.078f),
+    bgBottomLab = lab(0.080f, 0.086f, 0.138f),
+    colorALab = lab(0.38f, 0.44f, 0.68f),
+    colorBLab = lab(0.56f, 0.52f, 0.86f),
+    colorCLab = lab(0.68f, 0.74f, 0.92f),
+    colorDLab = lab(0.88f, 0.90f, 0.98f),
+    wAurora = 0f, wSmoke = 0f, wSplit = 0f, wScan = 1f,
+    speed = 1.05f, glowIntensity = 0.78f, rightEndGlow = 0.16f, scanDirection = -1f, splitSeamBoost = 0.20f,
+  )
+
+  private val SPEC_REPLYING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.030f, 0.048f, 0.096f),
+    bgBottomLab = lab(0.056f, 0.096f, 0.178f),
+    colorALab = lab(0.22f, 0.56f, 0.96f),
+    colorBLab = lab(0.32f, 0.80f, 0.98f),
+    colorCLab = lab(0.64f, 0.88f, 1.00f),
+    colorDLab = lab(0.52f, 0.66f, 0.98f),
+    wAurora = 1f, wSmoke = 0f, wSplit = 0f, wScan = 0f,
+    speed = 0.88f, glowIntensity = 0.74f, rightEndGlow = 0.20f, scanDirection = 0f, splitSeamBoost = 0.22f,
+  )
+
+  private val SPEC_WORKING = ActivityPillPhaseSpec(
+    bgTopLab = lab(0.040f, 0.050f, 0.088f),
+    bgBottomLab = lab(0.075f, 0.105f, 0.175f),
+    colorALab = lab(0.18f, 0.44f, 0.82f),
+    colorBLab = lab(0.34f, 0.40f, 0.84f),
+    colorCLab = lab(0.48f, 0.34f, 0.82f),
+    colorDLab = lab(0.64f, 0.68f, 0.94f),
+    wAurora = 0f, wSmoke = 1f, wSplit = 0f, wScan = 0f,
+    speed = 0.85f, glowIntensity = 0.68f, rightEndGlow = 0.16f, scanDirection = 0f, splitSeamBoost = 0.20f,
+  )
+
+  val ALL_PHASE_NAMES: List<String> = listOf(
+    "thinking",
+    "searching",
+    "web-searching",
+    "reading",
+    "planning",
+    "editing",
+    "running-command",
+    "testing",
+    "building",
+    "git",
+    "browsing",
+    "using-device",
+    "subagents",
+    "compacting",
+    "replying",
+    "working",
+  )
+
+  fun specForPhase(name: String): ActivityPillPhaseSpec =
+    when (name) {
+      "thinking" -> SPEC_THINKING
+      "searching" -> SPEC_SEARCHING
+      "web-searching" -> SPEC_WEB_SEARCHING
+      "reading" -> SPEC_READING
+      "planning" -> SPEC_PLANNING
+      "editing" -> SPEC_EDITING
+      "running-command" -> SPEC_RUNNING_COMMAND
+      "testing" -> SPEC_TESTING
+      "building" -> SPEC_BUILDING
+      "git" -> SPEC_GIT
+      "browsing" -> SPEC_BROWSING
+      "using-device" -> SPEC_USING_DEVICE
+      "subagents" -> SPEC_SUBAGENTS
+      "compacting" -> SPEC_COMPACTING
+      "replying" -> SPEC_REPLYING
+      else -> SPEC_WORKING
+    }
+}
+
+/**
+ * Holds live smoothed visual uniforms for one activity pill view so rapid phase switches glide
+ * continuously in perceptual OKLab color space with zero mid-transition snaps.
+ */
+internal class ActivityPillVisualState {
+  val bgTopLab = FloatArray(3)
+  val bgBottomLab = FloatArray(3)
+  val colorALab = FloatArray(3)
+  val colorBLab = FloatArray(3)
+  val colorCLab = FloatArray(3)
+  val colorDLab = FloatArray(3)
+
+  val bgTopRgb = FloatArray(3)
+  val bgBottomRgb = FloatArray(3)
+  val colorARgb = FloatArray(3)
+  val colorBRgb = FloatArray(3)
+  val colorCRgb = FloatArray(3)
+  val colorDRgb = FloatArray(3)
+
+  var wAurora = 0f
+  var wSmoke = 1f
+  var wSplit = 0f
+  var wScan = 0f
+  var speed = 0.85f
+  var glowIntensity = 0.68f
+  var rightEndGlow = 0.16f
+  var scanDirection = 0f
+  var splitSeamBoost = 0.20f
+
+  var targetSpec: ActivityPillPhaseSpec = ActivityPillVisuals.specForPhase(ActivityPillVisuals.PHASE_WORKING)
+    private set
+  var isTransitioning: Boolean = false
+    private set
+
+  init {
+    snapTo(targetSpec)
+  }
+
+  fun setTarget(spec: ActivityPillPhaseSpec, immediate: Boolean) {
+    targetSpec = spec
+    if (immediate) {
+      snapTo(spec)
+    } else {
+      isTransitioning = maxDeltaToTarget() > ActivityPillVisuals.SETTLE_EPSILON
+    }
+  }
+
+  fun snapTo(spec: ActivityPillPhaseSpec) {
+    targetSpec = spec
+    copy3(spec.bgTopLab, bgTopLab)
+    copy3(spec.bgBottomLab, bgBottomLab)
+    copy3(spec.colorALab, colorALab)
+    copy3(spec.colorBLab, colorBLab)
+    copy3(spec.colorCLab, colorCLab)
+    copy3(spec.colorDLab, colorDLab)
+    wAurora = spec.wAurora
+    wSmoke = spec.wSmoke
+    wSplit = spec.wSplit
+    wScan = spec.wScan
+    speed = spec.speed
+    glowIntensity = spec.glowIntensity
+    rightEndGlow = spec.rightEndGlow
+    scanDirection = spec.scanDirection
+    splitSeamBoost = spec.splitSeamBoost
+    isTransitioning = false
+    syncRgb()
+  }
+
+  fun step(dtSec: Float): Boolean {
+    if (!isTransitioning) return false
+    val clampedDt = dtSec.coerceIn(0f, 0.1f)
+    if (clampedDt <= 0f) return true
+    val alpha = 1f - exp((-clampedDt / ActivityPillVisuals.SMOOTH_TAU_SEC).toDouble()).toFloat()
+    val t = targetSpec
+
+    var maxDiff = 0f
+    maxDiff = max(maxDiff, lerp3(bgTopLab, t.bgTopLab, alpha))
+    maxDiff = max(maxDiff, lerp3(bgBottomLab, t.bgBottomLab, alpha))
+    maxDiff = max(maxDiff, lerp3(colorALab, t.colorALab, alpha))
+    maxDiff = max(maxDiff, lerp3(colorBLab, t.colorBLab, alpha))
+    maxDiff = max(maxDiff, lerp3(colorCLab, t.colorCLab, alpha))
+    maxDiff = max(maxDiff, lerp3(colorDLab, t.colorDLab, alpha))
+
+    wAurora += (t.wAurora - wAurora) * alpha
+    wSmoke += (t.wSmoke - wSmoke) * alpha
+    wSplit += (t.wSplit - wSplit) * alpha
+    wScan += (t.wScan - wScan) * alpha
+    speed += (t.speed - speed) * alpha
+    glowIntensity += (t.glowIntensity - glowIntensity) * alpha
+    rightEndGlow += (t.rightEndGlow - rightEndGlow) * alpha
+    scanDirection += (t.scanDirection - scanDirection) * alpha
+    splitSeamBoost += (t.splitSeamBoost - splitSeamBoost) * alpha
+
+    maxDiff = max(maxDiff, abs(t.wAurora - wAurora))
+    maxDiff = max(maxDiff, abs(t.wSmoke - wSmoke))
+    maxDiff = max(maxDiff, abs(t.wSplit - wSplit))
+    maxDiff = max(maxDiff, abs(t.wScan - wScan))
+    maxDiff = max(maxDiff, abs(t.speed - speed))
+    maxDiff = max(maxDiff, abs(t.glowIntensity - glowIntensity))
+    maxDiff = max(maxDiff, abs(t.rightEndGlow - rightEndGlow))
+    maxDiff = max(maxDiff, abs(t.scanDirection - scanDirection))
+    maxDiff = max(maxDiff, abs(t.splitSeamBoost - splitSeamBoost))
+
+    if (maxDiff <= ActivityPillVisuals.SETTLE_EPSILON) {
+      snapTo(t)
+    } else {
+      syncRgb()
+    }
+    return true
+  }
+
+  private fun maxDeltaToTarget(): Float {
+    val t = targetSpec
+    var d = 0f
+    d = max(d, maxDiff3(bgTopLab, t.bgTopLab))
+    d = max(d, maxDiff3(bgBottomLab, t.bgBottomLab))
+    d = max(d, maxDiff3(colorALab, t.colorALab))
+    d = max(d, maxDiff3(colorBLab, t.colorBLab))
+    d = max(d, maxDiff3(colorCLab, t.colorCLab))
+    d = max(d, maxDiff3(colorDLab, t.colorDLab))
+    d = max(d, abs(t.wAurora - wAurora))
+    d = max(d, abs(t.wSmoke - wSmoke))
+    d = max(d, abs(t.wSplit - wSplit))
+    d = max(d, abs(t.wScan - wScan))
+    d = max(d, abs(t.speed - speed))
+    d = max(d, abs(t.glowIntensity - glowIntensity))
+    d = max(d, abs(t.rightEndGlow - rightEndGlow))
+    d = max(d, abs(t.scanDirection - scanDirection))
+    d = max(d, abs(t.splitSeamBoost - splitSeamBoost))
+    return d
+  }
+
+  private fun syncRgb() {
+    ActivityPillVisuals.oklabToSrgbInto(bgTopLab, bgTopRgb)
+    ActivityPillVisuals.oklabToSrgbInto(bgBottomLab, bgBottomRgb)
+    ActivityPillVisuals.oklabToSrgbInto(colorALab, colorARgb)
+    ActivityPillVisuals.oklabToSrgbInto(colorBLab, colorBRgb)
+    ActivityPillVisuals.oklabToSrgbInto(colorCLab, colorCRgb)
+    ActivityPillVisuals.oklabToSrgbInto(colorDLab, colorDRgb)
+  }
 
   private companion object {
-    const val PHASE_WORKING = "working"
+    fun copy3(src: FloatArray, dst: FloatArray) {
+      dst[0] = src[0]
+      dst[1] = src[1]
+      dst[2] = src[2]
+    }
+
+    fun lerp3(cur: FloatArray, target: FloatArray, alpha: Float): Float {
+      var m = 0f
+      for (i in 0..2) {
+        cur[i] += (target[i] - cur[i]) * alpha
+        m = max(m, abs(target[i] - cur[i]))
+      }
+      return m
+    }
+
+    fun maxDiff3(a: FloatArray, b: FloatArray): Float =
+      max(abs(a[0] - b[0]), max(abs(a[1] - b[1]), abs(a[2] - b[2])))
   }
 }
 
@@ -73,9 +539,7 @@ private class ActivityPillShaderHost {
     grainSeed: Float,
     cornerRadiusPx: Float,
     density: Float,
-    fromPhase: Int,
-    toPhase: Int,
-    blend: Float,
+    state: ActivityPillVisualState,
   ): RuntimeShader? {
     val active = shader ?: return null
     return try {
@@ -84,9 +548,20 @@ private class ActivityPillShaderHost {
       active.setFloatUniform("uGrainSeed", grainSeed)
       active.setFloatUniform("uCornerRadius", cornerRadiusPx)
       active.setFloatUniform("uDensity", density)
-      active.setFloatUniform("uFromPhase", fromPhase.toFloat())
-      active.setFloatUniform("uToPhase", toPhase.toFloat())
-      active.setFloatUniform("uBlend", blend)
+      active.setFloatUniform("uBgTop", state.bgTopRgb[0], state.bgTopRgb[1], state.bgTopRgb[2])
+      active.setFloatUniform("uBgBottom", state.bgBottomRgb[0], state.bgBottomRgb[1], state.bgBottomRgb[2])
+      active.setFloatUniform("uColorA", state.colorARgb[0], state.colorARgb[1], state.colorARgb[2])
+      active.setFloatUniform("uColorB", state.colorBRgb[0], state.colorBRgb[1], state.colorBRgb[2])
+      active.setFloatUniform("uColorC", state.colorCRgb[0], state.colorCRgb[1], state.colorCRgb[2])
+      active.setFloatUniform("uColorD", state.colorDRgb[0], state.colorDRgb[1], state.colorDRgb[2])
+      active.setFloatUniform("uStyleWeights", state.wAurora, state.wSmoke, state.wSplit, state.wScan)
+      active.setFloatUniform(
+        "uParams",
+        state.glowIntensity,
+        state.rightEndGlow,
+        state.scanDirection,
+        state.splitSeamBoost,
+      )
       active
     } catch (t: Throwable) {
       Log.e(TAG, "Failed to update AGSL activity pill uniforms; falling back to static fill", t)
@@ -112,9 +587,14 @@ private class ActivityPillShaderHost {
       uniform float uGrainSeed;
       uniform float uCornerRadius;
       uniform float uDensity;
-      uniform float uFromPhase;
-      uniform float uToPhase;
-      uniform float uBlend;
+      uniform float3 uBgTop;
+      uniform float3 uBgBottom;
+      uniform float3 uColorA;
+      uniform float3 uColorB;
+      uniform float3 uColorC;
+      uniform float3 uColorD;
+      uniform float4 uStyleWeights;
+      uniform float4 uParams;
 
       float hash21(float2 p) {
         p = fract(p * float2(123.34, 456.21));
@@ -151,132 +631,89 @@ private class ActivityPillShaderHost {
         return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
       }
 
-      // Phase 0: Thinking - dark navy/black top with an undulating bottom aurora wave (orange -> green -> cyan -> violet).
-      float3 phaseThinking(float2 uv, float t) {
-        float3 topNavy = float3(0.032, 0.042, 0.088);
-        float3 midNavy = float3(0.055, 0.078, 0.148);
-        float3 base = mix(topNavy, midNavy, smoothstep(0.0, 0.78, uv.y));
-
-        float wave = 0.55
+      // Layer 0: Dark obsidian top with undulating 4-stop luminous aurora wave along the bottom.
+      float3 evalAurora(float2 uv, float t) {
+        float3 base = mix(uBgTop, uBgBottom, smoothstep(0.0, 0.80, uv.y));
+        float wave = 0.54
           + 0.13 * sin(uv.x * 5.0 - t * 0.95)
           + 0.08 * cos(uv.x * 8.2 + t * 0.68)
           + 0.04 * sin(uv.x * 13.0 - t * 1.25);
 
-        float band = smoothstep(wave - 0.18, 1.02, uv.y);
+        float band = smoothstep(wave - 0.19, 1.02, uv.y);
         float core = smoothstep(wave + 0.02, 1.04, uv.y);
 
         float sx = clamp(uv.x + 0.08 * sin(t * 0.42 + uv.y * 1.6), 0.0, 1.0);
-        float3 cOrange = float3(0.98, 0.46, 0.14);
-        float3 cGreen  = float3(0.18, 0.86, 0.48);
-        float3 cCyan   = float3(0.12, 0.78, 0.96);
-        float3 cViolet = float3(0.60, 0.30, 0.96);
+        float3 ribbon = mix(uColorA, uColorB, smoothstep(0.0, 0.34, sx));
+        ribbon = mix(ribbon, uColorC, smoothstep(0.30, 0.68, sx));
+        ribbon = mix(ribbon, uColorD, smoothstep(0.64, 1.0, sx));
 
-        float3 aurora = mix(cOrange, cGreen, smoothstep(0.0, 0.34, sx));
-        aurora = mix(aurora, cCyan, smoothstep(0.30, 0.68, sx));
-        aurora = mix(aurora, cViolet, smoothstep(0.64, 1.0, sx));
-
-        float3 col = mix(base, aurora * 0.92, band * 0.82);
-        col += aurora * core * 0.22;
+        float3 col = mix(base, ribbon * 0.92, band * uParams.x);
+        col += ribbon * core * (0.24 * uParams.x);
         return col;
       }
 
-      // Phase 1: Searching - monochrome smoky gray/black blotches drifting sideways, glassy.
-      float3 phaseSearching(float2 uv, float t) {
-        float3 darkBase = float3(0.045, 0.050, 0.062);
-        float3 midSmoke = float3(0.24, 0.26, 0.30);
-        float3 lightMist = float3(0.58, 0.61, 0.66);
-
-        float2 p1 = float2(uv.x * 3.1 - t * 0.28, uv.y * 1.9 + 0.2 * sin(t * 0.35 + uv.x * 2.5));
+      // Layer 1: Organic sideways-drifting smoky fbm clouds (reference Searching look & cloud phases).
+      float3 evalSmoke(float2 uv, float t) {
+        float3 base = mix(uBgTop, uBgBottom, smoothstep(0.0, 0.95, uv.y));
+        float2 p1 = float2(uv.x * 3.1 - t * 0.28, uv.y * 1.9 + 0.20 * sin(t * 0.35 + uv.x * 2.5));
         float2 p2 = float2(uv.x * 5.2 - t * 0.46 + 4.3, uv.y * 2.8 - t * 0.08);
         float n1 = fbm(p1);
         float n2 = fbm(p2);
-        float blotch = smoothstep(0.28, 0.82, n1 * 0.65 + n2 * 0.45);
-        float wispy = smoothstep(0.48, 0.90, n2);
+        float blotch = smoothstep(0.26, 0.82, n1 * 0.65 + n2 * 0.45);
+        float wispy = smoothstep(0.46, 0.90, n2);
 
-        float3 col = mix(darkBase, midSmoke, blotch * 0.85);
-        col = mix(col, lightMist, wispy * 0.36);
+        float sx = smoothstep(0.10, 0.90, uv.x + 0.06 * sin(t * 0.32));
+        float3 midCloud = mix(uColorA, uColorB, sx);
+        float3 highMist = mix(uColorC, uColorD, smoothstep(0.15, 0.85, uv.x));
 
-        // Soft white glow near the right end of the pill.
-        float2 dRight = (uv - float2(0.93, 0.52)) * float2(2.4, 1.35);
-        float rightGlow = exp(-dot(dRight, dRight) * 2.8);
-        col += float3(0.88, 0.91, 0.96) * rightGlow * 0.40;
+        float3 col = mix(base, midCloud, blotch * uParams.x);
+        col = mix(col, highMist, wispy * 0.38 * uParams.x);
         return col;
       }
 
-      // Phase 2: Planning - liquid split between saturated blue/cyan (left) and red (right) with flowing boundary.
-      float3 phasePlanning(float2 uv, float t) {
+      // Layer 2: Flowing dual-tone liquid split with a luminous moving crest (Planning / Git / Browser / Device).
+      float3 evalSplit(float2 uv, float t) {
         float boundary = 0.50
           + 0.13 * sin(t * 0.65 + uv.y * 3.1)
           + 0.06 * cos(t * 0.45 - uv.y * 5.2);
         float ripple = (valueNoise(float2(uv.x * 3.5 + t * 0.25, uv.y * 3.2 - t * 0.35)) - 0.5) * 0.12;
         float split = smoothstep(boundary - 0.18, boundary + 0.18, uv.x + ripple);
 
-        float3 deepBlue = float3(0.05, 0.20, 0.66);
-        float3 brightCyan = float3(0.08, 0.68, 0.92);
-        float3 leftCol = mix(deepBlue, brightCyan, smoothstep(0.05, 0.95, uv.y * 0.75 + (1.0 - uv.x) * 0.35));
-
-        float3 deepRed = float3(0.52, 0.06, 0.14);
-        float3 brightRed = float3(0.92, 0.18, 0.24);
-        float3 rightCol = mix(deepRed, brightRed, smoothstep(0.05, 0.95, uv.y * 0.65 + uv.x * 0.40));
-
+        float3 leftCol = mix(uColorA, uColorB, smoothstep(0.05, 0.95, uv.y * 0.75 + (1.0 - uv.x) * 0.35));
+        float3 rightCol = mix(uColorC, uColorD, smoothstep(0.05, 0.95, uv.y * 0.65 + uv.x * 0.40));
         float3 col = mix(leftCol, rightCol, split);
-        // Subtle luminous liquid crest along the moving split.
-        float seam = exp(-((uv.x + ripple - boundary) * 8.5) * ((uv.x + ripple - boundary) * 8.5));
-        col += float3(0.28, 0.30, 0.42) * seam * 0.32;
-        // Keep the top slightly deeper so white centered text stays high-contrast.
-        col *= mix(0.74, 1.0, smoothstep(0.0, 0.65, uv.y));
+
+        float seamDist = (uv.x + ripple - boundary) * 8.5;
+        float seam = exp(-(seamDist * seamDist));
+        col += mix(uColorB, uColorD, 0.5) * seam * uParams.w;
+        // Keep the top edge deep so white centered text stays high-contrast.
+        col = mix(uBgTop, col, mix(0.74, 1.0, smoothstep(0.0, 0.68, uv.y)));
         return col;
       }
 
-      // Phase 3: Running command - dark obsidian top with flowing terminal emerald/teal & mint ribbons.
-      float3 phaseRunningCommand(float2 uv, float t) {
-        float3 base = mix(float3(0.032, 0.048, 0.058), float3(0.055, 0.105, 0.115), uv.y);
-        float wave = 0.54
-          + 0.12 * sin(uv.x * 5.6 - t * 1.05)
-          + 0.07 * cos(uv.x * 9.0 + t * 0.7);
-        float ribbon = smoothstep(wave - 0.22, 1.02, uv.y);
-        float3 cEmerald = float3(0.08, 0.76, 0.52);
-        float3 cTeal = float3(0.10, 0.66, 0.84);
-        float3 cMint = float3(0.42, 0.90, 0.68);
-        float sx = clamp(uv.x + 0.10 * sin(t * 0.5), 0.0, 1.0);
-        float3 glow = mix(cEmerald, cTeal, smoothstep(0.1, 0.8, sx));
-        glow = mix(glow, cMint, smoothstep(0.65, 1.0, uv.y) * 0.35);
-        return mix(base, glow * 0.86, ribbon * 0.74);
-      }
+      // Layer 3: Sweeping optical scanner beam (Reading) / converging compression wave (Compacting).
+      float3 evalScan(float2 uv, float t) {
+        float3 base = mix(uBgTop, uBgBottom, smoothstep(0.0, 0.95, uv.y));
+        float diag = uv.x + (uv.y - 0.5) * 0.18;
 
-      // Phase 4: Editing files - deep indigo obsidian with warm amber-gold and magenta luminous ribbons.
-      float3 phaseEditing(float2 uv, float t) {
-        float3 base = mix(float3(0.058, 0.038, 0.085), float3(0.11, 0.065, 0.14), uv.y);
-        float wave = 0.52
-          + 0.12 * sin(uv.x * 4.8 + t * 0.82)
-          + 0.07 * cos(uv.x * 7.8 - t * 0.64);
-        float ribbon = smoothstep(wave - 0.20, 1.02, uv.y);
-        float3 cAmber = float3(0.95, 0.54, 0.18);
-        float3 cRose = float3(0.86, 0.26, 0.54);
-        float3 cViolet = float3(0.56, 0.32, 0.90);
-        float sx = clamp(uv.x + 0.10 * cos(t * 0.45), 0.0, 1.0);
-        float3 glow = mix(cAmber, cRose, smoothstep(0.08, 0.58, sx));
-        glow = mix(glow, cViolet, smoothstep(0.55, 1.0, sx));
-        return mix(base, glow * 0.88, ribbon * 0.76);
-      }
+        // Sweeping left-to-right scanning beam.
+        float beamPos = 0.50 + 0.38 * sin(t * 0.92);
+        float beamDist = (diag - beamPos) * 4.4;
+        float sweepMask = exp(-(beamDist * beamDist));
+        float3 sweepTint = mix(uColorA, uColorB, smoothstep(0.0, 1.0, uv.y));
+        float3 sweepCol = mix(base, sweepTint, sweepMask * 0.78 * uParams.x);
+        sweepCol += uColorD * sweepMask * sweepMask * (0.28 * uParams.x);
 
-      // Phase 5: Working (fallback) - deep midnight navy with calm cool-blue/violet drift.
-      float3 phaseWorking(float2 uv, float t) {
-        float3 base = mix(float3(0.040, 0.050, 0.088), float3(0.075, 0.105, 0.175), uv.y);
-        float n = fbm(float2(uv.x * 3.0 - t * 0.22, uv.y * 2.0 + 0.15 * sin(t * 0.3)));
-        float3 coolBlue = float3(0.18, 0.44, 0.82);
-        float3 softViolet = float3(0.46, 0.34, 0.80);
-        float3 tint = mix(coolBlue, softViolet, smoothstep(0.15, 0.85, uv.x));
-        return mix(base, tint * 0.82, smoothstep(0.32, 0.85, n) * 0.58);
-      }
+        // Converging inward compression waves.
+        float centerDist = abs(uv.x - 0.5);
+        float wave = 0.5 + 0.5 * cos(centerDist * 13.0 + t * 2.4);
+        float envelope = smoothstep(0.02, 0.48, centerDist) * (1.0 - smoothstep(0.32, 0.55, centerDist));
+        float centerCore = exp(-(centerDist * centerDist) * 18.0);
+        float3 convTint = mix(uColorA, uColorC, smoothstep(0.0, 1.0, uv.y));
+        float3 convCol = mix(base, convTint, (wave * 0.55 + envelope * 0.45) * 0.75 * uParams.x);
+        convCol += uColorD * centerCore * (0.26 * uParams.x);
 
-      float3 evalPhase(float phaseId, float2 uv, float t) {
-        if (phaseId < 0.5) return phaseThinking(uv, t);
-        if (phaseId < 1.5) return phaseSearching(uv, t);
-        if (phaseId < 2.5) return phasePlanning(uv, t);
-        if (phaseId < 3.5) return phaseRunningCommand(uv, t);
-        if (phaseId < 4.5) return phaseEditing(uv, t);
-        return phaseWorking(uv, t);
+        return mix(convCol, sweepCol, smoothstep(-0.35, 0.35, uParams.z));
       }
 
       half4 main(float2 fragCoord) {
@@ -292,16 +729,31 @@ private class ActivityPillShaderHost {
           return half4(0.0, 0.0, 0.0, 0.0);
         }
 
-        float3 col = evalPhase(uToPhase, uv, uTime);
-        if (uBlend < 0.999) {
-          float3 fromCol = evalPhase(uFromPhase, uv, uTime);
-          col = mix(fromCol, col, clamp(uBlend, 0.0, 1.0));
+        float3 accum = float3(0.0);
+        float wSum = 0.0;
+        if (uStyleWeights.x > 0.002) {
+          accum += evalAurora(uv, uTime) * uStyleWeights.x;
+          wSum += uStyleWeights.x;
         }
+        if (uStyleWeights.y > 0.002) {
+          accum += evalSmoke(uv, uTime) * uStyleWeights.y;
+          wSum += uStyleWeights.y;
+        }
+        if (uStyleWeights.z > 0.002) {
+          accum += evalSplit(uv, uTime) * uStyleWeights.z;
+          wSum += uStyleWeights.z;
+        }
+        if (uStyleWeights.w > 0.002) {
+          accum += evalScan(uv, uTime) * uStyleWeights.w;
+          wSum += uStyleWeights.w;
+        }
+        float3 col = wSum > 0.001 ? (accum / wSum) : mix(uBgTop, uBgBottom, uv.y);
 
-        // Subtle right-end soft luminous glow (reference image feel) kept mild for contrast.
-        float2 dEnd = (uv - float2(0.95, 0.50)) * float2(2.8, 1.4);
-        float endGlow = exp(-dot(dEnd, dEnd) * 3.2);
-        col += float3(0.85, 0.90, 0.98) * endGlow * 0.14;
+        // Soft right-end luminous glow harmonized gently with the current accent.
+        float2 dEnd = (uv - float2(0.94, 0.51)) * float2(2.6, 1.38);
+        float endGlow = exp(-dot(dEnd, dEnd) * 3.0);
+        float3 endTint = mix(float3(0.88, 0.91, 0.98), uColorD, 0.22);
+        col += endTint * endGlow * uParams.y;
 
         // Top glass sheen.
         float sheen = (1.0 - smoothstep(0.0, 0.46, uv.y)) * 0.11;
@@ -310,10 +762,10 @@ private class ActivityPillShaderHost {
         // Low-rate film-grain texture quantized to ~1dp texels.
         float grainCell = max(1.0, uDensity * 0.9);
         float2 grainCoord = floor(fragCoord / grainCell) + float2(uGrainSeed * 19.3, uGrainSeed * 37.7);
-        float grain = (hash21(grainCoord) - 0.5) * 0.075;
+        float grain = (hash21(grainCoord) - 0.5) * 0.072;
         col += float3(grain);
 
-        // Bright glass rim highlight along the rounded-pill perimeter.
+        // Bright Liquid Glass rim highlight along the rounded-pill perimeter.
         float rimBand = 1.0 - smoothstep(0.0, 1.45 * max(uDensity, 1.0), abs(dist));
         float2 pNorm = p / max(halfSize, float2(1.0));
         float pLen = length(pNorm);
@@ -347,11 +799,9 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
       null
     }
 
-  private var fromPhase = PHASE_ID_WORKING
-  private var toPhase = PHASE_ID_WORKING
+  private val visualState = ActivityPillVisualState()
+  private var currentPhaseName: String = ActivityPillVisuals.PHASE_WORKING
   private var hasInitializedPhase = false
-  private var blend = 1f
-  private var transitionStartMs = 0L
 
   private var cornerRadiusDp = 22f
   private var running = false
@@ -366,7 +816,6 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
   private var fallbackSheenGradient: LinearGradient? = null
   private var fallbackWidth = 0
   private var fallbackHeight = 0
-  private var fallbackPhaseId = -1
   private var fallbackDirty = true
 
   private var windowVisible = false
@@ -396,10 +845,18 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
     clockPosted = false
     if (!shouldAnimate()) return@FrameCallback
     val nowMs = SystemClock.uptimeMillis()
-    if (lastInvalidatedMs == 0L || nowMs - lastInvalidatedMs >= FRAME_INTERVAL_MS) {
+    val targetIntervalMs = if (visualState.isTransitioning) TRANSITION_FRAME_INTERVAL_MS else STEADY_FRAME_INTERVAL_MS
+    if (lastInvalidatedMs == 0L || nowMs - lastInvalidatedMs >= targetIntervalMs) {
       val dtMs = if (lastAnimClockMs == 0L) 0L else (nowMs - lastAnimClockMs).coerceIn(0L, 100L)
       lastAnimClockMs = nowMs
-      accumulatedTimeSec += dtMs / 1000f
+      val dtSec = dtMs / 1000f
+
+      if (visualState.step(dtSec)) {
+        fallbackDirty = true
+      }
+
+      // Integrate phase time monotonically with the smoothed speed so wave phase never jumps.
+      accumulatedTimeSec += dtSec * visualState.speed
       if (accumulatedTimeSec > MAX_TIME_SEC) {
         accumulatedTimeSec -= MAX_TIME_SEC
       }
@@ -407,16 +864,6 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
       if (lastGrainUpdateMs == 0L || nowMs - lastGrainUpdateMs >= GRAIN_INTERVAL_MS) {
         lastGrainUpdateMs = nowMs
         grainSeed = (grainSeed % 997f) + 1f
-      }
-
-      if (blend < 1f) {
-        val raw = ((nowMs - transitionStartMs).toFloat() / CROSSFADE_DURATION_MS).coerceIn(0f, 1f)
-        val inv = 1f - raw
-        blend = 1f - inv * inv * inv
-        if (raw >= 1f) {
-          blend = 1f
-          fromPhase = toPhase
-        }
       }
 
       lastInvalidatedMs = nowMs
@@ -447,27 +894,23 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   fun setPhase(phaseName: String) {
-    val nextPhase = mapPhaseId(phaseName)
+    val nextSpec = ActivityPillVisuals.specForPhase(phaseName)
     if (!hasInitializedPhase) {
       hasInitializedPhase = true
-      fromPhase = nextPhase
-      toPhase = nextPhase
-      blend = 1f
+      currentPhaseName = phaseName
+      visualState.snapTo(nextSpec)
       fallbackDirty = true
       updateClock(invalidateStillFrame = true)
       return
     }
-    if (nextPhase == toPhase) return
+    if (phaseName == currentPhaseName) return
+    currentPhaseName = phaseName
 
-    if (shouldAnimate()) {
-      fromPhase = toPhase
-      toPhase = nextPhase
-      blend = 0f
-      transitionStartMs = SystemClock.uptimeMillis()
-    } else {
-      fromPhase = nextPhase
-      toPhase = nextPhase
-      blend = 1f
+    val animateTransition = shouldAnimate()
+    visualState.setTarget(nextSpec, immediate = !animateTransition)
+    if (animateTransition) {
+      lastAnimClockMs = SystemClock.uptimeMillis()
+      lastInvalidatedMs = 0L
     }
     fallbackDirty = true
     updateClock(invalidateStillFrame = true)
@@ -484,8 +927,8 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
     if (running == value) return
     running = value
     if (!value) {
-      fromPhase = toPhase
-      blend = 1f
+      visualState.snapTo(visualState.targetSpec)
+      fallbackDirty = true
     }
     updateClock(invalidateStillFrame = true)
   }
@@ -494,9 +937,9 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
     if (reducedMotion == value) return
     reducedMotion = value
     if (value) {
-      fromPhase = toPhase
-      blend = 1f
+      visualState.snapTo(visualState.targetSpec)
       accumulatedTimeSec = STATIC_TIME_SEC
+      fallbackDirty = true
     }
     updateClock(invalidateStillFrame = true)
   }
@@ -572,9 +1015,7 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
         grainSeed = grainSeed,
         cornerRadiusPx = radiusPx,
         density = density,
-        fromPhase = fromPhase,
-        toPhase = toPhase,
-        blend = blend,
+        state = visualState,
       )
       if (shader != null) {
         shaderPaint.shader = shader
@@ -595,7 +1036,7 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
     radiusPx: Float,
     density: Float,
   ) {
-    ensureFallbackShaders(w, h, toPhase)
+    ensureFallbackShaders(w, h)
     drawRect.set(0f, 0f, wf, hf)
     clipPath.rewind()
     clipPath.addRoundRect(drawRect, radiusPx, radiusPx, Path.Direction.CW)
@@ -619,18 +1060,21 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
     canvas.restoreToCount(saveCount)
   }
 
-  private fun ensureFallbackShaders(w: Int, h: Int, phaseId: Int) {
-    if (!fallbackDirty && w == fallbackWidth && h == fallbackHeight && phaseId == fallbackPhaseId) {
+  private fun ensureFallbackShaders(w: Int, h: Int) {
+    if (!fallbackDirty && w == fallbackWidth && h == fallbackHeight) {
       return
     }
     fallbackWidth = w
     fallbackHeight = h
-    fallbackPhaseId = phaseId
     fallbackDirty = false
 
     val wf = w.toFloat()
     val hf = h.toFloat()
-    val colors = fallbackColorsForPhase(phaseId)
+    val colors = intArrayOf(
+      rgbToColorInt(visualState.bgTopRgb),
+      rgbToColorInt(visualState.colorARgb),
+      rgbToColorInt(visualState.colorCRgb),
+    )
     fallbackGradient = LinearGradient(0f, 0f, wf, hf, colors, null, Shader.TileMode.CLAMP)
     fallbackSheenGradient = LinearGradient(
       0f,
@@ -727,61 +1171,18 @@ class T3ActivityPillView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   private companion object {
-    const val PHASE_ID_THINKING = 0
-    const val PHASE_ID_SEARCHING = 1
-    const val PHASE_ID_PLANNING = 2
-    const val PHASE_ID_RUNNING_COMMAND = 3
-    const val PHASE_ID_EDITING = 4
-    const val PHASE_ID_WORKING = 5
-
-    const val FRAME_INTERVAL_MS = 33L
+    // 60fps while morphing colors between phases, stepping back to 30fps at steady state.
+    const val TRANSITION_FRAME_INTERVAL_MS = 16L
+    const val STEADY_FRAME_INTERVAL_MS = 33L
     const val GRAIN_INTERVAL_MS = 140L
-    const val CROSSFADE_DURATION_MS = 400f
     const val STATIC_TIME_SEC = 1.6f
     const val MAX_TIME_SEC = 10_000f
 
-    fun mapPhaseId(name: String): Int =
-      when (name) {
-        "thinking" -> PHASE_ID_THINKING
-        "searching" -> PHASE_ID_SEARCHING
-        "planning" -> PHASE_ID_PLANNING
-        "running-command" -> PHASE_ID_RUNNING_COMMAND
-        "editing" -> PHASE_ID_EDITING
-        else -> PHASE_ID_WORKING
-      }
-
-    fun fallbackColorsForPhase(phaseId: Int): IntArray =
-      when (phaseId) {
-        PHASE_ID_THINKING -> intArrayOf(
-          Color.rgb(10, 14, 28),
-          Color.rgb(24, 58, 76),
-          Color.rgb(92, 46, 138),
-        )
-        PHASE_ID_SEARCHING -> intArrayOf(
-          Color.rgb(16, 18, 22),
-          Color.rgb(48, 52, 60),
-          Color.rgb(96, 102, 114),
-        )
-        PHASE_ID_PLANNING -> intArrayOf(
-          Color.rgb(14, 86, 178),
-          Color.rgb(34, 46, 84),
-          Color.rgb(186, 36, 52),
-        )
-        PHASE_ID_RUNNING_COMMAND -> intArrayOf(
-          Color.rgb(10, 16, 20),
-          Color.rgb(18, 86, 74),
-          Color.rgb(24, 112, 128),
-        )
-        PHASE_ID_EDITING -> intArrayOf(
-          Color.rgb(18, 12, 28),
-          Color.rgb(156, 72, 54),
-          Color.rgb(132, 46, 128),
-        )
-        else -> intArrayOf(
-          Color.rgb(12, 16, 28),
-          Color.rgb(34, 58, 112),
-          Color.rgb(74, 54, 128),
-        )
-      }
+    fun rgbToColorInt(rgb: FloatArray): Int =
+      Color.rgb(
+        (rgb[0].coerceIn(0f, 1f) * 255f).toInt(),
+        (rgb[1].coerceIn(0f, 1f) * 255f).toInt(),
+        (rgb[2].coerceIn(0f, 1f) * 255f).toInt(),
+      )
   }
 }
