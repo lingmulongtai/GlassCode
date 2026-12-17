@@ -12,7 +12,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge" alt="MIT license" /></a>
   </p>
   <p>
-    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.46)</a>
+    <a href="https://github.com/lingmulongtai/GlassCode/releases">Download Latest APK (v2.4.47)</a>
     ·
     <a href="#see-it-move">Demos</a>
     ·
@@ -218,6 +218,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 ## UX Improvements & Bug Fixes
 
+- **16-State Activity Pill, OKLab Color Morphing & Upward Sliding Labels (`v2.4.47`)**: Expands the floating activity pill above the composer to 16 distinct live agent states (*Thinking / Searching / Searching web / Reading files / Planning / Editing files / Running command / Running tests / Building / Syncing Git / Using browser / Using device / Running agents / Compacting / Replying / Working*) across all 10 locales; upgrades its Android AGSL shader to continuous perceptual OKLab color and pattern interpolation (60fps during transitions, 30fps at rest) for snap-free transitions; adds shared Apple Liquid Glass spring width morphing with frame-0 width synchronization; and slides status labels smoothly upward on each transition.
 - **Glowing Effort Composer, Animated Activity Pill, Voice Glow & PiP Device Window (`v2.4.46`)**: Adds a Gemini-style gradient effort border and halftone dot aura around the composer with a toggle, 6 presets and custom 4-stop HEX colors in **Settings → Appearance → Composer**; shows the active model name on the closed composer and keeps top effort, Ultracode and Fast mode glowing continuously; adds a phase-aware animated AGSL activity pill (*Thinking / Searching / Planning / Running command / Editing files / Working*) with an origami cat above the composer; adds a voice-reactive Liquid Glass glow, taller waveforms, and a draggable/resizable/dockable dictation window with real server-delivery confirmation; rebuilds the Android image viewer in GlassCode style and lets you open attached images while dictating; turns Android device previews into a faster floating PiP window; starts new chats cleanly without a project with time-of-day greetings and **Settings → Chat** defaults; and keeps menus, dialogs, pickers and chart chats dark over bright wallpapers.
 - **System Monitor Crash Fix (`v2.4.45`)**: Usage → System no longer closes the app when the computer had slept, restarted or just updated its recorder.
 - **System Monitor, Half-Year History & Math in Chat (`v2.4.44`)**: Usage → System becomes a full task manager for your Windows PC or Mac (live charts for every core, disk, network adapter, GPU and battery, a searchable process list, pause and scrub, a two-pane tablet layout) with history up to half a year, recorded by a light background recorder that survives restarts; formulas in chat render as math by default, also next to Japanese, Chinese or Korean text; segmented tabs stay where you tap them and the process list opens faster.
@@ -265,7 +266,7 @@ GlassCode refines landscape tablet layouts so the fullscreen wallpaper flows sea
 
 Signed release APKs (`GlassCode-v*.apk`) and checksums (`SHA256SUMS.txt`) are built automatically via [`.github/workflows/glasscode-android-apk.yml`](.github/workflows/glasscode-android-apk.yml) on every release tag (`v*`):
 
-1. Download **`GlassCode-v2.4.46.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
+1. Download **`GlassCode-v2.4.47.apk`** (or the latest release) from the [Releases](https://github.com/lingmulongtai/GlassCode/releases) page.
 2. Verify checksum if desired (`sha256sum -c SHA256SUMS.txt`) and install it on your Android device (Android 8.0+ / API 26+).
 
 ### Option 2: Build Locally
