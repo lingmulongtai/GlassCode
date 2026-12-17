@@ -589,11 +589,16 @@ describe("FloatingWorkingControl Android Liquid Glass chrome", () => {
     const textPos = markup.indexOf("Thinking…");
     expect(fillPos).toBeGreaterThanOrEqual(0);
     expect(textPos).toBeGreaterThan(fillPos);
-    // Android keeps status labels in-flow instead of mirroring through an empty width-only Animated sizer.
-    const hasWidthOnlySizer = (harness.animatedViewStyles as Array<Record<string, unknown>>).some(
-      (style) => Object.keys(style).length === 1 && "width" in style,
-    );
-    expect(hasWidthOnlySizer).toBe(false);
+    // SlidingStatusLabel translates vertically (translateY) without scale transforms.
+    const hasVerticalSlideLayer = (
+      harness.animatedViewStyles as Array<Record<string, unknown>>
+    ).some((style) => {
+      const transforms = Array.isArray(style.transform)
+        ? (style.transform as Array<Record<string, unknown>>)
+        : [];
+      return transforms.some((entry) => "translateY" in entry) && "opacity" in style;
+    });
+    expect(hasVerticalSlideLayer).toBe(true);
 
     for (const style of harness.animatedViewStyles as Array<Record<string, unknown>>) {
       const transforms = Array.isArray(style.transform)
