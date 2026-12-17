@@ -589,16 +589,9 @@ describe("FloatingWorkingControl Android Liquid Glass chrome", () => {
     const textPos = markup.indexOf("Thinking…");
     expect(fillPos).toBeGreaterThanOrEqual(0);
     expect(textPos).toBeGreaterThan(fillPos);
-    // SlidingStatusLabel translates vertically (translateY) without scale transforms.
-    const hasVerticalSlideLayer = (
-      harness.animatedViewStyles as Array<Record<string, unknown>>
-    ).some((style) => {
-      const transforms = Array.isArray(style.transform)
-        ? (style.transform as Array<Record<string, unknown>>)
-        : [];
-      return transforms.some((entry) => "translateY" in entry) && "opacity" in style;
-    });
-    expect(hasVerticalSlideLayer).toBe(true);
+    // At rest (no active label transition), no idle animated transform wrapper is mounted for the text.
+    const animatedPillViews = harness.animatedViewStyles as Array<Record<string, unknown>>;
+    expect(animatedPillViews.some((style) => "width" in style && "height" in style)).toBe(true);
 
     for (const style of harness.animatedViewStyles as Array<Record<string, unknown>>) {
       const transforms = Array.isArray(style.transform)

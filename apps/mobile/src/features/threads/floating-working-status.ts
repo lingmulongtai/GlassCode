@@ -72,6 +72,29 @@ export const ACTIVITY_PILL_CAT_WIDTH = 24;
 export const ACTIVITY_PILL_CAT_HEIGHT = 20;
 const ACTIVITY_PILL_CAT_EDGE_INSET = 12;
 const ACTIVITY_PILL_CAT_SEAT_OVERLAP = 2;
+const WIDE_GLYPH_PATTERN =
+  /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/u;
+
+/**
+ * Estimates the intrinsic dp width of a single-line `text-xs` (`px-4`) working pill label so the
+ * Liquid Glass width spring can start on frame 0 before native `onLayout` settles.
+ */
+export function estimateWorkingLabelWidth(label: string, maxWidth: number): number {
+  let glyphWidth = 0;
+  for (const ch of label) {
+    if (ch === "…") {
+      glyphWidth += 10.5;
+    } else if (ch === " ") {
+      glyphWidth += 3.5;
+    } else if (WIDE_GLYPH_PATTERN.test(ch)) {
+      glyphWidth += 12.6;
+    } else {
+      glyphWidth += 6.9;
+    }
+  }
+  const padded = Math.ceil(glyphWidth + 36);
+  return maxWidth > 0 ? Math.min(padded, Math.floor(maxWidth)) : padded;
+}
 
 const PLANNING_TOOL_TOKENS = new Set([
   "todo",

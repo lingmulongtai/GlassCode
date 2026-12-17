@@ -19,6 +19,7 @@ import {
   classifyCommandWorkingPhase,
   computeActivityPillCatLayout,
   deriveFloatingWorkingPhase,
+  estimateWorkingLabelWidth,
   floatingWorkingPhaseLabel,
   type FloatingWorkingPhase,
 } from "./floating-working-status";
@@ -570,5 +571,14 @@ describe("computeActivityPillCatLayout", () => {
       hasTrailingSegments: true,
     });
     expect(layout.left).toBe(12);
+  });
+});
+
+describe("estimateWorkingLabelWidth", () => {
+  it("estimates wider widths for longer labels and respects maxWidth clamping", () => {
+    const narrow = estimateWorkingLabelWidth("考え中…", 360);
+    const wide = estimateWorkingLabelWidth("ファイル読み込み中…", 360);
+    expect(wide).toBeGreaterThan(narrow + 50);
+    expect(estimateWorkingLabelWidth("ファイル読み込み中…", 110)).toBe(110);
   });
 });

@@ -47,6 +47,7 @@ import { ActivityPillCat } from "./ActivityPillCat";
 import {
   ACTIVITY_PILL_CAT_WIDTH,
   computeActivityPillCatLayout,
+  estimateWorkingLabelWidth,
   type FloatingStatusAction,
   type FloatingWorkingStatus,
 } from "./floating-working-status";
@@ -87,6 +88,8 @@ const SLIDE_LABEL_SPRING = {
 } as const;
 const LABEL_SLIDE_DISTANCE_DP = 18;
 const CAT_EDGE_INSET_DP = 12;
+// Cache exact native-measured pill widths by label so subsequent transitions spring on frame 0 with zero lag.
+const WORKING_LABEL_WIDTH_CACHE = new Map<string, number>();
 
 // Expo reapplies glass after layout or reattachment, restoring material UIKit can lose behind visible labels.
 const UniwindGlassView = withUniwind(GlassView, {
@@ -215,6 +218,42 @@ export function FloatingWorkingControl(props: {
   const capsuleWidth = useSharedValue<number | null>(null);
   const measuredWidthRef = useRef<number | null>(null);
   const androidCapsuleMeasuredWidth = useSharedValue(0);
+  const workingLabelForSizing = props.status?.kind === "working" ? props.status.label : null;
+  const syncAnimatedStatusWidth = useCallback(
+    (width: number, minDelta: number) => {
+      if (!Number.isFinite(width) || width <= 0) {
+        return;
+      }
+      const rounded = Math.ceil(width);
+      if (!hasTrailingSegments) {
+        androidCapsuleMeasuredWidth.set(rounded);
+      }
+      if (
+        measuredWidthRef.current !== null &&
+        Math.abs(rounded - measuredWidthRef.current) < minDelta
+      ) {
+        return;
+      }
+      const first = measuredWidthRef.current === null;
+      measuredWidthRef.current = rounded;
+      capsuleWidth.set(first || reducedMotion ? rounded : withSpring(rounded, PILL_RESIZE_SPRING));
+    },
+    [androidCapsuleMeasuredWidth, capsuleWidth, hasTrailingSegments, reducedMotion],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the Liquid Glass width spring synchronously on frame 0 from cached or estimated label width before native onLayout returns
+  useLayoutEffect(() => {
+    if (workingLabelForSizing === null) {
+      return;
+    }
+    const cached = WORKING_LABEL_WIDTH_CACHE.get(workingLabelForSizing);
+    const immediateWidth =
+      cached !== undefined
+        ? labelWidth > 0
+          ? Math.min(cached, Math.floor(labelWidth))
+          : cached
+        : estimateWorkingLabelWidth(workingLabelForSizing, labelWidth);
+    syncAnimatedStatusWidth(immediateWidth, 1);
+  }, [labelWidth, syncAnimatedStatusWidth, workingLabelForSizing]);
   const handleLabelLayout = (event: LayoutChangeEvent) => {
     const rawWidth = event.nativeEvent.layout.width;
     if (!Number.isFinite(rawWidth) || rawWidth <= 0) {
@@ -222,15 +261,10 @@ export function FloatingWorkingControl(props: {
     }
     const width = Math.ceil(rawWidth);
     setStatusWidth(settleWidth(width));
-    if (!hasTrailingSegments) {
-      androidCapsuleMeasuredWidth.set(width);
+    if (workingLabelForSizing !== null) {
+      WORKING_LABEL_WIDTH_CACHE.set(workingLabelForSizing, width);
     }
-    if (measuredWidthRef.current !== null && Math.abs(width - measuredWidthRef.current) < 1) {
-      return;
-    }
-    const first = measuredWidthRef.current === null;
-    measuredWidthRef.current = width;
-    capsuleWidth.set(first || reducedMotion ? width : withSpring(width, PILL_RESIZE_SPRING));
+    syncAnimatedStatusWidth(width, 2);
   };
   const hasStatus = props.status !== null;
   const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
@@ -858,9 +892,9 @@ interface LabelSlideState {
 }
 
 /**
- * Slides outgoing status text upward out of the pill while incoming text rises from below,
- * driven by a UI-thread SharedValue instead of Reanimated entering/exiting layout presets
- * (which Android Fabric can drop inside overflow-hidden morphing capsules).
+ * Slides outgoing status text upward out of the pill while incoming text rises from below.
+ * Mounting a fresh keyed transition view starting at `progress = 0` prevents any frame-0 flash
+ * or delayed replay when the JS thread is busy streaming chat output.
  */
 function SlidingStatusLabel(props: {
   readonly status: FloatingWorkingStatus;
@@ -890,7 +924,6 @@ function SlidingStatusLabel(props: {
     });
   }
 
-  const progress = useSharedValue(1);
   const clearPrevious = useCallback((finishedVersion: number) => {
     setSlide((current) =>
       current.version === finishedVersion && current.previous !== null
@@ -899,23 +932,47 @@ function SlidingStatusLabel(props: {
     );
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels vertical text slide spring on unmount
-  useLayoutEffect(
-    () => () => {
-      cancelAnimation(progress);
-    },
-    [progress],
-  );
+  if (slide.previous === null) {
+    return (
+      <View
+        pointerEvents="box-none"
+        className="w-full items-center justify-center"
+        style={{ height: props.height }}
+      >
+        <View pointerEvents="box-none" className="absolute max-w-full items-center justify-center">
+          <FloatingStatusLabelBody status={slide.current} />
+        </View>
+      </View>
+    );
+  }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread upward slide transition whenever the status label changes
+  return (
+    <VerticalSlideTransition
+      key={slide.version}
+      previous={slide.previous}
+      current={slide.current}
+      height={props.height}
+      reducedMotion={reducedMotion}
+      version={slide.version}
+      onComplete={clearPrevious}
+    />
+  );
+}
+
+function VerticalSlideTransition(props: {
+  readonly previous: FloatingWorkingStatus;
+  readonly current: FloatingWorkingStatus;
+  readonly height: number;
+  readonly reducedMotion: boolean;
+  readonly version: number;
+  readonly onComplete: (version: number) => void;
+}) {
+  const { onComplete, reducedMotion, version } = props;
+  // Start at 0 on first paint so outgoing stays planted and incoming waits below until the spring begins.
+  const progress = useSharedValue(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the one-shot UI-thread upward slide spring for this label transition instance
   useLayoutEffect(() => {
-    if (slide.version === 0 || slide.previous === null) {
-      progress.set(1);
-      return;
-    }
-    const targetVersion = slide.version;
-    cancelAnimation(progress);
-    progress.set(0);
     progress.set(
       reducedMotion
         ? withTiming(
@@ -926,14 +983,17 @@ function SlidingStatusLabel(props: {
               reduceMotion: ReduceMotion.System,
             },
             (finished) => {
-              if (finished) runOnJS(clearPrevious)(targetVersion);
+              if (finished) runOnJS(onComplete)(version);
             },
           )
         : withSpring(1, SLIDE_LABEL_SPRING, (finished) => {
-            if (finished) runOnJS(clearPrevious)(targetVersion);
+            if (finished) runOnJS(onComplete)(version);
           }),
     );
-  }, [clearPrevious, progress, reducedMotion, slide.previous, slide.version]);
+    return () => {
+      cancelAnimation(progress);
+    };
+  }, [onComplete, progress, reducedMotion, version]);
 
   const outgoingStyle = useAnimatedStyle(() => {
     const p = Math.max(0, Math.min(1, progress.value));
@@ -957,24 +1017,22 @@ function SlidingStatusLabel(props: {
       className="w-full items-center justify-center"
       style={{ height: props.height }}
     >
-      {slide.previous !== null ? (
-        <Animated.View
-          pointerEvents="none"
-          accessible={false}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          className="absolute max-w-full items-center justify-center"
-          style={outgoingStyle}
-        >
-          <FloatingStatusLabelBody status={slide.previous} />
-        </Animated.View>
-      ) : null}
+      <Animated.View
+        pointerEvents="none"
+        accessible={false}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        className="absolute max-w-full items-center justify-center"
+        style={outgoingStyle}
+      >
+        <FloatingStatusLabelBody status={props.previous} />
+      </Animated.View>
       <Animated.View
         pointerEvents="box-none"
         className="absolute max-w-full items-center justify-center"
         style={incomingStyle}
       >
-        <FloatingStatusLabelBody status={slide.current} />
+        <FloatingStatusLabelBody status={props.current} />
       </Animated.View>
     </View>
   );
