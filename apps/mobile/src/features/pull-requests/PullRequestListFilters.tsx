@@ -379,13 +379,7 @@ export function PullRequestListFilters(props: {
       horizontal
       showsHorizontalScrollIndicator={false}
       style={{ overflow: "visible" }}
-      // In the Android sidebar the first pill lines up with the rows' content instead
-      // (8dp row margin + 12dp padding).
-      contentContainerStyle={
-        props.sidebar && Platform.OS === "android"
-          ? { ...ROW_STYLE, paddingHorizontal: 20 }
-          : ROW_STYLE
-      }
+      contentContainerStyle={ROW_STYLE}
     >
       {props.savedViewsMenu}
       {Platform.OS === "android" ? null : (

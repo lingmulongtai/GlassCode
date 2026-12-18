@@ -375,4 +375,52 @@ describe("T3LiquidGlass native view events", () => {
       expect(reservedBubblingEvents.has(eventName)).toBe(false);
     }
   });
+
+  it("registers T3GlassVerticalSegmentedControlView with onSegmentSelect and valid vector icon drawables", () => {
+    const androidRoot = NodePath.resolve(
+      import.meta.dirname,
+      "../../modules/t3-liquid-glass/android/src/main",
+    );
+    const moduleSource = NodeFS.readFileSync(
+      NodePath.join(androidRoot, "java/expo/modules/t3liquidglass/T3LiquidGlassModule.kt"),
+      "utf8",
+    );
+    const verticalBlockMatch =
+      /View\(T3GlassVerticalSegmentedControlView::class\)\s*\{([\s\S]*?)\n\s{4}\}/u.exec(
+        moduleSource,
+      );
+    expect(verticalBlockMatch).not.toBeNull();
+    const verticalBlock = verticalBlockMatch![1]!;
+    expect(verticalBlock).toContain('Name("T3GlassVerticalSegmentedControlView")');
+    expect(verticalBlock).toContain('Prop("items")');
+    expect(verticalBlock).toContain('Prop("selectedIndex")');
+    expect(verticalBlock).toContain('Prop("dark")');
+    expect(verticalBlock).toContain('Prop("accentColor")');
+    expect(verticalBlock).toContain('Prop("rowHeightDp")');
+    expect(verticalBlock).toContain('Events("onSegmentSelect")');
+    expect(verticalBlock).not.toContain('"onSelect"');
+
+    const segmentedBlockMatch =
+      /View\(T3GlassSegmentedControlView::class\)\s*\{([\s\S]*?)\n\s{4}\}/u.exec(moduleSource);
+    expect(segmentedBlockMatch).not.toBeNull();
+    expect(segmentedBlockMatch![1]).toContain('Prop("icons")');
+    expect(segmentedBlockMatch![1]).toContain('Prop("accentColor")');
+
+    const controlsSource = NodeFS.readFileSync(
+      NodePath.join(androidRoot, "java/expo/modules/t3liquidglass/T3GlassComposeControls.kt"),
+      "utf8",
+    );
+    const drawableRefs = [...controlsSource.matchAll(/R\.drawable\.([a-z0-9_]+)/gu)].map(
+      (match) => match[1]!,
+    );
+    expect(drawableRefs.length).toBeGreaterThanOrEqual(17);
+    for (const drawable of new Set(drawableRefs)) {
+      const xmlPath = NodePath.join(androidRoot, "res/drawable", `${drawable}.xml`);
+      expect(NodeFS.existsSync(xmlPath), `missing drawable ${drawable}.xml`).toBe(true);
+      const xml = NodeFS.readFileSync(xmlPath, "utf8");
+      expect(xml).toContain("<vector");
+      expect(xml).toContain('android:viewportWidth="24"');
+      expect(xml).toContain('android:viewportHeight="24"');
+    }
+  });
 });

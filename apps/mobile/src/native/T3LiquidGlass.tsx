@@ -17,6 +17,7 @@ import type {
   NativeGlassSliderProps,
   NativeGlassSurfaceProps,
   NativeGlassSwitchProps,
+  NativeGlassVerticalSegmentedControlProps,
   NativeGlassWallpaperProps,
 } from "./T3LiquidGlass.types";
 
@@ -37,6 +38,8 @@ export type {
   NativeGlassSliderProps,
   NativeGlassSurfaceProps,
   NativeGlassSwitchProps,
+  NativeGlassVerticalSegmentItem,
+  NativeGlassVerticalSegmentedControlProps,
   NativeGlassWallpaperProps,
 } from "./T3LiquidGlass.types";
 
@@ -120,8 +123,14 @@ export const T3GlassSwitchView =
   PassthroughView as unknown as ComponentType<NativeGlassSwitchProps>;
 export const T3GlassSliderView =
   PassthroughView as unknown as ComponentType<NativeGlassSliderProps>;
+export function hasNativeVerticalSegmentedControl(): boolean {
+  return false;
+}
+
 export const T3GlassSegmentedControlView =
   PassthroughView as unknown as ComponentType<NativeGlassSegmentedControlProps>;
+export const T3GlassVerticalSegmentedControlView =
+  PassthroughView as unknown as ComponentType<NativeGlassVerticalSegmentedControlProps>;
 export const T3GlassButtonView =
   PassthroughView as unknown as ComponentType<NativeGlassButtonProps>;
 export const T3GlassFabView = PassthroughView as unknown as ComponentType<NativeGlassFabProps>;

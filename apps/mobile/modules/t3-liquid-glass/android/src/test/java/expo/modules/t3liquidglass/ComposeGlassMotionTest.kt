@@ -2,6 +2,7 @@ package expo.modules.t3liquidglass
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -380,5 +381,79 @@ class ComposeGlassMotionTest {
     // High text scale steps down earlier.
     val scaledCompact = resolveFloatingTabDensity(pillWidthDp = 308f, tabCount = 5, textScale = 1.25f)
     assertFalse(scaledCompact.showLabels)
+  }
+
+  @Test
+  fun verticalScrubberInterpolationTransposedStretchAndReleaseTargetBehaveConsistently() {
+    val verticalSpans = uniformGlassPillSpans(trackLeft = 6f, trackWidth = 280f, count = 5)
+    assertEquals(5, verticalSpans.size)
+    assertEquals(6f, verticalSpans[0].left, 0.001f)
+    assertEquals(56f, verticalSpans[0].width, 0.001f)
+    assertEquals(34f, verticalSpans[0].center, 0.001f)
+    assertEquals(230f, verticalSpans[4].left, 0.001f)
+
+    // Midpoint vertical morph keeps constant row height and interpolates vertical center smoothly.
+    val mid12 = interpolateGlassPillSpan(1.5f, verticalSpans)
+    assertEquals(90f, mid12.left, 0.001f)
+    assertEquals(56f, mid12.width, 0.001f)
+    assertEquals(118f, mid12.center, 0.001f)
+
+    // Soft vertical spring overshoot clamps cleanly past first and last row.
+    val topOvershoot = interpolateGlassPillSpan(-0.2f, verticalSpans)
+    assertTrue(topOvershoot.left < verticalSpans[0].left)
+    assertEquals(56f, topOvershoot.width, 0.001f)
+    val bottomOvershoot = interpolateGlassPillSpan(4.3f, verticalSpans)
+    assertTrue(bottomOvershoot.left > verticalSpans[4].left)
+    assertEquals(56f, bottomOvershoot.width, 0.001f)
+
+    // Transposed stretch elongates along Y and gently squashes along X while preserving lens center.
+    val verticalStretch = computeGlassStretchFromVelocity(
+      velocityDpPerSec = 1050f,
+      maxStretch = 0.16f,
+      velocityReferenceDpPerSec = 1050f,
+    ).transposed()
+    assertTrue(verticalStretch.scaleY > 1.07f)
+    assertTrue(verticalStretch.scaleX < 1f)
+    val frame = computeLiquidLensFrame(
+      centerX = 140f,
+      centerY = mid12.center,
+      baseWidth = 268f,
+      baseHeight = 52f,
+      lift = 1f,
+      liftWidthAdd = 12f,
+      liftHeightAdd = 12f,
+      stretch = verticalStretch,
+    )
+    assertEquals(140f, frame.centerX, 0.001f)
+    assertEquals(mid12.center, frame.centerY, 0.001f)
+    assertTrue(frame.height > 64f)
+
+    // Downward and upward vertical scrub flicks land cleanly on the intended section index.
+    assertEquals(2, resolveGlassSegmentReleaseTarget(position = 1.25f, velocitySlotsPerSec = 9f, count = 5))
+    assertEquals(1, resolveGlassSegmentReleaseTarget(position = 1.75f, velocitySlotsPerSec = -9f, count = 5))
+    assertEquals(4, resolveGlassSegmentReleaseTarget(position = 3.85f, velocitySlotsPerSec = 15f, count = 5))
+    assertEquals(0, resolveGlassSegmentReleaseTarget(position = 0.15f, velocitySlotsPerSec = -15f, count = 5))
+  }
+
+  @Test
+  fun verticalSegmentItemParserPreservesOrderAndNormalizesBlankMetadata() {
+    val parsed = parseGlassVerticalSegmentItems(
+      listOf(
+        mapOf("label" to "Overview", "subtitle" to "Profile & activity", "badge" to "", "icon" to "overview"),
+        mapOf("label" to "Repositories", "subtitle" to "   ", "badge" to "42", "icon" to "folder"),
+        mapOf("label" to "Widgets", "icon" to "widgets"),
+      ),
+    )
+    assertEquals(3, parsed.size)
+    assertEquals("Overview", parsed[0].label)
+    assertEquals("Profile & activity", parsed[0].subtitle)
+    assertNull(parsed[0].badge)
+    assertEquals("overview", parsed[0].icon)
+    assertNull(parsed[1].subtitle)
+    assertEquals("42", parsed[1].badge)
+    assertNull(parsed[2].subtitle)
+    assertNull(parsed[2].badge)
+    assertEquals("widgets", parsed[2].icon)
+    assertTrue(parseGlassVerticalSegmentItems(null).isEmpty())
   }
 }

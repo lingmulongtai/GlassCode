@@ -9,6 +9,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import {
   ANDROID_LIST_CARD_PRESSABLE_STYLE,
+  ANDROID_SIDEBAR_LIST_CARD_PRESSABLE_STYLE,
   AndroidBlurredListCard,
   ListRowLabel,
 } from "../pull-requests/PullRequestListRow";
@@ -31,15 +32,15 @@ export const IssueListRow = memo(function IssueListRow(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const { item } = props;
-  const androidGlassCard = Platform.OS === "android" && !props.sidebar;
+  const androidGlassCard = Platform.OS === "android";
   const foreground = props.selected
     ? selectedThreadRowColors.foregroundClassName
-    : props.sidebar
+    : props.sidebar && !androidGlassCard
       ? "text-drawer-foreground"
       : "text-foreground";
   const muted = props.selected
     ? selectedThreadRowColors.mutedForegroundClassName
-    : props.sidebar
+    : props.sidebar && !androidGlassCard
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
   const status = issueStatus(item.state);
@@ -63,18 +64,20 @@ export const IssueListRow = memo(function IssueListRow(props: {
         .join(", ")}
       onPress={() => props.onSelect(item)}
       style={
-        props.sidebar
-          ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
-          : androidGlassCard
-            ? ANDROID_LIST_CARD_PRESSABLE_STYLE
+        androidGlassCard
+          ? props.sidebar
+            ? ANDROID_SIDEBAR_LIST_CARD_PRESSABLE_STYLE
+            : ANDROID_LIST_CARD_PRESSABLE_STYLE
+          : props.sidebar
+            ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
             : undefined
       }
       className={cn(
         "flex-row gap-3 overflow-hidden",
         !props.sidebar && !androidGlassCard && "px-4 active:bg-row-hover",
         androidGlassCard && !props.selected && "active:opacity-80",
-        props.sidebar && "bg-drawer",
-        props.sidebar && !props.selected && "active:bg-thread-hover",
+        props.sidebar && !androidGlassCard && "bg-drawer",
+        props.sidebar && !androidGlassCard && !props.selected && "active:bg-thread-hover",
         props.selected && !androidGlassCard && "bg-thread-selected",
       )}
     >
@@ -129,7 +132,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
   );
   if (androidGlassCard) {
     return (
-      <AndroidBlurredListCard isDark={isDark} selected={props.selected}>
+      <AndroidBlurredListCard isDark={isDark} selected={props.selected} sidebar={props.sidebar}>
         {pressable}
       </AndroidBlurredListCard>
     );

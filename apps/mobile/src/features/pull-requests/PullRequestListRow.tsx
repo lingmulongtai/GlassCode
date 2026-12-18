@@ -42,21 +42,34 @@ export const ANDROID_LIST_CARD_CONTAINER_STYLE = {
   marginVertical: 4,
 } satisfies ViewStyle;
 
+export const ANDROID_SIDEBAR_LIST_CARD_CONTAINER_STYLE = {
+  borderRadius: 18,
+  overflow: "hidden",
+  marginHorizontal: 8,
+  marginVertical: 3,
+} satisfies ViewStyle;
+
 export const ANDROID_LIST_CARD_PRESSABLE_STYLE = {
   paddingHorizontal: 14,
   paddingVertical: 12,
 } satisfies ViewStyle;
 
+export const ANDROID_SIDEBAR_LIST_CARD_PRESSABLE_STYLE = {
+  paddingHorizontal: 12,
+  paddingVertical: 10,
+} satisfies ViewStyle;
+
 export function AndroidBlurredListCard(props: {
   readonly isDark: boolean;
   readonly selected: boolean;
+  readonly sidebar?: boolean;
   readonly children: React.ReactNode;
 }) {
   return (
     <GlassSurface
       tuningGroup="containers"
       backdropChannel="wallpaper"
-      cornerRadius={20}
+      cornerRadius={props.sidebar ? 18 : 20}
       blurRadius={16}
       refraction={0.18}
       tintColor={
@@ -73,7 +86,11 @@ export function AndroidBlurredListCard(props: {
             : "rgba(37, 99, 235, 0.42)"
           : undefined
       }
-      style={ANDROID_LIST_CARD_CONTAINER_STYLE}
+      style={
+        props.sidebar
+          ? ANDROID_SIDEBAR_LIST_CARD_CONTAINER_STYLE
+          : ANDROID_LIST_CARD_CONTAINER_STYLE
+      }
     >
       {props.children}
     </GlassSurface>
@@ -129,20 +146,20 @@ export const PullRequestListRow = memo(
     const { item } = props;
     const { themeAppearance } = useAppearancePreferences();
     const isDark = themeAppearance === "dark";
-    const androidGlassCard = Platform.OS === "android" && !props.sidebar;
+    const androidGlassCard = Platform.OS === "android";
     const foreground = props.selected
       ? selectedThreadRowColors.foregroundClassName
-      : props.sidebar
+      : props.sidebar && !androidGlassCard
         ? "text-drawer-foreground"
         : "text-foreground";
     const mutedForeground = props.selected
       ? selectedThreadRowColors.mutedForegroundClassName
-      : props.sidebar
+      : props.sidebar && !androidGlassCard
         ? "text-drawer-foreground-muted"
         : "text-foreground-muted";
     const tertiaryForeground = props.selected
       ? selectedThreadRowColors.mutedForegroundClassName
-      : props.sidebar
+      : props.sidebar && !androidGlassCard
         ? "text-drawer-foreground-muted"
         : androidGlassCard
           ? "text-foreground-muted"
@@ -207,18 +224,20 @@ export const PullRequestListRow = memo(
           onPress={() => props.onSelect(item)}
           disabled={props.busy}
           style={
-            props.sidebar
-              ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
-              : androidGlassCard
-                ? ANDROID_LIST_CARD_PRESSABLE_STYLE
+            androidGlassCard
+              ? props.sidebar
+                ? ANDROID_SIDEBAR_LIST_CARD_PRESSABLE_STYLE
+                : ANDROID_LIST_CARD_PRESSABLE_STYLE
+              : props.sidebar
+                ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
                 : undefined
           }
           className={cn(
             "flex-row gap-3 overflow-hidden",
             !props.sidebar && !androidGlassCard && "px-4 active:bg-row-hover",
             androidGlassCard && !props.selected && "active:opacity-80",
-            props.sidebar && "bg-drawer",
-            props.sidebar && !props.selected && "active:bg-thread-hover",
+            props.sidebar && !androidGlassCard && "bg-drawer",
+            props.sidebar && !androidGlassCard && !props.selected && "active:bg-thread-hover",
             props.selected && !androidGlassCard && "bg-thread-selected",
             props.busy && "opacity-50",
           )}
@@ -232,10 +251,10 @@ export const PullRequestListRow = memo(
                 surfaceClassName={
                   props.selected
                     ? "text-thread-selected"
-                    : props.sidebar
-                      ? "text-drawer"
-                      : androidGlassCard
-                        ? "text-grouped-card"
+                    : androidGlassCard
+                      ? "text-grouped-card"
+                      : props.sidebar
+                        ? "text-drawer"
                         : "text-screen"
                 }
               />
@@ -258,7 +277,9 @@ export const PullRequestListRow = memo(
                     name={PullRequestGlyph.private}
                     size={11}
                     tintColorClassName={
-                      props.sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+                      props.sidebar && !androidGlassCard
+                        ? "accent-drawer-foreground-muted"
+                        : "accent-foreground-muted"
                     }
                   />
                 </View>
@@ -271,7 +292,7 @@ export const PullRequestListRow = memo(
                     tintColorClassName={
                       props.selected
                         ? selectedThreadRowColors.mutedIconTintClassName
-                        : props.sidebar
+                        : props.sidebar && !androidGlassCard
                           ? "accent-drawer-foreground-muted"
                           : "accent-foreground-muted"
                     }
@@ -327,7 +348,7 @@ export const PullRequestListRow = memo(
     );
     if (androidGlassCard) {
       return (
-        <AndroidBlurredListCard isDark={isDark} selected={props.selected}>
+        <AndroidBlurredListCard isDark={isDark} selected={props.selected} sidebar={props.sidebar}>
           {content}
         </AndroidBlurredListCard>
       );

@@ -13,6 +13,7 @@ import {
 } from "../../../components/ui/GlassHeaderOverlayContext";
 import { GlassSurface } from "../../../components/ui/GlassSurface";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
+import { VerticalGlassSegmentedControl } from "../../../components/ui/VerticalGlassSegmentedControl";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { triggerGlassSegmentTick } from "../../../native/T3LiquidGlass";
@@ -137,8 +138,9 @@ export function WorkspaceSectionSidebar(props: { readonly tab: WorkspaceSectionT
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const primaryColor = themeVariables?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { layout, setPrimarySidebarVisible } = useAdaptiveWorkspaceLayout();
   const { fabSize } = useAndroidControlSizing();
@@ -178,42 +180,61 @@ export function WorkspaceSectionSidebar(props: { readonly tab: WorkspaceSectionT
             >
               {props.tab === "github" ? <GitHubSlotSwitcher active="github" /> : null}
               {config && config.groups.length > 0 ? (
-                config.groups.map((group) => (
-                  <View key={group.id} className="gap-1.5">
-                    {group.title ? (
-                      <Text
-                        className="px-3 font-t3-semibold text-xs uppercase tracking-wider text-foreground"
-                        style={{
-                          opacity: 0.86,
-                          textShadowColor: isDark
-                            ? "rgba(0, 0, 0, 0.55)"
-                            : "rgba(255, 255, 255, 0.55)",
-                          textShadowOffset: { width: 0, height: 1 },
-                          textShadowRadius: 3,
-                        }}
-                      >
-                        {group.title}
-                      </Text>
-                    ) : null}
-                    <GlassSurface
-                      tuningGroup="containers"
-                      backdropChannel="wallpaper"
-                      cornerRadius={22}
-                      blurRadius={16}
-                      refraction={0.18}
-                      className="py-1"
-                    >
-                      {group.items.map((item, index) => (
-                        <SectionNavigationRow
-                          key={item.id}
-                          item={item}
-                          separated={index > 0}
-                          onAfterPress={closeFloatingSidebar}
+                config.groups.map((group) => {
+                  const selectedIndex = group.items.findIndex((item) => item.selected);
+                  const isSelectableGroup = selectedIndex >= 0;
+                  return (
+                    <View key={group.id} className="gap-1.5" style={{ overflow: "visible" }}>
+                      {group.title ? (
+                        <Text
+                          className="px-3 font-t3-semibold text-xs uppercase tracking-wider text-foreground"
+                          style={{
+                            opacity: 0.86,
+                            textShadowColor: isDark
+                              ? "rgba(0, 0, 0, 0.55)"
+                              : "rgba(255, 255, 255, 0.55)",
+                            textShadowOffset: { width: 0, height: 1 },
+                            textShadowRadius: 3,
+                          }}
+                        >
+                          {group.title}
+                        </Text>
+                      ) : null}
+                      {isSelectableGroup ? (
+                        <VerticalGlassSegmentedControl
+                          testID={`workspace-section-group-${group.id}`}
+                          items={group.items}
+                          selectedIndex={selectedIndex}
+                          accentColor={primaryColor}
+                          onSelect={(index) => {
+                            const picked = group.items[index];
+                            if (!picked) return;
+                            picked.onPress();
+                            closeFloatingSidebar();
+                          }}
                         />
-                      ))}
-                    </GlassSurface>
-                  </View>
-                ))
+                      ) : (
+                        <GlassSurface
+                          tuningGroup="containers"
+                          backdropChannel="wallpaper"
+                          cornerRadius={22}
+                          blurRadius={16}
+                          refraction={0.18}
+                          className="py-1"
+                        >
+                          {group.items.map((item, index) => (
+                            <SectionNavigationRow
+                              key={item.id}
+                              item={item}
+                              separated={index > 0}
+                              onAfterPress={closeFloatingSidebar}
+                            />
+                          ))}
+                        </GlassSurface>
+                      )}
+                    </View>
+                  );
+                })
               ) : (
                 <GlassSurface
                   tuningGroup="containers"

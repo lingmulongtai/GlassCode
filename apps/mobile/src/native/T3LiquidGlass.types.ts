@@ -109,9 +109,27 @@ export interface NativeGlassSliderProps extends ViewProps {
 
 export interface NativeGlassSegmentedControlProps extends ViewProps {
   readonly labels: readonly string[];
+  readonly icons?: readonly string[];
   readonly selectedIndex: number;
   readonly dark: boolean;
   readonly nested?: boolean;
+  readonly accentColor?: number;
+  readonly onSegmentSelect?: (event: NativeSyntheticEvent<{ readonly index: number }>) => void;
+}
+
+export interface NativeGlassVerticalSegmentItem {
+  readonly label: string;
+  readonly subtitle?: string | null;
+  readonly badge?: string | null;
+  readonly icon?: string | null;
+}
+
+export interface NativeGlassVerticalSegmentedControlProps extends ViewProps {
+  readonly items: readonly NativeGlassVerticalSegmentItem[];
+  readonly selectedIndex: number;
+  readonly dark: boolean;
+  readonly accentColor?: number;
+  readonly rowHeightDp?: number;
   readonly onSegmentSelect?: (event: NativeSyntheticEvent<{ readonly index: number }>) => void;
 }
 

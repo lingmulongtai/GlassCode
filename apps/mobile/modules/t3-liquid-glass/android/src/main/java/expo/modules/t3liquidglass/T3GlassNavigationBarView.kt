@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -694,20 +693,97 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
     }
 
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val latestTabs by rememberUpdatedState(tabs)
+    val latestBarVisible by rememberUpdatedState(barVisible)
+    val haptic by rememberUpdatedState(LocalHapticFeedback.current)
+    var dragPosition by remember { mutableStateOf<Float?>(null) }
+    var releaseStartPosition by remember { mutableStateOf<Float?>(null) }
+    var releaseVelocityTabs by remember { mutableFloatStateOf(0f) }
+    var releasedTab by remember { mutableStateOf<Int?>(null) }
+    var activeTabPressed by remember { mutableStateOf(false) }
+    var dragSpeedTabsPerSec by remember { mutableFloatStateOf(0f) }
+    val dragVelocity = remember { GlassDragVelocityEstimator() }
+    val lifted = activeTabPressed || dragPosition != null
+    GlassLiftHaptics(lifted)
+
     val railSelectionAnim = remember { Animatable(selectedIndex.toFloat()) }
-    LaunchedEffect(selectedIndex, speed, reduceMotion) {
-      if (reduceMotion) {
-        railSelectionAnim.snapTo(selectedIndex.toFloat())
+    val isDragging = dragPosition != null
+    val settleTarget = releasedTab?.toFloat() ?: selectedIndex.toFloat()
+    LaunchedEffect(isDragging, settleTarget, speed, reduceMotion) {
+      if (isDragging) {
+        snapshotFlow { dragPosition }
+          .collect { pos ->
+            if (pos != null) {
+              railSelectionAnim.snapTo(pos)
+            }
+          }
       } else {
-        railSelectionAnim.animateTo(
-          targetValue = selectedIndex.toFloat(),
-          animationSpec = spring(
-            dampingRatio = 0.82f,
-            stiffness = AppAnimationSpeed.stiffness(900f, speed),
-          ),
-        )
+        val initialVelocity = releaseVelocityTabs
+        releaseVelocityTabs = 0f
+        releaseStartPosition?.let { start ->
+          releaseStartPosition = null
+          railSelectionAnim.snapTo(start)
+        }
+        if (reduceMotion) {
+          railSelectionAnim.snapTo(settleTarget)
+        } else {
+          railSelectionAnim.animateTo(
+            targetValue = settleTarget,
+            animationSpec = spring(
+              dampingRatio = 0.80f,
+              stiffness = AppAnimationSpeed.stiffness(900f, speed),
+            ),
+            initialVelocity = initialVelocity,
+          )
+        }
       }
     }
+
+    LaunchedEffect(isDragging) {
+      if (!isDragging) {
+        dragSpeedTabsPerSec = 0f
+        return@LaunchedEffect
+      }
+      while (true) {
+        withFrameMillis {
+          dragSpeedTabsPerSec = abs(dragVelocity.currentVelocity(SystemClock.uptimeMillis()))
+        }
+      }
+    }
+
+    val settledPosition = railSelectionAnim.value
+    val canReleaseLanding = canReleaseGlassTabLanding(
+      releasedTab = releasedTab,
+      selectedIndex = selectedIndex,
+      settledPosition = settledPosition,
+      externalPager = null,
+    )
+    LaunchedEffect(releasedTab, canReleaseLanding) {
+      if (canReleaseLanding) {
+        releasedTab = null
+      } else if (releasedTab != null) {
+        delay(1_200L)
+        releasedTab = null
+      }
+    }
+
+    val logical = resolveGlassTabLogicalPosition(
+      dragPosition = dragPosition,
+      releasedTab = releasedTab,
+      externalPager = null,
+      animatedPosition = settledPosition,
+      tabCount = tabs.size,
+    )
+    val latestLogical by rememberUpdatedState(logical)
+    val lift by animateFloatAsState(
+      targetValue = if (lifted) 1f else 0f,
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+      },
+      label = "rail_lift",
+    )
 
     val selectedColor = if (actionColor != 0) Color(actionColor) else if (dark) Color(0xFF0091FF) else Color(0xFF0088FF)
     val unselectedColor = if (dark) Color.White else Color.Black
@@ -787,14 +863,36 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           val railSpans = List(tabs.size) { index ->
             railItemSpans.getOrNull(index) ?: GlassPillSpan(left = itemPitchPx * index, width = itemHeightPx)
           }
-          val verticalSpan = interpolateGlassPillSpan(railSelectionAnim.value, railSpans)
-          val verticalSpeedDpPerSec = abs(railSelectionAnim.velocity) * itemPitchDp
-          val verticalStretch = computeGlassStretchFromVelocity(
+          val verticalSpan = interpolateGlassPillSpan(logical, railSpans)
+          val verticalSpeedDpPerSec = if (isDragging) {
+            dragSpeedTabsPerSec * itemPitchDp
+          } else {
+            abs(railSelectionAnim.velocity) * itemPitchDp
+          }
+          val targetStretch = computeGlassStretchFromVelocity(
             velocityDpPerSec = verticalSpeedDpPerSec,
             maxStretch = 0.20f,
             velocityReferenceDpPerSec = 900f,
             reduceMotion = reduceMotion,
           ).transposed()
+          val stretchScaleX by animateFloatAsState(
+            targetValue = targetStretch.scaleX,
+            animationSpec = if (reduceMotion) {
+              snap()
+            } else {
+              spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+            },
+            label = "rail_stretch_x",
+          )
+          val stretchScaleY by animateFloatAsState(
+            targetValue = targetStretch.scaleY,
+            animationSpec = if (reduceMotion) {
+              snap()
+            } else {
+              spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+            },
+            label = "rail_stretch_y",
+          )
           val railTravelLens by animateFloatAsState(
             targetValue = computeTravelLensActivity(
               velocityDpPerSec = verticalSpeedDpPerSec,
@@ -809,15 +907,141 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
             },
             label = "rail_travel_lens",
           )
-          val railLensActive = railTravelLens > 0.005f
+          val lensStrength = max(lift, railTravelLens).coerceIn(0f, 1f)
+          val railLensActive = lensStrength > 0.005f
+          val visualLift = max(lift, railTravelLens * 0.40f)
+          val railPillMoving = isDragging ||
+            railSelectionAnim.isRunning ||
+            abs(stretchScaleY - 1f) > 0.003f ||
+            abs(stretchScaleX - 1f) > 0.003f ||
+            (lift > 0.005f && lift < 0.995f) ||
+            railTravelLens > 0.005f
           val indicatorTint = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+          val highlightedIndex = resolveGlassTabHighlightIndex(logical, tabs.size)
 
-          Box {
+          Box(
+            Modifier.pointerInput(tabs.size) {
+              awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (latestTabs.isEmpty() || !latestBarVisible) return@awaitEachGesture
+                val bottomGapHalfPx = 2.dp.toPx()
+                fun fingerTabPos(y: Float): Float {
+                  val trackHeight = size.height.toFloat().coerceAtLeast(1f)
+                  return glassTabPosition(y + bottomGapHalfPx, trackHeight, latestTabs.size, rtl = false)
+                }
+                var currentFingerPos = fingerTabPos(down.position.y)
+                val tappedIdx = currentFingerPos.roundToInt().coerceIn(0, latestTabs.lastIndex)
+                val startedOnActive = shouldGrabActiveGlassTab(currentFingerPos, latestLogical)
+                var grabOffset = 0f
+                var isScrubbing = false
+                var hasMovedVertically = false
+                var lastHapticIndex = resolveGlassTabHighlightIndex(latestLogical, latestTabs.size)
+                fun applyScrubPosition(fingerPos: Float, offset: Float) {
+                  val nextPos = glassTabClampedDragPosition(fingerPos, offset, latestTabs.size)
+                  dragPosition = nextPos
+                  dragSpeedTabsPerSec = abs(dragVelocity.addSample(nextPos, SystemClock.uptimeMillis()))
+                  val nextHighlight = resolveGlassTabHighlightIndex(nextPos, latestTabs.size)
+                  if (nextHighlight != lastHapticIndex) {
+                    lastHapticIndex = nextHighlight
+                    GlobalGlassHaptics.gate.performOnCompose(haptic)
+                  }
+                }
+                val holdDeadlineMs =
+                  SystemClock.uptimeMillis() +
+                    if (startedOnActive) HOLD_TO_SCRUB_MS else INACTIVE_HOLD_TO_SCRUB_MS
+                if (startedOnActive) {
+                  activeTabPressed = true
+                }
+                try {
+                  while (true) {
+                    val event = if (!isScrubbing) {
+                      val remaining = holdDeadlineMs - SystemClock.uptimeMillis()
+                      if (remaining <= 0L) null else withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                    } else {
+                      awaitPointerEvent()
+                    }
+                    if (event == null) {
+                      isScrubbing = true
+                      releasedTab = null
+                      grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
+                      val startPos = if (!startedOnActive && !hasMovedVertically) {
+                        tappedIdx.toFloat()
+                      } else {
+                        glassTabClampedDragPosition(currentFingerPos, grabOffset, latestTabs.size)
+                      }
+                      dragVelocity.reset(startPos, SystemClock.uptimeMillis())
+                      applyScrubPosition(
+                        if (!startedOnActive && !hasMovedVertically) tappedIdx.toFloat() else currentFingerPos,
+                        grabOffset,
+                      )
+                      continue
+                    }
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                    if (change == null || !change.pressed) {
+                      val wasReleased = change != null && !change.isConsumed
+                      if (wasReleased) {
+                        val finalIdx = if (isScrubbing) {
+                          val finalPos = dragPosition ?: fingerTabPos(change.position.y)
+                          val velTabs = dragVelocity.currentVelocity(SystemClock.uptimeMillis())
+                          releaseStartPosition = finalPos
+                          releaseVelocityTabs = velTabs.coerceIn(-18f, 18f)
+                          resolveGlassSegmentReleaseTarget(finalPos, velTabs, latestTabs.size)
+                        } else {
+                          tappedIdx
+                        }
+                        releasedTab = finalIdx
+                        dragPosition = null
+                        activeTabPressed = false
+                        expanded = false
+                        latestTabs.getOrNull(finalIdx)?.let { tabId ->
+                          onTabSelected(mapOf("tab" to tabId))
+                        }
+                      }
+                      break
+                    }
+                    val previousFingerPos = currentFingerPos
+                    currentFingerPos = fingerTabPos(change.position.y)
+                    val dx = abs(change.position.x - down.position.x)
+                    val dy = abs(change.position.y - down.position.y)
+                    if (dy > 2.dp.toPx()) {
+                      hasMovedVertically = true
+                    }
+                    if (!isScrubbing && dx > viewConfiguration.touchSlop * 1.5f && dx > dy * 1.5f) {
+                      break
+                    }
+                    val startScrubThreshold =
+                      if (startedOnActive) 2.dp.toPx() else viewConfiguration.touchSlop * 0.45f
+                    if (!isScrubbing && dy > startScrubThreshold && (startedOnActive || dy > dx)) {
+                      isScrubbing = true
+                      releasedTab = null
+                      grabOffset = if (startedOnActive) latestLogical - previousFingerPos else 0f
+                      dragVelocity.clear()
+                    }
+                    if (isScrubbing) {
+                      change.consume()
+                      grabOffset = fadeGlassTabGrabOffset(
+                        grabOffset,
+                        previousFingerPos,
+                        currentFingerPos,
+                        latestTabs.size,
+                      )
+                      applyScrubPosition(currentFingerPos, grabOffset)
+                    }
+                  }
+                } finally {
+                  activeTabPressed = false
+                  dragPosition = null
+                  dragVelocity.clear()
+                }
+              }
+            },
+          ) {
             Column(Modifier.composeGlassBackdropSource(railIndicatorBackdrop, active = railLensActive)) {
               tabs.forEachIndexed { index, tab ->
                 RailItem(
                   tab = tab,
                   fraction = fraction,
+                  highlighted = index == highlightedIndex,
                   selectedColor = selectedColor,
                   unselectedColor = unselectedColor,
                   onMeasuredSpan = { span ->
@@ -827,6 +1051,7 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
                   },
                 ) {
                   expanded = false
+                  releasedTab = index
                   onTabSelected(mapOf("tab" to tab))
                 }
               }
@@ -837,14 +1062,15 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
               nativeChannel = if (railLensActive) GlassBackdropChannel.CONTENT else GlassBackdropChannel.NONE,
               compositeNativeBehindLocal = false,
               shape = CircleShape,
-              tint = indicatorTint.copy(alpha = indicatorTint.alpha * (1f - railTravelLens * 0.45f)),
+              tint = indicatorTint.copy(alpha = indicatorTint.alpha * (1f - lensStrength * 0.55f)),
               fallback = indicatorTint,
-              rim = Color.White.copy(alpha = (if (dark) 0.22f else 0.44f) * (0.35f + 0.65f * railTravelLens)),
+              rim = Color.White.copy(alpha = (if (dark) 0.24f else 0.48f) * (0.35f + 0.65f * lensStrength)),
               blurRadius = 0.1.dp,
-              refraction = 0.55f,
-              elevation = 0.dp,
-              lensStrength = railTravelLens,
-              isMoving = railSelectionAnim.isRunning || railMoving,
+              refraction = 0.62f,
+              bendReachScale = 1.35f,
+              elevation = visualLift.dp * if (dark) 0 else 6,
+              lensStrength = lensStrength,
+              isMoving = railPillMoving || railMoving,
               modifier = Modifier
                 .align(AbsoluteAlignment.TopLeft)
                 .liquidLensLayout {
@@ -853,10 +1079,10 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
                     centerY = verticalSpan.center,
                     baseWidth = pillWidthPx,
                     baseHeight = verticalSpan.width.coerceAtLeast(1f),
-                    lift = railTravelLens * 0.35f,
-                    liftWidthAdd = with(density) { 8.dp.toPx() },
-                    liftHeightAdd = with(density) { 10.dp.toPx() },
-                    stretch = verticalStretch,
+                    lift = visualLift,
+                    liftWidthAdd = with(density) { 10.dp.toPx() },
+                    liftHeightAdd = with(density) { 14.dp.toPx() },
+                    stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
                   )
                 },
             ) {}
@@ -906,14 +1132,15 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
   private fun RailItem(
     tab: String,
     fraction: Float,
+    highlighted: Boolean,
     selectedColor: Color,
     unselectedColor: Color,
     onMeasuredSpan: (GlassPillSpan) -> Unit,
-    onClick: () -> Unit,
+    onAccessibilityClick: () -> Unit,
   ) {
-    val selected = selectedTab == tab
+    val isSelected = selectedTab == tab
     val title = expandedTabTitle(tab)
-    val tint = if (selected) selectedColor else unselectedColor
+    val tint = if (highlighted) selectedColor else unselectedColor
     Box(
       Modifier
         .padding(start = RAIL_INSET, bottom = 4.dp)
@@ -926,8 +1153,15 @@ class T3GlassNavigationBarView(context: Context, appContext: AppContext) :
           }
         }
         .clip(CircleShape)
-        .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-        .semantics { contentDescription = title },
+        .semantics(mergeDescendants = true) {
+          role = Role.Tab
+          selected = isSelected
+          contentDescription = title
+          onClick {
+            onAccessibilityClick()
+            true
+          }
+        },
     ) {
       Row(
         Modifier.fillMaxHeight().padding(start = (ITEM_HEIGHT - ICON_SIZE) / 2).clipToBounds(),

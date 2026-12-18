@@ -18,6 +18,7 @@ import type {
   NativeGlassSliderProps,
   NativeGlassSurfaceProps,
   NativeGlassSwitchProps,
+  NativeGlassVerticalSegmentedControlProps,
   NativeGlassWallpaperProps,
 } from "./T3LiquidGlass.types";
 
@@ -38,6 +39,8 @@ export type {
   NativeGlassSliderProps,
   NativeGlassSurfaceProps,
   NativeGlassSwitchProps,
+  NativeGlassVerticalSegmentItem,
+  NativeGlassVerticalSegmentedControlProps,
   NativeGlassWallpaperProps,
 } from "./T3LiquidGlass.types";
 
@@ -279,9 +282,18 @@ export const T3GlassSwitchView = safeRequireNativeView<NativeGlassSwitchProps>("
 
 export const T3GlassSliderView = safeRequireNativeView<NativeGlassSliderProps>("T3GlassSliderView");
 
+export function hasNativeVerticalSegmentedControl(): boolean {
+  return hasNativeViewConfig("T3GlassVerticalSegmentedControlView");
+}
+
 export const T3GlassSegmentedControlView = safeRequireNativeView<NativeGlassSegmentedControlProps>(
   "T3GlassSegmentedControlView",
 );
+
+export const T3GlassVerticalSegmentedControlView =
+  safeRequireNativeView<NativeGlassVerticalSegmentedControlProps>(
+    "T3GlassVerticalSegmentedControlView",
+  );
 
 export const T3GlassButtonView = safeRequireNativeView<NativeGlassButtonProps>("T3GlassButtonView");
 

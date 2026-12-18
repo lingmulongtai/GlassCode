@@ -244,11 +244,30 @@ class T3LiquidGlassModule : Module() {
     View(T3GlassSegmentedControlView::class) {
       Name("T3GlassSegmentedControlView")
       Prop("labels") { view: T3GlassSegmentedControlView, value: List<String> -> view.labels = value }
+      Prop("icons") { view: T3GlassSegmentedControlView, value: List<String>? -> view.icons = value.orEmpty() }
       Prop("selectedIndex") { view: T3GlassSegmentedControlView, value: Int -> view.selectedIndex = value }
       Prop("dark") { view: T3GlassSegmentedControlView, value: Boolean -> view.dark = value }
       Prop("nested") { view: T3GlassSegmentedControlView, value: Boolean -> view.nested = value }
+      Prop("accentColor") { view: T3GlassSegmentedControlView, value: Int? -> view.accentColor = value ?: 0 }
       Events("onSegmentSelect")
       OnViewDestroys { view: T3GlassSegmentedControlView -> view.disposeHostedComposition() }
+    }
+
+    View(T3GlassVerticalSegmentedControlView::class) {
+      Name("T3GlassVerticalSegmentedControlView")
+      Prop("items") { view: T3GlassVerticalSegmentedControlView, value: List<Map<String, Any?>>? ->
+        view.items = parseGlassVerticalSegmentItems(value)
+      }
+      Prop("selectedIndex") { view: T3GlassVerticalSegmentedControlView, value: Int -> view.selectedIndex = value }
+      Prop("dark") { view: T3GlassVerticalSegmentedControlView, value: Boolean -> view.dark = value }
+      Prop("accentColor") { view: T3GlassVerticalSegmentedControlView, value: Int? -> view.accentColor = value ?: 0 }
+      Prop("rowHeightDp") { view: T3GlassVerticalSegmentedControlView, value: Float? ->
+        if (value != null && value.isFinite()) {
+          view.rowHeightDp = value
+        }
+      }
+      Events("onSegmentSelect")
+      OnViewDestroys { view: T3GlassVerticalSegmentedControlView -> view.disposeHostedComposition() }
     }
 
     View(T3GlassButtonView::class) {

@@ -20,6 +20,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -730,13 +732,57 @@ private fun GlassSliderComposable(
   }
 }
 
+internal data class GlassVerticalSegmentItem(
+  val label: String,
+  val subtitle: String? = null,
+  val badge: String? = null,
+  val icon: String? = null,
+)
+
+internal fun parseGlassVerticalSegmentItems(
+  raw: List<Map<String, Any?>>?,
+): List<GlassVerticalSegmentItem> {
+  if (raw.isNullOrEmpty()) return emptyList()
+  return raw.map { entry ->
+    GlassVerticalSegmentItem(
+      label = (entry["label"] as? String).orEmpty(),
+      subtitle = (entry["subtitle"] as? String)?.takeIf { it.isNotBlank() },
+      badge = (entry["badge"] as? String)?.takeIf { it.isNotBlank() },
+      icon = (entry["icon"] as? String)?.takeIf { it.isNotBlank() },
+    )
+  }
+}
+
+internal fun resolveGlassControlIconRes(iconKey: String?): Int? = when (iconKey) {
+  "github" -> R.drawable.t3_github
+  "pullRequests" -> R.drawable.t3_pull_requests
+  "issues" -> R.drawable.t3_issues
+  "usage" -> R.drawable.t3_usage
+  "workflows" -> R.drawable.t3_workflows
+  "chats" -> R.drawable.t3_chats
+  "settings" -> R.drawable.t3_settings
+  "overview" -> R.drawable.t3_sec_overview
+  "folder" -> R.drawable.t3_sec_folder
+  "star" -> R.drawable.t3_sec_star
+  "pin" -> R.drawable.t3_sec_pin
+  "widgets" -> R.drawable.t3_sec_widgets
+  "tokens" -> R.drawable.t3_sec_tokens
+  "clock" -> R.drawable.t3_sec_clock
+  "system" -> R.drawable.t3_sec_system
+  "needsYou" -> R.drawable.t3_sec_needs_you
+  "bolt" -> R.drawable.t3_sec_bolt
+  else -> null
+}
+
 /** Native Glisse segmented control with press-and-drag morphing refracting glass pill. */
 class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
   BaseGlassComposeView(context, appContext) {
   var labels by mutableStateOf<List<String>>(emptyList())
+  var icons by mutableStateOf<List<String>>(emptyList())
   var selectedIndex by mutableIntStateOf(0)
   var dark by mutableStateOf(true)
   var nested by mutableStateOf(false)
+  var accentColor by mutableIntStateOf(0)
   private val onSegmentSelect by EventDispatcher()
 
   init {
@@ -745,9 +791,11 @@ class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
     addGlassComposeContent(isDarkProvider = { dark }) {
       GlassSegmentedComposable(
         labels = labels,
+        icons = icons,
         selected = selectedIndex,
         dark = dark,
         nested = nested,
+        accentColor = accentColor,
         onSelect = { index -> onSegmentSelect(mapOf("index" to index)) },
       )
     }
@@ -757,13 +805,18 @@ class T3GlassSegmentedControlView(context: Context, appContext: AppContext) :
 private const val SEGMENT_HOLD_TO_SCRUB_MS = 80L
 private const val SEGMENT_INACTIVE_HOLD_TO_SCRUB_MS = 140L
 private const val SEGMENT_PENDING_RELEASE_TIMEOUT_MS = 2_000L
+private const val VERTICAL_SEGMENT_DEFAULT_ROW_HEIGHT_DP = 56f
+private const val VERTICAL_SEGMENT_CARD_PAD_V_DP = 6f
+private const val VERTICAL_SEGMENT_PILL_INSET_H_DP = 6f
 
 @Composable
 private fun GlassSegmentedComposable(
   labels: List<String>,
+  icons: List<String>,
   selected: Int,
   dark: Boolean,
   nested: Boolean,
+  accentColor: Int,
   onSelect: (Int) -> Unit,
 ) {
   if (labels.isEmpty()) return
@@ -1079,6 +1132,9 @@ private fun GlassSegmentedComposable(
     val visualLift = max(lift, travelLens * 0.38f)
 
     val foreground = if (dark) Color.White else Color.Black
+    val hasAccent = accentColor != 0
+    val activeForeground = if (hasAccent) Color(accentColor) else foreground
+    val restingForeground = if (hasAccent) foreground.copy(alpha = 0.80f) else foreground
     val trackFallback = if (nested) {
       if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
     } else {
@@ -1138,6 +1194,13 @@ private fun GlassSegmentedComposable(
       Row(Modifier.fillMaxSize().padding(horizontal = 2.dp)) {
         labels.forEachIndexed { index, label ->
           val highlighted = index == highlightedIndex
+          val proximity = (1f - abs(logical - index)).coerceIn(0f, 1f)
+          val contentColor = if (hasAccent) {
+            lerp(restingForeground, activeForeground, proximity)
+          } else {
+            foreground
+          }
+          val iconRes = resolveGlassControlIconRes(icons.getOrNull(index))
           Box(
             Modifier
               .weight(1f)
@@ -1162,15 +1225,30 @@ private fun GlassSegmentedComposable(
               },
             contentAlignment = Alignment.Center,
           ) {
-            Text(
-              text = label,
-              color = foreground,
-              fontSize = 13.sp,
-              lineHeight = 17.sp,
-              fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+              modifier = Modifier.padding(horizontal = if (iconRes != null) 4.dp else 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(if (iconRes != null) 4.dp else 0.dp),
+            ) {
+              if (iconRes != null) {
+                Icon(
+                  painter = painterResource(iconRes),
+                  contentDescription = null,
+                  tint = contentColor,
+                  modifier = Modifier.size(15.dp),
+                )
+              }
+              Text(
+                text = label,
+                color = contentColor,
+                fontSize = if (iconRes != null) 12.sp else 13.sp,
+                lineHeight = if (iconRes != null) 16.sp else 17.sp,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
       }
@@ -1202,6 +1280,602 @@ private fun GlassSegmentedComposable(
               centerX = pillSpan.center,
               centerY = controlHeightPx * 0.5f,
               baseWidth = pillSpan.width.coerceAtLeast(1f),
+              baseHeight = pillBaseHeightPx,
+              lift = visualLift,
+              liftWidthAdd = liftWidthAddPx,
+              liftHeightAdd = liftHeightAddPx,
+              stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
+            )
+          },
+      ) {}
+    }
+  }
+}
+
+/** Native vertical Liquid Glass section scrubber with scroll-safe press-and-hold 1:1 lens drag. */
+class T3GlassVerticalSegmentedControlView(context: Context, appContext: AppContext) :
+  BaseGlassComposeView(context, appContext) {
+  var items by mutableStateOf<List<GlassVerticalSegmentItem>>(emptyList())
+  var selectedIndex by mutableIntStateOf(0)
+  var dark by mutableStateOf(true)
+  var accentColor by mutableIntStateOf(0)
+  var rowHeightDp by mutableFloatStateOf(VERTICAL_SEGMENT_DEFAULT_ROW_HEIGHT_DP)
+  private val onSegmentSelect by EventDispatcher()
+
+  init {
+    clipChildren = false
+    clipToPadding = false
+    addGlassComposeContent(isDarkProvider = { dark }) {
+      GlassVerticalSegmentedComposable(
+        items = items,
+        selected = selectedIndex,
+        dark = dark,
+        accentColor = accentColor,
+        rowHeightDp = rowHeightDp,
+        onSelect = { index -> onSegmentSelect(mapOf("index" to index)) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun GlassVerticalSegmentedComposable(
+  items: List<GlassVerticalSegmentItem>,
+  selected: Int,
+  dark: Boolean,
+  accentColor: Int,
+  rowHeightDp: Float,
+  onSelect: (Int) -> Unit,
+) {
+  if (items.isEmpty()) return
+  val density = LocalDensity.current
+  val speed = T3GlassRuntimeState.animationSpeed
+  val reduceMotion = LocalGlassReduceMotion.current
+  val hostView = LocalView.current
+  val haptic by rememberUpdatedState(LocalHapticFeedback.current)
+  val selectedIndex = selected.coerceIn(items.indices)
+  val latestItems by rememberUpdatedState(items)
+  val latestSelected by rememberUpdatedState(selectedIndex)
+  val latestSelect by rememberUpdatedState(onSelect)
+  val lensBackdrop = rememberComposeGlassBackdrop()
+  var dragPosition by remember { mutableStateOf<Float?>(null) }
+  var releaseStartPosition by remember { mutableStateOf<Float?>(null) }
+  var releaseVelocitySlots by remember { mutableFloatStateOf(0f) }
+  var pendingRelease by remember { mutableStateOf<GlassSegmentPendingRelease?>(null) }
+  var activeSegmentPressed by remember { mutableStateOf(false) }
+  var dragSpeedSlotsPerSec by remember { mutableFloatStateOf(0f) }
+  val dragVelocity = remember { GlassDragVelocityEstimator() }
+  val lifted = activeSegmentPressed || dragPosition != null
+  GlassLiftHaptics(lifted)
+
+  val activePending = reconcileGlassSegmentPendingRelease(
+    pending = pendingRelease,
+    selectedIndex = selectedIndex,
+    segmentCount = items.size,
+  )
+  val effectiveSelected = activePending?.targetIndex ?: selectedIndex
+  val animPosition = remember { Animatable(selectedIndex.toFloat()) }
+  val isDragging = dragPosition != null
+  val settleTarget = effectiveSelected.toFloat()
+
+  fun commitSegmentSelection(targetIndex: Int, playHaptic: Boolean) {
+    val count = latestItems.size
+    if (count <= 0) return
+    val clamped = targetIndex.coerceIn(0, count - 1)
+    val current = latestSelected
+    val shown = reconcileGlassSegmentPendingRelease(pendingRelease, current, count)?.targetIndex ?: current
+    if (playHaptic && clamped != shown) GlobalGlassHaptics.gate.performOnCompose(haptic)
+    pendingRelease =
+      if (clamped == current) null else GlassSegmentPendingRelease(targetIndex = clamped, baseSelectedIndex = current)
+    latestSelect(clamped)
+  }
+
+  LaunchedEffect(isDragging, settleTarget, speed, reduceMotion) {
+    if (isDragging) {
+      snapshotFlow { dragPosition }
+        .collect { pos ->
+          if (pos != null) {
+            animPosition.snapTo(pos)
+          }
+        }
+    } else {
+      val initialVelocity = releaseVelocitySlots
+      releaseVelocitySlots = 0f
+      releaseStartPosition?.let { start ->
+        releaseStartPosition = null
+        animPosition.snapTo(start)
+      }
+      if (reduceMotion) {
+        animPosition.snapTo(settleTarget)
+      } else {
+        animPosition.animateTo(
+          targetValue = settleTarget,
+          animationSpec = spring(
+            dampingRatio = 0.80f,
+            stiffness = AppAnimationSpeed.stiffness(900f, speed),
+          ),
+          initialVelocity = initialVelocity,
+        )
+      }
+    }
+  }
+
+  LaunchedEffect(isDragging) {
+    if (!isDragging) {
+      dragSpeedSlotsPerSec = 0f
+      return@LaunchedEffect
+    }
+    while (true) {
+      withFrameMillis {
+        dragSpeedSlotsPerSec = abs(dragVelocity.currentVelocity(SystemClock.uptimeMillis()))
+      }
+    }
+  }
+
+  val settledPosition = animPosition.value
+  LaunchedEffect(pendingRelease, activePending, isDragging) {
+    if (pendingRelease != null && activePending == null) {
+      pendingRelease = null
+    } else if (activePending != null && !isDragging) {
+      delay(SEGMENT_PENDING_RELEASE_TIMEOUT_MS)
+      pendingRelease = null
+    }
+  }
+
+  val logical = resolveGlassTabLogicalPosition(
+    dragPosition = dragPosition,
+    releasedTab = activePending?.targetIndex,
+    externalPager = null,
+    animatedPosition = settledPosition,
+    tabCount = items.size,
+  )
+  val latestLogical by rememberUpdatedState(logical)
+  val lift by animateFloatAsState(
+    targetValue = if (lifted) 1f else 0f,
+    animationSpec = if (reduceMotion) {
+      snap()
+    } else {
+      spring(dampingRatio = 0.80f, stiffness = AppAnimationSpeed.stiffness(1600f, speed))
+    },
+    label = "vseg_lift",
+  )
+
+  val measuredSpans = remember(items.size) {
+    mutableStateListOf<GlassPillSpan?>().apply {
+      repeat(items.size) { add(null) }
+    }
+  }
+  val safeRowHeightDp = if (rowHeightDp.isFinite()) {
+    rowHeightDp.coerceIn(44f, 88f)
+  } else {
+    VERTICAL_SEGMENT_DEFAULT_ROW_HEIGHT_DP
+  }
+
+  BoxWithConstraints(
+    Modifier
+      .fillMaxSize()
+      .selectableGroup()
+      .pointerInput(items.size) {
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false)
+          if (latestItems.isEmpty()) return@awaitEachGesture
+          val topInset = VERTICAL_SEGMENT_CARD_PAD_V_DP.dp.toPx()
+          fun fingerSegmentPos(y: Float): Float {
+            val trackHeight = (size.height - 2f * topInset).coerceAtLeast(1f)
+            return glassTabPosition(y - topInset, trackHeight, latestItems.size, rtl = false)
+          }
+          var currentFingerPos = fingerSegmentPos(down.position.y)
+          val tappedIdx = currentFingerPos.roundToInt().coerceIn(0, latestItems.lastIndex)
+          val startedOnActive = shouldGrabActiveGlassTab(currentFingerPos, latestLogical)
+          var grabOffset = 0f
+          var isScrubbing = false
+          var hasMovedVertically = false
+          var lastHapticIndex = resolveGlassTabHighlightIndex(latestLogical, latestItems.size)
+          var disallowedParent = false
+          fun claimParentScroll() {
+            if (!disallowedParent) {
+              disallowedParent = true
+              hostView.parent?.requestDisallowInterceptTouchEvent(true)
+            }
+          }
+          fun applyScrubPosition(fingerPos: Float, offset: Float) {
+            val nextPos = glassTabClampedDragPosition(fingerPos, offset, latestItems.size)
+            dragPosition = nextPos
+            dragSpeedSlotsPerSec = abs(dragVelocity.addSample(nextPos, SystemClock.uptimeMillis()))
+            val nextHighlight = resolveGlassTabHighlightIndex(nextPos, latestItems.size)
+            if (nextHighlight != lastHapticIndex) {
+              lastHapticIndex = nextHighlight
+              GlobalGlassHaptics.gate.performOnCompose(haptic)
+            }
+          }
+          val holdDeadlineMs =
+            SystemClock.uptimeMillis() +
+              if (startedOnActive) SEGMENT_HOLD_TO_SCRUB_MS else SEGMENT_INACTIVE_HOLD_TO_SCRUB_MS
+          if (startedOnActive) {
+            activeSegmentPressed = true
+          }
+          try {
+            while (true) {
+              val event = if (!isScrubbing) {
+                val remaining = holdDeadlineMs - SystemClock.uptimeMillis()
+                if (remaining <= 0L) null else withTimeoutOrNull(remaining) { awaitPointerEvent() }
+              } else {
+                awaitPointerEvent()
+              }
+              if (event == null) {
+                // Hold elapsed without scrolling: claim ScrollView and lift the glass lens onto this row.
+                claimParentScroll()
+                isScrubbing = true
+                grabOffset = if (startedOnActive) latestLogical - currentFingerPos else 0f
+                val startPos = if (!startedOnActive && !hasMovedVertically) {
+                  tappedIdx.toFloat()
+                } else {
+                  glassTabClampedDragPosition(currentFingerPos, grabOffset, latestItems.size)
+                }
+                if (!startedOnActive) {
+                  lastHapticIndex = resolveGlassTabHighlightIndex(startPos, latestItems.size)
+                  GlobalGlassHaptics.gate.performOnCompose(haptic)
+                }
+                dragVelocity.reset(startPos, SystemClock.uptimeMillis())
+                applyScrubPosition(
+                  if (!startedOnActive && !hasMovedVertically) tappedIdx.toFloat() else currentFingerPos,
+                  grabOffset,
+                )
+                continue
+              }
+              val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+              if (change == null || !change.pressed) {
+                val wasReleased = change != null && !change.isConsumed
+                if (wasReleased) {
+                  val finalIdx = if (isScrubbing) {
+                    val finalPos = dragPosition ?: fingerSegmentPos(change.position.y)
+                    val velSlots = dragVelocity.currentVelocity(SystemClock.uptimeMillis())
+                    releaseStartPosition = finalPos
+                    releaseVelocitySlots = velSlots.coerceIn(-18f, 18f)
+                    resolveGlassSegmentReleaseTarget(finalPos, velSlots, latestItems.size)
+                  } else {
+                    tappedIdx
+                  }
+                  commitSegmentSelection(finalIdx, playHaptic = !isScrubbing)
+                  dragPosition = null
+                  activeSegmentPressed = false
+                }
+                break
+              }
+              if (change.isConsumed && !isScrubbing) {
+                break
+              }
+              val previousFingerPos = currentFingerPos
+              currentFingerPos = fingerSegmentPos(change.position.y)
+              val dx = abs(change.position.x - down.position.x)
+              val dy = abs(change.position.y - down.position.y)
+              if (dy > 2.dp.toPx()) {
+                hasMovedVertically = true
+              }
+              if (!isScrubbing) {
+                if (startedOnActive) {
+                  if (dy > 2.dp.toPx() && dy >= dx) {
+                    claimParentScroll()
+                    isScrubbing = true
+                    grabOffset = latestLogical - previousFingerPos
+                    dragVelocity.reset(
+                      glassTabClampedDragPosition(previousFingerPos, grabOffset, latestItems.size),
+                      SystemClock.uptimeMillis(),
+                    )
+                  } else if (dx > viewConfiguration.touchSlop && dx > dy * 1.5f) {
+                    break
+                  }
+                } else if (dy > viewConfiguration.touchSlop || dx > viewConfiguration.touchSlop) {
+                  // Yield cleanly to the hosting ScrollView when dragging vertically from an inactive row.
+                  break
+                }
+              }
+              if (isScrubbing) {
+                change.consume()
+                grabOffset = fadeGlassTabGrabOffset(
+                  grabOffset,
+                  previousFingerPos,
+                  currentFingerPos,
+                  latestItems.size,
+                )
+                applyScrubPosition(currentFingerPos, grabOffset)
+              }
+            }
+          } finally {
+            if (disallowedParent) {
+              hostView.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            activeSegmentPressed = false
+            dragPosition = null
+            dragVelocity.clear()
+          }
+        }
+      },
+  ) {
+    if (maxWidth <= 12.dp || maxHeight <= 12.dp) return@BoxWithConstraints
+    val topInsetPx = with(density) { VERTICAL_SEGMENT_CARD_PAD_V_DP.dp.toPx() }
+    val pillInsetHPx = with(density) { VERTICAL_SEGMENT_PILL_INSET_H_DP.dp.toPx() }
+    val maxWidthPx = with(density) { maxWidth.toPx() }
+    val rowHeight = safeRowHeightDp.dp
+    val rowHeightPx = with(density) { rowHeight.toPx() }
+    val pillBaseWidthPx = (maxWidthPx - 2f * pillInsetHPx).coerceAtLeast(1f)
+    val pillCenterX = maxWidthPx * 0.5f
+    val pillVerticalGapPx = with(density) { 4.dp.toPx() }
+    val liftWidthAddPx = with(density) { 12.dp.toPx() }
+    val liftHeightAddPx = with(density) { 12.dp.toPx() }
+
+    val slotSpans = List(items.size) { index ->
+      measuredSpans.getOrNull(index) ?: GlassPillSpan(
+        left = topInsetPx + rowHeightPx * index,
+        width = rowHeightPx,
+      )
+    }
+    val pillSpan = interpolateGlassPillSpan(logical, slotSpans)
+    val pillBaseHeightPx = (pillSpan.width - pillVerticalGapPx).coerceAtLeast(1f)
+
+    val liveSpeedDpPerSec = if (isDragging) {
+      dragSpeedSlotsPerSec * safeRowHeightDp
+    } else {
+      abs(animPosition.velocity) * safeRowHeightDp
+    }
+    val targetStretch = computeGlassStretchFromVelocity(
+      velocityDpPerSec = liveSpeedDpPerSec,
+      maxStretch = 0.16f,
+      velocityReferenceDpPerSec = 1050f,
+      reduceMotion = reduceMotion,
+    ).transposed()
+    val stretchScaleX by animateFloatAsState(
+      targetValue = targetStretch.scaleX,
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+      },
+      label = "vseg_stretch_x",
+    )
+    val stretchScaleY by animateFloatAsState(
+      targetValue = targetStretch.scaleY,
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.74f, stiffness = AppAnimationSpeed.stiffness(1500f, speed))
+      },
+      label = "vseg_stretch_y",
+    )
+    val travelLens by animateFloatAsState(
+      targetValue = computeTravelLensActivity(
+        velocityDpPerSec = liveSpeedDpPerSec,
+        activationVelocityDpPerSec = 650f,
+        maxActivity = 0.80f,
+        reduceMotion = reduceMotion,
+      ),
+      animationSpec = if (reduceMotion) {
+        snap()
+      } else {
+        spring(dampingRatio = 0.84f, stiffness = AppAnimationSpeed.stiffness(1400f, speed))
+      },
+      label = "vseg_travel_lens",
+    )
+
+    val lensStrength = max(lift, travelLens).coerceIn(0f, 1f)
+    val activeLens = lensStrength > 0.005f
+    val backingAlpha = (1f - lensStrength).coerceIn(0f, 1f)
+    val isMoving = isDragging ||
+      animPosition.isRunning ||
+      abs(stretchScaleY - 1f) > 0.003f ||
+      abs(stretchScaleX - 1f) > 0.003f ||
+      (lift > 0.005f && lift < 0.995f) ||
+      travelLens > 0.005f
+    val visualLift = max(lift, travelLens * 0.38f)
+
+    val foreground = if (dark) Color.White else Color(0xFF111114)
+    val mutedForeground = if (dark) Color.White.copy(alpha = 0.68f) else Color(0xFF111114).copy(alpha = 0.60f)
+    val activeAccent = if (accentColor != 0) Color(accentColor) else Color(if (dark) 0xFF6E9BFF else 0xFF2F6BFF)
+    val separatorColor = if (dark) Color.White.copy(alpha = 0.08f) else Color(0xFF111114).copy(alpha = 0.08f)
+    val highlightedIndex = resolveGlassTabHighlightIndex(logical, items.size)
+    val cardShape = RoundedCornerShape(22.dp)
+    val pillShape = RoundedCornerShape(16.dp)
+
+    Box(
+      Modifier
+        .fillMaxSize()
+        .composeGlassBackdropSource(lensBackdrop, active = activeLens),
+    ) {
+      ComposeGlassSurface(
+        tuningGroup = GlassSurfaceGroup.CONTAINERS,
+        nativeChannel = GlassBackdropChannel.WALLPAPER,
+        enclosingLocalBackdrop = lensBackdrop,
+        shape = cardShape,
+        tint = if (dark) Color(0xFF121826).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.62f),
+        fallback = if (dark) Color(0xFF181C28).copy(alpha = 0.78f) else Color(0xFFF4F7FC).copy(alpha = 0.90f),
+        rim = if (dark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.72f),
+        modifier = Modifier.fillMaxSize(),
+        blurRadius = 16.dp,
+        refraction = 0.18f,
+        shaderRimShine = 0.14f,
+        elevation = if (dark) 0.dp else 1.dp,
+      ) {}
+      if (backingAlpha > 0.005f) {
+        ComposeGlassSurface(
+          tuningGroup = GlassSurfaceGroup.NAVIGATION,
+          nativeChannel = GlassBackdropChannel.NONE,
+          shape = pillShape,
+          tint = activeAccent.copy(alpha = if (dark) 0.24f else 0.14f),
+          fallback = activeAccent.copy(alpha = if (dark) 0.28f else 0.16f),
+          rim = activeAccent.copy(alpha = if (dark) 0.42f else 0.28f),
+          blurRadius = 0.dp,
+          refraction = 0f,
+          shaderRimShine = 0.20f,
+          elevation = 0.dp,
+          lensStrength = 0f,
+          modifier = Modifier
+            .align(AbsoluteAlignment.TopLeft)
+            .liquidLensLayout {
+              computeLiquidLensFrame(
+                centerX = pillCenterX,
+                centerY = pillSpan.center,
+                baseWidth = pillBaseWidthPx,
+                baseHeight = pillBaseHeightPx,
+                lift = 0f,
+                stretch = GlassSquashStretch(stretchScaleX, stretchScaleY),
+              )
+            }
+            .graphicsLayer { alpha = backingAlpha },
+        ) {}
+      }
+      Column(Modifier.fillMaxSize().padding(vertical = VERTICAL_SEGMENT_CARD_PAD_V_DP.dp)) {
+        items.forEachIndexed { index, item ->
+          val highlighted = index == highlightedIndex
+          val proximity = (1f - abs(logical - index)).coerceIn(0f, 1f)
+          val iconBg = lerp(
+            if (dark) Color.White.copy(alpha = 0.08f) else Color(0xFF111114).copy(alpha = 0.06f),
+            activeAccent.copy(alpha = if (dark) 0.42f else 0.20f),
+            proximity,
+          )
+          val iconTint = lerp(
+            if (dark) Color.White.copy(alpha = 0.72f) else Color(0xFF111114).copy(alpha = 0.66f),
+            if (dark) Color.White else activeAccent,
+            proximity,
+          )
+          val badgeBg = lerp(
+            if (dark) Color.White.copy(alpha = 0.10f) else Color(0xFF111114).copy(alpha = 0.08f),
+            activeAccent.copy(alpha = if (dark) 0.30f else 0.16f),
+            proximity,
+          )
+          val iconRes = resolveGlassControlIconRes(item.icon)
+          val dividerVisible = index > 0 && index != highlightedIndex && (index - 1) != highlightedIndex
+
+          Box(
+            Modifier
+              .fillMaxWidth()
+              .height(rowHeight)
+              .onPlaced { coords ->
+                val heightPx = coords.size.height.toFloat()
+                if (heightPx > 0f && index < measuredSpans.size) {
+                  val span = GlassPillSpan(left = topInsetPx + coords.positionInParent().y, width = heightPx)
+                  if (measuredSpans[index] != span) {
+                    measuredSpans[index] = span
+                  }
+                }
+              }
+              .semantics(mergeDescendants = true) {
+                role = Role.Tab
+                this.selected = index == effectiveSelected
+                contentDescription = listOfNotNull(item.label, item.subtitle, item.badge).joinToString(", ")
+                onClick {
+                  commitSegmentSelection(index, playHaptic = false)
+                  true
+                }
+              },
+          ) {
+            if (dividerVisible) {
+              Box(
+                Modifier
+                  .align(Alignment.TopCenter)
+                  .fillMaxWidth()
+                  .padding(start = 56.dp, end = 16.dp)
+                  .height(0.5.dp)
+                  .background(separatorColor),
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              if (iconRes != null) {
+                Box(
+                  modifier = Modifier
+                    .size(32.dp)
+                    .background(iconBg, RoundedCornerShape(10.dp)),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+              ) {
+                Text(
+                  text = item.label,
+                  color = foreground,
+                  fontSize = 15.sp,
+                  lineHeight = 20.sp,
+                  fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                item.subtitle?.takeIf { it.isNotEmpty() }?.let { subtitleText ->
+                  Text(
+                    text = subtitleText,
+                    color = mutedForeground,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+              item.badge?.takeIf { it.isNotEmpty() }?.let { badgeText ->
+                Box(
+                  modifier = Modifier
+                    .background(badgeBg, CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = badgeText,
+                    color = foreground,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (activeLens) {
+      ComposeGlassSurface(
+        tuningGroup = GlassSurfaceGroup.NAVIGATION,
+        localBackdrop = lensBackdrop,
+        nativeChannel = GlassBackdropChannel.WALLPAPER,
+        compositeNativeBehindLocal = false,
+        shape = pillShape,
+        tint = if (dark) {
+          Color(0xFFEBEBF5).copy(alpha = 0.14f * lensStrength)
+        } else {
+          Color.White.copy(alpha = 0.18f * lensStrength)
+        },
+        fallback = Color.White.copy(alpha = (if (dark) 0.16f else 0.22f) * lensStrength),
+        rim = Color.White.copy(alpha = (if (dark) 0.36f else 0.68f) * lensStrength),
+        blurRadius = 0.1.dp,
+        refraction = 0.58f,
+        bendReachScale = 1.3f,
+        shaderRimShine = 0.32f,
+        elevation = visualLift.dp * if (dark) 0 else 5,
+        lensStrength = lensStrength,
+        isMoving = isMoving,
+        modifier = Modifier
+          .align(AbsoluteAlignment.TopLeft)
+          .liquidLensLayout {
+            computeLiquidLensFrame(
+              centerX = pillCenterX,
+              centerY = pillSpan.center,
+              baseWidth = pillBaseWidthPx,
               baseHeight = pillBaseHeightPx,
               lift = visualLift,
               liftWidthAdd = liftWidthAddPx,

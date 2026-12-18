@@ -2,6 +2,7 @@ export interface SegmentedControlProps<Value extends number | string> {
   readonly options: readonly {
     readonly value: Value;
     readonly label: string;
+    readonly icon?: string;
     readonly accessibilityLabel?: string;
   }[];
   readonly selected: Value;
@@ -10,5 +11,6 @@ export interface SegmentedControlProps<Value extends number | string> {
   readonly size?: "default" | "compact";
   readonly variant?: "standalone" | "card";
   readonly role?: "tab" | "button";
+  readonly accentColor?: string;
   readonly className?: string;
 }

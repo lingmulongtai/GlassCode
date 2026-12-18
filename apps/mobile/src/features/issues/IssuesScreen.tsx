@@ -382,11 +382,7 @@ export function IssuesScreen(
               horizontal
               showsHorizontalScrollIndicator={false}
               style={{ overflow: "visible" }}
-              contentContainerStyle={
-                sidebar && Platform.OS === "android"
-                  ? { ...FILTER_ROW_STYLE, paddingHorizontal: 20 }
-                  : FILTER_ROW_STYLE
-              }
+              contentContainerStyle={FILTER_ROW_STYLE}
             >
               <SavedViewsMenu
                 read={(preferences) => preferences.issueSavedViews}
