@@ -288,3 +288,54 @@ it("returns null when an on-device GGUF model is selected but not installed or e
     getLocalVoiceTranscriber("auto", { deviceModelId: "cohere-transcribe-2.0-nano-q4" }),
   ).resolves.toBeNull();
 });
+
+it("falls back to queued file transcription when primary ML Kit startLive rejects with busy", async () => {
+  vi.resetAllMocks();
+  mocks.checkAvailability.mockResolvedValue(true);
+  mocks.prepare.mockResolvedValue({ locale: "en-US", mode: 0 });
+  mocks.startLive.mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "busy" }));
+  mocks.transcribe.mockResolvedValueOnce("queued fallback text");
+  mocks.cancel.mockResolvedValue(undefined);
+
+  const transcriber = await getLocalVoiceTranscriber("en");
+  const signal = new AbortController().signal;
+  const prepared = await transcriber!.prepare({ signal });
+
+  await expect(prepared.start!("file:///live-2.pcm", { signal })).resolves.toBeNull();
+  expect(mocks.startLive).toHaveBeenCalledWith(
+    expect.any(Number),
+    "file:///live-2.pcm",
+    "en-US",
+    0,
+    false,
+  );
+  await expect(prepared.transcribe("file:///live-2.pcm", { signal })).resolves.toBe(
+    "queued fallback text",
+  );
+  expect(mocks.transcribe).toHaveBeenCalledWith(
+    expect.any(Number),
+    "file:///live-2.pcm",
+    "en-US",
+    0,
+  );
+});
+
+it("passes previewOnly=true to native startLive for live preview mode", async () => {
+  vi.resetAllMocks();
+  mocks.checkAvailability.mockResolvedValue(true);
+  mocks.prepare.mockResolvedValue({ locale: "ja-JP", mode: 0 });
+  mocks.startLive.mockResolvedValueOnce("");
+  mocks.cancel.mockResolvedValue(undefined);
+
+  const transcriber = await getLocalVoiceTranscriber("ja", { previewOnly: true });
+  const signal = new AbortController().signal;
+  const prepared = await transcriber!.prepare({ signal });
+  await expect(prepared.start!("file:///preview.pcm", { signal })).resolves.toBe("");
+  expect(mocks.startLive).toHaveBeenCalledWith(
+    expect.any(Number),
+    "file:///preview.pcm",
+    "ja-JP",
+    0,
+    true,
+  );
+});

@@ -63,10 +63,10 @@ export function resolveVoiceComposerPresentation(
     case "transcribing":
     case "post-processing":
       return {
-        leadingAction: "cancel",
-        trailingAction: "confirm",
-        showsSend: false,
-        statusKind: "active",
+        leadingAction: null,
+        trailingAction: "mic",
+        showsSend: true,
+        statusKind: null,
         statusLabel:
           state.phase === "post-processing"
             ? resolve(msg("Cleaning up…"))

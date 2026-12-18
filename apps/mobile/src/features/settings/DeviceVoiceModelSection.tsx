@@ -4,7 +4,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { speechModelDownloadPercent, type SpeechRecommendationRole } from "@t3tools/shared/speech";
 import { T, useGT, useLocale, Var } from "gt-react-native";
 import { type ReactNode, useEffect, useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -35,6 +35,11 @@ import {
   deviceSpeechModelIdAtom,
   onDeviceSpeechModelsRevisionAtom,
 } from "../voice-input/VoiceInputProvider";
+import {
+  formatSystemSpeechDetailLine,
+  formatSystemSpeechModeLabel,
+  useSystemSpeechDiagnostics,
+} from "../voice-input/useSystemSpeechDiagnostics";
 import { SettingsSection } from "./components/SettingsSection";
 
 const activeDownloads = new Map<string, Promise<void>>();
@@ -416,6 +421,7 @@ export function DeviceMethodSection() {
     cancelDownload,
     confirmRemove,
   } = useDeviceVoiceModels();
+  const speechDiagnostics = useSystemSpeechDiagnostics();
 
   const selectedStatus = selectedModel ? statusFor(selectedModel.id) : undefined;
 
@@ -452,6 +458,34 @@ export function DeviceMethodSection() {
         detail={modelDetail}
         onPress={() => navigation.navigate("SettingsDeviceVoiceModels")}
       />
+      {Platform.OS === "android" && (speechDiagnostics.loading || speechDiagnostics.diagnostics) ? (
+        <View className="flex-row items-center gap-3.5 border-t border-border-subtle px-4 py-3">
+          <SymbolView
+            name="waveform"
+            size={20}
+            tintColorClassName="accent-icon"
+            type="monochrome"
+            weight="regular"
+          />
+          <View className="min-w-0 flex-1">
+            <Text textRole="body" className="text-foreground">
+              {gt("System speech engine")}
+            </Text>
+            <Text textRole="caption" className="text-foreground-muted">
+              {speechDiagnostics.loading
+                ? gt("Checking…")
+                : speechDiagnostics.diagnostics
+                  ? formatSystemSpeechDetailLine(speechDiagnostics.diagnostics)
+                  : ""}
+            </Text>
+          </View>
+          {speechDiagnostics.diagnostics ? (
+            <Text textRole="footnote" className="font-t3-medium text-foreground-secondary">
+              {formatSystemSpeechModeLabel(speechDiagnostics.diagnostics)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       {selectedModel && selectedStatus?.state === "downloadable" ? (
         <View className="border-t border-border-subtle">
           <ListActionRow

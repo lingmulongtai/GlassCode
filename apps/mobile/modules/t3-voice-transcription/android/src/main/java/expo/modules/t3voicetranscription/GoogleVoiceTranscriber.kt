@@ -29,7 +29,10 @@ internal fun speechLocale(systemLocale: Locale): Locale {
   // ML Kit accepts cmn-Hans-CN for Simplified Chinese, not zh-CN or zh-Hans-CN.
   val simplifiedChinese = locale.language == "zh" &&
     (locale.script == "Hans" || (locale.script.isEmpty() && locale.country == "CN"))
-  return if (simplifiedChinese) Locale.forLanguageTag("cmn-Hans-CN") else locale
+  if (simplifiedChinese) return Locale.forLanguageTag("cmn-Hans-CN")
+  // ML Kit MODE_ADVANCED can miss bare "ja" without a region subtag.
+  if (locale.language == "ja" && locale.country.isEmpty()) return Locale.forLanguageTag("ja-JP")
+  return locale
 }
 
 internal fun resolveSpeechLocale(languageTag: String?, systemLocale: Locale): Locale {
@@ -129,6 +132,54 @@ private suspend fun checkModelSupport(client: GoogleSpeechClient): Int = try {
   FeatureStatus.UNAVAILABLE
 }
 
+internal fun featureStatusWire(status: Int): String = when (status) {
+  FeatureStatus.AVAILABLE -> "available"
+  FeatureStatus.DOWNLOADABLE -> "downloadable"
+  FeatureStatus.DOWNLOADING -> "downloading"
+  else -> "unavailable"
+}
+
+internal fun speechModeWire(mode: Int?): String = when (mode) {
+  SpeechRecognizerOptions.Mode.MODE_ADVANCED -> "advanced"
+  SpeechRecognizerOptions.Mode.MODE_BASIC -> "basic"
+  else -> "unavailable"
+}
+
+internal data class GoogleSpeechDiagnostics(
+  val mode: String,
+  val advancedStatus: String,
+  val basicStatus: String,
+  val cached: Boolean
+)
+
+internal suspend fun probeGoogleVoiceDiagnostics(
+  cachedMode: Int?,
+  createClient: (Int) -> GoogleSpeechClient
+): GoogleSpeechDiagnostics {
+  val advancedStatus = createClient(SpeechRecognizerOptions.Mode.MODE_ADVANCED).use {
+    checkModelSupport(it)
+  }
+  val basicStatus = createClient(SpeechRecognizerOptions.Mode.MODE_BASIC).use {
+    checkModelSupport(it)
+  }
+  val resolvedMode = when {
+    cachedMode != null -> speechModeWire(cachedMode)
+    advancedStatus == FeatureStatus.AVAILABLE ||
+      advancedStatus == FeatureStatus.DOWNLOADABLE ||
+      advancedStatus == FeatureStatus.DOWNLOADING -> "advanced"
+    basicStatus == FeatureStatus.AVAILABLE ||
+      basicStatus == FeatureStatus.DOWNLOADABLE ||
+      basicStatus == FeatureStatus.DOWNLOADING -> "basic"
+    else -> "unavailable"
+  }
+  return GoogleSpeechDiagnostics(
+    mode = resolvedMode,
+    advancedStatus = featureStatusWire(advancedStatus),
+    basicStatus = featureStatusWire(basicStatus),
+    cached = cachedMode != null
+  )
+}
+
 internal fun isGoogleModelUnavailable(error: GenAiException): Boolean = when (error.errorCode) {
   GenAiException.ErrorCode.NOT_AVAILABLE,
   GenAiException.ErrorCode.NOT_SUPPORTED,
@@ -139,6 +190,17 @@ internal fun isGoogleModelUnavailable(error: GenAiException): Boolean = when (er
 
 private fun isModelUnavailable(error: GenAiException): Boolean = isGoogleModelUnavailable(error)
 
+private val japaneseKanaRegex = Regex("[\\u3040-\\u30FF]")
+private val japaneseIntraSpaceRegex = Regex(
+  "([\\u3040-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\u3001\\u3002\\uFF01\\uFF1F\\u300C\\u300D\\u300E\\u300F\\uFF08\\uFF09\\u30FB\\u30FC])[ \\u3000]+(?=[\\u3040-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\u3001\\u3002\\uFF01\\uFF1F\\u300C\\u300D\\u300E\\u300F\\uFF08\\uFF09\\u30FB\\u30FC])"
+)
+
+internal fun normalizeGoogleVoiceTranscript(raw: String): String {
+  val trimmed = raw.trim()
+  if (trimmed.isEmpty() || !japaneseKanaRegex.containsMatchIn(trimmed)) return trimmed
+  return japaneseIntraSpaceRegex.replace(trimmed, "$1")
+}
+
 internal suspend fun collectGoogleVoiceTranscript(
   responses: Flow<SpeechRecognizerResponse>,
   onPartialText: (String) -> Unit = {}
@@ -148,7 +210,8 @@ internal suspend fun collectGoogleVoiceTranscript(
   var lastEmitted = ""
   var completed = false
   fun emitUpdate() {
-    val current = if (partial.isEmpty()) text.toString().trim() else "${text}$partial".trim()
+    val raw = if (partial.isEmpty()) text.toString() else "${text}$partial"
+    val current = normalizeGoogleVoiceTranscript(raw)
     if (current.isNotEmpty() && current != lastEmitted) {
       lastEmitted = current
       onPartialText(current)
@@ -173,7 +236,7 @@ internal suspend fun collectGoogleVoiceTranscript(
   }
   requireCompleteAudio(completed) { "Speech recognition did not complete the recording." }
   // Some sessions complete with a trailing partial instead of another final event.
-  return text.append(partial).toString().trim()
+  return normalizeGoogleVoiceTranscript(text.append(partial).toString())
 }
 
 internal interface GoogleSpeechClient : Closeable {

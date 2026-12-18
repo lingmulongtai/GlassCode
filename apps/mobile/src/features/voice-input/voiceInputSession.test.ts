@@ -35,6 +35,8 @@ function createSession(
       VoiceInputSessionDependencies,
       | "configureRecording"
       | "releaseRecording"
+      | "deleteRecording"
+      | "postProcess"
       | "sampleRecording"
       | "getAutoStopMinutes"
       | "beginOutboxSendWatch"
@@ -44,6 +46,7 @@ function createSession(
   const releaseKeepAwake = vi.fn();
   const keepAwake = vi.fn(() => releaseKeepAwake);
   const publishAudioLevels = vi.fn();
+  const deleteRecording = vi.fn();
   const recorder = {
     uri: "file:///voice.m4a",
     prepareToRecordAsync: vi.fn(async () => {}),
@@ -60,13 +63,21 @@ function createSession(
     requestPermission: async () => ({ granted: true, canAskAgain: true }),
     configureRecording: async () => {},
     releaseRecording: vi.fn(async () => {}),
-    deleteRecording: vi.fn(),
+    deleteRecording,
     sampleRecording: () => null,
     publishAudioLevels,
     keepAwake,
     ...overrides,
   });
-  return { session, recorder, prepare, keepAwake, releaseKeepAwake, publishAudioLevels };
+  return {
+    session,
+    recorder,
+    prepare,
+    keepAwake,
+    releaseKeepAwake,
+    publishAudioLevels,
+    deleteRecording,
+  };
 }
 
 describe("global voice input", () => {
@@ -195,13 +206,11 @@ describe("global voice input", () => {
     expect(session.controller.currentState.phase).toBe("idle");
   });
 
-  it.each(["preparing", "recording", "transcribing"] as const)(
+  it.each(["preparing", "recording"] as const)(
     "keeps one recorder and its original target during %s",
     async (phase) => {
       const preparation = Promise.withResolvers<PreparedVoiceTranscription>();
       const preparationEntered = Promise.withResolvers<void>();
-      const transcription = Promise.withResolvers<string>();
-      const transcriptionEntered = Promise.withResolvers<void>();
       const { session, recorder, prepare } = createSession();
       prepare.mockImplementationOnce(() => {
         preparationEntered.resolve();
@@ -213,20 +222,12 @@ describe("global voice input", () => {
         createVoiceInputTarget("first", () => "first", firstCommit, { start: 5, end: 5 }),
       );
       await preparationEntered.promise;
-      let stopping: Promise<void> | null = null;
-      if (phase !== "preparing") {
+      if (phase === "recording") {
         preparation.resolve({
           locale: "en-US",
-          transcribe: () => {
-            transcriptionEntered.resolve();
-            return transcription.promise;
-          },
+          transcribe: async () => "spoken text",
         });
         await starting;
-      }
-      if (phase === "transcribing") {
-        stopping = session.controller.stop();
-        await transcriptionEntered.promise;
       }
       await session.start(
         createVoiceInputTarget("second", () => "second", secondCommit, { start: 6, end: 6 }),
@@ -236,29 +237,49 @@ describe("global voice input", () => {
       expect(prepare).toHaveBeenCalledTimes(1);
       preparation.resolve({ locale: "en-US", transcribe: async () => "spoken text" });
       await starting;
-      transcription.resolve("spoken text");
-      await (stopping ?? session.controller.stop());
+      await session.controller.stop();
       expect(recorder.record).toHaveBeenCalledTimes(1);
       expect(firstCommit).toHaveBeenCalledWith("first spoken text", { start: 17, end: 17 });
       expect(secondCommit).not.toHaveBeenCalled();
     },
   );
 
-  it.each(["changed", "removed"] as const)(
-    "does not overwrite a %s starting draft",
-    async (change) => {
-      const { session } = createSession();
-      let text: string | null = "first";
-      const commit = vi.fn();
-      await session.start(
-        createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),
-      );
-      text = change === "removed" ? null : "edited prompt";
-      await session.controller.stop();
-      expect(commit).not.toHaveBeenCalled();
-      expect(session.controller.currentState.error).toContain("draft changed");
-    },
-  );
+  it("splices cleanly when the starting draft is edited concurrently, and surfaces a job error if removed", async () => {
+    const { session } = createSession();
+    let text: string | null = "first";
+    let liveSelection = { start: 13, end: 13 };
+    const commit = vi.fn((nextText: string, nextSelection: { start: number; end: number }) => {
+      text = nextText;
+      liveSelection = nextSelection;
+    });
+    await session.start({
+      ...createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),
+      readSelection: () => liveSelection,
+    });
+    // User types while recording/transcribing before Stop finishes.
+    text = "edited prompt";
+    liveSelection = { start: 13, end: 13 };
+    await session.stop();
+    expect(commit).toHaveBeenCalledWith("edited prompt spoken text", { start: 13, end: 13 });
+    expect(session.getSnapshot().jobs).toEqual([]);
+
+    // If the draft disappears entirely, the detached job surfaces a draft-changed error while capture stays idle.
+    text = "temp";
+    const removedCommit = vi.fn();
+    await session.start(
+      createVoiceInputTarget("removed", () => text, removedCommit, { start: 4, end: 4 }),
+    );
+    text = null;
+    await session.stop();
+    expect(removedCommit).not.toHaveBeenCalled();
+    expect(session.controller.currentState.phase).toBe("idle");
+    expect(session.getSnapshot().jobs[0]).toMatchObject({
+      ownerKey: "removed",
+      phase: "error",
+      errorCode: "draft-changed",
+    });
+    expect(session.getSnapshot().jobs[0]?.error).toContain("draft changed");
+  });
 
   it("retries a failed start against the draft as edited since", async () => {
     const { session, prepare } = createSession();
@@ -670,7 +691,13 @@ describe("global voice input", () => {
     expect(emptyOutcome).toBeNull();
     expect(sendDraft).not.toHaveBeenCalled();
     expect(draftText).toBe("Prefix");
-    expect(session.getSnapshot().state.phase).toBe("error");
+    expect(session.getSnapshot().state.phase).toBe("idle");
+    expect(session.getSnapshot().jobs[0]).toMatchObject({
+      ownerKey: "thread-1",
+      phase: "error",
+      errorCode: "no-speech",
+    });
+    session.dismissJob(session.getSnapshot().jobs[0]!.id);
 
     // Successful stopAndSend inserts and sends immediately without leaving a result pill.
     await session.start({
@@ -926,12 +953,12 @@ describe("global voice input", () => {
     }
   });
 
-  it("replaces send confirmation immediately on new dictation, opening that chat, or tap dismiss, and skips when focused", async () => {
+  it("preserves unfocused send confirmation across another chat's recording, clears on opening that chat or tap dismiss, and skips when focused", async () => {
     vi.useFakeTimers();
     let draftText = "";
     const { session } = createSession();
     try {
-      // Unfocused send -> enters "sent", replaced immediately by starting a new dictation.
+      // Unfocused send -> enters "sent", stays independent when starting a new dictation in Chat B.
       await session.start({
         ...createVoiceInputTarget(
           "env:thread-a",
@@ -960,6 +987,12 @@ describe("global voice input", () => {
         ),
         label: "Chat B",
       });
+      expect(session.getSnapshot().sendStatus).toEqual({
+        ownerKey: "env:thread-a",
+        label: "Chat A",
+        phase: "sent",
+      });
+      session.dismissSendStatus();
       expect(session.getSnapshot().sendStatus).toBeNull();
 
       // Finish & send Chat B -> opening another chat keeps it; opening Chat B replaces it immediately.
@@ -1008,5 +1041,383 @@ describe("global voice input", () => {
       session.dispose();
       vi.useRealTimers();
     }
+  });
+
+  it("immediately unlocks recording on Stop so Thread B can dictate while Thread A transcribes and each job owns its own audio URI", async () => {
+    const t1 = Promise.withResolvers<string>();
+    const t2 = Promise.withResolvers<string>();
+    const t1Entered = Promise.withResolvers<void>();
+    const t2Entered = Promise.withResolvers<void>();
+    const deleted: string[] = [];
+    const { session, recorder, prepare } = createSession({
+      deleteRecording: (uri) => deleted.push(uri),
+    });
+    prepare
+      .mockResolvedValueOnce({
+        locale: "en-US",
+        transcribe: () => {
+          t1Entered.resolve();
+          return t1.promise;
+        },
+      })
+      .mockResolvedValueOnce({
+        locale: "en-US",
+        transcribe: () => {
+          t2Entered.resolve();
+          return t2.promise;
+        },
+      });
+
+    const drafts = new Map([
+      ["thread-a", "A:"],
+      ["thread-b", "B:"],
+    ]);
+    recorder.uri = "file:///rec-a.m4a";
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-a",
+        () => drafts.get("thread-a") ?? null,
+        (next) => drafts.set("thread-a", next),
+        { start: 2, end: 2 },
+      ),
+      label: "Thread A",
+    });
+
+    const stopA = session.stop();
+    await t1Entered.promise;
+    expect(session.getSnapshot().state.phase).toBe("idle");
+    expect(session.getSnapshot().jobs).toHaveLength(1);
+    expect(session.getSnapshot().jobs[0]).toMatchObject({
+      ownerKey: "thread-a",
+      phase: "transcribing",
+    });
+    expect(deleted).toEqual([]);
+
+    // Start Recording 2 in Thread B immediately while Thread A is still transcribing.
+    recorder.uri = "file:///rec-b.m4a";
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-b",
+        () => drafts.get("thread-b") ?? null,
+        (next) => drafts.set("thread-b", next),
+        { start: 2, end: 2 },
+      ),
+      label: "Thread B",
+    });
+    expect(session.getSnapshot().state.phase).toBe("recording");
+    expect(session.ownerKey).toBe("thread-b");
+
+    const stopB = session.stop();
+    await t2Entered.promise;
+    expect(session.getSnapshot().jobs).toHaveLength(2);
+
+    // Thread B finishes FIRST -> commits only Thread B and deletes only rec-b.m4a.
+    t2.resolve("second prompt");
+    await stopB;
+    expect(drafts.get("thread-b")).toBe("B: second prompt");
+    expect(drafts.get("thread-a")).toBe("A:");
+    expect(deleted).toEqual(["file:///rec-b.m4a"]);
+
+    // Thread A finishes SECOND -> commits Thread A and deletes rec-a.m4a.
+    t1.resolve("first prompt");
+    await stopA;
+    expect(drafts.get("thread-a")).toBe("A: first prompt");
+    expect(deleted).toEqual(["file:///rec-b.m4a", "file:///rec-a.m4a"]);
+    expect(session.getSnapshot().jobs).toEqual([]);
+    session.dispose();
+  });
+
+  it("commits overlapping same-thread recordings in strict FIFO order even when Job 2 transcribes faster than Job 1", async () => {
+    const t1 = Promise.withResolvers<string>();
+    const t2 = Promise.withResolvers<string>();
+    const t1Entered = Promise.withResolvers<void>();
+    const t2Entered = Promise.withResolvers<void>();
+    const { session, recorder, prepare } = createSession();
+    prepare
+      .mockResolvedValueOnce({
+        locale: "en-US",
+        transcribe: () => {
+          t1Entered.resolve();
+          return t1.promise;
+        },
+      })
+      .mockResolvedValueOnce({
+        locale: "en-US",
+        transcribe: () => {
+          t2Entered.resolve();
+          return t2.promise;
+        },
+      });
+
+    let draftText = "";
+    session.setOwnerFocused("thread-same", true);
+
+    recorder.uri = "file:///same-1.m4a";
+    await session.start(
+      createVoiceInputTarget(
+        "thread-same",
+        () => draftText,
+        (next) => {
+          draftText = next;
+        },
+        { start: 0, end: 0 },
+      ),
+    );
+    const stop1 = session.stop();
+    await t1Entered.promise;
+
+    recorder.uri = "file:///same-2.m4a";
+    await session.start(
+      createVoiceInputTarget(
+        "thread-same",
+        () => draftText,
+        (next) => {
+          draftText = next;
+        },
+        { start: 0, end: 0 },
+      ),
+    );
+    const stop2 = session.stop();
+    await t2Entered.promise;
+
+    // Resolve Job 2 before Job 1 — Job 2 must wait for Job 1's turn!
+    t2.resolve("second sentence.");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(draftText).toBe("");
+
+    t1.resolve("First sentence.");
+    await Promise.all([stop1, stop2]);
+    expect(draftText).toBe("First sentence. second sentence.");
+    session.dispose();
+  });
+
+  it("snapshots and clears the live composer on detached stopAndSend so Prompt 2 can be typed immediately without interference, and restores/retries cleanly", async () => {
+    const t1 = Promise.withResolvers<string>();
+    const t1Entered = Promise.withResolvers<void>();
+    const { session, recorder, prepare } = createSession();
+    prepare.mockResolvedValueOnce({
+      locale: "en-US",
+      transcribe: () => {
+        t1Entered.resolve();
+        return t1.promise;
+      },
+    });
+
+    let liveDraft = "Prefix:";
+    const dispatched: string[] = [];
+    session.setOwnerFocused("env:thread-detached", true);
+
+    recorder.uri = "file:///detached-1.m4a";
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-detached",
+        () => liveDraft,
+        (next) => {
+          liveDraft = next;
+        },
+        { start: 7, end: 7 },
+      ),
+      label: "Detached thread",
+      captureSendSnapshot: (captured) => {
+        const snapshotText = liveDraft;
+        liveDraft = "";
+        let restored = false;
+        return {
+          text: snapshotText,
+          selection: captured.selection,
+          hasAttachmentsOrContext: false,
+          payload: { snapshotText },
+          restore: () => {
+            if (restored) return;
+            restored = true;
+            liveDraft = liveDraft ? `${snapshotText} ${liveDraft}` : snapshotText;
+          },
+        };
+      },
+      sendDetachedDraft: async (_snapshot, text) => {
+        dispatched.push(text);
+        return { ok: true, messageId: "msg-detached-1" };
+      },
+    });
+
+    const stopSend = session.stopAndSend();
+    await t1Entered.promise;
+    // Live draft cleared immediately at Stop so user can type Prompt 2 cleanly.
+    expect(liveDraft).toBe("");
+    liveDraft = "Typing Prompt 2 right away";
+
+    t1.resolve("finish Prompt 1");
+    expect(await stopSend).toEqual({ ok: true, messageId: "msg-detached-1" });
+    expect(dispatched).toEqual(["Prefix: finish Prompt 1"]);
+    // Prompt 2 in live composer is completely untouched!
+    expect(liveDraft).toBe("Typing Prompt 2 right away");
+
+    // Verify retryable audio failure retains snapshot+audio and retryJob succeeds without re-recording.
+    const retryTranscribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockRejectedValueOnce(new Error("transient failure"))
+      .mockResolvedValueOnce("recovered prompt");
+    prepare.mockResolvedValueOnce({ locale: "en-US", transcribe: retryTranscribe });
+    liveDraft = "Keep:";
+    recorder.uri = "file:///detached-retry.m4a";
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-detached",
+        () => liveDraft,
+        (next) => {
+          liveDraft = next;
+        },
+        { start: 5, end: 5 },
+      ),
+      label: "Detached thread",
+      captureSendSnapshot: (captured) => {
+        const snapshotText = liveDraft;
+        liveDraft = "";
+        return {
+          text: snapshotText,
+          selection: captured.selection,
+          hasAttachmentsOrContext: false,
+          payload: null,
+          restore: () => {
+            liveDraft = snapshotText;
+          },
+        };
+      },
+      sendDetachedDraft: async (_snapshot, text) => {
+        dispatched.push(text);
+        return { ok: true, messageId: "msg-detached-2" };
+      },
+    });
+    await session.stopAndSend();
+    const failedJob = session.getSnapshot().jobs[0]!;
+    expect(failedJob).toMatchObject({ phase: "error", canRetryAudio: true });
+    expect(liveDraft).toBe("");
+
+    await session.retryJob(failedJob.id);
+    expect(retryTranscribe).toHaveBeenCalledTimes(2);
+    expect(dispatched).toEqual(["Prefix: finish Prompt 1", "Keep: recovered prompt"]);
+    expect(session.getSnapshot().jobs).toEqual([]);
+    session.dispose();
+  });
+
+  it("refuses to auto-merge-and-send on non-headless composers edited while transcribing, preserving transcript for manual insert", async () => {
+    const t1 = Promise.withResolvers<string>();
+    const t1Entered = Promise.withResolvers<void>();
+    const { session, prepare } = createSession();
+    prepare.mockResolvedValueOnce({
+      locale: "en-US",
+      transcribe: () => {
+        t1Entered.resolve();
+        return t1.promise;
+      },
+    });
+
+    let commentDraft = "Initial";
+    const sendDraft = vi.fn(async () => ({ ok: true as const }));
+    session.setOwnerFocused("issue-1", true);
+
+    await session.start(
+      createVoiceInputTarget(
+        "issue-1",
+        () => commentDraft,
+        (next) => {
+          commentDraft = next;
+        },
+        { start: 7, end: 7 },
+        sendDraft,
+      ),
+    );
+    const stopSend = session.stopAndSend();
+    await t1Entered.promise;
+
+    // User edits the non-headless comment draft while Prompt 1 is still transcribing.
+    commentDraft = "Initial plus manual edit";
+    t1.resolve("dictated note");
+    expect(await stopSend).toBeNull();
+    expect(sendDraft).not.toHaveBeenCalled();
+    expect(commentDraft).toBe("Initial plus manual edit");
+    const blockedJob = session.getSnapshot().jobs[0]!;
+    expect(blockedJob).toMatchObject({
+      ownerKey: "issue-1",
+      phase: "error",
+      errorCode: "draft-changed",
+    });
+
+    // Tapping Retry inserts the preserved transcript cleanly without auto-sending.
+    await session.retryJob(blockedJob.id);
+    expect(commentDraft).toBe("Initial plus manual edit dictated note");
+    expect(sendDraft).not.toHaveBeenCalled();
+    expect(session.getSnapshot().jobs).toEqual([]);
+    session.dispose();
+  });
+
+  it("supports per-job skipJobPostProcessing and cancelJob without affecting other jobs", async () => {
+    const cleanupA = Promise.withResolvers<string>();
+    const cleanupAEntered = Promise.withResolvers<void>();
+    const transcribeB = Promise.withResolvers<string>();
+    const transcribeBEntered = Promise.withResolvers<void>();
+    const { session, recorder, prepare } = createSession({
+      postProcess: (text) => {
+        if (text === "raw A") {
+          cleanupAEntered.resolve();
+          return cleanupA.promise;
+        }
+        return null;
+      },
+    });
+    prepare
+      .mockResolvedValueOnce({ locale: "en-US", transcribe: async () => "raw A" })
+      .mockResolvedValueOnce({
+        locale: "en-US",
+        transcribe: () => {
+          transcribeBEntered.resolve();
+          return transcribeB.promise;
+        },
+      });
+
+    let draftA = "";
+    let draftB = "";
+    recorder.uri = "file:///a.m4a";
+    await session.start(
+      createVoiceInputTarget(
+        "owner-a",
+        () => draftA,
+        (t) => (draftA = t),
+        { start: 0, end: 0 },
+      ),
+    );
+    const stopA = session.stop();
+    await cleanupAEntered.promise;
+    const jobA = session.getSnapshot().jobs.find((j) => j.ownerKey === "owner-a")!;
+    expect(jobA.phase).toBe("post-processing");
+
+    recorder.uri = "file:///b.m4a";
+    await session.start(
+      createVoiceInputTarget(
+        "owner-b",
+        () => draftB,
+        (t) => (draftB = t),
+        { start: 0, end: 0 },
+      ),
+    );
+    const stopB = session.stop();
+    await transcribeBEntered.promise;
+    const jobB = session.getSnapshot().jobs.find((j) => j.ownerKey === "owner-b")!;
+
+    // Cancel only Job B — Job A stays in post-processing!
+    session.cancelJob(jobB.id);
+    transcribeB.resolve("ignored B");
+    await stopB;
+    expect(draftB).toBe("");
+    expect(session.getSnapshot().jobs.map((j) => j.id)).toEqual([jobA.id]);
+
+    // Skip cleanup on Job A -> immediately commits raw transcript!
+    session.skipJobPostProcessing(jobA.id);
+    await stopA;
+    cleanupA.resolve("cleaned A");
+    expect(draftA).toBe("raw A");
+    expect(session.getSnapshot().jobs).toEqual([]);
+    session.dispose();
   });
 });

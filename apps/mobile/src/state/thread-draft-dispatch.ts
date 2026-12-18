@@ -78,6 +78,7 @@ export function dispatchThreadDraftToOutbox(input: {
   readonly createdAt?: string;
   readonly messageId?: MessageId;
   readonly commandId?: CommandId;
+  readonly clearDraft?: boolean;
   readonly onWillEnqueue?: () => void;
   readonly resolve?: MessageResolver;
 }): {
@@ -114,8 +115,10 @@ export function dispatchThreadDraftToOutbox(input: {
     ...(input.freshContext ? { freshContext: true } : {}),
     createdAt: metadata.createdAt,
   });
-  clearComposerDraftContent(input.threadKey, { deferAttachmentCleanup: true });
-  if (input.freshContext) setFreshSessionPending(input.threadKey, false);
+  if (input.clearDraft !== false) {
+    clearComposerDraftContent(input.threadKey, { deferAttachmentCleanup: true });
+    if (input.freshContext) setFreshSessionPending(input.threadKey, false);
+  }
   const settled = enqueuePromise.then(
     () => {
       setKeepFullHistory(input.threadKey, false);

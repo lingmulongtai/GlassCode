@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  isVoiceInputCapturing,
   resetVoiceInputGlobalsForTests,
   resolveTranscriptCommit,
+  runVoiceTranscriptionPipeline,
   VoiceInputController,
   VOICE_RECORDING_LIMIT_SECONDS,
   type VoiceDraftSnapshot,
@@ -941,5 +943,141 @@ describe("VoiceInputController", () => {
     expect(harness.controller.currentState.phase).toBe("recording");
     expect(harness.recorder.record).toHaveBeenCalledOnce();
     await harness.controller.interruptRecording();
+  });
+
+  it("reports capturing only for preparing and recording phases", () => {
+    expect(isVoiceInputCapturing({ phase: "preparing", error: null, errorAction: null })).toBe(
+      true,
+    );
+    expect(isVoiceInputCapturing({ phase: "recording", error: null, errorAction: null })).toBe(
+      true,
+    );
+    expect(isVoiceInputCapturing({ phase: "transcribing", error: null, errorAction: null })).toBe(
+      false,
+    );
+    expect(
+      isVoiceInputCapturing({ phase: "post-processing", error: null, errorAction: null }),
+    ).toBe(false);
+    expect(isVoiceInputCapturing({ phase: "idle", error: null, errorAction: null })).toBe(false);
+    expect(isVoiceInputCapturing({ phase: "error", error: "fail", errorAction: "retry" })).toBe(
+      false,
+    );
+  });
+
+  it("detaches capture on stopCapture, unlocks immediately, and runs parallel transcription pipelines", async () => {
+    const t1 = deferred<string>();
+    const t2 = deferred<string>();
+    const c1 = deferred<string>();
+    const stopPreview = vi.fn(async () => undefined);
+    const releaseRecording = vi.fn(async () => undefined);
+    let callCount = 0;
+
+    const harness = createHarness({
+      concurrentTranscription: true,
+      releaseRecording,
+      getTranscriber: () => ({
+        prepare: async () => {
+          const index = ++callCount;
+          return {
+            locale: "en-US",
+            stopPreview,
+            transcribe: () => (index === 1 ? t1.promise : t2.promise),
+          };
+        },
+      }),
+    });
+
+    harness.recorder.uri = "file:///rec-1.m4a";
+    await harness.controller.start();
+    const captured1 = await harness.controller.stopCapture();
+    expect(captured1).not.toBeNull();
+    expect(captured1?.uri).toBe("file:///rec-1.m4a");
+    expect(stopPreview).toHaveBeenCalledTimes(1);
+    expect(releaseRecording).toHaveBeenCalledTimes(1);
+    expect(harness.controller.currentState.phase).toBe("idle");
+    expect(harness.deleted).toEqual([]);
+
+    const phases1: string[] = [];
+    const pipeline1 = runVoiceTranscriptionPipeline({
+      uri: captured1!.uri,
+      transcription: captured1!.transcription,
+      liveTranscription: captured1!.liveTranscription,
+      abortController: captured1!.abortController,
+      capturedDraft: captured1!.capturedDraft,
+      postProcess: () => c1.promise,
+      onPhaseChange: (phase) => phases1.push(phase),
+    });
+
+    // Immediately start and detach a second recording while pipeline 1 is still transcribing.
+    harness.recorder.uri = "file:///rec-2.m4a";
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    const captured2 = await harness.controller.stopCapture();
+    expect(captured2?.uri).toBe("file:///rec-2.m4a");
+    expect(harness.controller.currentState.phase).toBe("idle");
+
+    const pipeline2 = runVoiceTranscriptionPipeline({
+      uri: captured2!.uri,
+      transcription: captured2!.transcription,
+      liveTranscription: captured2!.liveTranscription,
+      abortController: captured2!.abortController,
+      capturedDraft: captured2!.capturedDraft,
+    });
+
+    // Second pipeline resolves independently before the first finishes.
+    t2.resolve("second prompt");
+    expect(await pipeline2.promise).toEqual({
+      ok: true,
+      transcript: "second prompt",
+      locale: "en-US",
+    });
+    captured2!.deleteRecording();
+    expect(harness.deleted).toEqual(["file:///rec-2.m4a"]);
+
+    // First pipeline enters post-processing, and skipping cleanup resolves with raw transcript.
+    t1.resolve("first prompt");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(phases1).toEqual(["post-processing"]);
+    pipeline1.skipPostProcessing();
+    expect(await pipeline1.promise).toEqual({
+      ok: true,
+      transcript: "first prompt",
+      locale: "en-US",
+    });
+    c1.resolve("late cleaned");
+    captured1!.deleteRecording();
+    expect(harness.deleted).toEqual(["file:///rec-2.m4a", "file:///rec-1.m4a"]);
+  });
+
+  it("retains retry eligibility on batch pipeline failure and supports per-pipeline cancellation", async () => {
+    const failedPipeline = runVoiceTranscriptionPipeline({
+      uri: "file:///retry.m4a",
+      transcription: preparedTranscription(async () => {
+        throw new Error("network timeout");
+      }),
+      capturedDraft: draft(),
+      retryFailedRecording: true,
+    });
+    expect(await failedPipeline.promise).toMatchObject({
+      ok: false,
+      cancelled: false,
+      canRetryAudio: true,
+      errorCode: "transcription-failed",
+    });
+
+    const pending = deferred<string>();
+    const cancelledPipeline = runVoiceTranscriptionPipeline({
+      uri: "file:///cancel.m4a",
+      transcription: preparedTranscription(() => pending.promise),
+      capturedDraft: draft(),
+    });
+    cancelledPipeline.cancel();
+    pending.resolve("ignored");
+    expect(await cancelledPipeline.promise).toMatchObject({
+      ok: false,
+      cancelled: true,
+      canRetryAudio: false,
+    });
   });
 });

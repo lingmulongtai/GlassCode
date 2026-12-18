@@ -1,3 +1,4 @@
+import { isVoiceInputCapturing } from "@t3tools/client-runtime/voice-input";
 import { AsyncResult } from "effect/reactivity";
 import { act, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -231,7 +232,16 @@ vi.mock("./VoiceInputProvider", () => ({
   useGlobalVoiceInput: () => {
     const session = harness.session!;
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-    return { ...snapshot, isAvailable: true, isBusy: false, session };
+    return {
+      ...snapshot,
+      isAvailable: true,
+      isBusy: isVoiceInputCapturing(snapshot.state),
+      session,
+      stop: () => session.stop(),
+      stopAndSend: () => session.stopAndSend(),
+      skipPostProcessing: (jobId?: string) => session.skipPostProcessing(jobId),
+      cancel: () => session.cancel(),
+    };
   },
   useVoiceInputSession: () => ({
     session: harness.session!,
@@ -565,5 +575,321 @@ describe("GlobalVoiceInputControl", () => {
     expect(harness.savePreferences).toHaveBeenLastCalledWith({
       voiceFloat: { side: "left", width: 244, bottom: 160 },
     });
+  });
+
+  it("renders unfocused background cleanup job in EdgeDictationPill with Skip and +N badge while another thread records focused", async () => {
+    const cleanupA = Promise.withResolvers<string>();
+    const cleanupAEntered = Promise.withResolvers<void>();
+    const transcribeC = Promise.withResolvers<string>();
+    const transcribeCEntered = Promise.withResolvers<void>();
+    let callCount = 0;
+    const session = new VoiceInputSession({
+      recorder: {
+        uri: "file:///voice.m4a",
+        prepareToRecordAsync: async () => {},
+        record: () => {},
+        stop: async () => {},
+      },
+      getTranscriber: () => ({
+        prepare: async () => {
+          const index = ++callCount;
+          if (index === 1) return { locale: "en-US", transcribe: async () => "raw A" };
+          if (index === 2) {
+            return {
+              locale: "en-US",
+              transcribe: () => {
+                transcribeCEntered.resolve();
+                return transcribeC.promise;
+              },
+            };
+          }
+          return { locale: "en-US", transcribe: async () => "focused B" };
+        },
+      }),
+      postProcess: (text) => {
+        if (text === "raw A") {
+          cleanupAEntered.resolve();
+          return cleanupA.promise;
+        }
+        return null;
+      },
+      requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      configureRecording: async () => {},
+      releaseRecording: async () => {},
+      deleteRecording: () => {},
+      sampleRecording: () => null,
+      publishAudioLevels: () => {},
+      keepAwake: () => () => {},
+    });
+    harness.session = session;
+
+    let draftA = "";
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-a",
+        () => draftA,
+        (t) => (draftA = t),
+        {
+          start: 0,
+          end: 0,
+        },
+      ),
+      label: "Thread A",
+    });
+    const stopA = session.stop();
+    await cleanupAEntered.promise;
+
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-c",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+      ),
+      label: "Thread C",
+    });
+    const stopC = session.stop();
+    await transcribeCEntered.promise;
+
+    // Now start a focused recording in Thread B — EdgeDictationPill displays Thread A's cleanup job + "+1".
+    session.setOwnerFocused("env:thread-b", true);
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-b",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+      ),
+      label: "Thread B",
+    });
+
+    act(() => {
+      root.render(
+        <GlobalVoiceInputControl>
+          <div>App</div>
+        </GlobalVoiceInputControl>,
+      );
+    });
+
+    expect(container.textContent).toContain("Cleaning up…");
+    expect(container.textContent).toContain("Thread A");
+    expect(container.textContent).toContain("+1");
+
+    const skipButton = container.querySelector(
+      'button[aria-label="Skip transcript cleanup"]',
+    ) as HTMLButtonElement | null;
+    expect(skipButton).not.toBeNull();
+
+    await act(async () => {
+      skipButton!.click();
+      await stopA;
+    });
+    expect(draftA).toBe("raw A");
+    // Now EdgeDictationPill advances cleanly to Thread C's transcribing job, while Thread A's result pill also renders!
+    expect(container.textContent).toContain("Transcribing…");
+    expect(container.textContent).toContain("Thread C");
+    expect(container.textContent).toContain("raw A");
+
+    // While Thread B is still actively recording, VoiceResultPill's Resume mic button is disabled.
+    const resumeButton = container.querySelector(
+      'button[aria-label="Resume dictation"]',
+    ) as HTMLButtonElement | null;
+    expect(resumeButton?.disabled).toBe(true);
+
+    // Once Thread B stops recording, Resume mic unlocks immediately even while Thread C still transcribes!
+    await act(async () => {
+      await session.stop();
+    });
+    const resumeAfterStop = container.querySelector(
+      'button[aria-label="Resume dictation"]',
+    ) as HTMLButtonElement | null;
+    expect(resumeAfterStop?.disabled).toBe(false);
+
+    transcribeC.resolve("done C");
+    cleanupA.resolve("late A");
+    await act(async () => {
+      await stopC;
+    });
+  });
+
+  it("stacks BackgroundVoiceJobChip above EdgeDictationPill when both recording and a background job are unfocused", async () => {
+    const transcribeA = Promise.withResolvers<string>();
+    const transcribeAEntered = Promise.withResolvers<void>();
+    let callCount = 0;
+    const session = new VoiceInputSession({
+      recorder: {
+        uri: "file:///voice.m4a",
+        prepareToRecordAsync: async () => {},
+        record: () => {},
+        stop: async () => {},
+      },
+      getTranscriber: () => ({
+        prepare: async () => {
+          const index = ++callCount;
+          if (index === 1) {
+            return {
+              locale: "en-US",
+              transcribe: () => {
+                transcribeAEntered.resolve();
+                return transcribeA.promise;
+              },
+            };
+          }
+          return { locale: "en-US", transcribe: async () => "second" };
+        },
+      }),
+      requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      configureRecording: async () => {},
+      releaseRecording: async () => {},
+      deleteRecording: () => {},
+      sampleRecording: () => null,
+      publishAudioLevels: () => {},
+      keepAwake: () => () => {},
+    });
+    harness.session = session;
+
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-a",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+      ),
+      label: "Background Thread A",
+    });
+    const stopA = session.stop();
+    await transcribeAEntered.promise;
+
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-b",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+      ),
+      label: "Recording Thread B",
+    });
+
+    act(() => {
+      root.render(
+        <GlobalVoiceInputControl>
+          <div>App</div>
+        </GlobalVoiceInputControl>,
+      );
+    });
+
+    // Active unfocused recording is in EdgeDictationPill AND background job is stacked in BackgroundVoiceJobChip.
+    expect(
+      container.querySelector('button[aria-label*="dictating into Recording Thread B"]'),
+    ).not.toBeNull();
+    expect(container.textContent).toContain("Transcribing…");
+    expect(container.textContent).toContain("Background Thread A");
+
+    transcribeA.resolve("done A");
+    await act(async () => {
+      await stopA;
+    });
+  });
+
+  it("useVoiceInputController clones proxy selection by value and unlocks composer immediately on Stop while exposing owner backgroundJobs", async () => {
+    const transcribe1 = Promise.withResolvers<string>();
+    const transcribe1Entered = Promise.withResolvers<void>();
+    const session = new VoiceInputSession({
+      recorder: {
+        uri: "file:///voice.m4a",
+        prepareToRecordAsync: async () => {},
+        record: () => {},
+        stop: async () => {},
+      },
+      getTranscriber: () => ({
+        prepare: async () => ({
+          locale: "en-US",
+          transcribe: () => {
+            transcribe1Entered.resolve();
+            return transcribe1.promise;
+          },
+        }),
+      }),
+      requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      configureRecording: async () => {},
+      releaseRecording: async () => {},
+      deleteRecording: () => {},
+      sampleRecording: () => null,
+      publishAudioLevels: () => {},
+      keepAwake: () => () => {},
+    });
+    harness.session = session;
+
+    const proxyBacking = { start: 0, end: 5 };
+    const selectionProxy = {
+      get start() {
+        return proxyBacking.start;
+      },
+      get end() {
+        return proxyBacking.end;
+      },
+    };
+    let draftText = "hello world";
+    const controllerBox = {
+      current: null as ReturnType<typeof useVoiceInputController> | null,
+    };
+
+    function TestComposer() {
+      const controller = useVoiceInputController({
+        ownerKey: "thread-proxy",
+        label: "Proxy Thread",
+        readDraftMessage: () => draftText,
+        selection: selectionProxy,
+        onChangeDraftMessage: (value) => {
+          draftText = value;
+        },
+        onChangeSelection: () => {},
+      });
+      useEffect(() => {
+        controllerBox.current = controller;
+      });
+      return null;
+    }
+
+    act(() => {
+      root.render(<TestComposer />);
+    });
+
+    await act(async () => {
+      controllerBox.current!.start();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(controllerBox.current!.isBusy).toBe(true);
+    expect(controllerBox.current!.freezesEditor).toBe(true);
+    expect(controllerBox.current!.blocksSubmission).toBe(true);
+
+    // Mutate the proxy backing before Stop — cloned selection { start: 0, end: 5 } must win!
+    proxyBacking.start = 11;
+    proxyBacking.end = 11;
+
+    let stopPromise: Promise<void>;
+    await act(async () => {
+      stopPromise = controllerBox.current!.stop();
+      await transcribe1Entered.promise;
+    });
+
+    // Immediately unlocked while background job is still transcribing!
+    expect(controllerBox.current!.isBusy).toBe(false);
+    expect(controllerBox.current!.freezesEditor).toBe(false);
+    expect(controllerBox.current!.blocksSubmission).toBe(false);
+    expect(controllerBox.current!.isAvailable).toBe(true);
+    expect(controllerBox.current!.backgroundJobs).toHaveLength(1);
+    expect(controllerBox.current!.backgroundJobs[0]).toMatchObject({
+      ownerKey: "thread-proxy",
+      phase: "transcribing",
+    });
+
+    transcribe1.resolve("hi");
+    await act(async () => {
+      await stopPromise!;
+    });
+    expect(draftText).toBe("hi world");
+    expect(controllerBox.current!.backgroundJobs).toEqual([]);
   });
 });

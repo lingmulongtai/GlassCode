@@ -28,11 +28,7 @@ import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { threadOutboxManager } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
-import {
-  voiceInputBlocksSubmission,
-  type VoiceTranscriber,
-  type VoiceInputControllerDependencies,
-} from "@t3tools/client-runtime/voice-input";
+import { isVoiceInputCapturing, type VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { withLivePreview } from "./livePreviewTranscriber";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -339,7 +335,6 @@ export const voiceInputAtom = Atom.make((get) => {
   let keepAwakeSequence = 0;
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
-  let cleanup: VoiceInputControllerDependencies["postProcess"];
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
   });
@@ -376,48 +371,55 @@ export const voiceInputAtom = Atom.make((get) => {
   const withDevicePreview = (transcriber: VoiceTranscriber) =>
     Platform.OS === "android"
       ? withLivePreview(transcriber, () =>
-          getLocalVoiceTranscriber(registry.get(voiceSpeechLanguageAtom)),
+          getLocalVoiceTranscriber(registry.get(voiceSpeechLanguageAtom), { previewOnly: true }),
         )
       : transcriber;
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
-    getTranscriber: () => {
+    getRecordingConfig: (ownerKey) => {
       const route = registry.get(voiceRouteAtom);
       if (route) {
         const projectContext =
           "environmentId" in route && route.environmentId
-            ? resolveActiveProjectContext(registry, route.environmentId, session.ownerKey)
+            ? resolveActiveProjectContext(registry, route.environmentId, ownerKey)
             : undefined;
-        cleanup = route.captureCleanup(projectContext) ?? undefined;
+        const postProcess = route.captureCleanup(projectContext) ?? undefined;
         const routed =
           "transcriberFor" in route && typeof route.transcriberFor === "function"
             ? route.transcriberFor(projectContext)
             : route.transcriber;
-        return routed && withDevicePreview(routed);
+        return {
+          transcriber: routed && withDevicePreview(routed),
+          postProcess,
+        };
       }
       const deviceCleanup = deviceVoiceCleanupAtom ? registry.get(deviceVoiceCleanupAtom) : null;
       const cleanupContext = deviceCleanup
-        ? resolveActiveProjectContext(registry, deviceCleanup.environmentId, session.ownerKey)
+        ? resolveActiveProjectContext(registry, deviceCleanup.environmentId, ownerKey)
         : undefined;
-      cleanup = deviceCleanup?.captureCleanup(cleanupContext) ?? undefined;
+      const postProcess = deviceCleanup?.captureCleanup(cleanupContext) ?? undefined;
       const transcriber = registry.get(localVoiceTranscriberAtom);
-      if (!transcriber || transcriber === "checking") return null;
+      if (!transcriber || transcriber === "checking") {
+        return { transcriber: null, postProcess };
+      }
       const preferences = AsyncResult.getOrElse(
         registry.get(mobilePreferencesAtom),
         (): Preferences => ({}),
       );
-      return withVoiceTranscriptFormatting(
-        registry.get(deviceSpeechModelIdAtom) === null
-          ? transcriber
-          : withDevicePreview(transcriber),
-        {
-          onDevice: true,
-          words: preferences.speechCustomWords ?? [],
-          removeFillers: preferences.speechRemoveFillerWords ?? true,
-        },
-      );
+      return {
+        transcriber: withVoiceTranscriptFormatting(
+          registry.get(deviceSpeechModelIdAtom) === null
+            ? transcriber
+            : withDevicePreview(transcriber),
+          {
+            onDevice: true,
+            words: preferences.speechCustomWords ?? [],
+            removeFillers: preferences.speechRemoveFillerWords ?? true,
+          },
+        ),
+        postProcess,
+      };
     },
-    postProcess: (transcript, options) => cleanup?.(transcript, options) ?? null,
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
       const token = acquireAudioSession("recording");
@@ -553,15 +555,19 @@ export function useGlobalVoiceInput() {
     activeResult,
     isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
     audioLevels,
-    isBusy: voiceInputBlocksSubmission(snapshot.state),
+    isBusy: isVoiceInputCapturing(snapshot.state),
     session,
     stop: () => session.stop(),
     stopAndSend: () => session.stopAndSend(),
-    skipPostProcessing: () => session.controller.skipPostProcessing(),
+    skipPostProcessing: (jobId?: string) => session.skipPostProcessing(jobId),
+    skipJobPostProcessing: (jobId: string) => session.skipJobPostProcessing(jobId),
+    cancelJob: (jobId: string) => session.cancelJob(jobId),
+    retryJob: (jobId: string) => session.retryJob(jobId),
+    dismissJob: (jobId: string) => session.dismissJob(jobId),
     sendResult: (ownerKey?: string) => session.sendResult(ownerKey),
     resumeFromResult: (ownerKey?: string) => session.resumeFromResult(ownerKey),
     dismissResult: (ownerKey?: string) => session.dismissResult(ownerKey),
-    dismissSendStatus: () => session.dismissSendStatus(),
+    dismissSendStatus: (jobId?: string) => session.dismissSendStatus(jobId),
     clearFocusedSendError: (ownerKey?: string) => session.clearFocusedSendError(ownerKey),
     cancel: () => {
       session.dismissAutoStopNotice();

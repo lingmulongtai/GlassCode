@@ -32,6 +32,8 @@ class OnDeviceSpeechEngineTest {
     var lastCleanStyle: Boolean = false
     var nextHandle = 100L
     var transcribeLatch: CountDownLatch? = null
+    var releaseTranscribeLatch: CountDownLatch? = null
+    val transcribeOrder = mutableListOf<String>()
     var cancelledByAbort = false
 
     override fun isSupported(): Boolean = supported
@@ -55,15 +57,22 @@ class OnDeviceSpeechEngineTest {
     ): String {
       lastLanguage = language
       lastCleanStyle = cleanStyle
-      transcribeLatch?.let { latch ->
-        latch.countDown()
-        val deadline = System.currentTimeMillis() + 2000L
-        while (!abortedHandles.contains(handle) && System.currentTimeMillis() < deadline) {
-          Thread.sleep(10)
-        }
-        if (abortedHandles.contains(handle)) {
-          cancelledByAbort = true
-          throw CancellationException("Aborted in native mock.")
+      transcribeOrder.add(pcm16Path)
+      val release = releaseTranscribeLatch
+      if (release != null) {
+        transcribeLatch?.countDown()
+        release.await(2, TimeUnit.SECONDS)
+      } else {
+        transcribeLatch?.let { latch ->
+          latch.countDown()
+          val deadline = System.currentTimeMillis() + 2000L
+          while (!abortedHandles.contains(handle) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+          }
+          if (abortedHandles.contains(handle)) {
+            cancelledByAbort = true
+            throw CancellationException("Aborted in native mock.")
+          }
         }
       }
       return "  テスト認識結果  "
@@ -153,6 +162,49 @@ class OnDeviceSpeechEngineTest {
         api.supported = false
         val unsupported = runCatching { engine.prepare(modelA) }
         assertEquals("unavailable", (unsupported.exceptionOrNull() as VoiceTranscriptionException).code)
+      }
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun prepareDoesNotBlockBehindActiveTranscriptionAndTranscriptionsRunFifo() = withTempFiles { context, modelA, modelB, pcm ->
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val api = FakeNativeApi()
+    val entered = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    api.transcribeLatch = entered
+    api.releaseTranscribeLatch = release
+    val pcm2 = File(pcm.parentFile, "audio-2.pcm").apply { writeBytes(ByteArray(320)) }
+    val engine = OnDeviceSpeechEngine(
+      idleScope = scope,
+      api = api,
+      unloadDelayMs = 0L,
+      pcmDecoder = { _, uri, run -> run(if (uri.endsWith("2.pcm")) pcm2 else pcm) }
+    )
+    try {
+      runBlocking {
+        engine.prepare(modelA)
+        val first = async(Dispatchers.IO) {
+          engine.transcribe(context, "file:///audio-1.pcm", modelA, "ja", true)
+        }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+
+        // Both cached-model and different-model prepares return immediately while first transcribes.
+        engine.prepare(modelA)
+        engine.prepare(modelB)
+
+        val second = async(Dispatchers.IO) {
+          engine.transcribe(context, "file:///audio-2.pcm", modelA, "ja", true)
+        }
+        delay(50)
+        assertEquals(listOf(pcm.absolutePath), api.transcribeOrder)
+
+        release.countDown()
+        assertEquals("テスト認識結果", first.await())
+        assertEquals("テスト認識結果", second.await())
+        assertEquals(listOf(pcm.absolutePath, pcm2.absolutePath), api.transcribeOrder)
       }
     } finally {
       scope.cancel()

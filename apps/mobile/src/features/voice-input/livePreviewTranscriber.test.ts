@@ -56,4 +56,54 @@ describe("withLivePreview", () => {
     });
     expect(result).toBe(prepared);
   });
+
+  it("releases the live preview immediately on stopPreview before detached transcription and swallows busy errors", async () => {
+    const events: string[] = [];
+    const model: VoiceTranscriber = {
+      prepare: async () => ({
+        locale: "en",
+        transcribe: async () => {
+          events.push("transcribe");
+          return "final";
+        },
+      }),
+    };
+    const preview: VoiceTranscriber = {
+      prepare: async () => ({
+        locale: "en-US",
+        start: (_uri, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => {
+              events.push("preview-released");
+              reject(Object.assign(new Error("busy"), { code: "busy" }));
+            });
+          }),
+        transcribe: async () => "unused",
+      }),
+    };
+    const signal = new AbortController().signal;
+    const prepared = await withLivePreview(model, async () => preview).prepare({ signal });
+    await expect(prepared.start!("file:///a.pcm", { signal })).resolves.toBeNull();
+
+    await prepared.stopPreview?.();
+    expect(events).toEqual(["preview-released"]);
+
+    await expect(prepared.transcribe("file:///a.pcm", { signal })).resolves.toBe("final");
+    expect(events).toEqual(["preview-released", "transcribe"]);
+
+    // Preview rejecting immediately with busy never breaks recording start or transcribe.
+    const busyPreview: VoiceTranscriber = {
+      prepare: async () => ({
+        locale: "en-US",
+        start: async () => {
+          throw Object.assign(new Error("busy"), { code: "busy" });
+        },
+        transcribe: async () => "unused",
+      }),
+    };
+    const preparedBusy = await withLivePreview(model, async () => busyPreview).prepare({ signal });
+    await expect(preparedBusy.start!("file:///b.pcm", { signal })).resolves.toBeNull();
+    await preparedBusy.stopPreview?.();
+    await expect(preparedBusy.transcribe("file:///b.pcm", { signal })).resolves.toBe("final");
+  });
 });

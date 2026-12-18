@@ -2,7 +2,11 @@ export {
   VoiceInputController,
   VOICE_RECORDING_LIMIT_SECONDS,
   MICROPHONE_PERMISSION_ERROR,
+  isVoiceInputCapturing,
+  resolveTranscriptCommit,
+  runVoiceTranscriptionPipeline,
   voiceInputBlocksSubmission,
+  type CapturedVoiceRecording,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceInputErrorCode,
@@ -10,6 +14,11 @@ export {
   type VoiceInputState,
   type VoiceRecorder,
   type VoiceRecorderStatus,
+  type VoiceTranscriptionPipelineFailure,
+  type VoiceTranscriptionPipelineHandle,
+  type VoiceTranscriptionPipelinePhase,
+  type VoiceTranscriptionPipelineResult,
+  type VoiceTranscriptionPipelineSuccess,
 } from "./controller.ts";
 export {
   cancelEnvironmentSpeechModelDownload,

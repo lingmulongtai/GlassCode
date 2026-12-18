@@ -110,6 +110,79 @@ class LiveVoiceRecorderTest {
     }
   }
 
+  @Test fun preparingSecondRecordingDetachesDrainingCaptureInsteadOfAbortingIt() = runTest {
+    withAppContext { context, appContext ->
+      val source = Source()
+      val pipe = PcmPipe.open()
+      val reader = ReflectionHelpers.getField<ParcelFileDescriptor.AutoCloseInputStream>(
+        pipe,
+        "reader"
+      )
+      val file = File.createTempFile("recorder-detach-test-", ".pcm")
+      val capture = LivePcmCapture(source, file, pipe, testScheduler.timeSource)
+      val recorder = LiveVoiceRecorder(context, appContext, this) {}
+      ReflectionHelpers.setField(recorder, "capture", capture)
+      ReflectionHelpers.setField(recorder, "pipe", pipe)
+      val firstUri = recorder.uri!!
+      try {
+        capture.start(this, 300.0) {}
+        source.reading.receive()
+        source.chunks.send(ByteArray(1600))
+        source.reading.receive()
+        val stopped = async(start = CoroutineStart.UNDISPATCHED) { recorder.stop() }
+        source.chunks.send(byteArrayOf(1, 2))
+        stopped.await()
+        assertFalse(capture.isFinished)
+
+        recorder.prepare()
+        val secondUri = recorder.uri!!
+        assertTrue(secondUri != firstUri)
+        assertTrue(recorder.hasCapture(firstUri))
+        assertTrue(recorder.hasCapture(secondUri))
+        assertTrue(reader.fd.valid())
+        assertFalse(capture.isFinished)
+      } finally {
+        capture.cancel()
+        recorder.sharedObjectDidRelease()
+        file.delete()
+      }
+    }
+  }
+
+  @Test fun discardingPipeLetsCaptureFinishWritingPcmWithoutAReader() = runTest {
+    withAppContext { context, appContext ->
+      val source = Source()
+      val pipe = PcmPipe.open()
+      val reader = ReflectionHelpers.getField<ParcelFileDescriptor.AutoCloseInputStream>(
+        pipe,
+        "reader"
+      )
+      val file = File.createTempFile("recorder-discard-pipe-test-", ".pcm")
+      val capture = LivePcmCapture(source, file, pipe, testScheduler.timeSource)
+      val recorder = LiveVoiceRecorder(context, appContext, this) {}
+      ReflectionHelpers.setField(recorder, "capture", capture)
+      ReflectionHelpers.setField(recorder, "pipe", pipe)
+      val uri = recorder.uri!!
+      try {
+        recorder.discardPipe(uri)
+        assertFalse(reader.fd.valid())
+        capture.start(this, 300.0, previewOnly = false) {}
+        source.reading.receive()
+        source.chunks.send(ByteArray(1600) { 1 })
+        source.reading.receive()
+        val stopped = async(start = CoroutineStart.UNDISPATCHED) { recorder.stop() }
+        source.chunks.send(ByteArray(0))
+        stopped.await()
+        capture.awaitFinished()
+        assertEquals(1600L, file.length())
+      } finally {
+        capture.cancel()
+        recorder.sharedObjectDidRelease()
+        file.delete()
+      }
+    }
+  }
+
   private suspend fun withAppContext(block: suspend (Context, AppContext) -> Unit) {
     val context = RuntimeEnvironment.getApplication()
     val reactContext = BridgeReactContext(context)

@@ -4,6 +4,7 @@ import { TextInput, View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
 import type { ComposerEditorSelection } from "../../../components/ComposerEditor";
 import {
+  ComposerBackgroundVoiceStrip,
   ComposerDictationCancelAction,
   ComposerDictationError,
   ComposerDictationPrimaryAction,
@@ -34,6 +35,13 @@ export function ScheduledTaskPromptField(props: {
       <Text className="text-sm text-foreground-muted">
         <T>Prompt</T>
       </Text>
+      <ComposerBackgroundVoiceStrip
+        jobs={voice.backgroundJobs}
+        onSkipCleanup={voice.skipJobPostProcessing}
+        onRetry={voice.retryJob}
+        onCancel={voice.cancelJob}
+        onDismiss={voice.dismissJob}
+      />
       <View className="flex-row items-end">
         <TextInput
           accessibilityLabel={gt("Prompt")}
@@ -72,6 +80,7 @@ export function ScheduledTaskPromptField(props: {
               elapsedSeconds={voice.elapsedSeconds}
               phase={voice.state.phase}
               presentation={presentation}
+              onSkipCleanup={voice.skipPostProcessing}
             />
             <ComposerDictationPrimaryAction
               state={voice.state}

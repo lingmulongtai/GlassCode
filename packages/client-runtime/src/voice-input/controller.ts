@@ -61,6 +61,10 @@ export type VoiceInputState = {
 
 type VoiceInputFailure = { readonly message: string; readonly code?: VoiceInputErrorCode };
 
+export function isVoiceInputCapturing(state: VoiceInputState): boolean {
+  return state.phase === "preparing" || state.phase === "recording";
+}
+
 export function voiceInputBlocksSubmission(state: VoiceInputState): boolean {
   return (
     state.phase === "preparing" ||
@@ -69,6 +73,42 @@ export function voiceInputBlocksSubmission(state: VoiceInputState): boolean {
     state.phase === "post-processing"
   );
 }
+
+export type CapturedVoiceRecording = {
+  readonly uri: string | null;
+  readonly transcription: PreparedVoiceTranscription;
+  readonly liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null;
+  readonly abortController: AbortController;
+  readonly capturedDraft: VoiceDraftSnapshot;
+  readonly deleteRecording: () => void;
+};
+
+export type VoiceTranscriptionPipelinePhase = "transcribing" | "post-processing";
+
+export type VoiceTranscriptionPipelineSuccess = {
+  readonly ok: true;
+  readonly transcript: string;
+  readonly locale: string;
+};
+
+export type VoiceTranscriptionPipelineFailure = {
+  readonly ok: false;
+  readonly cancelled: boolean;
+  readonly error: string;
+  readonly errorAction: VoiceInputState["errorAction"];
+  readonly errorCode?: VoiceInputErrorCode;
+  readonly canRetryAudio: boolean;
+};
+
+export type VoiceTranscriptionPipelineResult =
+  | VoiceTranscriptionPipelineSuccess
+  | VoiceTranscriptionPipelineFailure;
+
+export type VoiceTranscriptionPipelineHandle = {
+  readonly promise: Promise<VoiceTranscriptionPipelineResult>;
+  readonly skipPostProcessing: () => void;
+  readonly cancel: () => void;
+};
 
 export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
@@ -122,6 +162,12 @@ export type VoiceInputControllerDependencies = {
   readonly maxDurationSeconds?: (() => number) | undefined;
   /** Optional live partial transcript callback while capturing audio. */
   readonly onPartialTranscript?: ((text: string) => void) | undefined;
+  /** Skip the global transcription mutex when the host safely serializes or overlaps jobs natively. */
+  readonly concurrentTranscription?: boolean | undefined;
+  /** When set, stopping capture detaches the recording immediately instead of blocking through transcription. */
+  readonly onCaptureDetached?:
+    | ((recording: CapturedVoiceRecording) => void | Promise<void>)
+    | undefined;
   readonly onStateChange: (state: VoiceInputState) => void;
   /** Resolves error copy in the UI language; English when omitted. */
   readonly resolve?: MFunctionType;
@@ -295,6 +341,173 @@ function transcriptionFailure(error: unknown, resolve: MFunctionType): VoiceInpu
       };
 }
 
+export function runVoiceTranscriptionPipeline(input: {
+  readonly uri: string | null;
+  readonly transcription: PreparedVoiceTranscription;
+  readonly liveTranscription?: Promise<{ text: string | null } | { error: unknown }> | null;
+  readonly abortController?: AbortController;
+  readonly signal?: AbortSignal;
+  readonly capturedDraft: VoiceDraftSnapshot;
+  readonly postProcess?: VoiceInputControllerDependencies["postProcess"];
+  readonly onPostProcessingError?: VoiceInputControllerDependencies["onPostProcessingError"];
+  readonly onPhaseChange?: (phase: VoiceTranscriptionPipelinePhase) => void;
+  readonly retryFailedRecording?: boolean;
+  readonly resolve?: MFunctionType;
+}): VoiceTranscriptionPipelineHandle {
+  const resolve = input.resolve ?? mFallback;
+  const transcriptionAbortController = input.abortController ?? new AbortController();
+  let cancelled = transcriptionAbortController.signal.aborted || input.signal?.aborted === true;
+  let postProcessingAbortController: AbortController | null = null;
+  let skipPostProcessingRequested = false;
+  let phase: VoiceTranscriptionPipelinePhase = "transcribing";
+
+  const onExternalAbort = () => {
+    cancelled = true;
+    transcriptionAbortController.abort();
+    postProcessingAbortController?.abort();
+  };
+  if (input.signal) {
+    if (input.signal.aborted) {
+      onExternalAbort();
+    } else {
+      input.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const cancel = () => {
+    cancelled = true;
+    transcriptionAbortController.abort();
+    postProcessingAbortController?.abort();
+  };
+
+  const skipPostProcessing = () => {
+    if (phase !== "post-processing") return;
+    skipPostProcessingRequested = true;
+    postProcessingAbortController?.abort();
+  };
+
+  const promise = (async (): Promise<VoiceTranscriptionPipelineResult> => {
+    try {
+      if (cancelled || transcriptionAbortController.signal.aborted) {
+        return { ok: false, cancelled: true, error: "", errorAction: null, canRetryAudio: false };
+      }
+      const signal = transcriptionAbortController.signal;
+      let transcript: string;
+      let usedBatchTranscribe = false;
+      try {
+        const live = input.liveTranscription ? await input.liveTranscription : null;
+        if (cancelled || signal.aborted) {
+          return {
+            ok: false,
+            cancelled: true,
+            error: "",
+            errorAction: null,
+            canRetryAudio: false,
+          };
+        }
+        if (live && "error" in live) throw live.error;
+        if (live?.text !== undefined && live.text !== null) {
+          transcript = live.text;
+        } else if (input.transcription.streaming) {
+          transcript = await input.transcription.streaming.finish({ signal });
+        } else {
+          usedBatchTranscribe = true;
+          transcript = await input.transcription.transcribe(input.uri!, { signal });
+        }
+      } catch (error) {
+        if (cancelled || signal.aborted) {
+          return {
+            ok: false,
+            cancelled: true,
+            error: "",
+            errorAction: null,
+            canRetryAudio: false,
+          };
+        }
+        const failure = transcriptionFailure(error, resolve);
+        const canRetryAudio = Boolean(
+          input.retryFailedRecording &&
+          usedBatchTranscribe &&
+          errorCode(error) !== "preparation-failed" &&
+          !input.transcription.streaming &&
+          input.uri,
+        );
+        return {
+          ok: false,
+          cancelled: false,
+          error: failure.message,
+          errorAction: "retry",
+          ...(failure.code !== undefined ? { errorCode: failure.code } : {}),
+          canRetryAudio,
+        };
+      }
+
+      if (cancelled || signal.aborted) {
+        return { ok: false, cancelled: true, error: "", errorAction: null, canRetryAudio: false };
+      }
+
+      const cleanupController = new AbortController();
+      const cleanup =
+        transcript.trim().length > 0
+          ? input.postProcess?.(transcript, {
+              signal: cleanupController.signal,
+              draft: input.capturedDraft,
+            })
+          : null;
+      if (cleanup) {
+        phase = "post-processing";
+        postProcessingAbortController = cleanupController;
+        skipPostProcessingRequested = false;
+        input.onPhaseChange?.("post-processing");
+        const rawTranscript = transcript;
+        try {
+          // Skip resolves immediately with the raw transcript; the abort signal tells the
+          // provider request to stop but its settlement is not awaited.
+          transcript = await Promise.race([
+            cleanup,
+            new Promise<string>((resolveRace) =>
+              cleanupController.signal.addEventListener("abort", () => resolveRace(rawTranscript), {
+                once: true,
+              }),
+            ),
+          ]);
+        } catch (error) {
+          if (!skipPostProcessingRequested && !cancelled) {
+            input.onPostProcessingError?.(error);
+          }
+        }
+        postProcessingAbortController = null;
+        if (cancelled) {
+          return {
+            ok: false,
+            cancelled: true,
+            error: "",
+            errorAction: null,
+            canRetryAudio: false,
+          };
+        }
+      }
+
+      if (transcript.trim().length === 0) {
+        return {
+          ok: false,
+          cancelled: false,
+          error: resolve(msg("No speech was detected.")),
+          errorAction: "retry",
+          errorCode: "no-speech",
+          canRetryAudio: false,
+        };
+      }
+
+      return { ok: true, transcript, locale: input.transcription.locale };
+    } finally {
+      input.signal?.removeEventListener("abort", onExternalAbort);
+    }
+  })();
+
+  return { promise, skipPostProcessing, cancel };
+}
+
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export class VoiceInputController {
@@ -401,7 +614,11 @@ export class VoiceInputController {
       }
 
       let prepareFailed = false;
-      const prepareTask = runTranscriptionOperation(() =>
+      const runSerializedOrConcurrent = <T>(operation: () => Promise<T>): Promise<T> =>
+        this.dependencies.concurrentTranscription
+          ? operation()
+          : runTranscriptionOperation(operation);
+      const prepareTask = runSerializedOrConcurrent(() =>
         transcriber.prepare({ signal: abortController.signal }).catch((error: unknown) => {
           prepareFailed = true;
           throw error;
@@ -455,7 +672,7 @@ export class VoiceInputController {
         const start = this.transcription.start;
         const uri = this.recordingUri;
         const onPartialTranscript = this.dependencies.onPartialTranscript;
-        this.liveTranscription = runTranscriptionOperation(() =>
+        this.liveTranscription = runSerializedOrConcurrent(() =>
           start(uri, {
             signal: abortController.signal,
             ...(onPartialTranscript ? { onPartialTranscript } : {}),
@@ -497,7 +714,105 @@ export class VoiceInputController {
 
   stop(): Promise<void> {
     if (this.state.phase !== "recording") return Promise.resolve();
+    if (this.dependencies.onCaptureDetached) {
+      return this.detachAndNotify(false, null);
+    }
     return this.finishRecording(false, null);
+  }
+
+  async stopCapture(options?: {
+    readonly alreadyStopped?: boolean;
+    readonly completedUri?: string | null;
+  }): Promise<CapturedVoiceRecording | null> {
+    if (this.finishing || this.state.phase !== "recording") return null;
+    this.finishing = true;
+    const operationToken = this.operationToken;
+    const alreadyStopped = options?.alreadyStopped === true;
+    const completedUri = options?.completedUri ?? null;
+    let detached = false;
+
+    try {
+      if (!alreadyStopped) await this.dependencies.recorder.stop();
+      await this.releaseAudioSession();
+      this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
+      this.rememberRecordingUri(this.recordingUri);
+      if (!this.isCurrent(operationToken)) return null;
+
+      const transcription = this.transcription;
+      const recordingUri = this.recordingUri;
+      const abortController = this.transcriptionAbortController;
+      const capturedDraft = this.capturedDraft;
+      if (
+        !transcription ||
+        (!transcription.streaming && !recordingUri) ||
+        !abortController ||
+        !capturedDraft
+      ) {
+        this.setError(
+          this.text(msg("Could not finish voice recording.")),
+          "retry",
+          "finish-failed",
+        );
+        return null;
+      }
+
+      if (transcription.stopPreview) {
+        try {
+          await transcription.stopPreview();
+        } catch {}
+        if (!this.isCurrent(operationToken)) return null;
+      }
+
+      const liveTranscription = this.liveTranscription;
+      if (recordingUri) {
+        this.ownedRecordingUris.delete(recordingUri);
+      }
+      this.deleteOwnedRecordings();
+      this.operationToken += 1;
+      this.liveTranscription = null;
+      this.recordingUri = null;
+      this.capturedDraft = null;
+      this.transcription = null;
+      this.transcriptionAbortController = null;
+      this.postProcessingAbortController = null;
+      this.skipPostProcessingRequested = false;
+      releaseSession(this.sessionToken);
+      this.sessionToken = null;
+      detached = true;
+      this.finishing = false;
+      this.setState(IDLE_STATE);
+
+      let deleted = false;
+      const deleteRecording = () => {
+        if (deleted || !recordingUri) return;
+        deleted = true;
+        try {
+          this.dependencies.deleteRecording(recordingUri);
+        } catch {}
+      };
+      return {
+        uri: recordingUri,
+        transcription,
+        liveTranscription,
+        abortController,
+        capturedDraft,
+        deleteRecording,
+      };
+    } catch {
+      if (this.isCurrent(operationToken)) {
+        this.setError(
+          this.text(msg("Could not finish voice recording.")),
+          "retry",
+          "finish-failed",
+        );
+      }
+      return null;
+    } finally {
+      this.finishing = false;
+      if (!detached) {
+        await this.releaseResources();
+      }
+    }
   }
 
   cancel(): void {
@@ -570,6 +885,9 @@ export class VoiceInputController {
       if (!status.url) {
         return this.interruptRecording();
       }
+      if (this.dependencies.onCaptureDetached) {
+        return this.detachAndNotify(true, status.url);
+      }
       return this.finishRecording(true, status.url);
     }
   }
@@ -592,6 +910,16 @@ export class VoiceInputController {
       default:
         this.invalidateOperation();
         this.setState(IDLE_STATE);
+    }
+  }
+
+  private async detachAndNotify(
+    alreadyStopped: boolean,
+    completedUri: string | null,
+  ): Promise<void> {
+    const captured = await this.stopCapture({ alreadyStopped, completedUri });
+    if (captured) {
+      await this.dependencies.onCaptureDetached?.(captured);
     }
   }
 

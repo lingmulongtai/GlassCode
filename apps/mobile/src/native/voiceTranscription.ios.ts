@@ -49,7 +49,13 @@ function wrapError(
   return new VoiceTranscriptionError({ code, message, cause });
 }
 
-import type { LocalVoiceTranscriberOptions } from "./voiceTranscription";
+import type { LocalVoiceTranscriberOptions, SystemSpeechDiagnostics } from "./voiceTranscription";
+
+export async function getSystemSpeechDiagnostics(
+  _speechLanguage?: VoiceSpeechLanguage,
+): Promise<SystemSpeechDiagnostics | null> {
+  return null;
+}
 
 export async function getLocalVoiceTranscriber(
   speechLanguage: VoiceSpeechLanguage = DEFAULT_VOICE_SPEECH_LANGUAGE,
@@ -156,6 +162,67 @@ async function prepareLocale(
   return supportedLocale;
 }
 
+type QueuedAppleTranscription = {
+  readonly run: () => Promise<void>;
+};
+
+let appleTranscriptionRunning = false;
+const appleTranscriptionQueue: QueuedAppleTranscription[] = [];
+
+function pumpAppleTranscriptionQueue(): void {
+  if (appleTranscriptionRunning) return;
+  const next = appleTranscriptionQueue.shift();
+  if (!next) return;
+  appleTranscriptionRunning = true;
+  void next.run().finally(() => {
+    appleTranscriptionRunning = false;
+    pumpAppleTranscriptionQueue();
+  });
+}
+
+function enqueueAppleTranscription<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+  throwIfVoiceTranscriptionAborted(signal);
+  return new Promise<T>((resolve, reject) => {
+    let started = false;
+    let settled = false;
+    const onAbort = () => {
+      if (started || settled) return;
+      settled = true;
+      const index = appleTranscriptionQueue.indexOf(entry);
+      if (index >= 0) appleTranscriptionQueue.splice(index, 1);
+      try {
+        throwIfVoiceTranscriptionAborted(signal);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    const entry: QueuedAppleTranscription = {
+      run: async () => {
+        signal.removeEventListener("abort", onAbort);
+        if (settled) return;
+        started = true;
+        try {
+          throwIfVoiceTranscriptionAborted(signal);
+          const value = await task();
+          throwIfVoiceTranscriptionAborted(signal);
+          if (!settled) {
+            settled = true;
+            resolve(value);
+          }
+        } catch (error) {
+          if (!settled) {
+            settled = true;
+            reject(error);
+          }
+        }
+      },
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    appleTranscriptionQueue.push(entry);
+    pumpAppleTranscriptionQueue();
+  });
+}
+
 async function transcribeVoiceRecording(
   native: AppleSpeechModule,
   uri: string,
@@ -163,10 +230,9 @@ async function transcribeVoiceRecording(
   { signal }: VoiceTranscriptionOptions,
 ): Promise<string> {
   try {
-    throwIfVoiceTranscriptionAborted(signal);
-    const text = await native.transcribeWithAppleSpeech(uri, locale);
-    throwIfVoiceTranscriptionAborted(signal);
-    return text;
+    return await enqueueAppleTranscription(signal, () =>
+      native.transcribeWithAppleSpeech(uri, locale),
+    );
   } catch (error) {
     throwIfVoiceTranscriptionAborted(signal);
     throw wrapError("transcription-failed", m(msg("Voice transcription failed.")), error);

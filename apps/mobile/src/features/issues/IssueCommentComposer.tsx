@@ -29,6 +29,7 @@ import { Menu } from "../../components/ui/Menu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import {
+  ComposerBackgroundVoiceStrip,
   ComposerDictationCancelAction,
   ComposerDictationDraftContent,
   ComposerDictationError,
@@ -285,6 +286,13 @@ export function IssueCommentComposer(props: {
             </View>
           ) : (
             <>
+              <ComposerBackgroundVoiceStrip
+                jobs={voiceInput.backgroundJobs}
+                onSkipCleanup={voiceInput.skipJobPostProcessing}
+                onRetry={voiceInput.retryJob}
+                onCancel={voiceInput.cancelJob}
+                onDismiss={voiceInput.dismissJob}
+              />
               <ComposerDictationError
                 error={voiceInput.errorMessage}
                 onDismiss={voiceInput.cancel}
@@ -367,6 +375,7 @@ export function IssueCommentComposer(props: {
                       elapsedSeconds={voiceInput.elapsedSeconds}
                       phase={voiceInput.state.phase}
                       presentation={voicePresentation}
+                      onSkipCleanup={voiceInput.skipPostProcessing}
                     />
                     <View className="shrink-0 flex-row items-center">
                       <ComposerDictationPrimaryAction

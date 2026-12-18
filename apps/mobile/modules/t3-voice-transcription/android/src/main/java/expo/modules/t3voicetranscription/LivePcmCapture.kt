@@ -56,8 +56,16 @@ internal class LivePcmCapture(
 
   @Volatile var inputExhausted = false
     private set
+  @Volatile var isPreviewOnly = false
+    private set
+  @Volatile var isOutputDiscarded = false
+    private set
   val hasStarted get() = worker != null
   val isRecording get() = hasStarted && !microphoneStopped.isCompleted
+
+  fun discardOutput() {
+    isOutputDiscarded = true
+  }
 
   /**
    * With [previewOnly] the output only feeds a live preview: if it stops reading, capture keeps
@@ -70,6 +78,7 @@ internal class LivePcmCapture(
     onFinished: (Throwable?) -> Unit
   ) {
     check(worker == null && !sourceReleased) { "The microphone is not prepared." }
+    isPreviewOnly = previewOnly
     worker = scope.launch {
       var result = runCatching {
         source.start()
@@ -82,7 +91,9 @@ internal class LivePcmCapture(
       inputExhausted = result.isSuccess
       result = runCatching { output.finish() }.fold(
         onSuccess = { result },
-        onFailure = { failure -> if (previewOnly) result else mergeFailure(result, failure) }
+        onFailure = { failure ->
+          if (previewOnly || isOutputDiscarded) result else mergeFailure(result, failure)
+        }
       )
       if (microphoneStopped.complete(result)) onFinished(result.exceptionOrNull())
       completion.complete(result)
@@ -111,16 +122,17 @@ internal class LivePcmCapture(
     val sender = launch {
       var deadline = 0L
       for (chunk in chunks) {
-        if (previewStopped) continue
+        if (previewStopped || isOutputDiscarded) continue
         deadline = maxOf(
           deadline + (chunk.size * 1000L + 31999) / 32000,
           started.elapsedNow().inWholeMilliseconds
         )
         delay((deadline - started.elapsedNow().inWholeMilliseconds).coerceAtLeast(0))
+        if (isOutputDiscarded) continue
         try {
           output.write(chunk, chunk.size)
         } catch (error: VoiceTranscriptionException) {
-          if (!previewOnly) throw error
+          if (!previewOnly && !isOutputDiscarded) throw error
           previewStopped = true
           continue
         }
@@ -134,7 +146,7 @@ internal class LivePcmCapture(
     chunks.close()
     result.getOrThrow()
     sender.join()
-    requireCompleteAudio(previewOnly || sent == bytes) {
+    requireCompleteAudio(previewOnly || isOutputDiscarded || sent == bytes) {
       "Speech recognition did not receive all captured audio."
     }
   }
@@ -171,7 +183,7 @@ internal class LivePcmCapture(
         }
         stream.write(buffer, 0, count)
         // Keep draining the microphone while inference starts or applies backpressure.
-        if (!chunks.trySend(buffer.copyOf(count)).isSuccess) {
+        if (!isOutputDiscarded && !chunks.trySend(buffer.copyOf(count)).isSuccess) {
           throw VoiceTranscriptionException(
             "audio-overflow",
             "Speech recognition fell behind capture."

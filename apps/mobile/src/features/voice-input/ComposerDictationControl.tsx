@@ -39,7 +39,7 @@ import { cn } from "../../lib/cn";
 import { LiveTranscriptTicker } from "./LiveTranscriptTicker";
 import { useVoicePartialTranscript } from "./VoiceInputProvider";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
-import type { VoiceFinishAction } from "./voiceInputSession";
+import type { VoiceFinishAction, VoiceProcessingJobSnapshot } from "./voiceInputSession";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 
 const DICTATION_TIMING = {
@@ -562,6 +562,125 @@ export function ComposerDictationLiveDraft(props: {
       textStyle={props.textStyle}
       contentContainerClassName="px-4 pt-2 pb-1"
     />
+  );
+}
+
+export function ComposerBackgroundVoiceStrip(props: {
+  readonly jobs: ReadonlyArray<VoiceProcessingJobSnapshot>;
+  readonly onSkipCleanup: (jobId: string) => void;
+  readonly onRetry: (jobId: string) => void;
+  readonly onCancel: (jobId: string) => void;
+  readonly onDismiss: (jobId: string) => void;
+}) {
+  const gt = useGT();
+  const visibleJobs = props.jobs.filter(
+    (job) =>
+      job.phase === "transcribing" ||
+      job.phase === "post-processing" ||
+      job.phase === "sending" ||
+      job.phase === "error",
+  );
+  const job = visibleJobs[0];
+  if (!job) return null;
+
+  const extraCount = visibleJobs.length - 1;
+  const isError = job.phase === "error";
+  const isCleaningUp = job.phase === "post-processing";
+  const isSending = job.phase === "sending";
+  const statusLabel = isError
+    ? (job.error ?? gt("Could not transcribe this recording."))
+    : isCleaningUp
+      ? gt("Cleaning up…")
+      : isSending
+        ? gt("Sending…")
+        : gt("Transcribing…");
+
+  return (
+    <View className="px-3.5 pb-1 pt-2">
+      <View
+        accessibilityLiveRegion="polite"
+        className="min-h-[32px] min-w-0 flex-row items-center gap-2 rounded-full bg-subtle px-2.5 py-1"
+      >
+        <View className="size-4 shrink-0 items-center justify-center">
+          {isError ? (
+            <SymbolView
+              name="exclamationmark.circle"
+              size={14}
+              tintColorClassName="accent-danger-foreground"
+              type="monochrome"
+            />
+          ) : (
+            <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+          )}
+        </View>
+        <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+          <Text
+            accessibilityRole={isError ? "alert" : undefined}
+            className={cn(
+              "min-w-0 shrink text-xs font-t3-medium",
+              isError ? "text-danger-foreground" : "text-foreground-muted",
+            )}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {statusLabel}
+          </Text>
+          {extraCount > 0 ? (
+            <View className="shrink-0 rounded-full bg-subtle-strong px-1.5 py-0.5">
+              <Text className="text-2xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
+                (+{extraCount})
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        <View className="shrink-0 flex-row items-center gap-1">
+          {isCleaningUp ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Skip transcript cleanup")}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              className="min-h-[24px] shrink-0 justify-center rounded-full bg-subtle-strong px-2 py-0.5 active:opacity-70"
+              onPress={() => props.onSkipCleanup(job.id)}
+            >
+              <Text className="text-2xs font-t3-semibold text-foreground" numberOfLines={1}>
+                {gt("Skip")}
+              </Text>
+            </Pressable>
+          ) : null}
+          {isError ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Retry dictation")}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              className="min-h-[24px] shrink-0 justify-center rounded-full bg-subtle-strong px-2 py-0.5 active:opacity-70"
+              onPress={() => props.onRetry(job.id)}
+            >
+              <Text className="text-2xs font-t3-semibold text-foreground" numberOfLines={1}>
+                {gt("Retry")}
+              </Text>
+            </Pressable>
+          ) : null}
+          {!isSending ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                isError ? gt("Dismiss voice input error") : gt("Cancel dictation")
+              }
+              hitSlop={8}
+              className="size-6 shrink-0 items-center justify-center active:opacity-70"
+              onPress={() => (isError ? props.onDismiss(job.id) : props.onCancel(job.id))}
+            >
+              <SymbolView
+                name="xmark"
+                size={11}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </View>
   );
 }
 

@@ -261,4 +261,55 @@ describe("getLocalVoiceTranscriber", () => {
     expect(unsupported).toMatchObject({ code: "unsupported-locale" });
     expect(mocks.prepare).toHaveBeenCalledTimes(2);
   });
+
+  it("serializes Apple Speech transcriptions FIFO without blocking prepare and cancels queued jobs immediately", async () => {
+    const first = Promise.withResolvers<string>();
+    const firstEntered = Promise.withResolvers<void>();
+    const third = Promise.withResolvers<string>();
+    const thirdEntered = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    mocks.transcribe.mockImplementation((uri) => {
+      calls.push(uri);
+      if (uri === "file:///1.m4a") {
+        firstEntered.resolve();
+        return first.promise;
+      }
+      if (uri === "file:///3.m4a") {
+        thirdEntered.resolve();
+        return third.promise;
+      }
+      return Promise.resolve("unexpected");
+    });
+
+    const transcriber = (await getLocalVoiceTranscriber("en"))!;
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const ac3 = new AbortController();
+
+    const p1 = await transcriber.prepare({ signal: ac1.signal });
+    const run1 = p1.transcribe("file:///1.m4a", { signal: ac1.signal });
+    await firstEntered.promise;
+    expect(calls).toEqual(["file:///1.m4a"]);
+
+    // Prepare for a second recording succeeds immediately while recording 1 is still transcribing.
+    const p2 = await transcriber.prepare({ signal: ac2.signal });
+    const p3 = await transcriber.prepare({ signal: ac3.signal });
+    const run2 = p2.transcribe("file:///2.m4a", { signal: ac2.signal }).catch((e: unknown) => e);
+    const run3 = p3.transcribe("file:///3.m4a", { signal: ac3.signal });
+    expect(calls).toEqual(["file:///1.m4a"]);
+
+    // Aborting queued recording 2 settles immediately without ever invoking native transcribe.
+    ac2.abort();
+    expect(await run2).toMatchObject({ code: "cancelled" });
+    expect(calls).toEqual(["file:///1.m4a"]);
+
+    // Finishing recording 1 immediately advances the FIFO queue to recording 3.
+    first.resolve("first result");
+    expect(await run1).toBe("first result");
+    await thirdEntered.promise;
+    expect(calls).toEqual(["file:///1.m4a", "file:///3.m4a"]);
+
+    third.resolve("third result");
+    expect(await run3).toBe("third result");
+  });
 });

@@ -22,12 +22,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class T3VoiceTranscriptionModule : Module() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val lock = Any()
-  private var operation: Pair<Int, Job>? = null
+  private val operations = ConcurrentHashMap<Int, Job>()
+  private val mlKitMutex = Mutex()
   private val validatedModes = ConcurrentHashMap<String, Int>()
   private var preparedClient: Triple<String, Int, MlKitSpeechClient>? = null
   private val recorders = ConcurrentHashMap<String, LiveVoiceRecorder>()
@@ -221,6 +224,34 @@ class T3VoiceTranscriptionModule : Module() {
       }
     }
 
+    AsyncFunction("getSystemSpeechDiagnostics").Coroutine { language: String? ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        mapOf(
+          "mode" to "unsupported",
+          "locale" to "",
+          "advancedStatus" to "unavailable",
+          "basicStatus" to "unavailable",
+          "cached" to false
+        )
+      } else {
+        withContext(Dispatchers.IO) {
+          val context = requireNotNull(appContext.reactContext)
+          val locale = resolveSpeechLocale(language, Resources.getSystem().configuration.locales[0])
+          val localeTag = locale.toLanguageTag()
+          val diagnostics = probeGoogleVoiceDiagnostics(validatedModes[localeTag]) {
+            MlKitSpeechClient(context, locale, it)
+          }
+          mapOf(
+            "mode" to diagnostics.mode,
+            "locale" to localeTag,
+            "advancedStatus" to diagnostics.advancedStatus,
+            "basicStatus" to diagnostics.basicStatus,
+            "cached" to diagnostics.cached
+          )
+        }
+      }
+    }
+
     AsyncFunction("prepare") { id: Int, language: String?, promise: Promise ->
       runOperation(id, promise, "preparation-failed") {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -261,15 +292,17 @@ class T3VoiceTranscriptionModule : Module() {
         promise: Promise
       ->
       runOperation(id, promise, "transcription-failed") {
-        val context = requireNotNull(appContext.reactContext)
-        val client = takePreparedClient(language, mode) {
-          MlKitSpeechClient(context, Locale.forLanguageTag(language), mode)
-        }
-        try {
-          client.use { it.transcribe(uri) }
-        } catch (error: GenAiException) {
-          if (isGoogleModelUnavailable(error)) validatedModes.remove(language)
-          throw error
+        mlKitMutex.withLock {
+          val context = requireNotNull(appContext.reactContext)
+          val client = takePreparedClient(language, mode) {
+            MlKitSpeechClient(context, Locale.forLanguageTag(language), mode)
+          }
+          try {
+            client.use { it.transcribe(uri) }
+          } catch (error: GenAiException) {
+            if (isGoogleModelUnavailable(error)) validatedModes.remove(language)
+            throw error
+          }
         }
       }
     }
@@ -279,24 +312,41 @@ class T3VoiceTranscriptionModule : Module() {
         uri: String,
         language: String,
         mode: Int,
+        previewOnly: Boolean?,
         promise: Promise
       ->
+      val isPreviewOnly = previewOnly == true
       runOperation(id, promise, "transcription-failed") {
-        val recorder = recorders.values.firstOrNull { it.uri == uri }
+        val recorder = recorders.values.firstOrNull { it.hasCapture(uri) }
           ?: error("The voice recording is no longer available.")
-        val context = requireNotNull(appContext.reactContext)
-        val client = takePreparedClient(language, mode) {
-          MlKitSpeechClient(context, Locale.forLanguageTag(language), mode)
+        if (!mlKitMutex.tryLock()) {
+          recorder.discardPipe(uri)
+          if (isPreviewOnly) return@runOperation ""
+          throw VoiceTranscriptionException(
+            "busy",
+            "Another voice transcription is already active."
+          )
         }
         try {
-          client.use {
-            recorder.transcribe(uri, it) { partial ->
-              sendEvent("onPartialTranscript", mapOf("id" to id, "text" to partial))
-            }
+          val context = requireNotNull(appContext.reactContext)
+          val client = takePreparedClient(language, mode) {
+            MlKitSpeechClient(context, Locale.forLanguageTag(language), mode)
           }
-        } catch (error: GenAiException) {
-          if (isGoogleModelUnavailable(error)) validatedModes.remove(language)
-          throw error
+          try {
+            client.use {
+              recorder.transcribe(uri, it) { partial ->
+                sendEvent("onPartialTranscript", mapOf("id" to id, "text" to partial))
+              }
+            }
+          } catch (error: GenAiException) {
+            if (isGoogleModelUnavailable(error)) validatedModes.remove(language)
+            if (isPreviewOnly && error.errorCode == GenAiException.ErrorCode.BUSY) {
+              return@runOperation ""
+            }
+            throw error
+          }
+        } finally {
+          mlKitMutex.unlock()
         }
       }
     }
@@ -307,13 +357,15 @@ class T3VoiceTranscriptionModule : Module() {
 
     AsyncFunction("cancel") { id: Int, promise: Promise ->
       scope.launch {
-        val job = synchronized(lock) { operation?.takeIf { it.first == id }?.second }
+        val job = operations[id]
         job?.cancelAndJoin()
         promise.resolve(null)
       }
     }
 
     OnDestroy {
+      operations.values.forEach { it.cancel() }
+      operations.clear()
       clearPreparedClient()
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
       modelStore?.cancelAll()
@@ -384,16 +436,13 @@ class T3VoiceTranscriptionModule : Module() {
     val job = scope.launch(start = CoroutineStart.LAZY) {
       result = runCatching { block() }
     }
-    synchronized(lock) {
-      if (operation != null) {
-        job.cancel()
-        promise.reject("busy", "Another voice transcription is already active.", null)
-        return
-      }
-      operation = id to job
+    if (operations.putIfAbsent(id, job) != null) {
+      job.cancel()
+      promise.reject("busy", "Another voice transcription is already active.", null)
+      return
     }
     job.invokeOnCompletion { cause ->
-      synchronized(lock) { if (operation?.first == id) operation = null }
+      operations.remove(id, job)
       val outcome = cause?.let { Result.failure<Any?>(it) } ?: result
         ?: Result.failure(CancellationException("Voice transcription was cancelled."))
       outcome.fold(

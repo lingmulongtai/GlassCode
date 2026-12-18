@@ -37,6 +37,7 @@ class GoogleVoiceTranscriberTest {
     assertEquals("en-US", resolveSpeechLocale("", system).toLanguageTag())
     assertEquals("en-US", resolveSpeechLocale("auto", system).toLanguageTag())
     assertEquals("ja-JP", resolveSpeechLocale("ja-JP", system).toLanguageTag())
+    assertEquals("ja-JP", resolveSpeechLocale("ja", system).toLanguageTag())
     assertEquals("en-US", resolveSpeechLocale("en-US", Locale.forLanguageTag("ja-JP")).toLanguageTag())
   }
 
@@ -65,6 +66,8 @@ class GoogleVoiceTranscriberTest {
         "The beginning. The middle. Repeat this. Repeat this."
       ),
       Triple(listOf("最初の文。", "次の文。"), emptyList(), "最初の文。次の文。"),
+      Triple(listOf("スマホ だ と ", "謎 に スペース が 入る 。"), emptyList(), "スマホだと謎にスペースが入る。"),
+      Triple(listOf("React Native の ", "テスト を 実行"), emptyList(), "React Native のテストを実行"),
       Triple(
         listOf("The beginning."),
         listOf(" An unfinished ending", " The final sentence."),
@@ -277,5 +280,32 @@ class GoogleVoiceTranscriberTest {
     assertEquals(false, basic.closed)
     assertEquals(1, basic.statusChecks)
     fallback.client.close()
+  }
+
+  @Test
+  fun probesSpeechDiagnosticsWithoutDownloadingModels() = runBlocking {
+    val clients = mutableListOf<Client>()
+    val diagnostics = probeGoogleVoiceDiagnostics(null) { mode ->
+      Client(
+        if (mode == SpeechRecognizerOptions.Mode.MODE_ADVANCED) {
+          FeatureStatus.UNAVAILABLE
+        } else {
+          FeatureStatus.AVAILABLE
+        }
+      ).also { clients.add(it) }
+    }
+    assertEquals("basic", diagnostics.mode)
+    assertEquals("unavailable", diagnostics.advancedStatus)
+    assertEquals("available", diagnostics.basicStatus)
+    assertEquals(false, diagnostics.cached)
+    assertTrue(clients.all { it.closed && it.downloads == 0 })
+
+    val cached = probeGoogleVoiceDiagnostics(SpeechRecognizerOptions.Mode.MODE_ADVANCED) {
+      Client(FeatureStatus.AVAILABLE)
+    }
+    assertEquals("advanced", cached.mode)
+    assertEquals("available", cached.advancedStatus)
+    assertEquals("available", cached.basicStatus)
+    assertEquals(true, cached.cached)
   }
 }

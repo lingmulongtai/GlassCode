@@ -4,6 +4,12 @@ import { containsJapaneseSpeech, removeJapaneseSpeechFillerWords } from "@t3tool
 
 const englishFillers = /(^|[\s,.;!?])(?:uh+|um+|uhm|hmm+)(?=$|[\s,.;!?])[,]?/giu;
 const latinWord = /[\p{Script=Latin}\p{N}_]/u;
+const japaneseIntraSpace =
+  /([\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}、。！？「」『』（）・ー])[ \u3000]+(?=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}、。！？「」『』（）・ー])/gu;
+
+export function normalizeJapaneseSpeechSpaces(text: string): string {
+  return text.replace(japaneseIntraSpace, "$1");
+}
 
 function applyAliases(text: string, words: SpeechCustomWords): string {
   const spellings = words
@@ -38,10 +44,13 @@ export function formatVoiceTranscript(
   },
 ): string {
   const language = options.locale.split(/[-_]/, 1)[0]?.toLowerCase();
-  let result = text;
+  const isJapanese = language === "ja" || (language === "auto" && containsJapaneseSpeech(text));
+  let result = isJapanese ? normalizeJapaneseSpeechSpaces(text) : text;
   if (options.removeFillers) {
-    if (language === "ja" || (language === "auto" && containsJapaneseSpeech(result))) {
-      result = removeJapaneseSpeechFillerWords(result, options.correctionCue).trim();
+    if (isJapanese) {
+      result = normalizeJapaneseSpeechSpaces(
+        removeJapaneseSpeechFillerWords(result, options.correctionCue),
+      ).trim();
     } else if (options.onDevice && (language === "en" || language === "auto")) {
       result = result
         .replace(englishFillers, "$1")
@@ -59,7 +68,7 @@ export function withVoiceTranscriptFormatting(
   return {
     async prepare(input) {
       const prepared = await transcriber.prepare(input);
-      const { start, streaming } = prepared;
+      const { start, stopPreview, streaming } = prepared;
       const format = (text: string) =>
         formatVoiceTranscript(text, { ...options, locale: prepared.locale });
       return {
@@ -72,6 +81,7 @@ export function withVoiceTranscriptFormatting(
             return text === null ? null : format(text);
           },
         }),
+        ...(stopPreview && { stopPreview }),
         async transcribe(uri, context) {
           return format(await prepared.transcribe(uri, context));
         },

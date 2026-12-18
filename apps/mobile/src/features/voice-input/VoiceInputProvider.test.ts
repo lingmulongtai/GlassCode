@@ -90,6 +90,7 @@ import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { threadOutboxManager } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
+import { voiceRouteAtom } from "./voiceDestination";
 import { localVoiceTranscriberAtom, voiceInputAtom } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
@@ -318,6 +319,110 @@ it("detects outbox delivery for unfocused sends even when sendDraft returns only
       label: "Release thread",
       phase: "sent",
     });
+  } finally {
+    session.cancel();
+    registry.dispose();
+  }
+});
+
+it("isolates per-recording postProcess closures when Recording 2 starts before Recording 1 finishes transcribing", async () => {
+  const registry = AtomRegistry.make();
+  let uriIndex = 0;
+  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+    get uri() {
+      return `file:///rec-${uriIndex}.m4a`;
+    },
+    prepareToRecordAsync: async () => {
+      uriIndex += 1;
+    },
+    record() {},
+    stop: async () => {},
+    getStatus: () => ({
+      canRecord: true,
+      isRecording: false,
+      durationMillis: 0,
+      fileSize: 0,
+      mediaServicesDidReset: false,
+      url: null,
+    }),
+    addListener: () => ({ remove() {} }),
+    getAvailableInputs: () => [],
+    setInput: vi.fn(),
+    release() {},
+  });
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<Record<string, unknown>>>,
+    AsyncResult.success({}),
+  );
+
+  const transcribe1 = Promise.withResolvers<string>();
+  const transcribe1Entered = Promise.withResolvers<void>();
+  const transcribe2 = Promise.withResolvers<string>();
+  const transcribe2Entered = Promise.withResolvers<void>();
+  let captureCount = 0;
+  const routeAtom = voiceRouteAtom as unknown as Atom.Writable<unknown>;
+  registry.set(routeAtom, {
+    transcriber: {
+      prepare: async () => {
+        const index = ++captureCount;
+        return {
+          locale: "en-US",
+          transcribe: () => {
+            if (index === 1) {
+              transcribe1Entered.resolve();
+              return transcribe1.promise;
+            }
+            transcribe2Entered.resolve();
+            return transcribe2.promise;
+          },
+        };
+      },
+    },
+    captureCleanup: () => {
+      const cleanupTag = captureCount === 0 ? "ProjectA" : "ProjectB";
+      return async (text: string) => `[${cleanupTag}] ${text}`;
+    },
+  });
+
+  const { session } = registry.get(voiceInputAtom);
+  try {
+    let draftA = "";
+    let draftB = "";
+    await session.start(
+      createVoiceInputTarget(
+        "env:thread-a",
+        () => draftA,
+        (t) => (draftA = t),
+        {
+          start: 0,
+          end: 0,
+        },
+      ),
+    );
+    const stopA = session.stop();
+    await transcribe1Entered.promise;
+
+    // Immediately start Recording 2 (which captures ProjectB cleanup) while Recording 1 is still transcribing.
+    await session.start(
+      createVoiceInputTarget(
+        "env:thread-b",
+        () => draftB,
+        (t) => (draftB = t),
+        {
+          start: 0,
+          end: 0,
+        },
+      ),
+    );
+    const stopB = session.stop();
+    await transcribe2Entered.promise;
+
+    // Finish both — Recording 1 MUST still run ProjectA cleanup, not ProjectB!
+    transcribe1.resolve("alpha");
+    transcribe2.resolve("beta");
+    await Promise.all([stopA, stopB]);
+    expect(draftA).toBe("[ProjectA] alpha");
+    expect(draftB).toBe("[ProjectB] beta");
   } finally {
     session.cancel();
     registry.dispose();

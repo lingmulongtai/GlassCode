@@ -21,7 +21,12 @@ export function withLivePreview(
         .catch(() => null);
       const startPreview = preview?.start;
       if (!startPreview) return prepared;
-      let stopPreview: (() => Promise<void>) | null = null;
+      let stopPreviewFn: (() => Promise<void>) | null = null;
+      const releasePreview = async () => {
+        const stop = stopPreviewFn;
+        stopPreviewFn = null;
+        await stop?.();
+      };
       return {
         get locale() {
           return prepared.locale;
@@ -30,30 +35,32 @@ export function withLivePreview(
           const abort = new AbortController();
           const cancel = () => abort.abort();
           options.signal.addEventListener("abort", cancel, { once: true });
-          const running = startPreview(uri, {
-            signal: abort.signal,
-            onPartialTranscript: options.onPartialTranscript,
-          })
+          const running = Promise.resolve()
+            .then(() =>
+              startPreview(uri, {
+                signal: abort.signal,
+                onPartialTranscript: options.onPartialTranscript,
+              }),
+            )
             .catch(() => null)
             .finally(() => options.signal.removeEventListener("abort", cancel));
           const stop = async () => {
             abort.abort();
             await running;
           };
-          stopPreview = stop;
+          stopPreviewFn = stop;
           try {
             const text = (await prepared.start?.(uri, { signal: options.signal })) ?? null;
-            if (text !== null) await stop();
+            if (text !== null) await releasePreview();
             return text;
           } catch (error) {
-            await stop();
+            await releasePreview();
             throw error;
           }
         },
+        stopPreview: releasePreview,
         async transcribe(uri, options) {
-          const stop = stopPreview;
-          stopPreview = null;
-          await stop?.();
+          await releasePreview();
           return prepared.transcribe(uri, options);
         },
       };

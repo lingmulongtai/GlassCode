@@ -36,3 +36,17 @@ it("does not replace a short Latin alias inside a word", () => {
     }),
   ).toBe("Redis using Red Tool and redwood.");
 });
+
+it("strips spurious intra-Japanese spaces while preserving English and code spacing", () => {
+  expect(formatVoiceTranscript("スマホ だ と 謎 に スペース が 入る 。", options)).toBe(
+    "スマホだと謎にスペースが入る。",
+  );
+  expect(
+    formatVoiceTranscript("React Native の テスト を 実行 し て ください", {
+      ...options,
+      locale: "auto",
+      removeFillers: false,
+    }),
+  ).toBe("React Native のテストを実行してください");
+  expect(formatVoiceTranscript("こ れ は 謎 だ", options)).toBe("これは謎だ");
+});

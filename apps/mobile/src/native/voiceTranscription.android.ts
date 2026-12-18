@@ -21,7 +21,11 @@ import {
   type VoiceTranscriber,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
-import type { LocalVoiceTranscriberOptions } from "./voiceTranscription";
+import type {
+  AndroidSystemSpeechMode,
+  LocalVoiceTranscriberOptions,
+  SystemSpeechDiagnostics,
+} from "./voiceTranscription";
 
 type PreparedGoogleTranscription = { readonly locale: string; readonly mode: number };
 type PartialTranscriptEvent = { readonly id: number; readonly text: string };
@@ -33,11 +37,24 @@ type LocalModelStatus = {
 
 type AndroidVoiceTranscriptionModule = {
   checkAvailability(language: string | null): Promise<boolean>;
+  getSystemSpeechDiagnostics?(language: string | null): Promise<{
+    readonly mode: string;
+    readonly locale: string;
+    readonly advancedStatus: string;
+    readonly basicStatus: string;
+    readonly cached: boolean;
+  }>;
   prepare(id: number, language: string | null): Promise<PreparedGoogleTranscription>;
   transcribe(id: number, uri: string, locale: string, mode: number): Promise<string>;
   cancel(id: number): Promise<void>;
   readonly LiveVoiceRecorder?: new () => NativeVoiceRecorder<RecordingStatus, RecorderState>;
-  startLive?(id: number, uri: string, locale: string, mode: number): Promise<string>;
+  startLive?(
+    id: number,
+    uri: string,
+    locale: string,
+    mode: number,
+    previewOnly?: boolean,
+  ): Promise<string>;
   addListener?(
     eventName: "onPartialTranscript",
     listener: (event: PartialTranscriptEvent) => void,
@@ -104,6 +121,37 @@ export function createLiveVoiceRecorder() {
   return Number(Platform.Version) >= 31 && native?.LiveVoiceRecorder
     ? new native.LiveVoiceRecorder()
     : null;
+}
+
+function normalizeSystemSpeechMode(mode: string): AndroidSystemSpeechMode {
+  switch (mode) {
+    case "advanced":
+    case "basic":
+    case "unavailable":
+    case "unsupported":
+      return mode;
+    default:
+      return "unavailable";
+  }
+}
+
+export async function getSystemSpeechDiagnostics(
+  speechLanguage: VoiceSpeechLanguage = DEFAULT_VOICE_SPEECH_LANGUAGE,
+): Promise<SystemSpeechDiagnostics | null> {
+  if (!native?.getSystemSpeechDiagnostics) return null;
+  const requestedLocale = voiceSpeechLanguageToBcp47(speechLanguage);
+  try {
+    const result = await native.getSystemSpeechDiagnostics(requestedLocale);
+    return {
+      mode: normalizeSystemSpeechMode(result.mode),
+      locale: result.locale,
+      advancedStatus: result.advancedStatus,
+      basicStatus: result.basicStatus,
+      cached: result.cached,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function getLocalVoiceTranscriber(
@@ -180,6 +228,7 @@ export async function getLocalVoiceTranscriber(
   const requestedLocale = voiceSpeechLanguageToBcp47(speechLanguage);
   if (!native || !(await native.checkAvailability(requestedLocale))) return null;
   const module = native;
+  const previewOnly = options?.previewOnly === true;
   return {
     prepare: async ({ signal }) => {
       const prepared = await runOperation(
@@ -202,7 +251,17 @@ export async function getLocalVoiceTranscriber(
                       })
                     : undefined;
                   try {
-                    return await startLive(id, uri, prepared.locale, prepared.mode);
+                    return await startLive(id, uri, prepared.locale, prepared.mode, previewOnly);
+                  } catch (error) {
+                    const code =
+                      typeof error === "object" && error !== null && "code" in error
+                        ? error.code
+                        : undefined;
+                    // Another ML Kit job is still draining; let batch file transcription queue behind it.
+                    if (code === "busy") {
+                      return null;
+                    }
+                    throw error;
                   } finally {
                     subscription?.remove();
                   }

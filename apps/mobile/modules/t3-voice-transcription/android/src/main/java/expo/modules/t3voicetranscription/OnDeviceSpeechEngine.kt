@@ -31,8 +31,8 @@ internal class OnDeviceSpeechEngine(
   private val inferenceExecutor = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "t3-ondevice-speech").apply { isDaemon = true }
   }
-  private var loadedPath: String? = null
-  private var loadedHandle: Long = 0L
+  @Volatile private var loadedPath: String? = null
+  @Volatile private var loadedHandle: Long = 0L
   private var idleUnloadJob: Job? = null
 
   fun isSupported(): Boolean = api.isSupported()
@@ -50,14 +50,25 @@ internal class OnDeviceSpeechEngine(
         "The selected on-device model is not installed."
       )
     }
+    if (loadedPath == modelFile.absolutePath && loadedHandle != 0L) {
+      return
+    }
+    if (mutex.isLocked) {
+      return
+    }
     withContext(Dispatchers.IO) {
-      mutex.withLock {
+      if (!mutex.tryLock()) {
+        return@withContext
+      }
+      try {
         cancelIdleUnloadLocked()
         try {
           ensureLoadedLocked(modelFile.absolutePath)
         } finally {
           scheduleIdleUnloadLocked()
         }
+      } finally {
+        mutex.unlock()
       }
     }
   }

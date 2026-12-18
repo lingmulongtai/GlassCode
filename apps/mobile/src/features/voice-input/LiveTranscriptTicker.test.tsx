@@ -150,7 +150,26 @@ import {
   syncLiveTranscriptScroll,
   type LiveTranscriptScrollRefs,
 } from "./LiveTranscriptTicker";
-import type { VoiceDictationResult, VoiceInputSnapshot } from "./voiceInputSession";
+import type {
+  VoiceDictationResult,
+  VoiceInputSnapshot,
+  VoiceProcessingJobSnapshot,
+} from "./voiceInputSession";
+
+function createJob(overrides?: Partial<VoiceProcessingJobSnapshot>): VoiceProcessingJobSnapshot {
+  return {
+    id: "voice-job-1",
+    ownerKey: "thread-1",
+    label: "Thread 1",
+    phase: "transcribing",
+    finishAction: "done",
+    error: null,
+    errorAction: null,
+    canRetryAudio: false,
+    autoStopMinutes: null,
+    ...overrides,
+  };
+}
 
 function createSnapshot(overrides?: Partial<VoiceInputSnapshot>): VoiceInputSnapshot {
   return {
@@ -164,6 +183,7 @@ function createSnapshot(overrides?: Partial<VoiceInputSnapshot>): VoiceInputSnap
     partialTranscript: "",
     autoStopWarningSeconds: null,
     autoStopNotice: null,
+    jobs: [],
     resultsByOwner: new Map<string, VoiceDictationResult>(),
     activeResultOwnerKey: null,
     focusedSendError: null,
@@ -188,12 +208,12 @@ describe("selectOverlayCoarseState", () => {
   it("hides the floating pill while the active owner is focused during post-processing cleanup", () => {
     const state = selectOverlayCoarseState(
       createSnapshot({
-        state: { phase: "post-processing", error: null, errorAction: null },
-        ownerKey: "thread-1",
+        jobs: [createJob({ ownerKey: "thread-1", phase: "post-processing" })],
         focusedOwners: new Set(["thread-1"]),
       }),
     );
     expect(state.pillVisible).toBe(false);
+    expect(state.stackedJob).toBeNull();
   });
 
   it("shows the floating pill when active and the owner is not focused", () => {
@@ -206,15 +226,69 @@ describe("selectOverlayCoarseState", () => {
       }),
     );
     expect(recordingState.pillVisible).toBe(true);
+    expect(recordingState.pillMode).toBe("capture");
 
     const cleanupState = selectOverlayCoarseState(
       createSnapshot({
-        state: { phase: "post-processing", error: null, errorAction: null },
-        ownerKey: "thread-1",
+        jobs: [createJob({ ownerKey: "thread-1", phase: "post-processing" })],
         focusedOwners: new Set(),
       }),
     );
     expect(cleanupState.pillVisible).toBe(true);
+    expect(cleanupState.pillMode).toBe("job");
+  });
+
+  it("keeps capture and unfocused background jobs in separate non-colliding slots", () => {
+    const jobA = createJob({ id: "job-a", ownerKey: "thread-a", phase: "post-processing" });
+    const jobC = createJob({ id: "job-c", ownerKey: "thread-c", phase: "transcribing" });
+
+    // Unfocused recording in EdgeDictationPill + unfocused jobs stacked in BackgroundVoiceJobChip.
+    const bothUnfocused = selectOverlayCoarseState(
+      createSnapshot({
+        state: { phase: "recording", error: null, errorAction: null },
+        ownerKey: "thread-b",
+        focusedOwners: new Set(["thread-d"]),
+        jobs: [jobA, jobC],
+      }),
+    );
+    expect(bothUnfocused.pillMode).toBe("capture");
+    expect(bothUnfocused.stackedJob).toBe(jobA);
+    expect(bothUnfocused.stackedJobExtraCount).toBe(1);
+    expect(bothUnfocused.isCapturing).toBe(true);
+
+    // Focused recording in Thread B frees EdgeDictationPill for Thread A's unfocused job!
+    const focusedCaptureWithUnfocusedJob = selectOverlayCoarseState(
+      createSnapshot({
+        state: { phase: "recording", error: null, errorAction: null },
+        ownerKey: "thread-b",
+        focusedOwners: new Set(["thread-b"]),
+        jobs: [jobA, jobC],
+      }),
+    );
+    expect(focusedCaptureWithUnfocusedJob.pillMode).toBe("job");
+    expect(focusedCaptureWithUnfocusedJob.stackedJob).toBeNull();
+    expect(focusedCaptureWithUnfocusedJob.isCapturing).toBe(true);
+
+    // Unfocused result pill stays visible alongside a background job (stacked, never hidden).
+    const result: VoiceDictationResult = {
+      ownerKey: "thread-done",
+      label: "Done thread",
+      insertedText: "hello",
+      draftText: "hello",
+      canSend: true,
+      sending: false,
+      sendError: null,
+    };
+    const resultWithJob = selectOverlayCoarseState(
+      createSnapshot({
+        jobs: [jobA],
+        resultsByOwner: new Map([["thread-done", result]]),
+        activeResultOwnerKey: "thread-done",
+      }),
+    );
+    expect(resultWithJob.pillVisible).toBe(true);
+    expect(resultWithJob.visibleResult).toBe(result);
+    expect(resultWithJob.isCapturing).toBe(false);
   });
 
   it("keeps the floating pill hidden when idle even if no owner is focused", () => {

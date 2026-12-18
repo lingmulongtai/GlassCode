@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -32,6 +33,13 @@ import {
 } from "../updates/glasscode-auto-updater";
 import { ReleaseNotesContent } from "../updates/ReleaseNotesContent";
 import { GLASSCODE_PROJECT_URL, GLASSCODE_RELEASES_PAGE_URL } from "../updates/github-apk-updates";
+import { getOnDeviceSpeechModel } from "../voice-input/onDeviceSpeechModels";
+import { deviceSpeechModelIdAtom } from "../voice-input/VoiceInputProvider";
+import {
+  formatSystemSpeechDetailLine,
+  formatSystemSpeechModeLabel,
+  useSystemSpeechDiagnostics,
+} from "../voice-input/useSystemSpeechDiagnostics";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -234,6 +242,8 @@ function GlassCodeEditionSection() {
 
 function AppSettingsSection() {
   const gt = useGT();
+  const speechDiagnostics = useSystemSpeechDiagnostics();
+  const selectedDeviceSpeechModel = getOnDeviceSpeechModel(useAtomValue(deviceSpeechModelIdAtom));
   const [checkState, setCheckState] = useState<{
     readonly state: AppUpdateCheckState;
     // "Up to date" is a confirmation that fades back to idle.
@@ -337,6 +347,37 @@ function AppSettingsSection() {
         target="SettingsOpenSourceLicenses"
       />
       <SettingsRow icon="doc.text" label={gt("Legal")} fullScreenTarget="SettingsLegal" />
+      {Platform.OS === "android" && (speechDiagnostics.loading || speechDiagnostics.diagnostics) ? (
+        <View className="flex-row items-center gap-4 border-t border-border-subtle p-4">
+          <SymbolView
+            name="waveform"
+            size={22}
+            tintColorClassName="accent-icon"
+            type="monochrome"
+            weight="regular"
+          />
+          <View className="min-w-0 flex-1">
+            <Text className="text-lg text-foreground">{gt("Speech engine")}</Text>
+            <Text textRole="caption" className="text-foreground-muted">
+              {speechDiagnostics.loading
+                ? gt("Checking…")
+                : [
+                    selectedDeviceSpeechModel ? selectedDeviceSpeechModel.name : null,
+                    speechDiagnostics.diagnostics
+                      ? formatSystemSpeechDetailLine(speechDiagnostics.diagnostics)
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </Text>
+          </View>
+          {speechDiagnostics.diagnostics ? (
+            <Text className="text-sm font-t3-medium text-foreground-muted">
+              {formatSystemSpeechModeLabel(speechDiagnostics.diagnostics)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       {updateCheckAvailable ? (
         <Pressable
           accessibilityLabel={gt("Version {version}", { version: versionLabel })}

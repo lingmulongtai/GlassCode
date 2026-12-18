@@ -66,15 +66,21 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  appendComposerDraftAttachments,
+  clearComposerDraftContent,
   composerDraftsAtom,
   getComposerDraftSnapshot,
+  isFreshSessionPending,
+  mergeComposerDraftContent,
   rememberComposerDraftSelection,
   setComposerDraftText,
+  setFreshSessionPending,
   composerContextImportsAtom,
   countComposerDraftAttachmentsAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
   useComposerDraftSelection,
+  type ComposerDraft,
 } from "../../state/use-composer-drafts";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
@@ -166,6 +172,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { m } from "../../i18n/messages";
 import { sendThreadComposerDraft } from "../../state/send-thread-composer-draft";
 import {
+  ComposerBackgroundVoiceStrip,
   ComposerDictationCancelAction,
   ComposerDictationDraftContent,
   ComposerDictationError,
@@ -177,7 +184,10 @@ import {
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
-import type { VoiceSendDraftResult } from "../voice-input/voiceInputSession";
+import type {
+  VoiceDetachedSendSnapshot,
+  VoiceSendDraftResult,
+} from "../voice-input/voiceInputSession";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
@@ -1033,12 +1043,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const targetEnvironmentId = props.environmentId;
   const targetThreadId = props.selectedThread.id;
+  const targetThreadTitle = props.selectedThread.title;
+  const targetEnvironmentLabel = props.environmentLabel ?? "T3 Code";
   const isDraftThread = props.isDraft === true;
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt("Untitled thread"),
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     selection: voiceSelectionProxy,
+    readSelection: () => {
+      const remembered = latestSelectionRef.current;
+      return remembered !== null && remembered.ownerKey === composerDraftKey
+        ? { start: remembered.start, end: remembered.end }
+        : null;
+    },
     hidden: props.hidden,
     onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
     onChangeSelection: (nextSelection) => {
@@ -1052,6 +1070,86 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     ...(queuedEdit === null
       ? {
+          ...(!isDraftThread
+            ? {
+                captureSendSnapshot: (capturedDraft): VoiceDetachedSendSnapshot | null => {
+                  if (
+                    pendingNativeImagePasteCountRef.current > 0 ||
+                    pendingPastedTextAttachmentCountRef.current > 0 ||
+                    contextImports[composerDraftKey]
+                  ) {
+                    return null;
+                  }
+                  const liveDraft = getComposerDraftSnapshot(composerDraftKey);
+                  const freshContext = isFreshSessionPending(composerDraftKey);
+                  const hasPreExisting =
+                    liveDraft.text.length > 0 ||
+                    liveDraft.attachments.length > 0 ||
+                    liveDraft.context !== undefined ||
+                    freshContext;
+                  if (hasPreExisting) {
+                    clearComposerDraftContent(composerDraftKey, { deferAttachmentCleanup: true });
+                    if (freshContext) setFreshSessionPending(composerDraftKey, false);
+                  }
+                  const state = { restored: false, consumed: false };
+                  return {
+                    text: liveDraft.text,
+                    selection:
+                      liveDraft.text === capturedDraft.text
+                        ? { ...capturedDraft.selection }
+                        : { start: liveDraft.text.length, end: liveDraft.text.length },
+                    hasAttachmentsOrContext:
+                      liveDraft.attachments.length > 0 ||
+                      liveDraft.context !== undefined ||
+                      freshContext,
+                    payload: { draft: liveDraft, freshContext, state },
+                    restore: () => {
+                      if (state.restored || state.consumed || !hasPreExisting) return;
+                      state.restored = true;
+                      if (liveDraft.text.length > 0 || liveDraft.context !== undefined) {
+                        void mergeComposerDraftContent(composerDraftKey, {
+                          text: liveDraft.text,
+                          context: liveDraft.context,
+                          attachments: [],
+                        });
+                      }
+                      if (liveDraft.attachments.length > 0) {
+                        appendComposerDraftAttachments(composerDraftKey, liveDraft.attachments, {
+                          restore: true,
+                        });
+                      }
+                      if (freshContext) setFreshSessionPending(composerDraftKey, true);
+                    },
+                  };
+                },
+                sendDetachedDraft: async (snapshot, finalText) => {
+                  const payload = snapshot.payload as {
+                    readonly draft: ComposerDraft;
+                    readonly freshContext: boolean;
+                    readonly state: { restored: boolean; consumed: boolean };
+                  };
+                  const result = await sendThreadComposerDraft({
+                    environmentId: targetEnvironmentId,
+                    threadId: targetThreadId,
+                    detachedDraft: {
+                      ...payload.draft,
+                      text: finalText,
+                      freshContext: payload.freshContext,
+                    },
+                  });
+                  if (result.ok) {
+                    payload.state.consumed = true;
+                    armAgentAwarenessLiveActivityForLocalWork({
+                      environmentId: targetEnvironmentId,
+                      threadTitle: targetThreadTitle,
+                      projectTitle: targetEnvironmentLabel,
+                    });
+                    return { ok: true, messageId: result.messageId ?? undefined };
+                  }
+                  return { ok: false, reason: result.reason };
+                },
+              }
+            : {}),
           sendDraft: async ({ mounted, focused }) => {
             if (!focused && !isDraftThread) {
               const result = await sendThreadComposerDraft({
@@ -1146,8 +1244,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     stripAttachments.length > 0 ||
     preparingAttachments.length > 0 ||
     pendingNativeImageCount > 0;
+  const hasBackgroundVoiceJobs = voiceInput.backgroundJobs.some(
+    (job) =>
+      job.phase === "transcribing" ||
+      job.phase === "post-processing" ||
+      job.phase === "sending" ||
+      job.phase === "error",
+  );
   const hasActiveTopAccessory =
     Boolean(voiceInput.errorMessage) ||
+    hasBackgroundVoiceJobs ||
     (hasEditingAttachments && (isExpanded || isVoiceInputPresented)) ||
     isVoiceInputPresented ||
     attachmentBlockReason !== null;
@@ -1647,6 +1753,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                   }}
                 >
+                  <ComposerBackgroundVoiceStrip
+                    jobs={voiceInput.backgroundJobs}
+                    onSkipCleanup={voiceInput.skipJobPostProcessing}
+                    onRetry={voiceInput.retryJob}
+                    onCancel={voiceInput.cancelJob}
+                    onDismiss={voiceInput.dismissJob}
+                  />
                   <ComposerDictationError
                     error={voiceInput.errorMessage}
                     onDismiss={voiceInput.cancel}
@@ -1684,6 +1797,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             </Animated.View>
           ) : (
             <>
+              <ComposerBackgroundVoiceStrip
+                jobs={voiceInput.backgroundJobs}
+                onSkipCleanup={voiceInput.skipJobPostProcessing}
+                onRetry={voiceInput.retryJob}
+                onCancel={voiceInput.cancelJob}
+                onDismiss={voiceInput.dismissJob}
+              />
               <ComposerDictationError
                 error={voiceInput.errorMessage}
                 onDismiss={voiceInput.cancel}

@@ -1,11 +1,16 @@
 import {
   VoiceInputController,
-  voiceInputBlocksSubmission,
+  isVoiceInputCapturing,
+  resolveTranscriptCommit,
+  runVoiceTranscriptionPipeline,
+  type CapturedVoiceRecording,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
-  type VoiceInputPhase,
+  type VoiceInputErrorCode,
   type VoiceInputState,
   type VoiceRecorderStatus,
+  type VoiceTranscriber,
+  type VoiceTranscriptionPipelineHandle,
 } from "@t3tools/client-runtime/voice-input";
 import { msg } from "gt-react-native";
 
@@ -22,6 +27,7 @@ const VOICE_METERING_INTERVAL_MS = 80;
 const PARTIAL_TRANSCRIPT_THROTTLE_MS = 200;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
+const EMPTY_JOBS: ReadonlyArray<VoiceProcessingJobSnapshot> = [];
 
 export const VOICE_SEND_WAITING_TIMEOUT_MS = 4_000;
 export const VOICE_SEND_SENT_DISPLAY_MS = 2_500;
@@ -39,6 +45,27 @@ export type VoiceSendStatus = {
   readonly phase: VoiceSendStatusPhase;
 };
 
+export type VoiceProcessingJobPhase =
+  | "transcribing"
+  | "post-processing"
+  | "sending"
+  | "sent"
+  | "waiting"
+  | "error";
+
+export type VoiceProcessingJobSnapshot = {
+  readonly id: string;
+  readonly ownerKey: string;
+  readonly label: string | null;
+  readonly phase: VoiceProcessingJobPhase;
+  readonly finishAction: VoiceFinishAction;
+  readonly error: string | null;
+  readonly errorCode?: VoiceInputErrorCode;
+  readonly errorAction: VoiceInputState["errorAction"];
+  readonly canRetryAudio: boolean;
+  readonly autoStopMinutes: number | null;
+};
+
 export type VoiceOutboxDeliveryUpdate =
   | { readonly kind: "sent" }
   | { readonly kind: "waiting" }
@@ -54,13 +81,37 @@ export interface VoiceOutboxSendWatch {
 
 export type VoiceFinishAction = "done" | "send";
 
+export type VoiceDetachedSendSnapshot = {
+  readonly text: string;
+  readonly selection: VoiceDraftSnapshot["selection"];
+  readonly hasAttachmentsOrContext: boolean;
+  readonly payload: unknown;
+  readonly restore: () => void;
+};
+
 export type VoiceInputTarget = {
   readonly ownerKey: string;
   readonly label?: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
+  readonly readSelection?: () => VoiceDraftSnapshot["selection"] | null;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   /** Sends the destination's current draft when the user explicitly taps Send. */
   readonly sendDraft?: () => Promise<VoiceSendDraftResult>;
+  /**
+   * Snapshots pre-existing draft content at Stop-and-Send time and clears the live composer
+   * immediately so the user can compose a new prompt without interfering with the detached job.
+   */
+  readonly captureSendSnapshot?: (
+    capturedDraft: VoiceDraftSnapshot,
+  ) => VoiceDetachedSendSnapshot | null;
+  /**
+   * Dispatches a snapshotted draft with its spliced transcript directly to the thread outbox
+   * without reading or clearing the live composer draft.
+   */
+  readonly sendDetachedDraft?: (
+    snapshot: VoiceDetachedSendSnapshot,
+    text: string,
+  ) => Promise<VoiceSendDraftResult>;
 };
 
 export type VoiceAutoStopNotice = {
@@ -97,6 +148,7 @@ export type VoiceInputSnapshot = {
   readonly partialTranscript: string;
   readonly autoStopWarningSeconds: number | null;
   readonly autoStopNotice: VoiceAutoStopNotice | null;
+  readonly jobs: ReadonlyArray<VoiceProcessingJobSnapshot>;
   readonly resultsByOwner: ReadonlyMap<string, VoiceDictationResult>;
   readonly activeResultOwnerKey: string | null;
   readonly focusedSendError: VoiceFocusedSendError | null;
@@ -108,10 +160,24 @@ export type VoiceRecordingSample = {
   readonly metering: number | undefined;
 };
 
+export type VoiceRecordingConfig = {
+  readonly transcriber: VoiceTranscriber | null;
+  readonly postProcess?: VoiceInputControllerDependencies["postProcess"];
+};
+
 export type VoiceInputSessionDependencies = Omit<
   VoiceInputControllerDependencies,
-  "readDraft" | "commitDraft" | "onStateChange" | "onPartialTranscript"
+  | "readDraft"
+  | "commitDraft"
+  | "onStateChange"
+  | "onPartialTranscript"
+  | "getTranscriber"
+  | "concurrentTranscription"
+  | "onCaptureDetached"
 > & {
+  readonly getTranscriber?: VoiceInputControllerDependencies["getTranscriber"];
+  /** Returns a self-contained per-recording transcriber + post-processor bound to the starting owner. */
+  readonly getRecordingConfig?: (ownerKey: string | null) => VoiceRecordingConfig;
   /** Reads the live recorder, or null when it is not capturing. */
   readonly sampleRecording: () => VoiceRecordingSample | null;
   /** Levels change every metering tick, so they bypass React state. */
@@ -130,18 +196,44 @@ type CommittedDraftRecord = {
   readonly selection: VoiceDraftSnapshot["selection"];
 };
 
-type CommittedRunRecord = {
-  readonly ownerKey: string;
-  readonly label: string | null;
-  readonly insertedText: string;
-  readonly draftText: string;
-  readonly selection: VoiceDraftSnapshot["selection"];
-  readonly target: VoiceInputTarget;
-};
-
 type StoredResultTarget = {
   readonly target: VoiceInputTarget;
   readonly committed: CommittedDraftRecord;
+  readonly detachedRetry?: {
+    readonly snapshot: VoiceDetachedSendSnapshot;
+    readonly text: string;
+  };
+};
+
+type BackgroundJobRecord = {
+  readonly id: string;
+  readonly ownerKey: string;
+  readonly label: string | null;
+  readonly target: VoiceInputTarget;
+  readonly finishAction: VoiceFinishAction;
+  readonly recording: CapturedVoiceRecording | null;
+  readonly postProcess: VoiceInputControllerDependencies["postProcess"];
+  readonly autoStopMinutes: number | null;
+  readonly draftTextAtStop: string | null;
+  readonly detachedSnapshot: VoiceDetachedSendSnapshot | null;
+  previousTurn: Promise<void>;
+  releaseTurn: () => void;
+  readonly completion: Promise<void>;
+  readonly resolveCompletion: () => void;
+  readonly sendCompletion: Promise<VoiceSendDraftResult | null>;
+  readonly resolveSendCompletion: (result: VoiceSendDraftResult | null) => void;
+  snapshot: VoiceProcessingJobSnapshot;
+  pipeline: VoiceTranscriptionPipelineHandle | null;
+  cancelled: boolean;
+  disposed: boolean;
+  sent: boolean;
+  retrySendText: string | null;
+  pendingTranscript: { readonly text: string; readonly locale: string } | null;
+  outboxWatch: VoiceOutboxSendWatch | null;
+  unsubscribeOutboxWatch: (() => void) | null;
+  waitTimer: ReturnType<typeof setTimeout> | null;
+  dismissTimer: ReturnType<typeof setTimeout> | null;
+  watchSequence: number;
 };
 
 export function createVoiceInputTarget(
@@ -151,11 +243,12 @@ export function createVoiceInputTarget(
   selection: VoiceDraftSnapshot["selection"],
   sendDraft?: VoiceInputTarget["sendDraft"],
 ): VoiceInputTarget {
+  const fixedSelection = { start: selection.start, end: selection.end };
   return {
     ownerKey,
     readDraft: () => {
       const text = readText();
-      return text === null ? null : { ownerKey, text, selection };
+      return text === null ? null : { ownerKey, text, selection: { ...fixedSelection } };
     },
     commitDraft,
     ...(sendDraft !== undefined ? { sendDraft } : {}),
@@ -167,7 +260,11 @@ function extractInsertedText(
   beforeSelection: VoiceDraftSnapshot["selection"] | null,
   afterText: string,
   afterSelection: VoiceDraftSnapshot["selection"],
+  fallbackTranscript?: string,
 ): string {
+  if (fallbackTranscript && fallbackTranscript.trim().length > 0) {
+    return fallbackTranscript.trim();
+  }
   if (
     beforeText !== null &&
     beforeSelection !== null &&
@@ -179,28 +276,77 @@ function extractInsertedText(
   return afterText.trim();
 }
 
+function computeNonYankingSelection(
+  captured: VoiceDraftSnapshot,
+  current: VoiceDraftSnapshot | null,
+  nextText: string,
+  committedSelection: VoiceDraftSnapshot["selection"],
+  liveSelection: VoiceDraftSnapshot["selection"] | null,
+): VoiceDraftSnapshot["selection"] {
+  if (!current || current.text === captured.text || liveSelection === null) {
+    return committedSelection;
+  }
+  const insertedLength = nextText.length - current.text.length;
+  const insertPos = committedSelection.start - insertedLength;
+  const clampedStart = Math.max(0, Math.min(liveSelection.start, current.text.length));
+  const clampedEnd = Math.max(clampedStart, Math.min(liveSelection.end, current.text.length));
+  const start = clampedStart > insertPos ? clampedStart + insertedLength : clampedStart;
+  const end = clampedEnd > insertPos ? clampedEnd + insertedLength : clampedEnd;
+  return { start, end };
+}
+
 function lastMapKey<K, V>(map: ReadonlyMap<K, V>): K | null {
   let last: K | null = null;
   for (const key of map.keys()) last = key;
   return last;
 }
 
+function deriveSendStatus(
+  jobs: ReadonlyArray<VoiceProcessingJobSnapshot>,
+  focusedOwners: ReadonlySet<string>,
+  previous: VoiceSendStatus | null,
+): VoiceSendStatus | null {
+  for (let index = jobs.length - 1; index >= 0; index -= 1) {
+    const job = jobs[index]!;
+    if (focusedOwners.has(job.ownerKey)) continue;
+    if (job.phase === "sending" || job.phase === "sent" || job.phase === "waiting") {
+      if (
+        previous !== null &&
+        previous.ownerKey === job.ownerKey &&
+        previous.label === job.label &&
+        previous.phase === job.phase
+      ) {
+        return previous;
+      }
+      return {
+        ownerKey: job.ownerKey,
+        label: job.label,
+        phase: job.phase,
+      };
+    }
+  }
+  return null;
+}
+
 /**
- * The app's single voice input: it owns the controller, the recording-only
- * side effects (keep-awake, metering, auto-stop timers, partial transcript throttling)
- * and publishes what the UI renders.
+ * The app's voice input session: owns the single exclusive microphone capture controller
+ * plus detached, non-blocking background transcription/cleanup/send jobs so users can
+ * immediately dictate or type the next prompt the instant Stop or Send is tapped.
  */
 export class VoiceInputSession {
   readonly controller: VoiceInputController;
   private readonly dependencies: VoiceInputSessionDependencies;
   private target: VoiceInputTarget | null = null;
-  private startText: string | null = null;
-  private startSelection: VoiceDraftSnapshot["selection"] | null = null;
-  private lastCommitted: CommittedDraftRecord | null = null;
-  private committedThisRun: CommittedRunRecord | null = null;
-  private pendingFinishAction: VoiceFinishAction | null = null;
+  private activePostProcess: VoiceInputControllerDependencies["postProcess"];
+  private lastCommittedByOwner = new Map<string, CommittedDraftRecord>();
+  private lastAutoStopTarget: VoiceInputTarget | null = null;
   private readonly resultTargets = new Map<string, StoredResultTarget>();
   private readonly sendSequenceByOwner = new Map<string, number>();
+  private readonly jobsById = new Map<string, BackgroundJobRecord>();
+  private cachedJobs: ReadonlyArray<VoiceProcessingJobSnapshot> = EMPTY_JOBS;
+  private jobsDirty = false;
+  private readonly commitChainByOwner = new Map<string, Promise<void>>();
+  private nextJobSequence = 0;
   private snapshot: VoiceInputSnapshot = {
     state: IDLE_STATE,
     ownerKey: null,
@@ -212,6 +358,7 @@ export class VoiceInputSession {
     partialTranscript: "",
     autoStopWarningSeconds: null,
     autoStopNotice: null,
+    jobs: [],
     resultsByOwner: new Map(),
     activeResultOwnerKey: null,
     focusedSendError: null,
@@ -228,36 +375,49 @@ export class VoiceInputSession {
   private activeAutoStopMinutes: VoiceAutoStopMinutes = DEFAULT_VOICE_AUTO_STOP_MINUTES;
   private totalAutoStopMinutes: number = DEFAULT_VOICE_AUTO_STOP_MINUTES;
   private pendingAutoStop: VoiceAutoStopNotice | null = null;
-  private sendStatusSequence = 0;
-  private sendStatusWaitTimer: ReturnType<typeof setTimeout> | null = null;
-  private sendStatusDismissTimer: ReturnType<typeof setTimeout> | null = null;
-  private unsubscribeOutboxWatch: (() => void) | null = null;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
     this.dependencies = dependencies;
     this.controller = new VoiceInputController({
       resolve: m,
       maxDurationSeconds: () => MAX_VOICE_RECORDING_SECONDS,
+      retryFailedRecording: true,
       ...dependencies,
+      concurrentTranscription: true,
+      getTranscriber: () => {
+        const ownerKey = this.target?.ownerKey ?? null;
+        if (dependencies.getRecordingConfig) {
+          const config = dependencies.getRecordingConfig(ownerKey);
+          this.activePostProcess = config.postProcess;
+          return config.transcriber;
+        }
+        this.activePostProcess = dependencies.postProcess;
+        return dependencies.getTranscriber?.() ?? null;
+      },
       onPartialTranscript: (text) => this.handlePartialTranscript(text),
       onStateChange: (state) => this.handleStateChange(state),
-      // The target's selection is fixed at start, so a draft changed since refuses the transcript.
-      readDraft: () => {
-        const draft = this.target?.readDraft() ?? null;
-        return draft?.text === this.startText ? draft : null;
-      },
-      commitDraft: (text, selection) => {
-        if (this.target) {
-          this.lastCommitted = { ownerKey: this.target.ownerKey, text, selection };
-          this.committedThisRun = {
-            ownerKey: this.target.ownerKey,
-            label: this.target.label ?? null,
-            insertedText: extractInsertedText(this.startText, this.startSelection, text, selection),
-            draftText: text,
-            selection,
-            target: this.target,
-          };
+      onCaptureDetached: (recording) => {
+        const target = this.target;
+        const postProcess = this.activePostProcess;
+        const autoStopMinutes = this.pendingAutoStop?.minutes ?? null;
+        this.pendingAutoStop = null;
+        this.activePostProcess = undefined;
+        if (!target) {
+          recording.deleteRecording();
+          return;
         }
+        const job = this.spawnRecordingJob({
+          target,
+          recording,
+          postProcess,
+          finishAction: "done",
+          autoStopMinutes,
+          detachedSnapshot: null,
+        });
+        return job.completion;
+      },
+      readDraft: () => this.target?.readDraft() ?? null,
+      commitDraft: (text, selection) => {
         this.target?.commitDraft(text, selection);
       },
     });
@@ -280,9 +440,18 @@ export class VoiceInputSession {
 
   setOwnerFocused(ownerKey: string, focused: boolean): void {
     const hadFocus = this.snapshot.focusedOwners.has(ownerKey);
-    const hasResultToClear = focused && this.snapshot.resultsByOwner.has(ownerKey);
-    const hasSendStatusToClear = focused && this.snapshot.sendStatus?.ownerKey === ownerKey;
-    if (hadFocus === focused && !hasResultToClear && !hasSendStatusToClear) return;
+    const existingResult = focused ? this.snapshot.resultsByOwner.get(ownerKey) : undefined;
+    const hasResultToClear = focused && existingResult !== undefined;
+    const confirmationJobsToClear = focused
+      ? [...this.jobsById.values()].filter(
+          (job) =>
+            job.ownerKey === ownerKey &&
+            (job.snapshot.phase === "sent" || job.snapshot.phase === "waiting"),
+        )
+      : [];
+    const hasJobsToClear = confirmationJobsToClear.length > 0;
+    if (hadFocus === focused && !hasResultToClear && !hasJobsToClear) return;
+
     const focusedOwners = new Set(this.snapshot.focusedOwners);
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
@@ -290,6 +459,7 @@ export class VoiceInputSession {
     let resultsByOwner = this.snapshot.resultsByOwner;
     let activeResultOwnerKey = this.snapshot.activeResultOwnerKey;
     if (hasResultToClear) {
+      const stored = this.resultTargets.get(ownerKey);
       this.bumpSendSequence(ownerKey);
       this.resultTargets.delete(ownerKey);
       const nextResults = new Map(resultsByOwner);
@@ -297,60 +467,206 @@ export class VoiceInputSession {
       resultsByOwner = nextResults;
       activeResultOwnerKey =
         activeResultOwnerKey === ownerKey ? lastMapKey(nextResults) : activeResultOwnerKey;
+      // Preserve an unsent detached send error in the composer strip instead of dropping the text.
+      if (stored?.detachedRetry && existingResult.sendError !== null) {
+        this.spawnFailedDetachedSendJob({
+          target: stored.target,
+          snapshot: stored.detachedRetry.snapshot,
+          text: stored.detachedRetry.text,
+          reason: existingResult.sendError,
+        });
+      }
     }
 
-    let sendStatus = this.snapshot.sendStatus;
-    if (hasSendStatusToClear) {
-      this.sendStatusSequence += 1;
-      this.clearSendStatusResources();
-      sendStatus = null;
+    for (const job of confirmationJobsToClear) {
+      this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
     }
 
-    this.publish({
+    this.publishWithDerived({
       ...this.snapshot,
       focusedOwners,
       resultsByOwner,
       activeResultOwnerKey,
-      sendStatus,
     });
   }
 
-  dismissSendStatus(): void {
-    if (this.snapshot.sendStatus === null) return;
-    this.sendStatusSequence += 1;
-    this.clearSendStatusResources();
-    this.publish({ ...this.snapshot, sendStatus: null });
+  dismissSendStatus(jobId?: string): void {
+    const targets =
+      jobId !== undefined
+        ? [this.jobsById.get(jobId)].filter(
+            (job): job is BackgroundJobRecord =>
+              job !== undefined &&
+              (job.snapshot.phase === "sent" || job.snapshot.phase === "waiting"),
+          )
+        : [...this.jobsById.values()].filter(
+            (job) => job.snapshot.phase === "sent" || job.snapshot.phase === "waiting",
+          );
+    if (targets.length === 0) return;
+    for (const job of targets) {
+      this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
+    }
+    this.publishWithDerived(this.snapshot);
+  }
+
+  skipPostProcessing(jobId?: string): void {
+    if (jobId !== undefined) {
+      this.skipJobPostProcessing(jobId);
+      return;
+    }
+    const jobs = [...this.jobsById.values()];
+    const focusedMatch = jobs.find(
+      (job) =>
+        job.snapshot.phase === "post-processing" && this.snapshot.focusedOwners.has(job.ownerKey),
+    );
+    const anyMatch = focusedMatch ?? jobs.find((job) => job.snapshot.phase === "post-processing");
+    if (anyMatch) {
+      anyMatch.pipeline?.skipPostProcessing();
+      return;
+    }
+    this.controller.skipPostProcessing();
+  }
+
+  skipJobPostProcessing(jobId: string): void {
+    const job = this.jobsById.get(jobId);
+    if (!job || job.snapshot.phase !== "post-processing") return;
+    job.pipeline?.skipPostProcessing();
+  }
+
+  cancelJob(jobId: string): void {
+    const job = this.jobsById.get(jobId);
+    if (!job) return;
+    this.cleanupAndDeleteJob(job, { restoreDetached: !job.sent, deleteAudio: true });
+    this.publishWithDerived(this.snapshot);
+  }
+
+  dismissJob(jobId: string): void {
+    const job = this.jobsById.get(jobId);
+    if (!job) return;
+    this.cleanupAndDeleteJob(job, { restoreDetached: !job.sent, deleteAudio: true });
+    this.publishWithDerived(this.snapshot);
+  }
+
+  retryJob(jobId: string): Promise<void> {
+    const job = this.jobsById.get(jobId);
+    if (!job || job.snapshot.phase !== "error") return Promise.resolve();
+
+    if (
+      job.retrySendText !== null &&
+      job.detachedSnapshot !== null &&
+      job.target.sendDetachedDraft
+    ) {
+      const text = job.retrySendText;
+      const detached = job.detachedSnapshot;
+      const sendDetached = job.target.sendDetachedDraft;
+      job.retrySendText = null;
+      this.updateJobSnapshot(job, {
+        phase: "sending",
+        error: null,
+        errorCode: undefined,
+        errorAction: null,
+        canRetryAudio: false,
+      });
+      return this.dispatchJobSend(job, text, () => sendDetached(detached, text), null).then(
+        () => undefined,
+      );
+    }
+
+    if (job.pendingTranscript !== null) {
+      const pending = job.pendingTranscript;
+      job.pendingTranscript = null;
+      const currentDraft = job.target.readDraft();
+      const baseDraft = job.recording?.capturedDraft ?? currentDraft;
+      if (currentDraft && baseDraft) {
+        const committed = resolveTranscriptCommit(
+          baseDraft,
+          currentDraft,
+          pending.text,
+          pending.locale,
+        );
+        if (committed.kind === "commit") {
+          const selection = computeNonYankingSelection(
+            baseDraft,
+            currentDraft,
+            committed.text,
+            committed.selection,
+            job.target.readSelection?.() ?? null,
+          );
+          job.target.commitDraft(committed.text, selection);
+          this.lastCommittedByOwner.set(job.ownerKey, {
+            ownerKey: job.ownerKey,
+            text: committed.text,
+            selection,
+          });
+          this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: true });
+          this.publishWithDerived(this.snapshot);
+          return Promise.resolve();
+        }
+      }
+      this.cleanupAndDeleteJob(job, { restoreDetached: true, deleteAudio: true });
+      this.publishWithDerived(this.snapshot);
+      return Promise.resolve();
+    }
+
+    if (job.snapshot.canRetryAudio && job.recording && job.recording.uri) {
+      job.cancelled = false;
+      const turn = this.enqueueOwnerTurn(job.ownerKey);
+      job.previousTurn = turn.previousTurn;
+      job.releaseTurn = turn.releaseTurn;
+      this.updateJobSnapshot(job, {
+        phase: "transcribing",
+        error: null,
+        errorCode: undefined,
+        errorAction: null,
+        canRetryAudio: false,
+      });
+      return this.executeRecordingPipeline(job, { retryBatchAudio: true });
+    }
+
+    const target = job.target;
+    this.cleanupAndDeleteJob(job, { restoreDetached: true, deleteAudio: true });
+    this.publishWithDerived(this.snapshot);
+    return this.start(target);
   }
 
   cancel(ownerKey?: string | null): void {
-    if (ownerKey !== undefined && (ownerKey === null || this.ownerKey !== ownerKey)) {
-      if (ownerKey !== null && this.snapshot.focusedSendError?.ownerKey === ownerKey) {
-        this.publish({ ...this.snapshot, focusedSendError: null });
+    if (ownerKey !== undefined) {
+      if (ownerKey === null) return;
+      let changed = false;
+      if (this.snapshot.focusedSendError?.ownerKey === ownerKey) {
+        this.snapshot = { ...this.snapshot, focusedSendError: null };
+        changed = true;
+      }
+      for (const job of this.jobsById.values()) {
+        if (job.ownerKey !== ownerKey) continue;
+        this.cleanupAndDeleteJob(job, { restoreDetached: !job.sent, deleteAudio: true });
+        changed = true;
+      }
+      if (this.ownerKey === ownerKey) {
+        this.pendingAutoStop = null;
+        this.activePostProcess = undefined;
+        if (this.snapshot.autoStopNotice?.ownerKey === ownerKey) {
+          this.snapshot = { ...this.snapshot, autoStopNotice: null };
+          changed = true;
+        }
+        this.controller.cancel();
+      }
+      if (changed) {
+        this.publishWithDerived(this.snapshot);
       }
       return;
     }
+
     this.pendingAutoStop = null;
-    this.pendingFinishAction = null;
-    this.committedThisRun = null;
-    const clearSendStatus = this.snapshot.sendStatus !== null;
-    if (clearSendStatus) {
-      this.sendStatusSequence += 1;
-      this.clearSendStatusResources();
+    this.activePostProcess = undefined;
+    for (const job of this.jobsById.values()) {
+      this.cleanupAndDeleteJob(job, { restoreDetached: !job.sent, deleteAudio: true });
     }
-    if (
-      this.snapshot.autoStopNotice !== null ||
-      this.snapshot.finishAction !== null ||
-      this.snapshot.focusedSendError !== null ||
-      clearSendStatus
-    ) {
-      this.publish({
-        ...this.snapshot,
-        autoStopNotice: null,
-        finishAction: null,
-        focusedSendError: null,
-        sendStatus: null,
-      });
-    }
+    this.publishWithDerived({
+      ...this.snapshot,
+      autoStopNotice: null,
+      finishAction: null,
+      focusedSendError: null,
+    });
     this.controller.cancel();
   }
 
@@ -358,22 +674,24 @@ export class VoiceInputSession {
     const current = this.snapshot.focusedSendError;
     if (!current) return;
     if (ownerKey !== undefined && current.ownerKey !== ownerKey) return;
-    this.publish({ ...this.snapshot, focusedSendError: null });
+    this.publishWithDerived({ ...this.snapshot, focusedSendError: null });
   }
 
   retry(): Promise<void> {
+    if (this.controller.currentState.phase === "error" && this.target) {
+      return this.start(this.target);
+    }
+    const failedJob = [...this.jobsById.values()].find((job) => job.snapshot.phase === "error");
+    if (failedJob) {
+      return this.retryJob(failedJob.id);
+    }
     return this.target ? this.start(this.target) : Promise.resolve();
   }
 
   start(target: VoiceInputTarget): Promise<void> {
-    if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
-    const initialDraft = target.readDraft();
+    if (isVoiceInputCapturing(this.controller.currentState)) return Promise.resolve();
     this.target = target;
-    this.startText = initialDraft?.text ?? null;
-    this.startSelection = initialDraft?.selection ?? null;
     this.pendingAutoStop = null;
-    this.pendingFinishAction = null;
-    this.committedThisRun = null;
 
     let resultsByOwner = this.snapshot.resultsByOwner;
     let activeResultOwnerKey = this.snapshot.activeResultOwnerKey;
@@ -387,72 +705,63 @@ export class VoiceInputSession {
         activeResultOwnerKey === target.ownerKey ? lastMapKey(nextResults) : activeResultOwnerKey;
     }
 
-    const hadSendStatus = this.snapshot.sendStatus !== null;
-    if (hadSendStatus) {
-      this.sendStatusSequence += 1;
-      this.clearSendStatusResources();
+    for (const job of this.jobsById.values()) {
+      if (
+        job.ownerKey === target.ownerKey &&
+        (job.snapshot.phase === "sent" || job.snapshot.phase === "waiting")
+      ) {
+        this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
+      }
     }
 
-    const nextCanSend = target.sendDraft !== undefined;
-    if (
-      this.snapshot.autoStopNotice !== null ||
-      this.snapshot.partialTranscript !== "" ||
-      this.snapshot.finishAction !== null ||
-      this.snapshot.canSend !== nextCanSend ||
-      this.snapshot.focusedSendError !== null ||
-      resultsByOwner !== this.snapshot.resultsByOwner ||
-      hadSendStatus
-    ) {
-      this.publish({
-        ...this.snapshot,
-        canSend: nextCanSend,
-        finishAction: null,
-        autoStopNotice: null,
-        partialTranscript: "",
-        resultsByOwner,
-        activeResultOwnerKey,
-        focusedSendError: null,
-        sendStatus: null,
-      });
-    }
+    const nextCanSend = target.sendDraft !== undefined || target.sendDetachedDraft !== undefined;
+    const focusedSendError =
+      this.snapshot.focusedSendError?.ownerKey === target.ownerKey
+        ? null
+        : this.snapshot.focusedSendError;
+    this.publishWithDerived({
+      ...this.snapshot,
+      canSend: nextCanSend,
+      finishAction: null,
+      autoStopNotice: null,
+      partialTranscript: "",
+      resultsByOwner,
+      activeResultOwnerKey,
+      focusedSendError,
+    });
     return this.controller.start();
   }
 
-  stop(): Promise<void> {
-    if (this.controller.currentState.phase !== "recording") return Promise.resolve();
-    this.pendingFinishAction = "done";
-    this.publish({ ...this.snapshot, finishAction: "done" });
-    return this.controller.stop();
+  async stop(): Promise<void> {
+    if (this.controller.currentState.phase !== "recording") return;
+    const job = await this.detachActiveRecording("done");
+    if (job) await job.completion;
   }
 
   async stopAndSend(): Promise<VoiceSendDraftResult | null> {
     if (this.controller.currentState.phase !== "recording") return null;
-    if (!this.target?.sendDraft) {
+    if (!this.target?.sendDraft && !this.target?.sendDetachedDraft) {
       await this.stop();
       return null;
     }
-    this.pendingFinishAction = "send";
-    this.publish({ ...this.snapshot, finishAction: "send" });
-    await this.controller.stop();
-    const committed = this.committedThisRun;
-    this.committedThisRun = null;
-    const requestedSend = this.pendingFinishAction === "send";
-    this.pendingFinishAction = null;
-    if (!requestedSend || committed === null || !committed.target.sendDraft) {
-      if (this.snapshot.finishAction !== null) {
-        this.publish({ ...this.snapshot, finishAction: null });
-      }
-      return null;
-    }
-    return this.executeSendForCommitted(committed);
+    const job = await this.detachActiveRecording("send");
+    return job ? job.sendCompletion : null;
   }
 
   async sendResult(ownerKey?: string): Promise<VoiceSendDraftResult | null> {
     const key = ownerKey ?? this.snapshot.activeResultOwnerKey;
-    if (!key || voiceInputBlocksSubmission(this.controller.currentState)) return null;
+    if (!key) return null;
+    if (isVoiceInputCapturing(this.controller.currentState) && this.ownerKey === key) return null;
     const existing = this.snapshot.resultsByOwner.get(key);
     const stored = this.resultTargets.get(key);
-    if (!existing || existing.sending || !stored?.target.sendDraft) return null;
+    const sendFn = stored?.detachedRetry
+      ? () =>
+          stored.target.sendDetachedDraft!(
+            stored.detachedRetry!.snapshot,
+            stored.detachedRetry!.text,
+          )
+      : stored?.target.sendDraft;
+    if (!existing || existing.sending || !stored || !sendFn) return null;
 
     const seq = this.bumpSendSequence(key);
     const isFocused = this.snapshot.focusedOwners.has(key);
@@ -465,60 +774,65 @@ export class VoiceInputSession {
       canSend: existing.canSend,
     };
 
+    const job = this.createStandaloneSendJob({
+      target: stored.target,
+      detachedSnapshot: stored.detachedRetry?.snapshot ?? null,
+    });
+
     if (!isFocused) {
-      this.sendStatusSequence += 1;
-      this.clearSendStatusResources();
       const nextResults = new Map(this.snapshot.resultsByOwner);
       nextResults.delete(key);
-      this.publish({
+      this.publishWithDerived({
         ...this.snapshot,
         resultsByOwner: nextResults,
         activeResultOwnerKey:
           this.snapshot.activeResultOwnerKey === key
             ? lastMapKey(nextResults)
             : this.snapshot.activeResultOwnerKey,
-        sendStatus: { ownerKey: key, label: existing.label, phase: "sending" },
       });
     } else {
       const sendingResults = new Map(this.snapshot.resultsByOwner);
       sendingResults.set(key, { ...existing, sending: true, sendError: null });
-      this.publish({
+      this.publishWithDerived({
         ...this.snapshot,
         resultsByOwner: sendingResults,
         activeResultOwnerKey: key,
       });
     }
 
-    const outcome = await this.invokeSendDraft(stored.target.sendDraft);
-    if (this.sendSequenceByOwner.get(key) !== seq) {
+    const outcome = await this.invokeSendDraft(sendFn);
+    if (this.sendSequenceByOwner.get(key) !== seq || job.disposed || job.cancelled) {
       outboxWatch?.dispose?.();
+      this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
+      this.publishWithDerived(this.snapshot);
       return outcome;
     }
 
     if (outcome.ok) {
+      job.sent = true;
       this.removeResultAndPublish(key, { clearMatchingAutoStop: true });
       if (!this.snapshot.focusedOwners.has(key)) {
-        this.beginAwaitingOutboxDelivery({
-          ownerKey: key,
-          label: existing.label,
+        this.beginJobOutboxDelivery({
+          job,
           messageId: outcome.messageId,
           outboxWatch,
           fallback: { stored, result: fallbackResult },
         });
       } else {
         outboxWatch?.dispose?.();
-        this.clearSendStatusForOwner(key);
+        this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
+        this.publishWithDerived(this.snapshot);
       }
       return outcome;
     }
 
     outboxWatch?.dispose?.();
-    this.clearSendStatusForOwner(key);
+    this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
     if (this.snapshot.focusedOwners.has(key)) {
       this.resultTargets.delete(key);
       const nextResults = new Map(this.snapshot.resultsByOwner);
       nextResults.delete(key);
-      this.publish({
+      this.publishWithDerived({
         ...this.snapshot,
         resultsByOwner: nextResults,
         activeResultOwnerKey:
@@ -533,7 +847,7 @@ export class VoiceInputSession {
     this.resultTargets.set(key, stored);
     const failedResults = new Map(this.snapshot.resultsByOwner);
     failedResults.set(key, { ...fallbackResult, sending: false, sendError: outcome.reason });
-    this.publish({
+    this.publishWithDerived({
       ...this.snapshot,
       resultsByOwner: failedResults,
       activeResultOwnerKey: key,
@@ -543,7 +857,7 @@ export class VoiceInputSession {
 
   resumeFromResult(ownerKey?: string): Promise<void> {
     const key = ownerKey ?? this.snapshot.activeResultOwnerKey;
-    if (!key || voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
+    if (!key || isVoiceInputCapturing(this.controller.currentState)) return Promise.resolve();
     const stored = this.resultTargets.get(key);
     if (!stored) return Promise.resolve();
     const nextTarget = this.buildResumeTarget(stored.target, stored.committed);
@@ -554,6 +868,8 @@ export class VoiceInputSession {
   dismissResult(ownerKey?: string): void {
     const key = ownerKey ?? this.snapshot.activeResultOwnerKey;
     if (!key || !this.snapshot.resultsByOwner.has(key)) return;
+    const stored = this.resultTargets.get(key);
+    stored?.detachedRetry?.snapshot.restore();
     this.removeResultAndPublish(key, { clearMatchingAutoStop: false });
   }
 
@@ -563,6 +879,7 @@ export class VoiceInputSession {
     for (const [key, result] of this.snapshot.resultsByOwner) {
       if (result.sending) continue;
       const stored = this.resultTargets.get(key);
+      if (stored?.detachedRetry) continue;
       const draft = stored?.target.readDraft() ?? null;
       if (draft === null || draft.text.trim().length === 0) {
         this.bumpSendSequence(key);
@@ -577,7 +894,7 @@ export class VoiceInputSession {
       nextResults.has(this.snapshot.activeResultOwnerKey)
         ? this.snapshot.activeResultOwnerKey
         : lastMapKey(nextResults);
-    this.publish({
+    this.publishWithDerived({
       ...this.snapshot,
       resultsByOwner: nextResults,
       activeResultOwnerKey,
@@ -611,20 +928,25 @@ export class VoiceInputSession {
     const extensionMinutes = this.activeAutoStopMinutes;
     this.totalAutoStopMinutes += extensionMinutes;
     this.clearAutoStopTimers();
-    this.publish({ ...this.snapshot, autoStopWarningSeconds: null });
+    this.publishWithDerived({ ...this.snapshot, autoStopWarningSeconds: null });
     this.scheduleAutoStop(remaining + extensionMinutes * 60);
   }
 
   dismissAutoStopNotice(): void {
     if (this.snapshot.autoStopNotice === null) return;
-    this.publish({ ...this.snapshot, autoStopNotice: null });
+    this.publishWithDerived({ ...this.snapshot, autoStopNotice: null });
   }
 
   continueAfterAutoStop(): Promise<void> {
-    const baseTarget = this.target;
+    const notice = this.snapshot.autoStopNotice;
+    const baseTarget =
+      (notice && this.lastAutoStopTarget?.ownerKey === notice.ownerKey
+        ? this.lastAutoStopTarget
+        : null) ?? this.target;
     this.dismissAutoStopNotice();
     if (!baseTarget) return Promise.resolve();
-    const nextTarget = this.buildResumeTarget(baseTarget, this.lastCommitted);
+    const committed = this.lastCommittedByOwner.get(baseTarget.ownerKey) ?? null;
+    const nextTarget = this.buildResumeTarget(baseTarget, committed);
     return this.start(nextTarget);
   }
 
@@ -632,99 +954,673 @@ export class VoiceInputSession {
     this.controller.dispose();
     this.stopRecordingActivity();
     this.clearPartialThrottle();
-    this.sendStatusSequence += 1;
-    this.clearSendStatusResources();
+    for (const job of this.jobsById.values()) {
+      this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: true });
+    }
+    this.jobsById.clear();
+    this.commitChainByOwner.clear();
     this.listeners.clear();
   }
 
-  private buildResumeTarget(
-    baseTarget: VoiceInputTarget,
-    committed: CommittedDraftRecord | null,
-  ): VoiceInputTarget {
-    return {
-      ownerKey: baseTarget.ownerKey,
-      ...(baseTarget.label !== undefined ? { label: baseTarget.label } : {}),
-      commitDraft: baseTarget.commitDraft,
-      ...(baseTarget.sendDraft !== undefined ? { sendDraft: baseTarget.sendDraft } : {}),
-      readDraft: () => {
-        const draft = baseTarget.readDraft();
-        if (!draft) return null;
-        if (committed && committed.ownerKey === draft.ownerKey && draft.text === committed.text) {
-          return { ...draft, selection: committed.selection };
-        }
-        const end = draft.text.length;
-        return { ...draft, selection: { start: end, end } };
-      },
-    };
+  private async detachActiveRecording(
+    action: VoiceFinishAction,
+  ): Promise<BackgroundJobRecord | null> {
+    if (this.controller.currentState.phase !== "recording") return null;
+    const target = this.target;
+    const postProcess = this.activePostProcess;
+    const autoStopMinutes = this.pendingAutoStop?.minutes ?? null;
+    this.pendingAutoStop = null;
+    this.activePostProcess = undefined;
+
+    this.publishWithDerived({ ...this.snapshot, finishAction: action });
+    const recording = await this.controller.stopCapture();
+    if (!recording || !target) {
+      if (this.snapshot.finishAction !== null) {
+        this.publishWithDerived({ ...this.snapshot, finishAction: null });
+      }
+      recording?.deleteRecording();
+      return null;
+    }
+
+    const detachedSnapshot =
+      action === "send" && target.captureSendSnapshot && target.sendDetachedDraft
+        ? target.captureSendSnapshot(recording.capturedDraft)
+        : null;
+
+    return this.spawnRecordingJob({
+      target,
+      recording,
+      postProcess,
+      finishAction: action,
+      autoStopMinutes,
+      detachedSnapshot,
+    });
   }
 
-  private async executeSendForCommitted(
-    committed: CommittedRunRecord,
-  ): Promise<VoiceSendDraftResult> {
-    const { ownerKey } = committed;
-    const seq = this.bumpSendSequence(ownerKey);
-    const stored: StoredResultTarget = {
-      target: committed.target,
-      committed: {
-        ownerKey,
-        text: committed.draftText,
-        selection: committed.selection,
-      },
-    };
-    const fallbackResult: Omit<VoiceDictationResult, "sending" | "sendError"> = {
+  private spawnRecordingJob(input: {
+    readonly target: VoiceInputTarget;
+    readonly recording: CapturedVoiceRecording;
+    readonly postProcess: VoiceInputControllerDependencies["postProcess"];
+    readonly finishAction: VoiceFinishAction;
+    readonly autoStopMinutes: number | null;
+    readonly detachedSnapshot: VoiceDetachedSendSnapshot | null;
+  }): BackgroundJobRecord {
+    const id = `voice-job-${++this.nextJobSequence}`;
+    const ownerKey = input.target.ownerKey;
+    const label = input.target.label ?? null;
+    const { previousTurn, releaseTurn } = this.enqueueOwnerTurn(ownerKey);
+
+    const completionDeferred = Promise.withResolvers<void>();
+    const sendCompletionDeferred = Promise.withResolvers<VoiceSendDraftResult | null>();
+    const draftTextAtStop =
+      input.finishAction === "send" && input.detachedSnapshot === null
+        ? (input.target.readDraft()?.text ?? null)
+        : null;
+
+    const jobSnapshot: VoiceProcessingJobSnapshot = {
+      id,
       ownerKey,
-      label: committed.label,
-      insertedText: committed.insertedText,
-      draftText: committed.draftText,
-      canSend: true,
+      label,
+      phase: "transcribing",
+      finishAction: input.finishAction,
+      error: null,
+      errorAction: null,
+      canRetryAudio: false,
+      autoStopMinutes: input.autoStopMinutes,
     };
+
+    const job: BackgroundJobRecord = {
+      id,
+      ownerKey,
+      label,
+      target: input.target,
+      finishAction: input.finishAction,
+      recording: input.recording,
+      postProcess: input.postProcess,
+      autoStopMinutes: input.autoStopMinutes,
+      draftTextAtStop,
+      detachedSnapshot: input.detachedSnapshot,
+      previousTurn,
+      releaseTurn,
+      completion: completionDeferred.promise,
+      resolveCompletion: () => completionDeferred.resolve(),
+      sendCompletion: sendCompletionDeferred.promise,
+      resolveSendCompletion: (result) => sendCompletionDeferred.resolve(result),
+      snapshot: jobSnapshot,
+      pipeline: null,
+      cancelled: false,
+      disposed: false,
+      sent: false,
+      retrySendText: null,
+      pendingTranscript: null,
+      outboxWatch: null,
+      unsubscribeOutboxWatch: null,
+      waitTimer: null,
+      dismissTimer: null,
+      watchSequence: 0,
+    };
+
+    this.jobsById.set(id, job);
+    this.jobsDirty = true;
+    this.publishWithDerived({ ...this.snapshot, finishAction: null });
+    void this.executeRecordingPipeline(job, { retryBatchAudio: false });
+    return job;
+  }
+
+  private createStandaloneSendJob(input: {
+    readonly target: VoiceInputTarget;
+    readonly detachedSnapshot: VoiceDetachedSendSnapshot | null;
+  }): BackgroundJobRecord {
+    const id = `voice-job-${++this.nextJobSequence}`;
+    const completionDeferred = Promise.withResolvers<void>();
+    const sendCompletionDeferred = Promise.withResolvers<VoiceSendDraftResult | null>();
+    const job: BackgroundJobRecord = {
+      id,
+      ownerKey: input.target.ownerKey,
+      label: input.target.label ?? null,
+      target: input.target,
+      finishAction: "send",
+      recording: null,
+      postProcess: undefined,
+      autoStopMinutes: null,
+      draftTextAtStop: null,
+      detachedSnapshot: input.detachedSnapshot,
+      previousTurn: Promise.resolve(),
+      releaseTurn: () => {},
+      completion: completionDeferred.promise,
+      resolveCompletion: () => completionDeferred.resolve(),
+      sendCompletion: sendCompletionDeferred.promise,
+      resolveSendCompletion: (result) => sendCompletionDeferred.resolve(result),
+      snapshot: {
+        id,
+        ownerKey: input.target.ownerKey,
+        label: input.target.label ?? null,
+        phase: "sending",
+        finishAction: "send",
+        error: null,
+        errorAction: null,
+        canRetryAudio: false,
+        autoStopMinutes: null,
+      },
+      pipeline: null,
+      cancelled: false,
+      disposed: false,
+      sent: false,
+      retrySendText: null,
+      pendingTranscript: null,
+      outboxWatch: null,
+      unsubscribeOutboxWatch: null,
+      waitTimer: null,
+      dismissTimer: null,
+      watchSequence: 0,
+    };
+    this.jobsById.set(id, job);
+    this.jobsDirty = true;
+    return job;
+  }
+
+  private enqueueOwnerTurn(ownerKey: string): {
+    readonly previousTurn: Promise<void>;
+    readonly releaseTurn: () => void;
+  } {
+    const previousTurn = this.commitChainByOwner.get(ownerKey) ?? Promise.resolve();
+    const turnDone = Promise.withResolvers<void>();
+    let turnReleased = false;
+    const releaseTurn = () => {
+      if (turnReleased) return;
+      turnReleased = true;
+      turnDone.resolve();
+    };
+    const chainTail = previousTurn.then(() => turnDone.promise);
+    this.commitChainByOwner.set(ownerKey, chainTail);
+    void chainTail.finally(() => {
+      if (this.commitChainByOwner.get(ownerKey) === chainTail) {
+        this.commitChainByOwner.delete(ownerKey);
+      }
+    });
+    return { previousTurn, releaseTurn };
+  }
+
+  private spawnFailedDetachedSendJob(input: {
+    readonly target: VoiceInputTarget;
+    readonly snapshot: VoiceDetachedSendSnapshot;
+    readonly text: string;
+    readonly reason: string;
+  }): void {
+    const id = `voice-job-${++this.nextJobSequence}`;
+    const completionDeferred = Promise.withResolvers<void>();
+    const sendCompletionDeferred = Promise.withResolvers<VoiceSendDraftResult | null>();
+    completionDeferred.resolve();
+    sendCompletionDeferred.resolve({ ok: false, reason: input.reason });
+    const job: BackgroundJobRecord = {
+      id,
+      ownerKey: input.target.ownerKey,
+      label: input.target.label ?? null,
+      target: input.target,
+      finishAction: "send",
+      recording: null,
+      postProcess: undefined,
+      autoStopMinutes: null,
+      draftTextAtStop: null,
+      detachedSnapshot: input.snapshot,
+      previousTurn: Promise.resolve(),
+      releaseTurn: () => {},
+      completion: completionDeferred.promise,
+      resolveCompletion: () => {},
+      sendCompletion: sendCompletionDeferred.promise,
+      resolveSendCompletion: () => {},
+      snapshot: {
+        id,
+        ownerKey: input.target.ownerKey,
+        label: input.target.label ?? null,
+        phase: "error",
+        finishAction: "send",
+        error: input.reason,
+        errorAction: "retry",
+        canRetryAudio: false,
+        autoStopMinutes: null,
+      },
+      pipeline: null,
+      cancelled: false,
+      disposed: false,
+      sent: false,
+      retrySendText: input.text,
+      pendingTranscript: null,
+      outboxWatch: null,
+      unsubscribeOutboxWatch: null,
+      waitTimer: null,
+      dismissTimer: null,
+      watchSequence: 0,
+    };
+    this.jobsById.set(id, job);
+    this.jobsDirty = true;
+  }
+
+  private async executeRecordingPipeline(
+    job: BackgroundJobRecord,
+    options: { readonly retryBatchAudio: boolean },
+  ): Promise<void> {
+    const recording = job.recording;
+    if (!recording) {
+      job.releaseTurn();
+      job.resolveSendCompletion(null);
+      job.resolveCompletion();
+      return;
+    }
+
+    const pipeline = runVoiceTranscriptionPipeline({
+      uri: recording.uri,
+      transcription: recording.transcription,
+      liveTranscription: options.retryBatchAudio ? null : recording.liveTranscription,
+      abortController: options.retryBatchAudio ? new AbortController() : recording.abortController,
+      capturedDraft: recording.capturedDraft,
+      postProcess: job.postProcess,
+      onPostProcessingError: this.dependencies.onPostProcessingError,
+      retryFailedRecording: this.dependencies.retryFailedRecording ?? true,
+      resolve: m,
+      onPhaseChange: (phase) => {
+        if (job.disposed || job.cancelled) return;
+        this.updateJobSnapshot(job, { phase });
+      },
+    });
+    job.pipeline = pipeline;
+
+    const outcome = await pipeline.promise;
+    job.pipeline = null;
+
+    if (job.disposed || job.cancelled || (!outcome.ok && outcome.cancelled)) {
+      recording.deleteRecording();
+      if (!job.sent) job.detachedSnapshot?.restore();
+      job.releaseTurn();
+      this.jobsById.delete(job.id);
+      this.jobsDirty = true;
+      this.publishWithDerived(this.snapshot);
+      job.resolveSendCompletion(null);
+      job.resolveCompletion();
+      return;
+    }
+
+    if (!outcome.ok) {
+      job.releaseTurn();
+      if (!outcome.canRetryAudio) {
+        recording.deleteRecording();
+        job.detachedSnapshot?.restore();
+      }
+      if (job.autoStopMinutes !== null && outcome.errorCode === "no-speech") {
+        this.lastAutoStopTarget = job.target;
+        this.snapshot = {
+          ...this.snapshot,
+          autoStopNotice: {
+            minutes: job.autoStopMinutes,
+            ownerKey: job.ownerKey,
+            label: job.label,
+          },
+        };
+      }
+      this.updateJobSnapshot(job, {
+        phase: "error",
+        error: outcome.error,
+        errorAction: outcome.errorAction,
+        canRetryAudio: outcome.canRetryAudio,
+        ...(outcome.errorCode !== undefined ? { errorCode: outcome.errorCode } : {}),
+      });
+      job.resolveSendCompletion(null);
+      job.resolveCompletion();
+      return;
+    }
+
+    // Audio is transcribed cleanly — delete the temp audio file right away.
+    recording.deleteRecording();
+
+    await job.previousTurn;
+    if (job.disposed || job.cancelled) {
+      if (!job.sent) job.detachedSnapshot?.restore();
+      job.releaseTurn();
+      job.resolveSendCompletion(null);
+      job.resolveCompletion();
+      return;
+    }
+
+    if (job.finishAction === "send") {
+      if (job.detachedSnapshot !== null && job.target.sendDetachedDraft) {
+        const snapshot = job.detachedSnapshot;
+        const baseDraft: VoiceDraftSnapshot = {
+          ownerKey: job.ownerKey,
+          text: snapshot.text,
+          selection: snapshot.selection,
+        };
+        const committed = resolveTranscriptCommit(
+          recording.capturedDraft,
+          baseDraft,
+          outcome.transcript,
+          outcome.locale,
+        );
+        if (committed.kind !== "commit") {
+          snapshot.restore();
+          job.releaseTurn();
+          this.updateJobSnapshot(job, {
+            phase: "error",
+            error:
+              committed.kind === "empty"
+                ? m(msg("No speech was detected."))
+                : m(
+                    msg(
+                      "The draft changed while voice input was running. The transcript was not added.",
+                    ),
+                  ),
+            errorCode: committed.kind === "empty" ? "no-speech" : "draft-changed",
+            errorAction: "retry",
+            canRetryAudio: false,
+          });
+          job.resolveSendCompletion(null);
+          job.resolveCompletion();
+          return;
+        }
+        const finalText = committed.text;
+        const insertedText = outcome.transcript.trim();
+        const sendDetached = job.target.sendDetachedDraft;
+        const sendResult = await this.dispatchJobSend(
+          job,
+          finalText,
+          () => sendDetached(snapshot, finalText),
+          {
+            insertedText,
+            draftText: finalText,
+            selection: committed.selection,
+          },
+        );
+        job.releaseTurn();
+        job.resolveSendCompletion(sendResult);
+        job.resolveCompletion();
+        return;
+      }
+
+      // Non-headless composer (e.g. NewTaskDraft or IssueCommentComposer):
+      // only commit+send automatically when the draft stayed untouched since Stop.
+      const currentDraft = job.target.readDraft();
+      const untouched = currentDraft !== null && currentDraft.text === job.draftTextAtStop;
+      if (!untouched) {
+        job.releaseTurn();
+        if (currentDraft === null) {
+          this.updateJobSnapshot(job, {
+            phase: "error",
+            error: m(
+              msg("The draft changed while voice input was running. The transcript was not added."),
+            ),
+            errorCode: "draft-changed",
+            errorAction: "retry",
+            canRetryAudio: false,
+          });
+        } else {
+          job.pendingTranscript = { text: outcome.transcript, locale: outcome.locale };
+          this.updateJobSnapshot(job, {
+            phase: "error",
+            error: m(msg("Draft changed while transcribing. Not sent automatically.")),
+            errorCode: "draft-changed",
+            errorAction: "retry",
+            canRetryAudio: false,
+          });
+        }
+        job.resolveSendCompletion(null);
+        job.resolveCompletion();
+        return;
+      }
+
+      const committed = resolveTranscriptCommit(
+        recording.capturedDraft,
+        currentDraft,
+        outcome.transcript,
+        outcome.locale,
+      );
+      if (committed.kind !== "commit") {
+        job.releaseTurn();
+        this.updateJobSnapshot(job, {
+          phase: "error",
+          error:
+            committed.kind === "empty"
+              ? m(msg("No speech was detected."))
+              : m(
+                  msg(
+                    "The draft changed while voice input was running. The transcript was not added.",
+                  ),
+                ),
+          errorCode: committed.kind === "empty" ? "no-speech" : "draft-changed",
+          errorAction: "retry",
+          canRetryAudio: false,
+        });
+        job.resolveSendCompletion(null);
+        job.resolveCompletion();
+        return;
+      }
+
+      job.target.commitDraft(committed.text, committed.selection);
+      this.lastCommittedByOwner.set(job.ownerKey, {
+        ownerKey: job.ownerKey,
+        text: committed.text,
+        selection: committed.selection,
+      });
+      const insertedText = extractInsertedText(
+        recording.capturedDraft.text,
+        recording.capturedDraft.selection,
+        committed.text,
+        committed.selection,
+        outcome.transcript,
+      );
+      const sendResult = await this.dispatchJobSend(
+        job,
+        committed.text,
+        () => job.target.sendDraft!(),
+        {
+          insertedText,
+          draftText: committed.text,
+          selection: committed.selection,
+        },
+      );
+      job.releaseTurn();
+      job.resolveSendCompletion(sendResult);
+      job.resolveCompletion();
+      return;
+    }
+
+    // finishAction === "done"
+    const currentDraft = job.target.readDraft();
+    const committed = resolveTranscriptCommit(
+      recording.capturedDraft,
+      currentDraft,
+      outcome.transcript,
+      outcome.locale,
+    );
+    if (committed.kind !== "commit") {
+      job.releaseTurn();
+      if (job.autoStopMinutes !== null && committed.kind === "empty") {
+        this.lastAutoStopTarget = job.target;
+        this.snapshot = {
+          ...this.snapshot,
+          autoStopNotice: {
+            minutes: job.autoStopMinutes,
+            ownerKey: job.ownerKey,
+            label: job.label,
+          },
+        };
+      }
+      this.updateJobSnapshot(job, {
+        phase: "error",
+        error:
+          committed.kind === "empty"
+            ? m(msg("No speech was detected."))
+            : m(
+                msg(
+                  "The draft changed while voice input was running. The transcript was not added.",
+                ),
+              ),
+        errorCode: committed.kind === "empty" ? "no-speech" : "draft-changed",
+        errorAction: "retry",
+        canRetryAudio: false,
+      });
+      job.resolveSendCompletion(null);
+      job.resolveCompletion();
+      return;
+    }
+
+    const commitSelection = computeNonYankingSelection(
+      recording.capturedDraft,
+      currentDraft,
+      committed.text,
+      committed.selection,
+      job.target.readSelection?.() ?? null,
+    );
+    job.target.commitDraft(committed.text, commitSelection);
+    const committedRecord: CommittedDraftRecord = {
+      ownerKey: job.ownerKey,
+      text: committed.text,
+      selection: commitSelection,
+    };
+    this.lastCommittedByOwner.set(job.ownerKey, committedRecord);
+    job.releaseTurn();
+
+    const insertedText = extractInsertedText(
+      recording.capturedDraft.text,
+      recording.capturedDraft.selection,
+      committed.text,
+      committed.selection,
+      outcome.transcript,
+    );
+
+    this.jobsById.delete(job.id);
+    this.jobsDirty = true;
+
+    let autoStopNotice = this.snapshot.autoStopNotice;
+    if (job.autoStopMinutes !== null) {
+      this.lastAutoStopTarget = job.target;
+      autoStopNotice = {
+        minutes: job.autoStopMinutes,
+        ownerKey: job.ownerKey,
+        label: job.label,
+      };
+    }
+
+    let resultsByOwner = this.snapshot.resultsByOwner;
+    let activeResultOwnerKey = this.snapshot.activeResultOwnerKey;
+    if (!this.snapshot.focusedOwners.has(job.ownerKey)) {
+      this.resultTargets.set(job.ownerKey, {
+        target: job.target,
+        committed: committedRecord,
+      });
+      const nextResults = new Map(resultsByOwner);
+      nextResults.set(job.ownerKey, {
+        ownerKey: job.ownerKey,
+        label: job.label,
+        insertedText,
+        draftText: committed.text,
+        canSend: job.target.sendDraft !== undefined || job.target.sendDetachedDraft !== undefined,
+        sending: false,
+        sendError: null,
+      });
+      resultsByOwner = nextResults;
+      activeResultOwnerKey = job.ownerKey;
+    }
+
+    this.publishWithDerived({
+      ...this.snapshot,
+      autoStopNotice,
+      resultsByOwner,
+      activeResultOwnerKey,
+    });
+    job.resolveSendCompletion(null);
+    job.resolveCompletion();
+  }
+
+  private async dispatchJobSend(
+    job: BackgroundJobRecord,
+    finalText: string,
+    sendFn: () => Promise<VoiceSendDraftResult>,
+    preview: {
+      readonly insertedText: string;
+      readonly draftText: string;
+      readonly selection: VoiceDraftSnapshot["selection"];
+    } | null,
+  ): Promise<VoiceSendDraftResult> {
+    const ownerKey = job.ownerKey;
+    const seq = this.bumpSendSequence(ownerKey);
     const isFocused = this.snapshot.focusedOwners.has(ownerKey);
     const outboxWatch = !isFocused
       ? (this.dependencies.beginOutboxSendWatch?.(ownerKey) ?? null)
       : null;
 
-    if (!isFocused) {
-      this.sendStatusSequence += 1;
-      this.clearSendStatusResources();
-      this.publish({
-        ...this.snapshot,
-        finishAction: null,
-        sendStatus: { ownerKey, label: committed.label, phase: "sending" },
-      });
-    } else if (this.snapshot.finishAction !== null) {
-      this.publish({ ...this.snapshot, finishAction: null });
-    }
+    this.updateJobSnapshot(job, {
+      phase: "sending",
+      error: null,
+      errorCode: undefined,
+      errorAction: null,
+      canRetryAudio: false,
+    });
 
-    const outcome = await this.invokeSendDraft(committed.target.sendDraft!);
-    if (this.sendSequenceByOwner.get(ownerKey) !== seq) {
+    const outcome = await this.invokeSendDraft(sendFn);
+    if (job.disposed || job.cancelled || this.sendSequenceByOwner.get(ownerKey) !== seq) {
       outboxWatch?.dispose?.();
+      this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
+      this.publishWithDerived(this.snapshot);
       return outcome;
     }
 
+    const fallbackStored: StoredResultTarget = {
+      target: job.target,
+      committed: {
+        ownerKey,
+        text: preview?.draftText ?? finalText,
+        selection: preview?.selection ?? { start: finalText.length, end: finalText.length },
+      },
+      ...(job.detachedSnapshot !== null
+        ? { detachedRetry: { snapshot: job.detachedSnapshot, text: finalText } }
+        : {}),
+    };
+    const fallbackResult: Omit<VoiceDictationResult, "sending" | "sendError"> = {
+      ownerKey,
+      label: job.label,
+      insertedText: preview?.insertedText ?? finalText,
+      draftText: preview?.draftText ?? finalText,
+      canSend: true,
+    };
+
     if (outcome.ok) {
+      job.sent = true;
       this.removeResultAndPublish(ownerKey, { clearMatchingAutoStop: true });
       if (!this.snapshot.focusedOwners.has(ownerKey)) {
-        this.beginAwaitingOutboxDelivery({
-          ownerKey,
-          label: committed.label,
+        this.beginJobOutboxDelivery({
+          job,
           messageId: outcome.messageId,
           outboxWatch,
-          fallback: { stored, result: fallbackResult },
+          fallback: { stored: fallbackStored, result: fallbackResult },
         });
       } else {
         outboxWatch?.dispose?.();
-        this.clearSendStatusForOwner(ownerKey);
+        this.cleanupAndDeleteJob(job, {
+          restoreDetached: false,
+          deleteAudio: false,
+          sendResult: outcome,
+        });
+        this.publishWithDerived(this.snapshot);
       }
       return outcome;
     }
 
     outboxWatch?.dispose?.();
-    this.clearSendStatusForOwner(ownerKey);
     if (this.snapshot.focusedOwners.has(ownerKey)) {
+      if (job.detachedSnapshot !== null) {
+        job.retrySendText = finalText;
+        this.updateJobSnapshot(job, {
+          phase: "error",
+          error: outcome.reason,
+          errorAction: "retry",
+          canRetryAudio: false,
+        });
+        return outcome;
+      }
+      this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
       this.resultTargets.delete(ownerKey);
       const nextResults = new Map(this.snapshot.resultsByOwner);
       nextResults.delete(ownerKey);
-      this.publish({
+      this.publishWithDerived({
         ...this.snapshot,
         resultsByOwner: nextResults,
         activeResultOwnerKey:
@@ -736,14 +1632,15 @@ export class VoiceInputSession {
       return outcome;
     }
 
-    this.resultTargets.set(ownerKey, stored);
+    this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
+    this.resultTargets.set(ownerKey, fallbackStored);
     const nextResults = new Map(this.snapshot.resultsByOwner);
     nextResults.set(ownerKey, {
       ...fallbackResult,
       sending: false,
       sendError: outcome.reason,
     });
-    this.publish({
+    this.publishWithDerived({
       ...this.snapshot,
       resultsByOwner: nextResults,
       activeResultOwnerKey: ownerKey,
@@ -751,9 +1648,8 @@ export class VoiceInputSession {
     return outcome;
   }
 
-  private beginAwaitingOutboxDelivery(input: {
-    readonly ownerKey: string;
-    readonly label: string | null;
+  private beginJobOutboxDelivery(input: {
+    readonly job: BackgroundJobRecord;
     readonly messageId: string | null | undefined;
     readonly outboxWatch: VoiceOutboxSendWatch | null;
     readonly fallback: {
@@ -761,54 +1657,52 @@ export class VoiceInputSession {
       readonly result: Omit<VoiceDictationResult, "sending" | "sendError">;
     };
   }): void {
-    this.clearSendStatusResources();
-    if (this.snapshot.focusedOwners.has(input.ownerKey)) {
+    const { job } = input;
+    this.clearJobDeliveryResources(job);
+    if (job.disposed || this.snapshot.focusedOwners.has(job.ownerKey)) {
       input.outboxWatch?.dispose?.();
-      if (this.snapshot.sendStatus !== null) {
-        this.publish({ ...this.snapshot, sendStatus: null });
-      }
+      this.cleanupAndDeleteJob(job, { restoreDetached: false, deleteAudio: false });
+      this.publishWithDerived(this.snapshot);
       return;
     }
 
-    const watchSeq = ++this.sendStatusSequence;
+    const watchSeq = ++job.watchSequence;
     const settle = (update: VoiceOutboxDeliveryUpdate) => {
-      if (this.sendStatusSequence !== watchSeq) return;
-      this.clearSendStatusResources();
-      if (this.snapshot.focusedOwners.has(input.ownerKey)) {
-        if (this.snapshot.sendStatus !== null) {
-          this.publish({ ...this.snapshot, sendStatus: null });
-        }
+      if (job.disposed || job.watchSequence !== watchSeq) return;
+      this.clearJobDeliveryResources(job);
+      if (this.snapshot.focusedOwners.has(job.ownerKey)) {
+        this.jobsById.delete(job.id);
+        this.jobsDirty = true;
+        this.publishWithDerived(this.snapshot);
         return;
       }
       if (update.kind === "failed") {
-        this.resultTargets.set(input.ownerKey, input.fallback.stored);
+        this.jobsById.delete(job.id);
+        this.jobsDirty = true;
+        this.resultTargets.set(job.ownerKey, input.fallback.stored);
         const nextResults = new Map(this.snapshot.resultsByOwner);
-        nextResults.set(input.ownerKey, {
+        nextResults.set(job.ownerKey, {
           ...input.fallback.result,
           sending: false,
           sendError: update.reason,
         });
-        this.publish({
+        this.publishWithDerived({
           ...this.snapshot,
-          sendStatus: null,
           resultsByOwner: nextResults,
-          activeResultOwnerKey: input.ownerKey,
+          activeResultOwnerKey: job.ownerKey,
         });
         return;
       }
       const phase: VoiceSendStatusPhase = update.kind === "sent" ? "sent" : "waiting";
       const displayMs =
         phase === "sent" ? VOICE_SEND_SENT_DISPLAY_MS : VOICE_SEND_WAITING_DISPLAY_MS;
-      this.publish({
-        ...this.snapshot,
-        sendStatus: { ownerKey: input.ownerKey, label: input.label, phase },
-      });
-      this.sendStatusDismissTimer = setTimeout(() => {
-        if (this.sendStatusSequence !== watchSeq) return;
-        this.sendStatusDismissTimer = null;
-        if (this.snapshot.sendStatus !== null) {
-          this.publish({ ...this.snapshot, sendStatus: null });
-        }
+      this.updateJobSnapshot(job, { phase });
+      job.dismissTimer = setTimeout(() => {
+        if (job.disposed || job.watchSequence !== watchSeq) return;
+        job.dismissTimer = null;
+        this.jobsById.delete(job.id);
+        this.jobsDirty = true;
+        this.publishWithDerived(this.snapshot);
       }, displayMs);
     };
 
@@ -818,43 +1712,109 @@ export class VoiceInputSession {
       return;
     }
 
-    if (
-      this.snapshot.sendStatus?.ownerKey !== input.ownerKey ||
-      this.snapshot.sendStatus.phase !== "sending"
-    ) {
-      this.publish({
-        ...this.snapshot,
-        sendStatus: { ownerKey: input.ownerKey, label: input.label, phase: "sending" },
-      });
+    job.outboxWatch = input.outboxWatch;
+    if (job.snapshot.phase !== "sending") {
+      this.updateJobSnapshot(job, { phase: "sending" });
     }
 
-    this.sendStatusWaitTimer = setTimeout(() => {
-      if (this.sendStatusSequence !== watchSeq) return;
+    job.waitTimer = setTimeout(() => {
+      if (job.disposed || job.watchSequence !== watchSeq) return;
       settle({ kind: "waiting" });
     }, VOICE_SEND_WAITING_TIMEOUT_MS);
 
     const unsub = input.outboxWatch.watch(input.messageId, settle);
-    if (this.sendStatusSequence === watchSeq && this.sendStatusWaitTimer !== null) {
-      this.unsubscribeOutboxWatch = unsub;
+    if (!job.disposed && job.watchSequence === watchSeq && job.waitTimer !== null) {
+      job.unsubscribeOutboxWatch = unsub;
     } else {
       unsub();
     }
   }
 
-  private clearSendStatusForOwner(ownerKey: string): void {
-    if (this.snapshot.sendStatus?.ownerKey !== ownerKey) return;
-    this.sendStatusSequence += 1;
-    this.clearSendStatusResources();
-    this.publish({ ...this.snapshot, sendStatus: null });
+  private clearJobDeliveryResources(job: BackgroundJobRecord): void {
+    if (job.waitTimer !== null) clearTimeout(job.waitTimer);
+    job.waitTimer = null;
+    if (job.dismissTimer !== null) clearTimeout(job.dismissTimer);
+    job.dismissTimer = null;
+    job.unsubscribeOutboxWatch?.();
+    job.unsubscribeOutboxWatch = null;
+    job.outboxWatch?.dispose?.();
+    job.outboxWatch = null;
   }
 
-  private clearSendStatusResources(): void {
-    if (this.sendStatusWaitTimer !== null) clearTimeout(this.sendStatusWaitTimer);
-    this.sendStatusWaitTimer = null;
-    if (this.sendStatusDismissTimer !== null) clearTimeout(this.sendStatusDismissTimer);
-    this.sendStatusDismissTimer = null;
-    this.unsubscribeOutboxWatch?.();
-    this.unsubscribeOutboxWatch = null;
+  private cleanupAndDeleteJob(
+    job: BackgroundJobRecord,
+    options: {
+      readonly restoreDetached: boolean;
+      readonly deleteAudio: boolean;
+      readonly sendResult?: VoiceSendDraftResult | null;
+    },
+  ): void {
+    job.cancelled = true;
+    job.disposed = true;
+    job.watchSequence += 1;
+    job.pipeline?.cancel();
+    job.pipeline = null;
+    this.clearJobDeliveryResources(job);
+    if (options.restoreDetached) {
+      job.detachedSnapshot?.restore();
+    }
+    if (options.deleteAudio) {
+      job.recording?.deleteRecording();
+    }
+    job.releaseTurn();
+    if (this.jobsById.delete(job.id)) {
+      this.jobsDirty = true;
+    }
+    job.resolveSendCompletion(options.sendResult ?? null);
+    job.resolveCompletion();
+  }
+
+  private updateJobSnapshot(
+    job: BackgroundJobRecord,
+    patch: Partial<Omit<VoiceProcessingJobSnapshot, "id" | "ownerKey" | "label" | "finishAction">>,
+  ): void {
+    const next: VoiceProcessingJobSnapshot = {
+      ...job.snapshot,
+      ...patch,
+    };
+    if (patch.errorCode === undefined && "errorCode" in patch) {
+      const { errorCode: _removed, ...withoutCode } = next;
+      job.snapshot = withoutCode;
+    } else {
+      job.snapshot = next;
+    }
+    this.jobsDirty = true;
+    this.publishWithDerived(this.snapshot);
+  }
+
+  private buildResumeTarget(
+    baseTarget: VoiceInputTarget,
+    committed: CommittedDraftRecord | null,
+  ): VoiceInputTarget {
+    return {
+      ownerKey: baseTarget.ownerKey,
+      ...(baseTarget.label !== undefined ? { label: baseTarget.label } : {}),
+      commitDraft: baseTarget.commitDraft,
+      ...(baseTarget.readSelection !== undefined
+        ? { readSelection: baseTarget.readSelection }
+        : {}),
+      ...(baseTarget.sendDraft !== undefined ? { sendDraft: baseTarget.sendDraft } : {}),
+      ...(baseTarget.captureSendSnapshot !== undefined
+        ? { captureSendSnapshot: baseTarget.captureSendSnapshot }
+        : {}),
+      ...(baseTarget.sendDetachedDraft !== undefined
+        ? { sendDetachedDraft: baseTarget.sendDetachedDraft }
+        : {}),
+      readDraft: () => {
+        const draft = baseTarget.readDraft();
+        if (!draft) return null;
+        if (committed && committed.ownerKey === draft.ownerKey && draft.text === committed.text) {
+          return { ...draft, selection: { ...committed.selection } };
+        }
+        const end = draft.text.length;
+        return { ...draft, selection: { start: end, end } };
+      },
+    };
   }
 
   private async invokeSendDraft(
@@ -899,7 +1859,7 @@ export class VoiceInputSession {
       autoStopNotice !== this.snapshot.autoStopNotice ||
       focusedSendError !== this.snapshot.focusedSendError
     ) {
-      this.publish({
+      this.publishWithDerived({
         ...this.snapshot,
         resultsByOwner: nextResults,
         activeResultOwnerKey,
@@ -922,9 +1882,6 @@ export class VoiceInputSession {
     let autoStopWarningSeconds = this.snapshot.autoStopWarningSeconds;
     let autoStopNotice = this.snapshot.autoStopNotice;
     let finishAction = this.snapshot.finishAction;
-    let resultsByOwner = this.snapshot.resultsByOwner;
-    let activeResultOwnerKey = this.snapshot.activeResultOwnerKey;
-    let sendStatus = this.snapshot.sendStatus;
 
     if (state.phase !== previousPhase) {
       if (previousPhase === "recording") {
@@ -932,91 +1889,34 @@ export class VoiceInputSession {
         this.clearPartialThrottle();
         autoStopWarningSeconds = null;
       }
-      if (capturesAudio(state.phase)) {
+      if (isVoiceInputCapturing(state)) {
         if (this.audioLevels.some((level) => level !== 0)) this.setAudioLevels(SILENT_LEVELS);
         elapsedSeconds = 0;
         partialTranscript = "";
         autoStopWarningSeconds = null;
         autoStopNotice = null;
         finishAction = null;
-        if (sendStatus !== null) {
-          this.sendStatusSequence += 1;
-          this.clearSendStatusResources();
-          sendStatus = null;
-        }
       }
       if (state.phase === "idle" || state.phase === "error") {
         partialTranscript = "";
-        if (
-          this.pendingAutoStop !== null &&
-          (state.phase === "idle" || state.errorCode === "no-speech")
-        ) {
-          autoStopNotice = this.pendingAutoStop;
-        }
-        this.pendingAutoStop = null;
-
-        if (state.phase === "idle" && this.committedThisRun !== null) {
-          const committed = this.committedThisRun;
-          const isFocused = this.snapshot.focusedOwners.has(committed.ownerKey);
-          if (this.pendingFinishAction === "send") {
-            // Keep committedThisRun for stopAndSend(); morph directly into Sending… off-screen.
-            if (!isFocused) {
-              this.sendStatusSequence += 1;
-              this.clearSendStatusResources();
-              sendStatus = {
-                ownerKey: committed.ownerKey,
-                label: committed.label,
-                phase: "sending",
-              };
-            }
-          } else {
-            this.committedThisRun = null;
-            this.pendingFinishAction = null;
-            finishAction = null;
-            if (!isFocused) {
-              this.resultTargets.set(committed.ownerKey, {
-                target: committed.target,
-                committed: {
-                  ownerKey: committed.ownerKey,
-                  text: committed.draftText,
-                  selection: committed.selection,
-                },
-              });
-              const nextResults = new Map(resultsByOwner);
-              nextResults.set(committed.ownerKey, {
-                ownerKey: committed.ownerKey,
-                label: committed.label,
-                insertedText: committed.insertedText,
-                draftText: committed.draftText,
-                canSend: committed.target.sendDraft !== undefined,
-                sending: false,
-                sendError: null,
-              });
-              resultsByOwner = nextResults;
-              activeResultOwnerKey = committed.ownerKey;
-            }
-          }
-        } else {
-          this.committedThisRun = null;
-          this.pendingFinishAction = null;
-          finishAction = null;
+        finishAction = null;
+        if (state.phase === "error") {
+          this.pendingAutoStop = null;
+          this.activePostProcess = undefined;
         }
       }
     }
-    this.publish({
+    this.publishWithDerived({
       ...this.snapshot,
       state,
       ownerKey: this.ownerKey,
       label: this.label,
-      canSend: this.target?.sendDraft !== undefined,
+      canSend: this.target?.sendDraft !== undefined || this.target?.sendDetachedDraft !== undefined,
       finishAction,
       elapsedSeconds,
       partialTranscript,
       autoStopWarningSeconds,
       autoStopNotice,
-      resultsByOwner,
-      activeResultOwnerKey,
-      sendStatus,
     });
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
@@ -1060,7 +1960,7 @@ export class VoiceInputSession {
       this.triggerAutoStop();
       return;
     }
-    this.publish({ ...this.snapshot, autoStopWarningSeconds: secondsRemaining });
+    this.publishWithDerived({ ...this.snapshot, autoStopWarningSeconds: secondsRemaining });
     this.autoStopCountdownInterval = setInterval(() => {
       if (this.controller.currentState.phase !== "recording") {
         this.clearAutoStopTimers();
@@ -1071,7 +1971,7 @@ export class VoiceInputSession {
         this.clearAutoStopTimers();
         this.triggerAutoStop();
       } else {
-        this.publish({ ...this.snapshot, autoStopWarningSeconds: next });
+        this.publishWithDerived({ ...this.snapshot, autoStopWarningSeconds: next });
       }
     }, 1_000);
   }
@@ -1129,7 +2029,7 @@ export class VoiceInputSession {
 
   private publishPartialTranscript(partialTranscript: string): void {
     if (partialTranscript === this.snapshot.partialTranscript) return;
-    this.publish({ ...this.snapshot, partialTranscript });
+    this.publishWithDerived({ ...this.snapshot, partialTranscript });
   }
 
   private sampleRecording(): void {
@@ -1138,7 +2038,7 @@ export class VoiceInputSession {
     if (!sample) return;
 
     const level = normalizeVoiceInputDecibels(sample.metering);
-    if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {
+    if (level !== 0 || this.audioLevels.some((value) => value !== 0)) {
       this.setAudioLevels([...this.audioLevels.slice(1), level]);
     }
 
@@ -1147,7 +2047,7 @@ export class VoiceInputSession {
       Math.max(0, Math.floor(sample.durationMillis / 1_000)),
     );
     if (elapsedSeconds !== this.snapshot.elapsedSeconds) {
-      this.publish({ ...this.snapshot, elapsedSeconds });
+      this.publishWithDerived({ ...this.snapshot, elapsedSeconds });
     }
   }
 
@@ -1156,12 +2056,22 @@ export class VoiceInputSession {
     this.dependencies.publishAudioLevels(levels);
   }
 
-  private publish(snapshot: VoiceInputSnapshot): void {
-    this.snapshot = snapshot;
+  private publishWithDerived(next: VoiceInputSnapshot): void {
+    if (this.jobsDirty) {
+      this.cachedJobs =
+        this.jobsById.size === 0
+          ? EMPTY_JOBS
+          : Array.from(this.jobsById.values(), (record) => record.snapshot);
+      this.jobsDirty = false;
+    }
+    const jobs = this.cachedJobs;
+    const sendStatus = deriveSendStatus(jobs, next.focusedOwners, next.sendStatus);
+    const nextSnapshot: VoiceInputSnapshot = {
+      ...next,
+      jobs,
+      sendStatus,
+    };
+    this.snapshot = nextSnapshot;
     for (const listener of this.listeners) listener();
   }
-}
-
-function capturesAudio(phase: VoiceInputPhase): boolean {
-  return phase === "preparing" || phase === "recording";
 }

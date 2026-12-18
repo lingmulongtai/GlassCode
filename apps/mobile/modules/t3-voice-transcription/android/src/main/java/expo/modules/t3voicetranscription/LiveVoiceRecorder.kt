@@ -15,6 +15,7 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.sharedobjects.SharedObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -33,18 +34,58 @@ internal class LiveVoiceRecorder(
   private var audio: AudioRecord? = null
   private var pipe: PcmPipe? = null
   private var capture: LivePcmCapture? = null
+  private val detachedCaptures = ConcurrentHashMap<String, Pair<LivePcmCapture, PcmPipe>>()
+  private val startedInferences = ConcurrentHashMap.newKeySet<String>()
+  private val completedInferences = ConcurrentHashMap.newKeySet<String>()
   private var inputSelection: Job? = null
   private var inputCanceled = false
-  private var inferenceStarted = false
   val uri: String? get() = capture?.file?.let { Uri.fromFile(it).toString() }
+
+  fun hasCapture(uri: String): Boolean = synchronized(this) {
+    this.uri == uri || detachedCaptures.containsKey(uri)
+  }
+
+  fun discardPipe(uri: String) {
+    val pair = synchronized(this) {
+      if (this.uri == uri) {
+        capture?.let { current -> pipe?.let { currentPipe -> current to currentPipe } }
+      } else {
+        detachedCaptures.remove(uri)
+      }
+    }
+    pair?.first?.discardOutput()
+    pair?.second?.close()
+  }
 
   @Suppress("TooGenericExceptionCaught") // Release native handles for every setup failure.
   fun prepare() {
-    check(capture?.isRecording != true) { "Another voice recording is active." }
-    capture?.abort()
-    pipe?.close()
-    inputCanceled = false
-    inferenceStarted = false
+    val toAbort: Pair<LivePcmCapture?, PcmPipe?> = synchronized(this) {
+      check(capture?.isRecording != true) { "Another voice recording is active." }
+      val previousCapture = capture
+      val previousPipe = pipe
+      val previousUri = uri
+      capture = null
+      pipe = null
+      audio = null
+      inputCanceled = false
+      val completed = previousUri != null && completedInferences.remove(previousUri)
+      if (
+        previousCapture != null &&
+        previousPipe != null &&
+        previousUri != null &&
+        previousCapture.hasStarted &&
+        !previousCapture.isPreviewOnly &&
+        !previousCapture.isOutputDiscarded &&
+        !completed
+      ) {
+        detachedCaptures.putIfAbsent(previousUri, previousCapture to previousPipe)
+        null to null
+      } else {
+        previousCapture to previousPipe
+      }
+    }
+    toAbort.first?.abort()
+    toAbort.second?.close()
     val capacity = maxOf(
       32000,
       AudioRecord.getMinBufferSize(
@@ -67,37 +108,39 @@ internal class LiveVoiceRecorder(
       val output = PcmPipe.open()
       try {
         val file = File.createTempFile("dictation-live-", ".pcm", context.cacheDir)
-        capture = LivePcmCapture(
-          object : PcmCaptureSource {
-            override val capacityBytes = capacity
-            override fun start() {
-              recorder.startRecording()
-              check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                "The microphone could not start."
+        synchronized(this) {
+          capture = LivePcmCapture(
+            object : PcmCaptureSource {
+              override val capacityBytes = capacity
+              override fun start() {
+                recorder.startRecording()
+                check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                  "The microphone could not start."
+                }
               }
-            }
-            override suspend fun read(buffer: ByteArray, blocking: Boolean) = recorder.read(
-              buffer,
-              0,
-              buffer.size,
-              if (blocking) AudioRecord.READ_BLOCKING else AudioRecord.READ_NON_BLOCKING
-            )
-            override fun stop() {
-              if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
-            }
-            override fun release() {
-              try {
-                recorder.release()
-              } finally {
-                route.close()
+              override suspend fun read(buffer: ByteArray, blocking: Boolean) = recorder.read(
+                buffer,
+                0,
+                buffer.size,
+                if (blocking) AudioRecord.READ_BLOCKING else AudioRecord.READ_NON_BLOCKING
+              )
+              override fun stop() {
+                if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
               }
-            }
-          },
-          file,
-          output
-        )
-        audio = recorder
-        pipe = output
+              override fun release() {
+                try {
+                  recorder.release()
+                } finally {
+                  route.close()
+                }
+              }
+            },
+            file,
+            output
+          )
+          audio = recorder
+          pipe = output
+        }
       } catch (error: Throwable) {
         output.close()
         throw error
@@ -187,16 +230,50 @@ internal class LiveVoiceRecorder(
     client: MlKitSpeechClient,
     onPartialText: (String) -> Unit = {}
   ): String {
-    check(this.uri == uri && !inferenceStarted) { "The voice recording is no longer available." }
-    inferenceStarted = true
-    return client.transcribeLive(requireNotNull(capture), requireNotNull(pipe), onPartialText)
+    val pair = synchronized(this) {
+      check(!completedInferences.contains(uri) && startedInferences.add(uri)) {
+        "The voice recording is no longer available."
+      }
+      when {
+        this.uri == uri -> capture?.let { current -> pipe?.let { currentPipe -> current to currentPipe } }
+        else -> detachedCaptures[uri]
+      }
+    } ?: run {
+      startedInferences.remove(uri)
+      error("The voice recording is no longer available.")
+    }
+    try {
+      return client.transcribeLive(pair.first, pair.second, onPartialText)
+    } finally {
+      synchronized(this) {
+        detachedCaptures.remove(uri)
+        if (this.uri == uri) {
+          completedInferences.add(uri)
+        }
+        startedInferences.remove(uri)
+      }
+    }
   }
 
   override fun sharedObjectDidRelease() {
     super.sharedObjectDidRelease()
     cancelInputSelection()
-    capture?.abort()
-    pipe?.close()
+    val toRelease = synchronized(this) {
+      val list = mutableListOf<Pair<LivePcmCapture?, PcmPipe?>>()
+      list.add(capture to pipe)
+      capture = null
+      pipe = null
+      audio = null
+      list.addAll(detachedCaptures.values)
+      detachedCaptures.clear()
+      startedInferences.clear()
+      completedInferences.clear()
+      list
+    }
+    for ((staleCapture, stalePipe) in toRelease) {
+      staleCapture?.abort()
+      stalePipe?.close()
+    }
     onRelease(id)
   }
 }

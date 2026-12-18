@@ -16,6 +16,9 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
+  type ModelSelection,
+  type OrchestrationMessageContext,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
@@ -26,6 +29,7 @@ import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import { composerContextSendBlockReason } from "../lib/composerContext";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import {
   describeUnavailableModelSelection,
@@ -65,16 +69,28 @@ export type SendThreadComposerDraftResult =
   | { readonly ok: true; readonly messageId: MessageId | null }
   | { readonly ok: false; readonly reason: string };
 
+export interface DetachedThreadDraftSnapshot {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  readonly context?: OrchestrationMessageContext;
+  readonly modelSelection?: ModelSelection;
+  readonly runtimeMode?: RuntimeMode;
+  readonly freshContext?: boolean;
+}
+
 /**
- * Sends a thread's current composer draft through the same validation and outbox dispatch path
- * as `useThreadComposerState.onSendMessage`, usable even when the thread screen is not mounted.
+ * Sends a thread's current composer draft (or a detached snapshot captured at voice Stop time)
+ * through the same validation and outbox dispatch path as `useThreadComposerState.onSendMessage`,
+ * usable even when the thread screen is not mounted.
  */
 export async function sendThreadComposerDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly detachedDraft?: DetachedThreadDraftSnapshot;
   readonly resolve?: MessageResolver;
 }): Promise<SendThreadComposerDraftResult> {
   const resolve = input.resolve ?? m;
+  const isDetached = input.detachedDraft !== undefined;
   const ref = { environmentId: input.environmentId, threadId: input.threadId };
   const threadKey = scopedThreadKey(input.environmentId, input.threadId);
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
@@ -123,15 +139,15 @@ export async function sendThreadComposerDraft(input: {
     };
   }
 
-  if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) {
+  if (!isDetached && appAtomRegistry.get(composerContextImportsAtom)[threadKey]) {
     return { ok: false, reason: resolve(msg("Finishing context import…")) };
   }
 
-  if (hasPreparingComposerAttachments(threadKey)) {
+  if (!isDetached && hasPreparingComposerAttachments(threadKey)) {
     return { ok: false, reason: resolve(msg("Preparing attachments…")) };
   }
 
-  const draft = getComposerDraftSnapshot(threadKey);
+  const draft = input.detachedDraft ?? getComposerDraftSnapshot(threadKey);
   const text = draft.text.trim();
   const attachments = draft.attachments;
   const serverConfig = environmentRuntime?.serverConfig ?? null;
@@ -186,7 +202,7 @@ export async function sendThreadComposerDraft(input: {
     isClearComposerCommand(text)
   ) {
     setFreshSessionPending(threadKey, true);
-    clearComposerDraftContent(threadKey);
+    if (!isDetached) clearComposerDraftContent(threadKey);
     return { ok: true, messageId: null };
   }
 
@@ -249,7 +265,10 @@ export async function sendThreadComposerDraft(input: {
     runtimeStatus: threadRuntime?.status,
   });
 
-  const freshContext = isFreshSessionPending(threadKey);
+  const freshContext =
+    input.detachedDraft !== undefined
+      ? input.detachedDraft.freshContext === true
+      : isFreshSessionPending(threadKey);
   const metadata = makeQueuedMessageMetadata();
   const threadQueuedMessages = (queuedMessagesByThreadKey[threadKey] ?? []).filter(
     (message) => message.creation === undefined,
@@ -287,6 +306,7 @@ export async function sendThreadComposerDraft(input: {
     messageId: MessageId.make(metadata.messageId),
     commandId: CommandId.make(metadata.commandId),
     createdAt: metadata.createdAt,
+    clearDraft: !isDetached,
     resolve,
   });
   return settled;

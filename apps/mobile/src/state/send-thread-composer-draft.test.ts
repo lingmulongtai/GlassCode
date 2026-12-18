@@ -279,4 +279,25 @@ describe("sendThreadComposerDraft", () => {
     });
     expect(state.enqueue).not.toHaveBeenCalled();
   });
+
+  it("dispatches a detached voice draft snapshot without clearing the live composer draft", async () => {
+    state.draft.text = "Prompt 2 currently being typed";
+    const result = await sendThreadComposerDraft({
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      detachedDraft: {
+        text: "Prompt 1 dictated earlier",
+        attachments: [],
+      },
+    });
+    expect(result).toEqual({ ok: true, messageId: "msg-1" });
+    expect(state.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId: ENV_ID,
+        threadId: THREAD_ID,
+        text: "Prompt 1 dictated earlier",
+      }),
+    );
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
 });

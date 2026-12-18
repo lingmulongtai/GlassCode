@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
+import { isVoiceInputCapturing } from "@t3tools/client-runtime/voice-input";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
@@ -97,35 +97,75 @@ import type {
   VoiceAutoStopNotice,
   VoiceDictationResult,
   VoiceInputSnapshot,
+  VoiceProcessingJobSnapshot,
   VoiceSendStatus,
 } from "./voiceInputSession";
 
+function findPrimaryUnfocusedJob(snapshot: VoiceInputSnapshot): {
+  readonly job: VoiceProcessingJobSnapshot | null;
+  readonly extraCount: number;
+} {
+  let first: VoiceProcessingJobSnapshot | null = null;
+  let count = 0;
+  for (const job of snapshot.jobs) {
+    if (snapshot.focusedOwners.has(job.ownerKey)) continue;
+    if (first === null) first = job;
+    count += 1;
+  }
+  return { job: first, extraCount: Math.max(0, count - 1) };
+}
+
 export function selectOverlayCoarseState(snapshot: VoiceInputSnapshot) {
-  const ownerFocused = Boolean(snapshot.ownerKey && snapshot.focusedOwners.has(snapshot.ownerKey));
-  const hasStatus = snapshot.state.phase !== "idle";
-  const sendStatus =
-    snapshot.sendStatus !== null && !snapshot.focusedOwners.has(snapshot.sendStatus.ownerKey)
-      ? snapshot.sendStatus
+  const captureOwnerFocused = Boolean(
+    snapshot.ownerKey && snapshot.focusedOwners.has(snapshot.ownerKey),
+  );
+  const hasUnfocusedCapture = snapshot.state.phase !== "idle" && !captureOwnerFocused;
+  const { job: primaryUnfocusedJob, extraCount: unfocusedJobExtraCount } =
+    findPrimaryUnfocusedJob(snapshot);
+  const pillMode = hasUnfocusedCapture
+    ? ("capture" as const)
+    : primaryUnfocusedJob !== null
+      ? ("job" as const)
       : null;
-  const pillVisible = (hasStatus && !ownerFocused) || sendStatus !== null;
+  const pillVisible = pillMode !== null;
+  const stackedJob = hasUnfocusedCapture ? primaryUnfocusedJob : null;
+  const stackedJobExtraCount = hasUnfocusedCapture ? unfocusedJobExtraCount : 0;
+  const jobSendStatus =
+    pillMode === "job" &&
+    primaryUnfocusedJob !== null &&
+    (primaryUnfocusedJob.phase === "sending" ||
+      primaryUnfocusedJob.phase === "sent" ||
+      primaryUnfocusedJob.phase === "waiting")
+      ? snapshot.sendStatus !== null &&
+        snapshot.sendStatus.ownerKey === primaryUnfocusedJob.ownerKey &&
+        snapshot.sendStatus.phase === primaryUnfocusedJob.phase
+        ? snapshot.sendStatus
+        : {
+            ownerKey: primaryUnfocusedJob.ownerKey,
+            label: primaryUnfocusedJob.label,
+            phase: primaryUnfocusedJob.phase,
+          }
+      : null;
   const activeResult =
     snapshot.activeResultOwnerKey !== null
       ? (snapshot.resultsByOwner.get(snapshot.activeResultOwnerKey) ?? null)
       : null;
   const visibleResult =
-    !pillVisible && activeResult !== null && !snapshot.focusedOwners.has(activeResult.ownerKey)
+    activeResult !== null && !snapshot.focusedOwners.has(activeResult.ownerKey)
       ? activeResult
       : null;
+  const isCapturing = isVoiceInputCapturing(snapshot.state);
   const warningVisible =
     snapshot.state.phase === "recording" && snapshot.autoStopWarningSeconds !== null;
-  const notice =
-    !voiceInputBlocksSubmission(snapshot.state) && snapshot.autoStopNotice !== null
-      ? snapshot.autoStopNotice
-      : null;
+  const notice = !isCapturing && snapshot.autoStopNotice !== null ? snapshot.autoStopNotice : null;
   return {
+    pillMode,
     pillVisible,
-    sendStatus,
+    sendStatus: jobSendStatus,
+    stackedJob,
+    stackedJobExtraCount,
     visibleResult,
+    isCapturing,
     warningVisible,
     notice,
     focusedOwners: snapshot.focusedOwners,
@@ -136,9 +176,15 @@ type OverlayCoarseState = ReturnType<typeof selectOverlayCoarseState>;
 
 function areOverlayCoarseStatesEqual(left: OverlayCoarseState, right: OverlayCoarseState) {
   return (
+    left.pillMode === right.pillMode &&
     left.pillVisible === right.pillVisible &&
-    left.sendStatus === right.sendStatus &&
+    left.sendStatus?.ownerKey === right.sendStatus?.ownerKey &&
+    left.sendStatus?.phase === right.sendStatus?.phase &&
+    left.sendStatus?.label === right.sendStatus?.label &&
+    left.stackedJob === right.stackedJob &&
+    left.stackedJobExtraCount === right.stackedJobExtraCount &&
     left.visibleResult === right.visibleResult &&
+    left.isCapturing === right.isCapturing &&
     left.warningVisible === right.warningVisible &&
     left.notice === right.notice &&
     left.focusedOwners === right.focusedOwners
@@ -150,17 +196,29 @@ function selectAutoStopWarningSeconds(snapshot: VoiceInputSnapshot) {
 }
 
 function selectEdgePillState(snapshot: VoiceInputSnapshot) {
-  const sendStatus =
-    snapshot.sendStatus !== null && !snapshot.focusedOwners.has(snapshot.sendStatus.ownerKey)
-      ? snapshot.sendStatus
+  const captureOwnerFocused = Boolean(
+    snapshot.ownerKey && snapshot.focusedOwners.has(snapshot.ownerKey),
+  );
+  const hasUnfocusedCapture = snapshot.state.phase !== "idle" && !captureOwnerFocused;
+  const { job: primaryUnfocusedJob, extraCount: unfocusedJobExtraCount } =
+    findPrimaryUnfocusedJob(snapshot);
+  const mode = hasUnfocusedCapture
+    ? ("capture" as const)
+    : primaryUnfocusedJob !== null
+      ? ("job" as const)
       : null;
   return {
+    mode,
     state: snapshot.state,
     label: snapshot.label,
     canSend: snapshot.canSend,
     finishAction: snapshot.finishAction,
-    hasTicker: snapshot.state.phase === "recording" && snapshot.partialTranscript.length > 0,
-    sendStatus,
+    hasTicker:
+      hasUnfocusedCapture &&
+      snapshot.state.phase === "recording" &&
+      snapshot.partialTranscript.length > 0,
+    job: mode === "job" ? primaryUnfocusedJob : null,
+    extraJobCount: mode === "job" ? unfocusedJobExtraCount : 0,
   };
 }
 
@@ -168,17 +226,20 @@ type EdgePillState = ReturnType<typeof selectEdgePillState>;
 
 function areEdgePillStatesEqual(left: EdgePillState, right: EdgePillState) {
   return (
+    left.mode === right.mode &&
     left.state === right.state &&
     left.label === right.label &&
     left.canSend === right.canSend &&
     left.finishAction === right.finishAction &&
     left.hasTicker === right.hasTicker &&
-    left.sendStatus === right.sendStatus
+    left.job === right.job &&
+    left.extraJobCount === right.extraJobCount
   );
 }
 
 const PILL_HEIGHT = VOICE_FLOAT_PILL_HEIGHT;
 const PILL_RADIUS = VOICE_FLOAT_PILL_RADIUS;
+const JOB_CHIP_HEIGHT = 44;
 const RESULT_PILL_MIN_HEIGHT = 52;
 const COLLAPSED_WIDTH = VOICE_FLOAT_COLLAPSED_WIDTH;
 const RESULT_MAX_WIDTH = 420;
@@ -402,7 +463,11 @@ function GlobalVoiceOverlayHost(props: {
 
   const showPill = coarse.pillVisible || exitingSendStatus !== null;
   const hasOverlay =
-    showPill || coarse.visibleResult !== null || coarse.warningVisible || coarse.notice !== null;
+    showPill ||
+    coarse.stackedJob !== null ||
+    coarse.visibleResult !== null ||
+    coarse.warningVisible ||
+    coarse.notice !== null;
   if (!hasOverlay) return null;
 
   const overlay = (
@@ -410,7 +475,10 @@ function GlobalVoiceOverlayHost(props: {
       pillVisible={showPill}
       exitingSendStatus={coarse.pillVisible ? null : exitingSendStatus}
       onExitComplete={() => setExitingSendStatus(null)}
+      stackedJob={coarse.stackedJob}
+      stackedJobExtraCount={coarse.stackedJobExtraCount}
       result={coarse.visibleResult}
+      isCapturing={coarse.isCapturing}
       expanded={expanded}
       onExpandedChange={setExpanded}
       warningVisible={coarse.warningVisible}
@@ -424,7 +492,10 @@ function VoiceFloatingOverlay(props: {
   readonly pillVisible: boolean;
   readonly exitingSendStatus: VoiceSendStatus | null;
   readonly onExitComplete: () => void;
+  readonly stackedJob: VoiceProcessingJobSnapshot | null;
+  readonly stackedJobExtraCount: number;
   readonly result: VoiceDictationResult | null;
+  readonly isCapturing: boolean;
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
   readonly warningVisible: boolean;
@@ -486,25 +557,6 @@ function VoiceFloatingOverlay(props: {
     pillHeight,
     keyboardHeight,
   });
-
-  const warningBottom = computeVoiceFloatAuxiliaryBottom({
-    anchorBottom: vertical.absoluteBottom,
-    anchorHeight: pillHeight,
-    auxiliaryHeight: 44,
-    windowHeight,
-    insetTop: insets.top,
-    insetBottom: insets.bottom,
-    hasAnchor: props.pillVisible,
-  });
-  const noticeBottom = computeVoiceFloatAuxiliaryBottom({
-    anchorBottom: vertical.absoluteBottom,
-    anchorHeight: RESULT_PILL_MIN_HEIGHT,
-    auxiliaryHeight: 52,
-    windowHeight,
-    insetTop: insets.top,
-    insetBottom: insets.bottom,
-    hasAnchor: props.result !== null,
-  });
   const resultVertical = resolveVoiceFloatEffectiveBottom({
     storedBottomOffset: floatPref.bottom,
     defaultBottomOffset,
@@ -513,6 +565,74 @@ function VoiceFloatingOverlay(props: {
     insetBottom: insets.bottom,
     pillHeight: RESULT_PILL_MIN_HEIGHT,
     keyboardHeight,
+  });
+
+  // Stack floating surfaces cleanly from bottom up so capture, background jobs, results, and banners never overlap.
+  let stackBottom = vertical.absoluteBottom;
+  let stackHeight = pillHeight;
+  let hasStackAnchor = props.pillVisible;
+
+  const jobChipBottom =
+    props.stackedJob !== null
+      ? computeVoiceFloatAuxiliaryBottom({
+          anchorBottom: stackBottom,
+          anchorHeight: stackHeight,
+          auxiliaryHeight: JOB_CHIP_HEIGHT,
+          windowHeight,
+          insetTop: insets.top,
+          insetBottom: insets.bottom,
+          hasAnchor: hasStackAnchor,
+        })
+      : stackBottom;
+  if (props.stackedJob !== null) {
+    stackBottom = jobChipBottom;
+    stackHeight = JOB_CHIP_HEIGHT;
+    hasStackAnchor = true;
+  }
+
+  const resultBottom =
+    props.result !== null
+      ? hasStackAnchor
+        ? computeVoiceFloatAuxiliaryBottom({
+            anchorBottom: stackBottom,
+            anchorHeight: stackHeight,
+            auxiliaryHeight: RESULT_PILL_MIN_HEIGHT,
+            windowHeight,
+            insetTop: insets.top,
+            insetBottom: insets.bottom,
+            hasAnchor: true,
+          })
+        : resultVertical.absoluteBottom
+      : stackBottom;
+  if (props.result !== null) {
+    stackBottom = resultBottom;
+    stackHeight = RESULT_PILL_MIN_HEIGHT;
+    hasStackAnchor = true;
+  }
+
+  const warningBottom = computeVoiceFloatAuxiliaryBottom({
+    anchorBottom: stackBottom,
+    anchorHeight: stackHeight,
+    auxiliaryHeight: 44,
+    windowHeight,
+    insetTop: insets.top,
+    insetBottom: insets.bottom,
+    hasAnchor: hasStackAnchor,
+  });
+  if (props.warningVisible) {
+    stackBottom = warningBottom;
+    stackHeight = 44;
+    hasStackAnchor = true;
+  }
+
+  const noticeBottom = computeVoiceFloatAuxiliaryBottom({
+    anchorBottom: stackBottom,
+    anchorHeight: stackHeight,
+    auxiliaryHeight: 52,
+    windowHeight,
+    insetTop: insets.top,
+    insetBottom: insets.bottom,
+    hasAnchor: hasStackAnchor,
   });
 
   return (
@@ -533,6 +653,19 @@ function VoiceFloatingOverlay(props: {
           isDark={isDark}
           onContinue={() => void session.continueAfterAutoStop()}
           onDismiss={() => session.dismissAutoStopNotice()}
+        />
+      ) : null}
+      {props.stackedJob !== null ? (
+        <BackgroundVoiceJobChip
+          side={floatPref.side}
+          bottom={jobChipBottom}
+          job={props.stackedJob}
+          extraCount={props.stackedJobExtraCount}
+          isDark={isDark}
+          onSkipCleanup={() => session.skipJobPostProcessing(props.stackedJob!.id)}
+          onRetry={() => void session.retryJob(props.stackedJob!.id)}
+          onCancel={() => session.cancelJob(props.stackedJob!.id)}
+          onDismiss={() => session.dismissJob(props.stackedJob!.id)}
         />
       ) : null}
       {props.pillVisible ? (
@@ -559,10 +692,11 @@ function VoiceFloatingOverlay(props: {
       {props.result !== null ? (
         <VoiceResultPill
           side={floatPref.side}
-          bottom={resultVertical.absoluteBottom}
+          bottom={resultBottom}
           result={props.result}
           isDark={isDark}
           isVoiceAvailable={isVoiceAvailable}
+          isCapturing={props.isCapturing}
           onSend={() => void session.sendResult(props.result!.ownerKey)}
           onResume={() => void session.resumeFromResult(props.result!.ownerKey)}
           onDismiss={() => session.dismissResult(props.result!.ownerKey)}
@@ -771,12 +905,194 @@ function AutoStopNoticeBanner(props: {
   );
 }
 
+function BackgroundVoiceJobChip(props: {
+  readonly side: VoiceFloatSide;
+  readonly bottom: number;
+  readonly job: VoiceProcessingJobSnapshot;
+  readonly extraCount: number;
+  readonly isDark: boolean;
+  readonly onSkipCleanup: () => void;
+  readonly onRetry: () => void;
+  readonly onCancel: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const isAndroid = Platform.OS === "android";
+  const { job } = props;
+  const isError = job.phase === "error";
+  const isCleaningUp = job.phase === "post-processing";
+  const isSending = job.phase === "sending";
+  const isSent = job.phase === "sent";
+  const isWaiting = job.phase === "waiting";
+  const statusText = isError
+    ? (job.error ?? gt("Could not transcribe this recording."))
+    : isCleaningUp
+      ? gt("Cleaning up…")
+      : isSending
+        ? gt("Sending…")
+        : isSent
+          ? gt("Sent")
+          : isWaiting
+            ? gt("Pending", { $context: "message not yet sent" })
+            : gt("Transcribing…");
+  const destinationLabel = job.label?.trim() || null;
+  const isDismissible = isError || isSent || isWaiting;
+
+  const content = (
+    <>
+      <View className="size-[18px] shrink-0 items-center justify-center">
+        {isSent ? (
+          <SymbolView
+            name="checkmark.circle.fill"
+            size={16}
+            tintColorClassName="accent-adaptive-emerald-600-400"
+            type="monochrome"
+          />
+        ) : isWaiting ? (
+          <SymbolView
+            name="clock"
+            size={15}
+            tintColorClassName="accent-warning-foreground"
+            type="monochrome"
+          />
+        ) : isError ? (
+          <SymbolView
+            name="exclamationmark.circle"
+            size={15}
+            tintColorClassName="accent-danger-foreground"
+            type="monochrome"
+          />
+        ) : (
+          <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+        )}
+      </View>
+      <View className="min-w-0 shrink justify-center">
+        <View className="flex-row items-center gap-1.5">
+          <Text
+            accessibilityRole={isError ? "alert" : undefined}
+            accessibilityLiveRegion="polite"
+            className={cn(
+              "min-w-0 shrink text-xs font-t3-medium",
+              isError ? "text-danger-foreground" : "text-foreground",
+            )}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {statusText}
+          </Text>
+          {props.extraCount > 0 ? (
+            <View className="shrink-0 rounded-full bg-subtle px-1.5 py-0.5">
+              <Text className="text-2xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
+                +{props.extraCount}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        {destinationLabel !== null ? (
+          <Text className="text-2xs text-foreground-muted" numberOfLines={1} ellipsizeMode="tail">
+            {destinationLabel}
+          </Text>
+        ) : null}
+      </View>
+      {isCleaningUp ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("Skip transcript cleanup")}
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+          className="min-h-[28px] shrink-0 justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
+          onPress={props.onSkipCleanup}
+        >
+          <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
+            {gt("Skip")}
+          </Text>
+        </Pressable>
+      ) : null}
+      {isError ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("Retry dictation")}
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+          className="min-h-[28px] shrink-0 justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
+          onPress={props.onRetry}
+        >
+          <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
+            {gt("Retry")}
+          </Text>
+        </Pressable>
+      ) : null}
+      {!isSending ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            isError
+              ? gt("Dismiss voice input error")
+              : isDismissible
+                ? gt("Dismiss")
+                : gt("Cancel dictation")
+          }
+          hitSlop={6}
+          className="size-[32px] shrink-0 items-center justify-center active:opacity-70"
+          onPress={isDismissible ? props.onDismiss : props.onCancel}
+        >
+          <SymbolView
+            name="xmark"
+            size={12}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      ) : null}
+    </>
+  );
+
+  return (
+    <Animated.View
+      entering={isAndroid ? undefined : ENTERING}
+      pointerEvents="box-none"
+      style={{
+        bottom: props.bottom,
+        left: Math.max(insets.left, 16),
+        right: Math.max(insets.right, 16),
+      }}
+      className={cn("absolute", props.side === "left" ? "items-start" : "items-end")}
+    >
+      <View
+        style={{ maxWidth: RESULT_MAX_WIDTH, minHeight: JOB_CHIP_HEIGHT }}
+        className={cn(
+          "rounded-full",
+          !isAndroid && "border border-border bg-card shadow-md shadow-black/10",
+        )}
+      >
+        {isAndroid ? (
+          <AndroidEdgeGlassSurface
+            cornerRadius={22}
+            minHeight={JOB_CHIP_HEIGHT}
+            tintColor={props.isDark ? "rgba(22, 26, 38, 0.66)" : "rgba(255, 255, 255, 0.84)"}
+            className="flex-row items-center gap-2 py-1 pl-3 pr-1.5"
+          >
+            {content}
+          </AndroidEdgeGlassSurface>
+        ) : (
+          <View
+            style={{ minHeight: JOB_CHIP_HEIGHT }}
+            className="flex-row items-center gap-2 overflow-hidden rounded-full py-1 pl-3 pr-1.5"
+          >
+            {content}
+          </View>
+        )}
+      </View>
+    </Animated.View>
+  );
+}
+
 function VoiceResultPill(props: {
   readonly side: VoiceFloatSide;
   readonly bottom: number;
   readonly result: VoiceDictationResult;
   readonly isDark: boolean;
   readonly isVoiceAvailable: boolean;
+  readonly isCapturing: boolean;
   readonly onSend: () => void;
   readonly onResume: () => void;
   readonly onDismiss: () => void;
@@ -792,7 +1108,7 @@ function VoiceResultPill(props: {
   const showSubtitleLabel =
     result.sendError === null && result.label !== null && result.label !== previewText;
   const cornerRadius = result.sendError !== null ? 24 : 26;
-  const resumeDisabled = result.sending || !props.isVoiceAvailable;
+  const resumeDisabled = result.sending || !props.isVoiceAvailable || props.isCapturing;
   const content = (
     <>
       <Pressable
@@ -922,6 +1238,7 @@ function VoiceResultPill(props: {
 
 function SendConfirmationBody(props: {
   readonly status: VoiceSendStatus;
+  readonly extraCount?: number;
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
@@ -992,13 +1309,22 @@ function SendConfirmationBody(props: {
         )}
       </View>
       <View className="min-w-0 flex-1 justify-center">
-        <Text
-          className="text-xs font-t3-semibold text-foreground"
-          numberOfLines={1}
-          ellipsizeMode="tail"
-        >
-          {statusText}
-        </Text>
+        <View className="flex-row items-center gap-1.5">
+          <Text
+            className="min-w-0 shrink text-xs font-t3-semibold text-foreground"
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {statusText}
+          </Text>
+          {props.extraCount !== undefined && props.extraCount > 0 ? (
+            <View className="shrink-0 rounded-full bg-subtle px-1.5 py-0.5">
+              <Text className="text-2xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
+                +{props.extraCount}
+              </Text>
+            </View>
+          ) : null}
+        </View>
         {destinationLabel !== null ? (
           <Text className="text-2xs text-foreground-muted" numberOfLines={1} ellipsizeMode="tail">
             {destinationLabel}
@@ -1006,6 +1332,154 @@ function SendConfirmationBody(props: {
         ) : null}
       </View>
     </Pressable>
+  );
+}
+
+function EdgeJobPillBody(props: {
+  readonly job: VoiceProcessingJobSnapshot;
+  readonly extraCount: number;
+  readonly expanded: boolean;
+  readonly onToggleExpanded: () => void;
+  readonly sideArrowButton: ReactNode;
+  readonly onSkipCleanup: () => void;
+  readonly onRetry: () => void;
+  readonly onCancel: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const gt = useGT();
+  const { job } = props;
+  const isError = job.phase === "error";
+  const isCleaningUp = job.phase === "post-processing";
+  const statusText = isError
+    ? (job.error ?? gt("Could not transcribe this recording."))
+    : isCleaningUp
+      ? gt("Cleaning up…")
+      : gt("Transcribing…");
+  const destinationLabel = job.label?.trim() || null;
+
+  return (
+    <View
+      className="min-w-0 flex-1 flex-row items-center justify-between px-1"
+      style={{ height: PILL_HEIGHT }}
+    >
+      <View className="min-w-0 flex-1 flex-row items-center">
+        {props.expanded ? (
+          <>
+            <Pressable
+              accessibilityLabel={
+                isError ? gt("Dismiss voice input error") : gt("Cancel dictation")
+              }
+              accessibilityRole="button"
+              hitSlop={{ top: 4, bottom: 4 }}
+              className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
+              onPress={isError ? props.onDismiss : props.onCancel}
+            >
+              <SymbolView
+                name="xmark"
+                size={14}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            </Pressable>
+            {props.sideArrowButton}
+          </>
+        ) : (
+          <View className="ml-1 mr-1.5 size-[20px] shrink-0 items-center justify-center">
+            {isError ? (
+              <SymbolView
+                name="exclamationmark.circle"
+                size={16}
+                tintColorClassName="accent-danger-foreground"
+                type="monochrome"
+              />
+            ) : (
+              <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+            )}
+          </View>
+        )}
+        <Pressable
+          accessibilityLabel={
+            destinationLabel !== null ? `${statusText}, ${destinationLabel}` : statusText
+          }
+          accessibilityHint={
+            props.expanded ? gt("Hides dictation controls") : gt("Shows dictation controls")
+          }
+          accessibilityRole="button"
+          className="min-w-0 flex-1 justify-center self-stretch px-1 active:opacity-70"
+          onPress={props.onToggleExpanded}
+        >
+          <View className="flex-row items-center gap-1.5">
+            <Text
+              accessibilityRole={isError ? "alert" : undefined}
+              accessibilityLiveRegion="polite"
+              className={cn(
+                "min-w-0 shrink text-xs",
+                isError ? "text-danger-foreground" : "font-t3-medium text-foreground",
+              )}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {statusText}
+            </Text>
+            {props.extraCount > 0 ? (
+              <View className="shrink-0 rounded-full bg-subtle px-1.5 py-0.5">
+                <Text className="text-2xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
+                  +{props.extraCount}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          {destinationLabel !== null ? (
+            <Text className="text-2xs text-foreground-muted" numberOfLines={1} ellipsizeMode="tail">
+              {destinationLabel}
+            </Text>
+          ) : null}
+        </Pressable>
+      </View>
+      <View className="shrink-0 flex-row items-center gap-1 pr-1">
+        {isCleaningUp ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Skip transcript cleanup")}
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            className="min-h-[30px] justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
+            onPress={props.onSkipCleanup}
+          >
+            <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
+              {gt("Skip")}
+            </Text>
+          </Pressable>
+        ) : isError ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Retry dictation")}
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            className="min-h-[30px] justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
+            onPress={props.onRetry}
+          >
+            <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
+              {gt("Retry")}
+            </Text>
+          </Pressable>
+        ) : null}
+        {!props.expanded ? (
+          <Pressable
+            accessibilityLabel={isError ? gt("Dismiss voice input error") : gt("Cancel dictation")}
+            accessibilityRole="button"
+            hitSlop={{ top: 4, bottom: 4 }}
+            className="h-[44px] w-[30px] shrink-0 items-center justify-center active:opacity-70"
+            onPress={isError ? props.onDismiss : props.onCancel}
+          >
+            <SymbolView
+              name="xmark"
+              size={13}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
   );
 }
 
@@ -1048,12 +1522,18 @@ function EdgeDictationPill(props: {
   const isAndroid = Platform.OS === "android";
   const { expanded, isDark, onExpandedChange: setExpanded, side } = props;
 
-  const activeSendStatus = pill.sendStatus ?? props.exitingSendStatus;
-  const isExiting = pill.sendStatus === null && props.exitingSendStatus !== null;
+  const activeJob = pill.mode === "job" ? pill.job : null;
+  const jobSendStatus: VoiceSendStatus | null =
+    activeJob !== null &&
+    (activeJob.phase === "sending" || activeJob.phase === "sent" || activeJob.phase === "waiting")
+      ? { ownerKey: activeJob.ownerKey, label: activeJob.label, phase: activeJob.phase }
+      : null;
+  const activeSendStatus = jobSendStatus ?? props.exitingSendStatus;
+  const isExiting = pill.mode === null && props.exitingSendStatus !== null;
+  const isJobMode = activeJob !== null && activeSendStatus === null;
   const phase = pill.state.phase;
-  const hasTicker = activeSendStatus === null && pill.hasTicker;
-  const isCleaningUp = activeSendStatus === null && phase === "post-processing";
-  const isWide = expanded || hasTicker || isCleaningUp || activeSendStatus !== null;
+  const hasTicker = pill.mode === "capture" && pill.hasTicker;
+  const isWide = expanded || hasTicker || isJobMode || activeSendStatus !== null;
 
   const availableWidth = computeVoiceFloatAvailableWidth({
     windowWidth,
@@ -1485,9 +1965,8 @@ function EdgeDictationPill(props: {
   const gt = useGT();
   const resolveMessage = useMessages();
   const presentation = resolveVoiceComposerPresentation(pill.state, 0, resolveMessage);
-  const isError = activeSendStatus === null && phase === "error";
-  const displayStatus = isError || isCleaningUp;
-  const openSettings = isError && pill.state.errorAction === "settings";
+  const isCaptureError = pill.mode === "capture" && phase === "error";
+  const openSettings = isCaptureError && pill.state.errorAction === "settings";
   const label = pill.label ?? gt("Draft", { $context: "noun, the draft being dictated into" });
 
   const toggleSide = () => {
@@ -1619,7 +2098,22 @@ function EdgeDictationPill(props: {
     activeSendStatus !== null ? (
       <SendConfirmationBody
         status={activeSendStatus}
-        onDismiss={() => session.dismissSendStatus()}
+        extraCount={activeJob !== null ? pill.extraJobCount : 0}
+        onDismiss={() =>
+          activeJob !== null ? session.dismissJob(activeJob.id) : session.dismissSendStatus()
+        }
+      />
+    ) : isJobMode && activeJob !== null ? (
+      <EdgeJobPillBody
+        job={activeJob}
+        extraCount={pill.extraJobCount}
+        expanded={expanded}
+        onToggleExpanded={() => setExpanded(!expanded)}
+        sideArrowButton={renderSideArrowButton()}
+        onSkipCleanup={() => session.skipJobPostProcessing(activeJob.id)}
+        onRetry={() => void session.retryJob(activeJob.id)}
+        onCancel={() => session.cancelJob(activeJob.id)}
+        onDismiss={() => session.dismissJob(activeJob.id)}
       />
     ) : hasTicker ? (
       <View
@@ -1772,7 +2266,7 @@ function EdgeDictationPill(props: {
             hitSlop={{ top: 4, bottom: 4 }}
             onPress={() => setExpanded(true)}
           >
-            {isError ? (
+            {isCaptureError ? (
               <SymbolView
                 name="exclamationmark.circle"
                 size={16}
@@ -1802,7 +2296,7 @@ function EdgeDictationPill(props: {
               <>
                 <Pressable
                   accessibilityLabel={
-                    isError ? gt("Dismiss voice input error") : gt("Cancel dictation")
+                    isCaptureError ? gt("Dismiss voice input error") : gt("Cancel dictation")
                   }
                   accessibilityRole="button"
                   hitSlop={{ top: 4, bottom: 4 }}
@@ -1818,16 +2312,12 @@ function EdgeDictationPill(props: {
                 </Pressable>
                 {renderSideArrowButton()}
               </>
-            ) : isCleaningUp ? (
-              <View className="ml-1 mr-1.5 shrink-0 items-center justify-center">
-                <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-              </View>
             ) : (
               <View className="ml-1 mr-1.5 size-2 shrink-0 rounded-full bg-danger-foreground" />
             )}
-            {displayStatus || !expanded || visibility.showLabel ? (
+            {isCaptureError || !expanded || visibility.showLabel ? (
               <Pressable
-                accessibilityLabel={displayStatus ? (presentation.statusLabel ?? label) : label}
+                accessibilityLabel={isCaptureError ? (presentation.statusLabel ?? label) : label}
                 accessibilityHint={
                   expanded ? gt("Hides dictation controls") : gt("Shows dictation controls")
                 }
@@ -1838,11 +2328,11 @@ function EdgeDictationPill(props: {
                 <Text
                   className={cn(
                     "text-xs",
-                    isError ? "text-danger-foreground" : "font-t3-medium text-foreground",
+                    isCaptureError ? "text-danger-foreground" : "font-t3-medium text-foreground",
                   )}
                   numberOfLines={1}
                 >
-                  {displayStatus ? presentation.statusLabel : label}
+                  {isCaptureError ? presentation.statusLabel : label}
                 </Text>
               </Pressable>
             ) : null}
@@ -1904,24 +2394,7 @@ function EdgeDictationPill(props: {
                 </View>
               ) : null}
             </View>
-          ) : isCleaningUp ? (
-            <View className="shrink-0 flex-row items-center gap-1 pr-1">
-              {expanded ? (
-                <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Skip transcript cleanup")}
-                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                className="min-h-[32px] justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
-                onPress={() => session.controller.skipPostProcessing()}
-              >
-                <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
-                  {gt("Skip")}
-                </Text>
-              </Pressable>
-            </View>
-          ) : isError ? (
+          ) : isCaptureError ? (
             isAvailable ? (
               <Pressable
                 accessibilityLabel={
@@ -1991,7 +2464,7 @@ function EdgeDictationPill(props: {
         >
           <View />
         </AnimatedGlassSurface>
-        {phase === "recording" && activeSendStatus === null ? (
+        {pill.mode === "capture" && phase === "recording" && activeSendStatus === null ? (
           <EnergyGlow
             colors={VOICE_LIQUID_GLOW_COLORS}
             variant="voice-glow"
