@@ -23,6 +23,9 @@ const state = vi.hoisted(() => ({
   archivedRefreshes: [] as string[],
   onArchivedRefresh: undefined as (() => void) | undefined,
   scopes: new Map<string, Set<string>>(),
+  configs: null as Map<string, { environment: { capabilities: Record<string, boolean> } }> | null,
+  cachedSnapshotEnvironments: new Set<string>(),
+  pendingSyncEnvironments: new Set<string>(),
   shells: [] as EnvironmentThreadShell[],
   requests: [] as {
     action: string;
@@ -108,24 +111,33 @@ vi.mock("../../state/atom-registry", async () => {
             ? state.holdingRows
             : atom === "thread-shells"
               ? state.shells
-              : atom === "queued-thread-keys" || atom === "pending-sync"
+              : atom === "queued-thread-keys"
                 ? new Set<string>()
-                : new Map(
-                    [...state.scopes.keys()].map((environmentId) => [
-                      environmentId,
-                      {
-                        environment: {
-                          capabilities: {
-                            threadSettlement: true,
-                            threadSnooze: true,
-                            threadPinning: true,
-                            threadPinReorder: true,
-                            threadTitleRegeneration: true,
+                : atom.startsWith("pending-sync:")
+                  ? state.pendingSyncEnvironments.has(atom.slice("pending-sync:".length))
+                    ? new Set(["thread"])
+                    : new Set<string>()
+                  : atom.startsWith("thread-snapshot:")
+                    ? state.cachedSnapshotEnvironments.has(atom.slice("thread-snapshot:".length))
+                      ? { snapshotSequence: 1, threads: [] }
+                      : null
+                    : (state.configs ??
+                      new Map(
+                        [...state.scopes.keys()].map((environmentId) => [
+                          environmentId,
+                          {
+                            environment: {
+                              capabilities: {
+                                threadSettlement: true,
+                                threadSnooze: true,
+                                threadPinning: true,
+                                threadPinReorder: true,
+                                threadTitleRegeneration: true,
+                              },
+                            },
                           },
-                        },
-                      },
-                    ]),
-                  ),
+                        ]),
+                      )),
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
@@ -166,7 +178,8 @@ vi.mock("../../state/threads", () => ({
   steadyNavigationThreadShellsAtom: "thread-shells",
   steadyShellsHoldingAtom: "steady-shells-holding",
   threadEnvironment: {
-    pendingSyncAtom: () => "pending-sync",
+    pendingSyncAtom: (environmentId: string) => `pending-sync:${environmentId}`,
+    snapshotAtom: (environmentId: string) => `thread-snapshot:${environmentId}`,
     ...Object.fromEntries(
       [
         "archive",
@@ -252,6 +265,9 @@ beforeEach(() => {
     [primaryEnvironmentId, new Set([AuthOrchestrationOperateScope])],
     [otherEnvironmentId, new Set<string>()],
   ]);
+  state.configs = null;
+  state.cachedSnapshotEnvironments = new Set();
+  state.pendingSyncEnvironments = new Set();
   state.requests = [];
   state.shells = [];
   state.dialogs = [];
@@ -762,5 +778,46 @@ describe("renameThread", () => {
     const thread = makeThread();
     expect(await useThreadListActions({ onActionCompleted }).archiveThread(thread)).toBe(true);
     expect(onActionCompleted).toHaveBeenCalledWith("archive", thread);
+  });
+});
+
+describe("offline v2 triage capability fallback", () => {
+  it("allows settle, unsettle, snooze, and unsnooze when server config is absent but a cached v2 snapshot exists", async () => {
+    state.configs = new Map();
+    state.cachedSnapshotEnvironments = new Set([primaryEnvironmentId]);
+    const actions = useThreadListActions();
+    const thread = makeThread();
+
+    expect(await actions.settleThread(thread)).toBe(true);
+    expect(await actions.unsettleThread(thread)).toBe(true);
+    expect(await actions.snoozeThread(thread, "2099-01-01T09:00:00.000Z")).toBe(true);
+    expect(await actions.unsnoozeThread(thread)).toBe(true);
+    expect(state.alerts).toEqual([]);
+    expect(state.requests.map(({ action }) => action)).toEqual([
+      "settle",
+      "unsettle",
+      "snooze",
+      "unsnooze",
+    ]);
+  });
+
+  it("still blocks settle when explicit server config disables threadSettlement", async () => {
+    state.configs = new Map([
+      [
+        primaryEnvironmentId,
+        { environment: { capabilities: { threadSettlement: false, threadSnooze: false } } },
+      ],
+    ]);
+    state.cachedSnapshotEnvironments = new Set([primaryEnvironmentId]);
+    const actions = useThreadListActions();
+    const thread = makeThread();
+
+    expect(await actions.settleThread(thread)).toBe(false);
+    expect(await actions.snoozeThread(thread, "2099-01-01T09:00:00.000Z")).toBe(false);
+    expect(state.requests).toEqual([]);
+    expect(state.alerts.map((alert) => alert.title)).toEqual([
+      "Could not settle thread",
+      "Could not snooze thread",
+    ]);
   });
 });

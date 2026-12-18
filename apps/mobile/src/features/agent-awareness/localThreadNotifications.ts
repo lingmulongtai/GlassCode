@@ -14,6 +14,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
+import { threadEnvironment } from "../../state/threads";
 import { publishAndroidAgentActivitySources } from "../../widgets/publishAgentActivityWidget";
 import { waitForThreadProjectIcon } from "../../state/entities";
 import {
@@ -43,11 +44,16 @@ import {
 
 const USAGE_REFRESH_COOLDOWN_MS = 30_000;
 
-const localThreadSourcesAtom = Atom.make((get) =>
-  Array.from(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)), (environmentId) => ({
-    environmentId,
-    shell: get(environmentShell.stateValueAtom(environmentId)),
-  })),
+export const localThreadSourcesAtom = Atom.make((get) =>
+  Array.from(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)), (environmentId) => {
+    const shell = get(environmentShell.stateValueAtom(environmentId));
+    const overlaid = get(threadEnvironment.snapshotAtom(environmentId));
+    const snapshot = overlaid !== null ? Option.some(overlaid) : shell.snapshot;
+    return {
+      environmentId,
+      shell: snapshot === shell.snapshot ? shell : { ...shell, snapshot },
+    };
+  }),
 );
 
 async function attachProjectIcon(

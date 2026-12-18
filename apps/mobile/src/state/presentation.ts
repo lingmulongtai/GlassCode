@@ -9,6 +9,7 @@ import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import { cachedTriageEnvironmentIdsAtom } from "./shell";
 import { createThreadListEnvironmentsAtom } from "./thread-list-environments";
 
 export const environmentPresentations = createEnvironmentPresentationAtoms({
@@ -25,6 +26,7 @@ export const { connectedEnvironmentIdsAtom } = createEnvironmentSummaryAtoms({
 export const threadListEnvironmentsAtom = createThreadListEnvironmentsAtom(
   environmentServerConfigsAtom,
   connectedEnvironmentIdsAtom,
+  cachedTriageEnvironmentIdsAtom,
 );
 
 const EMPTY_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<EnvironmentPresentation | null>(null).pipe(

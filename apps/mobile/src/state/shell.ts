@@ -13,6 +13,7 @@ import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "./atom-registry";
 
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
@@ -20,6 +21,23 @@ export const environmentShellSummaryAtom = createEnvironmentShellSummaryAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   shellStateValueAtom: environmentShell.stateValueAtom,
 });
+
+interface RegisteredTriageOutboxAtoms {
+  readonly hydratedAtom: Atom.Atom<boolean>;
+  readonly pendingEnvironmentIdsAtom: Atom.Atom<ReadonlySet<EnvironmentId>>;
+}
+
+// Registered by `threads.ts` to keep the mobile state module graph acyclic while letting
+// shell readiness and cached environment capabilities observe the persisted triage outbox.
+let registeredTriageOutboxAtoms: RegisteredTriageOutboxAtoms | null = null;
+const triageOutboxAtomsAtom = Atom.make<RegisteredTriageOutboxAtoms | null>(null).pipe(
+  Atom.keepAlive,
+);
+
+export function registerTriageOutboxAtoms(atoms: RegisteredTriageOutboxAtoms): void {
+  registeredTriageOutboxAtoms = atoms;
+  appAtomRegistry.set(triageOutboxAtomsAtom, atoms);
+}
 
 const EMPTY_ENVIRONMENT_SHELL_STATE_ATOM = Atom.make<EnvironmentShellState>(EMPTY_SHELL_STATE);
 
@@ -33,8 +51,8 @@ const shellCacheReadAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 /**
- * True once every enabled environment has read its cached shell. A list that paints before
- * then gets the cached rows of one environment at a time.
+ * True once every enabled environment has read its cached shell and the triage outbox has
+ * hydrated. A list that paints before then gets raw cached rows or one environment at a time.
  */
 export const shellCachesReadAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
@@ -44,8 +62,40 @@ export const shellCachesReadAtom = Atom.make((get) => {
   for (const environmentId of enabledEnvironmentIds(catalog)) {
     if (!get(shellCacheReadAtom(environmentId))) allRead = false;
   }
+  const triageOutbox = get(triageOutboxAtomsAtom) ?? registeredTriageOutboxAtoms;
+  if (triageOutbox !== null && !get(triageOutbox.hydratedAtom)) allRead = false;
   return allRead;
 }).pipe(Atom.withLabel("mobile-shell-caches-read"));
+
+let previousCachedTriageIds: ReadonlySet<EnvironmentId> = new Set();
+
+/**
+ * Enabled environments that have a cached v2 shell snapshot or pending offline triage entries.
+ * Keeps settlement and snooze available while offline even if server config has not loaded.
+ */
+export const cachedTriageEnvironmentIdsAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  const next = new Set<EnvironmentId>();
+  for (const environmentId of enabledEnvironmentIds(catalog)) {
+    if (get(environmentShell.hasSnapshotAtom(environmentId))) {
+      next.add(environmentId);
+    }
+  }
+  const triageOutbox = get(triageOutboxAtomsAtom) ?? registeredTriageOutboxAtoms;
+  if (triageOutbox !== null) {
+    for (const environmentId of get(triageOutbox.pendingEnvironmentIdsAtom)) {
+      next.add(environmentId);
+    }
+  }
+  if (
+    next.size === previousCachedTriageIds.size &&
+    [...next].every((id) => previousCachedTriageIds.has(id))
+  ) {
+    return previousCachedTriageIds;
+  }
+  previousCachedTriageIds = next;
+  return next;
+}).pipe(Atom.withLabel("mobile-cached-triage-environments"));
 
 export function useEnvironmentShellReadiness(environmentId: EnvironmentId | null) {
   const atom =

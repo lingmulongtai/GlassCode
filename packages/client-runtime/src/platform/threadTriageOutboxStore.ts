@@ -1,4 +1,4 @@
-import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -14,15 +14,38 @@ export const PendingThreadTriage = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("snooze"), snoozedUntil: Schema.String }),
   ]),
   queuedAt: Schema.DateTimeUtcFromString,
-  /** The thread as the user saw it; if it shows otherwise on reconnect, the change is dropped. */
+  /** Legacy fingerprint kept for backwards compatibility with previously persisted entries. */
   seen: Schema.String,
+  seenRunId: Schema.optionalKey(Schema.NullOr(RunId)),
+  seenPendingRequestId: Schema.optionalKey(Schema.NullOr(RuntimeRequestId)),
+  seenSettledOverride: Schema.optionalKey(Schema.NullOr(Schema.Literals(["settled", "active"]))),
+  seenUnsettledAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  seenSnoozedAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  seenPinnedAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
 });
 export type PendingThreadTriage = typeof PendingThreadTriage.Type;
 export type PendingThreadTriages = ReadonlyArray<PendingThreadTriage>;
 
+const StoredEnvelope = Schema.fromJsonString(
+  Schema.Struct({ entries: Schema.Array(Schema.Unknown) }),
+);
 const Stored = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(PendingThreadTriage) }));
-const decodeStored = Schema.decodeUnknownExit(Stored);
+const decodeEnvelope = Schema.decodeUnknownExit(StoredEnvelope);
+const decodeEntry = Schema.decodeUnknownExit(PendingThreadTriage);
 const encodeStored = Schema.encodeSync(Stored);
+
+function decodeStoredEntries(raw: string | null): PendingThreadTriages {
+  if (raw === null) return [];
+  const envelope = decodeEnvelope(raw);
+  if (Exit.isFailure(envelope)) return [];
+  const entries: Array<PendingThreadTriage> = [];
+  // Decode individually so one malformed entry never wipes other queued offline actions.
+  for (const candidate of envelope.value.entries) {
+    const decoded = decodeEntry(candidate);
+    if (Exit.isSuccess(decoded)) entries.push(decoded.value);
+  }
+  return entries;
+}
 
 export class ThreadTriageOutboxStorageError extends Schema.TaggedError<ThreadTriageOutboxStorageError>()(
   "ThreadTriageOutboxStorageError",
@@ -63,9 +86,7 @@ export function makeThreadTriageOutboxStore(
       Effect.suspend(() => {
         let result: PendingThreadTriages = [];
         return modify((raw) => {
-          const decoded = raw === null ? undefined : decodeStored(raw);
-          const stored =
-            decoded !== undefined && Exit.isSuccess(decoded) ? decoded.value.entries : [];
+          const stored = decodeStoredEntries(raw);
           result = change(stored);
           return result === stored ? null : encodeStored({ entries: result });
         }).pipe(Effect.map(() => result));

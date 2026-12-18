@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
   CommandId,
+  EnvironmentAuthorizationError,
   RuntimeRequestId,
   EnvironmentId,
   MessageId,
@@ -12,7 +14,9 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -26,6 +30,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { RpcClientError } from "effect/rpc";
 import * as Socket from "effect/socket/Socket";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -40,6 +45,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   makeThreadTriageOutboxStore,
+  ThreadTriageOutboxStorageError,
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
@@ -109,6 +115,9 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
+  /** Number of initial storage operations that fail with a storage error before succeeding. */
+  readonly storageFailures?: { remaining: number };
+  readonly mountDefaultAtoms?: boolean;
   readonly family?: (input: {
     threadId: ThreadId;
   }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
@@ -149,13 +158,20 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     session,
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const storage = options?.storage ?? { value: null };
+  const storageFailures = options?.storageFailures;
   const store = makeThreadTriageOutboxStore((next) =>
-    Effect.sync(() => {
+    Effect.suspend(() => {
+      if (storageFailures && storageFailures.remaining > 0) {
+        storageFailures.remaining -= 1;
+        return Effect.fail(new ThreadTriageOutboxStorageError({ cause: new Error("Disk busy") }));
+      }
       storage.value = next(storage.value) ?? storage.value;
+      return Effect.void;
     }),
   );
   const runtime = Atom.runtime(
     Layer.mergeAll(
+      Layer.succeed(Clock.Clock, yield* Clock.Clock),
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
         run: (_environmentId, effect) =>
           Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -196,11 +212,17 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const visibleAtom = commands.snapshotAtom(ENVIRONMENT_ID);
-  registry.mount(visibleAtom);
   const pendingSyncAtom = commands.pendingSyncAtom(ENVIRONMENT_ID);
-  registry.mount(pendingSyncAtom);
+  if (options?.mountDefaultAtoms !== false) {
+    registry.mount(visibleAtom);
+    registry.mount(pendingSyncAtom);
+  }
   const reconnect = (status: EnvironmentShellStatus = "live") =>
     SubscriptionRef.set(session, liveSession).pipe(
+      Effect.andThen(Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), status))),
+    );
+  const disconnect = (status: EnvironmentShellStatus = "cached") =>
+    SubscriptionRef.set(session, Option.none()).pipe(
       Effect.andThen(Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), status))),
     );
   return {
@@ -212,6 +234,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     visibleAtom,
     pendingSyncAtom,
     reconnect,
+    disconnect,
     store,
     requests,
     reconciled,
@@ -906,29 +929,35 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
-  it.effect("drops a queued settle when the thread changed on the server meanwhile", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness({ connected: false });
-      yield* Effect.exit(h.commands.settle.run(h.registry, target));
-      yield* h.reconnect("synchronizing");
-      const changed = {
-        ...SNAPSHOT,
-        snapshotSequence: 5,
-        threads: [
-          {
-            ...SNAPSHOT.threads[0]!,
-            latestRunId: RunId.make("run-2"),
-            itemCount: 3,
-          },
-        ],
-      };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), changed);
-      h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
-      yield* nothingPending(h);
-      expect(yield* queued(h)).toEqual([]);
-      expect(h.registry.get(h.visibleAtom)).toBe(changed);
-      yield* expectNothingSent(h);
-    }),
+  it.effect(
+    "drops a queued settle when the thread started a newer run on the server meanwhile",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        yield* Effect.exit(h.commands.settle.run(h.registry, target));
+        const [entry] = yield* queued(h);
+        const afterQueue = DateTime.add(entry!.queuedAt, { seconds: 10 });
+        yield* h.reconnect("synchronizing");
+        const changed = {
+          ...SNAPSHOT,
+          snapshotSequence: 5,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              latestRunId: RunId.make("run-2"),
+              latestRunRequestedAt: afterQueue,
+              updatedAt: afterQueue,
+              itemCount: 3,
+            },
+          ],
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), changed);
+        h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
+        yield* nothingPending(h);
+        expect(yield* queued(h)).toEqual([]);
+        expect(h.registry.get(h.visibleAtom)).toBe(changed);
+        yield* expectNothingSent(h);
+      }),
   );
 
   it.effect("un-settling a queued settle cancels it without contacting the server", () =>
@@ -1114,4 +1143,478 @@ describe("settle and snooze while the environment is offline", () => {
       }),
     );
   });
+
+  it.effect.each([
+    ["settle", { settledOverride: "settled" }],
+    ["snooze", { snoozedUntil: FUTURE }],
+  ] as const)(
+    "queues %s on half-open RpcClientError and replays with the exact same commandId",
+    ([action, shown]) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: true });
+        const run = yield* Effect.forkChild(
+          Effect.exit(
+            action === "settle"
+              ? h.commands.settle.run(h.registry, target)
+              : h.commands.snooze.run(h.registry, snooze),
+          ),
+          { startImmediately: true },
+        );
+        const firstAttempt = yield* Queue.take(h.requests);
+        const originalCommandId = firstAttempt.command.commandId;
+        yield* Deferred.fail(
+          firstAttempt.reply,
+          new RpcClientError.RpcClientError({
+            reason: new Socket.SocketCloseError({ code: 1006 }),
+          }),
+        );
+        expect(Exit.isSuccess(yield* Fiber.join(run))).toBe(true);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(shown);
+        expect([...h.registry.get(h.pendingSyncAtom)]).toEqual([THREAD_ID]);
+        const entries = yield* queued(h);
+        expect(entries).toHaveLength(1);
+        expect(entries[0]!.commandId).toBe(originalCommandId);
+
+        yield* h.disconnect("cached");
+        yield* h.reconnect("live");
+        const replayed = yield* Queue.take(h.requests);
+        expect(replayed.command).toMatchObject({
+          type: `thread.${action}`,
+          threadId: THREAD_ID,
+          commandId: originalCommandId,
+        });
+        yield* Deferred.succeed(replayed.reply, { sequence: 2 });
+        yield* nothingPending(h);
+        expect(yield* queued(h)).toEqual([]);
+      }),
+  );
+
+  it.effect("forgets a half-open settle without resending if the server already applied it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: true });
+      const run = yield* Effect.forkChild(Effect.exit(h.commands.settle.run(h.registry, target)), {
+        startImmediately: true,
+      });
+      const firstAttempt = yield* Queue.take(h.requests);
+      yield* Deferred.fail(
+        firstAttempt.reply,
+        new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
+      );
+      expect(Exit.isSuccess(yield* Fiber.join(run))).toBe(true);
+
+      yield* h.disconnect("synchronizing");
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        snapshotSequence: 2,
+        threads: [{ ...SNAPSHOT.threads[0]!, settledOverride: "settled", settledAt: NOW }],
+      });
+      yield* h.reconnect("live");
+      yield* nothingPending(h);
+      expect(yield* queued(h)).toEqual([]);
+      yield* expectNothingSent(h);
+    }),
+  );
+
+  it.effect("treats half-open RpcClientError during cancelQueued as cancelledOnDevice", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      yield* Effect.exit(h.commands.settle.run(h.registry, target));
+      // Simulate the shell reporting live before noticing the socket is half-open.
+      yield* h.reconnect("live");
+      const replayAttempt = yield* Queue.take(h.requests);
+      yield* Deferred.fail(
+        replayAttempt.reply,
+        new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
+      );
+
+      const cancelling = yield* Effect.forkChild(h.commands.unsettle.run(h.registry, undo), {
+        startImmediately: true,
+      });
+      const cancelAttempt = yield* Queue.take(h.requests);
+      expect(cancelAttempt.command.type).toBe("thread.unsettle");
+      yield* Deferred.fail(
+        cancelAttempt.reply,
+        new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
+      );
+      expect(yield* Fiber.join(cancelling)).toMatchObject({ cancelledOnDevice: true });
+      expect(yield* queued(h)).toEqual([]);
+    }),
+  );
+
+  it.effect.each<readonly [string, Partial<OrchestrationV2ThreadShell>]>([
+    [
+      "stale itemCount and status drift on the same run",
+      {
+        latestRunId: RunId.make("run-1"),
+        status: "completed" as const,
+        itemCount: 9,
+      },
+    ],
+    [
+      "a pre-sleep run that finished before queuedAt",
+      {
+        latestRunId: RunId.make("run-2"),
+        latestRunRequestedAt: DateTime.makeUnsafe("2026-09-12T10:01:00.000Z"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-09-12T10:02:00.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-09-12T10:02:00.000Z"),
+        itemCount: 7,
+      },
+    ],
+    [
+      "an old snooze that expired while offline",
+      {
+        snoozedUntil: null,
+        snoozedAt: null,
+      },
+    ],
+  ])("still replays a queued settle on reconnect despite %s", ([, serverPatch]) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [
+          {
+            ...SNAPSHOT.threads[0]!,
+            latestRunId: RunId.make("run-1"),
+            itemCount: 3,
+            snoozedUntil: DateTime.makeUnsafe("2026-09-12T09:30:00.000Z"),
+            snoozedAt: DateTime.makeUnsafe("2026-09-12T09:00:00.000Z"),
+          },
+        ],
+      });
+      yield* Effect.exit(h.commands.settle.run(h.registry, target));
+      const [entry] = yield* queued(h);
+
+      yield* h.reconnect("synchronizing");
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        snapshotSequence: 5,
+        threads: [{ ...SNAPSHOT.threads[0]!, ...serverPatch }],
+      });
+      h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.settle",
+        threadId: THREAD_ID,
+        commandId: entry!.commandId,
+      });
+      yield* Deferred.succeed(request.reply, { sequence: 6 });
+      yield* nothingPending(h);
+      expect(yield* queued(h)).toEqual([]);
+    }),
+  );
+
+  it.effect.each<readonly [string, (after: DateTime.Utc) => Partial<OrchestrationV2ThreadShell>]>([
+    [
+      "explicit unsettle on another client after queuedAt",
+      (after) => ({
+        settledOverride: "active" as const,
+        unsettledAt: after,
+        updatedAt: after,
+      }),
+    ],
+    [
+      "explicit pin on another client after queuedAt",
+      (after) => ({
+        pinnedAt: after,
+        updatedAt: after,
+      }),
+    ],
+    [
+      "explicit snooze on another client after queuedAt",
+      (after) => ({
+        snoozedAt: after,
+        snoozedUntil: FUTURE,
+        updatedAt: after,
+      }),
+    ],
+    [
+      "active running work right now",
+      () => ({
+        status: "running" as const,
+      }),
+    ],
+    [
+      "a pending runtime approval right now",
+      () => ({
+        pendingRuntimeRequest: APPROVAL,
+      }),
+    ],
+  ])("drops a queued settle on genuine post-settle conflict: %s", ([, makePatch]) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      yield* Effect.exit(h.commands.settle.run(h.registry, target));
+      const [entry] = yield* queued(h);
+      const after = DateTime.add(entry!.queuedAt, { seconds: 10 });
+
+      yield* h.reconnect("synchronizing");
+      const serverSnapshot = {
+        ...SNAPSHOT,
+        snapshotSequence: 5,
+        threads: [{ ...SNAPSHOT.threads[0]!, ...makePatch(after) }],
+      };
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), serverSnapshot);
+      h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
+      yield* nothingPending(h);
+      expect(yield* queued(h)).toEqual([]);
+      expect(h.registry.get(h.visibleAtom)).toBe(serverSnapshot);
+      yield* expectNothingSent(h);
+    }),
+  );
+
+  it.effect(
+    "replays a legacy persisted entry lacking structured baseline fields when itemCount drifted",
+    () =>
+      Effect.gen(function* () {
+        const legacyCommandId = CommandId.make("legacy-settle");
+        const storage = {
+          value: JSON.stringify({
+            entries: [
+              {
+                environmentId: ENVIRONMENT_ID,
+                threadId: THREAD_ID,
+                commandId: legacyCommandId,
+                action: { type: "settle" },
+                queuedAt: "2026-09-12T10:05:00.000Z",
+                seen: JSON.stringify([null, "idle", 0, null, null, null, null, null, null, null]),
+              },
+            ],
+          }),
+        };
+        const h = yield* makeHarness({ connected: false, storage });
+        yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.has(THREAD_ID));
+
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 4,
+          threads: [{ ...SNAPSHOT.threads[0]!, itemCount: 5, status: "completed" }],
+        });
+        yield* h.reconnect("live");
+        const request = yield* Queue.take(h.requests);
+        expect(request.command).toMatchObject({
+          type: "thread.settle",
+          commandId: legacyCommandId,
+        });
+        yield* Deferred.succeed(request.reply, { sequence: 5 });
+        yield* nothingPending(h);
+      }),
+  );
+
+  it.effect(
+    "automatically retries transient transport and authorization replay errors with backoff",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        yield* Effect.exit(h.commands.settle.run(h.registry, target));
+        const [entry] = yield* queued(h);
+
+        yield* h.reconnect("live");
+        const attempt1 = yield* Queue.take(h.requests);
+        expect(attempt1.command.commandId).toBe(entry!.commandId);
+        yield* Deferred.fail(
+          attempt1.reply,
+          new RpcClientError.RpcClientError({
+            reason: new Socket.SocketCloseError({ code: 1006 }),
+          }),
+        );
+        expect(h.registry.get(h.pendingSyncAtom).has(THREAD_ID)).toBe(true);
+
+        // First retry after 1s fails with temporary EnvironmentAuthorizationError.
+        yield* TestClock.adjust("1 second");
+        const attempt2 = yield* Queue.take(h.requests);
+        expect(attempt2.command.commandId).toBe(entry!.commandId);
+        yield* Deferred.fail(
+          attempt2.reply,
+          new EnvironmentAuthorizationError({
+            message: "Auth refreshing",
+            requiredScope: AuthOrchestrationOperateScope,
+          }),
+        );
+        expect(h.registry.get(h.pendingSyncAtom).has(THREAD_ID)).toBe(true);
+
+        // Second retry waits 2s (exponential backoff), then succeeds.
+        yield* TestClock.adjust("1 second");
+        expect(yield* Queue.size(h.requests)).toBe(0);
+        yield* TestClock.adjust("1 second");
+        const attempt3 = yield* Queue.take(h.requests);
+        expect(attempt3.command.commandId).toBe(entry!.commandId);
+        yield* Deferred.succeed(attempt3.reply, { sequence: 3 });
+        yield* nothingPending(h);
+        expect(yield* queued(h)).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "forgets permanently rejected or already-archived queued settles without retrying",
+    () =>
+      Effect.gen(function* () {
+        const archived = yield* makeHarness({ connected: false });
+        yield* Effect.exit(archived.commands.settle.run(archived.registry, target));
+        archived.registry.set(archived.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 3,
+          threads: [{ ...SNAPSHOT.threads[0]!, archivedAt: NOW }],
+        });
+        yield* archived.reconnect("live");
+        yield* nothingPending(archived);
+        expect(yield* queued(archived)).toEqual([]);
+        yield* expectNothingSent(archived);
+
+        const rejected = yield* makeHarness({ connected: false });
+        yield* Effect.exit(rejected.commands.settle.run(rejected.registry, target));
+        yield* rejected.reconnect("live");
+        const request = yield* Queue.take(rejected.requests);
+        yield* Deferred.fail(request.reply, new Error("Thread not found"));
+        yield* nothingPending(rejected);
+        expect(yield* queued(rejected)).toEqual([]);
+        yield* TestClock.adjust("15 seconds");
+        yield* expectNothingSent(rejected);
+      }),
+  );
+
+  it.effect("retries a half-open queued settle even if shell status stays live", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: true });
+      const run = yield* Effect.forkChild(Effect.exit(h.commands.settle.run(h.registry, target)), {
+        startImmediately: true,
+      });
+      const firstAttempt = yield* Queue.take(h.requests);
+      const originalCommandId = firstAttempt.command.commandId;
+      yield* Deferred.fail(
+        firstAttempt.reply,
+        new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
+      );
+      expect(Exit.isSuccess(yield* Fiber.join(run))).toBe(true);
+      expect(yield* Queue.size(h.requests)).toBe(0);
+
+      yield* TestClock.adjust("1 second");
+      const retry = yield* Queue.take(h.requests);
+      expect(retry.command).toMatchObject({
+        type: "thread.settle",
+        commandId: originalCommandId,
+      });
+      yield* Deferred.succeed(retry.reply, { sequence: 2 });
+      yield* nothingPending(h);
+    }),
+  );
+
+  it.effect("retries a transient readFamily failure automatically with backoff", () =>
+    Effect.gen(function* () {
+      const settled = { ...SNAPSHOT.threads[0]!, settledOverride: "settled" as const };
+      const rows = Array.from({ length: 26 }, (_, index) => {
+        const id = index === 0 ? THREAD_ID : ThreadId.make(`older-${index}`);
+        const lineage = { rootThreadId: id, parentThreadId: null, relationshipToParent: null };
+        return { ...settled, id, lineage, settledAt: DateTime.makeUnsafe(1000 + index) };
+      });
+      const trimmed = {
+        ...SNAPSHOT,
+        snapshotSequence: 2,
+        threads: rows.slice(1),
+        olderSettled: {
+          before: DateTime.formatIso(rows.at(-25)!.settledAt),
+          asOfSequence: 2,
+          counts: [{ projectId: rows[0]!.projectId, count: 1 }],
+        },
+      };
+      let calls = 0;
+      const h = yield* makeHarness({
+        connected: false,
+        family: () =>
+          Effect.suspend(() => {
+            calls += 1;
+            return calls === 1
+              ? Effect.fail(
+                  new RpcClientError.RpcClientError({
+                    reason: new Socket.SocketCloseError({ code: 1006 }),
+                  }),
+                )
+              : Effect.succeed({ snapshotSequence: 2, threads: [rows[0]!] });
+          }),
+      });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...trimmed,
+        snapshotSequence: 1,
+        threads: rows.slice(0, 25),
+      });
+      yield* Effect.exit(h.commands.snooze.run(h.registry, snooze));
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), trimmed);
+      yield* h.reconnect("live");
+      yield* TestClock.adjust("1 second");
+      const request = yield* Queue.take(h.requests);
+      expect(request.command.type).toBe("thread.snooze");
+      expect(calls).toBe(2);
+      yield* Deferred.succeed(request.reply, { sequence: 3 });
+      yield* nothingPending(h);
+    }),
+  );
+
+  it.effect("retries cold-start storage read failures before marking hydratedAtom true", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const before = yield* makeHarness({ connected: false, storage });
+      yield* Effect.exit(before.commands.settle.run(before.registry, target));
+
+      const storageFailures = { remaining: 1 };
+      const h = yield* makeHarness({
+        connected: false,
+        storage,
+        storageFailures,
+        mountDefaultAtoms: false,
+      });
+      h.registry.mount(h.commands.hydratedAtom);
+      expect(h.registry.get(h.commands.hydratedAtom)).toBe(false);
+
+      yield* TestClock.adjust("250 millis");
+      yield* waitFor(h.registry, h.commands.hydratedAtom, (hydrated) => hydrated);
+      expect(h.registry.get(h.commands.hydratedAtom)).toBe(true);
+      expect(h.registry.get(h.commands.pendingTriageEnvironmentIdsAtom).has(ENVIRONMENT_ID)).toBe(
+        true,
+      );
+      const pending = h.registry.get(h.commands.pendingTriageAtom(ENVIRONMENT_ID, THREAD_ID));
+      expect(pending?.action).toEqual({ type: "settle" });
+      expect(h.commands.applyPendingTriage(SNAPSHOT.threads[0]!, pending).settledOverride).toBe(
+        "settled",
+      );
+    }),
+  );
+
+  it.effect("preserves valid entries when another entry in the persisted outbox is malformed", () =>
+    Effect.gen(function* () {
+      const validFirst = CommandId.make("valid-1");
+      const validSecond = CommandId.make("valid-2");
+      const raw = JSON.stringify({
+        entries: [
+          {
+            environmentId: ENVIRONMENT_ID,
+            threadId: THREAD_ID,
+            commandId: validFirst,
+            action: { type: "settle" },
+            queuedAt: "2026-09-12T10:05:00.000Z",
+            seen: "[]",
+          },
+          {
+            environmentId: ENVIRONMENT_ID,
+            threadId: 12345,
+            action: { type: "unknown-future-action" },
+          },
+          {
+            environmentId: ENVIRONMENT_ID,
+            threadId: ThreadId.make("thread-2"),
+            commandId: validSecond,
+            action: { type: "snooze", snoozedUntil: "2099-01-01T00:00:00.000Z" },
+            queuedAt: "2026-09-12T10:06:00.000Z",
+            seen: "[]",
+          },
+        ],
+      });
+      const storage = { value: raw };
+      const store = makeThreadTriageOutboxStore((next) =>
+        Effect.sync(() => {
+          storage.value = next(storage.value) ?? storage.value;
+        }),
+      );
+      const loaded = yield* store.update((stored) => stored);
+      expect(loaded.map((entry) => entry.commandId)).toEqual([validFirst, validSecond]);
+    }),
+  );
 });

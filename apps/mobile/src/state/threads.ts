@@ -23,7 +23,7 @@ import {
   selectThreadCreationDetail,
 } from "./pending-thread-creation";
 import { serverEnvironment } from "./server";
-import { environmentShell } from "./shell";
+import { environmentShell, registerTriageOutboxAtoms } from "./shell";
 import { environmentPresentations } from "./presentation";
 import { threadOutboxManager } from "./thread-outbox";
 
@@ -41,6 +41,10 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
+registerTriageOutboxAtoms({
+  hydratedAtom: threadEnvironment.hydratedAtom,
+  pendingEnvironmentIdsAtom: threadEnvironment.pendingTriageEnvironmentIdsAtom,
+});
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,

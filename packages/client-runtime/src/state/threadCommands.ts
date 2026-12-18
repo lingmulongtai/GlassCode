@@ -26,6 +26,7 @@ import {
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
   environmentConnectionAtom,
+  provideAtomRuntime,
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
@@ -646,6 +647,25 @@ export function createThreadEnvironmentAtoms<R, E>(
         ),
       ),
   };
+  const withCommandId = <I extends { readonly commandId?: CommandId }, A, E2>(
+    command: AtomCommand<{ readonly environmentId: EnvironmentId; readonly input: I }, A, E2>,
+  ): AtomCommand<{ readonly environmentId: EnvironmentId; readonly input: I }, A, E2 | E> => ({
+    label: command.label,
+    run: (registry, target) =>
+      Effect.suspend(() => {
+        if (target.input.commandId !== undefined) return command.run(registry, target);
+        return SecureRandom.SecureRandom.pipe(
+          Effect.flatMap((random) => random.uuidV4()),
+          provideAtomRuntime(registry, runtime),
+          Effect.flatMap((uuid) =>
+            command.run(registry, {
+              ...target,
+              input: { ...target.input, commandId: CommandId.make(uuid) },
+            }),
+          ),
+        );
+      }),
+  });
   return {
     ...commands,
     regenerateTitle,
@@ -654,9 +674,13 @@ export function createThreadEnvironmentAtoms<R, E>(
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     pendingSyncAtom: triage.pendingSyncAtom,
+    hydratedAtom: triage.hydratedAtom,
+    pendingTriageEnvironmentIdsAtom: triage.pendingEnvironmentIdsAtom,
+    pendingTriageAtom: triage.pendingTriageAtom,
+    applyPendingTriage: triage.applyPendingTriage,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
-      triage.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),
+      withCommandId(triage.queueWhenOffline(commands.settle, () => ({ type: "settle" as const }))),
       (thread, _input, now, accepted) => applySettle(thread, now, accepted),
     ),
     unsettle: triage.cancelQueued(
@@ -676,10 +700,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       "settle",
     ),
     snooze: optimistic.wrap(
-      triage.queueWhenOffline(commands.snooze, (input) => ({
-        type: "snooze" as const,
-        snoozedUntil: input.snoozedUntil,
-      })),
+      withCommandId(
+        triage.queueWhenOffline(commands.snooze, (input) => ({
+          type: "snooze" as const,
+          snoozedUntil: input.snoozedUntil,
+        })),
+      ),
       (thread, input, now, accepted) => applySnooze(thread, input.snoozedUntil, now, accepted),
     ),
     unsnooze: triage.cancelQueued(

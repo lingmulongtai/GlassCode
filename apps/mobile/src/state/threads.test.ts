@@ -18,7 +18,14 @@ const loads = vi.hoisted(() => [] as string[]);
 
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
-vi.mock("./shell", () => ({ environmentShell: {} }));
+vi.mock("./shell", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentShell: {},
+    cachedTriageEnvironmentIdsAtom: Atom.make(new Set<string>()),
+    registerTriageOutboxAtoms: () => {},
+  };
+});
 vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
   const stateAtom = Atom.family((key: string) =>
@@ -31,7 +38,10 @@ vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
     ...(await importOriginal<object>()),
     createThreadFamilyAtoms: () => ({}),
     createOlderSettledThreadAtoms: () => ({}),
-    createThreadEnvironmentAtoms: () => ({}),
+    createThreadEnvironmentAtoms: () => ({
+      hydratedAtom: Atom.make(true),
+      pendingTriageEnvironmentIdsAtom: Atom.make(new Set<string>()),
+    }),
     createEnvironmentThreadDetailAtoms: () => ({}),
     createEnvironmentThreadShellAtoms: () => ({}),
     createEnvironmentThreadStateAtoms: () => ({

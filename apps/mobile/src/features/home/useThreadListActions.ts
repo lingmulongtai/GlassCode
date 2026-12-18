@@ -48,6 +48,24 @@ function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environm
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
 }
 
+/**
+ * Offline v2 environments with cached rows or pending triage entries stay settleable/snoozable
+ * even when server config has not loaded or was evicted, while still honoring an explicit false.
+ */
+function environmentSupportsTriage(
+  environmentId: EnvironmentThreadShell["environmentId"],
+  capability: "threadSettlement" | "threadSnooze",
+) {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  if (config !== undefined) {
+    return config.environment.capabilities[capability] !== false;
+  }
+  return (
+    appAtomRegistry.get(threadEnvironment.snapshotAtom(environmentId)) !== null ||
+    appAtomRegistry.get(threadEnvironment.pendingSyncAtom(environmentId)).size > 0
+  );
+}
+
 function environmentSupportsAutoSettleOptOut(
   environmentId: EnvironmentThreadShell["environmentId"],
 ) {
@@ -151,7 +169,7 @@ function useThreadActionExecutor(
     const succeeded = await (async () => {
       if (
         (action === "settle" || action === "unsettle") &&
-        !environmentConfigLoaded(thread.environmentId)
+        !environmentSupportsTriage(thread.environmentId, "threadSettlement")
       ) {
         Dialog.alert(
           actionFailureTitle(action),
@@ -401,7 +419,7 @@ export function useThreadListActions(options?: {
     }
     snoozeInFlightThreadKeys.current.add(key);
     const succeeded = await (async () => {
-      if (!environmentConfigLoaded(thread.environmentId)) {
+      if (!environmentSupportsTriage(thread.environmentId, "threadSnooze")) {
         Dialog.alert(
           m(msg("Could not snooze thread")),
           m(
@@ -467,7 +485,7 @@ export function useThreadListActions(options?: {
     }
     snoozeInFlightThreadKeys.current.add(key);
     const succeeded = await (async () => {
-      if (!environmentConfigLoaded(thread.environmentId)) {
+      if (!environmentSupportsTriage(thread.environmentId, "threadSnooze")) {
         Dialog.alert(
           m(msg("Could not wake thread")),
           m(
@@ -739,7 +757,7 @@ export function useThreadListActions(options?: {
           ? "pinned"
           : "active";
     if (section === "settled") {
-      if (!environmentConfigLoaded(thread.environmentId)) return false;
+      if (!environmentSupportsTriage(thread.environmentId, "threadSettlement")) return false;
       appAtomRegistry.set(threadDropBusyAtom, true);
       const settled = await settleThread(thread);
       appAtomRegistry.set(threadDropBusyAtom, false);
@@ -761,13 +779,19 @@ export function useThreadListActions(options?: {
       );
       return false;
     }
+    const settlementEnvironmentIds = new Set<EnvironmentThreadShell["environmentId"]>();
+    const snoozeEnvironmentIds = new Set<EnvironmentThreadShell["environmentId"]>();
+    for (const id of new Set([...configs.keys(), ...shells.map((row) => row.environmentId)])) {
+      if (environmentSupportsTriage(id, "threadSettlement")) settlementEnvironmentIds.add(id);
+      if (environmentSupportsTriage(id, "threadSnooze")) snoozeEnvironmentIds.add(id);
+    }
     const ordered = getThreadListV2OrderedSection({
       threads: shells,
       section,
       now: new Date().toISOString(),
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
-      settlementEnvironmentIds: new Set(configs.keys()),
-      snoozeEnvironmentIds: new Set(configs.keys()),
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
     });
     const assignments = createThreadMovePlanner({
       allThreads: shells,

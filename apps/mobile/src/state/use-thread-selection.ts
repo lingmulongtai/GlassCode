@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { PendingThreadTriage } from "@t3tools/client-runtime/platform";
 import { useRoute, type RouteProp } from "@react-navigation/native";
 import { useState } from "react";
 import { useMessages } from "gt-react-native";
@@ -19,10 +20,11 @@ import {
   deriveThreadRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { useProject, useQuietThreadShell } from "./entities";
-import { useEnvironmentThread } from "./threads";
+import { threadEnvironment, useEnvironmentThread } from "./threads";
 import {
   resolvePendingThreadCreation,
   pendingThreadCreationOutcomesAtom,
@@ -58,16 +60,21 @@ function latestUserMessageAt(
   return null;
 }
 
-function threadDetailToShell(
+const EMPTY_PENDING_TRIAGE_ATOM = Atom.make<PendingThreadTriage | null>(null).pipe(
+  Atom.withLabel("mobile-selected-thread-pending-triage:empty"),
+);
+
+export function threadDetailToShell(
   environmentId: EnvironmentId,
   projection: OrchestrationV2ThreadProjection,
+  applyTriage?: (shell: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell,
 ): EnvironmentThreadShell {
   const thread = projection.thread;
   const latestRun = deriveLatestThreadRun(projection);
   const runtime = deriveThreadRuntime(projection);
   const pendingRequest =
     projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
-  return presentThreadShell(environmentId, {
+  const shell: OrchestrationV2ThreadShell = {
     id: thread.id,
     projectId: thread.projectId,
     title: thread.title,
@@ -112,7 +119,8 @@ function threadDetailToShell(
     snoozedUntil: thread.snoozedUntil ?? null,
     snoozedAt: thread.snoozedAt ?? null,
     deletedAt: thread.deletedAt,
-  });
+  };
+  return presentThreadShell(environmentId, applyTriage ? applyTriage(shell) : shell);
 }
 
 function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefined) {
@@ -164,10 +172,20 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
     needsDetail ? (selectedThreadDetailRef?.threadId ?? null) : null,
   );
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const pendingTriage = useAtomValue(
+    selectedThreadShell === null && selectedThreadRef !== null
+      ? threadEnvironment.pendingTriageAtom(
+          selectedThreadRef.environmentId,
+          selectedThreadRef.threadId,
+        )
+      : EMPTY_PENDING_TRIAGE_ATOM,
+  );
   const selectedThread =
     selectedThreadShell ??
     (selectedThreadRef !== null && selectedThreadDetail !== null
-      ? threadDetailToShell(selectedThreadRef.environmentId, selectedThreadDetail)
+      ? threadDetailToShell(selectedThreadRef.environmentId, selectedThreadDetail, (shell) =>
+          threadEnvironment.applyPendingTriage(shell, pendingTriage),
+        )
       : pendingCreation !== null
         ? pendingThreadCreationShell(pendingCreation.message, resolve)
         : null);
