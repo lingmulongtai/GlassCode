@@ -2,6 +2,8 @@ import type { Root, RootContent } from "mdast";
 import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
   absoluteFilePathMatches,
@@ -11,7 +13,14 @@ import {
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
+export { markdownWithNativeEmphasis } from "./markdownEmphasis";
+
+const parser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkCjkFriendlyGfmStrikethrough)
+  .use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
 
 export interface MarkdownEdit {
@@ -359,7 +368,11 @@ function transformNativeMarkdown(
       }
     }
   }
-  const linkProseFiles = fileLink !== undefined && absoluteFilePathMatches(markdown).length > 0;
+  const linkProseFiles =
+    fileLink !== undefined &&
+    (absoluteFilePathMatches(markdown).length > 0 ||
+      (/(?:^|[\s(["'*~])\/[^\s<>"'`]+/.test(markdown) &&
+        absoluteFilePathMatches(markdown.replace(/[*~]+/g, " ")).length > 0));
   if (!linkFiles && !linkProseFiles && !breakTables) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];

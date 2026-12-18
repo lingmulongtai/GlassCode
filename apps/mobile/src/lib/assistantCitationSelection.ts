@@ -94,9 +94,10 @@ function occurrences(text: string, quote: string): number[] {
 }
 
 export function collectMobileAssistantTextSelectors(markdown: string, path: string, text: string) {
-  if (!text.trim()) return [];
-  const normalize = (value: string) => value.replace(/\s+/g, " ");
-  const quote = normalize(text);
+  const cleanText = text.replaceAll("\u200B", "");
+  if (!cleanText.trim()) return [];
+  const normalize = (value: string) => value.replaceAll("\u200B", "").replace(/\s+/g, " ");
+  const quote = normalize(cleanText);
   const segments = citationSegments(markdown).filter((segment) => segment.text.trim().length > 0);
   const segmentIndex = segments.findIndex((segment) => segment.path === path);
   const segment = segments[segmentIndex];
@@ -115,6 +116,8 @@ export function collectMobileAssistantTextSelectors(markdown: string, path: stri
     const index = matches.indexOf(start);
     if (index === -1) return [];
     const selector = createAssistantTextSelector(fullText, start, start + quote.length);
-    return selector ? [{ selector: { ...selector, text }, index, count: matches.length }] : [];
+    return selector
+      ? [{ selector: { ...selector, text: cleanText }, index, count: matches.length }]
+      : [];
   });
 }

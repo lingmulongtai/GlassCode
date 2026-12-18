@@ -106,3 +106,15 @@ it("uses the web math representation around a selected passage", () => {
   );
   expect(display?.selector.prefix).toBe("Before \\[ x \\] ");
 });
+
+it("matches CJK bold citations when the native selection contains zero-width spaces", () => {
+  const markdown = "前置きの**テスト（詳細）**です";
+  const [choice] = collectMobileAssistantTextSelectors(markdown, "0:0", "テスト（詳細）\u200Bです");
+  expect(choice).toBeDefined();
+  expect(choice?.selector.text).toBe("テスト（詳細）です");
+  expect(choice?.selector.prefix).toBe("前置きの");
+  expect(findAssistantCitationText("前置きのテスト（詳細）です", choice!.selector)).toEqual({
+    start: 4,
+    end: 13,
+  });
+});

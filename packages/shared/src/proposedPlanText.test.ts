@@ -131,3 +131,18 @@ it.each([
 ])("strips an underlined Summary immediately after the plan title in %j", (plan, body) => {
   expect(stripDisplayedPlanMarkdown(plan)).toBe(body);
 });
+
+it("strips inline Markdown emphasis and code markers from plan titles", () => {
+  for (const [markdown, expectedTitle] of [
+    ["# **Plan Title**\n\nBody", "Plan Title"],
+    ["# **重要：**計画\n\nBody", "重要：計画"],
+    [
+      "## Fix `EnrichedMarkdownText` *emphasis* & ~~old~~\n\nBody",
+      "Fix EnrichedMarkdownText emphasis & old",
+    ],
+    ["**Bold Title**\n===\n\n## **Summary**\n\nBody", "Bold Title"],
+  ] as const) {
+    expect(proposedPlanTitle(markdown)).toBe(expectedTitle);
+  }
+  expect(stripDisplayedPlanMarkdown("**Bold Title**\n===\n\n## **Summary**\n\nBody")).toBe("Body");
+});

@@ -4,14 +4,17 @@ import {
   formatComposerContextHref,
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
+import * as Clipboard from "expo-clipboard";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
   markdownForNativeParsing,
   markdownWithInlineFileLinks,
+  markdownWithNativeEmphasis,
   markdownWithTableBreaks,
   markdownWithTextDirection,
 } from "../lib/markdownDocument";
+import { cleanSelectionCopyText } from "../lib/markdownEmphasis";
 import { markdownWithNativeMath } from "../lib/nativeMath";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
@@ -23,6 +26,7 @@ import {
   type MarkdownImageBlock,
   type MarkdownLinkOccurrence,
   type MarkdownStyle,
+  type SelectionCopyEvent,
   type TextSelectionMenuConfig,
 } from "react-native-enriched-markdown";
 import { codeFenceRenderer } from "./codeBlockMarkdown";
@@ -270,14 +274,17 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
-  const { markdown, fileHrefs } = useMemo(() => {
+  const { markdown, fileHrefs, hasInjectedEmphasis } = useMemo(() => {
     const source = mathRenderingEnabled ? markdownWithNativeMath(props.markdown) : props.markdown;
     if (!fileEmbedLabel) {
+      const prepared = markdownWithTextDirection(
+        markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX),
+      );
+      const emphasized = markdownWithNativeEmphasis(prepared);
       return {
-        markdown: markdownWithTextDirection(
-          markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX),
-        ),
+        markdown: emphasized,
         fileHrefs: new Set<string>(),
+        hasInjectedEmphasis: emphasized !== prepared,
       };
     }
     const content = markdownWithInlineFileLinks(
@@ -285,9 +292,12 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       ENRICHED_INLINE_FILE_LINK_REGEX,
     );
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
+    const prepared = markdownWithTextDirection(markdownWithTableBreaks(files.markdown));
+    const emphasized = markdownWithNativeEmphasis(prepared);
     return {
       ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
+      markdown: emphasized,
+      hasInjectedEmphasis: emphasized !== prepared,
     };
   }, [props.markdown, fileEmbedLabel, mathRenderingEnabled]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
@@ -484,9 +494,24 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
                   {
                     text: gt("Cite", { $context: "verb, quote selected text" }),
                     icon: "quote.bubble",
-                    onPress: ({ text }) => props.onCiteText?.(text),
+                    onPress: ({ text }) =>
+                      props.onCiteText?.(
+                        hasInjectedEmphasis ? text.replaceAll("\u200B", "") : text,
+                      ),
                   },
                 ]
+              : undefined
+          }
+          onSelectionCopy={
+            hasInjectedEmphasis
+              ? (event: SelectionCopyEvent) => {
+                  const cleaned = cleanSelectionCopyText(event, {
+                    originalMarkdown: props.markdown,
+                    renderedMarkdown: markdown,
+                    hasInjectedEmphasis,
+                  });
+                  if (cleaned !== null) void Clipboard.setStringAsync(cleaned).catch(() => {});
+                }
               : undefined
           }
           selectionClipboard={selectionClipboard}

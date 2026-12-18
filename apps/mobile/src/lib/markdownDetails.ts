@@ -1,10 +1,13 @@
-import type { RootContent } from "mdast";
+import type { PhrasingContent, RootContent } from "mdast";
 import { unified } from "unified";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
+import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
 
-import { decodeHtmlEntities, markdownHtmlTags, splitLeadingBom } from "./markdownDocument";
+import { markdownHtmlTags, splitLeadingBom } from "./markdownDocument";
 
 export type MarkdownDetailsSegment =
   | { readonly kind: "markdown"; readonly markdown: string; readonly sourceOffset: number }
@@ -19,8 +22,36 @@ export type MarkdownDetailsSegment =
 type OpenFold = { start: number; openTagEnd: number; open: boolean };
 
 const parser = unified().use(remarkParse);
+const summaryParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkCjkFriendlyGfmStrikethrough)
+  .freeze();
 const DETAILS_TAG = /^<(\/?)details\b/i;
 const SUMMARY = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
+const SUMMARY_INLINE_PREFIX = "\uE000 ";
+
+function summaryPlainText(node: RootContent | PhrasingContent): string {
+  if (node.type === "break") return " ";
+  if (node.type === "text" || node.type === "inlineCode") return node.value;
+  if (node.type === "image" || node.type === "imageReference") return node.alt ?? "";
+  if ("children" in node) return node.children.map(summaryPlainText).join("");
+  return "";
+}
+
+function extractSummaryLabel(rawSummary: string): string {
+  const collapsed = rawSummary.replace(/\s+/g, " ").trim();
+  if (!collapsed) return "";
+  // Leading non-block prefix keeps markers like `1. ` or `- ` inline instead of turning into lists.
+  const text = summaryParser
+    .parse(`${SUMMARY_INLINE_PREFIX}${collapsed}`)
+    .children.map(summaryPlainText)
+    .join(" ");
+  return (
+    text.startsWith(SUMMARY_INLINE_PREFIX) ? text.slice(SUMMARY_INLINE_PREFIX.length) : text
+  ).trim();
+}
 
 /**
  * Splits top-level `<details>` blocks out of chat Markdown so they can render as folds.
@@ -89,7 +120,7 @@ export function splitMarkdownDetails(
     let body = markdown.slice(fold.openTagEnd, fold.end - fold.closeTagLength);
     const summary = SUMMARY.exec(body);
     if (summary) body = body.slice(summary[0].length);
-    const label = summary ? decodeHtmlEntities(summary[1]!.replace(/<[^>]*>/g, "")).trim() : "";
+    const label = summary ? extractSummaryLabel(summary[1]!) : "";
     segments.push({
       kind: "details",
       summary:

@@ -1,7 +1,16 @@
+import type { PhrasingContent, RootContent } from "mdast";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
+import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-const planParser = unified().use(remarkParse).freeze();
+const planParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkCjkFriendlyGfmStrikethrough)
+  .freeze();
 
 function headingText(line: string): string | null {
   const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/s);
@@ -10,19 +19,22 @@ function headingText(line: string): string | null {
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
 }
 
+function headingPlainText(node: RootContent | PhrasingContent): string {
+  if (node.type === "break") return " ";
+  if (node.type === "text" || node.type === "inlineCode") return node.value;
+  if (node.type === "image" || node.type === "imageReference") return node.alt ?? "";
+  if ("children" in node) return node.children.map(headingPlainText).join("");
+  return "";
+}
+
 function* planHeadings(lines: readonly string[]) {
   for (const node of planParser.parse(lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
     const end = node.position.end.line - 1;
-    const heading =
-      end > index
-        ? lines
-            .slice(index, end)
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .join(" ")
-        : headingText(lines[index] ?? "");
+    const heading = headingPlainText(node)
+      .replace(/[ \t]*(?:\r\n?|\n)[ \t]*/g, " ")
+      .trim();
     if (heading) yield { index, end, text: heading };
   }
 }

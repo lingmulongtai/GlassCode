@@ -120,6 +120,20 @@ describe("splitMarkdownDetails", () => {
       splitMarkdownDetails('<details title="is open">\n<summary>Plan</summary>\n</details>'),
     ).toMatchObject([{ kind: "details", open: false }]);
   });
+
+  it("strips inline Markdown emphasis and code markers from summary labels", () => {
+    for (const [summary, expected] of [
+      ["**Details**", "Details"],
+      ["**重要：**詳細", "重要：詳細"],
+      ["1. **Step one** (`src/app.ts`)", "1. Step one (src/app.ts)"],
+      ["See *notes* and ~~old~~ [docs](https://example.com)", "See notes and old docs"],
+      ["foo_bar_baz and a * b", "foo_bar_baz and a * b"],
+    ] as const) {
+      expect(
+        splitMarkdownDetails(`<details>\n<summary>${summary}</summary>\n\nBody\n\n</details>`),
+      ).toMatchObject([{ kind: "details", summary: expected }]);
+    }
+  });
 });
 
 describe("withReferenceDefinitions", () => {
