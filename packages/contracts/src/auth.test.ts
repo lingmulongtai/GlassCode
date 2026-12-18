@@ -74,6 +74,24 @@ describe("authorization grants", () => {
     expect(sessionGrantsScope(session, "settings:write")).toBe(false);
   });
 
+  it("drops unknown scopes in session responses while preserving known scopes", () => {
+    const decodeAuthSessionState = Schema.decodeUnknownSync(AuthSessionState);
+
+    const session = decodeAuthSessionState({
+      authenticated: true,
+      auth: {
+        policy: "remote-reachable",
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "session",
+      },
+      scopes: ["orchestration:read", "future:scope", "orchestration:operate"],
+    });
+    expect(session.scopes).toEqual(["orchestration:read", "orchestration:operate"]);
+    expect(sessionGrantsScope(session, "orchestration:operate")).toBe(true);
+    expect(sessionGrantsScope(session, "access:write")).toBe(false);
+  });
+
   it.each([
     {
       label: "exact permissions over the legacy presentation",

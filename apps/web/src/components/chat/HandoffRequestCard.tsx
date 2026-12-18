@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
@@ -26,8 +27,9 @@ import { useRef, useState } from "react";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
-import { useEnvironmentsWithScope } from "~/state/session";
-import { canMoveThreadsAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
+import { serverEnvironment } from "~/state/server";
+import { useEnvironmentScopeDenied, useEnvironmentsWithScope } from "~/state/session";
+import { linkedEnvironmentsStatusAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -70,15 +72,42 @@ function PendingHandoffRequest(props: {
   const gt = useGT();
   const m = useMessages();
   const { item } = props;
-  const canMove = useAtomValue(canMoveThreadsAtom(props.environmentId));
-  const targets = useEnvironmentQuery(
-    threadHandoffEnvironment.options({
-      environmentId: props.environmentId,
-      input: { threadId: item.threadId },
-    }),
+  const canStart = useAtomValue(threadHandoffEnvironment.start.permissionAtom(props.environmentId));
+  const canCancel = useAtomValue(
+    threadHandoffEnvironment.cancel.permissionAtom(props.environmentId),
+  );
+  const operateDenied = useEnvironmentScopeDenied(
+    props.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const linksStatus = useAtomValue(linkedEnvironmentsStatusAtom(props.environmentId));
+  const canUpdateSettings = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(props.environmentId),
+  );
+  const canEnableLinks = canUpdateSettings && !linksStatus.managed;
+  const canMove = !operateDenied && canStart && linksStatus.enabled;
+  const linksDisabled =
+    !operateDenied &&
+    canStart &&
+    linksStatus.loaded &&
+    linksStatus.supported &&
+    !linksStatus.enabled;
+  const checkingPermissions = !operateDenied && (!canStart || !canCancel);
+  const optionsAtom = threadHandoffEnvironment.options({
+    environmentId: props.environmentId,
+    input: { threadId: item.threadId },
+  });
+  const targets = useEnvironmentQuery(linksStatus.enabled ? optionsAtom : null);
+  const refreshTargets = useAtomRefresh(optionsAtom);
+  const refreshLinks = useAtomRefresh(
+    peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "enable linked environments",
+    reportFailure: false,
+  });
   const link = useAtomCommand(peerLinkEnvironment.link, {
     // The failure cause holds the request, and with it the code; keep it out of the console.
     reportFailure: false,
@@ -90,14 +119,17 @@ function PendingHandoffRequest(props: {
   const [error, setError] = useState<string | null>(null);
   // Two clicks can land before a render.
   const inFlight = useRef(false);
-  const options = targets.data?.options ?? [];
+  const options = linksStatus.enabled ? (targets.data?.options ?? []) : [];
   // Machines this client is connected to and may link the thread's environment to itself.
-  const candidates = handoffLinkCandidates(useLinkableMachines(props.environmentId, true));
+  const candidates = handoffLinkCandidates(
+    useLinkableMachines(props.environmentId, linksStatus.enabled),
+  );
   const mayLink = useEnvironmentsWithScope(candidates, AuthAccessWriteScope);
   // Linking is changed on this thread's machine too, which this session may not be allowed to.
   const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
   const linkable = candidates.filter(
     (machine) =>
+      linksStatus.enabled &&
       targets.data !== null &&
       mayLinkHere &&
       mayLink.has(machine.environmentId) &&
@@ -189,6 +221,30 @@ function PendingHandoffRequest(props: {
     else if (chosen !== undefined) void answer(() => move(chosen.environmentId, projectId));
   };
 
+  const enableLinks = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    const result = await updateSettings({
+      environmentId: props.environmentId,
+      input: { patch: { linkedEnvironmentsEnabled: true } },
+    }).finally(() => {
+      inFlight.current = false;
+      setSubmitting(false);
+    });
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error ? failure.message : gt("Could not enable Linked environments."),
+      );
+      return;
+    }
+    refreshTargets();
+    refreshLinks();
+  };
+
   return (
     <section
       data-v2-item-type={item.type}
@@ -201,46 +257,60 @@ function PendingHandoffRequest(props: {
           <T>Move this thread to another machine?</T>
         </h3>
         <p className="text-xs text-muted-foreground">
-          <T>
-            It moves with its conversation and its code, uncommitted changes included. This copy
-            becomes read-only.
-          </T>
+          {linksDisabled ? (
+            canEnableLinks ? (
+              gt(
+                "Linked environments is turned off on this machine. Turn it on to move this thread.",
+              )
+            ) : (
+              gt(
+                "Linked environments is turned off on this machine. Turn it on in Settings → Labs to move threads.",
+              )
+            )
+          ) : (
+            <T>
+              It moves with its conversation and its code, uncommitted changes included. This copy
+              becomes read-only.
+            </T>
+          )}
         </p>
       </div>
-      <Select
-        value={target?.environmentId ?? null}
-        disabled={disabled || (options.length === 0 && linkable.length === 0)}
-        onValueChange={(value) => {
-          if (value) setPicked(value);
-        }}
-      >
-        <SelectTrigger size="sm" aria-label={gt("Machine to continue on")}>
-          <SelectValue>
-            {target?.label ??
-              (targets.data === null && targets.error === null
-                ? gt("Asking linked machines…")
-                : gt("Choose a machine"))}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectPopup alignItemWithTrigger={false}>
-          {options.map((option) => (
-            <SelectItem
-              key={option.environmentId}
-              value={option.environmentId}
-              disabled={option.reason !== null && !option.projectSelectionRequired}
-            >
-              {option.reason === null || option.projectSelectionRequired
-                ? option.label
-                : `${option.label}: ${option.reason}`}
-            </SelectItem>
-          ))}
-          {linkable.map((machine) => (
-            <SelectItem key={machine.environmentId} value={machine.environmentId}>
-              {gt("{machine} (not linked yet)", { machine: machine.label })}
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
+      {linksDisabled ? null : (
+        <Select
+          value={target?.environmentId ?? null}
+          disabled={disabled || (options.length === 0 && linkable.length === 0)}
+          onValueChange={(value) => {
+            if (value) setPicked(value);
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt("Machine to continue on")}>
+            <SelectValue>
+              {target?.label ??
+                (targets.data === null && targets.error === null
+                  ? gt("Asking linked machines…")
+                  : gt("Choose a machine"))}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup alignItemWithTrigger={false}>
+            {options.map((option) => (
+              <SelectItem
+                key={option.environmentId}
+                value={option.environmentId}
+                disabled={option.reason !== null && !option.projectSelectionRequired}
+              >
+                {option.reason === null || option.projectSelectionRequired
+                  ? option.label
+                  : `${option.label}: ${option.reason}`}
+              </SelectItem>
+            ))}
+            {linkable.map((machine) => (
+              <SelectItem key={machine.environmentId} value={machine.environmentId}>
+                {gt("{machine} (not linked yet)", { machine: machine.label })}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      )}
       {toLink !== undefined ? (
         <div className="flex min-w-0 flex-col gap-2">
           <p className="text-xs text-muted-foreground">
@@ -262,17 +332,19 @@ function PendingHandoffRequest(props: {
         <p role="alert" className="text-xs text-destructive">
           {error ?? targets.error}
         </p>
-      ) : !canMove ? (
+      ) : operateDenied ? (
         <p className="text-xs text-muted-foreground">
           <T>Only someone who can run agents on this machine can move it or decline.</T>
         </p>
+      ) : checkingPermissions ? (
+        <p className="text-xs text-muted-foreground">{gt("Checking permissions…")}</p>
       ) : null}
       <div className="flex items-center justify-end gap-2">
         <Button
           type="button"
           size="sm"
           variant="ghost-muted"
-          disabled={disabled}
+          disabled={submitting || operateDenied || !canCancel}
           onClick={() =>
             void answer(() =>
               cancel({
@@ -284,27 +356,40 @@ function PendingHandoffRequest(props: {
         >
           <T>Not now</T>
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          disabled={
-            disabled ||
-            target === undefined ||
-            (needsProject && !project.projectId && !project.clone)
-          }
-          onClick={() => {
-            if (project.clone) project.clone(moveToTarget);
-            else moveToTarget(project.projectId ?? suggestedProject);
-          }}
-        >
-          {project.clone ? (
-            gt("Add project and move")
-          ) : toLink === undefined ? (
-            <T>Move</T>
-          ) : (
-            <T>Link and move</T>
-          )}
-        </Button>
+        {linksDisabled ? (
+          canEnableLinks ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={submitting}
+              onClick={() => void enableLinks()}
+            >
+              {gt("Enable Linked environments")}
+            </Button>
+          ) : null
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            disabled={
+              disabled ||
+              target === undefined ||
+              (needsProject && !project.projectId && !project.clone)
+            }
+            onClick={() => {
+              if (project.clone) project.clone(moveToTarget);
+              else moveToTarget(project.projectId ?? suggestedProject);
+            }}
+          >
+            {project.clone ? (
+              gt("Add project and move")
+            ) : toLink === undefined ? (
+              <T>Move</T>
+            ) : (
+              <T>Link and move</T>
+            )}
+          </Button>
+        )}
       </div>
     </section>
   );

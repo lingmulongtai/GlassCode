@@ -85,7 +85,10 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const openLinkedRead = useOpenLinkedThreadRead();
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   const canMove = useCanMoveThreads(thread.environmentId);
-  // Adopting is local to this machine, so it does not need linked environments switched on.
+  // Cancelling or adopting is local to this machine, so it does not need linked environments switched on.
+  const canCancel = useAtomValue(
+    threadHandoffEnvironment.cancel.permissionAtom(thread.environmentId),
+  );
   const canAdopt = useAtomValue(
     threadHandoffEnvironment.adopt.permissionAtom(thread.environmentId),
   );
@@ -198,7 +201,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           label={gt("Keep it here")}
           size="compact"
           loading={cancelling}
-          disabled={!canMove}
+          disabled={!canCancel}
           onPress={() => void keepHere()}
         />
       ) : handoff.state === "departed" ? (

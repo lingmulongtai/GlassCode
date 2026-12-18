@@ -17,6 +17,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
+  EnvironmentAuthInvalidError,
   ThreadId,
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -36,12 +37,16 @@ import { createCommandPermissions } from "./commandPermissions.ts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "./runtime.ts";
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
+import {
+  RemoteEnvironmentAuthFetchError,
+  RemoteEnvironmentAuthUndeclaredStatusError,
+} from "../rpc/http.ts";
 
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
 }));
 const sessions = Atom.family((_id: EnvironmentId) =>
-  Atom.make<AsyncResult.AsyncResult<AuthSessionState, string>>(AsyncResult.initial()),
+  Atom.make<AsyncResult.AsyncResult<AuthSessionState, unknown>>(AsyncResult.initial()),
 );
 const env = EnvironmentId.make("target");
 const other = EnvironmentId.make("other");
@@ -284,6 +289,7 @@ describe("command permissions", () => {
       Effect.gen(function* () {
         const registry = yield* setup;
         registry.set(sessions(env), AsyncResult.failure(Cause.fail("offline")));
+        expect(registry.get(permissions.permissionAtom(env))).toBe(false);
         expect((yield* permissions.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
           "EnvironmentAuthorizationError",
         );
@@ -293,6 +299,49 @@ describe("command permissions", () => {
         );
         registry.set(sessions(env), AsyncResult.waiting(AsyncResult.success(grant(true))));
         yield* permissions.authorize(registry, env);
+      }),
+  );
+  it.effect(
+    "keeps a cached grant across transient SWR revalidation failures but revokes on auth rejection",
+    () =>
+      Effect.gen(function* () {
+        const registry = yield* setup;
+        const cached = Option.some(AsyncResult.success(grant(true)));
+        registry.set(
+          sessions(env),
+          AsyncResult.failure(Cause.fail("network timeout"), { previousSuccess: cached }),
+        );
+        expect(registry.get(permissions.permissionAtom(env))).toBe(true);
+        yield* permissions.authorize(registry, env);
+
+        for (const rejection of [
+          new RemoteEnvironmentAuthUndeclaredStatusError({
+            status: 401,
+            requestUrl: "https://env.test/api/auth/session",
+          }),
+          new RemoteEnvironmentAuthUndeclaredStatusError({
+            status: 403,
+            requestUrl: "https://env.test/api/auth/session",
+          }),
+          new EnvironmentAuthInvalidError({
+            code: "auth_invalid",
+            reason: "invalid_credential",
+            traceId: "trace-1",
+          }),
+          new RemoteEnvironmentAuthFetchError({
+            message: "Unauthorized",
+            cause: { ...grant(true), authenticated: false },
+          }),
+        ]) {
+          registry.set(
+            sessions(env),
+            AsyncResult.failure(Cause.fail(rejection), { previousSuccess: cached }),
+          );
+          expect(registry.get(permissions.permissionAtom(env))).toBe(false);
+          expect((yield* permissions.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
+            "EnvironmentAuthorizationError",
+          );
+        }
       }),
   );
   it("rechecks permission after waiting in a serial command lane", async () => {

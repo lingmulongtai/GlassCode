@@ -40,7 +40,7 @@ import { LINK_ACCESS_CHOICES } from "../threads/LinkRequestCard";
 const NO_MACHINES: ReadonlySet<EnvironmentId> = new Set();
 const NO_OUTCOMES: ReadonlyMap<EnvironmentId, LinkBatchOutcome> = new Map();
 
-/** Offers a batch link from `environmentId` once this app has two other machines saved. */
+/** Offers a batch link from `environmentId` once this app has another machine saved. */
 export function LinkSeveralEnvironmentsAction(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
@@ -50,7 +50,7 @@ export function LinkSeveralEnvironmentsAction(props: {
   const config = useEnvironmentServerConfig(props.environmentId);
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
   const otherMachines = useEnvironments().environments.length - 1;
-  if (!canLink || !offersLinkedEnvironments(config) || otherMachines < 2) return null;
+  if (!canLink || !offersLinkedEnvironments(config) || otherMachines < 1) return null;
   return (
     <View className="mt-3">
       <Button

@@ -231,6 +231,16 @@ export function buildMobileThreadActionMenu(
       ]
     : [];
 
+  const continueElsewhereAction: MenuAction[] = state.canContinueElsewhere
+    ? [
+        {
+          id: "continue-elsewhere",
+          title: resolve(msg("Continue on another machine…")),
+          image: "arrow.left.arrow.right",
+        },
+      ]
+    : [];
+
   const renameAndTitleActions: MenuAction[] = [
     {
       id: "rename",
@@ -253,15 +263,6 @@ export function buildMobileThreadActionMenu(
             id: "share-guest",
             title: resolve(msg("Share with guest")),
             image: "person.badge.plus",
-          },
-        ]
-      : []),
-    ...(state.canContinueElsewhere
-      ? [
-          {
-            id: "continue-elsewhere",
-            title: resolve(msg("Continue on another machine…")),
-            image: "arrow.up.right",
           },
         ]
       : []),
@@ -407,6 +408,7 @@ export function buildMobileThreadActionMenu(
             reorder: reorderActions,
             pin: pinActions,
             secondary: [
+              ...continueElsewhereAction,
               ...renameAndTitleActions,
               ...autoSettleActions,
               ...projectSettingsAction,
@@ -424,6 +426,7 @@ export function buildMobileThreadActionMenu(
             ...snoozeActions,
           ]),
           ...inlineSection("section:manage", [
+            ...continueElsewhereAction,
             ...renameAndTitleActions,
             ...autoSettleActions,
             ...(reorderActions.length > 1

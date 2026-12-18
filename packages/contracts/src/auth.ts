@@ -95,7 +95,7 @@ export function authScopeResponse(scopes: ReadonlyArray<AuthEnvironmentScope>) {
 }
 
 const authScopeResponseFields = {
-  scopes: AuthEnvironmentScopes,
+  scopes: ForwardCompatibleArray(AuthEnvironmentScope),
   permissions: Schema.optionalKey(ForwardCompatibleArray(AuthEnvironmentScope)),
 };
 
@@ -533,7 +533,7 @@ export type AuthCreatePairingCredentialInput = typeof AuthCreatePairingCredentia
 export const AuthSessionState = Schema.Struct({
   authenticated: Schema.Boolean,
   auth: ServerAuthDescriptor,
-  scopes: Schema.optionalKey(AuthEnvironmentScopes),
+  scopes: Schema.optionalKey(authScopeResponseFields.scopes),
   permissions: authScopeResponseFields.permissions,
   sessionMethod: Schema.optionalKey(ServerAuthSessionMethod),
   /** This client's own session, so it can tell what it did from what another client did. */

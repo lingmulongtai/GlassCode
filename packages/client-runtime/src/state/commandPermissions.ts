@@ -7,10 +7,11 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { scopeRequiredError } from "../rpc/client.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
+import { sessionGrantsScopeFromResult } from "./sessionGrants.ts";
 
 function makeCommandPermissions<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -25,12 +26,7 @@ function makeCommandPermissions<R, E>(
         const scopes = scopeKey.split(",").filter(Boolean) as AuthEnvironmentScope[];
         if (scopes.length === 0) return true;
         const result = get(sessions.sessionStateAtom(environmentId));
-        const session = AsyncResult.getOrElse(result, () => null);
-        return (
-          result._tag !== "Failure" &&
-          session !== null &&
-          scopes.every((scope) => sessionGrantsScope(session, scope))
-        );
+        return scopes.every((scope) => sessionGrantsScopeFromResult(result, scope));
       }),
     ),
   );
@@ -54,9 +50,15 @@ function makeCommandPermissions<R, E>(
             Effect.timeoutOption(6_000),
             Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
           );
-          const missing = scopes.find(
-            (scope) => Option.isNone(session) || !sessionGrantsScope(session.value, scope),
-          );
+          if (Option.isSome(session)) {
+            const missing = scopes.find((scope) => !sessionGrantsScope(session.value, scope));
+            if (missing !== undefined) return yield* scopeRequiredError(missing);
+            return;
+          }
+          // Preserve a cached grant across transient non-rejection SWR revalidation failures;
+          // the server stays authoritative on the RPC itself.
+          const current = registry.get(atom);
+          const missing = scopes.find((scope) => !sessionGrantsScopeFromResult(current, scope));
           if (missing !== undefined) return yield* scopeRequiredError(missing);
         }),
       );

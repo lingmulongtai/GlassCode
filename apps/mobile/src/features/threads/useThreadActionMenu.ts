@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
 import type {
@@ -13,12 +14,13 @@ import { useGT, useMessages } from "gt-react-native";
 import { useCallback, useMemo, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { environmentCatalog } from "../../connection/catalog";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
-import { useCanMoveThreads } from "../../state/threadHandoff";
+import { useLinkedEnvironmentsStatus } from "../../state/threadHandoff";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadCanArchive } from "../home/threadArchive";
@@ -85,13 +87,22 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
   const { thread, project } = options;
 
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
-  const canTriageThread = !useEnvironmentScopeDenied(
+  const operateDenied = useEnvironmentScopeDenied(
     thread.environmentId,
     AuthOrchestrationOperateScope,
   );
+  const canTriageThread = !operateDenied;
   const canShareWithGuest = useCanShareWithGuest(thread.environmentId);
+  const linksStatus = useLinkedEnvironmentsStatus(thread.environmentId);
+  const hasMultipleEnvironments = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.entries.size >= 2,
+  );
   const canContinueElsewhere =
-    useCanMoveThreads(thread.environmentId) && threadCanStartHandoff(thread.handoff);
+    threadCanStartHandoff(thread.handoff) &&
+    !operateDenied &&
+    linksStatus.supported &&
+    (linksStatus.enabled || hasMultipleEnvironments);
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
 

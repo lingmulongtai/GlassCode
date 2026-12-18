@@ -81,11 +81,11 @@ describe("buildMobileThreadActionMenu", () => {
       "pin",
       "settle",
       "snooze",
+      "continue-elsewhere",
       "rename",
       "regenerate-title",
       "mark-unread",
       "share-guest",
-      "continue-elsewhere",
       "filter-by-project",
       "turn-into-project",
       "auto-settle",
@@ -94,6 +94,7 @@ describe("buildMobileThreadActionMenu", () => {
       "archive",
       "delete",
     ]);
+    expect(findAction(actions, "continue-elsewhere")?.image).toBe("arrow.left.arrow.right");
 
     expect(findAction(actions, "snooze")?.subactions?.map((a) => a.id)).toEqual([
       "snooze:hour",

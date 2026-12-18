@@ -90,7 +90,10 @@ export function useThreadHandoffBannerItem(
   const canMove = useAtomValue(
     canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
   );
-  // Adopting is local to this machine, so it does not need linked environments switched on.
+  // Cancelling or adopting is local to this machine, so it does not need linked environments switched on.
+  const canCancel = useAtomValue(
+    threadHandoffEnvironment.cancel.permissionAtom(shell?.environmentId ?? null),
+  );
   const canAdopt = useAtomValue(
     threadHandoffEnvironment.adopt.permissionAtom(shell?.environmentId ?? null),
   );
@@ -155,7 +158,7 @@ export function useThreadHandoffBannerItem(
           <Button
             size="xs"
             variant="ghost"
-            disabled={cancelling || !canMove}
+            disabled={cancelling || !canCancel}
             onClick={() => {
               setCancelling(true);
               void cancel({

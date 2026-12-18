@@ -1,6 +1,7 @@
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { createThreadHandoffEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { isManagedSettingPath, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -9,13 +10,40 @@ import { environmentPresentations } from "./presentation";
 
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
+export interface LinkedEnvironmentsStatus {
+  readonly loaded: boolean;
+  readonly supported: boolean;
+  readonly enabled: boolean;
+  readonly managed: boolean;
+}
+
+export const linkedEnvironmentsStatusAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): LinkedEnvironmentsStatus => {
+    const config = get(environmentPresentations.serverConfigsAtom).get(environmentId);
+    const loaded = config !== undefined;
+    const supported = config?.environment.capabilities.peerLinks === true;
+    const enabled = offersLinkedEnvironments(config);
+    const managed = isManagedSettingPath(config?.managedPolicy, "linkedEnvironmentsEnabled");
+    const previous = Option.getOrNull(get.self<LinkedEnvironmentsStatus>());
+    if (
+      previous !== null &&
+      previous.loaded === loaded &&
+      previous.supported === supported &&
+      previous.enabled === enabled &&
+      previous.managed === managed
+    ) {
+      return previous;
+    }
+    return { loaded, supported, enabled, managed };
+  }).pipe(Atom.withLabel(`thread-handoff:linked-status:${environmentId}`)),
+);
+
 /** Whether `environmentId` offers links and this client may move its threads over one. */
 export const canMoveThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
     (get) =>
-      offersLinkedEnvironments(
-        get(environmentPresentations.serverConfigsAtom).get(environmentId),
-      ) && get(threadHandoffEnvironment.start.permissionAtom(environmentId)),
+      get(linkedEnvironmentsStatusAtom(environmentId)).enabled &&
+      get(threadHandoffEnvironment.start.permissionAtom(environmentId)),
   ).pipe(Atom.withLabel(`thread-handoff:available:${environmentId}`)),
 );
 

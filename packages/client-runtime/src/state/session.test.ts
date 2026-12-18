@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,7 +20,11 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
+import {
+  createEnvironmentSessionAtoms,
+  sessionDeniesScope,
+  sessionGrantsScopeFromResult,
+} from "./session.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -149,9 +154,55 @@ describe("environment session state", () => {
       const networkFailure = yield* harness.nextSettled();
       expect(networkFailure._tag).toBe("Failure");
       expect(sessionDeniesScope(networkFailure, "orchestration:operate")).toBe(false);
+      expect(sessionGrantsScopeFromResult(networkFailure, "orchestration:read")).toBe(true);
+      expect(sessionGrantsScopeFromResult(networkFailure, "orchestration:operate")).toBe(false);
 
       yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
-      expect(sessionDeniesScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
+      const rejected = yield* harness.nextSettled();
+      expect(sessionDeniesScope(rejected, "orchestration:read")).toBe(true);
+      expect(sessionGrantsScopeFromResult(rejected, "orchestration:read")).toBe(false);
     }),
   );
+
+  it("drops grants when a failure has no previous success and revokes on 403 or authenticated:false", () => {
+    const previous = Option.some(AsyncResult.success(SESSION));
+    const transient = AsyncResult.failure(
+      Cause.fail(
+        new RpcHttp.RemoteEnvironmentAuthTimeoutError({
+          requestUrl: "https://environment.example.test/api/auth/session",
+          timeoutMs: 6_000,
+        }),
+      ),
+      { previousSuccess: previous },
+    );
+    expect(sessionGrantsScopeFromResult(transient, "orchestration:read")).toBe(true);
+    expect(sessionGrantsScopeFromResult(transient, "orchestration:operate")).toBe(false);
+
+    const coldFailure = AsyncResult.failure<AuthSessionState, Error>(
+      Cause.fail(new Error("offline")),
+    );
+    expect(sessionGrantsScopeFromResult(coldFailure, "orchestration:read")).toBe(false);
+
+    const forbidden = AsyncResult.failure(
+      Cause.fail(
+        new RpcHttp.RemoteEnvironmentAuthUndeclaredStatusError({
+          status: 403,
+          requestUrl: "https://environment.example.test/api/auth/session",
+        }),
+      ),
+      { previousSuccess: previous },
+    );
+    expect(sessionGrantsScopeFromResult(forbidden, "orchestration:read")).toBe(false);
+
+    const expired = AsyncResult.failure(
+      Cause.fail(
+        new RpcHttp.RemoteEnvironmentAuthFetchError({
+          message: "Unauthorized",
+          cause: { ...SESSION, authenticated: false },
+        }),
+      ),
+      { previousSuccess: previous },
+    );
+    expect(sessionGrantsScopeFromResult(expired, "orchestration:read")).toBe(false);
+  });
 });

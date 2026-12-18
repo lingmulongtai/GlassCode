@@ -5,6 +5,7 @@ import {
   type AuthSessionState,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -21,13 +22,17 @@ vi.mock("@effect/atom-react", async () => {
   };
 });
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("@t3tools/client-runtime/state/session", () => ({
-  createEnvironmentSessionAtoms: () => ({
-    sessionStateAtom: Atom.family((_id: EnvironmentId) =>
-      Atom.make(AsyncResult.initial<AuthSessionState, Error>()).pipe(Atom.keepAlive),
-    ),
-  }),
-}));
+vi.mock("@t3tools/client-runtime/state/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@t3tools/client-runtime/state/session")>();
+  return {
+    ...actual,
+    createEnvironmentSessionAtoms: () => ({
+      sessionStateAtom: Atom.family((_id: EnvironmentId) =>
+        Atom.make(AsyncResult.initial<AuthSessionState, Error>()).pipe(Atom.keepAlive),
+      ),
+    }),
+  };
+});
 
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -75,6 +80,14 @@ it("keeps pending and denied environments out of worker grants while retaining v
   expect(useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope)).toEqual(
     new Set([primary, secondary]),
   );
+  appAtomRegistry.set(
+    source(primary),
+    AsyncResult.failure(Cause.fail(new Error("Transient network error")), {
+      previousSuccess: Option.some(AsyncResult.success(session(true))),
+    }),
+  );
+  expect(useEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(true);
+  expect(readEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(true);
   appAtomRegistry.set(source(secondary), AsyncResult.success(session(false)));
   expect(useEnvironmentScope(secondary, AuthOrchestrationOperateScope)).toBe(false);
 });
