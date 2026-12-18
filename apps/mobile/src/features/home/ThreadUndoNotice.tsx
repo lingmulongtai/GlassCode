@@ -4,6 +4,7 @@ import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
 import { useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { Toast } from "../../components/ui/Toast";
 import {
   useDeviceType,
@@ -24,13 +25,16 @@ import {
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
-/** The bottom notice slot: an undo while one is offered, otherwise the machine load pill. */
+const TOP_UNDO_MAX_WIDTH = 380;
+
+/** Top header-dropped undo notification banner paired with the bottom machine load pill slot. */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
   readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
+  const headerTopInset = useGlassHeaderTopInset();
   const notice = useThreadUndoNotice();
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
@@ -86,40 +90,60 @@ export function ThreadUndoNotice(props: {
       : floatingTabsEnabled && keyboardHeight === 0
         ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
+  const top =
+    Platform.OS === "android"
+      ? headerTopInset > 0
+        ? headerTopInset + 4
+        : insets.top + 60
+      : Math.max(insets.top, columnMetrics?.safeArea.top ?? 0) + 6;
   return (
-    <View
-      key={Platform.OS === "android" ? "android-undo-slot" : instance.key}
-      collapsable={false}
-      className="absolute z-[100]"
-      style={{ bottom, ...horizontalInsets }}
-      pointerEvents="box-none"
-    >
+    <>
+      <View
+        key={Platform.OS === "android" ? "android-top-undo-slot" : `top-${instance.key}`}
+        collapsable={false}
+        className="absolute inset-x-4 z-[100] items-center"
+        style={{ top }}
+        pointerEvents="box-none"
+      >
+        <View className="w-full" style={{ maxWidth: TOP_UNDO_MAX_WIDTH }} pointerEvents="box-none">
+          {notice === null ? null : (
+            <Toast
+              key={instance.key}
+              origin="top"
+              compact
+              singleLine
+              message={
+                notice.action === "Settled"
+                  ? gt("Settled thread")
+                  : notice.action === "Snoozed"
+                    ? gt("Snoozed thread")
+                    : gt("Unpinned thread")
+              }
+              action={{
+                label: gt("Undo"),
+                onPress: () => {
+                  void notice.undo();
+                },
+              }}
+              dismissMode="swipe"
+              onDismiss={() => {
+                // A newer action can replace the notice while the swipe is animating out.
+                if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
+              }}
+            />
+          )}
+        </View>
+      </View>
       {notice === null ? (
-        <HostPressurePill onOpenThread={props.onOpenThread} />
-      ) : (
-        <Toast
-          key={instance.key}
-          origin="bottom"
-          message={
-            notice.action === "Settled"
-              ? gt("Settled thread")
-              : notice.action === "Snoozed"
-                ? gt("Snoozed thread")
-                : gt("Unpinned thread")
-          }
-          action={{
-            label: gt("Undo"),
-            onPress: () => {
-              void notice.undo();
-            },
-          }}
-          dismissMode="swipe"
-          onDismiss={() => {
-            // A newer action can replace the notice while the swipe is animating out.
-            if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
-          }}
-        />
-      )}
-    </View>
+        <View
+          collapsable={false}
+          className="absolute z-[100]"
+          style={{ bottom, ...horizontalInsets }}
+          pointerEvents="box-none"
+        >
+          <HostPressurePill onOpenThread={props.onOpenThread} />
+        </View>
+      ) : null}
+    </>
   );
 }

@@ -6,9 +6,11 @@ import {
   ANDROID_TOAST_EXIT_SPRING,
   ANDROID_TOAST_MAX_VELOCITY,
   clampToastReleaseVelocity,
+  clampTopToastDragY,
   computeAndroidToastClippedExit,
   computeAndroidToastEnterOffsetY,
   shouldDismissToastSwipe,
+  shouldDismissTopToastSwipeUp,
   shouldSkipVerticalToastExit,
   toastSwipeDismissTarget,
 } from "./toastMotion.android";
@@ -75,5 +77,19 @@ describe("toastMotion.android", () => {
     // Horizontal swipe dismiss skips redundant vertical retreat.
     expect(shouldSkipVerticalToastExit({ swipeTranslationX: 280, width: 320 })).toBe(true);
     expect(shouldSkipVerticalToastExit({ swipeTranslationX: 20, width: 320 })).toBe(false);
+  });
+
+  it("supports upward swipe-to-dismiss and damped downward pull for top-origin banners", () => {
+    expect(clampTopToastDragY(-32)).toBe(-32);
+    expect(clampTopToastDragY(20)).toBe(4);
+    expect(clampTopToastDragY(100)).toBe(10);
+    expect(clampTopToastDragY(Number.NaN)).toBe(0);
+
+    expect(shouldDismissTopToastSwipeUp({ translationY: -22, velocityY: 0 })).toBe(true);
+    expect(shouldDismissTopToastSwipeUp({ translationY: -8, velocityY: -500 })).toBe(true);
+    expect(shouldDismissTopToastSwipeUp({ translationY: -10, velocityY: -100 })).toBe(false);
+    expect(
+      shouldDismissTopToastSwipeUp({ translationY: -40, velocityY: -900, canceled: true }),
+    ).toBe(false);
   });
 });

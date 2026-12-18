@@ -32,6 +32,7 @@ import { AppText } from "./AppText";
 import { Button } from "./Button";
 import { GlassSurface } from "./GlassSurface";
 import {
+  ANDROID_TOAST_EDGE_OFFSET,
   ANDROID_TOAST_ENTER_SPRING,
   ANDROID_TOAST_EXIT_FADE_DURATION_MS,
   ANDROID_TOAST_EXIT_SPRING,
@@ -41,9 +42,11 @@ import {
   ANDROID_TOAST_SWIPE_SPRING,
   type AndroidToastOrigin,
   clampToastReleaseVelocity,
+  clampTopToastDragY,
   computeAndroidToastClippedExit,
   computeAndroidToastEnterOffsetY,
   shouldDismissToastSwipe,
+  shouldDismissTopToastSwipeUp,
   shouldSkipVerticalToastExit,
   toastSwipeDismissTarget,
 } from "./toastMotion.android";
@@ -56,6 +59,7 @@ export type ToastProps = {
   readonly message: string;
   readonly description?: string;
   readonly singleLine?: boolean;
+  readonly compact?: boolean;
   readonly tone?: "default" | "success" | "warning" | "danger";
   readonly busy?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
@@ -89,7 +93,8 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   const { fontScale } = useWindowDimensions();
   const { colorScheme } = useControlTheme();
   const isAndroid = Platform.OS === "android";
-  const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_SHAPE.toast;
+  const compact = props.compact === true;
+  const borderRadius = Platform.OS === "ios" || compact ? 28 : MOBILE_SHAPE.toast;
   // Explicit single-line notices reserve the action's width and truncate the text.
   const inlineAction = props.singleLine || (!props.description && fontScale < 1.5);
   const message =
@@ -100,7 +105,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
     <Button
       label={props.action.label}
       onPress={props.action.onPress}
-      size={Platform.OS === "ios" ? "compact" : "default"}
+      size={Platform.OS === "ios" || compact ? "compact" : "default"}
     />
   ) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the toast message to VoiceOver through AccessibilityInfo
@@ -124,15 +129,23 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       forceNested={isAndroid ? false : undefined}
       chrome={Platform.OS === "ios" && colorScheme === "dark" ? "none" : undefined}
       tintColor={Platform.OS === "ios" ? null : undefined}
-      className={Platform.OS === "ios" ? "bg-transparent p-2" : "p-3"}
+      className={
+        compact
+          ? Platform.OS === "ios"
+            ? "bg-transparent py-1.5 pl-4 pr-1.5"
+            : "py-1.5 pl-3.5 pr-1.5"
+          : Platform.OS === "ios"
+            ? "bg-transparent p-2"
+            : "p-3"
+      }
       style={{ borderRadius }}
     >
       <View
         className={cn(
-          "flex-row items-center gap-3",
+          compact ? "flex-row items-center gap-2.5" : "flex-row items-center gap-3",
           // Match the leading inset to the action label's, which sits inside the button's padding.
-          Platform.OS === "ios" && inlineAction && action && "pl-5",
-          Platform.OS === "ios" && props.onExpandedChange && "pl-3",
+          !compact && Platform.OS === "ios" && inlineAction && action && "pl-5",
+          !compact && Platform.OS === "ios" && props.onExpandedChange && "pl-3",
         )}
       >
         {props.busy ? (
@@ -144,7 +157,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
                 ? "exclamationmark.triangle"
                 : "checkmark.circle"
             }
-            size={20}
+            size={compact ? 18 : 20}
             tintColorClassName={
               props.tone === "danger"
                 ? "accent-danger-foreground"
@@ -346,8 +359,12 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
   const origin: AndroidToastOrigin = props.origin ?? "bottom";
   const { onDismiss } = props;
   const translation = useSharedValue(0);
+  const translationY = useSharedValue(0);
   const dragStartX = useSharedValue(0);
+  const dragStartY = useSharedValue(0);
+  const dragAxis = useSharedValue(0);
   const width = useSharedValue(0);
+  const height = useSharedValue(0);
   const swipeDismissed = useSharedValue(false);
 
   // UIKit can skip glass on a moving host; remount the surface after entry on iOS only.
@@ -383,8 +400,9 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
         },
       };
     }
+    const enterOffset = origin === "top" ? -(values.targetHeight + 12) : values.targetHeight + 12;
     return {
-      initialValues: { originY: values.targetOriginY + values.targetHeight + 12 },
+      initialValues: { originY: values.targetOriginY + enterOffset },
       animations: { originY: withTiming(values.targetOriginY, ENTER_TIMING) },
       callback: (finished: boolean) => {
         if (finished) runOnJS(finishEntering)();
@@ -463,26 +481,44 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
       },
     };
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animations on unmount
   useLayoutEffect(
     () => () => {
       cancelAnimation(translation);
+      cancelAnimation(translationY);
     },
-    [translation],
+    [translation, translationY],
   );
   const gesture = usePanGesture({
     activeOffsetX: [-10, 10],
-    failOffsetY: [-12, 12],
+    activeOffsetY: origin === "top" ? [-8, 12] : undefined,
+    failOffsetY: origin === "top" ? undefined : [-12, 12],
     onActivate: () => {
       "worklet";
+      cancelAnimation(translation);
+      cancelAnimation(translationY);
+      dragStartX.set(translation.get());
+      dragStartY.set(translationY.get());
+      dragAxis.set(0);
       if (isAndroid) {
-        cancelAnimation(translation);
-        dragStartX.set(translation.get());
         runOnJS(pulseToastBackdrop)(520);
       }
     },
     onUpdate: (event) => {
       "worklet";
+      if (origin === "top") {
+        if (dragAxis.get() === 0) {
+          if (Math.abs(event.translationY) > Math.abs(event.translationX) + 2) {
+            dragAxis.set(2);
+          } else if (Math.abs(event.translationX) > 4) {
+            dragAxis.set(1);
+          }
+        }
+        if (dragAxis.get() === 2) {
+          translationY.set(clampTopToastDragY(dragStartY.get() + event.translationY));
+          return;
+        }
+      }
       if (isAndroid) {
         translation.set(dragStartX.get() + event.translationX);
       } else {
@@ -491,6 +527,77 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
     },
     onDeactivate: (event) => {
       "worklet";
+      if (origin === "top" && dragAxis.get() === 2) {
+        const currentY = translationY.get();
+        const shouldDismissUp = shouldDismissTopToastSwipeUp({
+          translationY: currentY,
+          velocityY: event.velocityY,
+          canceled: event.canceled,
+        });
+        if (isAndroid) {
+          runOnJS(pulseToastBackdrop)(420);
+        }
+        if (shouldDismissUp) {
+          const upTarget = -((height.value > 0 ? height.value : 56) + ANDROID_TOAST_EDGE_OFFSET);
+          const finishUp = (finished?: boolean) => {
+            "worklet";
+            if (finished) {
+              swipeDismissed.set(true);
+              runOnJS(onDismiss)();
+            }
+          };
+          if (isAndroid && !reduceMotionSv.get()) {
+            translationY.set(
+              withSpring(
+                upTarget,
+                {
+                  ...ANDROID_TOAST_SWIPE_SPRING,
+                  velocity: clampToastReleaseVelocity(event.velocityY),
+                  overshootClamping: true,
+                  reduceMotion: ReduceMotion.Never,
+                },
+                finishUp,
+              ),
+            );
+          } else {
+            translationY.set(
+              withTiming(
+                upTarget,
+                isAndroid
+                  ? {
+                      duration: ANDROID_TOAST_REDUCED_EXIT_DURATION_MS,
+                      easing: Easing.out(Easing.quad),
+                      reduceMotion: ReduceMotion.Never,
+                    }
+                  : SWIPE_TIMING,
+                finishUp,
+              ),
+            );
+          }
+        } else if (isAndroid && !reduceMotionSv.get()) {
+          translationY.set(
+            withSpring(0, {
+              ...ANDROID_TOAST_SWIPE_SPRING,
+              velocity: clampToastReleaseVelocity(event.velocityY),
+              reduceMotion: ReduceMotion.Never,
+            }),
+          );
+        } else {
+          translationY.set(
+            withTiming(
+              0,
+              isAndroid
+                ? {
+                    duration: ANDROID_TOAST_REDUCED_EXIT_DURATION_MS,
+                    easing: Easing.out(Easing.quad),
+                    reduceMotion: ReduceMotion.Never,
+                  }
+                : SWIPE_TIMING,
+            ),
+          );
+        }
+        return;
+      }
       if (isAndroid) {
         const currentTranslation = translation.get();
         const shouldDismiss = shouldDismissToastSwipe({
@@ -579,16 +686,17 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
     },
   });
   const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: translation.value }],
+    transform: [{ translateX: translation.value }, { translateY: translationY.value }],
   }));
   return (
     <Animated.View
-      className={Platform.OS === "android" ? "overflow-hidden" : undefined}
+      className={Platform.OS === "android" || origin === "top" ? "overflow-hidden" : undefined}
       pointerEvents="box-none"
       exiting={Platform.OS === "android" ? androidToastExiting : TOAST_EXITING}
       onAccessibilityEscape={onDismiss}
       onLayout={(event) => {
         width.set(event.nativeEvent.layout.width);
+        height.set(event.nativeEvent.layout.height);
       }}
     >
       <GestureDetector gesture={gesture}>

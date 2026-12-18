@@ -5,6 +5,8 @@ export const ANDROID_TOAST_DISMISS_DISTANCE_RATIO = 0.25;
 export const ANDROID_TOAST_DISMISS_VELOCITY = 700;
 export const ANDROID_TOAST_FLICK_VELOCITY = 1_100;
 export const ANDROID_TOAST_MAX_VELOCITY = 4_800;
+export const ANDROID_TOAST_UP_DISMISS_DISTANCE = 20;
+export const ANDROID_TOAST_UP_DISMISS_VELOCITY = -450;
 
 export const ANDROID_TOAST_ENTER_SPRING = {
   damping: 24,
@@ -138,4 +140,27 @@ export function toastSwipeDismissTarget(input: {
       : input.translationX || input.velocityX;
   const direction = basis < 0 ? -1 : 1;
   return direction * (width + 28);
+}
+
+/** Rubber-bands downward pull while letting a top-origin toast glide freely upward toward the header. */
+export function clampTopToastDragY(translationY: number): number {
+  "worklet";
+  if (!Number.isFinite(translationY)) return 0;
+  if (translationY <= 0) return translationY;
+  return Math.min(10, translationY * 0.2);
+}
+
+export function shouldDismissTopToastSwipeUp(input: {
+  readonly translationY: number;
+  readonly velocityY: number;
+  readonly canceled?: boolean;
+}): boolean {
+  "worklet";
+  if (input.canceled) return false;
+  const translation = Number.isFinite(input.translationY) ? input.translationY : 0;
+  const velocity = Number.isFinite(input.velocityY) ? input.velocityY : 0;
+  return (
+    translation <= -ANDROID_TOAST_UP_DISMISS_DISTANCE ||
+    velocity <= ANDROID_TOAST_UP_DISMISS_VELOCITY
+  );
 }
