@@ -95,6 +95,9 @@ vi.mock("../../components/ui/AppBar", () => ({
 vi.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 }));
 vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: stub }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: stub }));
+vi.mock("../../components/ui/ScreenContent", () => ({
+  ScreenContent: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
 vi.mock("../../components/LoadingScreen", () => ({ LoadingScreen: stub }));
 vi.mock("../../lib/attachmentDocument", () => ({
   attachmentTextAtom: () => null,

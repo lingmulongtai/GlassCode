@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { NavigationRouteContext } from "@react-navigation/native";
+import { NavigationRouteContext, usePreventRemoveContext } from "@react-navigation/native";
 import {
   memo,
   useCallback,
@@ -10,7 +10,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { I18nManager, StyleSheet, View } from "react-native";
+import { Freeze } from "react-freeze";
+import { I18nManager, Keyboard, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -40,6 +41,11 @@ import { rootNavigationRef } from "../../lib/rootNavigation";
 import { pulseNativeGlassBackdrop, T3GlassBackdropScopeView } from "../../native/T3LiquidGlass";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { isLaunchSplashHidden, subscribeLaunchSplashHidden } from "../home/home-launch-splash";
+import {
+  recordHomeFocus,
+  recordHomeTransitionEnd,
+  recordHomeTransitionStart,
+} from "../home/home-route-visibility";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { WORKSPACE_PANE_SPRING } from "../layout/workspace-pane-animation";
 import { WorkspacePaneDivider } from "../layout/workspace-pane-divider";
@@ -55,6 +61,7 @@ import { WorkspaceEmptyDetail } from "../layout/WorkspaceEmptyDetail";
 import {
   SettingsStackEntryActivityContext,
   useAndroidSettingsStack,
+  usesStationaryCompactWorkspaceHeader,
   type AndroidSettingsStackEntry,
 } from "./android-settings-stack-context";
 import { SettingsListScreen } from "./SettingsRouteScreen";
@@ -62,6 +69,9 @@ import { isSettingsRoute } from "./settings-navigation";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 const SETTINGS_LIST_ROUTE = { key: "settings-sidebar", name: "Settings" };
+const STACK_SLIDE_DURATION_MS = 270;
+const STACK_SNAP_DURATION_MS = 240;
+const STACK_SLIDE_EASING = Easing.bezier(0.22, 1, 0.36, 1);
 
 const MemoWarmedSettingsSidebar = memo(function WarmedSettingsSidebar(props: {
   readonly route: { readonly key: string; readonly name: string };
@@ -84,27 +94,22 @@ function pulseSettingsBackdrop(durationMs: number) {
   pulseNativeGlassBackdrop(durationMs);
 }
 
+function notifyHomeReappearing() {
+  recordHomeTransitionStart(false);
+}
+
+function dismissKeyboardAndGoBack() {
+  Keyboard.dismiss();
+  if (rootNavigationRef.canGoBack()) {
+    rootNavigationRef.goBack();
+  }
+}
+
 function sameEntryKeys(
   a: readonly AndroidSettingsStackEntry[],
   b: readonly AndroidSettingsStackEntry[],
 ): boolean {
   return a.length === b.length && a.every((entry, index) => entry.key === b[index]?.key);
-}
-
-// Search pickers draw their own bar with the search field; the shared bar would cover it.
-const SETTINGS_SEARCH_PICKER_ROUTES = new Set([
-  "SettingsVoiceModels",
-  "SettingsDeviceVoiceModels",
-  "SettingsVoiceCleanupModel",
-  "SettingsChatDefaultModel",
-]);
-
-function usesStationaryCompactWorkspaceHeader(routeName: string): boolean {
-  return (
-    isSettingsRoute(routeName) &&
-    routeName !== "SettingsLegal" &&
-    !SETTINGS_SEARCH_PICKER_ROUTES.has(routeName)
-  );
 }
 
 function SettingsStackSlideSlot({
@@ -152,58 +157,94 @@ function SettingsStackSlideSlot({
   );
 }
 
-function AndroidSettingsStackStage(props: {
+function AndroidSettingsStackStage({
+  base,
+  entries,
+  swipeBackEnabled,
+  settingsEntryInsets,
+  floatingTabs,
+}: {
   readonly base?: ReactNode;
   readonly entries: readonly AndroidSettingsStackEntry[];
   readonly swipeBackEnabled: boolean;
-  readonly entryInsets?: ReturnType<typeof useSafeAreaInsets>;
+  readonly settingsEntryInsets?: ReturnType<typeof useSafeAreaInsets>;
+  readonly floatingTabs?: ReactNode;
 }) {
-  const hasBase = props.base !== undefined;
+  const hasBase = base !== undefined;
   const depthOffset = hasBase ? 1 : 0;
-  const targetDepth = hasBase ? props.entries.length : Math.max(0, props.entries.length - 1);
+  const targetDepth = hasBase ? entries.length : Math.max(0, entries.length - 1);
   const glass = useOptionalLiquidGlass();
   const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
   const isRtl = I18nManager.isRTL;
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const isScreenFocused = useOptionalScreenFocused();
+  const { preventedRoutes } = usePreventRemoveContext();
 
   const [snapshot, setSnapshot] = useState<{
     readonly entries: readonly AndroidSettingsStackEntry[];
     readonly exiting: readonly AndroidSettingsStackEntry[];
-  }>(() => ({ entries: props.entries, exiting: [] }));
+  }>(() => ({ entries, exiting: [] }));
 
-  if (!sameEntryKeys(snapshot.entries, props.entries)) {
+  if (!sameEntryKeys(snapshot.entries, entries)) {
     const isPop =
-      props.entries.length < snapshot.entries.length &&
-      props.entries.every((entry, index) => snapshot.entries[index]?.key === entry.key);
-    setSnapshot({
-      entries: props.entries,
-      exiting: isPop ? snapshot.entries.slice(props.entries.length) : [],
-    });
+      entries.length < snapshot.entries.length &&
+      entries.every((entry, index) => snapshot.entries[index]?.key === entry.key);
+    const dropped = isPop ? snapshot.entries.slice(entries.length) : [];
+    // On multi-pop resets, retain only the topmost visible screen so intermediate routes never flash.
+    const exiting = dropped.length > 1 ? [dropped.at(-1)!] : dropped;
+    setSnapshot({ entries, exiting });
   }
 
-  const displayEntries =
-    snapshot.exiting.length > 0 ? [...props.entries, ...snapshot.exiting] : props.entries;
+  const displayEntries = snapshot.exiting.length > 0 ? [...entries, ...snapshot.exiting] : entries;
 
+  const [settledDepth, setSettledDepth] = useState(targetDepth);
+  const previousTargetDepthRef = useRef(targetDepth);
   const widthSv = useSharedValue(0);
   const depthSv = useSharedValue(targetDepth);
   const dragStartDepthSv = useSharedValue(targetDepth);
   const pendingDepthSv = useSharedValue(-1);
   const targetDepthSv = useSharedValue(targetDepth);
 
-  const [finishPopTransition] = useState(() => (settledDepth: number) => {
-    setSnapshot((current) =>
-      current.exiting.length > 0 && current.entries.length <= settledDepth
+  const slotShowsTabs = useMemo(
+    () => [
+      ...(hasBase ? [1] : []),
+      ...displayEntries.map((entry) => (isSettingsRoute(entry.name) ? 1 : 0)),
+    ],
+    [displayEntries, hasBase],
+  );
+  const slotShowsTabsSv = useSharedValue<readonly number[]>(slotShowsTabs);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps per-slot floating tab visibility synced for UI-thread slide worklets
+  useLayoutEffect(() => {
+    slotShowsTabsSv.set(slotShowsTabs);
+  }, [slotShowsTabs, slotShowsTabsSv]);
+
+  const [finishTransition] = useState(() => (nextSettledDepth: number, tracksHome: boolean) => {
+    setSettledDepth(nextSettledDepth);
+    setSnapshot((current) => {
+      const currentTargetDepth = tracksHome
+        ? current.entries.length
+        : Math.max(0, current.entries.length - 1);
+      return current.exiting.length > 0 && currentTargetDepth <= nextSettledDepth
         ? { entries: current.entries, exiting: [] }
-        : current,
-    );
+        : current;
+    });
+    if (tracksHome) {
+      if (nextSettledDepth > 0) {
+        recordHomeTransitionEnd(true, false);
+      } else {
+        recordHomeTransitionEnd(false, true);
+      }
+    }
   });
 
-  const commitBack = () => {
-    if (rootNavigationRef.canGoBack()) {
-      rootNavigationRef.goBack();
-    }
-  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores Home visibility if the compact stage unmounts while covered (e.g. unfolding into split view)
+  useEffect(() => {
+    if (!hasBase) return;
+    return () => {
+      recordHomeFocus();
+    };
+  }, [hasBase]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps shared stack depth synced for swipe-back worklets
   useEffect(() => {
@@ -212,34 +253,56 @@ function AndroidSettingsStackStage(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Reanimated horizontal push/pop transitions beneath stationary chrome
   useEffect(() => {
+    const previousDepth = previousTargetDepthRef.current;
+    previousTargetDepthRef.current = targetDepth;
+
     if (pendingDepthSv.get() === targetDepth) {
       pendingDepthSv.set(-1);
+      if (Math.abs(depthSv.get() - targetDepth) < 0.001) {
+        finishTransition(targetDepth, hasBase);
+      }
       return;
     }
     pendingDepthSv.set(-1);
-    const duration = scaleAnimationDuration(260, animationSpeed);
+
+    if (hasBase) {
+      if (previousDepth === 0 && targetDepth > 0) {
+        recordHomeTransitionStart(true);
+      } else if (previousDepth > 0 && targetDepth === 0) {
+        recordHomeTransitionStart(false);
+      }
+    }
+
+    if (depthSv.get() > targetDepth + 1) {
+      depthSv.set(targetDepth + 1);
+    }
+
+    const duration = scaleAnimationDuration(STACK_SLIDE_DURATION_MS, animationSpeed);
     pulseNativeGlassBackdrop(duration + 140);
     depthSv.set(
       withTiming(
         targetDepth,
         {
           duration,
-          easing: Easing.out(Easing.cubic),
+          easing: STACK_SLIDE_EASING,
           reduceMotion: ReduceMotion.System,
         },
         (finished) => {
           if (finished) {
-            runOnJS(finishPopTransition)(targetDepth);
+            runOnJS(finishTransition)(targetDepth, hasBase);
           }
         },
       ),
     );
-  }, [animationSpeed, depthSv, finishPopTransition, pendingDepthSv, targetDepth]);
+  }, [animationSpeed, depthSv, finishTransition, hasBase, pendingDepthSv, targetDepth]);
 
-  const topLiveEntry = props.entries.at(-1);
+  const topLiveEntry = entries.at(-1);
+  const topPrevented = topLiveEntry
+    ? Boolean(preventedRoutes[topLiveEntry.key]?.preventRemove)
+    : false;
   const canSwipeBack =
-    props.swipeBackEnabled && targetDepth > 0 && topLiveEntry?.guardBack !== true;
-  const snapDuration = scaleAnimationDuration(240, animationSpeed);
+    swipeBackEnabled && targetDepth > 0 && topLiveEntry?.guardBack !== true && !topPrevented;
+  const snapDuration = scaleAnimationDuration(STACK_SNAP_DURATION_MS, animationSpeed);
 
   const panGesture = createPanGesture()
     .enabled(canSwipeBack)
@@ -251,6 +314,10 @@ function AndroidSettingsStackStage(props: {
       cancelAnimation(depthSv);
       dragStartDepthSv.set(depthSv.get());
       pendingDepthSv.set(-1);
+      runOnJS(pulseSettingsBackdrop)(640);
+      if (hasBase && targetDepthSv.get() === 1) {
+        runOnJS(notifyHomeReappearing)();
+      }
     })
     .onUpdate((event) => {
       "worklet";
@@ -277,21 +344,71 @@ function AndroidSettingsStackStage(props: {
           nextDepth,
           {
             duration: snapDuration,
-            easing: Easing.out(Easing.cubic),
+            easing: STACK_SLIDE_EASING,
             reduceMotion: ReduceMotion.System,
           },
           (finished) => {
-            if (finished && shouldPop) {
-              runOnJS(finishPopTransition)(nextDepth);
+            if (finished) {
+              runOnJS(finishTransition)(nextDepth, hasBase);
             }
           },
         ),
       );
       if (shouldPop) {
         runOnJS(pulseSettingsBackdrop)(snapDuration + 140);
-        runOnJS(commitBack)();
+        runOnJS(dismissKeyboardAndGoBack)();
+      }
+    })
+    .onFinalize((_, success) => {
+      "worklet";
+      if (!success) {
+        const target = targetDepthSv.get();
+        if (Math.abs(depthSv.get() - target) > 0.001) {
+          pendingDepthSv.set(-1);
+          depthSv.set(
+            withTiming(
+              target,
+              {
+                duration: snapDuration,
+                easing: STACK_SLIDE_EASING,
+                reduceMotion: ReduceMotion.System,
+              },
+              (finished) => {
+                if (finished) {
+                  runOnJS(finishTransition)(target, hasBase);
+                }
+              },
+            ),
+          );
+        }
       }
     });
+
+  const floatingTabsAnimatedStyle = useAnimatedStyle(() => {
+    const flags = slotShowsTabsSv.value;
+    const maxIndex = flags.length - 1;
+    if (maxIndex < 0) {
+      return {
+        opacity: 1,
+        transform: [{ translateY: 0 }],
+      };
+    }
+    const clamped = Math.max(0, Math.min(maxIndex, depthSv.value));
+    const lo = Math.floor(clamped);
+    const hi = Math.min(maxIndex, lo + 1);
+    const frac = clamped - lo;
+    const loVal = flags[lo] ?? 0;
+    const hiVal = flags[hi] ?? 0;
+    const visibility = loVal + (hiVal - loVal) * frac;
+    return {
+      opacity: visibility,
+      transform: [{ translateY: (1 - visibility) * 28 }],
+    };
+  });
+
+  const activeFreezeFloor = Math.min(targetDepth, settledDepth) - 1;
+  const baseFrozen = hasBase && activeFreezeFloor >= 1;
+  const showsTabsOnTop = !topLiveEntry || isSettingsRoute(topLiveEntry.name);
 
   const stage = (
     <GestureDetector gesture={panGesture}>
@@ -307,32 +424,37 @@ function AndroidSettingsStackStage(props: {
         {hasBase ? (
           <SettingsStackSlideSlot
             depth={0}
-            active={props.entries.length === 0}
+            active={entries.length === 0}
             widthSv={widthSv}
             depthSv={depthSv}
             isRtl={isRtl}
           >
-            {props.base}
+            <Freeze freeze={baseFrozen}>{base}</Freeze>
           </SettingsStackSlideSlot>
         ) : null}
         {displayEntries.map((entry, index) => {
-          const active = index === props.entries.length - 1;
+          const isExiting = index >= entries.length;
+          const active = index === entries.length - 1;
+          const slotDepth = index + depthOffset;
+          const slotFrozen = !isExiting && slotDepth < activeFreezeFloor;
           const slotContent = (
             <SettingsStackEntryActivityContext value={{ active, depth: index }}>
-              {entry.render()}
+              <Freeze freeze={slotFrozen}>{entry.render()}</Freeze>
             </SettingsStackEntryActivityContext>
           );
+          const applySettingsInsets =
+            settingsEntryInsets !== undefined && isSettingsRoute(entry.name);
           return (
             <SettingsStackSlideSlot
               key={entry.key}
-              depth={index + depthOffset}
+              depth={slotDepth}
               active={active}
               widthSv={widthSv}
               depthSv={depthSv}
               isRtl={isRtl}
             >
-              {props.entryInsets ? (
-                <SafeAreaInsetsContext value={props.entryInsets}>
+              {applySettingsInsets ? (
+                <SafeAreaInsetsContext value={settingsEntryInsets}>
                   {slotContent}
                 </SafeAreaInsetsContext>
               ) : (
@@ -345,7 +467,7 @@ function AndroidSettingsStackStage(props: {
     </GestureDetector>
   );
 
-  return hostedBackdropScope ? (
+  const stageWithBackdrop = hostedBackdropScope ? (
     stage
   ) : (
     <GlassBackdropScopeHostedContext value={true}>
@@ -354,18 +476,38 @@ function AndroidSettingsStackStage(props: {
       </T3GlassBackdropScopeView>
     </GlassBackdropScopeHostedContext>
   );
+
+  if (!floatingTabs) {
+    return stageWithBackdrop;
+  }
+
+  return (
+    <View collapsable={false} className="flex-1">
+      {stageWithBackdrop}
+      <Animated.View
+        collapsable={false}
+        pointerEvents={showsTabsOnTop ? "box-none" : "none"}
+        accessibilityElementsHidden={!showsTabsOnTop}
+        importantForAccessibility={showsTabsOnTop ? "auto" : "no-hide-descendants"}
+        style={[StyleSheet.absoluteFill, { zIndex: 8 }, floatingTabsAnimatedStyle]}
+      >
+        {floatingTabs}
+      </Animated.View>
+    </View>
+  );
 }
 
-function CompactSettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
+function CompactSettingsWorkspaceLayout(props: {
+  readonly children: ReactNode;
+  readonly compactFloatingTabs?: ReactNode;
+}) {
   const settingsStack = useAndroidSettingsStack();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const enabledTabs = useEnabledNavigationTabs();
   const { scale, fabSize } = useAndroidControlSizing();
   const floatingTabs = floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize);
   const insets = useSafeAreaInsets();
-  const onHomeOrSettings =
-    settingsStack.visibleRouteName === "Home" || isSettingsRoute(settingsStack.visibleRouteName);
-  const compactEntryInsets = floatingTabsEnabled
+  const compactSettingsEntryInsets = floatingTabsEnabled
     ? {
         ...insets,
         bottom: insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + floatingTabs.height,
@@ -379,21 +521,27 @@ function CompactSettingsWorkspaceLayout(props: { readonly children: ReactNode })
       <AndroidSettingsStackStage
         base={props.children}
         entries={settingsStack.entries}
-        swipeBackEnabled={onHomeOrSettings}
-        entryInsets={compactEntryInsets}
+        swipeBackEnabled
+        settingsEntryInsets={compactSettingsEntryInsets}
+        floatingTabs={props.compactFloatingTabs}
       />
     </WorkspaceAppBarScope>
   );
 }
 
-export function SettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
+export function SettingsWorkspaceLayout(props: {
+  readonly children: ReactNode;
+  readonly compactFloatingTabs?: ReactNode;
+}) {
   const { layout } = useAdaptiveWorkspaceLayout();
   // On split-view tablets AndroidSplitSettingsOverlay sits above the workspace columns as a
   // sibling so entering/leaving Settings never re-renders or re-layouts contentColumn.
   return layout.usesSplitView ? (
     props.children
   ) : (
-    <CompactSettingsWorkspaceLayout>{props.children}</CompactSettingsWorkspaceLayout>
+    <CompactSettingsWorkspaceLayout compactFloatingTabs={props.compactFloatingTabs}>
+      {props.children}
+    </CompactSettingsWorkspaceLayout>
   );
 }
 

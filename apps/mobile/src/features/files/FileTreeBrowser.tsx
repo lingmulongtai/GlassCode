@@ -13,6 +13,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { cn } from "../../lib/cn";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import {
   buildFileTree,
   flattenFileTree,
@@ -129,6 +130,7 @@ export function FileTreeBrowser(props: {
     readonly selectedPathAtPress: string | null;
   } | null>(null);
   const headerInset = useContentTopInset();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const bottomInset = useContentBottomInset();
   const {
     onLoadDirectory,
@@ -236,9 +238,15 @@ export function FileTreeBrowser(props: {
       recycleItems
       maintainVisibleContentPosition
       extraData={extraData}
-      contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 }}
+      contentContainerStyle={{ paddingTop: 8 + glassHeaderTopInset, paddingBottom: 8 }}
       refreshControl={
-        <RefreshControl refreshing={props.isRefreshing} onRefresh={props.onRefresh} />
+        <RefreshControl
+          refreshing={props.isRefreshing}
+          progressViewOffset={
+            Platform.OS === "android" && glassHeaderTopInset > 0 ? glassHeaderTopInset : undefined
+          }
+          onRefresh={props.onRefresh}
+        />
       }
       renderItem={renderItem}
       ListHeaderComponent={

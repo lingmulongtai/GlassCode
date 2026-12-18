@@ -2,6 +2,7 @@ import {
   createNavigatorFactory,
   StackRouter,
   useNavigationBuilder,
+  usePreventRemoveContext,
   type NavigatorTypeBagBase,
   type ParamListBase,
   type StackActionHelpers,
@@ -170,6 +171,7 @@ function AndroidInWindowFormSheetHost(props: {
 function WorkspaceStackView(props: ViewProps) {
   const renderColumns = use(WorkspaceColumnsRendererContext);
   const { layout } = useAdaptiveWorkspaceLayout();
+  const { preventedRoutes } = usePreventRemoveContext();
   const activeRouteKey = props.state.routes[props.state.index]?.key ?? null;
   const routeCount = props.state.routes.length;
 
@@ -215,7 +217,9 @@ function WorkspaceStackView(props: ViewProps) {
     return {
       key: route.key,
       name: route.name,
-      guardBack: descriptor.options.gestureEnabled === false,
+      guardBack:
+        descriptor.options.gestureEnabled === false ||
+        Boolean(preventedRoutes[route.key]?.preventRemove),
       render: () => descriptor.render(),
     };
   });

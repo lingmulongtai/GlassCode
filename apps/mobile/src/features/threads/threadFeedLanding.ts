@@ -3,7 +3,34 @@ export const ANDROID_THREAD_FEED_LANDING_MAX_WAIT_MS = 90;
 export const THREAD_FEED_LANDING_END_TOLERANCE_PX = 24;
 export const THREAD_FEED_REVEAL_DURATION_MS = 140;
 export const THREAD_FEED_REVEAL_REDUCED_DURATION_MS = 110;
-export const THREAD_FEED_REVEAL_OFFSET_Y = 12;
+export const THREAD_FEED_REVEAL_OFFSET_Y = 0;
+
+export type AndroidThreadFeedRevealMode = "immediate" | "fade";
+
+/**
+ * Decides whether Android should display the thread feed immediately or fade it in once positioned.
+ * Compact horizontal pushes with cached messages already animate via the Reanimated stack slide, so
+ * hiding the feed for 0–90ms creates a blank hole; async hydration (`0 -> N`), in-place switches,
+ * split-view transitions, and jump targets still settle cleanly with an opacity-only fade.
+ */
+export function resolveAndroidThreadFeedRevealMode(input: {
+  readonly isAndroid: boolean;
+  readonly splitLayout: boolean;
+  readonly hadInitialMessagesOnMount: boolean;
+  readonly isThreadSwitch: boolean;
+  readonly hasJumpTarget: boolean;
+}): AndroidThreadFeedRevealMode {
+  if (!input.isAndroid) return "immediate";
+  if (
+    !input.splitLayout &&
+    input.hadInitialMessagesOnMount &&
+    !input.isThreadSwitch &&
+    !input.hasJumpTarget
+  ) {
+    return "immediate";
+  }
+  return "fade";
+}
 
 /**
  * Decides whether the thread feed has landed at its initial bottom position and can reveal without
@@ -76,8 +103,8 @@ export function shouldShowThreadFeedSkeleton(input: {
 }
 
 /**
- * Computes the short Android reveal motion once the thread feed lands so messages glide into place
- * instead of popping in 1 frame (or cross-fade cleanly under reduce-motion).
+ * Computes the opacity-only Android reveal once async hydration or an in-place thread switch lands,
+ * keeping vertical translation locked at 0 so it never fights horizontal slide transitions.
  */
 export function computeThreadFeedRevealStyle(input: {
   readonly progress: number;
@@ -91,6 +118,6 @@ export function computeThreadFeedRevealStyle(input: {
   const opacity = clamped <= 0.001 ? 0 : Math.min(1, 0.25 + clamped * 0.75);
   return {
     opacity,
-    translateY: (1 - clamped) * THREAD_FEED_REVEAL_OFFSET_Y,
+    translateY: 0,
   };
 }

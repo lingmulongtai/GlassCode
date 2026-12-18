@@ -176,7 +176,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{
             padding: 16,
-            paddingTop: headerInset + 16,
+            paddingTop: 16,
             paddingBottom: insets.bottom + 24,
             gap: 20,
           }}

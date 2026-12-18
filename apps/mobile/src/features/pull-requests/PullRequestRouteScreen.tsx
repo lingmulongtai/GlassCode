@@ -89,6 +89,8 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import {
   GlassHeaderOverlayHostedContext,
   GlassHeaderTopInsetContext,
+  useGlassHeaderTopInset,
+  useHasHostedGlassHeaderOverlay,
 } from "../../components/ui/GlassHeaderOverlayContext";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -472,13 +474,17 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const gt = useGT();
   const messages = useMessages();
   const insets = useSafeAreaInsets();
+  const hostedOverlay = useHasHostedGlassHeaderOverlay();
+  const outerHeaderInset = useGlassHeaderTopInset();
   const [toolbarHeight, setToolbarHeight] = usePullRequestToolbarHeight(insets.bottom);
   const [prHeaderHeight, setPrHeaderHeight] = useState(0);
   const prHeaderInset =
     Platform.OS === "android"
-      ? prHeaderHeight > 0
-        ? prHeaderHeight
-        : Math.max(insets.top, 12) + 84
+      ? hostedOverlay
+        ? outerHeaderInset
+        : prHeaderHeight > 0
+          ? prHeaderHeight
+          : Math.max(insets.top, 12) + 84
       : 0;
   const contentTopInset = useContentTopInset();
   // Only iOS lists run under the bottom safe area; Android's floating toolbar pads its own.
@@ -1075,7 +1081,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={pr}>
       <View className="flex-1 android:bg-transparent ios:bg-screen">
-        {Platform.OS === "android" ? (
+        {Platform.OS === "android" && !hostedOverlay ? (
           <GlassHeaderOverlayHostedContext value>
             <GlassHeaderTopInsetContext value={prHeaderInset}>
               <View className="relative flex-1">

@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 import {
   ANDROID_THREAD_FEED_LANDING_MAX_WAIT_MS,
   computeThreadFeedRevealStyle,
+  resolveAndroidThreadFeedRevealMode,
   shouldFinishThreadFeedLanding,
   shouldShowThreadFeedSkeleton,
   THREAD_FEED_LANDING_FALLBACK_MS,
@@ -145,13 +146,14 @@ it("suppresses the Android feed skeleton when messages are already loaded and an
     }),
   ).toBe(true);
 
+  expect(THREAD_FEED_REVEAL_OFFSET_Y).toBe(0);
   expect(computeThreadFeedRevealStyle({ progress: 0, reducedMotion: false })).toEqual({
     opacity: 0,
-    translateY: THREAD_FEED_REVEAL_OFFSET_Y,
+    translateY: 0,
   });
   expect(computeThreadFeedRevealStyle({ progress: 0.5, reducedMotion: false })).toEqual({
     opacity: 0.625,
-    translateY: THREAD_FEED_REVEAL_OFFSET_Y * 0.5,
+    translateY: 0,
   });
   expect(computeThreadFeedRevealStyle({ progress: 1, reducedMotion: false })).toEqual({
     opacity: 1,
@@ -161,4 +163,72 @@ it("suppresses the Android feed skeleton when messages are already loaded and an
     opacity: 0.5,
     translateY: 0,
   });
+});
+
+it("shows cached compact Android pushes immediately while preserving opacity-only fade for async hydration and split-view switches", () => {
+  // Compact Android push with cached messages already present on mount -> immediate, no blank hole.
+  expect(
+    resolveAndroidThreadFeedRevealMode({
+      isAndroid: true,
+      splitLayout: false,
+      hadInitialMessagesOnMount: true,
+      isThreadSwitch: false,
+      hasJumpTarget: false,
+    }),
+  ).toBe("immediate");
+
+  // Compact Android opening an uncached thread (0 -> N async hydration) -> smooth opacity fade.
+  expect(
+    resolveAndroidThreadFeedRevealMode({
+      isAndroid: true,
+      splitLayout: false,
+      hadInitialMessagesOnMount: false,
+      isThreadSwitch: false,
+      hasJumpTarget: false,
+    }),
+  ).toBe("fade");
+
+  // Split-view tablet thread switches -> smooth opacity fade.
+  expect(
+    resolveAndroidThreadFeedRevealMode({
+      isAndroid: true,
+      splitLayout: true,
+      hadInitialMessagesOnMount: true,
+      isThreadSwitch: false,
+      hasJumpTarget: false,
+    }),
+  ).toBe("fade");
+
+  // In-place thread switch reusing the mounted ThreadFeed -> smooth opacity fade.
+  expect(
+    resolveAndroidThreadFeedRevealMode({
+      isAndroid: true,
+      splitLayout: false,
+      hadInitialMessagesOnMount: true,
+      isThreadSwitch: true,
+      hasJumpTarget: false,
+    }),
+  ).toBe("fade");
+
+  // Opening directly to a jumped message -> wait for jump positioning before fading in.
+  expect(
+    resolveAndroidThreadFeedRevealMode({
+      isAndroid: true,
+      splitLayout: false,
+      hadInitialMessagesOnMount: true,
+      isThreadSwitch: false,
+      hasJumpTarget: true,
+    }),
+  ).toBe("fade");
+
+  // Non-Android platforms keep their native handling.
+  expect(
+    resolveAndroidThreadFeedRevealMode({
+      isAndroid: false,
+      splitLayout: true,
+      hadInitialMessagesOnMount: false,
+      isThreadSwitch: true,
+      hasJumpTarget: true,
+    }),
+  ).toBe("immediate");
 });

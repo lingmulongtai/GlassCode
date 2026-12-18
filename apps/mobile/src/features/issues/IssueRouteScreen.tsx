@@ -33,6 +33,8 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import {
   GlassHeaderOverlayHostedContext,
   GlassHeaderTopInsetContext,
+  useGlassHeaderTopInset,
+  useHasHostedGlassHeaderOverlay,
 } from "../../components/ui/GlassHeaderOverlayContext";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -537,9 +539,14 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const returnToList = useAndroidWorkspaceBack();
   const { layout } = useAdaptiveWorkspaceLayout();
   const insets = useSafeAreaInsets();
+  const hostedOverlay = useHasHostedGlassHeaderOverlay();
+  const outerHeaderInset = useGlassHeaderTopInset();
   const [issueHeaderHeight, setIssueHeaderHeight] = useState(0);
-  const issueHeaderInset =
-    issueHeaderHeight > 0 ? issueHeaderHeight : Math.max(insets.top, 12) + 84;
+  const issueHeaderInset = hostedOverlay
+    ? outerHeaderInset
+    : issueHeaderHeight > 0
+      ? issueHeaderHeight
+      : Math.max(insets.top, 12) + 84;
   const composerBottomInset = useComposerBottomInset();
   const deviceType = useDeviceType();
   // The thread screen's composer host: the same metrics, so the same reserved regions and insets.
@@ -857,7 +864,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       changeRequest={detail ? { provider: detail.tracker, url: detail.url } : null}
     >
       <View className="flex-1 android:bg-transparent ios:bg-screen">
-        {Platform.OS === "android" ? (
+        {Platform.OS === "android" && !hostedOverlay ? (
           <GlassHeaderOverlayHostedContext value>
             <GlassHeaderTopInsetContext value={issueHeaderInset}>
               <View className="relative flex-1">

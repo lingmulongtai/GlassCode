@@ -54,6 +54,7 @@ import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import {
   ANDROID_THREAD_FEED_LANDING_MAX_WAIT_MS,
   computeThreadFeedRevealStyle,
+  resolveAndroidThreadFeedRevealMode,
   shouldFinishThreadFeedLanding,
   shouldShowThreadFeedSkeleton,
   THREAD_FEED_LANDING_FALLBACK_MS,
@@ -3956,13 +3957,28 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onHeaderMaterialVisibilityChange?.(visible);
   };
   const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
+  const [initialMountThread] = useState(() => ({
+    key: feedThreadKey,
+    hadMessages: props.feed.length > 0,
+  }));
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
   const [landedListKey, setLandedListKey] = useState<string | null>(null);
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
+  const androidRevealMode = resolveAndroidThreadFeedRevealMode({
+    isAndroid: Platform.OS === "android",
+    splitLayout,
+    hadInitialMessagesOnMount:
+      initialMountThread.key === feedThreadKey && initialMountThread.hadMessages,
+    isThreadSwitch: initialMountThread.key !== feedThreadKey,
+    hasJumpTarget: Boolean(props.jumpToMessageId),
+  });
+  const hideAndroidWhileSettling = settling && androidRevealMode === "fade";
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const androidRevealProgress = useSharedValue(Platform.OS === "android" && settling ? 0 : 1);
+  const androidRevealProgress = useSharedValue(
+    Platform.OS === "android" && hideAndroidWhileSettling ? 0 : 1,
+  );
   const androidFeedRevealStyle = useAnimatedStyle(() => {
     if (Platform.OS !== "android") return {};
     const frame = computeThreadFeedRevealStyle({
@@ -3993,7 +4009,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     };
   }, [feedThreadKey]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- caps Android pre-ready landing wait so cached messages reveal immediately during/after the push slide
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- caps Android pre-ready landing wait so feeds always settle cleanly
   useEffect(() => {
     if (Platform.OS !== "android" || !settling) return;
     if (landingFallback.current !== null) return;
@@ -4013,14 +4029,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     };
   }, [feedThreadKey, listRef, props.jumpToMessageId, settling]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a short UI-thread reveal once Android landing finishes instead of popping from opacity 0 to 1 in a single frame
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a short opacity-only reveal for async hydration or in-place thread switches without hiding cached compact pushes
   useLayoutEffect(() => {
     if (Platform.OS !== "android") return;
-    if (settling) {
+    if (hideAndroidWhileSettling) {
       androidRevealProgress.set(0);
       return;
     }
-    if (props.feed.length === 0) {
+    if (props.feed.length === 0 || androidRevealMode === "immediate") {
       androidRevealProgress.set(1);
       return;
     }
@@ -4033,7 +4049,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         reduceMotion: ReduceMotion.Never,
       }),
     );
-  }, [androidRevealProgress, props.feed.length, reduceMotion, settling]);
+  }, [
+    androidRevealMode,
+    androidRevealProgress,
+    hideAndroidWhileSettling,
+    props.feed.length,
+    reduceMotion,
+  ]);
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );

@@ -405,7 +405,7 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
         contentContainerStyle={{
           gap: 16,
           paddingHorizontal: layout.usesSplitView ? 24 : 16,
-          paddingTop: headerInset + 12,
+          paddingTop: 12,
           paddingBottom: insets.bottom + 28,
           width: "100%",
           maxWidth: layout.usesSplitView ? 920 : undefined,

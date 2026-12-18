@@ -417,8 +417,25 @@ describe("Android Settings tab", () => {
       { key: "thread", name: "Thread" },
     ];
     expect(projectAndroidSettingsStackRoutes(withThread, false)).toEqual({
+      stackRoutes: [{ key: "home", name: "Home" }],
+      settingsRoutes: [{ key: "thread", name: "Thread" }],
+    });
+    expect(projectAndroidSettingsStackRoutes(withThread, true)).toEqual({
       stackRoutes: withThread,
       settingsRoutes: [],
+    });
+
+    const withNestedThreadFiles = [
+      { key: "home", name: "Home" },
+      { key: "thread", name: "Thread" },
+      { key: "files", name: "ThreadFiles" },
+    ];
+    expect(projectAndroidSettingsStackRoutes(withNestedThreadFiles, false)).toEqual({
+      stackRoutes: [{ key: "home", name: "Home" }],
+      settingsRoutes: [
+        { key: "thread", name: "Thread" },
+        { key: "files", name: "ThreadFiles" },
+      ],
     });
 
     const splitSettings = [

@@ -68,6 +68,7 @@ import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
 import { AppBar } from "../../components/ui/AppBar";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { WorkspaceFileImagePreview } from "./WorkspaceFileImagePreview";
 import { WorkspaceFilePreviewError } from "./WorkspaceFilePreviewError";
@@ -663,6 +664,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
 export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const { fileInspector } = useWorkspacePaneState();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
@@ -1144,7 +1146,14 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const headerSubtitle = fileHeaderSubtitle(projectName, relativePath);
 
   return withInspector(
-    <View className="flex-1 bg-sheet">
+    <View
+      className="flex-1 bg-sheet"
+      style={
+        Platform.OS === "android" && glassHeaderTopInset > 0
+          ? { paddingTop: glassHeaderTopInset }
+          : undefined
+      }
+    >
       <FileHeader
         title={basename(relativePath)}
         subtitle={headerSubtitle}

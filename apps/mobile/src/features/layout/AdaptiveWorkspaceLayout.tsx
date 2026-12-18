@@ -1388,15 +1388,23 @@ function AdaptiveWorkspaceLayoutContent(
                           inspectorColumnTargetWidth > 0
                         }
                       >
-                        <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
+                        <SettingsWorkspaceLayout
+                          compactFloatingTabs={
+                            Platform.OS === "android" &&
+                            !layout.usesSplitView &&
+                            floatingTabsEnabled ? (
+                              <FloatingWorkspaceTabs fillWidth onNewThread={handleStartNewTask} />
+                            ) : undefined
+                          }
+                        >
+                          {children}
+                        </SettingsWorkspaceLayout>
                       </SplitHeaderAdjacentInspectorContext>
                     </SplitHeaderAdjacentSidebarContext>
                   </PaneContext>
                 </View>
               </SafeAreaInsetsContext>
-              {floatingTabsEnabled && compactAndroidOnHomeOrSettings ? (
-                <FloatingWorkspaceTabs fillWidth onNewThread={handleStartNewTask} />
-              ) : compactAndroidOnHomeOrSettings ? (
+              {!floatingTabsEnabled && compactAndroidOnHomeOrSettings ? (
                 <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
               ) : null}
             </WorkspaceSettledContentWidthContext>

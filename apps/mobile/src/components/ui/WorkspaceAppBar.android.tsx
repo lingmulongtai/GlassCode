@@ -6,21 +6,33 @@ import {
   use,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { WorkspaceVisibleRouteContext } from "../../features/layout/workspace-presentation-context";
+import { useOptionalLiquidGlass } from "../../features/liquid-glass/LiquidGlassProvider";
 import {
   SettingsStackEntryActivityContext,
   useAndroidSettingsStack,
 } from "../../features/settings/android-settings-stack-context";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useHardwareBack } from "../../lib/backHandler";
+import { scaleAnimationDuration } from "../../lib/liquidGlass";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import {
   NativeWorkspaceTabActivityContext,
@@ -45,6 +57,7 @@ import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAndroidSplitHeaderEdges, useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
 
 const NOOP_SUBSCRIBE = () => () => {};
+const HEADER_CONTENT_CROSSFADE_MS = 140;
 
 export interface WorkspaceAppBarProps {
   readonly title: string;
@@ -76,6 +89,11 @@ export interface WorkspaceAppBarProps {
 interface WorkspaceAppBarEntry {
   priority: number;
   props: WorkspaceAppBarProps;
+}
+
+interface WorkspaceAppBarSnapshot {
+  readonly transitionId: string;
+  readonly props: WorkspaceAppBarProps;
 }
 
 function areMenuActionsEqual(
@@ -256,9 +274,24 @@ function bindPublishedAppBarProps(
 
 function createWorkspaceAppBarStore() {
   const entries = new Map<object, WorkspaceAppBarEntry>();
+  const ownerIds = new WeakMap<object, number>();
+  let nextOwnerId = 1;
   let activeOwner: object | null = null;
-  let lastProps: WorkspaceAppBarProps | null = null;
+  let lastSnapshot: WorkspaceAppBarSnapshot | null = null;
   const listeners = new Set<() => void>();
+  const ownerIdOf = (owner: object) => {
+    let id = ownerIds.get(owner);
+    if (id === undefined) {
+      id = nextOwnerId;
+      nextOwnerId += 1;
+      ownerIds.set(owner, id);
+    }
+    return id;
+  };
+  const snapshotFor = (owner: object, props: WorkspaceAppBarProps): WorkspaceAppBarSnapshot => ({
+    transitionId: `${ownerIdOf(owner)}:${props.onBack ? "back" : "root"}`,
+    props: bindPublishedAppBarProps(owner, entries, props),
+  });
   const resolveBest = (): {
     readonly owner: object;
     readonly entry: WorkspaceAppBarEntry;
@@ -281,7 +314,7 @@ function createWorkspaceAppBarStore() {
         listeners.delete(listener);
       };
     },
-    get: () => lastProps,
+    get: () => lastSnapshot,
     set: (owner: object, props: WorkspaceAppBarProps, priority = 0) => {
       const existing = entries.get(owner);
       if (
@@ -299,13 +332,13 @@ function createWorkspaceAppBarStore() {
       if (best === null) return;
       if (
         best.owner === activeOwner &&
-        lastProps !== null &&
-        areWorkspaceAppBarPropsEqual(lastProps, best.entry.props)
+        lastSnapshot !== null &&
+        areWorkspaceAppBarPropsEqual(lastSnapshot.props, best.entry.props)
       ) {
         return;
       }
       activeOwner = best.owner;
-      lastProps = bindPublishedAppBarProps(best.owner, entries, best.entry.props);
+      lastSnapshot = snapshotFor(best.owner, best.entry.props);
       emit();
     },
     clear: (owner: object) => {
@@ -313,7 +346,7 @@ function createWorkspaceAppBarStore() {
       const best = resolveBest();
       if (best !== null) {
         activeOwner = best.owner;
-        lastProps = bindPublishedAppBarProps(best.owner, entries, best.entry.props);
+        lastSnapshot = snapshotFor(best.owner, best.entry.props);
       } else {
         activeOwner = null;
       }
@@ -361,7 +394,7 @@ export function WorkspaceAppBarScope(props: {
   return (
     <WorkspaceAppBarScopeMountedContext value>
       <WorkspaceAppBarStoreContext value={enabled ? store : outerStore}>
-        <GlassHeaderOverlayHostedContext value={enabled ? overlayVisible : outerHosted}>
+        <GlassHeaderOverlayHostedContext value={enabled ? true : outerHosted}>
           <GlassHeaderTopInsetContext value={enabled ? headerInset : outerInset}>
             <View className="flex-1">
               {props.children}
@@ -387,16 +420,21 @@ export function WorkspaceAppBarScope(props: {
 
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
-  const content = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const snapshot = useSyncExternalStore(store.subscribe, store.get, store.get);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stationary header glass refracting live content across tab and route transitions
   useEffect(() => {
-    if (content !== null) {
+    if (snapshot !== null) {
       pulseNativeGlassBackdrop(380);
     }
-  }, [content]);
+  }, [snapshot]);
 
-  return <WorkspaceAppBarView {...(content ?? { title: "" })} />;
+  return (
+    <WorkspaceAppBarView
+      {...(snapshot?.props ?? { title: "" })}
+      transitionId={snapshot?.transitionId}
+    />
+  );
 }
 
 export function useHasWorkspaceAppBar() {
@@ -481,13 +519,57 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
  * strong edge bend (refraction 0.45, bendReachScale 4), vertical dark status-bar fade to clear
  * bottom lens, bold headline title, and flush-right action buttons.
  */
-function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
+function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transitionId?: string }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
   const headerEdges = useAndroidSplitHeaderEdges();
   const corners = useAndroidSplitHeaderRadii();
+  const reduceMotion = useReducedMotion();
+  const glass = useOptionalLiquidGlass();
+  const animationSpeed = glass?.glassSettings.animationSpeed ?? 1;
+  const contentOpacity = useSharedValue(1);
+  const previousTransitionIdRef = useRef<string | undefined>(props.transitionId);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subtly crossfades inner header content on route/back-state transitions while keeping GlassSurface stationary
+  useLayoutEffect(() => {
+    if (
+      props.transitionId === undefined ||
+      previousTransitionIdRef.current === undefined ||
+      previousTransitionIdRef.current === props.transitionId
+    ) {
+      previousTransitionIdRef.current = props.transitionId;
+      return;
+    }
+    previousTransitionIdRef.current = props.transitionId;
+    cancelAnimation(contentOpacity);
+    if (reduceMotion) {
+      contentOpacity.set(1);
+      return;
+    }
+    contentOpacity.set(0.15);
+    contentOpacity.set(
+      withTiming(1, {
+        duration: scaleAnimationDuration(HEADER_CONTENT_CROSSFADE_MS, animationSpeed),
+        easing: Easing.out(Easing.cubic),
+        reduceMotion: ReduceMotion.Never,
+      }),
+    );
+  }, [animationSpeed, contentOpacity, props.transitionId, reduceMotion]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active header content fade on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(contentOpacity);
+    },
+    [contentOpacity],
+  );
+
+  const contentAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: contentOpacity.value,
+  }));
+
   const isDark = themeAppearance === "dark";
   const ink = isDark ? "#FFFFFF" : "#000000";
   const [headerWidth, setHeaderWidth] = useState(0);
@@ -622,97 +704,99 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
         zIndex: 10,
       }}
     >
-      {searching ? (
-        <View className="min-h-12 flex-row items-center gap-1.5">
-          {inlineSearch ? (
-            props.onBack ? (
-              <AndroidHeaderIconButton
-                accessibilityLabel={gt("Navigate up")}
-                icon="arrow.left"
-                onPress={props.onBack}
-              />
-            ) : null
-          ) : (
-            <AndroidHeaderIconButton
-              accessibilityLabel={gt("Close search")}
-              icon="arrow.left"
-              onPress={search.onClose}
-            />
-          )}
-          {search.field}
-          {filterMenu}
-          {props.trailing}
-        </View>
-      ) : (
-        <View className="min-h-12 flex-row items-center gap-2">
-          {hasLeading ? (
-            <View collapsable={false} className="flex-row items-center gap-1">
-              {props.onBack ? (
+      <Animated.View collapsable={false} style={contentAnimatedStyle}>
+        {searching ? (
+          <View className="min-h-12 flex-row items-center gap-1.5">
+            {inlineSearch ? (
+              props.onBack ? (
                 <AndroidHeaderIconButton
                   accessibilityLabel={gt("Navigate up")}
                   icon="arrow.left"
                   onPress={props.onBack}
                 />
-              ) : null}
-              {props.leading}
-            </View>
-          ) : null}
-          <View className="min-w-0 flex-1 justify-center">
-            {props.titleContent ? (
-              props.titleContent
+              ) : null
             ) : (
-              <>
-                <AppText
-                  numberOfLines={1}
-                  className="font-t3-bold"
-                  style={{
-                    color: ink,
-                    fontSize: Math.round(
-                      (props.subtitle ? (hasLeading ? 22 : 24) : hasLeading ? 26 : 28) * scale,
-                    ),
-                    lineHeight: Math.round(
-                      (props.subtitle ? (hasLeading ? 27 : 29) : hasLeading ? 32 : 34) * scale,
-                    ),
-                    letterSpacing: -0.5,
-                  }}
-                >
-                  {props.title}
-                </AppText>
-                {props.subtitle ? (
+              <AndroidHeaderIconButton
+                accessibilityLabel={gt("Close search")}
+                icon="arrow.left"
+                onPress={search.onClose}
+              />
+            )}
+            {search.field}
+            {filterMenu}
+            {props.trailing}
+          </View>
+        ) : (
+          <View className="min-h-12 flex-row items-center gap-2">
+            {hasLeading ? (
+              <View collapsable={false} className="flex-row items-center gap-1">
+                {props.onBack ? (
+                  <AndroidHeaderIconButton
+                    accessibilityLabel={gt("Navigate up")}
+                    icon="arrow.left"
+                    onPress={props.onBack}
+                  />
+                ) : null}
+                {props.leading}
+              </View>
+            ) : null}
+            <View className="min-w-0 flex-1 justify-center">
+              {props.titleContent ? (
+                props.titleContent
+              ) : (
+                <>
                   <AppText
                     numberOfLines={1}
+                    className="font-t3-bold"
                     style={{
                       color: ink,
-                      fontSize: Math.round(13 * scale),
-                      lineHeight: Math.round(17 * scale),
+                      fontSize: Math.round(
+                        (props.subtitle ? (hasLeading ? 22 : 24) : hasLeading ? 26 : 28) * scale,
+                      ),
+                      lineHeight: Math.round(
+                        (props.subtitle ? (hasLeading ? 27 : 29) : hasLeading ? 32 : 34) * scale,
+                      ),
+                      letterSpacing: -0.5,
                     }}
                   >
-                    {props.subtitle}
+                    {props.title}
                   </AppText>
-                ) : null}
-              </>
-            )}
-          </View>
-          {search ||
-          filterMenu ||
-          visibleActions.length > 0 ||
-          overflowActions.length > 0 ||
-          props.trailing ? (
-            <View collapsable={false} className="flex-row items-center gap-1.5">
-              {search ? (
-                <AndroidHeaderIconButton
-                  accessibilityLabel={search.accessibilityLabel}
-                  icon="magnifyingglass"
-                  onPress={search.onOpen}
-                />
-              ) : null}
-              {actionButtons}
-              {filterMenu}
-              {props.trailing}
+                  {props.subtitle ? (
+                    <AppText
+                      numberOfLines={1}
+                      style={{
+                        color: ink,
+                        fontSize: Math.round(13 * scale),
+                        lineHeight: Math.round(17 * scale),
+                      }}
+                    >
+                      {props.subtitle}
+                    </AppText>
+                  ) : null}
+                </>
+              )}
             </View>
-          ) : null}
-        </View>
-      )}
+            {search ||
+            filterMenu ||
+            visibleActions.length > 0 ||
+            overflowActions.length > 0 ||
+            props.trailing ? (
+              <View collapsable={false} className="flex-row items-center gap-1.5">
+                {search ? (
+                  <AndroidHeaderIconButton
+                    accessibilityLabel={search.accessibilityLabel}
+                    icon="magnifyingglass"
+                    onPress={search.onOpen}
+                  />
+                ) : null}
+                {actionButtons}
+                {filterMenu}
+                {props.trailing}
+              </View>
+            ) : null}
+          </View>
+        )}
+      </Animated.View>
     </GlassSurface>
   );
 }

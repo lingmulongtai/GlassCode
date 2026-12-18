@@ -78,10 +78,19 @@ const COMPACT_FADE_PUSH_ROUTES = new Set([
 
 // Compact transparent Liquid Glass screens cannot use Android 13+'s default transition
 // (`rns_default_enter_out` holds the outgoing screen at alpha 1.0 for 450ms) or cross-fade
-// (which alpha-blends Home rows through Thread messages). Sliding edge-to-edge keeps zero overlap.
+// (which alpha-blends Home rows through Thread messages). Compact routes above Home run in the
+// post-commit Reanimated slide stage; this fallback covers cold deep links rendered in NativeStackView.
 const COMPACT_SLIDE_PUSH_ROUTES = new Set([
   "Thread",
   "NewTaskProject",
+  "NewTaskFiles",
+  "NewTaskFile",
+  "NewTaskAttachment",
+  "AddProject",
+  "AddProjectRepository",
+  "AddProjectDestination",
+  "AddProjectLocal",
+  "AddProjectNew",
   "PullRequest",
   "ActionsRun",
   "Issue",
@@ -89,8 +98,17 @@ const COMPACT_SLIDE_PUSH_ROUTES = new Set([
   "PullRequestFile",
   "PullRequestGuideStop",
   "PullRequestDiscussion",
+  "PullRequestLabels",
+  "PullRequestFilterSearch",
+  "IssueLabels",
+  "IssueAssignees",
+  "IssueFilterSearch",
   "ThreadFiles",
   "ThreadFile",
+  "ThreadReview",
+  "ThreadTerminal",
+  "ThreadAttachment",
+  "Connections",
 ]);
 
 // Split view: Thread, PullRequest, and a Settings page picked from the list swap the detail pane

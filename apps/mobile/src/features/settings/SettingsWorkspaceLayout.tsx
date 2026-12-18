@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 
-export function SettingsWorkspaceLayout(props: { readonly children: ReactNode }) {
+export function SettingsWorkspaceLayout(props: {
+  readonly children: ReactNode;
+  readonly compactFloatingTabs?: ReactNode;
+}) {
   return props.children;
 }
 

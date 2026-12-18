@@ -11,6 +11,39 @@ vi.mock("@react-navigation/native", async () => {
   };
 });
 
+const reanimatedHarness = vi.hoisted(() => ({
+  reducedMotion: false,
+  withTimingCalls: [] as Array<{ readonly toValue: unknown; readonly config: unknown }>,
+}));
+
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  },
+  cancelAnimation: () => {},
+  Easing: {
+    cubic: (value: number) => value,
+    out: (fn: (value: number) => number) => fn,
+  },
+  ReduceMotion: { Never: "never", System: "system" },
+  useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+  useReducedMotion: () => reanimatedHarness.reducedMotion,
+  useSharedValue: <T,>(initial: T) => {
+    const ref = {
+      value: initial,
+      get: () => ref.value,
+      set: (next: T) => {
+        ref.value = next;
+      },
+    };
+    return ref;
+  },
+  withTiming: <T,>(toValue: T, config?: unknown) => {
+    reanimatedHarness.withTimingCalls.push({ toValue, config });
+    return toValue;
+  },
+}));
+
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },
   View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
@@ -134,7 +167,10 @@ import {
   NativeWorkspaceTabActivityContext,
   NativeWorkspaceTabImmediateActivityContext,
 } from "../../native/v5-workspace-context";
-import { GlassHeaderTopInsetContext } from "./GlassHeaderOverlayContext";
+import {
+  GlassHeaderOverlayHostedContext,
+  GlassHeaderTopInsetContext,
+} from "./GlassHeaderOverlayContext";
 import {
   useHasOuterWorkspaceAppBarScope,
   WorkspaceAppBar,
@@ -241,6 +277,8 @@ afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   document.body.innerHTML = "";
   latestAnchoredMenuProps.current = null;
+  reanimatedHarness.reducedMotion = false;
+  reanimatedHarness.withTimingCalls.length = 0;
   vi.unstubAllGlobals();
 });
 
@@ -649,4 +687,111 @@ it("updates the stationary header on the same frame via immediate tab activity e
   expect(
     container.querySelector('[data-testid="workspace-app-bar-host"]')?.textContent,
   ).not.toContain("Settings");
+});
+
+it("crossfades stationary header content on route transitions without flickering on same-thread subtitle updates or reduced motion", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const onBack = vi.fn();
+
+  function ThreadHeaderTransitionHarness(props: {
+    readonly route: "home" | "thread";
+    readonly subtitle: string;
+  }) {
+    const entries: readonly AndroidSettingsStackEntry[] =
+      props.route === "thread"
+        ? [
+            {
+              key: "thread-1",
+              name: "Thread",
+              guardBack: false,
+              render: () => (
+                <NavigationRouteContext value={{ key: "thread-1", name: "Thread" }}>
+                  <WorkspaceAppBar
+                    title="Fix transitions"
+                    subtitle={props.subtitle}
+                    onBack={onBack}
+                  />
+                </NavigationRouteContext>
+              ),
+            },
+          ]
+        : [];
+    return (
+      <WorkspaceVisibleRouteContext value={props.route === "thread" ? "thread-1" : HOME_ROUTE.key}>
+        <AndroidSettingsStackContext
+          value={{
+            hosted: true,
+            entries,
+            visibleRouteName: props.route === "thread" ? "Thread" : "Home",
+          }}
+        >
+          <WorkspaceAppBarScope enabled>
+            <NavigationRouteContext value={HOME_ROUTE}>
+              <WorkspaceAppBar title="GlassCode" />
+            </NavigationRouteContext>
+            {entries.map((entry, index) => (
+              <SettingsStackEntryActivityContext
+                key={entry.key}
+                value={{ active: index === entries.length - 1, depth: index }}
+              >
+                {entry.render()}
+              </SettingsStackEntryActivityContext>
+            ))}
+          </WorkspaceAppBarScope>
+        </AndroidSettingsStackContext>
+      </WorkspaceVisibleRouteContext>
+    );
+  }
+
+  reanimatedHarness.withTimingCalls.length = 0;
+  act(() => root.render(<ThreadHeaderTransitionHarness route="home" subtitle="Idle" />));
+  expect(reanimatedHarness.withTimingCalls).toHaveLength(0);
+
+  // Pushing Home -> Thread triggers a subtle ~140ms content crossfade.
+  act(() => root.render(<ThreadHeaderTransitionHarness route="thread" subtitle="Working…" />));
+  expect(reanimatedHarness.withTimingCalls).toHaveLength(1);
+  expect(reanimatedHarness.withTimingCalls[0]).toMatchObject({
+    toValue: 1,
+    config: { duration: 140 },
+  });
+
+  // Streaming subtitle updates on the same thread do NOT trigger another crossfade.
+  act(() =>
+    root.render(<ThreadHeaderTransitionHarness route="thread" subtitle="Running tests…" />),
+  );
+  act(() => root.render(<ThreadHeaderTransitionHarness route="thread" subtitle="Done" />));
+  expect(reanimatedHarness.withTimingCalls).toHaveLength(1);
+
+  // Popping Thread -> Home under reduced motion skips the crossfade animation.
+  reanimatedHarness.reducedMotion = true;
+  act(() => root.render(<ThreadHeaderTransitionHarness route="home" subtitle="Done" />));
+  expect(reanimatedHarness.withTimingCalls).toHaveLength(1);
+});
+
+it("marks GlassHeaderOverlayHostedContext true from frame 0 while enabled so hosted screens never double-mount overlays", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const observedHosted: boolean[] = [];
+  function HostedProbe() {
+    observedHosted.push(use(GlassHeaderOverlayHostedContext));
+    return null;
+  }
+
+  act(() =>
+    root.render(
+      <WorkspaceAppBarScope enabled>
+        <HostedProbe />
+      </WorkspaceAppBarScope>,
+    ),
+  );
+  expect(observedHosted[0]).toBe(true);
 });
