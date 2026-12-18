@@ -3,6 +3,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 import {
+  MOBILE_FONT_CATALOG,
+  MOBILE_FONT_IDS,
+  MOBILE_MONO_FONT_CATALOG,
+  MOBILE_MONO_FONT_IDS,
+  isMobileFontId,
+  isMobileMonoFontId,
+} from "./fontFamilies";
+import {
   createMobileThemeRuntimeOperations,
   getActiveMobileUniwindThemeNames,
   getDeferredMobileUniwindThemeNames,
@@ -77,5 +85,60 @@ describe("mobileThemeRuntime", () => {
       kind: "update-text-variables",
       variables: { "--font-mono": "MesloLGS-NF-Regular" },
     });
+  });
+
+  it("maps expanded UI and Japanese fonts to their bundled PostScript names", () => {
+    const newsreaderOps = createMobileThemeRuntimeOperations(initialState, {
+      ...initialState,
+      fontId: "newsreader",
+    });
+    expect(newsreaderOps[0]).toMatchObject({
+      kind: "update-text-variables",
+      variables: {
+        "--font-sans": "NewsreaderRoman-Regular",
+        "--font-medium": "NewsreaderRoman-Medium",
+        "--font-bold": "NewsreaderRoman-Bold",
+      },
+    });
+
+    const zenMaruOps = createMobileThemeRuntimeOperations(initialState, {
+      ...initialState,
+      fontId: "zen-maru-gothic",
+    });
+    expect(zenMaruOps[0]).toMatchObject({
+      kind: "update-text-variables",
+      variables: {
+        "--font-sans": "ZenMaruGothic-Regular",
+        "--font-medium": "ZenMaruGothic-Regular",
+        "--font-bold": "ZenMaruGothic-Bold",
+      },
+    });
+  });
+
+  it("maps expanded monospace fonts and keeps the catalog in sync with font IDs", () => {
+    const jetBrainsOps = createMobileThemeRuntimeOperations(initialState, {
+      ...initialState,
+      monoFontId: "jetbrains-mono",
+    });
+    expect(jetBrainsOps[0]).toMatchObject({
+      kind: "update-text-variables",
+      variables: { "--font-mono": "JetBrainsMonoRoman-Regular" },
+    });
+
+    const firaCodeOps = createMobileThemeRuntimeOperations(initialState, {
+      ...initialState,
+      monoFontId: "fira-code",
+    });
+    expect(firaCodeOps[0]).toMatchObject({
+      kind: "update-text-variables",
+      variables: { "--font-mono": "FiraCode-Regular" },
+    });
+
+    expect(MOBILE_FONT_CATALOG.map((entry) => entry.id)).toEqual([...MOBILE_FONT_IDS]);
+    expect(MOBILE_MONO_FONT_CATALOG.map((entry) => entry.id)).toEqual([...MOBILE_MONO_FONT_IDS]);
+    expect(isMobileFontId("shippori-mincho")).toBe(true);
+    expect(isMobileFontId("comic-sans")).toBe(false);
+    expect(isMobileMonoFontId("space-mono")).toBe(true);
+    expect(isMobileMonoFontId("unknown-mono")).toBe(false);
   });
 });

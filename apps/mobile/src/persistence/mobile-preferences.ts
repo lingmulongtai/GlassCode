@@ -26,7 +26,12 @@ import {
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
-import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
+import {
+  isMobileFontId,
+  isMobileMonoFontId,
+  type MobileFontId,
+  type MobileMonoFontId,
+} from "../lib/fontCatalog";
 import {
   HEADER_CORNER_RADIUS,
   normalizeGlassDeveloperSettings,
@@ -631,14 +636,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.lastGitHubLogin = parsed.lastGitHubLogin.trim();
   }
   if (typeof parsed.baseFontSize === "number") preferences.baseFontSize = parsed.baseFontSize;
-  if (parsed.fontId === "inter" || parsed.fontId === "system" || parsed.fontId === "dm-sans") {
+  if (isMobileFontId(parsed.fontId)) {
     preferences.fontId = parsed.fontId;
   }
-  if (
-    parsed.monoFontId === "ibm-plex-mono" ||
-    parsed.monoFontId === "system" ||
-    parsed.monoFontId === "meslo"
-  ) {
+  if (isMobileMonoFontId(parsed.monoFontId)) {
     preferences.monoFontId = parsed.monoFontId;
   }
   if (typeof parsed.terminalFontSize === "number" || parsed.terminalFontSize === null) {

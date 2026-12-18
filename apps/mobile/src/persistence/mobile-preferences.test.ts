@@ -307,4 +307,45 @@ describe("mobile voice preferences persistence", () => {
       expect(yield* shortTupleStore.load).toEqual({ baseFontSize: 16 });
     }),
   );
+
+  it.effect("persists expanded UI and monospace font IDs and strips invalid ones on load", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({
+        fontId: "zen-maru-gothic",
+        monoFontId: "jetbrains-mono",
+      });
+      expect(yield* store.load).toEqual({
+        fontId: "zen-maru-gothic",
+        monoFontId: "jetbrains-mono",
+      });
+
+      yield* store.savePatch({
+        fontId: "newsreader",
+        monoFontId: "fira-code",
+      });
+      expect(yield* store.load).toEqual({
+        fontId: "newsreader",
+        monoFontId: "fira-code",
+      });
+
+      yield* store.savePatch({
+        fontId: "shippori-mincho",
+        monoFontId: "space-mono",
+      });
+      expect(yield* store.load).toEqual({
+        fontId: "shippori-mincho",
+        monoFontId: "space-mono",
+      });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({
+          fontId: "not-a-bundled-font",
+          monoFontId: "not-a-mono-font",
+          baseFontSize: 16,
+        }),
+      );
+      expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
 });

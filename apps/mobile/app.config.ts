@@ -149,6 +149,145 @@ const mesloFonts = {
   bold: "./assets/fonts/MesloLGS-NF-Bold.ttf",
 } as const;
 
+const plusJakartaSansVariableFont = "./assets/fonts/PlusJakartaSans-Variable.ttf";
+const ibmPlexSansVariableFont = "./assets/fonts/IBMPlexSans-Variable.ttf";
+const spaceGroteskFonts = {
+  regular: "./assets/fonts/SpaceGrotesk-Regular.ttf",
+  medium: "./assets/fonts/SpaceGrotesk-Medium.ttf",
+  bold: "./assets/fonts/SpaceGrotesk-Bold.ttf",
+} as const;
+const outfitVariableFont = "./assets/fonts/Outfit-Variable.ttf";
+const nunitoVariableFont = "./assets/fonts/Nunito-Variable.ttf";
+const loraVariableFont = "./assets/fonts/Lora-Variable.ttf";
+const newsreaderVariableFont = "./assets/fonts/Newsreader-Variable.ttf";
+
+const bizUdpGothicFonts = {
+  regular: "./assets/fonts/BIZUDPGothic-Regular.ttf",
+  bold: "./assets/fonts/BIZUDPGothic-Bold.ttf",
+} as const;
+const zenMaruGothicFonts = {
+  regular: "./assets/fonts/ZenMaruGothic-Regular.ttf",
+  bold: "./assets/fonts/ZenMaruGothic-Bold.ttf",
+} as const;
+const shipporiMinchoFonts = {
+  regular: "./assets/fonts/ShipporiMincho-Regular.ttf",
+  bold: "./assets/fonts/ShipporiMincho-Bold.ttf",
+} as const;
+
+const jetBrainsMonoVariableFont = "./assets/fonts/JetBrainsMono-Variable.ttf";
+const firaCodeVariableFont = "./assets/fonts/FiraCode-Variable.ttf";
+const spaceMonoFonts = {
+  regular: "./assets/fonts/SpaceMono-Regular.ttf",
+  bold: "./assets/fonts/SpaceMono-Bold.ttf",
+} as const;
+
+interface AndroidFontDefinition {
+  readonly path: string;
+  readonly weight: number;
+  readonly axes?: Readonly<Record<string, number>>;
+}
+
+interface AndroidFontEntry {
+  readonly fontFamily: string;
+  readonly fontDefinitions: AndroidFontDefinition[];
+}
+
+function variableUiFontEntries(prefix: string, path: string): AndroidFontEntry[] {
+  return [
+    {
+      fontFamily: `${prefix}-Regular`,
+      fontDefinitions: [{ path, weight: 400 }],
+    },
+    {
+      fontFamily: `${prefix}-Medium`,
+      fontDefinitions: [
+        { path, weight: 400, axes: { wght: 500 } },
+        { path, weight: 500 },
+      ],
+    },
+    {
+      fontFamily: `${prefix}-Bold`,
+      fontDefinitions: [
+        { path, weight: 400, axes: { wght: 700 } },
+        { path, weight: 700 },
+      ],
+    },
+  ];
+}
+
+function staticThreeWeightUiFontEntries(
+  prefix: string,
+  paths: { readonly regular: string; readonly medium: string; readonly bold: string },
+): AndroidFontEntry[] {
+  return [
+    {
+      fontFamily: `${prefix}-Regular`,
+      fontDefinitions: [{ path: paths.regular, weight: 400 }],
+    },
+    {
+      fontFamily: `${prefix}-Medium`,
+      fontDefinitions: [
+        { path: paths.medium, weight: 400 },
+        { path: paths.medium, weight: 500 },
+      ],
+    },
+    {
+      fontFamily: `${prefix}-Bold`,
+      fontDefinitions: [
+        { path: paths.bold, weight: 400 },
+        { path: paths.bold, weight: 700 },
+      ],
+    },
+  ];
+}
+
+function staticTwoWeightUiFontEntries(
+  prefix: string,
+  paths: { readonly regular: string; readonly bold: string },
+): AndroidFontEntry[] {
+  return [
+    {
+      fontFamily: `${prefix}-Regular`,
+      fontDefinitions: [
+        { path: paths.regular, weight: 400 },
+        { path: paths.regular, weight: 500 },
+      ],
+    },
+    {
+      fontFamily: `${prefix}-Bold`,
+      fontDefinitions: [
+        { path: paths.bold, weight: 400 },
+        { path: paths.bold, weight: 700 },
+      ],
+    },
+  ];
+}
+
+function variableMonoFontEntry(fontFamily: string, path: string): AndroidFontEntry {
+  return {
+    fontFamily,
+    fontDefinitions: [
+      { path, weight: 400 },
+      { path, weight: 500 },
+      { path, weight: 600 },
+      { path, weight: 700 },
+    ],
+  };
+}
+
+function staticTwoWeightMonoFontEntry(
+  fontFamily: string,
+  paths: { readonly regular: string; readonly bold: string },
+): AndroidFontEntry {
+  return {
+    fontFamily,
+    fontDefinitions: [
+      { path: paths.regular, weight: 400 },
+      { path: paths.bold, weight: 700 },
+    ],
+  };
+}
+
 const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   "expo-widgets",
   {
@@ -359,28 +498,30 @@ const config: ExpoConfig = {
             dmSansFonts.bold,
             mesloFonts.regular,
             mesloFonts.bold,
+            plusJakartaSansVariableFont,
+            ibmPlexSansVariableFont,
+            spaceGroteskFonts.regular,
+            spaceGroteskFonts.medium,
+            spaceGroteskFonts.bold,
+            outfitVariableFont,
+            nunitoVariableFont,
+            loraVariableFont,
+            newsreaderVariableFont,
+            bizUdpGothicFonts.regular,
+            bizUdpGothicFonts.bold,
+            zenMaruGothicFonts.regular,
+            zenMaruGothicFonts.bold,
+            shipporiMinchoFonts.regular,
+            shipporiMinchoFonts.bold,
+            jetBrainsMonoVariableFont,
+            firaCodeVariableFont,
+            spaceMonoFonts.regular,
+            spaceMonoFonts.bold,
           ],
         },
         android: {
           fonts: [
-            {
-              fontFamily: "Inter-Regular",
-              fontDefinitions: [{ path: interVariableFont, weight: 400 }],
-            },
-            {
-              fontFamily: "Inter-Medium",
-              fontDefinitions: [
-                { path: interVariableFont, weight: 400, axes: { wght: 500 } },
-                { path: interVariableFont, weight: 500 },
-              ],
-            },
-            {
-              fontFamily: "Inter-Bold",
-              fontDefinitions: [
-                { path: interVariableFont, weight: 400, axes: { wght: 700 } },
-                { path: interVariableFont, weight: 700 },
-              ],
-            },
+            ...variableUiFontEntries("Inter", interVariableFont),
             {
               fontFamily: "IBMPlexMono-Regular",
               fontDefinitions: [
@@ -407,14 +548,21 @@ const config: ExpoConfig = {
                 { path: dmSansFonts.bold, weight: 700 },
               ],
             },
-            {
-              // One family for both weights, as on iOS, so fontWeight picks the bold file.
-              fontFamily: "MesloLGS-NF-Regular",
-              fontDefinitions: [
-                { path: mesloFonts.regular, weight: 400 },
-                { path: mesloFonts.bold, weight: 700 },
-              ],
-            },
+            // One family for both weights, as on iOS, so fontWeight picks the bold file.
+            staticTwoWeightMonoFontEntry("MesloLGS-NF-Regular", mesloFonts),
+            ...variableUiFontEntries("PlusJakartaSans", plusJakartaSansVariableFont),
+            ...variableUiFontEntries("IBMPlexSans", ibmPlexSansVariableFont),
+            ...staticThreeWeightUiFontEntries("SpaceGrotesk", spaceGroteskFonts),
+            ...variableUiFontEntries("Outfit", outfitVariableFont),
+            ...variableUiFontEntries("Nunito", nunitoVariableFont),
+            ...variableUiFontEntries("Lora", loraVariableFont),
+            ...variableUiFontEntries("NewsreaderRoman", newsreaderVariableFont),
+            ...staticTwoWeightUiFontEntries("BIZUDPGothic", bizUdpGothicFonts),
+            ...staticTwoWeightUiFontEntries("ZenMaruGothic", zenMaruGothicFonts),
+            ...staticTwoWeightUiFontEntries("ShipporiMincho", shipporiMinchoFonts),
+            variableMonoFontEntry("JetBrainsMonoRoman-Regular", jetBrainsMonoVariableFont),
+            variableMonoFontEntry("FiraCode-Regular", firaCodeVariableFont),
+            staticTwoWeightMonoFontEntry("SpaceMono-Regular", spaceMonoFonts),
           ],
         },
       },

@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 // Keep config parsing independent of local env files and build credentials.
@@ -58,6 +60,81 @@ it("registers CodexBar Inter and IBM Plex Mono fonts for Android", async () => {
   expect(families).toContain("Inter-Medium");
   expect(families).toContain("Inter-Bold");
   expect(families).toContain("IBMPlexMono-Regular");
+});
+
+it("registers the expanded UI and monospace font lineup on iOS and Android with existing font assets", async () => {
+  const config = await loadConfig("production");
+  const fontPlugin = config.plugins?.find(
+    (
+      entry,
+    ): entry is [
+      string,
+      {
+        ios?: { fonts?: string[] };
+        android?: {
+          fonts?: Array<{ fontFamily: string; fontDefinitions: Array<{ path: string }> }>;
+        };
+      },
+    ] => Array.isArray(entry) && entry[0] === "expo-font",
+  );
+
+  const iosFonts = fontPlugin?.[1]?.ios?.fonts ?? [];
+  const androidFonts = fontPlugin?.[1]?.android?.fonts ?? [];
+  const androidFamilies = androidFonts.map((font) => font.fontFamily);
+
+  for (const expectedFamily of [
+    "Inter-Regular",
+    "Inter-Medium",
+    "Inter-Bold",
+    "DMSans-Regular",
+    "DMSans-Medium",
+    "DMSans-Bold",
+    "PlusJakartaSans-Regular",
+    "PlusJakartaSans-Medium",
+    "PlusJakartaSans-Bold",
+    "IBMPlexSans-Regular",
+    "IBMPlexSans-Medium",
+    "IBMPlexSans-Bold",
+    "SpaceGrotesk-Regular",
+    "SpaceGrotesk-Medium",
+    "SpaceGrotesk-Bold",
+    "Outfit-Regular",
+    "Outfit-Medium",
+    "Outfit-Bold",
+    "Nunito-Regular",
+    "Nunito-Medium",
+    "Nunito-Bold",
+    "Lora-Regular",
+    "Lora-Medium",
+    "Lora-Bold",
+    "NewsreaderRoman-Regular",
+    "NewsreaderRoman-Medium",
+    "NewsreaderRoman-Bold",
+    "BIZUDPGothic-Regular",
+    "BIZUDPGothic-Bold",
+    "ZenMaruGothic-Regular",
+    "ZenMaruGothic-Bold",
+    "ShipporiMincho-Regular",
+    "ShipporiMincho-Bold",
+    "IBMPlexMono-Regular",
+    "MesloLGS-NF-Regular",
+    "JetBrainsMonoRoman-Regular",
+    "FiraCode-Regular",
+    "SpaceMono-Regular",
+  ]) {
+    expect(androidFamilies).toContain(expectedFamily);
+  }
+
+  const localFontPaths = new Set([
+    ...iosFonts.filter((fontPath) => fontPath.startsWith("./")),
+    ...androidFonts
+      .flatMap((font) => font.fontDefinitions.map((definition) => definition.path))
+      .filter((fontPath) => fontPath.startsWith("./")),
+  ]);
+  expect(localFontPaths.size).toBeGreaterThanOrEqual(25);
+  for (const relativePath of localFontPaths) {
+    expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, relativePath))).toBe(true);
+  }
 });
 
 it("avoids duplicate light/dark Android splash cache writes on cold prebuild", async () => {

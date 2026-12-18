@@ -1063,11 +1063,23 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     result.append(NSAttributedString(string: text, attributes: baseAttributes()))
   }
 
+  private func resolveChipFont() -> UIFont {
+    if fontFamily.hasSuffix("-Regular") {
+      let mediumFamily = String(fontFamily.dropLast("-Regular".count)) + "-Medium"
+      if let mediumFont = UIFont(name: mediumFamily, size: fontSize) {
+        return mediumFont
+      }
+    }
+    if let familyFont = UIFont(name: fontFamily, size: fontSize) {
+      return familyFont
+    }
+    return UIFont.systemFont(ofSize: fontSize, weight: .medium)
+  }
+
   private func makeAttachmentString(_ token: ComposerTokenPayload) -> NSAttributedString {
     let color = token.accent.flatMap { UIColor(composerHex: $0) }
       ?? UIColor(composerHex: theme.text) ?? .label
-    let chipFont = (fontFamily.hasPrefix("DMSans") ? UIFont(name: "DMSans-Medium", size: fontSize) : nil)
-      ?? UIFont.systemFont(ofSize: fontSize, weight: .medium)
+    let chipFont = resolveChipFont()
     let icon = token.iconUri.flatMap(iconImage(for:)).map {
       token.tintsIcon == true ? Self.tinted($0, color: color) : $0
     }
