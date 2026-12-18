@@ -1295,7 +1295,7 @@ private fun GlassSegmentedComposable(
 /** Native vertical Liquid Glass section scrubber with scroll-safe press-and-hold 1:1 lens drag. */
 class T3GlassVerticalSegmentedControlView(context: Context, appContext: AppContext) :
   BaseGlassComposeView(context, appContext) {
-  var items by mutableStateOf<List<GlassVerticalSegmentItem>>(emptyList())
+  internal var items by mutableStateOf<List<GlassVerticalSegmentItem>>(emptyList())
   var selectedIndex by mutableIntStateOf(0)
   var dark by mutableStateOf(true)
   var accentColor by mutableIntStateOf(0)
