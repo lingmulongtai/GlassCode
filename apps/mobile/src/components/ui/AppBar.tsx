@@ -5,7 +5,7 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import type { HeaderBarButtonMailSearchToolbarItem, SearchBarCommands } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, View, type ViewInstance } from "react-native";
 import { AppText as Text } from "./AppText";
 import { SymbolView } from "./AppSymbol";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
@@ -22,7 +22,12 @@ import {
   NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED,
 } from "../../features/layout/native-mail-search-toolbar";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
+import type {
+  AppBarMenu,
+  AppBarMenuItem,
+  AppBarProps,
+  HeaderActionAnchorRect,
+} from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
@@ -43,6 +48,79 @@ function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>): MailMenu["items"] 
           disabled: item.disabled,
           onPress: item.onPress,
         },
+  );
+}
+
+function IosHeaderPillButton(props: {
+  readonly accessibilityLabel: string;
+  readonly label: string;
+  readonly icon: AppSymbolName;
+  readonly statusDotColor?: string | undefined;
+  readonly trailingIcon?: AppSymbolName | null | undefined;
+  readonly disabled?: boolean;
+  readonly selected?: boolean;
+  readonly onPress: (anchor?: HeaderActionAnchorRect) => void;
+}) {
+  const pillRef = useRef<ViewInstance>(null);
+  const trailingIcon =
+    props.trailingIcon === undefined ? "arrow.left.arrow.right" : props.trailingIcon;
+
+  const handlePress = () => {
+    const node = pillRef.current;
+    if (node && typeof node.measureInWindow === "function") {
+      node.measureInWindow((x, y, width, height) => {
+        if (width > 0 && height > 0) {
+          props.onPress({ x, y, width, height });
+        } else {
+          props.onPress();
+        }
+      });
+      return;
+    }
+    props.onPress();
+  };
+
+  return (
+    <View ref={pillRef} collapsable={false}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel}
+        accessibilityState={{ disabled: props.disabled, selected: props.selected }}
+        disabled={props.disabled}
+        onPress={handlePress}
+        className="h-9 max-w-[142px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-70 disabled:opacity-40"
+      >
+        {props.statusDotColor ? (
+          <View
+            pointerEvents="none"
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 3,
+              backgroundColor: props.statusDotColor,
+              flexShrink: 0,
+            }}
+          />
+        ) : null}
+        <SymbolView
+          name={props.icon}
+          size={13}
+          tintColorClassName="accent-foreground"
+          type="monochrome"
+        />
+        <Text numberOfLines={1} className="shrink text-xs font-t3-medium text-foreground">
+          {props.label}
+        </Text>
+        {trailingIcon !== null ? (
+          <SymbolView
+            name={trailingIcon}
+            size={10}
+            tintColorClassName="accent-foreground-muted"
+            type="monochrome"
+          />
+        ) : null}
+      </Pressable>
+    </View>
   );
 }
 
@@ -136,7 +214,7 @@ export function AppBar(props: AppBarProps) {
               disabled: action.disabled || action.loading,
               selected: action.selected,
               destructive: action.destructive,
-              onPress: action.onPress,
+              onPress: () => action.onPress(),
             })),
             ...trailingMenus.map((menu) => ({
               id: menu.title,
@@ -263,7 +341,7 @@ export function AppBar(props: AppBarProps) {
       props.confirm ||
       closeInspector ? (
         <Toolbar placement="right">
-          {actions.map(({ loading, label, ...action }) =>
+          {actions.map(({ loading, label, statusDotColor, trailingIcon, onPress, ...action }) =>
             loading ? (
               <Toolbar.Custom key={action.accessibilityLabel}>
                 <View
@@ -275,35 +353,22 @@ export function AppBar(props: AppBarProps) {
               </Toolbar.Custom>
             ) : label ? (
               <Toolbar.Custom key={action.accessibilityLabel}>
-                <Pressable
-                  accessibilityRole="button"
+                <IosHeaderPillButton
                   accessibilityLabel={action.accessibilityLabel}
-                  accessibilityState={{ disabled: action.disabled, selected: action.selected }}
+                  label={label}
+                  icon={action.icon}
+                  statusDotColor={statusDotColor}
+                  trailingIcon={trailingIcon}
                   disabled={action.disabled}
-                  onPress={action.onPress}
-                  className="h-9 max-w-[132px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-70 disabled:opacity-40"
-                >
-                  <SymbolView
-                    name={action.icon}
-                    size={13}
-                    tintColorClassName="accent-foreground"
-                    type="monochrome"
-                  />
-                  <Text numberOfLines={1} className="shrink text-xs font-t3-medium text-foreground">
-                    {label}
-                  </Text>
-                  <SymbolView
-                    name="arrow.left.arrow.right"
-                    size={10}
-                    tintColorClassName="accent-foreground-muted"
-                    type="monochrome"
-                  />
-                </Pressable>
+                  selected={action.selected}
+                  onPress={onPress}
+                />
               </Toolbar.Custom>
             ) : (
               <ScreenHeaderButton
                 key={action.accessibilityLabel}
                 {...action}
+                onPress={() => onPress()}
                 icon={iosIcon(action.icon)}
                 separateBackground={action.separateBackground ?? true}
               />
@@ -359,4 +424,5 @@ export type {
   AppBarMenuItem,
   AppBarProps,
   AppBarSearch,
+  HeaderActionAnchorRect,
 } from "./AppBar.types";

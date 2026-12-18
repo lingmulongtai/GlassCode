@@ -1,10 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { Pressable, View, type ViewInstance } from "react-native";
+import { View, type ViewInstance } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { Progress } from "../../components/ui/Progress";
@@ -78,6 +77,7 @@ export function SystemMonitorSection(props: {
   }[];
   readonly active: boolean;
   readonly wide: boolean;
+  readonly initialEnvironmentId?: EnvironmentId | undefined;
   readonly onRevealDetail?: (detail: ViewInstance) => void;
 }) {
   const gt = useGT();
@@ -87,7 +87,22 @@ export function SystemMonitorSection(props: {
   const scheme = colorScheme === "light" ? "light" : "dark";
   const palette = useMemo(() => getSystemMonitorPalette(scheme), [scheme]);
 
-  const [chosen, setChosen] = useState<EnvironmentId | null>(null);
+  const [selection, setSelection] = useState<{
+    readonly initial: EnvironmentId | undefined;
+    readonly chosen: EnvironmentId | null;
+  }>(() => ({
+    initial: props.initialEnvironmentId,
+    chosen: props.initialEnvironmentId ?? null,
+  }));
+  if (selection.initial !== props.initialEnvironmentId) {
+    setSelection({
+      initial: props.initialEnvironmentId,
+      chosen: props.initialEnvironmentId ?? null,
+    });
+  }
+  const chosen = selection.chosen;
+  const setChosen = (nextId: EnvironmentId | null) =>
+    setSelection({ initial: props.initialEnvironmentId, chosen: nextId });
   const selectedEnvironment =
     props.environments.find((environment) => environment.environmentId === chosen) ??
     props.environments.find((environment) => environment.isConnected) ??
@@ -227,31 +242,17 @@ export function SystemMonitorSection(props: {
           </Text>
         </View>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ selected: isPausedForCurrent }}
+        <Chip
+          label={isPausedForCurrent ? gt("Resume") : gt("Pause")}
+          icon={isPausedForCurrent ? "play" : "pause"}
+          selected={isPausedForCurrent}
+          glass
+          colorScheme={scheme}
           accessibilityLabel={
             isPausedForCurrent ? gt("Resume live updates") : gt("Pause live updates")
           }
           onPress={togglePause}
-          className={cn(
-            "min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1.5 rounded-full px-3.5 py-2 active:opacity-70",
-            isPausedForCurrent ? "bg-subtle-strong" : "bg-subtle/70",
-          )}
-          style={{
-            borderWidth: 1,
-            borderColor: isPausedForCurrent ? palette.pausedDot : palette.frameBorder,
-          }}
-        >
-          <SymbolView
-            name={isPausedForCurrent ? "play" : "pause"}
-            size={14}
-            tintColorClassName="accent-foreground"
-          />
-          <Text className="text-xs font-t3-medium text-foreground">
-            {isPausedForCurrent ? gt("Resume") : gt("Pause")}
-          </Text>
-        </Pressable>
+        />
       </View>
 
       <View className={cn(props.wide && "w-full max-w-[420px]")}>

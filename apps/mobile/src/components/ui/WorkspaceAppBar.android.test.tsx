@@ -111,13 +111,30 @@ vi.mock("./AndroidScreenHeader.android", () => ({
     readonly accessibilityLabel: string;
     readonly label: string;
     readonly icon: string;
-    readonly onPress?: () => void;
+    readonly statusDotColor?: string | undefined;
+    readonly trailingIcon?: unknown;
+    readonly onPress?: (anchor?: {
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+    }) => void;
   }) => (
     <button
       type="button"
       aria-label={props.accessibilityLabel}
       data-icon={props.icon}
-      onClick={props.onPress}
+      data-status-dot={props.statusDotColor ?? ""}
+      data-trailing-icon={
+        props.trailingIcon === null
+          ? "none"
+          : typeof props.trailingIcon === "string"
+            ? props.trailingIcon
+            : props.trailingIcon && typeof props.trailingIcon === "object"
+              ? JSON.stringify(props.trailingIcon)
+              : ""
+      }
+      onClick={() => props.onPress?.({ x: 180, y: 42, width: 108, height: 36 })}
     >
       {props.label}
     </button>
@@ -601,12 +618,100 @@ it("renders labelled pill header actions and updates when the label changes", ()
   expect(pill?.textContent).toBe("MacBook");
   act(() => pill!.click());
   expect(onSwitch).toHaveBeenCalledTimes(1);
+  expect(onSwitch).toHaveBeenLastCalledWith({ x: 180, y: 42, width: 108, height: 36 });
 
   act(() => root.render(<MachineChipScreen machine="Desktop" />));
   const updated = container.querySelector(
     '[data-testid="workspace-app-bar-host"] button[aria-label="Running on Desktop. Switch machine"]',
   ) as HTMLButtonElement | null;
   expect(updated?.textContent).toBe("Desktop");
+});
+
+it("forwards pill anchor rect to the latest callback and re-renders when statusDotColor or trailingIcon changes", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  const firstPress = vi.fn();
+  const secondPress = vi.fn();
+
+  function StatusPillScreen(props: {
+    readonly statusDotColor?: string;
+    readonly trailingIcon?: "chevron.down" | "chevron.up" | null;
+    readonly onPress: (anchor?: {
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+    }) => void;
+  }) {
+    return (
+      <WorkspaceAppBarScope enabled>
+        <NavigationRouteContext value={{ key: "thread-status-pill", name: "Thread" }}>
+          <WorkspaceAppBar
+            title="Active thread"
+            actions={[
+              {
+                accessibilityLabel: "OAP16",
+                label: "OAP16",
+                icon: "laptopcomputer",
+                statusDotColor: props.statusDotColor,
+                trailingIcon: props.trailingIcon,
+                onPress: props.onPress,
+              },
+            ]}
+          />
+        </NavigationRouteContext>
+      </WorkspaceAppBarScope>
+    );
+  }
+
+  glassSurfaceRenderSpy.mockClear();
+  act(() =>
+    root.render(
+      <StatusPillScreen
+        statusDotColor="#34d399"
+        trailingIcon="chevron.down"
+        onPress={firstPress}
+      />,
+    ),
+  );
+  const rendersAfterMount = glassSurfaceRenderSpy.mock.calls.length;
+
+  // Callback-only churn does not re-render GlassSurface, yet forwards anchor to the latest handler.
+  act(() =>
+    root.render(
+      <StatusPillScreen
+        statusDotColor="#34d399"
+        trailingIcon="chevron.down"
+        onPress={secondPress}
+      />,
+    ),
+  );
+  expect(glassSurfaceRenderSpy).toHaveBeenCalledTimes(rendersAfterMount);
+
+  const button = () =>
+    container.querySelector(
+      '[data-testid="workspace-app-bar-host"] button[aria-label="OAP16"]',
+    ) as HTMLButtonElement | null;
+  expect(button()?.getAttribute("data-status-dot")).toBe("#34d399");
+  expect(button()?.getAttribute("data-trailing-icon")).toBe("chevron.down");
+
+  act(() => button()!.click());
+  expect(firstPress).not.toHaveBeenCalled();
+  expect(secondPress).toHaveBeenCalledWith({ x: 180, y: 42, width: 108, height: 36 });
+
+  // Changing statusDotColor or trailingIcon updates the hosted header.
+  act(() =>
+    root.render(
+      <StatusPillScreen statusDotColor="#fbbf24" trailingIcon="chevron.up" onPress={secondPress} />,
+    ),
+  );
+  expect(glassSurfaceRenderSpy.mock.calls.length).toBeGreaterThan(rendersAfterMount);
+  expect(button()?.getAttribute("data-status-dot")).toBe("#fbbf24");
+  expect(button()?.getAttribute("data-trailing-icon")).toBe("chevron.up");
 });
 
 it("reserves the hosted header top inset from frame 0 before any screen registers its bar", () => {

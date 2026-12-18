@@ -3,7 +3,12 @@ import { useGT, useMessages } from "gt-react-native";
 
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import type {
+  AppBarAction,
+  AppBarMenu,
+  HeaderActionAnchorRect,
+} from "../../components/ui/AppBar.types";
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -23,7 +28,11 @@ export function ThreadHeader(props: {
   readonly machineSwitch?: {
     readonly label: string;
     readonly machineKind: EnvironmentMachineKind;
-    readonly onPress: () => void;
+    readonly statusDotColor?: string | undefined;
+    readonly selected?: boolean;
+    readonly trailingIcon?: AppSymbolName | null | undefined;
+    readonly accessibilityLabel?: string;
+    readonly onPress: (anchor?: HeaderActionAnchorRect) => void;
   } | null;
   readonly threadMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
@@ -45,11 +54,16 @@ export function ThreadHeader(props: {
     ...(props.machineSwitch
       ? [
           {
-            accessibilityLabel: gt("Running on {machine}. Switch machine", {
-              machine: props.machineSwitch.label,
-            }),
+            accessibilityLabel:
+              props.machineSwitch.accessibilityLabel ??
+              gt("Running on {machine}. View performance and switch machine", {
+                machine: props.machineSwitch.label,
+              }),
             label: props.machineSwitch.label,
             icon: ENVIRONMENT_MACHINE_SYMBOLS[props.machineSwitch.machineKind],
+            statusDotColor: props.machineSwitch.statusDotColor,
+            selected: props.machineSwitch.selected,
+            trailingIcon: props.machineSwitch.trailingIcon,
             separateBackground: true,
             onPress: props.machineSwitch.onPress,
           } satisfies AppBarAction,

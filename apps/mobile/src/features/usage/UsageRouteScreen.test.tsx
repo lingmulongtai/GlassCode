@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const testState = vi.hoisted(() => ({
   systemMonitorActiveCalls: [] as boolean[],
+  systemMonitorInitialEnvCalls: [] as (string | undefined)[],
   useRefreshLimitsEnabledCalls: [] as boolean[],
   focused: true,
   appActive: true,
@@ -124,9 +125,19 @@ vi.mock("./UsageLimitsPooled", () => ({
   UsageLimitsSection: () => null,
 }));
 vi.mock("./SystemMonitorSection", () => ({
-  SystemMonitorSection: (props: { readonly active: boolean }) => {
+  SystemMonitorSection: (props: {
+    readonly active: boolean;
+    readonly initialEnvironmentId?: string;
+  }) => {
     testState.systemMonitorActiveCalls.push(props.active);
-    return <div data-testid="system-monitor" data-active={String(props.active)} />;
+    testState.systemMonitorInitialEnvCalls.push(props.initialEnvironmentId);
+    return (
+      <div
+        data-testid="system-monitor"
+        data-active={String(props.active)}
+        data-initial-env={props.initialEnvironmentId ?? ""}
+      />
+    );
   },
 }));
 vi.mock("./usageProviders", () => ({
@@ -159,6 +170,7 @@ const roots: Root[] = [];
 
 beforeEach(() => {
   testState.systemMonitorActiveCalls.length = 0;
+  testState.systemMonitorInitialEnvCalls.length = 0;
   testState.useRefreshLimitsEnabledCalls.length = 0;
   testState.focused = true;
   testState.appActive = true;
@@ -203,5 +215,31 @@ describe("UsageRouteScreen tab activity gating", () => {
     );
     expect(testState.systemMonitorActiveCalls.at(-1)).toBe(false);
     expect(testState.useRefreshLimitsEnabledCalls.at(-1)).toBe(false);
+  });
+
+  it("opens directly on the system view and forwards environmentId when tab route param is system", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    act(() =>
+      root.render(
+        <UsageRouteScreen
+          route={{
+            params: {
+              tab: "system",
+              environmentId: "env-oap16" as never,
+            },
+          }}
+        />,
+      ),
+    );
+
+    const monitor = container.querySelector('[data-testid="system-monitor"]');
+    expect(monitor).not.toBeNull();
+    expect(testState.systemMonitorActiveCalls.at(-1)).toBe(true);
+    expect(testState.systemMonitorInitialEnvCalls.at(-1)).toBe("env-oap16");
   });
 });

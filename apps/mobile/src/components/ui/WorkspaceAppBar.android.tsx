@@ -45,6 +45,7 @@ import {
   type AndroidHeaderAction,
 } from "./AndroidScreenHeader.android";
 import { AppActivityIndicator } from "./AppActivityIndicator";
+import type { HeaderActionAnchorRect } from "./AppBar.types";
 import { AppText } from "./AppText";
 import {
   GlassHeaderOverlayHostedContext,
@@ -137,6 +138,15 @@ function areHeaderIconsEqual(
   return left.ios === right.ios && left.android === right.android;
 }
 
+function areOptionalHeaderIconsEqual(
+  left: AndroidHeaderAction["trailingIcon"],
+  right: AndroidHeaderAction["trailingIcon"],
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return areHeaderIconsEqual(left, right);
+}
+
 function areHeaderActionsEqual(
   left: ReadonlyArray<AndroidHeaderAction> | undefined,
   right: ReadonlyArray<AndroidHeaderAction> | undefined,
@@ -155,6 +165,8 @@ function areHeaderActionsEqual(
       a.disabled !== b.disabled ||
       a.loading !== b.loading ||
       a.selected !== b.selected ||
+      a.statusDotColor !== b.statusDotColor ||
+      !areOptionalHeaderIconsEqual(a.trailingIcon, b.trailingIcon) ||
       a.destructive !== b.destructive ||
       a.subtitle !== b.subtitle ||
       a.overflowOnly !== b.overflowOnly ||
@@ -239,7 +251,10 @@ function bindPublishedAppBarProps(
           actions: props.actions.map((action, index) => ({
             ...action,
             ...(action.onPress
-              ? { onPress: () => latest().actions?.[index]?.onPress?.() }
+              ? {
+                  onPress: (anchor?: HeaderActionAnchorRect) =>
+                    latest().actions?.[index]?.onPress?.(anchor),
+                }
               : undefined),
             ...(action.menu
               ? {
@@ -640,6 +655,8 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
             disabled={action.disabled}
             selected={action.selected}
             icon={action.icon}
+            statusDotColor={action.statusDotColor}
+            trailingIcon={action.trailingIcon}
             onPress={action.onPress}
           />
         ) : (
@@ -650,7 +667,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
             selected={action.selected}
             icon={action.icon}
             iconScale={action.iconScale}
-            onPress={action.onPress}
+            onPress={action.onPress ? () => action.onPress?.() : undefined}
           />
         ),
       )}

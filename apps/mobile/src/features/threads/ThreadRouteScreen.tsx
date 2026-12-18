@@ -8,7 +8,7 @@ import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTu
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarMenu } from "../../components/ui/AppBar.types";
+import type { AppBarMenu, HeaderActionAnchorRect } from "../../components/ui/AppBar.types";
 import { appBarMenuItemsFromActions } from "../../components/ui/menuActionItems";
 import {
   canSnooze,
@@ -46,9 +46,11 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   resolveEnvironmentMachineKind,
+  type ServerConfig,
   ThreadId,
   type ProjectScript,
 } from "@t3tools/contracts";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { Keyboard } from "react-native";
 import {
@@ -87,7 +89,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/session";
 import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
@@ -143,8 +149,14 @@ import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadActionMenu } from "./useThreadActionMenu";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { threadListEnvironmentsAtom } from "../../state/presentation";
-import { useCanMoveThreads } from "../../state/threadHandoff";
+import type { RemoteClientConnectionState } from "../../lib/connection";
+import { environmentPresentations, threadListEnvironmentsAtom } from "../../state/presentation";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  MachinePerformancePopover,
+  useMachinePerformancePopoverController,
+} from "./MachinePerformancePopover";
+import { deriveMachineHealthStatus, machineHealthDotColor } from "./machinePerformancePopoverModel";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -1109,10 +1121,13 @@ function ThreadRouteContent(
               subtitleWithoutMachine={threadStatusLabel ?? headerSubtitleWithoutMachine}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               machineKind={resolveEnvironmentMachineKind(serverConfig)}
+              connectionState={routeConnectionState}
+              serverConfig={serverConfig}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
+              onReconnectEnvironment={handleReconnectEnvironment}
               onReturnToThread={props.onReturnToThread}
             />
           )
@@ -1237,10 +1252,13 @@ function LiveThreadHeader(props: {
   readonly subtitleWithoutMachine: string;
   readonly environmentLabel: string | null;
   readonly machineKind: EnvironmentMachineKind;
+  readonly connectionState: RemoteClientConnectionState;
+  readonly serverConfig: ServerConfig | null;
   readonly gitControls: ThreadGitControlsProps;
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly onReconnectEnvironment: () => void;
   readonly onReturnToThread?: () => void;
 }) {
   const gt = useGT();
@@ -1248,23 +1266,60 @@ function LiveThreadHeader(props: {
   const navigation = useNavigation();
   const goBack = useWorkspaceBackNavigation();
   const selectDetail = useSelectWorkspaceDetail();
+  const { themeAppearance } = useAppearancePreferences();
   const { thread } = props;
-  const canMoveThread =
-    useCanMoveThreads(thread.environmentId) && threadCanStartHandoff(thread.handoff);
-  const machineSwitch =
-    canMoveThread && props.environmentLabel
-      ? {
-          label: props.environmentLabel,
-          machineKind: props.machineKind,
-          onPress: () => {
-            Keyboard.dismiss();
-            navigation.navigate("ThreadHandoff", {
-              environmentId: thread.environmentId,
-              threadId: thread.id,
-            });
-          },
-        }
-      : null;
+  const popover = useMachinePerformancePopoverController();
+  const operateDenied = useEnvironmentScopeDenied(
+    thread.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const environmentCount = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (presentations) => presentations.size,
+  );
+  const serverSupportsPeerLinks = props.serverConfig?.environment.capabilities.peerLinks === true;
+  const canShowMoveThread =
+    threadCanStartHandoff(thread.handoff) &&
+    !operateDenied &&
+    serverSupportsPeerLinks &&
+    (offersLinkedEnvironments(props.serverConfig) || environmentCount >= 2);
+  const healthStatus = deriveMachineHealthStatus(
+    props.connectionState,
+    props.serverConfig?.hostPressure,
+  );
+  const statusDotColor = machineHealthDotColor(
+    healthStatus.tone,
+    themeAppearance === "light" ? "light" : "dark",
+  );
+  const machinePill = props.environmentLabel
+    ? {
+        label: props.environmentLabel,
+        machineKind: props.machineKind,
+        statusDotColor,
+        selected: popover.isOpen,
+        trailingIcon: popover.isOpen ? ("chevron.up" as const) : ("chevron.down" as const),
+        onPress: (anchor?: HeaderActionAnchorRect) => {
+          Keyboard.dismiss();
+          popover.toggle(anchor);
+        },
+      }
+    : null;
+  const handleMoveThread = () => {
+    Keyboard.dismiss();
+    const handoffParams = {
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      openedFromSourceThread: true,
+    };
+    navigation.navigate("ThreadHandoff", handoffParams);
+  };
+  const handleOpenSystemMonitor = () => {
+    Keyboard.dismiss();
+    navigation.navigate("SettingsUsage", {
+      tab: "system",
+      environmentId: thread.environmentId,
+    });
+  };
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
     archiveThread,
@@ -1363,15 +1418,29 @@ function LiveThreadHeader(props: {
     <>
       <ThreadHeader
         title={props.title}
-        subtitle={machineSwitch ? props.subtitleWithoutMachine : props.subtitle}
+        subtitle={machinePill ? props.subtitleWithoutMachine : props.subtitle}
         gitControls={props.gitControls}
-        machineSwitch={machineSwitch}
+        machineSwitch={machinePill}
         threadMenu={threadMenu}
         hasThreadCwd={props.hasThreadCwd}
         inspectorMode={props.inspectorMode}
         onOpenFilesInspector={props.onOpenFilesInspector}
         onReturnToThread={props.onReturnToThread}
       />
+      {props.environmentLabel ? (
+        <MachinePerformancePopover
+          controller={popover}
+          environmentId={thread.environmentId}
+          machineLabel={props.environmentLabel}
+          machineKind={props.machineKind}
+          connectionState={props.connectionState}
+          serverConfig={props.serverConfig}
+          canMoveThread={canShowMoveThread}
+          onMoveThread={handleMoveThread}
+          onOpenSystemMonitor={handleOpenSystemMonitor}
+          onReconnect={props.onReconnectEnvironment}
+        />
+      ) : null}
       {customSnoozeOpen ? (
         <CustomSnoozeSheet onClose={closeCustomSnooze} onSnooze={handleCustomSnooze} />
       ) : null}

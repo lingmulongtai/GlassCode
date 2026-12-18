@@ -2,16 +2,27 @@ import type { ReactNode } from "react";
 import type { ColorValue } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 
+export interface HeaderActionAnchorRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface AppBarAction {
   readonly accessibilityLabel: string;
   /** Renders a compact labelled pill chip in the header instead of an icon-only button. */
   readonly label?: string;
   readonly icon: AppSymbolName;
-  readonly onPress: () => void;
+  readonly onPress: (anchor?: HeaderActionAnchorRect) => void;
   readonly disabled?: boolean;
   readonly loading?: boolean;
   readonly selected?: boolean;
   readonly tintColor?: ColorValue;
+  /** Optional status indicator dot rendered inside a labelled pill header action. */
+  readonly statusDotColor?: string | undefined;
+  /** Trailing icon for a labelled pill header action; `null` hides it, `undefined` keeps the default. */
+  readonly trailingIcon?: AppSymbolName | null | undefined;
   /** Android overflow menu: the row's second line. */
   readonly subtitle?: string;
   readonly destructive?: boolean;

@@ -1,7 +1,7 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
-import { use, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Pressable, StyleSheet, View, type ViewInstance } from "react-native";
 import Animated, {
   cancelAnimation,
   ReduceMotion,
@@ -17,6 +17,7 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { pulseNativeGlassBackdrop, triggerGlassSegmentTick } from "../../native/T3LiquidGlass";
 import { AppActivityIndicator } from "./AppActivityIndicator";
+import type { HeaderActionAnchorRect } from "./AppBar.types";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText } from "./AppText";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
@@ -32,10 +33,12 @@ export interface AndroidHeaderAction {
   readonly accessibilityLabel: string;
   readonly label?: string;
   readonly icon: AppSymbolName;
-  readonly onPress?: () => void;
+  readonly onPress?: (anchor?: HeaderActionAnchorRect) => void;
   readonly disabled?: boolean;
   readonly loading?: boolean;
   readonly selected?: boolean;
+  readonly statusDotColor?: string | undefined;
+  readonly trailingIcon?: AppSymbolName | null | undefined;
   readonly subtitle?: string;
   readonly destructive?: boolean;
   readonly iconScale?: number;
@@ -169,18 +172,21 @@ export function AndroidHeaderIconButton(props: {
   );
 }
 
-/** Compact Liquid Glass pill button for labelled header actions such as switching machines. */
+/** Compact Liquid Glass pill button for labelled header actions such as machine status and switching. */
 export function AndroidHeaderPillButton(props: {
   readonly accessibilityLabel: string;
   readonly label: string;
   readonly icon: AppSymbolName;
-  readonly onPress?: () => void;
+  readonly statusDotColor?: string | undefined;
+  readonly trailingIcon?: AppSymbolName | null | undefined;
+  readonly onPress?: (anchor?: HeaderActionAnchorRect) => void;
   readonly disabled?: boolean;
   readonly selected?: boolean;
 }) {
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
   const reduceMotion = useReducedMotion();
+  const pillRef = useRef<ViewInstance>(null);
   const pressScale = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the press spring on unmount
   useLayoutEffect(
@@ -198,12 +204,32 @@ export function AndroidHeaderPillButton(props: {
   const selectedFg = themeVariables?.["--color-prominent-action-foreground"] ?? "#FFFFFF";
   const disabled = Boolean(props.disabled);
   const pillHeight = Math.round(36 * scale);
+  const dotSize = Math.round(6 * scale);
   const fg = props.selected ? selectedFg : isDark ? "#FFFFFF" : "#000000";
   const mutedFg = props.selected
     ? selectedFg
     : isDark
       ? "rgba(255, 255, 255, 0.68)"
       : "rgba(0, 0, 0, 0.56)";
+  const trailingIcon =
+    props.trailingIcon === undefined ? "arrow.left.arrow.right" : props.trailingIcon;
+
+  const handlePress = () => {
+    const onPress = props.onPress;
+    if (!onPress) return;
+    const node = pillRef.current;
+    if (node && typeof node.measureInWindow === "function") {
+      node.measureInWindow((x, y, width, height) => {
+        if (width > 0 && height > 0) {
+          onPress({ x, y, width, height });
+        } else {
+          onPress();
+        }
+      });
+      return;
+    }
+    onPress();
+  };
 
   return (
     <Pressable
@@ -221,7 +247,7 @@ export function AndroidHeaderPillButton(props: {
       onPressOut={() => {
         if (!reduceMotion) pressScale.set(withSpring(1, HEADER_PRESS_SPRING));
       }}
-      onPress={props.onPress}
+      onPress={handlePress}
       style={{
         minHeight: 48,
         justifyContent: "center",
@@ -229,73 +255,90 @@ export function AndroidHeaderPillButton(props: {
       }}
     >
       <Animated.View collapsable={false} style={pressStyle}>
-        <GlassSurface
-          tuningGroup="controls"
-          backdropChannel="content"
-          forceNested={false}
-          cornerRadius={pillHeight / 2}
-          tintColor={
-            props.selected
-              ? themeColorWithAlpha(selectedAction, 0.86)
-              : isDark
-                ? "rgba(36, 36, 40, 0.52)"
-                : "rgba(255, 255, 255, 0.60)"
-          }
-          fallbackColor={
-            props.selected
-              ? themeColorWithAlpha(selectedAction, 0.9)
-              : isDark
-                ? "rgba(28, 28, 32, 0.62)"
-                : "rgba(255, 255, 255, 0.84)"
-          }
-          rimColor={
-            props.selected
-              ? themeColorWithAlpha(selectedPrimary, 0.72)
-              : isDark
-                ? "rgba(255, 255, 255, 0.16)"
-                : "rgba(17, 17, 20, 0.12)"
-          }
-          blurRadius={3}
-          refraction={0.45}
-          dispersion={0.42}
-          bendReachScale={1.4}
-          shaderRimShine={0.14}
-          style={{
-            height: pillHeight,
-            maxWidth: Math.round(132 * scale),
-            paddingHorizontal: Math.round(10 * scale),
-            flexDirection: "row",
-            alignItems: "center",
-            gap: Math.round(5 * scale),
-          }}
-        >
-          <View pointerEvents="none" className="min-w-0 flex-row items-center gap-1.5">
-            <SymbolView
-              name={props.icon}
-              size={Math.round(14 * scale)}
-              tintColor={fg}
-              type="monochrome"
-            />
-            <AppText
-              numberOfLines={1}
-              className="font-t3-medium"
-              style={{
-                color: fg,
-                fontSize: Math.round(13 * scale),
-                lineHeight: Math.round(16 * scale),
-                flexShrink: 1,
-              }}
-            >
-              {props.label}
-            </AppText>
-            <SymbolView
-              name="arrow.left.arrow.right"
-              size={Math.round(11 * scale)}
-              tintColor={mutedFg}
-              type="monochrome"
-            />
-          </View>
-        </GlassSurface>
+        <View ref={pillRef} collapsable={false}>
+          <GlassSurface
+            tuningGroup="controls"
+            backdropChannel="content"
+            forceNested={false}
+            cornerRadius={pillHeight / 2}
+            tintColor={
+              props.selected
+                ? themeColorWithAlpha(selectedAction, 0.86)
+                : isDark
+                  ? "rgba(36, 36, 40, 0.52)"
+                  : "rgba(255, 255, 255, 0.60)"
+            }
+            fallbackColor={
+              props.selected
+                ? themeColorWithAlpha(selectedAction, 0.9)
+                : isDark
+                  ? "rgba(28, 28, 32, 0.62)"
+                  : "rgba(255, 255, 255, 0.84)"
+            }
+            rimColor={
+              props.selected
+                ? themeColorWithAlpha(selectedPrimary, 0.72)
+                : isDark
+                  ? "rgba(255, 255, 255, 0.16)"
+                  : "rgba(17, 17, 20, 0.12)"
+            }
+            blurRadius={3}
+            refraction={0.45}
+            dispersion={0.42}
+            bendReachScale={1.4}
+            shaderRimShine={0.14}
+            style={{
+              height: pillHeight,
+              maxWidth: Math.round(142 * scale),
+              paddingHorizontal: Math.round(10 * scale),
+              flexDirection: "row",
+              alignItems: "center",
+              gap: Math.round(5 * scale),
+            }}
+          >
+            <View pointerEvents="none" className="min-w-0 flex-row items-center gap-1.5">
+              {props.statusDotColor ? (
+                <View
+                  style={{
+                    width: dotSize,
+                    height: dotSize,
+                    borderRadius: dotSize / 2,
+                    backgroundColor: props.statusDotColor,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: isDark ? "rgba(0, 0, 0, 0.35)" : "rgba(255, 255, 255, 0.72)",
+                    flexShrink: 0,
+                  }}
+                />
+              ) : null}
+              <SymbolView
+                name={props.icon}
+                size={Math.round(14 * scale)}
+                tintColor={fg}
+                type="monochrome"
+              />
+              <AppText
+                numberOfLines={1}
+                className="font-t3-medium"
+                style={{
+                  color: fg,
+                  fontSize: Math.round(13 * scale),
+                  lineHeight: Math.round(16 * scale),
+                  flexShrink: 1,
+                }}
+              >
+                {props.label}
+              </AppText>
+              {trailingIcon !== null ? (
+                <SymbolView
+                  name={trailingIcon}
+                  size={Math.round(11 * scale)}
+                  tintColor={mutedFg}
+                  type="monochrome"
+                />
+              ) : null}
+            </View>
+          </GlassSurface>
+        </View>
       </Animated.View>
     </Pressable>
   );
@@ -453,6 +496,8 @@ export function AndroidScreenHeader(props: {
                   disabled={action.disabled}
                   selected={action.selected}
                   icon={action.icon}
+                  statusDotColor={action.statusDotColor}
+                  trailingIcon={action.trailingIcon}
                   onPress={action.onPress}
                 />
               ) : (
@@ -463,7 +508,7 @@ export function AndroidScreenHeader(props: {
                   selected={action.selected}
                   icon={action.icon}
                   iconScale={action.iconScale}
-                  onPress={action.onPress}
+                  onPress={action.onPress ? () => action.onPress?.() : undefined}
                 />
               ),
             )}

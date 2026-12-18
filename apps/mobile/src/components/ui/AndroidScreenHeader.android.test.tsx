@@ -4,6 +4,10 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 const glassSurfaceSpy = vi.fn<(props: Record<string, unknown>) => void>();
 const pulseBackdropSpy = vi.fn<(durationMs?: number) => void>();
+const symbolViewSpy = vi.fn<(props: Record<string, unknown>) => void>();
+const measureInWindowMock = vi.hoisted(() => ({
+  current: null as null | ((cb: (x: number, y: number, w: number, h: number) => void) => void),
+}));
 
 vi.mock("react-native-reanimated", () => ({
   default: {
@@ -27,12 +31,40 @@ vi.mock("react-native-reanimated", () => ({
 }));
 
 vi.mock("react-native", () => ({
-  Pressable: (props: { readonly children?: ReactNode; readonly accessibilityLabel?: string }) => (
-    <div data-label={props.accessibilityLabel}>{props.children}</div>
+  Pressable: (props: {
+    readonly children?: ReactNode;
+    readonly accessibilityLabel?: string;
+    readonly onPress?: () => void;
+  }) => (
+    <button type="button" data-label={props.accessibilityLabel} onClick={props.onPress}>
+      {props.children}
+    </button>
   ),
   StyleSheet: { hairlineWidth: 1 },
-  View: (props: { readonly children?: ReactNode; readonly className?: string }) => (
-    <div data-class={props.className}>{props.children}</div>
+  View: (props: {
+    readonly children?: ReactNode;
+    readonly className?: string;
+    readonly style?: Record<string, unknown>;
+    readonly ref?: ((node: unknown) => void) | { current: unknown };
+  }) => (
+    <div
+      data-class={props.className}
+      data-bg={typeof props.style?.backgroundColor === "string" ? props.style.backgroundColor : ""}
+      ref={(node) => {
+        if (node && measureInWindowMock.current) {
+          (
+            node as unknown as { measureInWindow?: typeof measureInWindowMock.current }
+          ).measureInWindow = measureInWindowMock.current;
+        }
+        if (typeof props.ref === "function") {
+          props.ref(node);
+        } else if (props.ref && typeof props.ref === "object") {
+          props.ref.current = node;
+        }
+      }}
+    >
+      {props.children}
+    </div>
   ),
 }));
 vi.mock("react-native-safe-area-context", () => ({
@@ -49,7 +81,12 @@ vi.mock("../../native/T3LiquidGlass", () => ({
   triggerGlassSegmentTick: () => {},
 }));
 vi.mock("./AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("./AppSymbol", () => ({
+  SymbolView: (props: Record<string, unknown>) => {
+    symbolViewSpy(props);
+    return <span data-symbol={String(props.name ?? "")} />;
+  },
+}));
 vi.mock("./AppText", () => ({
   AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
 }));
@@ -89,7 +126,7 @@ vi.mock("./splitHeaderCorners", () => ({
 }));
 
 import { WorkspaceSettledContentWidthContext } from "../../features/layout/workspace-content-width";
-import { AndroidScreenHeader } from "./AndroidScreenHeader.android";
+import { AndroidHeaderPillButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
@@ -109,6 +146,8 @@ afterEach(() => {
     touchingRightEdge: false,
   };
   pulseBackdropSpy.mockClear();
+  symbolViewSpy.mockClear();
+  measureInWindowMock.current = null;
 });
 
 function renderNode(node: ReactNode) {
@@ -217,4 +256,60 @@ it("shows wideOnly actions on frame 0 when settled content width is wide", () =>
   expect(container.querySelector('[data-label="Open files"]')).not.toBeNull();
   expect(container.querySelector('[data-label="Git controls"]')).not.toBeNull();
   expect(container.querySelector('[data-label="More actions"]')).toBeNull();
+});
+
+it("measures pill anchor rect on press and falls back when dimensions are zero", () => {
+  const onPress = vi.fn();
+  measureInWindowMock.current = (cb) => cb(210, 48, 104, 36);
+
+  const container = renderNode(
+    <AndroidHeaderPillButton
+      accessibilityLabel="OAP16"
+      label="OAP16"
+      icon="laptopcomputer"
+      statusDotColor="#34d399"
+      trailingIcon="chevron.down"
+      onPress={onPress}
+    />,
+  );
+
+  expect(container.querySelector('[data-bg="#34d399"]')).not.toBeNull();
+  expect(container.querySelector('[data-symbol="chevron.down"]')).not.toBeNull();
+  expect(container.querySelector('[data-symbol="arrow.left.arrow.right"]')).toBeNull();
+
+  const button = container.querySelector('[data-label="OAP16"]') as HTMLButtonElement | null;
+  expect(button).not.toBeNull();
+  act(() => button!.click());
+  expect(onPress).toHaveBeenCalledWith({ x: 210, y: 48, width: 104, height: 36 });
+
+  onPress.mockClear();
+  measureInWindowMock.current = (cb) => cb(0, 0, 0, 0);
+  const zeroContainer = renderNode(
+    <AndroidHeaderPillButton
+      accessibilityLabel="ZeroPill"
+      label="OAP16"
+      icon="laptopcomputer"
+      trailingIcon={null}
+      onPress={onPress}
+    />,
+  );
+  expect(zeroContainer.querySelector('[data-symbol="arrow.left.arrow.right"]')).toBeNull();
+  expect(zeroContainer.querySelector('[data-symbol="chevron.down"]')).toBeNull();
+  const zeroButton = zeroContainer.querySelector(
+    '[data-label="ZeroPill"]',
+  ) as HTMLButtonElement | null;
+  act(() => zeroButton!.click());
+  expect(onPress).toHaveBeenCalledWith();
+});
+
+it("preserves default arrow.left.arrow.right trailing icon on AndroidHeaderPillButton when omitted", () => {
+  const container = renderNode(
+    <AndroidHeaderPillButton
+      accessibilityLabel="DefaultPill"
+      label="MacBook"
+      icon="laptopcomputer"
+    />,
+  );
+
+  expect(container.querySelector('[data-symbol="arrow.left.arrow.right"]')).not.toBeNull();
 });

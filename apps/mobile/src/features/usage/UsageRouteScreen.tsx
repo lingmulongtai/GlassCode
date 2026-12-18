@@ -103,14 +103,36 @@ const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
-export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
-  const route = useRoute<RouteProp<{ Usage: { tab?: string } | undefined }, "Usage">>();
-  return <UsageScreen workspace={props.workspace} tabParam={route.params?.tab} />;
+export interface UsageRouteParams {
+  readonly tab?: "usage" | "limits" | "system";
+  readonly environmentId?: EnvironmentId;
+}
+
+function usageViewForTabParam(tabParam: string | undefined): UsageView {
+  if (tabParam === "usage") return "cost";
+  if (tabParam === "system") return "system";
+  return "limits";
+}
+
+export function UsageRouteScreen(props: {
+  readonly workspace?: boolean;
+  readonly route?: { readonly params?: UsageRouteParams | undefined };
+}) {
+  const route = useRoute<RouteProp<{ Usage: UsageRouteParams | undefined }, "Usage">>();
+  const params = props.route?.params ?? route.params;
+  return (
+    <UsageScreen
+      workspace={props.workspace}
+      tabParam={params?.tab}
+      initialEnvironmentId={params?.environmentId}
+    />
+  );
 }
 
 function UsageScreen(props: {
   readonly workspace?: boolean;
   readonly tabParam: string | undefined;
+  readonly initialEnvironmentId?: EnvironmentId | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -132,12 +154,12 @@ function UsageScreen(props: {
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
-    view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
+    view: usageViewForTabParam(props.tabParam),
   }));
   if (selection.params !== props.tabParam) {
     setSelection({
       params: props.tabParam,
-      view: props.tabParam === "usage" ? "cost" : "limits",
+      view: usageViewForTabParam(props.tabParam),
     });
   }
   const { view } = selection;
@@ -488,6 +510,7 @@ function UsageScreen(props: {
                   }
                   active={isFocused && tabActive && appActive && !headerOnly}
                   wide={wide}
+                  initialEnvironmentId={props.initialEnvironmentId}
                   onRevealDetail={revealInScroll}
                 />
               ) : accessPrompts.length > 0 ? (
