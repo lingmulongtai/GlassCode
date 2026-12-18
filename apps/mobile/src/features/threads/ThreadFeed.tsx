@@ -271,7 +271,7 @@ import {
   resolveMarkdownLinkPresentation,
 } from "../../lib/markdownLinks";
 import {
-  createThreadFeedCache,
+  getSharedThreadFeedCache,
   threadFeedCompactionLabels,
   failedFeedRunIds,
   deriveThreadFeedPresentation,
@@ -376,6 +376,18 @@ import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
+import {
+  resolveEffectiveScrollOffset,
+  resolveHistoryControlSeenKey,
+  shouldAutoLoadEarlierHistory,
+  splitAndroidScrollViewChildren,
+} from "./threadFeedScrollAnchor";
+export {
+  resolveEffectiveScrollOffset,
+  resolveHistoryControlSeenKey,
+  shouldAutoLoadEarlierHistory,
+  splitAndroidScrollViewChildren,
+} from "./threadFeedScrollAnchor";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
@@ -1279,8 +1291,8 @@ const THREAD_MEDIA_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 };
 const AndroidFeedTranslateYContext = createContext<SharedValue<number> | null>(null);
 const ANDROID_FEED_CONTENT_WRAPPER_STYLE = { width: "100%" } as const;
 
-// Translates the inner content wrapper on Android so the feed tracks composer height springs on
-// the UI thread while keeping the ScrollView viewport pinned behind the translucent glass header.
+// Translates content on Android behind the glass header while keeping LegendList's child 0
+// (<ScrollAdjust />) a direct ScrollView child so Fabric MVCP sees its top offset delta.
 function AndroidThreadFeedScrollView({
   children,
   ...props
@@ -1289,10 +1301,12 @@ function AndroidThreadFeedScrollView({
   const animatedContentStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY ? translateY.value : 0 }],
   }));
+  const { scrollAdjust, content } = splitAndroidScrollViewChildren(children);
   return (
     <Animated.ScrollView {...props} overScrollMode={props.overScrollMode ?? "never"}>
+      {scrollAdjust}
       <Animated.View style={[ANDROID_FEED_CONTENT_WRAPPER_STYLE, animatedContentStyle]}>
-        {children}
+        {content}
       </Animated.View>
     </Animated.ScrollView>
   );
@@ -3119,6 +3133,19 @@ function ThreadFeedPlaceholder(props: {
   );
 }
 
+function useSharedThreadFeedCache(threadKey: string) {
+  const [entry, setEntry] = useState(() => ({
+    threadKey,
+    cache: getSharedThreadFeedCache(threadKey),
+  }));
+  if (entry.threadKey !== threadKey) {
+    const next = { threadKey, cache: getSharedThreadFeedCache(threadKey) };
+    setEntry(next);
+    return next.cache;
+  }
+  return entry.cache;
+}
+
 // A hook's return value is frozen to the compiler, so ThreadFeed's later
 // hooks can't drag this derivation into an uncached scope.
 function useThreadFeedPresentation(
@@ -3127,7 +3154,7 @@ function useThreadFeedPresentation(
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
 ) {
-  const [feedCache] = useState(createThreadFeedCache);
+  const feedCache = useSharedThreadFeedCache(scopedThreadKey(props.environmentId, props.threadId));
   const messages = useMessages();
   const locale = useLocale();
   return appendPendingThreadMessages(
@@ -3963,6 +3990,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }));
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
   const [landedListKey, setLandedListKey] = useState<string | null>(null);
+  const hasMoreHistory = Boolean(props.historyControls?.hasMoreHistory);
+  const hasVisibleHistoryControls = Boolean(
+    props.historyControls &&
+    (props.historyControls.hasMoreHistory || props.historyControls.error !== null),
+  );
+  const [historyControlSeenKey, setHistoryControlSeenKey] = useState<string | null>(() =>
+    hasMoreHistory ? feedThreadKey : null,
+  );
+  const nextHistoryControlSeenKey = resolveHistoryControlSeenKey({
+    currentSeenKey: historyControlSeenKey,
+    feedThreadKey,
+    hasMoreHistory,
+  });
+  if (nextHistoryControlSeenKey !== historyControlSeenKey) {
+    setHistoryControlSeenKey(nextHistoryControlSeenKey);
+  }
+  const retainHistoryControlSlot =
+    !hasVisibleHistoryControls && nextHistoryControlSeenKey === feedThreadKey;
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
@@ -3998,7 +4043,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const scrollAutoLoadFirstIdRef = useRef<{
     key: string;
     firstEntryId: string | null;
-  }>({ key: "", firstEntryId: null });
+    prevOffsetY: number | null;
+  }>({ key: "", firstEntryId: null, prevOffsetY: null });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending landing fallback timer on thread switch or unmount
   useEffect(() => {
     const activeThreadKey = feedThreadKey;
@@ -4175,22 +4221,39 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     handleMetricsChange();
 
     if (scrollAutoLoadFirstIdRef.current.key !== feedThreadKey) {
-      scrollAutoLoadFirstIdRef.current = { key: feedThreadKey, firstEntryId: null };
+      scrollAutoLoadFirstIdRef.current = {
+        key: feedThreadKey,
+        firstEntryId: null,
+        prevOffsetY: null,
+      };
+    }
+    const listScroll = listRef.current?.getState().scroll;
+    const effectiveOffsetY = resolveEffectiveScrollOffset(offsetY, listScroll);
+    const prevOffsetY = scrollAutoLoadFirstIdRef.current.prevOffsetY;
+    if (Number.isFinite(effectiveOffsetY)) {
+      scrollAutoLoadFirstIdRef.current.prevOffsetY = effectiveOffsetY;
     }
     const autoLoadThreshold = Math.max((viewportHeight || 720) * 1.5, 950);
     if (
-      !settling &&
-      loadedListKey === feedThreadKey &&
-      historyControls?.hasMoreHistory &&
-      !historyControls.loading &&
-      historyControls.error === null &&
-      offsetY <= autoLoadThreshold &&
-      firstFeedEntryId !== null &&
-      scrollAutoLoadFirstIdRef.current.firstEntryId !== firstFeedEntryId
+      historyControls &&
+      shouldAutoLoadEarlierHistory({
+        settling,
+        listLoadedForThread: loadedListKey === feedThreadKey,
+        hasMoreHistory: historyControls.hasMoreHistory,
+        loading: historyControls.loading,
+        hasError: historyControls.error !== null,
+        offsetY,
+        listScroll,
+        prevOffsetY,
+        autoLoadThreshold,
+        firstFeedEntryId,
+        lastTriggeredFirstEntryId: scrollAutoLoadFirstIdRef.current.firstEntryId,
+      })
     ) {
       scrollAutoLoadFirstIdRef.current = {
         key: feedThreadKey,
         firstEntryId: firstFeedEntryId,
+        prevOffsetY: Number.isFinite(effectiveOffsetY) ? effectiveOffsetY : prevOffsetY,
       };
       historyControls.onLoadEarlier();
     }
@@ -4761,8 +4824,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   ) : setupAnchorIndex < 0 && props.preparingWorktree ? (
                     <WorktreePreparingHeader />
                   ) : null}
-                  {props.historyControls ? (
+                  {hasVisibleHistoryControls && props.historyControls ? (
                     <ThreadFeedLoadEarlierControl {...props.historyControls} />
+                  ) : retainHistoryControlSlot ? (
+                    // Native LegendList skips header-shrink scroll compensation; hold the control slot's height.
+                    <View className="mb-2 h-10" pointerEvents="none" />
                   ) : null}
                 </>
               }
@@ -4872,14 +4938,16 @@ function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
           accessibilityLabel={gt("Load earlier activity")}
           disabled={props.loading}
           onPress={props.onLoadEarlier}
-          className="flex-row items-center justify-center gap-1.5 py-2 active:opacity-70"
+          className="h-10 flex-row items-center justify-center gap-1.5 active:opacity-70"
         >
-          {props.loading ? (
-            <AppActivityIndicator size="small" color={mutedColor} />
-          ) : (
-            <SymbolView name="chevron.up" size={13} tintColor={mutedColor} />
-          )}
-          <Text className="text-xs" style={{ color: mutedColor }}>
+          <View className="h-5 w-5 items-center justify-center">
+            {props.loading ? (
+              <AppActivityIndicator size="small" color={mutedColor} />
+            ) : (
+              <SymbolView name="chevron.up" size={13} tintColor={mutedColor} />
+            )}
+          </View>
+          <Text className="text-xs" style={{ color: mutedColor }} numberOfLines={1}>
             {props.loading ? gt("Loading earlier activity…") : gt("Load earlier activity")}
           </Text>
         </Pressable>
