@@ -92,6 +92,13 @@ export function useThreadListV2(input: {
   readonly collapsedProjectGroups?: ReadonlySet<string>;
 }) {
   const { threads, workingShelfEnabled } = input;
+  const activeProjectFolders =
+    input.searchQuery.trim().length === 0 && input.projectRefs == null
+      ? (input.projectFolders ?? null)
+      : null;
+  const groupedIntoFolders = activeProjectFolders !== null && activeProjectFolders.length > 0;
+  // Project folders already separate active work, so working threads stay inside their folder.
+  const effectiveWorkingShelfEnabled = workingShelfEnabled && !groupedIntoFolders;
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -102,8 +109,8 @@ export function useThreadListV2(input: {
     threadListInboxReturns.getSnapshot,
   );
   const inbox = useMemo(
-    () => observeInbox(workingShelfEnabled ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, inboxVersion],
+    () => observeInbox(effectiveWorkingShelfEnabled ? threads : null, inboxVersion),
+    [threads, effectiveWorkingShelfEnabled, inboxVersion],
   );
   // Compute move availability per section; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
@@ -126,7 +133,7 @@ export function useThreadListV2(input: {
       });
     return new Map([
       ...sectionAvailability("pinned"),
-      ...(workingShelfEnabled ? [] : sectionAvailability("active")),
+      ...(effectiveWorkingShelfEnabled || groupedIntoFolders ? [] : sectionAvailability("active")),
     ]);
   }, [
     threads,
@@ -137,7 +144,8 @@ export function useThreadListV2(input: {
     input.settlementEnvironmentIds,
     input.snoozeEnvironmentIds,
     input.queuedThreadKeys,
-    workingShelfEnabled,
+    effectiveWorkingShelfEnabled,
+    groupedIntoFolders,
   ]);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const scopes = useMemo(
@@ -170,7 +178,8 @@ export function useThreadListV2(input: {
         queuedThreadKeys: input.queuedThreadKeys,
         settledLimit: input.settledLimit,
         now: layoutTime,
-        workingShelfEnabled,
+        workingShelfEnabled: effectiveWorkingShelfEnabled,
+        sortActiveBySend: groupedIntoFolders,
         workingShelfExpanded: input.workingShelfExpanded,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -202,7 +211,8 @@ export function useThreadListV2(input: {
       input.queuedThreadKeys,
       input.settledLimit,
       layoutTime,
-      workingShelfEnabled,
+      effectiveWorkingShelfEnabled,
+      groupedIntoFolders,
       input.workingShelfExpanded,
       inbox.returnedAt,
       inbox.isWorking,
@@ -234,10 +244,6 @@ export function useThreadListV2(input: {
         (searchQuery.length === 0 || pendingTask.title.toLocaleLowerCase().includes(searchQuery)),
     );
   }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
-  const activeProjectFolders =
-    input.searchQuery.trim().length === 0 && input.projectRefs == null
-      ? (input.projectFolders ?? null)
-      : null;
   const items = useMemo(
     () =>
       buildThreadListV2ListItems({

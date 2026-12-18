@@ -397,6 +397,35 @@ export function resolveThreadListV2RowStatus(
   return hasUnseenRunFailure(thread) ? status : "ready";
 }
 
+export type ThreadListV2FolderStatusDot = "attention" | "failed" | "unread" | "working" | null;
+
+/** Most urgent status among hidden threads in a collapsed project folder, mirroring web. */
+export function resolveThreadListV2FolderStatusDot(
+  threads: ReadonlyArray<Parameters<typeof resolveThreadListV2RowStatus>[0]>,
+): ThreadListV2FolderStatusDot {
+  const statuses = new Set<ThreadListV2Status>();
+  let hasUnread = false;
+  for (const thread of threads) {
+    const status = resolveThreadListV2RowStatus(thread);
+    statuses.add(status);
+    if (status === "ready" && threadHasUnseenCompletion(thread)) {
+      hasUnread = true;
+    }
+  }
+  if (
+    statuses.has("input") ||
+    statuses.has("approval") ||
+    statuses.has("request") ||
+    statuses.has("limited")
+  ) {
+    return "attention";
+  }
+  if (statuses.has("failed")) return "failed";
+  if (hasUnread) return "unread";
+  if (statuses.has("working")) return "working";
+  return null;
+}
+
 function parseTimestampMs(isoDate: string): number {
   const parsed = Date.parse(isoDate);
   return Number.isNaN(parsed) ? 0 : parsed;
@@ -543,6 +572,7 @@ export interface ThreadListV2ProjectFolderListItem {
   readonly title: string;
   readonly count: number;
   readonly collapsed: boolean;
+  readonly folderStatusDot: ThreadListV2FolderStatusDot;
   readonly representativeEnvironmentId: EnvironmentId;
   readonly representativeProjectId: ProjectId;
 }
@@ -607,6 +637,7 @@ export function threadListV2ListItemsAreEqual(
         previous.title === item.title &&
         previous.count === item.count &&
         previous.collapsed === item.collapsed &&
+        previous.folderStatusDot === item.folderStatusDot &&
         previous.representativeEnvironmentId === item.representativeEnvironmentId &&
         previous.representativeProjectId === item.representativeProjectId
       );
@@ -751,6 +782,11 @@ export function buildThreadListV2ListItems(input: {
     const placedKeys = new Set<string>();
     for (const folder of groupedFolders) {
       const collapsed = input.collapsedProjectGroups?.has(folder.group.key) === true;
+      const folderStatusDot = collapsed
+        ? resolveThreadListV2FolderStatusDot(
+            folder.threads.map((wrapped) => wrapped.entry.item.thread),
+          )
+        : null;
       result.push({
         type: "v2-project-folder",
         key: `v2-project-folder:${folder.group.key}`,
@@ -758,6 +794,7 @@ export function buildThreadListV2ListItems(input: {
         title: folder.group.title,
         count: folder.threads.length,
         collapsed,
+        folderStatusDot,
         representativeEnvironmentId: folder.group.representativeEnvironmentId,
         representativeProjectId: folder.group.representativeProjectId,
       });
@@ -851,6 +888,7 @@ export function buildThreadListV2Items(input: {
   readonly settledLimit?: number;
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
+  readonly sortActiveBySend?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
@@ -986,9 +1024,11 @@ export function buildThreadListV2Items(input: {
     };
   }
 
-  const orderedActive = workingShelfEnabled
-    ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
-    : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
+  const orderedActive = input.sortActiveBySend
+    ? sortWorkingThreadsBySend(active)
+    : workingShelfEnabled
+      ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
+      : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
   const orderedWorking = sortWorkingThreadsBySend(working);
   const orderedSnoozed = [...snoozed].sort(
     (left, right) =>

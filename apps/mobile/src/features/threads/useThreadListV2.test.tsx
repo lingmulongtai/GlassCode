@@ -4,7 +4,7 @@ import { RegistryContext } from "@effect/atom-react";
 import type { OlderSettledShelfEnvironment } from "@t3tools/client-runtime/state/threads";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -241,4 +241,221 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   expect(loaded.layout.items).toHaveLength(160);
   expect(loaded.olderSettledShelf.isListed(threads[150]!)).toBe(true);
   expect(loaded.items).not.toBe(loading.items);
+});
+
+it("keeps working threads inside project folders when grouped and preserves the Working shelf when ungrouped", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const shelfAtom = Atom.make<ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>>(new Map());
+  vi.mocked(olderSettledThreads.shelfAtom).mockReturnValue(shelfAtom);
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+
+  const environmentId = EnvironmentId.make("environment-1");
+  const alphaProject = ProjectId.make("project-alpha");
+  const betaProject = ProjectId.make("project-beta");
+  const running = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-01-02T00:00:00.000Z",
+  };
+  const threads = [
+    {
+      ...presentThreadShell(
+        environmentId,
+        makeRawThreadShell({
+          id: ThreadId.make("pinned-working"),
+          projectId: alphaProject,
+          title: "Pinned working",
+          createdAt: DateTime.makeUnsafe("2026-01-01T08:00:00.000Z"),
+        }),
+      ),
+      pinnedAt: "2026-01-01T08:00:00.000Z",
+      runtime: running,
+    },
+    {
+      ...presentThreadShell(
+        environmentId,
+        makeRawThreadShell({
+          id: ThreadId.make("pinned-second"),
+          projectId: alphaProject,
+          title: "Pinned second",
+          createdAt: DateTime.makeUnsafe("2026-01-01T07:00:00.000Z"),
+        }),
+      ),
+      pinnedAt: "2026-01-01T07:00:00.000Z",
+    },
+    {
+      ...presentThreadShell(
+        environmentId,
+        makeRawThreadShell({
+          id: ThreadId.make("alpha-idle"),
+          projectId: alphaProject,
+          title: "Alpha idle",
+          createdAt: DateTime.makeUnsafe("2026-01-01T10:00:00.000Z"),
+        }),
+      ),
+      latestUserAuthoredMessageAt: "2026-01-01T10:00:00.000Z",
+    },
+    {
+      ...presentThreadShell(
+        environmentId,
+        makeRawThreadShell({
+          id: ThreadId.make("alpha-working"),
+          projectId: alphaProject,
+          title: "Alpha working",
+          createdAt: DateTime.makeUnsafe("2026-01-01T09:00:00.000Z"),
+        }),
+      ),
+      latestUserAuthoredMessageAt: "2026-01-01T12:00:00.000Z",
+      runtime: running,
+    },
+    {
+      ...presentThreadShell(
+        environmentId,
+        makeRawThreadShell({
+          id: ThreadId.make("beta-only-working"),
+          projectId: betaProject,
+          title: "Beta working",
+          createdAt: DateTime.makeUnsafe("2026-01-01T11:00:00.000Z"),
+        }),
+      ),
+      latestUserAuthoredMessageAt: "2026-01-01T11:00:00.000Z",
+      runtime: running,
+    },
+  ];
+  const projectFolders = [
+    {
+      key: "alpha",
+      title: "Alpha",
+      representativeEnvironmentId: environmentId,
+      representativeProjectId: alphaProject,
+      memberProjectRefs: [{ environmentId, projectId: alphaProject }],
+    },
+    {
+      key: "beta",
+      title: "Beta",
+      representativeEnvironmentId: environmentId,
+      representativeProjectId: betaProject,
+      memberProjectRefs: [{ environmentId, projectId: betaProject }],
+    },
+  ];
+  const environmentIds = new Set([environmentId]);
+  const baseInput: Parameters<typeof useThreadListV2>[0] = {
+    threads,
+    pendingTasks: [],
+    environmentId: null,
+    projectRefs: null,
+    searchQuery: "",
+    searchMatches: new Map(),
+    settlementEnvironmentIds: environmentIds,
+    snoozeEnvironmentIds: environmentIds,
+    pinReorderEnvironmentIds: environmentIds,
+    activeReorderEnvironmentIds: environmentIds,
+    queuedThreadKeys: new Set(),
+    settledLimit: 10,
+    now: "2026-01-02T00:00:00.000Z",
+    pendingOrder: null,
+    shelfPreferencesLoaded: true,
+    workingShelfEnabled: true,
+    workingShelfExpanded: false,
+    snoozedShelfExpanded: false,
+    settledShelfExpanded: true,
+    selectedThreadKey: null,
+    projectFolders,
+    collapsedProjectGroups: new Set(),
+  };
+
+  let latest!: ReturnType<typeof useThreadListV2>;
+  function Probe(props: { input: Parameters<typeof useThreadListV2>[0] }) {
+    return (
+      <RegistryContext value={registry}>
+        <ListProbe input={props.input} />
+      </RegistryContext>
+    );
+  }
+  function ListProbe(props: { input: Parameters<typeof useThreadListV2>[0] }) {
+    const result = useThreadListV2(props.input);
+    useLayoutEffect(() => {
+      latest = result;
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+  // Grouped by project: zero Working shelf, working threads at top of their project folders.
+  await act(async () => root.render(<Probe input={baseInput} />));
+  expect(latest.layout.workingCount).toBe(0);
+  expect(latest.items.some((item) => item.type === "v2-working-shelf")).toBe(false);
+  expect(
+    latest.items.map((item) =>
+      item.type === "v2-thread"
+        ? `thread:${item.item.thread.id}`
+        : item.type === "v2-project-folder"
+          ? `folder:${item.projectKey}:${item.count}:${item.folderStatusDot ?? "none"}`
+          : item.type,
+    ),
+  ).toEqual([
+    "thread:pinned-working",
+    "thread:pinned-second",
+    "folder:alpha:2:none",
+    "thread:alpha-working",
+    "thread:alpha-idle",
+    "folder:beta:1:none",
+    "thread:beta-only-working",
+  ]);
+  // Pinned rows stay reorderable while active folder rows disable move availability.
+  const pinnedRow = latest.items.find(
+    (item) => item.type === "v2-thread" && item.item.thread.id === "pinned-working",
+  );
+  const activeRow = latest.items.find(
+    (item) => item.type === "v2-thread" && item.item.thread.id === "alpha-working",
+  );
+  expect(pinnedRow?.type === "v2-thread" && pinnedRow.canMoveDown).toBe(true);
+  expect(activeRow?.type === "v2-thread" && (activeRow.canMoveUp || activeRow.canMoveDown)).toBe(
+    false,
+  );
+
+  // Active move availability stays disabled while grouped even if workingShelfEnabled is false.
+  await act(async () =>
+    root.render(<Probe input={{ ...baseInput, workingShelfEnabled: false }} />),
+  );
+  const activeRowNoWorkingShelf = latest.items.find(
+    (item) => item.type === "v2-thread" && item.item.thread.id === "alpha-idle",
+  );
+  expect(
+    activeRowNoWorkingShelf?.type === "v2-thread" &&
+      (activeRowNoWorkingShelf.canMoveUp || activeRowNoWorkingShelf.canMoveDown),
+  ).toBe(false);
+
+  // Collapsed folder surfaces a working status dot.
+  await act(async () =>
+    root.render(<Probe input={{ ...baseInput, collapsedProjectGroups: new Set(["beta"]) }} />),
+  );
+  const collapsedBeta = latest.items.find((item) => item.key === "v2-project-folder:beta");
+  expect(collapsedBeta).toMatchObject({
+    type: "v2-project-folder",
+    collapsed: true,
+    folderStatusDot: "working",
+  });
+
+  // Grouping off: Working shelf is preserved as before.
+  await act(async () => root.render(<Probe input={{ ...baseInput, projectFolders: null }} />));
+  expect(latest.layout.workingCount).toBe(2);
+  expect(latest.items.some((item) => item.type === "v2-working-shelf")).toBe(true);
+  expect(
+    latest.items.map((item) =>
+      item.type === "v2-thread" ? `thread:${item.item.thread.id}` : item.type,
+    ),
+  ).toEqual([
+    "thread:pinned-working",
+    "thread:pinned-second",
+    "thread:alpha-idle",
+    "v2-working-shelf",
+  ]);
 });

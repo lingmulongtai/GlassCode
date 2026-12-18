@@ -79,6 +79,7 @@ import {
   resolveThreadListV2ProviderStack,
   resolveThreadListV2SwipeActions,
   threadListV2RowAccessibilityLabel,
+  type ThreadListV2FolderStatusDot,
   type ThreadListV2Status,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
@@ -497,12 +498,20 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
   return <ThreadListV2ShelfHeader {...props} kind="settled" />;
 });
 
+const FOLDER_STATUS_DOT_CLASS_NAME = {
+  attention: "bg-warning-foreground",
+  failed: "bg-danger-foreground",
+  unread: "bg-adaptive-emerald-600-400",
+  working: "bg-adaptive-sky-600-400",
+} as const satisfies Record<Exclude<ThreadListV2FolderStatusDot, null>, string>;
+
 export const ThreadListV2ProjectFolderHeader = memo(
   function ThreadListV2ProjectFolderHeader(props: {
     readonly projectKey: string;
     readonly title: string;
     readonly count: number;
     readonly collapsed: boolean;
+    readonly folderStatusDot?: ThreadListV2FolderStatusDot;
     readonly project: EnvironmentProject | null;
     readonly pane?: "screen" | "sidebar";
     readonly onToggle: (projectKey: string) => void;
@@ -574,6 +583,14 @@ export const ThreadListV2ProjectFolderHeader = memo(
         >
           {props.title}
         </Text>
+        {props.collapsed && props.folderStatusDot ? (
+          <View
+            className={cn(
+              "h-1.5 w-1.5 shrink-0 rounded-full",
+              FOLDER_STATUS_DOT_CLASS_NAME[props.folderStatusDot],
+            )}
+          />
+        ) : null}
         <Text
           className={cn(
             "text-xs tabular-nums",

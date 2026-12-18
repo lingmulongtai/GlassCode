@@ -489,6 +489,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     listEnvironments,
     threadSearchMatchByKey,
     workingShelfEnabled,
+    projectFoldersActive: orderedProjectFolders !== null,
     rowLayout,
   };
   useThreadJumpShortcuts(listItems, handleSelectThread, props.onOpenPendingTask);
@@ -610,7 +611,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             reorderSupported={
               item.item.pinned
                 ? pinReorderEnvironmentIds.has(thread.environmentId)
-                : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
+                : !workingShelfEnabled &&
+                  orderedProjectFolders === null &&
+                  activeReorderEnvironmentIds.has(thread.environmentId)
             }
             canMoveUp={item.canMoveUp}
             canMoveDown={item.canMoveDown}
@@ -634,6 +637,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             title={item.title}
             count={item.count}
             collapsed={item.collapsed}
+            folderStatusDot={item.folderStatusDot}
             project={
               projectByKey.get(
                 scopedProjectKey(item.representativeEnvironmentId, item.representativeProjectId),

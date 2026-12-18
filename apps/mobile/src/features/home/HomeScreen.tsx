@@ -623,6 +623,7 @@ export function HomeScreen(props: HomeScreenProps) {
           title={item.title}
           count={item.count}
           collapsed={item.collapsed}
+          folderStatusDot={item.folderStatusDot}
           project={
             projectByKey.get(
               scopedProjectKey(item.representativeEnvironmentId, item.representativeProjectId),
@@ -730,7 +731,9 @@ export function HomeScreen(props: HomeScreenProps) {
         reorderSupported={
           item.item.pinned
             ? pinReorderEnvironmentIds.has(thread.environmentId)
-            : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
+            : !workingShelfEnabled &&
+              orderedProjectFolders === null &&
+              activeReorderEnvironmentIds.has(thread.environmentId)
         }
         canMoveUp={item.canMoveUp}
         canMoveDown={item.canMoveDown}
@@ -763,6 +766,7 @@ export function HomeScreen(props: HomeScreenProps) {
     selectedThreadKey,
     threadSearchMatchByKey,
     workingShelfEnabled,
+    projectFoldersActive: orderedProjectFolders !== null,
     rowLayout,
   };
 

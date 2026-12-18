@@ -42,6 +42,7 @@ import {
   resolveThreadListV2SwipeActions,
   resolveThreadListV2SnoozePresets,
   resolveThreadListV2SnoozePresetsByEnvironment,
+  resolveThreadListV2FolderStatusDot,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
   resolveThreadListV2WokeAt,
@@ -2212,5 +2213,192 @@ describe("buildThreadListV2ListItems project folder grouping", () => {
     const collapsedAlpha = collapsed.find((item) => item.key === "v2-project-folder:alpha")!;
     expect(threadListV2ListItemsAreEqual(openAlpha, { ...openAlpha })).toBe(true);
     expect(threadListV2ListItemsAreEqual(openAlpha, collapsedAlpha)).toBe(false);
+  });
+
+  it("sorts active and working threads by send time inside folders and keeps working-only projects", () => {
+    const running = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: NOW,
+    };
+    const groupedThreads = [
+      makeThread({
+        id: ThreadId.make("pinned-working"),
+        title: "Pinned working",
+        projectId: alphaProject,
+        pinnedAt: "2026-06-01T08:00:00.000Z",
+        createdAt: "2026-06-01T08:00:00.000Z",
+        runtime: running,
+      }),
+      makeThread({
+        id: ThreadId.make("alpha-idle-newer-created"),
+        title: "Alpha idle",
+        projectId: alphaProject,
+        createdAt: "2026-06-01T11:00:00.000Z",
+        latestUserAuthoredMessageAt: "2026-06-01T11:00:00.000Z",
+        activeOrderKey: "a",
+      }),
+      makeThread({
+        id: ThreadId.make("alpha-working-latest-send"),
+        title: "Alpha working",
+        projectId: alphaProject,
+        createdAt: "2026-06-01T09:00:00.000Z",
+        latestUserAuthoredMessageAt: "2026-06-01T12:00:00.000Z",
+        runtime: running,
+      }),
+      makeThread({
+        id: ThreadId.make("gamma-only-working"),
+        title: "Gamma working",
+        projectId: gammaProject,
+        createdAt: "2026-06-01T10:00:00.000Z",
+        latestUserAuthoredMessageAt: "2026-06-01T10:30:00.000Z",
+        runtime: running,
+      }),
+    ];
+
+    const layout = buildThreadListV2Items({
+      threads: groupedThreads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: false,
+      sortActiveBySend: true,
+    });
+    expect(layout.workingCount).toBe(0);
+    expect(layout.workingShelfHeaderIndex).toBeNull();
+
+    const items = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      workingCount: layout.workingCount,
+      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      projectFolders,
+    });
+
+    expect(items.some((item) => item.type === "v2-working-shelf")).toBe(false);
+    expect(summarize(items)).toEqual([
+      "thread:pinned-working",
+      "folder:alpha:2:open",
+      "thread:alpha-working-latest-send",
+      "thread:alpha-idle-newer-created",
+      "folder:gamma:1:open",
+      "thread:gamma-only-working",
+    ]);
+  });
+
+  it("reports collapsed folder status dots in urgency order and tracks dot changes in equality", () => {
+    const running = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: NOW,
+    };
+    const idleRead = makeThread({
+      id: ThreadId.make("idle"),
+      title: "Idle",
+      projectId: alphaProject,
+      lastVisitedAt: NOW,
+    });
+    const waiting = makeThread({
+      id: ThreadId.make("waiting"),
+      title: "Waiting",
+      projectId: alphaProject,
+      runtime: running,
+      blockedOnThreadWait: true,
+      latestRun: {
+        runId: RunId.make("run-waiting"),
+        status: "completed",
+        requestedAt: "2026-06-01T09:00:00.000Z",
+        startedAt: "2026-06-01T09:00:00.000Z",
+        completedAt: "2026-06-01T10:00:00.000Z",
+        assistantMessageId: null,
+      },
+      lastVisitedAt: "2026-06-01T09:30:00.000Z",
+    });
+    const working = makeThread({
+      id: ThreadId.make("working"),
+      title: "Working",
+      projectId: alphaProject,
+      runtime: running,
+    });
+    const unread = makeThread({
+      id: ThreadId.make("unread"),
+      title: "Unread",
+      projectId: alphaProject,
+      latestRun: {
+        runId: RunId.make("run-unread"),
+        status: "completed",
+        requestedAt: "2026-06-01T09:00:00.000Z",
+        startedAt: "2026-06-01T09:00:00.000Z",
+        completedAt: "2026-06-01T10:00:00.000Z",
+        assistantMessageId: null,
+      },
+      lastVisitedAt: "2026-06-01T09:30:00.000Z",
+    });
+    const failed = makeThread({
+      id: ThreadId.make("failed"),
+      title: "Failed",
+      projectId: alphaProject,
+      runtime: { ...running, status: "failed", lastError: "boom" },
+      latestRun: {
+        runId: RunId.make("run-failed"),
+        status: "failed",
+        requestedAt: "2026-06-01T09:00:00.000Z",
+        startedAt: "2026-06-01T09:00:00.000Z",
+        completedAt: "2026-06-01T10:00:00.000Z",
+        assistantMessageId: null,
+      },
+      lastVisitedAt: null,
+    });
+    const visitedFailed = { ...failed, lastVisitedAt: NOW };
+    const approval = makeThread({
+      id: ThreadId.make("approval"),
+      title: "Approval",
+      projectId: alphaProject,
+      runtime: running,
+      hasPendingApprovals: true,
+    });
+
+    expect(resolveThreadListV2FolderStatusDot([idleRead, waiting, visitedFailed])).toBeNull();
+    expect(resolveThreadListV2FolderStatusDot([idleRead, working])).toBe("working");
+    expect(resolveThreadListV2FolderStatusDot([working, unread])).toBe("unread");
+    expect(resolveThreadListV2FolderStatusDot([unread, failed])).toBe("failed");
+    expect(resolveThreadListV2FolderStatusDot([failed, approval])).toBe("attention");
+
+    const buildFolderItem = (
+      folderThreads: ReadonlyArray<EnvironmentThreadShell>,
+      collapsed: boolean,
+    ) => {
+      const layout = buildThreadListV2Items({
+        threads: folderThreads,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        sortActiveBySend: true,
+      });
+      const items = buildThreadListV2ListItems({
+        items: layout.items,
+        pendingTasks: [],
+        projectFolders,
+        collapsedProjectGroups: collapsed ? new Set(["alpha"]) : new Set(),
+      });
+      const folder = items.find((item) => item.key === "v2-project-folder:alpha");
+      expect(folder?.type).toBe("v2-project-folder");
+      if (folder?.type !== "v2-project-folder") throw new Error("missing alpha folder");
+      return folder;
+    };
+
+    const expandedWorking = buildFolderItem([working], false);
+    const collapsedWorking = buildFolderItem([working], true);
+    const collapsedApproval = buildFolderItem([approval], true);
+    expect(expandedWorking.folderStatusDot).toBeNull();
+    expect(collapsedWorking.folderStatusDot).toBe("working");
+    expect(collapsedApproval.folderStatusDot).toBe("attention");
+    expect(threadListV2ListItemsAreEqual(collapsedWorking, collapsedApproval)).toBe(false);
   });
 });
