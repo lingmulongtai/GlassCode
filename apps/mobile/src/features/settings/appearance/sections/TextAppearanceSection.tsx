@@ -1,106 +1,32 @@
-import { msg, useGT, useMessages } from "gt-react-native";
-import { Platform } from "react-native";
+import { useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
 
-import { Menu } from "../../../../components/ui/Menu";
-import type { MobileFontId, MobileMonoFontId } from "../../../../lib/fontFamilies";
 import {
   BASE_FONT_SIZE_STEP,
   MAX_BASE_FONT_SIZE,
   MIN_BASE_FONT_SIZE,
 } from "../../../../lib/appearancePreferences";
+import {
+  MOBILE_FONT_CATALOG,
+  MOBILE_FONT_FAMILIES,
+  MOBILE_MONO_FONT_CATALOG,
+  MOBILE_MONO_FONT_FAMILIES,
+} from "../../../../lib/fontFamilies";
 import { SettingsRow } from "../../components/SettingsRow";
 import { SettingsSection } from "../../components/SettingsSection";
+import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 import {
   AppearancePreviewSeparator,
   TextAppearancePreview,
 } from "../components/AppearancePreviews";
+import { FontPickerSheet, SYSTEM_FONT_LABEL } from "../components/FontPickerSheet";
 import { FontSizeSliderRow } from "../components/FontSizeSliderRow";
-import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
-
-interface FontChoice<Id extends string> {
-  readonly id: Id;
-  readonly label: string;
-  /** A typeface name, or a message for detail copy. */
-  readonly detail?: string;
-}
-
-const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
-  {
-    id: "inter",
-    label: msg("Inter", { $context: "font choice: the Inter typeface name" }),
-    detail: msg("Liquid Glass default", {
-      $context: "font choice detail: default font for the Liquid Glass design system",
-    }),
-  },
-  {
-    id: "system",
-    label: msg("System", { $context: "font choice: the device's own system font" }),
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- typeface names are not translated
-    detail: Platform.OS === "ios" ? "SF Pro" : "Roboto",
-  },
-  { id: "dm-sans", label: msg("DM Sans", { $context: "font choice: the DM Sans typeface name" }) },
-];
-
-const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
-  {
-    id: "ibm-plex-mono",
-    label: msg("IBM Plex Mono", { $context: "font choice: the IBM Plex Mono typeface name" }),
-    detail: msg("Liquid Glass code default", {
-      $context: "font choice detail: default monospace font for Liquid Glass",
-    }),
-  },
-  {
-    id: "system",
-    label: msg("System", { $context: "font choice: the device's own system font" }),
-    detail: Platform.OS === "ios" ? "SF Mono" : undefined,
-  },
-  {
-    id: "meslo",
-    label: msg("MesloLGS NF", { $context: "font choice: the MesloLGS NF typeface name" }),
-    detail: msg("Includes Nerd Font symbols", {
-      $context: "font choice detail: the font has terminal prompt icons",
-    }),
-  },
-];
-
-function FontMenuRow<Id extends string>(props: {
-  readonly disabled: boolean;
-  readonly icon: "textformat" | "chevron.left.forwardslash.chevron.right";
-  readonly label: string;
-  readonly choices: ReadonlyArray<FontChoice<Id>>;
-  readonly selected: Id;
-  readonly onSelect: (id: Id) => void;
-}) {
-  const m = useMessages();
-  const selected = props.choices.find((choice) => choice.id === props.selected);
-  return (
-    <Menu
-      title={props.label}
-      actions={props.choices.map((choice) => ({
-        id: choice.id,
-        title: m(choice.label),
-        subtitle: choice.detail === undefined ? undefined : m(choice.detail),
-        state: choice.id === props.selected ? ("on" as const) : ("off" as const),
-      }))}
-      onPressAction={({ nativeEvent }) => {
-        const choice = props.choices.find((item) => item.id === nativeEvent.event);
-        if (choice) props.onSelect(choice.id);
-      }}
-    >
-      <SettingsRow
-        disabled={props.disabled}
-        icon={props.icon}
-        label={props.label}
-        valuePosition="trailing"
-        value={selected === undefined ? undefined : m(selected.label)}
-      />
-    </Menu>
-  );
-}
 
 export function TextAppearanceSection() {
   const gt = useGT();
+  const m = useMessages();
+  const [openPicker, setOpenPicker] = useState<"ui" | "mono" | null>(null);
   const {
     isReady,
     appearance,
@@ -113,46 +39,82 @@ export function TextAppearanceSection() {
     setMathRenderingEnabled,
   } = useAppearancePreferences();
 
+  const fontRowLabel = gt("Font", { $context: "settings row for the app typeface" });
+  const monoFontRowLabel = gt("Monospace font", {
+    $context: "settings row for the typeface of code, diffs, and the terminal",
+  });
+
+  const selectedUiEntry = MOBILE_FONT_CATALOG.find((entry) => entry.id === fontId);
+  const selectedUiLabel = fontId === "system" ? m(SYSTEM_FONT_LABEL) : selectedUiEntry?.displayName;
+  const selectedUiFamilies = MOBILE_FONT_FAMILIES[fontId];
+
+  const selectedMonoEntry = MOBILE_MONO_FONT_CATALOG.find((entry) => entry.id === monoFontId);
+  const selectedMonoLabel =
+    monoFontId === "system" ? m(SYSTEM_FONT_LABEL) : selectedMonoEntry?.displayName;
+
   return (
-    <SettingsSection title={gt("Text", { $context: "settings section for text size" })}>
-      <TextAppearancePreview fontSize={appearance.baseFontSize} />
-      <AppearancePreviewSeparator />
-      <FontSizeSliderRow
-        disabled={!isReady}
-        icon="textformat.size"
-        label={gt("Text size")}
-        max={MAX_BASE_FONT_SIZE}
-        min={MIN_BASE_FONT_SIZE}
-        onChange={setBaseFontSize}
-        step={BASE_FONT_SIZE_STEP}
-        value={appearance.baseFontSize}
-        valueLabel={gt("{size} pt", { size: appearance.baseFontSize })}
-      />
-      <FontMenuRow
-        disabled={!isReady}
-        icon="textformat"
-        label={gt("Font", { $context: "settings row for the app typeface" })}
-        choices={FONT_CHOICES}
-        selected={fontId}
-        onSelect={setFontId}
-      />
-      <FontMenuRow
-        disabled={!isReady}
-        icon="chevron.left.forwardslash.chevron.right"
-        label={gt("Monospace font", {
-          $context: "settings row for the typeface of code, diffs, and the terminal",
-        })}
-        choices={MONO_FONT_CHOICES}
-        selected={monoFontId}
-        onSelect={setMonoFontId}
-      />
-      <SettingsSwitchRow
-        disabled={!isReady}
-        icon="plusminus"
-        label={gt("Render math")}
-        value={mathRenderingEnabled}
-        onValueChange={setMathRenderingEnabled}
-      />
-    </SettingsSection>
+    <>
+      <SettingsSection title={gt("Text", { $context: "settings section for text size" })}>
+        <TextAppearancePreview fontSize={appearance.baseFontSize} />
+        <AppearancePreviewSeparator />
+        <FontSizeSliderRow
+          disabled={!isReady}
+          icon="textformat.size"
+          label={gt("Text size")}
+          max={MAX_BASE_FONT_SIZE}
+          min={MIN_BASE_FONT_SIZE}
+          onChange={setBaseFontSize}
+          step={BASE_FONT_SIZE_STEP}
+          value={appearance.baseFontSize}
+          valueLabel={gt("{size} pt", { size: appearance.baseFontSize })}
+        />
+        <SettingsRow
+          disabled={!isReady}
+          icon="textformat"
+          label={fontRowLabel}
+          valuePosition="trailing"
+          value={selectedUiLabel}
+          valueFontFamily={
+            fontId === "system" ? selectedUiFamilies.regular : selectedUiFamilies.medium
+          }
+          onPress={() => setOpenPicker("ui")}
+        />
+        <SettingsRow
+          disabled={!isReady}
+          icon="chevron.left.forwardslash.chevron.right"
+          label={monoFontRowLabel}
+          valuePosition="trailing"
+          value={selectedMonoLabel}
+          valueFontFamily={MOBILE_MONO_FONT_FAMILIES[monoFontId]}
+          onPress={() => setOpenPicker("mono")}
+        />
+        <SettingsSwitchRow
+          disabled={!isReady}
+          icon="plusminus"
+          label={gt("Render math")}
+          value={mathRenderingEnabled}
+          onValueChange={setMathRenderingEnabled}
+        />
+      </SettingsSection>
+      {openPicker === "ui" ? (
+        <FontPickerSheet
+          mode="ui"
+          title={fontRowLabel}
+          selected={fontId}
+          disabled={!isReady}
+          onSelect={setFontId}
+          onClose={() => setOpenPicker(null)}
+        />
+      ) : openPicker === "mono" ? (
+        <FontPickerSheet
+          mode="mono"
+          title={monoFontRowLabel}
+          selected={monoFontId}
+          disabled={!isReady}
+          onSelect={setMonoFontId}
+          onClose={() => setOpenPicker(null)}
+        />
+      ) : null}
+    </>
   );
 }

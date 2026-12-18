@@ -16,6 +16,7 @@ export function SettingsRow(props: {
   readonly icon: ComponentProps<typeof ListRow>["icon"];
   readonly label: string;
   readonly value?: string;
+  readonly valueFontFamily?: string;
   readonly valuePosition?: "below" | "trailing";
   readonly target?: SettingsPageTarget;
   readonly fullScreenTarget?: SettingsLegalDocumentTarget;
@@ -36,6 +37,7 @@ export function SettingsRow(props: {
     label: props.label,
     description: valueBelow ? props.value : undefined,
     detail: valueBelow ? undefined : props.value,
+    detailFontFamily: props.valueFontFamily,
     disabled: props.disabled,
   };
   const onPress = () => {

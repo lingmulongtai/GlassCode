@@ -12,6 +12,7 @@ export interface ListRowContentProps {
   readonly label: string;
   readonly description?: string;
   readonly detail?: string;
+  readonly detailFontFamily?: string;
   /** Rich secondary content under the description, such as scores with emphasized values. */
   readonly meta?: ReactNode;
   readonly disabled?: boolean;
@@ -23,6 +24,7 @@ export function ListRowLayout({
   label,
   description,
   detail,
+  detailFontFamily,
   meta,
   disabled,
   accessory,
@@ -65,7 +67,11 @@ export function ListRowLayout({
         ) : null}
         {meta}
         {detail && stackDetail ? (
-          <AppText textRole="footnote" className="text-foreground-muted">
+          <AppText
+            textRole="footnote"
+            className="text-foreground-muted"
+            style={detailFontFamily ? { fontFamily: detailFontFamily } : undefined}
+          >
             {detail}
           </AppText>
         ) : null}
@@ -76,6 +82,7 @@ export function ListRowLayout({
           className="max-w-[40%] shrink text-right text-foreground-muted"
           numberOfLines={1}
           ellipsizeMode="middle"
+          style={detailFontFamily ? { fontFamily: detailFontFamily } : undefined}
         >
           {detail}
         </AppText>
