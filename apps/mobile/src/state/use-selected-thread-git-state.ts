@@ -12,8 +12,18 @@ import type { GitRepositoryTarget } from "./thread-git-target";
 import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
+export interface UseSelectedThreadGitStateOptions {
+  readonly includeBranches?: boolean;
+  readonly includeDiscovery?: boolean;
+}
+
 /** Git state for the selected thread's own folder, or for `repository` when given. */
-export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
+export function useSelectedThreadGitState(
+  repository?: GitRepositoryTarget,
+  options?: UseSelectedThreadGitStateOptions,
+) {
+  const includeBranches = options?.includeBranches ?? false;
+  const includeDiscovery = options?.includeDiscovery ?? false;
   const messages = useMessages();
   const { selectedThread } = useThreadSelection();
   const threadWorktree = useSelectedThreadWorktree();
@@ -25,26 +35,34 @@ export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
   };
   const gitActionState = useVcsActionState(selectedThreadGitTarget);
   const sourceControlDiscovery = useEnvironmentQuery(
-    selectedThread === null
-      ? null
-      : sourceControlEnvironment.discovery({
+    includeDiscovery && selectedThread !== null
+      ? sourceControlEnvironment.discovery({
           environmentId: selectedThread.environmentId,
           input: {},
-        }),
+        })
+      : null,
   );
 
-  const selectedThreadBranchTarget = {
-    environmentId: selectedThread?.environmentId ?? null,
-    cwd: selectedThreadCwd,
-    query: null,
-  };
+  const selectedThreadBranchTarget = includeBranches
+    ? {
+        environmentId: selectedThread?.environmentId ?? null,
+        cwd: selectedThreadCwd,
+        query: null,
+      }
+    : {
+        environmentId: null,
+        cwd: null,
+        query: null,
+      };
   const selectedThreadBranchState = useBranches(selectedThreadBranchTarget);
   const selectedThreadBranches = useMemo(
     () =>
-      dedupeRemoteBranchesWithLocalMatches(selectedThreadBranchState.data?.refs ?? []).filter(
-        (branch) => !branch.isRemote,
-      ),
-    [selectedThreadBranchState.data?.refs],
+      includeBranches
+        ? dedupeRemoteBranchesWithLocalMatches(selectedThreadBranchState.data?.refs ?? []).filter(
+            (branch) => !branch.isRemote,
+          )
+        : [],
+    [includeBranches, selectedThreadBranchState.data?.refs],
   );
 
   return {

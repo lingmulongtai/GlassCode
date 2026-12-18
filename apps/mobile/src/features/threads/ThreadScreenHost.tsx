@@ -116,13 +116,16 @@ function shallowEqual(previous: object, next: object): boolean {
 }
 
 const ThreadScreenContext = createContext<ReturnType<typeof createThreadScreenStore> | null>(null);
+// Matches AndroidScreenHeader / WorkspaceAppBar (top padding 12 + bar height 72 below safe area).
+const ANDROID_GLASS_HEADER_HEIGHT = 84;
 
 function ThreadScreenOutlet() {
   const store = useContext(ThreadScreenContext)!;
   const content = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const insets = use(SafeAreaInsetsContext);
   const outerHeaderHosted = use(GlassHeaderOverlayHostedContext);
-  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
+  const estimatedHeaderHeight = Math.max(insets?.top ?? 0, 12) + ANDROID_GLASS_HEADER_HEIGHT;
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState<number | null>(null);
   if (content === null) return null;
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
@@ -132,8 +135,7 @@ function ThreadScreenOutlet() {
     </ScreenContent>
   );
   if (Platform.OS === "android" && content.header && !outerHeaderHosted) {
-    const headerTopInset =
-      measuredHeaderHeight > 0 ? measuredHeaderHeight : Math.max(insets?.top ?? 0, 12) + 84;
+    const headerTopInset = measuredHeaderHeight ?? estimatedHeaderHeight;
     return (
       <GlassHeaderOverlayHostedContext value>
         <GlassHeaderTopInsetContext value={headerTopInset}>
@@ -144,7 +146,9 @@ function ThreadScreenOutlet() {
               style={{ zIndex: 10 }}
               onLayout={(event) => {
                 const nextHeight = Math.round(event.nativeEvent.layout.height);
-                if (nextHeight > 0) setMeasuredHeaderHeight(nextHeight);
+                if (nextHeight > 0 && Math.abs(nextHeight - headerTopInset) > 1) {
+                  setMeasuredHeaderHeight(nextHeight);
+                }
               }}
             >
               {content.header}

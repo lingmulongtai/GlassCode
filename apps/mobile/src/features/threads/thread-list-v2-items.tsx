@@ -8,7 +8,7 @@ import {
 } from "./thread-list-v2-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
-import { threadEnvironment } from "../../state/threads";
+import { prewarmThreadOnPressIn, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -28,7 +28,15 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { MenuAction } from "@react-native-menu/menu";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { memo, useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import {
   Platform,
   Pressable,
@@ -1492,6 +1500,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     cardContent
   );
 
+  const swipeOpenKeyRef = useRef<string | null>(null);
+  const rowThreadKey = `${thread.environmentId}:${thread.id}`;
+  const { onSwipeableWillOpen, onSwipeableClose } = props;
+  const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
+    swipeOpenKeyRef.current = rowThreadKey;
+    onSwipeableWillOpen?.(methods);
+  };
+  const handleSwipeableClose = (methods: SwipeableMethods) => {
+    if (swipeOpenKeyRef.current === rowThreadKey) {
+      swipeOpenKeyRef.current = null;
+    }
+    onSwipeableClose?.(methods);
+  };
+  const handleRowPressIn = () => {
+    if (selected || swipeOpenKeyRef.current === rowThreadKey) return;
+    prewarmThreadOnPressIn(thread.environmentId, thread.id);
+  };
+
   const rowPressable = (close: () => void) =>
     variant === "card" ? (
       <RowPressable
@@ -1511,7 +1537,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             showThreadHostPressureNote(hostPressure);
           }
         }}
+        onPressIn={handleRowPressIn}
         onPress={() => {
+          swipeOpenKeyRef.current = null;
           close();
           selectThread();
         }}
@@ -1538,7 +1566,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityRole="button"
         accessibilityState={{ selected }}
         className={rowAppearance.className}
+        onPressIn={handleRowPressIn}
         onPress={() => {
+          swipeOpenKeyRef.current = null;
           close();
           selectThread();
         }}
@@ -1850,8 +1880,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
         listAnimatesLayout
         onDelete={handleDelete}
-        onSwipeableClose={props.onSwipeableClose}
-        onSwipeableWillOpen={props.onSwipeableWillOpen}
+        onSwipeableClose={handleSwipeableClose}
+        onSwipeableWillOpen={handleSwipeableWillOpen}
         primaryAction={primaryAction}
         secondaryAction={secondaryAction}
         resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}

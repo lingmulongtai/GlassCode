@@ -74,6 +74,7 @@ import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import type { ThreadPrefetchViewport } from "../../state/use-prewarm-visible-threads";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
@@ -129,6 +130,7 @@ interface HomeScreenProps {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
+  readonly prefetchViewport?: ThreadPrefetchViewport;
   readonly catalogState: WorkspaceState;
   readonly savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>;
   readonly environments: ReadonlyArray<
@@ -315,8 +317,10 @@ export function HomeScreen(props: HomeScreenProps) {
     }
   };
 
+  const { prefetchViewport } = props;
   const handleScrollBeginDrag = () => {
     openSwipeableRef.current?.close();
+    prefetchViewport?.setPaused(true);
   };
   const openThreadPullRequests = useOpenThreadPullRequests();
   const handleOpenThreadPullRequests = (
@@ -344,6 +348,15 @@ export function HomeScreen(props: HomeScreenProps) {
     swipeRowActivation.activate(
       rows.slice(Math.max(0, state.start - 2), state.end + 3).map((row) => row.key),
     );
+    if (prefetchViewport !== undefined) {
+      const visibleKeys: string[] = [];
+      for (const row of rows.slice(Math.max(0, state.start), state.end + 1)) {
+        if (row.type === "v2-thread") {
+          visibleKeys.push(scopedThreadKey(row.item.thread.environmentId, row.item.thread.id));
+        }
+      }
+      prefetchViewport.setVisibleThreadKeys(visibleKeys);
+    }
   };
   // Status-bar, accessibility and programmatic scrolls bypass the gate; activate visible rows after settling.
   const activationTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -575,10 +588,11 @@ export function HomeScreen(props: HomeScreenProps) {
     onSelectThread(thread);
   };
   useThreadJumpShortcuts(threadListV2Items, selectThread, props.onSelectPendingTask);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures and update background prefetch priorities
   useEffect(() => {
+    prefetchViewport?.setPaused(!swipeEnabled);
     if (swipeEnabled) activateVisibleRows(threadListV2Items);
-  }, [activateVisibleRows, swipeEnabled, threadListV2Items]);
+  }, [activateVisibleRows, prefetchViewport, swipeEnabled, threadListV2Items]);
 
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {

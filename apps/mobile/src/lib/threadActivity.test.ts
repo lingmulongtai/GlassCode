@@ -20,10 +20,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildThreadFeed,
+  clearSharedThreadFeedCaches,
   workEntryRowLabel,
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
+  getSharedThreadFeedCache,
+  MAX_SHARED_THREAD_FEED_CACHES,
   resolveThreadToolCallVisibility,
   messageFoldRunId,
   type ThreadFeedCache,
@@ -2339,4 +2342,71 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.detail).toBe(text);
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
+});
+
+it("strips bold markdown delimiters from collapsed and live reasoning row labels", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const detail = "**Checking mobile files**\nInspecting `EnrichedMarkdownText.tsx`.";
+  const completedThought: OrchestrationV2TurnItem = {
+    ...base("bold-thought", at, 1),
+    type: "reasoning",
+    status: "completed",
+    completedAt: DateTime.makeUnsafe(at),
+    text: detail,
+    streaming: false,
+  };
+  const feed = buildThreadFeed([projected(userMessage(), 0), projected(completedThought, 1)]);
+  const activity = feed.flatMap((row) => (row.type === "activity-group" ? row.activities : []))[0]!;
+
+  expect(workEntryRowLabel(activity.workEntry)).toBe("Checking mobile files");
+  expect(workEntryRowLabel(activity.workEntry, true)).toBe("Thought");
+
+  const settled = deriveThreadFeedPresentation(
+    feed,
+    { runId, status: "completed", startedAt: at, completedAt: at },
+    new Set([runId]),
+  );
+  const toggle = settled.find((row) => row.type === "work-toggle");
+  expect(toggle).toMatchObject({ summary: "Checking mobile files" });
+  expect(activity.detail).toBe(detail);
+
+  const cjkThought: OrchestrationV2TurnItem = {
+    ...base("cjk-thought", at, 2),
+    type: "reasoning",
+    status: "running",
+    completedAt: null,
+    text: "**重要：**モバイルの強調表示を確認中。",
+    streaming: true,
+  };
+  const liveFeed = buildThreadFeed([projected(userMessage(), 0), projected(cjkThought, 1)]);
+  const liveRows = deriveThreadFeedPresentation(
+    liveFeed,
+    { runId, status: "running", startedAt: at, completedAt: null },
+    new Set(),
+    new Set(),
+    at,
+  );
+  const liveToggle = liveRows.find((row) => row.type === "work-toggle");
+  expect(liveToggle).toMatchObject({
+    summary: "Thinking",
+    thought: "重要：モバイルの強調表示を確認中。",
+  });
+});
+
+it("reuses shared per-thread feed caches and evicts the least recently used beyond capacity", () => {
+  clearSharedThreadFeedCaches();
+  const first = getSharedThreadFeedCache("env:thread-0");
+  expect(getSharedThreadFeedCache("env:thread-0")).toBe(first);
+
+  const second = getSharedThreadFeedCache("env:thread-1");
+  // Touch thread-0 so thread-1 becomes the oldest entry.
+  expect(getSharedThreadFeedCache("env:thread-0")).toBe(first);
+
+  for (let index = 2; index <= MAX_SHARED_THREAD_FEED_CACHES; index += 1) {
+    getSharedThreadFeedCache(`env:thread-${index}`);
+  }
+
+  expect(getSharedThreadFeedCache("env:thread-0")).toBe(first);
+  expect(getSharedThreadFeedCache("env:thread-1")).not.toBe(second);
+  clearSharedThreadFeedCaches();
 });

@@ -12,9 +12,15 @@ import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
-import { startOpeningEnvironmentThread } from "./threads";
+import {
+  isUserThreadOpenActive,
+  prewarmThreadOnPressIn,
+  resetOpeningThreadHoldsForTests,
+  startOpeningEnvironmentThread,
+} from "./threads";
 
 const loads = vi.hoisted(() => [] as string[]);
+const warmThreads = vi.hoisted(() => new Set<string>());
 
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
@@ -47,6 +53,8 @@ vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
     createEnvironmentThreadStateAtoms: () => ({
       stateAtom: (environmentId: string, threadId: string) =>
         stateAtom(`${environmentId}:${threadId}`),
+      hasWarmThreadSnapshot: (_registry: unknown, environmentId: string, threadId: string) =>
+        warmThreads.has(`${environmentId}:${threadId}`),
     }),
   };
 });
@@ -77,9 +85,11 @@ describe("startOpeningEnvironmentThread", () => {
   });
 
   afterEach(() => {
+    resetOpeningThreadHoldsForTests();
     vi.runAllTimers();
     vi.useRealTimers();
     loads.length = 0;
+    warmThreads.clear();
     appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
     appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
   });
@@ -116,5 +126,28 @@ describe("startOpeningEnvironmentThread", () => {
     startOpeningEnvironmentThread(environmentId, threadId);
     startOpeningEnvironmentThread(environmentId, otherThreadId);
     expect(loads).toEqual([threadKey, `${environmentId}:${otherThreadId}`]);
+  });
+
+  it("prewarmThreadOnPressIn skips warm threads, deduplicates rapid presses, and extends hold on press-up", () => {
+    warmThreads.add(threadKey);
+    prewarmThreadOnPressIn(environmentId, threadId);
+    expect(loads).toEqual([]);
+    expect(isUserThreadOpenActive()).toBe(false);
+
+    warmThreads.delete(threadKey);
+    prewarmThreadOnPressIn(environmentId, threadId);
+    prewarmThreadOnPressIn(environmentId, threadId);
+    expect(loads).toEqual([threadKey]);
+    expect(isUserThreadOpenActive()).toBe(true);
+
+    // Extending via onPress reuses the active mount without re-mounting.
+    startOpeningEnvironmentThread(environmentId, threadId);
+    expect(loads).toEqual([threadKey]);
+
+    // After the initial 2s press-in window elapses, the 5s open hold is still alive.
+    vi.advanceTimersByTime(2_500);
+    expect(isUserThreadOpenActive()).toBe(false);
+    startOpeningEnvironmentThread(environmentId, threadId);
+    expect(loads).toEqual([threadKey]);
   });
 });

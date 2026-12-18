@@ -1,110 +1,148 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useEffect } from "react";
-import { Platform } from "react-native";
+import { useEffect, useRef } from "react";
+import { AppState } from "react-native";
 
+import {
+  getPrefetchNetworkClass,
+  subscribePrefetchNetworkClass,
+} from "../connection/network-class";
 import {
   isLaunchSplashHidden,
   subscribeLaunchSplashHidden,
 } from "../features/home/home-launch-splash";
-import { runAfterInteractions, type ScheduledIdleTask } from "../lib/afterInteractions";
-import { scopedThreadKey } from "../lib/scopedEntities";
-import { startOpeningEnvironmentThread } from "./threads";
+import { runAfterInteractions } from "../lib/afterInteractions";
+import { appAtomRegistry } from "./atom-registry";
+import {
+  createThreadPrefetcher,
+  createThreadPrefetchViewport,
+  selectThreadsToPrewarm,
+  type ThreadPrefetchRecord,
+  type ThreadPrefetchViewport,
+} from "./thread-prefetcher";
+import {
+  canStartLoadingEnvironmentThread,
+  environmentThreads,
+  isUserThreadOpenActive,
+  subscribeUserThreadOpen,
+} from "./threads";
 
-const MAX_PREWARMED_THREADS = 2;
+export { createThreadPrefetchViewport, selectThreadsToPrewarm, type ThreadPrefetchViewport };
+
 const PREWARM_SPLASH_FALLBACK_MS = 2_000;
-const prewarmedThreadKeys = new Set<string>();
+const sharedPrefetchHistory = new Map<string, ThreadPrefetchRecord>();
 
-/** Picks the top non-archived active threads to warm into the local snapshot cache while idle. */
-export function selectThreadsToPrewarm(
-  threads: readonly Pick<
-    EnvironmentThreadShell,
-    "environmentId" | "id" | "archivedAt" | "deletedAt" | "pinnedAt" | "settledAt" | "updatedAt"
-  >[],
-  limit = MAX_PREWARMED_THREADS,
-): readonly Pick<EnvironmentThreadShell, "environmentId" | "id">[] {
-  if (limit <= 0 || threads.length === 0) return [];
-  const candidates = threads.filter(
-    (thread) => thread.archivedAt === null && thread.deletedAt === null,
-  );
-  if (candidates.length === 0) return [];
-  const active = candidates.filter((thread) => thread.settledAt === null);
-  const pool = active.length >= limit ? active : candidates;
-  const sorted = [...pool].sort((a, b) => {
-    const aPinned = a.pinnedAt !== null ? 1 : 0;
-    const bPinned = b.pinnedAt !== null ? 1 : 0;
-    if (aPinned !== bPinned) return bPinned - aPinned;
-    return b.updatedAt.localeCompare(a.updatedAt);
-  });
-  return sorted.slice(0, limit).map((thread) => ({
-    environmentId: thread.environmentId,
-    id: thread.id,
-  }));
+export function resetThreadPrefetchHistoryForTests(): void {
+  sharedPrefetchHistory.clear();
+}
+
+export interface UsePrewarmVisibleThreadsOptions {
+  readonly viewport?: ThreadPrefetchViewport;
+  readonly paused?: boolean;
+}
+
+interface PrefetchSyncInput {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly enabled: boolean;
+  readonly externalPaused: boolean;
+  readonly viewport: ThreadPrefetchViewport | undefined;
 }
 
 /**
- * Gently warms the top visible threads' snapshots after launch splash hides so tapping a thread on
- * Android phone or tablet split-view renders messages immediately instead of sitting on a loader.
+ * Gently warms visible and high-priority threads into RAM (Stage 1: Disk→RAM, Stage 2: one-shot
+ * bounded HTTP snapshot without opening WS subscriptions) on both iOS and Android while idle.
  */
 export function usePrewarmVisibleThreads(
   threads: readonly EnvironmentThreadShell[],
   enabled: boolean,
+  options?: UsePrewarmVisibleThreadsOptions,
 ) {
-  const targets = enabled && Platform.OS === "android" ? selectThreadsToPrewarm(threads) : [];
-  const targetSignature = targets
-    .map((thread) => `${String(thread.environmentId)}\0${String(thread.id)}`)
-    .join("|");
+  const viewport = options?.viewport;
+  const externalPaused = options?.paused ?? false;
+  const syncInputRef = useRef<((next: PrefetchSyncInput) => void) | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warms top visible thread snapshots post-splash idle so opening a thread renders immediately
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives background thread prefetching from external splash, AppState, network, viewport, and user-open signals
   useEffect(() => {
-    if (targetSignature === "") return;
-    const pending = targetSignature
-      .split("|")
-      .map((entry) => {
-        const [environmentId, threadId] = entry.split("\0");
-        return environmentId && threadId
-          ? { environmentId: EnvironmentId.make(environmentId), id: ThreadId.make(threadId) }
-          : null;
-      })
-      .filter(
-        (thread): thread is { readonly environmentId: EnvironmentId; readonly id: ThreadId } =>
-          thread !== null &&
-          !prewarmedThreadKeys.has(scopedThreadKey(thread.environmentId, thread.id)),
-      );
-    if (pending.length === 0) return;
+    const prefetcher = createThreadPrefetcher({
+      prefetchThread: (environmentId, threadId, prefetchOptions) =>
+        environmentThreads.prefetchThreadSnapshot(
+          appAtomRegistry,
+          environmentId,
+          threadId,
+          prefetchOptions,
+        ),
+      getWarmUpdatedAt: (environmentId, threadId) =>
+        environmentThreads.getWarmThreadUpdatedAt(appAtomRegistry, environmentId, threadId),
+      canPrefetchThread: canStartLoadingEnvironmentThread,
+      scheduleIdle: runAfterInteractions,
+      history: sharedPrefetchHistory,
+    });
 
-    let interactionHandle: ScheduledIdleTask | null = null;
-    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-    const warm = () => {
-      if (interactionHandle !== null) return;
-      if (fallbackTimer !== null) {
-        clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
-      interactionHandle = runAfterInteractions(() => {
-        interactionHandle = null;
-        for (const thread of pending) {
-          const key = scopedThreadKey(thread.environmentId, thread.id);
-          if (prewarmedThreadKeys.has(key)) continue;
-          prewarmedThreadKeys.add(key);
-          startOpeningEnvironmentThread(thread.environmentId, thread.id);
-        }
+    let latest: PrefetchSyncInput = {
+      threads: [],
+      enabled: false,
+      externalPaused: false,
+      viewport: undefined,
+    };
+    let splashReady = isLaunchSplashHidden();
+    let activeViewport: ThreadPrefetchViewport | undefined;
+    let unsubscribeViewport: (() => void) | null = null;
+
+    const sync = () => {
+      prefetcher.update({
+        threads: latest.threads,
+        visibleThreadKeys: latest.viewport?.getVisibleThreadKeys() ?? [],
+        enabled: latest.enabled && splashReady,
+        paused: latest.externalPaused || (latest.viewport?.isPaused() ?? false),
+        userOpenActive: isUserThreadOpenActive(),
+        networkClass: getPrefetchNetworkClass(),
+        appState: AppState.currentState ?? "active",
       });
     };
 
-    if (isLaunchSplashHidden()) {
-      warm();
-      return () => {
-        interactionHandle?.cancel();
+    syncInputRef.current = (next) => {
+      latest = next;
+      if (next.viewport !== activeViewport) {
+        unsubscribeViewport?.();
+        activeViewport = next.viewport;
+        unsubscribeViewport = next.viewport ? next.viewport.subscribe(sync) : null;
+      }
+      sync();
+    };
+
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let unsubscribeSplash: (() => void) | null = null;
+    if (!splashReady) {
+      const markReady = () => {
+        if (splashReady) return;
+        splashReady = true;
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        sync();
       };
+      unsubscribeSplash = subscribeLaunchSplashHidden(markReady);
+      fallbackTimer = setTimeout(markReady, PREWARM_SPLASH_FALLBACK_MS);
     }
 
-    const unsubscribe = subscribeLaunchSplashHidden(warm);
-    fallbackTimer = setTimeout(warm, PREWARM_SPLASH_FALLBACK_MS);
+    const appStateSubscription = AppState.addEventListener("change", sync);
+    const unsubscribeNetwork = subscribePrefetchNetworkClass(sync);
+    const unsubscribeUserOpen = subscribeUserThreadOpen(sync);
+
     return () => {
-      unsubscribe();
+      syncInputRef.current = null;
+      unsubscribeSplash?.();
       if (fallbackTimer !== null) clearTimeout(fallbackTimer);
-      interactionHandle?.cancel();
+      appStateSubscription.remove();
+      unsubscribeNetwork();
+      unsubscribeUserOpen();
+      unsubscribeViewport?.();
+      prefetcher.dispose();
     };
-  }, [targetSignature]);
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes latest thread shells and visibility into the external background prefetcher without recreating subscriptions
+  useEffect(() => {
+    syncInputRef.current?.({ threads, enabled, externalPaused, viewport });
+  }, [threads, enabled, externalPaused, viewport]);
 }

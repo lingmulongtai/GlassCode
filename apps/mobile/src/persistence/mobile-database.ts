@@ -10,6 +10,27 @@ import type { SQLiteDatabase } from "expo-sqlite";
 const DATABASE_NAME = "t3code-client.db";
 const DATABASE_SCHEMA_VERSION = 1;
 
+export interface CachePruneLimits {
+  readonly maxRows: number;
+  readonly maxBytes: number;
+  readonly maxAgeMs: number;
+}
+
+const PULL_REQUEST_CACHE_LIMITS = {
+  maxRows: 256,
+  maxBytes: 32 * 1024 * 1024,
+  maxAgeMs: 30 * 24 * 60 * 60_000,
+  maxEntryBytes: 4 * 1024 * 1024,
+} as const;
+
+export const THREAD_CACHE_LIMITS: CachePruneLimits = {
+  maxRows: 80,
+  maxBytes: 48 * 1024 * 1024,
+  maxAgeMs: 30 * 24 * 60 * 60_000,
+};
+
+const THREAD_CACHE_TOUCH_INTERVAL_MS = 60 * 60_000;
+
 export const ClientCacheKind = Schema.Literals([
   "shell",
   "thread",
@@ -119,7 +140,16 @@ export class MobileDatabase extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-database/MobileDatabase") {}
 
-const makeAvailable = Effect.gen(function* () {
+const makeAvailable = Effect.fn("MobileDatabase.make")(function* (options?: {
+  readonly threadCacheLimits?: CachePruneLimits;
+}) {
+  const threadCacheLimits = options?.threadCacheLimits ?? THREAD_CACHE_LIMITS;
+  const limitsForKind = (kind: ClientCacheKind): CachePruneLimits | null =>
+    kind === "pull-request"
+      ? PULL_REQUEST_CACHE_LIMITS
+      : kind === "thread"
+        ? threadCacheLimits
+        : null;
   const database = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
@@ -174,20 +204,48 @@ const makeAvailable = Effect.gen(function* () {
   return MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
       const now = yield* Clock.currentTimeMillis;
+      const limits = limitsForKind(kind);
       const row = yield* Effect.tryPromise({
         try: () =>
-          database.getFirstAsync<{ readonly payload: string }>(
-            `SELECT payload
-                     FROM client_cache
-                     WHERE environment_id = ? AND kind = ? AND cache_key = ?
-                       AND (kind != 'pull-request' OR updated_at >= ?)`,
-            environmentId,
-            kind,
-            cacheKey,
-            now - 30 * 24 * 60 * 60_000,
-          ),
+          limits === null
+            ? database.getFirstAsync<{ readonly payload: string; readonly updated_at: number }>(
+                `SELECT payload, updated_at
+                 FROM client_cache
+                 WHERE environment_id = ? AND kind = ? AND cache_key = ?`,
+                environmentId,
+                kind,
+                cacheKey,
+              )
+            : database.getFirstAsync<{ readonly payload: string; readonly updated_at: number }>(
+                `SELECT payload, updated_at
+                 FROM client_cache
+                 WHERE environment_id = ? AND kind = ? AND cache_key = ?
+                   AND updated_at >= ?`,
+                environmentId,
+                kind,
+                cacheKey,
+                now - limits.maxAgeMs,
+              ),
         catch: databaseError("load-cache"),
       });
+      if (
+        row != null &&
+        kind === "thread" &&
+        now - row.updated_at >= THREAD_CACHE_TOUCH_INTERVAL_MS
+      ) {
+        yield* Effect.tryPromise({
+          try: () =>
+            database.runAsync(
+              `UPDATE client_cache
+               SET updated_at = ?
+               WHERE environment_id = ? AND kind = 'thread' AND cache_key = ?`,
+              now,
+              environmentId,
+              cacheKey,
+            ),
+          catch: databaseError("save-cache"),
+        }).pipe(Effect.ignore);
+      }
       return Option.fromNullishOr(row?.payload);
     }),
     listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
@@ -201,54 +259,61 @@ const makeAvailable = Effect.gen(function* () {
       }).pipe(Effect.map((rows) => rows.map((row) => row.payload))),
     ),
     saveCache: Effect.fn("MobileDatabase.saveCache")(
-      (environmentId, kind, cacheKey, schemaVersion, payload) =>
-        Effect.tryPromise({
+      function* (environmentId, kind, cacheKey, schemaVersion, payload) {
+        const now = yield* Clock.currentTimeMillis;
+        const limits = limitsForKind(kind);
+        yield* Effect.tryPromise({
           try: async () => {
             // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
             if (
               kind === "pull-request" &&
-              new TextEncoder().encode(payload).length > 4 * 1024 * 1024
+              new TextEncoder().encode(payload).length > PULL_REQUEST_CACHE_LIMITS.maxEntryBytes
             )
               return;
             const save = async (transaction: SQLiteDatabase) => {
               await transaction.runAsync(
                 `INSERT INTO client_cache
-                  (environment_id, kind, cache_key, schema_version, payload, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?)
-                 ON CONFLICT (environment_id, kind, cache_key) DO UPDATE SET
-                   schema_version = excluded.schema_version,
-                   payload = excluded.payload,
-                   updated_at = excluded.updated_at`,
+                (environment_id, kind, cache_key, schema_version, payload, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT (environment_id, kind, cache_key) DO UPDATE SET
+                 schema_version = excluded.schema_version,
+                 payload = excluded.payload,
+                 updated_at = excluded.updated_at`,
                 environmentId,
                 kind,
                 cacheKey,
                 schemaVersion,
                 payload,
-                Date.now(),
+                now,
               );
-              if (kind === "pull-request") {
+              if (limits !== null) {
                 await transaction.runAsync(
-                  `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
-                   AND cache_key IN (
-                     SELECT cache_key FROM (
-                       SELECT cache_key, updated_at,
-                         ROW_NUMBER() OVER (ORDER BY updated_at DESC, cache_key) AS position,
-                         SUM(LENGTH(CAST(payload AS BLOB))) OVER (
-                           ORDER BY updated_at DESC, cache_key
-                         ) AS total_bytes
-                       FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
-                     ) WHERE position > 256 OR total_bytes > 33554432 OR updated_at < ?
-                   )`,
+                  `DELETE FROM client_cache WHERE environment_id = ? AND kind = ?
+                 AND cache_key IN (
+                   SELECT cache_key FROM (
+                     SELECT cache_key, updated_at,
+                       ROW_NUMBER() OVER (ORDER BY updated_at DESC, cache_key) AS position,
+                       SUM(LENGTH(CAST(payload AS BLOB))) OVER (
+                         ORDER BY updated_at DESC, cache_key
+                       ) AS total_bytes
+                     FROM client_cache WHERE environment_id = ? AND kind = ?
+                   ) WHERE position > ? OR total_bytes > ? OR updated_at < ?
+                 )`,
                   environmentId,
+                  kind,
                   environmentId,
-                  Date.now() - 30 * 24 * 60 * 60_000,
+                  kind,
+                  limits.maxRows,
+                  limits.maxBytes,
+                  now - limits.maxAgeMs,
                 );
               }
             };
             await save(database);
           },
           catch: databaseError("save-cache"),
-        }).pipe(Effect.asVoid),
+        }).pipe(Effect.asVoid);
+      },
     ),
     removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
       Effect.tryPromise({
@@ -353,10 +418,14 @@ function makeUnavailable(error: MobileDatabaseError): MobileDatabase["Service"] 
   });
 }
 
-export const make = Effect.result(makeAvailable).pipe(
-  Effect.map((result) =>
-    result._tag === "Success" ? result.success : makeUnavailable(result.failure),
-  ),
-);
+export function makeWithOptions(options?: { readonly threadCacheLimits?: CachePruneLimits }) {
+  return Effect.result(makeAvailable(options)).pipe(
+    Effect.map((result) =>
+      result._tag === "Success" ? result.success : makeUnavailable(result.failure),
+    ),
+  );
+}
+
+export const make = makeWithOptions();
 
 export const layer = Layer.effect(MobileDatabase, make);

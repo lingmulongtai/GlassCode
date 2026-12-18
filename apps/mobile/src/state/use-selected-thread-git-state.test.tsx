@@ -9,6 +9,8 @@ import { expect, it, vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   root: "",
   cwd: "",
+  branchTargets: [] as Array<{ environmentId: string | null; cwd: string | null }>,
+  discoveryCalls: 0,
 }));
 
 vi.mock("./use-thread-selection", () => ({
@@ -24,30 +26,41 @@ vi.mock("./use-vcs-action-state", () => ({
   useVcsActionState: () => ({ currentLabel: null }),
 }));
 vi.mock("./sourceControl", () => ({
-  sourceControlEnvironment: { discovery: () => null },
+  sourceControlEnvironment: {
+    discovery: () => {
+      harness.discoveryCalls += 1;
+      return "discovery-atom";
+    },
+  },
 }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
 vi.mock("./queries", () => ({
-  useBranches: ({ cwd }: { cwd: string }) => ({
-    data: {
-      refs: NodeChildProcess.execFileSync(
-        "git",
-        ["for-each-ref", "--format=%(refname:short) %(HEAD)", "refs/heads"],
-        {
-          cwd,
-          encoding: "utf8",
-        },
-      )
-        .trim()
-        .split("\n")
-        .map((line) => ({
-          name: line.split(" ")[0],
-          current: line.endsWith("*"),
-          isRemote: false,
-        })),
-    },
-    isPending: false,
-  }),
+  useBranches: ({ environmentId, cwd }: { environmentId: string | null; cwd: string | null }) => {
+    harness.branchTargets.push({ environmentId, cwd });
+    if (environmentId === null || cwd === null) {
+      return { data: null, isPending: false };
+    }
+    return {
+      data: {
+        refs: NodeChildProcess.execFileSync(
+          "git",
+          ["for-each-ref", "--format=%(refname:short) %(HEAD)", "refs/heads"],
+          {
+            cwd,
+            encoding: "utf8",
+          },
+        )
+          .trim()
+          .split("\n")
+          .map((line) => ({
+            name: line.split(" ")[0],
+            current: line.endsWith("*"),
+            isRemote: false,
+          })),
+      },
+      isPending: false,
+    };
+  },
 }));
 
 import { useSelectedThreadGitState } from "./use-selected-thread-git-state";
@@ -64,7 +77,9 @@ it("marks the selected checkout's branch current when switching threads in one p
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   let currentBranches: string[] = [];
   function Consumer() {
-    const { selectedThreadBranches } = useSelectedThreadGitState();
+    const { selectedThreadBranches } = useSelectedThreadGitState(undefined, {
+      includeBranches: true,
+    });
     useLayoutEffect(() => {
       currentBranches = selectedThreadBranches
         .filter((branch) => branch.current)
@@ -102,5 +117,27 @@ it("marks the selected checkout's branch current when switching threads in one p
   } finally {
     act(() => root.unmount());
     NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("skips vcs.listRefs and sourceControl.discovery by default on thread mount", () => {
+  harness.branchTargets.length = 0;
+  harness.discoveryCalls = 0;
+  harness.cwd = "/workspace/repo";
+  const root = createRoot(document.createElement("div"));
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let branches: ReadonlyArray<unknown> = [];
+  function DefaultConsumer() {
+    const { selectedThreadBranches } = useSelectedThreadGitState();
+    branches = selectedThreadBranches;
+    return null;
+  }
+  try {
+    act(() => root.render(<DefaultConsumer />));
+    expect(branches).toEqual([]);
+    expect(harness.discoveryCalls).toBe(0);
+    expect(harness.branchTargets).toEqual([{ environmentId: null, cwd: null }]);
+  } finally {
+    act(() => root.unmount());
   }
 });

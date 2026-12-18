@@ -37,6 +37,8 @@ const EMPTY_TABS: ThreadPreviewTabs = {
 const emptyTabsAtom = Atom.make(EMPTY_TABS).pipe(Atom.withLabel("mobile-preview-tabs:empty"));
 
 const MAX_REPLAY_EVENTS = 200;
+const THREAD_PREVIEW_TABS_IDLE_TTL_MS = 30_000;
+const activePreviewEventSubscribersByEnvironment = new Map<string, number>();
 
 function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPreviewTabs {
   if (event.revision <= current.revision) return current;
@@ -79,6 +81,13 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     // Lists can land after events they predate; replay newer events on each list.
     let list: PreviewListResult | null = null;
     let events: ReadonlyArray<PreviewEvent> = [];
+    const environmentKey = String(ref.environmentId);
+    const eventsWereActive =
+      (activePreviewEventSubscribersByEnvironment.get(environmentKey) ?? 0) > 0;
+    activePreviewEventSubscribersByEnvironment.set(
+      environmentKey,
+      (activePreviewEventSubscribersByEnvironment.get(environmentKey) ?? 0) + 1,
+    );
     const publish = (next: ThreadPreviewTabs) => {
       if (next === state) return;
       state = next;
@@ -94,6 +103,9 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     };
     get.addFinalizer(() => {
       disposed = true;
+      const nextCount = (activePreviewEventSubscribersByEnvironment.get(environmentKey) ?? 1) - 1;
+      if (nextCount <= 0) activePreviewEventSubscribersByEnvironment.delete(environmentKey);
+      else activePreviewEventSubscribersByEnvironment.set(environmentKey, nextCount);
     });
     get.subscribe(listAtom, (result) => {
       if (!AsyncResult.isSuccess(result)) return;
@@ -116,11 +128,20 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     get.mount(eventsAtom);
     const cached = get.once(listAtom);
     if (AsyncResult.isSuccess(cached)) state = applyList(cached.value) ?? state;
-    queueMicrotask(() => {
-      if (!disposed) get.refresh(listAtom);
-    });
+    // Skip redundant refreshes on cold mount (get.mount already fetches) and on warm remounts
+    // while preview.events remained live for this environment.
+    const needsRefresh =
+      AsyncResult.isFailure(cached) || (AsyncResult.isSuccess(cached) && !eventsWereActive);
+    if (needsRefresh) {
+      queueMicrotask(() => {
+        if (!disposed) get.refresh(listAtom);
+      });
+    }
     return state;
-  }).pipe(Atom.setIdleTTL(1_000), Atom.withLabel(`mobile-preview-tabs:${threadKey}`));
+  }).pipe(
+    Atom.setIdleTTL(THREAD_PREVIEW_TABS_IDLE_TTL_MS),
+    Atom.withLabel(`mobile-preview-tabs:${threadKey}`),
+  );
 });
 
 interface ServerBrowserTabs {
@@ -142,7 +163,10 @@ const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
       tabs: tabs.sessions.filter((session) => session.runtime === "server"),
       loaded: tabs.listed,
     };
-  }).pipe(Atom.withEquality(sameServerBrowserTabs), Atom.setIdleTTL(1_000)),
+  }).pipe(
+    Atom.withEquality(sameServerBrowserTabs),
+    Atom.setIdleTTL(THREAD_PREVIEW_TABS_IDLE_TTL_MS),
+  ),
 );
 const emptyServerBrowserTabsAtom = Atom.make<ServerBrowserTabs>({ tabs: [], loaded: false });
 const serverBrowserTabCountAtom = Atom.family((threadKey: string) =>

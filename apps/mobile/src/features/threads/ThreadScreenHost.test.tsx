@@ -16,12 +16,24 @@ const screen = vi.hoisted(() => ({
   props: null as null | Record<string, unknown>,
   hostedOverlay: false,
   headerTopInset: 0,
+  lastHeaderOnLayout: null as
+    | null
+    | ((event: { nativeEvent: { layout: { height: number } } }) => void),
 }));
 const platform = vi.hoisted(() => ({ OS: "ios" as "ios" | "android" }));
 
 vi.mock("react-native", () => ({
   Platform: platform,
-  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  View: ({
+    children,
+    onLayout,
+  }: {
+    children: ReactNode;
+    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+  }) => {
+    if (onLayout) screen.lastHeaderOnLayout = onLayout;
+    return <div>{children}</div>;
+  },
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaInsetsContext: createContext({ top: 24, right: 0, bottom: 0, left: 0 }),
@@ -45,6 +57,7 @@ afterEach(() => {
   screen.props = null;
   screen.hostedOverlay = false;
   screen.headerTopInset = 0;
+  screen.lastHeaderOnLayout = null;
 });
 
 function Controller(props: {
@@ -171,5 +184,41 @@ describe("ThreadScreenHost", () => {
     expect(container.textContent).toBe("Hosted thread");
     expect(screen.hostedOverlay).toBe(isAndroid);
     expect(screen.headerTopInset).toBe(isAndroid ? 96 : 0);
+  });
+
+  it("skips redundant Android re-render when initial onLayout matches the estimated header height", () => {
+    const isAndroid = process.env.T3_MOBILE_TEST_PLATFORM === "android";
+    platform.OS = isAndroid ? "android" : "ios";
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const root = createRoot(document.createElement("div"));
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+    act(() =>
+      root.render(
+        <ThreadScreenHost>
+          <Controller title="Android thread" feed={[]} onSendMessage={() => "ok"} />
+        </ThreadScreenHost>,
+      ),
+    );
+    expect(screen.headerTopInset).toBe(isAndroid ? 108 : 0);
+    expect(screen.renders).toBe(1);
+
+    if (!isAndroid) return;
+
+    // Matching height or <=1px rounding difference does not re-render ThreadDetailScreen.
+    act(() => {
+      screen.lastHeaderOnLayout?.({ nativeEvent: { layout: { height: 108 } } });
+      screen.lastHeaderOnLayout?.({ nativeEvent: { layout: { height: 109 } } });
+    });
+    expect(screen.renders).toBe(1);
+    expect(screen.headerTopInset).toBe(108);
+
+    // A genuine >1px header height difference still updates the inset.
+    act(() => {
+      screen.lastHeaderOnLayout?.({ nativeEvent: { layout: { height: 124 } } });
+    });
+    expect(screen.renders).toBe(2);
+    expect(screen.headerTopInset).toBe(124);
   });
 });

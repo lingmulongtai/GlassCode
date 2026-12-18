@@ -25,9 +25,11 @@ import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
+import { classifyPrefetchNetworkState, setPrefetchNetworkClass } from "./network-class";
 import * as ConnectionStorage from "./storage";
 
 function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "online" {
+  setPrefetchNetworkClass(classifyPrefetchNetworkState(state));
   if (state.isConnected === false) {
     return "offline";
   }
@@ -86,6 +88,7 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
       let active = true;
       let previous: Network.NetworkStateType | undefined;
       const record = (state: Network.NetworkState) => {
+        setPrefetchNetworkClass(classifyPrefetchNetworkState(state));
         const type = state.isConnected === true ? state.type : undefined;
         if (previous !== undefined && type !== undefined && type !== previous) {
           Queue.offerUnsafe(queue, "network-changed");
@@ -95,6 +98,7 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
       // Seed the current type: the listener reports only changes and would miss the first move.
       void Network.getNetworkStateAsync()
         .then((state) => {
+          setPrefetchNetworkClass(classifyPrefetchNetworkState(state));
           if (active && previous === undefined && state.isConnected === true) {
             previous = state.type;
           }

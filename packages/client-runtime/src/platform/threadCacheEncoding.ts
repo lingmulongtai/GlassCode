@@ -41,11 +41,9 @@ class InvalidThreadCache extends Schema.TaggedError<InvalidThreadCache>()(
   {},
 ) {}
 
-const decodeCompatible = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
-  ),
-);
+const decodeJsonUnknown = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeCompact = Schema.decodeUnknownEffect(StoredCompactThreadSnapshot);
+const decodeLegacy = Schema.decodeUnknownEffect(StoredOrchestrationThreadSnapshot);
 
 const EncodedRows = Schema.Array(Schema.Unknown);
 const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
@@ -221,8 +219,20 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const stored = yield* decodeCompatible(raw);
-  if (stored.schemaVersion !== COMPACT_THREAD_CACHE_SCHEMA_VERSION) return stored;
+  const parsed = yield* decodeJsonUnknown(raw).pipe(
+    Effect.mapError(() => new InvalidThreadCache()),
+  );
+  if (typeof parsed !== "object" || parsed === null || !("schemaVersion" in parsed)) {
+    return yield* new InvalidThreadCache();
+  }
+  const version = (parsed as { readonly schemaVersion: unknown }).schemaVersion;
+  if (version === ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION) {
+    return yield* decodeLegacy(parsed);
+  }
+  if (version !== COMPACT_THREAD_CACHE_SCHEMA_VERSION) {
+    return yield* new InvalidThreadCache();
+  }
+  const stored = yield* decodeCompact(parsed);
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;
   const { projection } = snapshot;
@@ -230,7 +240,7 @@ export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(functi
   let previousPosition = -1;
   const visibleIds = new Set<string>();
   const validRows = projection.visibleTurnItems.every((row) => {
-    const identity = JSON.stringify([row.sourceThreadId, row.sourceItemId]);
+    const identity = `${row.sourceThreadId}\u0000${row.sourceItemId}`;
     const valid =
       row.sourceItemId === row.item.id &&
       (row.sourceThreadId === row.item.threadId ||

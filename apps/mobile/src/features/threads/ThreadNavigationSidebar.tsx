@@ -10,10 +10,11 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import type { OpenThread } from "../home/HostPressurePill";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
-import { use, useMemo, useRef, useState } from "react";
+import { use, useEffect, useMemo, useRef, useState } from "react";
 import {
   Platform,
   StyleSheet,
@@ -43,7 +44,10 @@ import {
 } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useWorkspaceState } from "../../state/workspace";
-import { usePrewarmVisibleThreads } from "../../state/use-prewarm-visible-threads";
+import {
+  createThreadPrefetchViewport,
+  usePrewarmVisibleThreads,
+} from "../../state/use-prewarm-visible-threads";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
@@ -154,7 +158,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     steadyNavigationThreadShellsAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
-  usePrewarmVisibleThreads(threads, props.visible);
+  const [prefetchViewport] = useState(createThreadPrefetchViewport);
+  usePrewarmVisibleThreads(threads, props.visible, { viewport: prefetchViewport });
+  const sidebarListRef = useRef<LegendListRef>(null);
+  const visiblePrefetchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the sidebar visible-range settle timer on unmount
+  useEffect(() => () => clearTimeout(visiblePrefetchTimerRef.current), []);
   const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -447,14 +456,31 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   const handleScrollBeginDrag = () => {
     openSwipeableRef.current?.close();
+    prefetchViewport.setPaused(true);
   };
   const onFabScroll = useFabScroll();
   const autoShowMoreSettledRef = useRef<{ resetKey: string; count: number }>({
     resetKey: "",
     count: 0,
   });
+  const reportVisibleSidebarRows = (rows: ReadonlyArray<SidebarListItem>) => {
+    const state = sidebarListRef.current?.getState();
+    if (state === undefined || !(state.end >= 0)) return;
+    const visibleKeys: string[] = [];
+    for (const row of rows.slice(Math.max(0, state.start), state.end + 1)) {
+      if (row.type === "v2-thread") {
+        visibleKeys.push(scopedThreadKey(row.item.thread.environmentId, row.item.thread.id));
+      }
+    }
+    prefetchViewport.setVisibleThreadKeys(visibleKeys);
+  };
   const handleSidebarScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     onFabScroll?.(event);
+    clearTimeout(visiblePrefetchTimerRef.current);
+    visiblePrefetchTimerRef.current = setTimeout(
+      () => reportVisibleSidebarRows(sidebarListRef.current?.getState().data ?? []),
+      200,
+    );
     if (autoShowMoreSettledRef.current.resetKey !== settledResetKey) {
       autoShowMoreSettledRef.current = { resetKey: settledResetKey, count: 0 };
     }
@@ -477,6 +503,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     onScroll: handleSidebarScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses background prefetch while scrolling and updates visible sidebar rows when settled
+  useEffect(() => {
+    prefetchViewport.setPaused(!swipeEnabled);
+    if (swipeEnabled) reportVisibleSidebarRows(listItems);
+  }, [listItems, prefetchViewport, reportVisibleSidebarRows, swipeEnabled]);
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
   const listExtraData = {
     snoozeMenuLocale,
@@ -782,6 +813,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <AnimatedLegendList
+                ref={sidebarListRef}
+                onLoad={() => reportVisibleSidebarRows(listItems)}
                 renderScrollComponent={NativeScrollView}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 data={listItems}
@@ -850,6 +883,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             <GestureDetector gesture={sidebarScrollGesture}>
               {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
               <AnimatedLegendList
+                ref={sidebarListRef}
+                onLoad={() => reportVisibleSidebarRows(listItems)}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 data={listItems}
                 drawDistance={500}

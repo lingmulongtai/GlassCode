@@ -123,6 +123,48 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
+  it.effect(
+    "round-trips legacy full format and rejects invalid JSON or duplicate visible rows",
+    () =>
+      Effect.gen(function* () {
+        const projection = projectionWith(6);
+        const fullEncoded = Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format: "full" })(stored(projection)),
+        );
+        const decodedFull = yield* decodeStoredThreadSnapshot(fullEncoded);
+        expect(decodedFull.schemaVersion).toBe(ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION);
+        expect(decodedFull.snapshot.projection).toEqual(projection);
+
+        const invalidJson = yield* Effect.result(decodeStoredThreadSnapshot("{not-json"));
+        expect(invalidJson._tag).toBe("Failure");
+
+        const unknownVersion = yield* Effect.result(
+          decodeStoredThreadSnapshot(JSON.stringify({ schemaVersion: 999 })),
+        );
+        expect(unknownVersion._tag).toBe("Failure");
+
+        const compactEncoded = Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format: "compact" })(stored(projection)),
+        );
+        const tampered = JSON.parse(compactEncoded) as {
+          snapshot: {
+            visibleTurnItemCount: number;
+            projection: { visibleTurnItems: Array<{ position: number }> };
+          };
+        };
+        const duplicate = {
+          ...tampered.snapshot.projection.visibleTurnItems[0]!,
+          position: tampered.snapshot.projection.visibleTurnItems.length,
+        };
+        tampered.snapshot.projection.visibleTurnItems.push(duplicate);
+        tampered.snapshot.visibleTurnItemCount += 1;
+        const duplicateResult = yield* Effect.result(
+          decodeStoredThreadSnapshot(JSON.stringify(tampered)),
+        );
+        expect(duplicateResult._tag).toBe("Failure");
+      }),
+  );
+
   it.effect("encodes nothing once the rows exceed the budget, warm or cold", () =>
     Effect.gen(function* () {
       const small = stored(projectionWith(4));

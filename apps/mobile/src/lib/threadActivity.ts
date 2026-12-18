@@ -296,10 +296,14 @@ export function workEntryRowLabel(
   resolve: MessageResolver = m,
 ): string {
   if (entry.itemType === "fork") return entry.label;
-  if (expanded && entry.itemType === "reasoning")
-    return entry.toolLifecycleStatus === "inProgress"
-      ? resolve(msg("Thinking"))
-      : resolve(msg("Thought"));
+  if (entry.itemType === "reasoning") {
+    if (expanded)
+      return entry.toolLifecycleStatus === "inProgress"
+        ? resolve(msg("Thinking"))
+        : resolve(msg("Thought"));
+    const thought = entry.detail ? compactWorkEntryText(liveThoughtLine(entry.detail)) : "";
+    return thought || entry.label;
+  }
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
   if (entry.command?.trim()) return compactWorkEntryText(commandDisplayText(entry.command));
@@ -983,7 +987,8 @@ function singleToolCallLabel(
   if (activity.workEntry.itemType === "reasoning")
     return expanded
       ? resolve(msg("Thought"))
-      : compactWorkEntryText(activity.workEntry.detail ?? "") || resolve(msg("Thought"));
+      : compactWorkEntryText(liveThoughtLine(activity.workEntry.detail ?? "")) ||
+          resolve(msg("Thought"));
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
   const command = activity.workEntry.command?.trim();
@@ -2431,9 +2436,9 @@ function liveToolActivitySummary(
 ): string {
   const status = liveActivityToolStatus(activity.lifecycleStatus, presentTense);
   if (activity.workEntry.itemType === "reasoning") {
-    return compactWorkEntryText(
-      activity.workEntry.detail?.trim() ||
-        (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
+    return (
+      compactWorkEntryText(liveThoughtLine(activity.workEntry.detail ?? "")) ||
+      (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought")))
     );
   }
   const presentation = resolveWorkEntryToolPresentation(
@@ -2495,6 +2500,33 @@ export interface ThreadFeedCache {
 
 export function createThreadFeedCache(): ThreadFeedCache {
   return { feedBuild: null, presentation: null };
+}
+
+export const MAX_SHARED_THREAD_FEED_CACHES = 20;
+const sharedThreadFeedCaches = new Map<string, ThreadFeedCache>();
+
+/**
+ * Bounded per-thread LRU of feed caches so revisiting a warm thread reuses its
+ * built feed and presentation instead of starting from an empty cache on mount.
+ */
+export function getSharedThreadFeedCache(threadKey: string): ThreadFeedCache {
+  const existing = sharedThreadFeedCaches.get(threadKey);
+  if (existing !== undefined) {
+    sharedThreadFeedCaches.delete(threadKey);
+    sharedThreadFeedCaches.set(threadKey, existing);
+    return existing;
+  }
+  const created = createThreadFeedCache();
+  sharedThreadFeedCaches.set(threadKey, created);
+  if (sharedThreadFeedCaches.size > MAX_SHARED_THREAD_FEED_CACHES) {
+    const oldestKey = sharedThreadFeedCaches.keys().next().value;
+    if (oldestKey !== undefined) sharedThreadFeedCaches.delete(oldestKey);
+  }
+  return created;
+}
+
+export function clearSharedThreadFeedCaches(): void {
+  sharedThreadFeedCaches.clear();
 }
 
 function setsEqual<T>(left: ReadonlySet<T>, right: ReadonlySet<T>): boolean {
