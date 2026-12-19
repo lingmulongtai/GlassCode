@@ -6,7 +6,16 @@ import type {
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  useWindowDimensions,
+  View,
+  type TextInputKeyPressEvent,
+} from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -44,6 +53,7 @@ export interface DesktopViewerChromeProps {
   readonly onResetZoom: () => void;
   readonly onPingCursor: () => void;
   readonly onSendShortcutKey: (key: string, modifiers?: DesktopStreamModifiers) => void;
+  readonly onSendText: (text: string) => void;
 }
 
 interface ModifierChipSpec {
@@ -432,6 +442,202 @@ function ShortcutKeyButton(props: {
   );
 }
 
+function DesktopKeyboardDock(props: {
+  readonly canOperate: boolean;
+  readonly modifiers: DesktopStreamModifiers;
+  readonly modifierChips: ReadonlyArray<ModifierChipSpec>;
+  readonly accessoryKeys: ReadonlyArray<ShortcutKeySpec>;
+  readonly resolveMessage: ReturnType<typeof useMessages>;
+  readonly onToggleModifier: (modifier: keyof DesktopStreamModifiers) => void;
+  readonly onSendShortcutKey: (key: string, modifiers?: DesktopStreamModifiers) => void;
+  readonly onSendText: (text: string) => void;
+  readonly onHideKeyboard: () => void;
+}) {
+  const gt = useGT();
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const [draftText, setDraftText] = useState("");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the native TextInput inside OverlayPortal so Android/iOS reliably summons the soft keyboard
+  useEffect(() => {
+    const id = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 30);
+    return () => clearTimeout(id);
+  }, []);
+
+  const handleChangeText = (next: string) => {
+    const hasShortcutMod = Boolean(
+      props.modifiers.meta || props.modifiers.ctrl || props.modifiers.alt,
+    );
+    if (hasShortcutMod && draftText.length === 0 && next.length === 1) {
+      props.onSendShortcutKey(next, props.modifiers);
+      setDraftText("");
+      return;
+    }
+    setDraftText(next);
+  };
+
+  const handleSubmit = () => {
+    if (!props.canOperate) return;
+    if (draftText.length > 0) {
+      props.onSendText(draftText);
+      setDraftText("");
+      return;
+    }
+    props.onSendShortcutKey("Enter", props.modifiers);
+  };
+
+  const handleKeyPress = (event: TextInputKeyPressEvent) => {
+    if (!props.canOperate) return;
+    if (event.nativeEvent.key === "Backspace" && draftText.length === 0) {
+      props.onSendShortcutKey("Backspace", props.modifiers);
+    }
+  };
+
+  const hasDraft = draftText.length > 0;
+
+  return (
+    <GlassSurface
+      tuningGroup="containers"
+      backdropChannel="content"
+      cornerRadius={18}
+      tintColor={GLASS_TINT}
+      fallbackColor={GLASS_FALLBACK}
+      rimColor={GLASS_RIM}
+      blurRadius={22}
+      refraction={0.2}
+      style={{ width: "100%" }}
+    >
+      <View testID="desktop-keyboard-accessory" className="gap-1.5 px-2 py-1.5">
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="always"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 5, alignItems: "center", paddingRight: 4 }}
+        >
+          {props.modifierChips.map((chip) => (
+            <ControlToggleChip
+              key={chip.modifier}
+              label={props.resolveMessage(chip.label)}
+              accessibilityLabel={props.resolveMessage(chip.accessibilityLabel)}
+              active={Boolean(props.modifiers[chip.modifier])}
+              tone="mod"
+              compact
+              disabled={!props.canOperate}
+              onPress={() => props.onToggleModifier(chip.modifier)}
+            />
+          ))}
+          {props.accessoryKeys.map((item) => (
+            <ShortcutKeyButton
+              key={item.id}
+              item={item}
+              compact
+              disabled={!props.canOperate}
+              resolveMessage={props.resolveMessage}
+              onPress={props.onSendShortcutKey}
+            />
+          ))}
+        </ScrollView>
+
+        <View className="flex-row items-center gap-1.5">
+          <TextInput
+            ref={inputRef}
+            autoFocus
+            testID="desktop-keyboard-input"
+            value={draftText}
+            onChangeText={handleChangeText}
+            onSubmitEditing={handleSubmit}
+            onKeyPress={handleKeyPress}
+            submitBehavior="submit"
+            returnKeyType="send"
+            autoCorrect={false}
+            autoCapitalize="none"
+            spellCheck={false}
+            editable={props.canOperate}
+            placeholder={gt("PC keyboard input")}
+            placeholderTextColor="rgba(255, 255, 255, 0.45)"
+            accessibilityLabel={gt("PC keyboard input")}
+            style={{
+              flex: 1,
+              height: 34,
+              paddingHorizontal: 10,
+              paddingVertical: 0,
+              borderRadius: 10,
+              color: "#ffffff",
+              fontSize: 13,
+              backgroundColor: "rgba(255, 255, 255, 0.08)",
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: CONTROL_BORDER,
+            }}
+          />
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Send")}
+            disabled={!props.canOperate}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              handleSubmit();
+            }}
+            style={({ pressed }) => ({
+              height: 34,
+              minWidth: 34,
+              paddingHorizontal: 10,
+              borderRadius: 10,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: hasDraft
+                ? pressed
+                  ? "rgba(56, 189, 248, 0.46)"
+                  : ACTIVE_MOD_BG
+                : pressed
+                  ? "rgba(255, 255, 255, 0.22)"
+                  : CONTROL_BG,
+              borderWidth: 1,
+              borderColor: hasDraft ? ACTIVE_MOD_BORDER : CONTROL_BORDER,
+              opacity: props.canOperate ? 1 : 0.42,
+            })}
+          >
+            <SymbolView
+              name="arrow.up"
+              size={14}
+              tintColor={hasDraft ? ACTIVE_MOD_TEXT : "#e5e7eb"}
+              type="monochrome"
+            />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Hide keyboard")}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              props.onHideKeyboard();
+            }}
+            style={({ pressed }) => ({
+              height: 34,
+              paddingHorizontal: 10,
+              borderRadius: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: pressed ? "rgba(255, 255, 255, 0.22)" : CONTROL_BG,
+              borderWidth: 1,
+              borderColor: CONTROL_BORDER,
+            })}
+          >
+            <SymbolView
+              name={{ ios: "keyboard.chevron.compact.down", android: "keyboard_hide" }}
+              size={15}
+              tintColor="#e5e7eb"
+              type="monochrome"
+            />
+          </Pressable>
+        </View>
+      </View>
+    </GlassSurface>
+  );
+}
+
 export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
   const gt = useGT();
   const resolveMessage = useMessages();
@@ -726,73 +932,20 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
         <View
           pointerEvents="box-none"
           className="w-full items-center"
-          style={{ paddingBottom: isKeyboardOpen ? 6 : Math.max(props.bottomInset, 10) }}
+          style={{ paddingBottom: props.keyboardVisible ? 6 : Math.max(props.bottomInset, 10) }}
         >
           {isKeyboardOpen ? (
-            <GlassSurface
-              tuningGroup="containers"
-              backdropChannel="content"
-              cornerRadius={18}
-              tintColor={GLASS_TINT}
-              fallbackColor={GLASS_FALLBACK}
-              rimColor={GLASS_RIM}
-              blurRadius={22}
-              refraction={0.2}
-              style={{ width: "100%" }}
-            >
-              <View
-                testID="desktop-keyboard-accessory"
-                className="flex-row items-center gap-1.5 px-2 py-1.5"
-              >
-                <ScrollView
-                  horizontal
-                  keyboardShouldPersistTaps="always"
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 5, alignItems: "center", paddingRight: 4 }}
-                  style={{ flex: 1 }}
-                >
-                  {renderModifierChips(true)}
-                  {keyboardAccessoryKeys.map((item) => (
-                    <ShortcutKeyButton
-                      key={item.id}
-                      item={item}
-                      compact
-                      disabled={!props.canOperate}
-                      resolveMessage={resolveMessage}
-                      onPress={props.onSendShortcutKey}
-                    />
-                  ))}
-                </ScrollView>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt("Hide keyboard")}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    props.onToggleKeyboard();
-                  }}
-                  style={({ pressed }) => ({
-                    height: 32,
-                    paddingHorizontal: 10,
-                    borderRadius: 10,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 4,
-                    backgroundColor: pressed ? "rgba(255, 255, 255, 0.22)" : ACTIVE_MOD_BG,
-                    borderWidth: 1,
-                    borderColor: ACTIVE_MOD_BORDER,
-                  })}
-                >
-                  <SymbolView
-                    name={{ ios: "keyboard.chevron.compact.down", android: "keyboard_hide" }}
-                    size={15}
-                    tintColor={ACTIVE_MOD_TEXT}
-                    type="monochrome"
-                  />
-                </Pressable>
-              </View>
-            </GlassSurface>
+            <DesktopKeyboardDock
+              canOperate={props.canOperate}
+              modifiers={props.modifiers}
+              modifierChips={modifierChips}
+              accessoryKeys={keyboardAccessoryKeys}
+              resolveMessage={resolveMessage}
+              onToggleModifier={props.onToggleModifier}
+              onSendShortcutKey={props.onSendShortcutKey}
+              onSendText={props.onSendText}
+              onHideKeyboard={props.onToggleKeyboard}
+            />
           ) : props.shortcutBarExpanded ? (
             <GlassSurface
               tuningGroup="containers"

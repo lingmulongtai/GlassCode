@@ -104,12 +104,26 @@ vi.mock("expo-haptics", () => ({
   ImpactFeedbackStyle: { Light: "light" },
 }));
 vi.mock("react-native", () => ({
+  Keyboard: { dismiss: vi.fn() },
   Platform: { OS: "android" },
   StyleSheet: {
     absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 },
     hairlineWidth: 1,
   },
   useWindowDimensions: () => harness.windowDims,
+  TextInput: (props: {
+    readonly testID?: string;
+    readonly accessibilityLabel?: string;
+    readonly placeholder?: string;
+    readonly value?: string;
+  }) => (
+    <input
+      data-testid={props.testID}
+      aria-label={props.accessibilityLabel}
+      placeholder={props.placeholder}
+      defaultValue={props.value}
+    />
+  ),
   View: (props: {
     readonly children?: ReactNode;
     readonly accessibilityLabel?: string;
@@ -506,6 +520,7 @@ describe("ThreadDesktopFloat, DesktopViewerChrome & DesktopStreamSourceSheet", (
       onResetZoom,
       onPingCursor,
       onSendShortcutKey,
+      onSendText: vi.fn(),
     };
 
     // Windows host: renders Ctrl / Alt / Shift / Win modifiers & Ctrl+Z / Ctrl+Shift+Z shortcuts

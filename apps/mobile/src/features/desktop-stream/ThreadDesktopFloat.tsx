@@ -12,6 +12,7 @@ import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  Keyboard,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -73,7 +74,7 @@ import { openParsecHybrid } from "./parsecLauncher";
 const DEFAULT_DESKTOP_ASPECT = 16 / 9;
 const PIP_BORDER_COLOR = "rgba(255, 255, 255, 0.18)";
 const PIP_CONTROLS_AUTO_HIDE_MS = 3_000;
-const KEYBOARD_ACCESSORY_RESERVE = 56;
+const KEYBOARD_ACCESSORY_RESERVE = 104;
 
 export interface ThreadDesktopFloatProps {
   readonly environmentId: EnvironmentId;
@@ -775,10 +776,11 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
             }
             onToggleKeyboard={() => {
               if (keyboardFocused || keyboardHeight > 0) {
+                Keyboard.dismiss();
                 streamRef.current?.blurKeyboard();
                 setKeyboardFocused(false);
               } else {
-                streamRef.current?.focusKeyboard();
+                setKeyboardFocused(true);
               }
             }}
             onFocusSource={handleFocusSource}
@@ -786,6 +788,9 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
             onPingCursor={handlePingCursor}
             onSendShortcutKey={(key, keyModifiers) => {
               streamRef.current?.sendKey(key, keyModifiers);
+            }}
+            onSendText={(text) => {
+              streamRef.current?.sendText(text);
             }}
           />
         ) : null}
