@@ -110,8 +110,11 @@ class T3LiquidGlassModule : Module() {
     }
 
     Function("cancelPreparedApkDownload") {
-      val context = appContext.reactContext ?: return@Function
-      GlassCodeApkDownloadService.cancelPreparedDownload(context)
+      val context = appContext.reactContext
+      if (context != null) {
+        GlassCodeApkDownloadService.cancelPreparedDownload(context)
+      }
+      Unit
     }
 
     AsyncFunction("downloadApk").Coroutine {
