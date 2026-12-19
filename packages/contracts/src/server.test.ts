@@ -6,13 +6,14 @@ import {
   applyServerProviderDeltas,
   OtlpEndpointCheckInput,
   resolveEnvironmentMachineKind,
+  ServerConfig,
   ServerConfigProviderStatusDeltasPayload,
   ServerObservability,
   ServerProvider,
   serverProviderDeltas,
   ServerProviders,
 } from "./server.ts";
-import { ServerSettings } from "./settings.ts";
+import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
@@ -166,5 +167,65 @@ describe("OtlpEndpointCheckInput", () => {
     for (const url of ["data:text/plain,ok", "file:///etc/hosts", "collector:4318/v1/traces"]) {
       expect(() => decode({ signal: "traces", url })).toThrow();
     }
+  });
+});
+
+describe("ServerConfig linkedEnvironmentsEnabled wire compatibility", () => {
+  const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
+  const encodeServerConfig = Schema.encodeSync(ServerConfig);
+  const decodeServerSettings = Schema.decodeSync(ServerSettings);
+  const baseConfig = {
+    environment: {
+      environmentId: "env-1",
+      label: "Box",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "1.0.0",
+      capabilities: { peerLinks: true },
+    },
+    auth: {
+      policy: "loopback-browser",
+      bootstrapMethods: ["one-time-token"],
+      sessionMethods: ["browser-session-cookie"],
+      sessionCookieName: "t3_session",
+    },
+    cwd: "/workspace",
+    keybindingsConfigPath: "/workspace/keybindings.json",
+    keybindings: [],
+    issues: [],
+    providers: [],
+    availableEditors: [],
+    observability: {
+      logsDirectoryPath: "/workspace/logs",
+      localTracingEnabled: false,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+    },
+  };
+
+  it("marks older peer-link snapshots that omit linkedEnvironmentsEnabled and survives cache round-trip", () => {
+    const legacy = decodeServerConfig({ ...baseConfig, settings: {} });
+    expect(legacy.settings.linkedEnvironmentsEnabled).toBe(false);
+    expect(legacy.linkedEnvironmentsSettingAbsent).toBe(true);
+
+    const cachedWire = JSON.parse(JSON.stringify(encodeServerConfig(legacy)));
+    const reloaded = decodeServerConfig(cachedWire);
+    expect(reloaded.linkedEnvironmentsSettingAbsent).toBe(true);
+  });
+
+  it("keeps explicit linkedEnvironmentsEnabled false distinct from omitted wire settings", () => {
+    const modernOff = decodeServerConfig({
+      ...baseConfig,
+      settings: { linkedEnvironmentsEnabled: false },
+    });
+    expect(modernOff.settings.linkedEnvironmentsEnabled).toBe(false);
+    expect(modernOff.linkedEnvironmentsSettingAbsent).toBeUndefined();
+
+    const modernWire = JSON.parse(JSON.stringify(encodeServerConfig(modernOff)));
+    expect(modernWire.settings.linkedEnvironmentsEnabled).toBe(false);
+    expect(Object.hasOwn(modernWire, "linkedEnvironmentsSettingAbsent")).toBe(false);
+
+    // Persisted ServerSettings still defaults missing linkedEnvironmentsEnabled to false.
+    expect(DEFAULT_SERVER_SETTINGS.linkedEnvironmentsEnabled).toBe(false);
+    expect(decodeServerSettings({}).linkedEnvironmentsEnabled).toBe(false);
   });
 });

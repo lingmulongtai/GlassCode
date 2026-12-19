@@ -21,8 +21,11 @@ import {
   ThreadId,
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ScheduledTaskId,
   WS_METHODS,
+  type AuthEnvironmentScope,
   type AuthSessionState,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
@@ -690,5 +693,76 @@ it.effect("rejects protected unary and streamed RPCs outside a guarded command",
     }).pipe(Stream.runDrain, Effect.provideService(EnvironmentSupervisor, supervisor), Effect.flip);
     expect(streamed._tag).toBe("EnvironmentAuthorizationError");
     expect(writes).toBe(0);
+  }),
+);
+
+it.effect("gates server.updateSettings by patch and providerInstanceMutation scopes", () =>
+  Effect.gen(function* () {
+    const registry = yield* setup;
+    const update = createCommandPermissions(runtime, WS_METHODS.serverUpdateSettings);
+    const setScopes = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      registry.set(
+        sessions(env),
+        AsyncResult.success({ ...grant(false), scopes, permissions: scopes }),
+      );
+    const enableLinksInput = { patch: { linkedEnvironmentsEnabled: true } };
+    const providerMutation = {
+      operation: "upsert" as const,
+      instanceId: ProviderInstanceId.make("codex"),
+      instance: { driver: ProviderDriverKind.make("codex"), enabled: false },
+    };
+    const providerOnlyInput = { patch: {}, providerInstanceMutation: providerMutation };
+    const mixedInput = {
+      patch: { linkedEnvironmentsEnabled: true },
+      providerInstanceMutation: providerMutation,
+    };
+    const accessOnlyInput = { patch: { requireConnectDeviceApproval: false } };
+
+    // Unloaded session denies settings updates.
+    expect(registry.get(update.permissionAtom(env))).toBe(false);
+    expect(registry.get(update.permissionAtom(env, enableLinksInput))).toBe(false);
+
+    // Operate-only session cannot update settings.
+    setScopes([AuthOrchestrationOperateScope]);
+    expect(registry.get(update.permissionAtom(env))).toBe(false);
+    expect(registry.get(update.permissionAtom(env, enableLinksInput))).toBe(false);
+    expect(
+      (yield* update.authorize(registry, env, enableLinksInput).pipe(Effect.flip))
+        .requiredPermission,
+    ).toBe(AuthSettingsWriteScope);
+
+    // Settings-write session allows plain settings patches (with or without input),
+    // but not provider mutations or access-only settings.
+    setScopes([AuthSettingsWriteScope]);
+    expect(registry.get(update.permissionAtom(env))).toBe(true);
+    expect(registry.get(update.permissionAtom(env, enableLinksInput))).toBe(true);
+    yield* update.authorize(registry, env, enableLinksInput);
+    expect(registry.get(update.permissionAtom(env, providerOnlyInput))).toBe(false);
+    expect(registry.get(update.permissionAtom(env, mixedInput))).toBe(false);
+    expect(registry.get(update.permissionAtom(env, accessOnlyInput))).toBe(false);
+    expect(
+      (yield* update.authorize(registry, env, providerOnlyInput).pipe(Effect.flip))
+        .requiredPermission,
+    ).toBe(AuthProvidersManageScope);
+
+    // Provider-only mutation stays allowed with providers:manage alone (no settings:write).
+    setScopes([AuthProvidersManageScope]);
+    expect(registry.get(update.permissionAtom(env))).toBe(false);
+    expect(registry.get(update.permissionAtom(env, providerOnlyInput))).toBe(true);
+    yield* update.authorize(registry, env, providerOnlyInput);
+    expect(registry.get(update.permissionAtom(env, mixedInput))).toBe(false);
+    expect(
+      (yield* update.authorize(registry, env, mixedInput).pipe(Effect.flip)).requiredPermission,
+    ).toBe(AuthSettingsWriteScope);
+
+    // Access-only patch stays allowed with access:write alone.
+    setScopes([AuthAccessWriteScope]);
+    expect(registry.get(update.permissionAtom(env, accessOnlyInput))).toBe(true);
+    yield* update.authorize(registry, env, accessOnlyInput);
+
+    // Mixed patch + provider mutation requires both scopes.
+    setScopes([AuthSettingsWriteScope, AuthProvidersManageScope]);
+    expect(registry.get(update.permissionAtom(env, mixedInput))).toBe(true);
+    yield* update.authorize(registry, env, mixedInput);
   }),
 );

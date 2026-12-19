@@ -38,6 +38,7 @@ import { useHandoffProject } from "./useHandoffProject";
 import { WorkLogRow } from "./WorkLog";
 
 const TITLE = msg("Move this thread");
+const ENABLE_LINKED_ENVIRONMENTS_INPUT = { patch: { linkedEnvironmentsEnabled: true } } as const;
 
 /** An agent's ask to move its thread: the user picks the machine and moves it, or declines. */
 export function HandoffRequestCard(props: {
@@ -82,7 +83,10 @@ function PendingHandoffRequest(props: {
   );
   const linksStatus = useAtomValue(linkedEnvironmentsStatusAtom(props.environmentId));
   const canUpdateSettings = useAtomValue(
-    serverEnvironment.updateSettings.permissionAtom(props.environmentId),
+    serverEnvironment.updateSettings.permissionAtom(
+      props.environmentId,
+      ENABLE_LINKED_ENVIRONMENTS_INPUT,
+    ),
   );
   const canEnableLinks = canUpdateSettings && !linksStatus.managed;
   const canMove = !operateDenied && canStart && linksStatus.enabled;
@@ -228,7 +232,7 @@ function PendingHandoffRequest(props: {
     setError(null);
     const result = await updateSettings({
       environmentId: props.environmentId,
-      input: { patch: { linkedEnvironmentsEnabled: true } },
+      input: ENABLE_LINKED_ENVIRONMENTS_INPUT,
     }).finally(() => {
       inFlight.current = false;
       setSubmitting(false);
@@ -238,6 +242,14 @@ function PendingHandoffRequest(props: {
       const failure = squashAtomCommandFailure(result);
       setError(
         failure instanceof Error ? failure.message : gt("Could not enable Linked environments."),
+      );
+      return;
+    }
+    if (result.value.linkedEnvironmentsEnabled !== true) {
+      setError(
+        gt(
+          "Could not enable Linked environments on this machine. Update T3 Code on that machine or turn it on in Settings → Labs.",
+        ),
       );
       return;
     }

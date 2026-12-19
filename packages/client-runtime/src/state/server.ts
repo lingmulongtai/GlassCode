@@ -16,6 +16,7 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerLifecycleStreamReadyEvent,
   type ServerProviderWorkspaceSnapshot,
+  type ServerSettings,
   ServerSelfUpdateError,
   applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
@@ -1050,6 +1051,33 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:fetched-workspace-snapshots:${environmentId}`),
     ),
   );
+  interface ObservedConfigBaseline {
+    readonly authorityEvent: ServerConfigStreamEvent | null;
+    readonly initialConfig: ServerConfig | null;
+  }
+  interface AppliedServerSettings {
+    readonly settings: ServerSettings;
+    readonly baselineAuthorityEvent: ServerConfigStreamEvent | null;
+    readonly baselineInitialConfig: ServerConfig | null | undefined;
+  }
+  const appliedSettingsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<AppliedServerSettings | null>(null).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:server:applied-settings:${environmentId}`),
+    ),
+  );
+  const observedBaselinesByEnvironment = new Map<
+    EnvironmentId,
+    WeakMap<AtomRegistry.AtomRegistry, ObservedConfigBaseline>
+  >();
+  const observedBaselineFor = (environmentId: EnvironmentId) => {
+    let baselines = observedBaselinesByEnvironment.get(environmentId);
+    if (baselines === undefined) {
+      baselines = new WeakMap();
+      observedBaselinesByEnvironment.set(environmentId, baselines);
+    }
+    return baselines;
+  };
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
   );
@@ -1058,21 +1086,40 @@ export function createServerEnvironmentAtoms<R, E>(
       return emptyConfigAtom;
     }
     let previousProviders: ServerConfig["providers"] | undefined;
+    let previousSettings: ServerConfig["settings"] | undefined;
     return Atom.make((get): ServerConfig | null => {
       const projection = AsyncResult.getOrElse(
         get(configProjection({ environmentId, input: {} })),
         () => null,
       );
-      const config = resolveServerConfigValue(
-        projection,
-        get(options.initialConfigValueAtom(environmentId)),
-      );
+      const initialConfig = get(options.initialConfigValueAtom(environmentId));
+      const baselines = observedBaselineFor(environmentId);
+      const previousBaseline = baselines.get(get.registry);
+      const latestEvent = projection?.latestEvent ?? null;
+      const authorityEvent =
+        latestEvent !== null &&
+        (latestEvent.type === "snapshot" || latestEvent.type === "settingsUpdated")
+          ? latestEvent
+          : (previousBaseline?.authorityEvent ?? null);
+      baselines.set(get.registry, { authorityEvent, initialConfig });
+      const config = resolveServerConfigValue(projection, initialConfig);
       if (config === null) return null;
+      const applied = get(appliedSettingsAtom(environmentId));
+      const settingsCandidate =
+        applied !== null &&
+        authorityEvent === applied.baselineAuthorityEvent &&
+        (applied.baselineInitialConfig === undefined ||
+          initialConfig === applied.baselineInitialConfig)
+          ? reuseUnchanged(config.settings, applied.settings)
+          : config.settings;
+      previousSettings = reuseUnchanged(previousSettings, settingsCandidate);
+      const withSettings =
+        previousSettings === config.settings ? config : { ...config, settings: previousSettings };
       const merged = withFetchedWorkspaceSnapshots(
-        config,
+        withSettings,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
       );
-      if (merged === config) return config;
+      if (merged === withSettings) return withSettings;
       // Keep provider identities stable across config events; the projection already reuses the rest.
       previousProviders = reuseUnchanged(previousProviders, merged.providers);
       return { ...merged, providers: previousProviders };
@@ -1566,6 +1613,16 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverUpdateSettings,
     scheduler: configScheduler,
     concurrency: configConcurrency,
+    // Reflect the saved settings immediately instead of racing the async settingsUpdated push.
+    onSuccess: ({ environmentId }, registry, settings) =>
+      Effect.sync(() => {
+        const baseline = observedBaselineFor(environmentId).get(registry);
+        registry.set(appliedSettingsAtom(environmentId), {
+          settings,
+          baselineAuthorityEvent: baseline?.authorityEvent ?? null,
+          baselineInitialConfig: baseline?.initialConfig,
+        });
+      }),
   });
 
   return {

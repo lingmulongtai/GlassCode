@@ -1,12 +1,21 @@
-import { EnvironmentId, type ServerConfig, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ServerConfig,
+  ServerSettings,
+  type ServerConfigStreamEvent,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { BearerConnectionProfile } from "./connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
+import { applyServerConfigProjection } from "./state/serverConfigProjection.ts";
 import {
   ANOTHER_ADDRESS,
   linkableMachines,
@@ -17,6 +26,7 @@ import {
   linkRequestInitialMachine,
   linkRequestTarget,
   linkRequestTargetName,
+  offersLinkedEnvironments,
   rankMachinesByHint,
 } from "./linkRequest.ts";
 
@@ -483,5 +493,74 @@ describe("linkRequestFailureMessage", () => {
     expect(linkRequestFailureMessage({ _tag: "SchemaError", message: "code=abc" })).toBe(
       "Could not answer the request. Try again.",
     );
+  });
+});
+
+describe("offersLinkedEnvironments", () => {
+  const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
+  const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
+  const wireConfig = (capabilities: Record<string, unknown>, settings: Record<string, unknown>) =>
+    decodeServerConfig({
+      environment: {
+        environmentId: "environment-1",
+        label: "Box",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities,
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      cwd: "/workspace",
+      keybindingsConfigPath: "/workspace/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/workspace/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+      },
+      settings,
+    });
+
+  it("treats older peer-link servers omitting linkedEnvironmentsEnabled as enabled, even after settingsUpdated", () => {
+    const legacy = wireConfig({ peerLinks: true }, {});
+    expect(offersLinkedEnvironments(legacy)).toBe(true);
+
+    const snapshotProjection = applyServerConfigProjection(Option.none(), {
+      version: 1,
+      type: "snapshot",
+      config: legacy,
+    });
+    const afterSettingsPush = applyServerConfigProjection(snapshotProjection, {
+      version: 1,
+      type: "settingsUpdated",
+      payload: { settings: decodeServerSettings({ defaultAutoPull: true }) },
+    } satisfies ServerConfigStreamEvent);
+    expect(offersLinkedEnvironments(Option.getOrThrow(afterSettingsPush).config)).toBe(true);
+  });
+
+  it("honors explicit linkedEnvironmentsEnabled false/true and requires capabilities.peerLinks", () => {
+    expect(
+      offersLinkedEnvironments(
+        wireConfig({ peerLinks: true }, { linkedEnvironmentsEnabled: false }),
+      ),
+    ).toBe(false);
+    expect(
+      offersLinkedEnvironments(
+        wireConfig({ peerLinks: true }, { linkedEnvironmentsEnabled: true }),
+      ),
+    ).toBe(true);
+    expect(offersLinkedEnvironments(wireConfig({}, {}))).toBe(false);
+    expect(offersLinkedEnvironments(wireConfig({}, { linkedEnvironmentsEnabled: true }))).toBe(
+      false,
+    );
+    expect(offersLinkedEnvironments(null)).toBe(false);
   });
 });

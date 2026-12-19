@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";
 import {
   type EnvironmentMachineKind,
@@ -740,7 +741,14 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
-export const ServerConfig = Schema.Struct({
+const WireServerConfigSettings = ServerSettings.mapFields((fields) => ({
+  ...fields,
+  // Leave absence distinct from explicit `false` so snapshots from servers before the Labs
+  // toggle can be told apart from servers where Linked environments is turned off.
+  linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
+}));
+
+const serverConfigFields = {
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
   cwd: TrimmedNonEmptyString,
@@ -756,6 +764,11 @@ export const ServerConfig = Schema.Struct({
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
   settings: ServerSettings,
+  /**
+   * Set when a wire snapshot with `capabilities.peerLinks` omitted `settings.linkedEnvironmentsEnabled`
+   * (a server predating the Labs toggle, where peer links are always enabled).
+   */
+  linkedEnvironmentsSettingAbsent: Schema.optionalKey(Schema.Boolean),
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
@@ -808,7 +821,35 @@ export const ServerConfig = Schema.Struct({
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
   hostPressure: Schema.optional(HostPressure),
+};
+
+const ServerConfigValue = Schema.Struct(serverConfigFields);
+const WireServerConfig = Schema.Struct({
+  ...serverConfigFields,
+  settings: WireServerConfigSettings,
 });
+
+export const ServerConfig = WireServerConfig.pipe(
+  Schema.decodeTo(
+    Schema.toType(ServerConfigValue),
+    SchemaTransformation.transform<typeof ServerConfigValue.Type, typeof WireServerConfig.Type>({
+      decode: ({ settings, linkedEnvironmentsSettingAbsent, ...rest }) => ({
+        ...rest,
+        settings: {
+          ...settings,
+          linkedEnvironmentsEnabled: settings.linkedEnvironmentsEnabled ?? false,
+        },
+        ...(linkedEnvironmentsSettingAbsent !== undefined
+          ? { linkedEnvironmentsSettingAbsent }
+          : rest.environment.capabilities.peerLinks === true &&
+              settings.linkedEnvironmentsEnabled === undefined
+            ? { linkedEnvironmentsSettingAbsent: true }
+            : {}),
+      }),
+      encode: (config) => config,
+    }),
+  ),
+);
 export type ServerConfig = typeof ServerConfig.Type;
 
 export function resolveEnvironmentMachineKind(

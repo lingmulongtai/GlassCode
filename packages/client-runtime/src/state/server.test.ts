@@ -1,8 +1,13 @@
 import {
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
   ServerSelfUpdateError,
   ProviderInstanceId,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
   type ProviderInstallState,
   type ProviderSetupInput,
   ServerObservability,
@@ -47,6 +52,7 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { RpcPermissionGuard } from "../rpc/client.ts";
+import * as RpcHttp from "../rpc/http.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -1882,21 +1888,50 @@ describe("provider setup commands", () => {
         [WS_METHODS.serverUpdateSettings]: () =>
           Deferred.succeed(settingsSaved, undefined).pipe(Effect.as(CONFIG.settings)),
       } as unknown as WsRpcProtocolClient;
+      const prepared: PreparedConnection = {
+        environmentId: TARGET.environmentId,
+        label: TARGET.label,
+        httpBaseUrl: TARGET.httpBaseUrl,
+        socketUrl: TARGET.wsBaseUrl,
+        httpAuthorization: { _tag: "Bearer", token: "test-token" },
+        target: TARGET,
+      };
+      const sessionResponse = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+        new Response(
+          JSON.stringify({
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable",
+              bootstrapMethods: [],
+              sessionMethods: [],
+              sessionCookieName: "t3_session",
+            },
+            scopes,
+            permissions: scopes,
+          } satisfies AuthSessionState),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
         session: yield* SubscriptionRef.make(Option.some(session(client))),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        prepared: yield* SubscriptionRef.make(Option.some(prepared)),
         connect: Effect.void,
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
       const runtime = Atom.runtime(
-        Layer.merge(
+        Layer.mergeAll(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
             run: (_environmentId, effect) =>
               Effect.provideService(
                 effect,
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ),
+            followStream: (_environmentId, stream) =>
+              Stream.provideService(
+                stream,
                 EnvironmentSupervisor.EnvironmentSupervisor,
                 supervisor,
               ),
@@ -1905,6 +1940,7 @@ describe("provider setup commands", () => {
             Persistence.EnvironmentCacheStore,
             {} as Persistence.EnvironmentCacheStore["Service"],
           ),
+          RpcHttp.layerRemoteHttpClient(async () => sessionResponse([AuthProvidersManageScope])),
         ),
       );
       const atoms = createServerEnvironmentAtoms(runtime, {
@@ -1948,6 +1984,152 @@ describe("provider setup commands", () => {
       yield* TestClock.adjust(Duration.seconds(1));
       expect(yield* Fiber.join(saved)).toBe(true);
     }),
+  );
+
+  it.effect(
+    "reflects updateSettings immediately in configValueAtom without racing settingsUpdated and yields to later pushes",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+        const initialSettings = { ...DEFAULT_SERVER_SETTINGS, linkedEnvironmentsEnabled: false };
+        const enabledSettings = { ...DEFAULT_SERVER_SETTINGS, linkedEnvironmentsEnabled: true };
+        const disabledAgainSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          linkedEnvironmentsEnabled: false,
+        };
+        const baseConfig = {
+          ...CONFIG,
+          environment: {
+            ...CONFIG.environment,
+            capabilities: { ...CONFIG.environment.capabilities, peerLinks: true },
+          },
+          settings: initialSettings,
+        } as unknown as ServerConfig;
+        const client = {
+          [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
+          [WS_METHODS.serverUpdateSettings]: () => Effect.succeed(enabledSettings),
+        } as unknown as WsRpcProtocolClient;
+        const prepared: PreparedConnection = {
+          environmentId: TARGET.environmentId,
+          label: TARGET.label,
+          httpBaseUrl: TARGET.httpBaseUrl,
+          socketUrl: TARGET.wsBaseUrl,
+          httpAuthorization: { _tag: "Bearer", token: "test-token" },
+          target: TARGET,
+        };
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: "connected",
+          }),
+          session: yield* SubscriptionRef.make(Option.some(session(client))),
+          prepared: yield* SubscriptionRef.make(Option.some(prepared)),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        const runtime = Atom.runtime(
+          Layer.mergeAll(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+              run: (_environmentId, effect) =>
+                Effect.provideService(
+                  effect,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
+              followStream: (_environmentId, stream) =>
+                Stream.provideService(
+                  stream,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
+            } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+            Layer.succeed(Persistence.EnvironmentCacheStore, {
+              loadServerConfig: () => Effect.succeedNone,
+              saveServerConfig: () => Effect.void,
+            } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+            RpcHttp.layerRemoteHttpClient(
+              async () =>
+                new Response(
+                  JSON.stringify({
+                    authenticated: true,
+                    auth: {
+                      policy: "remote-reachable",
+                      bootstrapMethods: [],
+                      sessionMethods: [],
+                      sessionCookieName: "t3_session",
+                    },
+                    scopes: [AuthSettingsWriteScope],
+                    permissions: [AuthSettingsWriteScope],
+                  } satisfies AuthSessionState),
+                  { status: 200, headers: { "content-type": "application/json" } },
+                ),
+            ),
+          ),
+        );
+        const atoms = createServerEnvironmentAtoms(runtime, {
+          initialConfigValueAtom: () => Atom.make<ServerConfig | null>(null),
+        });
+        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+          Effect.sync(() => registry.dispose()),
+        );
+        const configAtom = atoms.configValueAtom(TARGET.environmentId);
+        const settingsAtom = atoms.settingsValueAtom(TARGET.environmentId);
+        const projectionAtom = atoms.configProjection({
+          environmentId: TARGET.environmentId,
+          input: {},
+        });
+        const observedEvents = yield* Queue.unbounded<ServerConfigStreamEvent["type"]>();
+        const unmountConfig = registry.mount(configAtom);
+        const unmountSettings = registry.mount(settingsAtom);
+        const unsubscribeProjection = registry.subscribe(
+          projectionAtom,
+          (result) => {
+            if (result._tag === "Success") {
+              Queue.offerUnsafe(observedEvents, result.value.latestEvent.type);
+            }
+          },
+          { immediate: true },
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unsubscribeProjection();
+            unmountSettings();
+            unmountConfig();
+          }),
+        );
+
+        yield* Queue.offer(events, snapshotEvent(baseConfig));
+        expect(yield* Queue.take(observedEvents)).toBe("snapshot");
+        expect(registry.get(settingsAtom)?.linkedEnvironmentsEnabled).toBe(false);
+
+        const updated = yield* atoms.updateSettings.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { patch: { linkedEnvironmentsEnabled: true } },
+        });
+        expect(updated.linkedEnvironmentsEnabled).toBe(true);
+        // Immediately reflected before any settingsUpdated stream push arrives.
+        expect(registry.get(settingsAtom)?.linkedEnvironmentsEnabled).toBe(true);
+
+        // An unrelated stream event before settingsUpdated must not flicker back to false.
+        yield* Queue.offer(events, {
+          version: 1,
+          type: "providerStatuses",
+          payload: { providers: [] },
+        });
+        expect(yield* Queue.take(observedEvents)).toBe("providerStatuses");
+        expect(registry.get(settingsAtom)?.linkedEnvironmentsEnabled).toBe(true);
+
+        // A later settingsUpdated push from the server (e.g. another client disabling it) wins.
+        yield* Queue.offer(events, {
+          version: 1,
+          type: "settingsUpdated",
+          payload: { settings: disabledAgainSettings },
+        });
+        expect(yield* Queue.take(observedEvents)).toBe("settingsUpdated");
+        expect(registry.get(settingsAtom)?.linkedEnvironmentsEnabled).toBe(false);
+      }),
   );
 });
 

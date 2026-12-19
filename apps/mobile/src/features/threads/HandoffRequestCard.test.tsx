@@ -1,12 +1,18 @@
 import { RegistryContext } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
-  RunId,
-  ThreadId,
-  TurnItemId,
+import type { EnvironmentRegistry as EnvironmentRegistryNamespace } from "@t3tools/client-runtime/connection";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+  type EnvironmentId,
+  type OrchestrationV2ProjectedTurnItem,
+  type RunId,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type * as Effect from "effect/Effect";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,7 +23,7 @@ const harness = vi.hoisted(() => ({
   canStart: true,
   canCancel: true,
   canLinkHere: true,
-  canUpdateSettings: true,
+  sessionScopes: ["settings:write"] as ReadonlyArray<AuthEnvironmentScope> | null,
   operateDenied: false,
   linksStatus: {
     loaded: true,
@@ -34,10 +40,14 @@ const harness = vi.hoisted(() => ({
       projectSelectionRequired: false,
     },
   ],
+  updateSettingsResult: { linkedEnvironmentsEnabled: true },
   startCalls: [] as unknown[],
   cancelCalls: [] as unknown[],
   updateSettingsCalls: [] as unknown[],
   refreshedAtoms: [] as unknown[],
+  sessionStateAtom: null as
+    | ((id: EnvironmentId) => Atom.Writable<AsyncResult.AsyncResult<AuthSessionState, unknown>>)
+    | null,
 }));
 
 type Children = { children?: ReactNode };
@@ -115,14 +125,46 @@ vi.mock("../../state/query", () => ({
     },
   }),
 }));
-vi.mock("../../state/server", () => ({
-  serverEnvironment: {
-    updateSettings: {
-      __tag: "update-settings",
-      permissionAtom: () => Atom.make(() => harness.canUpdateSettings),
-    },
-  },
-}));
+vi.mock("@t3tools/client-runtime/state/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@t3tools/client-runtime/state/session")>();
+  const { AsyncResult: AR, Atom: A } = await import("effect/reactivity");
+  const sessionStateAtom = A.family((_id: EnvironmentId) =>
+    A.make<AsyncResult.AsyncResult<AuthSessionState, unknown>>(AR.initial()),
+  );
+  harness.sessionStateAtom = sessionStateAtom;
+  return {
+    ...actual,
+    createEnvironmentSessionAtoms: () => ({ sessionStateAtom }),
+  };
+});
+vi.mock("../../state/server", async () => {
+  const [
+    { createEnvironmentRpcCommand },
+    { EnvironmentRegistry },
+    { WS_METHODS },
+    Layer,
+    { Atom: A },
+  ] = await Promise.all([
+    import("@t3tools/client-runtime/state/runtime"),
+    import("@t3tools/client-runtime/connection"),
+    import("@t3tools/contracts"),
+    import("effect/Layer"),
+    import("effect/reactivity"),
+  ]);
+  const runtime = A.runtime(
+    Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+      run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+    } as unknown as EnvironmentRegistryNamespace.EnvironmentRegistry["Service"]),
+  );
+  const updateSettings = Object.assign(
+    createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-settings",
+      tag: WS_METHODS.serverUpdateSettings,
+    }),
+    { __tag: "update-settings" as const },
+  );
+  return { serverEnvironment: { updateSettings } };
+});
 vi.mock("../../state/session", () => ({
   useEnvironmentScope: () => true,
   useEnvironmentScopeDenied: () => harness.operateDenied,
@@ -145,7 +187,10 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: { readonly __tag?: string }) => async (payload: unknown) => {
     if (command.__tag === "handoff-start") harness.startCalls.push(payload);
     if (command.__tag === "handoff-cancel") harness.cancelCalls.push(payload);
-    if (command.__tag === "update-settings") harness.updateSettingsCalls.push(payload);
+    if (command.__tag === "update-settings") {
+      harness.updateSettingsCalls.push(payload);
+      return AsyncResult.success(harness.updateSettingsResult);
+    }
     return AsyncResult.success(undefined);
   },
 }));
@@ -179,7 +224,7 @@ function setup(overrides: Partial<typeof harness> = {}) {
     canStart: true,
     canCancel: true,
     canLinkHere: true,
-    canUpdateSettings: true,
+    sessionScopes: [AuthSettingsWriteScope],
     operateDenied: false,
     linksStatus: { loaded: true, supported: true, enabled: true, managed: false },
     options: [
@@ -191,6 +236,7 @@ function setup(overrides: Partial<typeof harness> = {}) {
         projectSelectionRequired: false,
       },
     ],
+    updateSettingsResult: { linkedEnvironmentsEnabled: true },
     startCalls: [],
     cancelCalls: [],
     updateSettingsCalls: [],
@@ -199,6 +245,24 @@ function setup(overrides: Partial<typeof harness> = {}) {
   });
 
   const registry = AtomRegistry.make();
+  if (harness.sessionStateAtom !== null) {
+    registry.set(
+      harness.sessionStateAtom(ENV_ID),
+      harness.sessionScopes === null
+        ? AsyncResult.initial()
+        : AsyncResult.success({
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable",
+              bootstrapMethods: [],
+              sessionMethods: [],
+              sessionCookieName: "t3_session",
+            },
+            scopes: harness.sessionScopes,
+            permissions: harness.sessionScopes,
+          }),
+    );
+  }
   const container = document.createElement("div");
   const root = createRoot(container);
   act(() =>
@@ -276,14 +340,34 @@ it("offers 1-tap enable and keeps Not now enabled when linked environments are o
     },
   ]);
   expect(harness.refreshedAtoms).toContain("handoff-options");
+  expect(harness.refreshedAtoms).toContain("peer-links-list");
 
   await screen.press("Not now");
   expect(harness.cancelCalls).toHaveLength(1);
 });
 
-it("falls back to Settings → Labs guidance without permission error when links are off and settings are read-only", () => {
+it("surfaces an error instead of getting stuck when updateSettings returns linkedEnvironmentsEnabled false", async () => {
   using screen = setup({
-    canUpdateSettings: false,
+    linksStatus: { loaded: true, supported: true, enabled: false, managed: false },
+    updateSettingsResult: { linkedEnvironmentsEnabled: false },
+  });
+
+  await screen.press("Enable Linked environments");
+  expect(harness.updateSettingsCalls).toEqual([
+    {
+      environmentId: ENV_ID,
+      input: { patch: { linkedEnvironmentsEnabled: true } },
+    },
+  ]);
+  expect(screen.text()).toContain(
+    "Could not enable Linked environments on this machine. Update T3 Code on that machine or turn it on in Settings → Labs.",
+  );
+  expect(harness.refreshedAtoms).toEqual([]);
+});
+
+it("falls back to Settings → Labs guidance without permission error when session lacks settings:write", () => {
+  using screen = setup({
+    sessionScopes: [AuthOrchestrationOperateScope],
     linksStatus: { loaded: true, supported: true, enabled: false, managed: false },
   });
 
@@ -291,6 +375,16 @@ it("falls back to Settings → Labs guidance without permission error when links
   expect(screen.text()).toContain("Settings → Labs");
   expect(screen.button("Enable Linked environments")).toBeUndefined();
   expect(screen.button("Not now")?.disabled).toBe(false);
+});
+
+it("hides Enable Linked environments while session scopes have not loaded yet", () => {
+  using screen = setup({
+    sessionScopes: null,
+    linksStatus: { loaded: true, supported: true, enabled: false, managed: false },
+  });
+
+  expect(screen.button("Enable Linked environments")).toBeUndefined();
+  expect(screen.text()).toContain("Settings → Labs");
 });
 
 it("shows neutral Checking permissions state while session permissions are unresolved", () => {

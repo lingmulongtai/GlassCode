@@ -27,11 +27,19 @@ import * as Result from "effect/Result";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useContext, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { use, useContext, useEffect, useRef, useState } from "react";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import { AndroidInWindowSheetScrollContext } from "../../components/ui/AndroidInWindowSheetScrollContext";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -68,6 +76,7 @@ import {
 import { useHandoffProject } from "./useHandoffProject";
 
 const TITLE = msg("Continue on another machine");
+const ENABLE_LINKED_ENVIRONMENTS_INPUT = { patch: { linkedEnvironmentsEnabled: true } } as const;
 
 type HandoffTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type HandoffProgressStage = "linking" | StopAndMoveStage;
@@ -94,8 +103,12 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const canLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const linksStatus = useLinkedEnvironmentsStatus(environmentId);
   const canUpdateSettings = useAtomValue(
-    serverEnvironment.updateSettings.permissionAtom(environmentId),
+    serverEnvironment.updateSettings.permissionAtom(
+      environmentId,
+      ENABLE_LINKED_ENVIRONMENTS_INPUT,
+    ),
   );
+  const sheetScroll = use(AndroidInWindowSheetScrollContext);
   const canEnableLinks = canUpdateSettings && !linksStatus.managed;
   const linksDisabled = linksStatus.loaded && linksStatus.supported && !linksStatus.enabled;
   // Matches LinkSeveralEnvironmentsAction in ConnectionsRouteScreen.
@@ -126,14 +139,14 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight stop wait when the handoff sheet unmounts
-  useEffect(
-    () => () => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount state across Strict Mode replays and aborts any in-flight stop wait on unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
-    },
-    [],
-  );
+    };
+  }, []);
   // A message in the outbox exists only on this device, and a moved thread refuses it.
   const threadKey = scopedThreadKey(environmentId, threadId);
   const outboxWaiting = useQueuedThreadKeys().has(threadKey);
@@ -166,7 +179,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     setError(null);
     const result = await updateSettings({
       environmentId,
-      input: { patch: { linkedEnvironmentsEnabled: true } },
+      input: ENABLE_LINKED_ENVIRONMENTS_INPUT,
     }).finally(() => {
       inFlightRef.current = false;
       if (mountedRef.current) setEnablingLinks(false);
@@ -177,6 +190,14 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       const failure = squashAtomCommandFailure(result);
       setError(
         failure instanceof Error ? failure.message : gt("Could not enable Linked environments."),
+      );
+      return;
+    }
+    if (result.value.linkedEnvironmentsEnabled !== true) {
+      setError(
+        gt(
+          "Could not enable Linked environments on this machine. Update T3 Code on that machine or turn it on in Settings → Labs.",
+        ),
       );
       return;
     }
@@ -432,9 +453,20 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
                 ? gt("Link and move")
                 : gt("Move");
 
+  const handleAndroidSheetScroll =
+    Platform.OS === "android" && sheetScroll !== null
+      ? (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+          sheetScroll.scrollOffsetY.set(event.nativeEvent.contentOffset.y);
+        }
+      : undefined;
+
   const content = (
     <ScrollView
+      nestedScrollEnabled
       className="flex-1"
+      overScrollMode={Platform.OS === "android" ? "never" : undefined}
+      onScroll={handleAndroidSheetScroll}
+      scrollEventThrottle={handleAndroidSheetScroll ? 16 : undefined}
       contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
       contentContainerClassName="px-5 pt-4"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
