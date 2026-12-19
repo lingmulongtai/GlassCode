@@ -78,6 +78,8 @@ const SPARKLINE_HEIGHT = 28;
 
 const ACTION_KEY_RECONNECT = "__reconnect__";
 const ACTION_KEY_MOVE_THREAD = "__move_thread__";
+const ACTION_KEY_WATCH_DESKTOP = "__watch_desktop__";
+const ACTION_KEY_OPEN_PARSEC = "__open_parsec__";
 const ACTION_KEY_SYSTEM_MONITOR = "__system_monitor__";
 
 let nextPopoverSessionId = 0;
@@ -186,6 +188,8 @@ export interface MachinePerformancePopoverProps {
   readonly serverConfig: ServerConfig | null;
   readonly canMoveThread: boolean;
   readonly onMoveThread: () => void;
+  readonly onWatchDesktopScreen?: () => void;
+  readonly onOpenParsec?: () => void;
   readonly onOpenSystemMonitor: () => void;
   readonly onReconnect: () => void;
 }
@@ -279,6 +283,24 @@ export function MachinePerformancePopover(props: MachinePerformancePopoverProps)
           controller.close("select", ACTION_KEY_MOVE_THREAD);
           props.onMoveThread();
         }}
+        onWatchDesktopScreen={
+          props.onWatchDesktopScreen
+            ? () => {
+                void Haptics.selectionAsync();
+                controller.close("select", ACTION_KEY_WATCH_DESKTOP);
+                props.onWatchDesktopScreen?.();
+              }
+            : undefined
+        }
+        onOpenParsec={
+          props.onOpenParsec
+            ? () => {
+                void Haptics.selectionAsync();
+                controller.close("select", ACTION_KEY_OPEN_PARSEC);
+                props.onOpenParsec?.();
+              }
+            : undefined
+        }
         onOpenSystemMonitor={() => {
           void Haptics.selectionAsync();
           controller.close("select", ACTION_KEY_SYSTEM_MONITOR);
@@ -703,6 +725,8 @@ function MachinePerformancePopoverBody(props: {
   readonly canMoveThread: boolean;
   readonly highlightedKey: string | null;
   readonly onMoveThread: () => void;
+  readonly onWatchDesktopScreen?: () => void;
+  readonly onOpenParsec?: () => void;
   readonly onOpenSystemMonitor: () => void;
   readonly onReconnect: () => void;
 }) {
@@ -1233,6 +1257,95 @@ function MachinePerformancePopoverBody(props: {
               name="chevron.right"
               size={12}
               tintColor={primaryTextColor}
+              type="monochrome"
+            />
+          </Pressable>
+        ) : null}
+
+        {props.onWatchDesktopScreen ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Watch PC screen")}
+            accessibilityState={!health.isConnected ? { disabled: true } : undefined}
+            disabled={!health.isConnected}
+            onPress={props.onWatchDesktopScreen}
+            style={({ pressed }) => ({
+              minHeight: 38,
+              borderRadius: 13,
+              borderCurve: "continuous",
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 9,
+              paddingHorizontal: 11,
+              paddingVertical: 7,
+              opacity: health.isConnected ? 1 : 0.45,
+              backgroundColor:
+                props.highlightedKey === ACTION_KEY_WATCH_DESKTOP
+                  ? highlightFill
+                  : pressed
+                    ? pressedFill
+                    : "transparent",
+            })}
+          >
+            <SymbolView
+              name="desktopcomputer"
+              size={14}
+              tintColorClassName="accent-foreground-muted"
+              type="monochrome"
+            />
+            <Text
+              className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
+              numberOfLines={1}
+            >
+              {gt("Watch PC screen")}
+            </Text>
+            <SymbolView
+              name="chevron.right"
+              size={12}
+              tintColorClassName="accent-icon-subtle"
+              type="monochrome"
+            />
+          </Pressable>
+        ) : null}
+
+        {props.onOpenParsec ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Open in Parsec")}
+            onPress={props.onOpenParsec}
+            style={({ pressed }) => ({
+              minHeight: 38,
+              borderRadius: 13,
+              borderCurve: "continuous",
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 9,
+              paddingHorizontal: 11,
+              paddingVertical: 7,
+              backgroundColor:
+                props.highlightedKey === ACTION_KEY_OPEN_PARSEC
+                  ? highlightFill
+                  : pressed
+                    ? pressedFill
+                    : "transparent",
+            })}
+          >
+            <SymbolView
+              name="play"
+              size={14}
+              tintColorClassName="accent-foreground-muted"
+              type="monochrome"
+            />
+            <Text
+              className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
+              numberOfLines={1}
+            >
+              {gt("Open in Parsec")}
+            </Text>
+            <SymbolView
+              name="arrow.up.right"
+              size={12}
+              tintColorClassName="accent-icon-subtle"
               type="monochrome"
             />
           </Pressable>

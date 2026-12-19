@@ -174,6 +174,8 @@ import { editPendingThreadMessage } from "../../state/edit-pending-thread-messag
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
+import { DesktopStreamSourceSheet } from "../desktop-stream/DesktopStreamSourceSheet";
+import { ThreadDesktopFloat } from "../desktop-stream/ThreadDesktopFloat";
 import { ThreadDeviceFloat } from "../devices/ThreadDeviceFloat";
 import {
   deviceFloatStore,
@@ -2430,6 +2432,21 @@ function ThreadDetailBody(
           rightInset={controlInsets.right}
         />
       ) : null}
+
+      {showContent ? (
+        <ThreadDesktopFloat
+          environmentId={props.environmentId}
+          topInset={navigationHeaderHeight}
+          bottomInset={
+            estimatedOverlayHeight + (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0)
+          }
+          keyboardOffset={composerKeyboardOffset}
+          leftInset={controlInsets.left}
+          rightInset={controlInsets.right}
+        />
+      ) : null}
+
+      {showContent ? <DesktopStreamSourceSheet environmentId={props.environmentId} /> : null}
 
       {showContent ? (
         <View

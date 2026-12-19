@@ -40,3 +40,15 @@ async function generateWebViewScript(feature: string, name: string) {
 
 export const generateDeviceStreamScript = () => generateWebViewScript("devices", "Device");
 export const generatePreviewStreamScript = () => generateWebViewScript("browser", "Preview");
+export const generateDesktopStreamScript = () => generateWebViewScript("desktop-stream", "Desktop");
+
+if (
+  process.argv[1] !== undefined &&
+  NodePath.resolve(process.argv[1]) === NodeURL.fileURLToPath(import.meta.url)
+) {
+  await Promise.all([
+    generateDeviceStreamScript(),
+    generatePreviewStreamScript(),
+    generateDesktopStreamScript(),
+  ]);
+}

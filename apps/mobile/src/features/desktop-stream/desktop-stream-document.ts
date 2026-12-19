@@ -1,0 +1,228 @@
+import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
+import type {
+  DesktopCaptureSourceKind,
+  DesktopStreamModifiers,
+  DesktopStreamMouseButton,
+} from "@t3tools/contracts";
+import type { PlatformOSType } from "react-native";
+
+export type DesktopPointerMode = "trackpad" | "direct";
+
+export interface DesktopStreamBudget {
+  readonly fps: number;
+  readonly maxDim: number;
+  readonly quality: number;
+}
+
+export const DESKTOP_PIP_BUDGET: DesktopStreamBudget = {
+  fps: 12,
+  maxDim: 720,
+  quality: 0.68,
+};
+
+export const DESKTOP_FULL_BUDGET: DesktopStreamBudget = {
+  fps: 24,
+  maxDim: 1440,
+  quality: 0.78,
+};
+
+export interface DesktopStreamConfiguration {
+  readonly access: DeviceHubAccess;
+  readonly kind: DesktopCaptureSourceKind;
+  readonly sourceId: string;
+  readonly fps: number;
+  readonly maxDim: number;
+  readonly quality: number;
+  readonly interactive: boolean;
+  readonly pointerMode: DesktopPointerMode;
+  readonly background: string;
+  readonly labels: {
+    readonly screen: string;
+    readonly keyboardInput: string;
+  };
+}
+
+export type DesktopStreamBrowserCommand =
+  | {
+      readonly type: "configure";
+      readonly fps?: number;
+      readonly maxDim?: number;
+      readonly quality?: number;
+    }
+  | {
+      readonly type: "setInteractive";
+      readonly interactive: boolean;
+    }
+  | {
+      readonly type: "setMode";
+      readonly pointerMode: DesktopPointerMode;
+      readonly buttonOverride?: DesktopStreamMouseButton | null;
+      readonly modifiers?: DesktopStreamModifiers;
+    }
+  | {
+      readonly type: "sendKey";
+      readonly key: string;
+      readonly action?: "down" | "up" | "press";
+      readonly modifiers?: DesktopStreamModifiers;
+    }
+  | {
+      readonly type: "sendText";
+      readonly text: string;
+    }
+  | { readonly type: "focusSource" }
+  | { readonly type: "focusKeyboard" }
+  | { readonly type: "blurKeyboard" }
+  | { readonly type: "retry" };
+
+export type DesktopStreamWebViewMessage =
+  | {
+      readonly type: "status";
+      readonly status: "connecting" | "streaming" | "error";
+      readonly detail?: string;
+      readonly code?: string;
+    }
+  | {
+      readonly type: "screen";
+      readonly width: number;
+      readonly height: number;
+    }
+  | {
+      readonly type: "meta";
+      readonly sourceId: string;
+      readonly kind: DesktopCaptureSourceKind;
+      readonly width: number;
+      readonly height: number;
+      readonly canOperate: boolean;
+    }
+  | { readonly type: "unauthorized" }
+  | { readonly type: "keyboard"; readonly focused: boolean };
+
+export function desktopStreamBaseUrl(viewerPlatform: PlatformOSType): string {
+  // Android needs a secure context for createImageBitmap/WebSocket streaming consistency.
+  return viewerPlatform === "android" ? "https://localhost/" : "file:///";
+}
+
+export function desktopStreamDocument(
+  configuration: string,
+  script: string,
+  stoppedDetail = "PC screen viewer stopped unexpectedly.",
+): string {
+  const safeConfiguration = configuration.replace(/</g, "\\u003c");
+  const safeScript = script.replace(/<\/script/gi, "<\\/script");
+  const safeStoppedDetail = JSON.stringify(stoppedDetail).replace(/</g, "\\u003c");
+  const failure = `window.ReactNativeWebView.postMessage(JSON.stringify({type:"status",status:"error",detail:${safeStoppedDetail}}));`;
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  body { margin: 0; background: #000; }
+  .stage {
+    position: fixed; inset: 0; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  .frame {
+    position: relative; width: 100%; height: 100%;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain; pointer-events: none;
+  }
+  .reticle {
+    position: absolute; left: 0; top: 0; width: 22px; height: 22px;
+    margin-left: -11px; margin-top: -11px; pointer-events: none;
+    border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.94);
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.45);
+    opacity: 0; transition: opacity 120ms ease-out, border-color 120ms ease-out, background-color 120ms ease-out;
+  }
+  .reticle::after {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: 4px; height: 4px; margin-left: -2px; margin-top: -2px;
+    border-radius: 50%; background: rgba(255, 255, 255, 0.95);
+    box-shadow: 0 0 2px rgba(0, 0, 0, 0.85);
+  }
+  .reticle[data-mode="middle"] { border-color: #fb923c; background-color: rgba(251, 146, 60, 0.22); }
+  .reticle[data-mode="right"] { border-color: #a78bfa; background-color: rgba(167, 139, 250, 0.22); }
+  .reticle[data-mode="left"] { border-color: #38bdf8; background-color: rgba(56, 189, 248, 0.22); }
+  textarea {
+    position: fixed; left: 0; top: 0; width: 1px; height: 1px;
+    padding: 0; margin: -1px; border: 0; overflow: hidden;
+    clip: rect(0, 0, 0, 0); white-space: nowrap; font-size: 16px;
+  }
+</style></head><body><script>window.addEventListener("error",function(){${failure}});window.addEventListener("unhandledrejection",function(){${failure}});\n${safeScript}\ntry{T3DesktopStream.start(${safeConfiguration});}catch{${failure}}</script></body></html>`;
+}
+
+export function desktopStreamMessage(data: string): DesktopStreamWebViewMessage | null {
+  try {
+    const message: unknown = JSON.parse(data);
+    if (typeof message !== "object" || message === null || !("type" in message)) return null;
+    if (message.type === "unauthorized") {
+      return { type: "unauthorized" };
+    }
+    if (
+      message.type === "keyboard" &&
+      "focused" in message &&
+      typeof message.focused === "boolean"
+    ) {
+      return { type: "keyboard", focused: message.focused };
+    }
+    if (
+      message.type === "screen" &&
+      "width" in message &&
+      "height" in message &&
+      typeof message.width === "number" &&
+      typeof message.height === "number" &&
+      Number.isFinite(message.width) &&
+      Number.isFinite(message.height) &&
+      message.width > 0 &&
+      message.height > 0
+    ) {
+      return {
+        type: "screen",
+        width: message.width,
+        height: message.height,
+      };
+    }
+    if (
+      message.type === "meta" &&
+      "sourceId" in message &&
+      "kind" in message &&
+      "width" in message &&
+      "height" in message &&
+      "canOperate" in message &&
+      typeof message.sourceId === "string" &&
+      (message.kind === "display" || message.kind === "window") &&
+      typeof message.width === "number" &&
+      typeof message.height === "number" &&
+      typeof message.canOperate === "boolean"
+    ) {
+      return {
+        type: "meta",
+        sourceId: message.sourceId,
+        kind: message.kind,
+        width: message.width,
+        height: message.height,
+        canOperate: message.canOperate,
+      };
+    }
+    if (
+      message.type === "status" &&
+      "status" in message &&
+      (message.status === "connecting" ||
+        message.status === "streaming" ||
+        message.status === "error") &&
+      (!("detail" in message) || typeof message.detail === "string") &&
+      (!("code" in message) || typeof message.code === "string")
+    ) {
+      return {
+        type: "status",
+        status: message.status,
+        ...("detail" in message && typeof message.detail === "string"
+          ? { detail: message.detail }
+          : {}),
+        ...("code" in message && typeof message.code === "string" ? { code: message.code } : {}),
+      };
+    }
+  } catch {}
+  return null;
+}

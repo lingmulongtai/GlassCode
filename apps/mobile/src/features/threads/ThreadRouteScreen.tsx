@@ -163,6 +163,8 @@ import {
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { openSettings } from "../settings/settings-navigation";
+import { desktopFloatStore } from "../desktop-stream/desktopFloatState";
+import { openParsecHybrid } from "../desktop-stream/parsecLauncher";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
@@ -1320,6 +1322,16 @@ function LiveThreadHeader(props: {
       environmentId: thread.environmentId,
     });
   };
+  const handleWatchDesktopScreen = () => {
+    Keyboard.dismiss();
+    desktopFloatStore.openSourceSheet(thread.environmentId);
+  };
+  const handleOpenParsec = () => {
+    Keyboard.dismiss();
+    void openParsecHybrid({
+      parsecInfo: desktopFloatStore.getHostParsecInfo(thread.environmentId),
+    });
+  };
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
     archiveThread,
@@ -1437,6 +1449,8 @@ function LiveThreadHeader(props: {
           serverConfig={props.serverConfig}
           canMoveThread={canShowMoveThread}
           onMoveThread={handleMoveThread}
+          onWatchDesktopScreen={handleWatchDesktopScreen}
+          onOpenParsec={handleOpenParsec}
           onOpenSystemMonitor={handleOpenSystemMonitor}
           onReconnect={props.onReconnectEnvironment}
         />

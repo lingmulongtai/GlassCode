@@ -18,6 +18,7 @@ const licenseGeneratorSource = path.join(
 const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
+const generatedDesktopStreamRoot = path.join(__dirname, ".generated", "desktop-stream");
 const generatedAsciiAnimalsRoot = path.join(__dirname, ".generated", "ascii-animals");
 
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
@@ -36,6 +37,7 @@ config.resolver = {
     "@t3tools/mobile-third-party-licenses": generatedLicenseModuleRoot,
     "@t3tools/mobile-device-stream": generatedDeviceStreamRoot,
     "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,
+    "@t3tools/mobile-desktop-stream": generatedDesktopStreamRoot,
     "@t3tools/mobile-ascii-animals": generatedAsciiAnimalsRoot,
   },
 };
@@ -73,11 +75,14 @@ async function generateMobileThirdPartyLicenses() {
 }
 
 async function prepareStreamScripts() {
-  const { generateDeviceStreamScript, generatePreviewStreamScript } = await import(
-    pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href
-  );
+  const { generateDesktopStreamScript, generateDeviceStreamScript, generatePreviewStreamScript } =
+    await import(pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href);
   const generateAll = () =>
-    Promise.all([generateDeviceStreamScript(), generatePreviewStreamScript()]);
+    Promise.all([
+      generateDeviceStreamScript(),
+      generatePreviewStreamScript(),
+      generateDesktopStreamScript(),
+    ]);
   await generateAll();
   if (process.env.NODE_ENV !== "production") {
     let rebuild = Promise.resolve();
@@ -92,12 +97,18 @@ async function prepareStreamScripts() {
         ["preview-stream.browser.ts"],
         generatePreviewStreamScript,
       ],
+      [
+        "apps/mobile/src/features/desktop-stream",
+        ["desktop-stream.browser.ts"],
+        generateDesktopStreamScript,
+      ],
       ["packages/client-runtime/src/device", ["stream.ts", "hubAccess.ts"], generateAll],
       [
         "packages/client-runtime/src/preview",
         ["serverBrowserStream.ts"],
         generatePreviewStreamScript,
       ],
+      ["packages/client-runtime/src/desktop-stream", ["stream.ts"], generateDesktopStreamScript],
     ]) {
       fs.watch(path.join(workspaceRoot, directory), { persistent: false }, (_event, filename) => {
         if (filename && !files.includes(String(filename))) return;

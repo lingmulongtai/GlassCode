@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  DESKTOP_FULL_BUDGET,
+  DESKTOP_PIP_BUDGET,
+  desktopStreamBaseUrl,
+  desktopStreamDocument,
+  desktopStreamMessage,
+} from "./desktop-stream-document";
+
+describe("desktop-stream-document", () => {
+  it("uses secure localhost baseUrl on Android and file:/// on iOS", () => {
+    expect(desktopStreamBaseUrl("android")).toBe("https://localhost/");
+    expect(desktopStreamBaseUrl("ios")).toBe("file:///");
+  });
+
+  it("defines distinct PiP and Fullscreen streaming budgets", () => {
+    expect(DESKTOP_PIP_BUDGET).toEqual({ fps: 12, maxDim: 720, quality: 0.68 });
+    expect(DESKTOP_FULL_BUDGET).toEqual({ fps: 24, maxDim: 1440, quality: 0.78 });
+  });
+
+  it("escapes closing script tags and angle brackets in generated HTML", () => {
+    const html = desktopStreamDocument(
+      JSON.stringify({ label: "</script><img src=x>" }),
+      'console.log("</script>");',
+      "Stopped <unexpectedly>",
+    );
+    expect(html).not.toContain("</script><img");
+    expect(html).toContain("T3DesktopStream.start(");
+    expect(html).toContain("\\u003c/script>");
+    expect(html).toContain("<\\/script");
+  });
+
+  it("validates WebView bridge messages strictly", () => {
+    expect(desktopStreamMessage(JSON.stringify({ type: "unauthorized" }))).toEqual({
+      type: "unauthorized",
+    });
+    expect(desktopStreamMessage(JSON.stringify({ type: "keyboard", focused: true }))).toEqual({
+      type: "keyboard",
+      focused: true,
+    });
+    expect(
+      desktopStreamMessage(JSON.stringify({ type: "screen", width: 1920, height: 1080 })),
+    ).toEqual({
+      type: "screen",
+      width: 1920,
+      height: 1080,
+    });
+    expect(
+      desktopStreamMessage(
+        JSON.stringify({
+          type: "meta",
+          sourceId: "42",
+          kind: "window",
+          width: 1440,
+          height: 900,
+          canOperate: true,
+        }),
+      ),
+    ).toEqual({
+      type: "meta",
+      sourceId: "42",
+      kind: "window",
+      width: 1440,
+      height: 900,
+      canOperate: true,
+    });
+    expect(
+      desktopStreamMessage(
+        JSON.stringify({
+          type: "status",
+          status: "error",
+          code: "permission_denied",
+          detail: "Screen Recording denied",
+        }),
+      ),
+    ).toEqual({
+      type: "status",
+      status: "error",
+      code: "permission_denied",
+      detail: "Screen Recording denied",
+    });
+
+    expect(desktopStreamMessage("not json")).toBeNull();
+    expect(
+      desktopStreamMessage(JSON.stringify({ type: "screen", width: -1, height: 100 })),
+    ).toBeNull();
+    expect(desktopStreamMessage(JSON.stringify({ type: "unknown" }))).toBeNull();
+  });
+});

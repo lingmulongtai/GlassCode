@@ -131,6 +131,7 @@
         "src/features/liquid-glass/asciiAnimalsHost.browser.js!",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
+        "src/features/desktop-stream/desktop-stream.browser.ts!",
       ],
       // The upstream ASCII Animals page is inlined into a WebView by scripts/generate-ascii-animals.mts.
       "ignore": ["vendor/**"],
