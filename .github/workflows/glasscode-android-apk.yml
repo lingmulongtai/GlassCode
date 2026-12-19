@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.51"
+            VERSION="2.4.52"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -158,6 +158,7 @@ jobs:
 
       - name: Run mobile typecheck and Liquid Glass tests
         run: |
+          node apps/mobile/scripts/generate-device-stream.mts
           ./node_modules/.bin/vp run --filter @t3tools/mobile typecheck
           cd apps/mobile
           ../../node_modules/.bin/vp test run \
