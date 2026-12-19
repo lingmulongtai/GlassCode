@@ -737,7 +737,7 @@ class T3BackgroundTransferService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   private fun foregroundServiceType(): Int =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
     } else {
       0

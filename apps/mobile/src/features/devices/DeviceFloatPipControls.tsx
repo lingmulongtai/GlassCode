@@ -281,7 +281,7 @@ export function DeviceFloatPipControls(props: DeviceFloatPipControlsProps) {
         </View>
       ) : isError ? (
         <View
-          pointerEvents="auto"
+          pointerEvents="box-none"
           style={[
             StyleSheet.absoluteFill,
             {
@@ -294,6 +294,7 @@ export function DeviceFloatPipControls(props: DeviceFloatPipControlsProps) {
           ]}
         >
           <AppText
+            pointerEvents="none"
             numberOfLines={2}
             className="text-center font-t3-medium text-3xs text-foreground-muted"
           >

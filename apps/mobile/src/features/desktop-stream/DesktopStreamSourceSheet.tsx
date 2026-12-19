@@ -365,12 +365,12 @@ function DesktopStreamSourceSheetContent(props: {
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: 10,
-          paddingBottom: Math.max(insets.bottom, 24),
+          paddingBottom: Math.max(insets.bottom + 24, 48),
           gap: 14,
         }}
       >
-        <View className="flex-row items-center justify-between">
-          <AppText className="text-xs text-foreground-muted">
+        <View className="flex-row items-center justify-between gap-3">
+          <AppText className="min-w-0 flex-1 text-xs text-foreground-muted">
             {props.snapshot.mode === "full"
               ? gt("Tap a display or window to switch live view.")
               : gt("Tap to watch in a small window, or expand full screen.")}
@@ -381,7 +381,7 @@ function DesktopStreamSourceSheetContent(props: {
             disabled={loading}
             onPress={handleRefresh}
             hitSlop={8}
-            className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+            className="shrink-0 flex-row items-center gap-1 rounded-full px-2.5 py-1"
             style={{
               backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
               opacity: loading ? 0.5 : 1,
