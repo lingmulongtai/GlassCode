@@ -96,26 +96,29 @@ export function start(configuration: DeviceStreamConfiguration) {
     post({ type: "status", status, detail });
   };
   const layout = (screen: DeviceScreenSize | null) => {
-    const landscape =
-      screen?.orientation === "landscape_left" || screen?.orientation === "landscape_right";
-    const aspect = screen
-      ? landscape
-        ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height)
-        : Math.min(screen.width, screen.height) / Math.max(screen.width, screen.height)
-      : 9 / 19.5;
-    if (
-      screen &&
+    const hasValidScreen =
+      screen !== null &&
       Number.isFinite(screen.width) &&
       Number.isFinite(screen.height) &&
       screen.width > 0 &&
-      screen.height > 0
-    ) {
-      const long = Math.max(screen.width, screen.height);
-      const short = Math.min(screen.width, screen.height);
+      screen.height > 0;
+    const swapForIosLandscape =
+      hasValidScreen &&
+      platform === "ios" &&
+      screen.width <= screen.height &&
+      (screen.orientation === "landscape_left" || screen.orientation === "landscape_right");
+    const displayWidth = hasValidScreen ? (swapForIosLandscape ? screen.height : screen.width) : 9;
+    const displayHeight = hasValidScreen
+      ? swapForIosLandscape
+        ? screen.width
+        : screen.height
+      : 19.5;
+    const aspect = displayWidth / displayHeight;
+    if (hasValidScreen) {
       post({
         type: "screen",
-        width: landscape ? long : short,
-        height: landscape ? short : long,
+        width: displayWidth,
+        height: displayHeight,
       });
     }
     const rotation =

@@ -557,8 +557,17 @@ export function createDeviceStreamClient(
       if (released || stopped) return;
       if (timer !== null) clearTimeout(timer);
       timer = null;
-      if (image.naturalWidth > 0 && image.naturalHeight > 0) frameReceived();
-      else {
+      if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+        if (screen === null) {
+          screen = {
+            width: image.naturalWidth,
+            height: image.naturalHeight,
+            orientation: image.naturalWidth > image.naturalHeight ? "landscape_left" : "portrait",
+          };
+          events.onScreen(screen);
+        }
+        frameReceived();
+      } else {
         // Multipart images may not emit load until the response ends.
         timer = setTimeout(check, MJPEG_FRAME_CHECK_MS);
       }

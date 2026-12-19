@@ -14,7 +14,7 @@ const envelope = (tag: number, payload: number[]) => {
   ];
 };
 
-function viewerFixture(supported: boolean) {
+function viewerFixture(supported: boolean, platform: "ios" | "android" = "ios") {
   vi.useFakeTimers();
   const configured: string[] = [];
   vi.stubGlobal(
@@ -34,24 +34,24 @@ function viewerFixture(supported: boolean) {
     },
   );
   vi.stubGlobal("EncodedVideoChunk", vi.fn());
-  const sockets: Array<{ emitMessage: (data: ArrayBuffer) => void }> = [];
+  const sockets: Array<{ emitMessage: (data: ArrayBuffer | string) => void }> = [];
   vi.stubGlobal(
     "WebSocket",
     class {
       static OPEN = 1;
       readyState = 1;
-      onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
-      private listeners = new Map<string, Array<(event: { data: ArrayBuffer }) => void>>();
+      onmessage: ((event: { data: ArrayBuffer | string }) => void) | null = null;
+      private listeners = new Map<string, Array<(event: { data: ArrayBuffer | string }) => void>>();
       constructor() {
         sockets.push(this);
       }
-      addEventListener(type: string, listener: (event: { data: ArrayBuffer }) => void) {
+      addEventListener(type: string, listener: (event: { data: ArrayBuffer | string }) => void) {
         const list = this.listeners.get(type) ?? [];
         list.push(listener);
         this.listeners.set(type, list);
       }
       removeEventListener() {}
-      emitMessage(data: ArrayBuffer) {
+      emitMessage(data: ArrayBuffer | string) {
         this.onmessage?.({ data });
         for (const listener of this.listeners.get("message") ?? []) {
           listener({ data });
@@ -84,7 +84,7 @@ function viewerFixture(supported: boolean) {
     },
   });
   start({
-    platform: "ios",
+    platform,
     deviceId: "sim",
     access: {
       httpBase: "https://environment.test/api/device-hub",
@@ -101,7 +101,7 @@ function viewerFixture(supported: boolean) {
       buttonBorder: "gray",
     },
     labels: {
-      screen: "iOS Simulator screen",
+      screen: platform === "ios" ? "iOS Simulator screen" : "Android Emulator screen",
       reconnectingControls: "Reconnecting device controls...",
     },
   });
@@ -148,6 +148,37 @@ describe("native iOS simulator viewer", () => {
       expect(posted).toContainEqual({ type: "screen", width: 1179, height: 2556 });
       emitConfig({ width: 1179, height: 2556, orientation: "landscape_left" });
       expect(posted).toContainEqual({ type: "screen", width: 2556, height: 1179 });
+      // Native landscape frame dimensions are preserved without being squished into portrait
+      emitConfig({ width: 1920, height: 1080, orientation: "portrait" });
+      expect(posted).toContainEqual({ type: "screen", width: 1920, height: 1080 });
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves natural 16:9 landscape dimensions on Android streams without portrait swapping", async () => {
+    try {
+      const { posted, sockets } = viewerFixture(true, "android");
+      await vi.advanceTimersByTimeAsync(0);
+      for (const socket of sockets) {
+        socket.emitMessage(
+          JSON.stringify({ type: "screen", width: 1920, height: 1080, orientation: "portrait" }),
+        );
+      }
+      const frame = document.querySelector('[role="application"]') as HTMLElement | null;
+      expect(frame).not.toBeNull();
+      // If a screen event was emitted, width must remain 1920 > height 1080 (never swapped to 1080x1920)
+      const screenPosts = posted.filter(
+        (entry): entry is { type: "screen"; width: number; height: number } =>
+          typeof entry === "object" &&
+          entry !== null &&
+          (entry as { type?: unknown }).type === "screen",
+      );
+      for (const post of screenPosts) {
+        expect(post.width).toBeGreaterThanOrEqual(post.height);
+      }
     } finally {
       stop();
       vi.useRealTimers();

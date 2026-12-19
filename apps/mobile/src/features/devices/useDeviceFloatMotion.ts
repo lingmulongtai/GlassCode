@@ -14,9 +14,14 @@ import {
 import {
   clampFloatSize,
   computeCornerPosition,
+  computeCornerResizeFrame,
   computeInterpolatedFloatFrame,
+  computePanPosition,
   computeRubberBandWidth,
+  FLOAT_EDGE_MARGIN,
   resolveNearestCorner,
+  resolveStashCorner,
+  scaleFromWidth,
   shouldStashFloat,
   type FloatBounds,
   type FloatCorner,
@@ -29,12 +34,14 @@ import {
 import type { DeviceFloatMode } from "./deviceFloatState";
 
 const REDUCED_FADE_MS = 120;
+const STASH_SLIDE_MS = 150;
+const MAX_SNAP_VELOCITY = 1400;
 
 const SNAP_SPRING = {
-  damping: 22,
-  stiffness: 280,
+  damping: 32,
+  stiffness: 320,
   mass: 0.9,
-  overshootClamping: false,
+  overshootClamping: true,
   reduceMotion: ReduceMotion.Never,
 } as const;
 
@@ -60,6 +67,17 @@ const REDUCED_TIMING = {
   reduceMotion: ReduceMotion.Never,
 } as const;
 
+const STASH_TIMING = {
+  duration: STASH_SLIDE_MS,
+  easing: Easing.out(Easing.quad),
+  reduceMotion: ReduceMotion.Never,
+} as const;
+
+const GESTURE_NONE = 0;
+const GESTURE_PAN = 1;
+const GESTURE_PINCH = 2;
+const GESTURE_RESIZE = 3;
+
 function createPanGesture() {
   return Gesture.Pan();
 }
@@ -72,11 +90,11 @@ function createTapGesture() {
   return Gesture.Tap();
 }
 
-function combineSimultaneousGestures(
-  first: ReturnType<typeof Gesture.Pan>,
-  second: ReturnType<typeof Gesture.Pinch>,
+function combineRaceGestures(
+  first: ReturnType<typeof Gesture.Pinch>,
+  second: ReturnType<typeof Gesture.Pan>,
 ) {
-  return Gesture.Simultaneous(first, second);
+  return Gesture.Race(first, second);
 }
 
 function combineExclusiveGestures(
@@ -92,33 +110,78 @@ interface MotionLayoutSnapshot {
   readonly bounds: FloatBounds;
   readonly limits: FloatSizeLimits;
   readonly aspect: number;
+  readonly corner: FloatCorner;
+  readonly handleCorner: FloatCorner;
+  readonly stashSide: StashSide;
   readonly screenWidth: number;
+  readonly screenHeight: number;
   readonly reduceMotion: boolean;
+  readonly controlsVisible: boolean;
   readonly isFull: boolean;
   readonly isPip: boolean;
 }
 
-export function useDeviceFloatMotion(input: {
+export interface UseDeviceFloatMotionInput {
   readonly mode: DeviceFloatMode;
   readonly retainedVisible: boolean;
+  readonly suppressed?: boolean;
   readonly pipSize: FloatSize;
   readonly restingCornerPos: FloatPoint;
+  readonly corner: FloatCorner;
+  readonly handleCorner: FloatCorner;
+  readonly stashSide: StashSide;
   readonly fullVideoRect: FloatRect;
   readonly containRect: FloatRect;
   readonly bounds: FloatBounds;
   readonly limits: FloatSizeLimits;
   readonly aspect: number;
   readonly screenWidth: number;
+  readonly screenHeight: number;
   readonly reduceMotion: boolean;
+  readonly controlsVisible?: boolean;
   readonly onMarkInteracting: (active: boolean) => void;
-  readonly onCommitCornerAndSize: (corner: FloatCorner, width: number) => void;
-  readonly onCommitStash: (side: StashSide, y: number, height: number) => void;
+  readonly onCommitCorner: (corner: FloatCorner) => void;
+  readonly onCommitResize: (corner: FloatCorner, scale: number, width: number) => void;
+  readonly onCommitStash: (side: StashSide, corner: FloatCorner, y: number, height: number) => void;
+  readonly onLimitHit?: (limit: "min" | "max") => void;
   readonly onToggleControls: () => void;
   readonly onDoubleTapSize: () => void;
-  readonly onCloseFinished: () => void;
-}) {
+  readonly onHideFinished: () => void;
+}
+
+export interface DeviceFloatGestures {
+  readonly dragPinch: ReturnType<typeof Gesture.Race>;
+  readonly tap: ReturnType<typeof Gesture.Exclusive>;
+  readonly resize: ReturnType<typeof Gesture.Pan>;
+}
+
+export interface UseDeviceFloatMotionResult {
+  readonly gestures: DeviceFloatGestures;
+  readonly backdropStyle: ReturnType<typeof useAnimatedStyle>;
+  readonly frameStyle: ReturnType<typeof useAnimatedStyle>;
+  readonly innerFrameStyle: ReturnType<typeof useAnimatedStyle>;
+  readonly borderStyle: ReturnType<typeof useAnimatedStyle>;
+  readonly webViewTransformStyle: ReturnType<typeof useAnimatedStyle>;
+  readonly resizeHandleStyle: ReturnType<typeof useAnimatedStyle>;
+}
+
+export function useDeviceFloatMotion(input: UseDeviceFloatMotionInput): UseDeviceFloatMotionResult {
   const interactingRef = useRef(false);
   const hasPlacedRef = useRef(false);
+  const pendingReconcileRef = useRef(false);
+  const prevViewportRef = useRef({ width: input.screenWidth, height: input.screenHeight });
+  const prevModeRef = useRef<DeviceFloatMode>(input.mode);
+  const prevSuppressedRef = useRef(Boolean(input.suppressed));
+  const lastCommittedTargetRef = useRef<FloatRect | null>(null);
+  const latestTargetRef = useRef({
+    mode: input.mode,
+    suppressed: Boolean(input.suppressed),
+    pipSize: input.pipSize,
+    restingCornerPos: input.restingCornerPos,
+    reduceMotion: input.reduceMotion,
+    screenWidth: input.screenWidth,
+    screenHeight: input.screenHeight,
+  });
 
   const pipX = useSharedValue(input.restingCornerPos.x);
   const pipY = useSharedValue(input.restingCornerPos.y);
@@ -127,11 +190,23 @@ export function useDeviceFloatMotion(input: {
   const fullProgress = useSharedValue(input.mode === "full" ? 1 : 0);
   const windowOpacity = useSharedValue(input.mode === "pip" || input.mode === "full" ? 1 : 0);
   const windowScale = useSharedValue(1);
+  const activeGestureSv = useSharedValue(GESTURE_NONE);
+  const resizeLimitSv = useSharedValue<0 | -1 | 1>(0);
   const panStart = useSharedValue({ x: 0, y: 0 });
   const pinchStart = useSharedValue({
     w: input.pipSize.width,
+    h: input.pipSize.height,
     x: input.restingCornerPos.x,
     y: input.restingCornerPos.y,
+    ax: 0.5,
+    ay: 0.5,
+  });
+  const resizeStart = useSharedValue({
+    x: input.restingCornerPos.x,
+    y: input.restingCornerPos.y,
+    width: input.pipSize.width,
+    height: input.pipSize.height,
+    handleCorner: input.handleCorner,
   });
 
   const layoutSv = useSharedValue<MotionLayoutSnapshot>({
@@ -140,24 +215,43 @@ export function useDeviceFloatMotion(input: {
     bounds: input.bounds,
     limits: input.limits,
     aspect: input.aspect,
+    corner: input.corner,
+    handleCorner: input.handleCorner,
+    stashSide: input.stashSide,
     screenWidth: input.screenWidth,
+    screenHeight: input.screenHeight,
     reduceMotion: input.reduceMotion,
+    controlsVisible: Boolean(input.controlsVisible),
     isFull: input.mode === "full",
-    isPip: input.mode === "pip",
+    isPip: input.mode === "pip" && !input.suppressed,
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs layout snapshot to UI thread for worklet gestures and animated styles
   useLayoutEffect(() => {
+    latestTargetRef.current = {
+      mode: input.mode,
+      suppressed: Boolean(input.suppressed),
+      pipSize: input.pipSize,
+      restingCornerPos: input.restingCornerPos,
+      reduceMotion: input.reduceMotion,
+      screenWidth: input.screenWidth,
+      screenHeight: input.screenHeight,
+    };
     layoutSv.set({
       fullVideoRect: input.fullVideoRect,
       containRect: input.containRect,
       bounds: input.bounds,
       limits: input.limits,
       aspect: input.aspect,
+      corner: input.corner,
+      handleCorner: input.handleCorner,
+      stashSide: input.stashSide,
       screenWidth: input.screenWidth,
+      screenHeight: input.screenHeight,
       reduceMotion: input.reduceMotion,
+      controlsVisible: Boolean(input.controlsVisible),
       isFull: input.mode === "full",
-      isPip: input.mode === "pip",
+      isPip: input.mode === "pip" && !input.suppressed,
     });
   });
 
@@ -175,10 +269,53 @@ export function useDeviceFloatMotion(input: {
     [fullProgress, pipH, pipW, pipX, pipY, windowOpacity, windowScale],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs the PiP frame smoothly when bounds, corner, aspect, or target size change
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs or snaps the PiP frame when bounds, corner, aspect, viewport, or target size change
   useEffect(() => {
-    if (interactingRef.current) return;
-    if (!hasPlacedRef.current || input.mode !== "pip" || input.reduceMotion) {
+    const viewportChanged =
+      prevViewportRef.current.width !== input.screenWidth ||
+      prevViewportRef.current.height !== input.screenHeight;
+    prevViewportRef.current = { width: input.screenWidth, height: input.screenHeight };
+
+    const prevMode = prevModeRef.current;
+    prevModeRef.current = input.mode;
+
+    const wasSuppressed = prevSuppressedRef.current;
+    prevSuppressedRef.current = Boolean(input.suppressed);
+
+    if (interactingRef.current) {
+      pendingReconcileRef.current = true;
+      return;
+    }
+
+    if (input.mode === "stashed") {
+      lastCommittedTargetRef.current = null;
+      return;
+    }
+
+    const committed = lastCommittedTargetRef.current;
+    if (
+      committed !== null &&
+      !viewportChanged &&
+      !wasSuppressed &&
+      prevMode === "pip" &&
+      input.mode === "pip" &&
+      Math.abs(committed.x - input.restingCornerPos.x) < 0.5 &&
+      Math.abs(committed.y - input.restingCornerPos.y) < 0.5 &&
+      Math.abs(committed.width - input.pipSize.width) < 0.5 &&
+      Math.abs(committed.height - input.pipSize.height) < 0.5
+    ) {
+      lastCommittedTargetRef.current = null;
+      return;
+    }
+    lastCommittedTargetRef.current = null;
+
+    if (
+      !hasPlacedRef.current ||
+      input.mode !== "pip" ||
+      input.reduceMotion ||
+      viewportChanged ||
+      wasSuppressed
+    ) {
       hasPlacedRef.current = true;
       pipX.set(input.restingCornerPos.x);
       pipY.set(input.restingCornerPos.y);
@@ -186,6 +323,20 @@ export function useDeviceFloatMotion(input: {
       pipH.set(input.pipSize.height);
       return;
     }
+
+    if (prevMode === "stashed") {
+      const entryX =
+        input.stashSide === "left"
+          ? -input.pipSize.width - FLOAT_EDGE_MARGIN
+          : input.screenWidth + FLOAT_EDGE_MARGIN;
+      pipX.set(entryX);
+      pipY.set(input.restingCornerPos.y);
+      pipW.set(input.pipSize.width);
+      pipH.set(input.pipSize.height);
+      pipX.set(withSpring(input.restingCornerPos.x, SNAP_SPRING));
+      return;
+    }
+
     pipX.set(withSpring(input.restingCornerPos.x, BOUNDS_SPRING));
     pipY.set(withSpring(input.restingCornerPos.y, BOUNDS_SPRING));
     pipW.set(withSpring(input.pipSize.width, BOUNDS_SPRING));
@@ -197,15 +348,19 @@ export function useDeviceFloatMotion(input: {
     input.reduceMotion,
     input.restingCornerPos.x,
     input.restingCornerPos.y,
+    input.screenHeight,
+    input.screenWidth,
+    input.stashSide,
+    input.suppressed,
     pipH,
     pipW,
     pipX,
     pipY,
   ]);
 
-  const finishClose = useEffectEvent(() => input.onCloseFinished());
+  const finishHide = useEffectEvent(() => input.onHideFinished());
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives full-screen morph and open/close opacity animations on mode transitions
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives full-screen morph and open/close/stash animations on mode transitions
   useLayoutEffect(() => {
     const targetFull = input.mode === "full" ? 1 : 0;
     fullProgress.set(
@@ -213,15 +368,41 @@ export function useDeviceFloatMotion(input: {
         ? withTiming(targetFull, REDUCED_TIMING)
         : withSpring(targetFull, FULL_SPRING),
     );
+    if (input.suppressed && input.mode === "pip") {
+      windowOpacity.set(0);
+      return;
+    }
     if (input.mode === "pip" || input.mode === "full") {
+      cancelAnimation(windowOpacity);
       windowScale.set(input.reduceMotion ? 1 : withSpring(1, BOUNDS_SPRING));
       windowOpacity.set(withTiming(1, REDUCED_TIMING));
+    } else if (input.mode === "stashed" && input.retainedVisible) {
+      if (input.reduceMotion) {
+        windowOpacity.set(
+          withTiming(0, REDUCED_TIMING, (finished) => {
+            "worklet";
+            if (finished) runOnJS(finishHide)();
+          }),
+        );
+      } else {
+        const offX =
+          input.stashSide === "left"
+            ? -Math.max(1, input.pipSize.width) - FLOAT_EDGE_MARGIN
+            : input.screenWidth + FLOAT_EDGE_MARGIN;
+        pipX.set(
+          withTiming(offX, STASH_TIMING, (finished) => {
+            "worklet";
+            if (finished) runOnJS(finishHide)();
+          }),
+        );
+        windowOpacity.set(withTiming(0, STASH_TIMING));
+      }
     } else if (input.mode === "closed" && input.retainedVisible) {
       windowScale.set(input.reduceMotion ? 1 : withTiming(0.84, REDUCED_TIMING));
       windowOpacity.set(
         withTiming(0, REDUCED_TIMING, (finished) => {
           "worklet";
-          if (finished) runOnJS(finishClose)();
+          if (finished) runOnJS(finishHide)();
         }),
       );
     } else {
@@ -230,8 +411,13 @@ export function useDeviceFloatMotion(input: {
   }, [
     fullProgress,
     input.mode,
+    input.pipSize.width,
     input.reduceMotion,
     input.retainedVisible,
+    input.screenWidth,
+    input.stashSide,
+    input.suppressed,
+    pipX,
     windowOpacity,
     windowScale,
   ]);
@@ -240,111 +426,300 @@ export function useDeviceFloatMotion(input: {
     interactingRef.current = active;
     input.onMarkInteracting(active);
   });
-  const commitCornerAndSize = useEffectEvent((corner: FloatCorner, width: number) => {
+  const commitCorner = useEffectEvent(
+    (corner: FloatCorner, x: number, y: number, width: number, height: number) => {
+      lastCommittedTargetRef.current = { x, y, width, height };
+      input.onCommitCorner(corner);
+    },
+  );
+  const commitResize = useEffectEvent(
+    (corner: FloatCorner, scale: number, width: number, x: number, y: number, height: number) => {
+      lastCommittedTargetRef.current = { x, y, width, height };
+      input.onCommitResize(corner, scale, width);
+    },
+  );
+  const commitStash = useEffectEvent(
+    (side: StashSide, corner: FloatCorner, y: number, height: number) => {
+      pendingReconcileRef.current = false;
+      lastCommittedTargetRef.current = null;
+      input.onCommitStash(side, corner, y, height);
+    },
+  );
+  const finishInteraction = useEffectEvent((didCommit: boolean) => {
     interactingRef.current = false;
-    input.onCommitCornerAndSize(corner, width);
+    input.onMarkInteracting(false);
+    const shouldReconcile = pendingReconcileRef.current || !didCommit;
+    pendingReconcileRef.current = false;
+    if (!shouldReconcile) return;
+    const latest = latestTargetRef.current;
+    if (latest.mode !== "pip" || latest.suppressed) return;
+    lastCommittedTargetRef.current = null;
+    if (latest.reduceMotion) {
+      pipX.set(latest.restingCornerPos.x);
+      pipY.set(latest.restingCornerPos.y);
+      pipW.set(latest.pipSize.width);
+      pipH.set(latest.pipSize.height);
+    } else {
+      pipX.set(withSpring(latest.restingCornerPos.x, BOUNDS_SPRING));
+      pipY.set(withSpring(latest.restingCornerPos.y, BOUNDS_SPRING));
+      pipW.set(withSpring(latest.pipSize.width, BOUNDS_SPRING));
+      pipH.set(withSpring(latest.pipSize.height, BOUNDS_SPRING));
+    }
   });
-  const commitStash = useEffectEvent((side: StashSide, y: number, height: number) => {
-    interactingRef.current = false;
-    input.onCommitStash(side, y, height);
+  const notifyLimitHit = useEffectEvent((limit: "min" | "max") => {
+    input.onLimitHit?.(limit);
   });
   const toggleControls = useEffectEvent(() => input.onToggleControls());
   const doubleTapSize = useEffectEvent(() => input.onDoubleTapSize());
 
-  const [gestures] = useState(() => {
-    const pan = createPanGesture()
-      .minDistance(6)
+  const [gestures] = useState<DeviceFloatGestures>(() => {
+    const resize = createPanGesture()
+      .minDistance(4)
       .maxPointers(1)
       .onTouchesDown((_event, manager) => {
         if (!layoutSv.value.isPip) manager.fail();
       })
       .onStart(() => {
+        if (
+          !layoutSv.value.isPip ||
+          (activeGestureSv.value !== GESTURE_NONE && activeGestureSv.value !== GESTURE_RESIZE)
+        ) {
+          return;
+        }
+        activeGestureSv.value = GESTURE_RESIZE;
+        resizeLimitSv.value = 0;
+        cancelAnimation(pipX);
+        cancelAnimation(pipY);
+        cancelAnimation(pipW);
+        cancelAnimation(pipH);
+        resizeStart.set({
+          x: pipX.value,
+          y: pipY.value,
+          width: pipW.value,
+          height: pipH.value,
+          handleCorner: layoutSv.value.handleCorner,
+        });
+        runOnJS(markInteracting)(true);
+      })
+      .onUpdate((event) => {
+        if (activeGestureSv.value !== GESTURE_RESIZE) return;
+        const layout = layoutSv.value;
+        const start = resizeStart.value;
+        const next = computeCornerResizeFrame({
+          handleCorner: start.handleCorner,
+          startRect: {
+            x: start.x,
+            y: start.y,
+            width: start.width,
+            height: start.height,
+          },
+          translationX: event.translationX,
+          translationY: event.translationY,
+          aspect: layout.aspect,
+          limits: layout.limits,
+          bounds: layout.bounds,
+        });
+        pipX.set(next.x);
+        pipY.set(next.y);
+        pipW.set(next.width);
+        pipH.set(next.height);
+        const nextLimit: 0 | -1 | 1 =
+          next.limitHit === "min" ? -1 : next.limitHit === "max" ? 1 : 0;
+        if (nextLimit !== 0 && resizeLimitSv.value !== nextLimit) {
+          resizeLimitSv.value = nextLimit;
+          runOnJS(notifyLimitHit)(nextLimit === -1 ? "min" : "max");
+        } else if (nextLimit === 0 && resizeLimitSv.value !== 0) {
+          resizeLimitSv.value = 0;
+        }
+      })
+      .onEnd((_event, success) => {
+        if (activeGestureSv.value !== GESTURE_RESIZE) return;
+        if (!success) return;
+        const layout = layoutSv.value;
+        const clamped = clampFloatSize(pipW.value, layout.aspect, layout.limits);
+        const nextScale = scaleFromWidth(clamped.width, layout.limits);
+        const target = computeCornerPosition(layout.corner, clamped, layout.bounds);
+        if (layout.reduceMotion) {
+          pipW.set(clamped.width);
+          pipH.set(clamped.height);
+          pipX.set(target.x);
+          pipY.set(target.y);
+        } else {
+          pipW.set(withSpring(clamped.width, SNAP_SPRING));
+          pipH.set(withSpring(clamped.height, SNAP_SPRING));
+          pipX.set(withSpring(target.x, SNAP_SPRING));
+          pipY.set(withSpring(target.y, SNAP_SPRING));
+        }
+        runOnJS(commitResize)(
+          layout.corner,
+          nextScale,
+          clamped.width,
+          target.x,
+          target.y,
+          clamped.height,
+        );
+      })
+      .onFinalize((_event, success) => {
+        if (activeGestureSv.value === GESTURE_RESIZE) {
+          activeGestureSv.value = GESTURE_NONE;
+          resizeLimitSv.value = 0;
+          runOnJS(finishInteraction)(Boolean(success));
+        }
+      });
+
+    const pan = createPanGesture()
+      .minDistance(10)
+      .maxPointers(1)
+      .requireExternalGestureToFail(resize)
+      .onTouchesDown((_event, manager) => {
+        if (!layoutSv.value.isPip) manager.fail();
+      })
+      .onStart(() => {
+        if (
+          !layoutSv.value.isPip ||
+          (activeGestureSv.value !== GESTURE_NONE && activeGestureSv.value !== GESTURE_PAN)
+        ) {
+          return;
+        }
+        activeGestureSv.value = GESTURE_PAN;
         cancelAnimation(pipX);
         cancelAnimation(pipY);
         panStart.set({ x: pipX.value, y: pipY.value });
         runOnJS(markInteracting)(true);
       })
       .onUpdate((event) => {
-        pipX.set(panStart.value.x + event.translationX);
-        pipY.set(panStart.value.y + event.translationY);
-      })
-      .onEnd((event) => {
+        if (activeGestureSv.value !== GESTURE_PAN) return;
         const layout = layoutSv.value;
+        const next = computePanPosition({
+          rawX: panStart.value.x + event.translationX,
+          rawY: panStart.value.y + event.translationY,
+          size: { width: pipW.value, height: pipH.value },
+          bounds: layout.bounds,
+        });
+        pipX.set(next.x);
+        pipY.set(next.y);
+      })
+      .onEnd((event, success) => {
+        if (activeGestureSv.value !== GESTURE_PAN) return;
+        const layout = layoutSv.value;
+        const clamped = clampFloatSize(pipW.value, layout.aspect, layout.limits);
         const currentX = pipX.value;
         const currentY = pipY.value;
-        const currentW = pipW.value;
-        const currentH = pipH.value;
-        const stash = shouldStashFloat({
-          x: currentX,
-          width: currentW,
-          velocityX: event.velocityX,
-          screenWidth: layout.screenWidth,
-        });
-        if (stash !== null) {
-          const offX = stash === "left" ? -currentW : layout.screenWidth;
-          pipX.set(
-            layout.reduceMotion
-              ? offX
-              : withSpring(offX, { ...SNAP_SPRING, velocity: event.velocityX }),
-          );
-          runOnJS(commitStash)(stash, currentY, currentH);
+        if (!success) {
+          const fallback = computeCornerPosition(layout.corner, clamped, layout.bounds);
+          if (layout.reduceMotion) {
+            pipW.set(clamped.width);
+            pipH.set(clamped.height);
+            pipX.set(fallback.x);
+            pipY.set(fallback.y);
+          } else {
+            pipW.set(withSpring(clamped.width, SNAP_SPRING));
+            pipH.set(withSpring(clamped.height, SNAP_SPRING));
+            pipX.set(withSpring(fallback.x, SNAP_SPRING));
+            pipY.set(withSpring(fallback.y, SNAP_SPRING));
+          }
           return;
         }
+        const stash = shouldStashFloat({
+          x: currentX,
+          width: clamped.width,
+          velocityX: event.velocityX,
+          velocityY: event.velocityY,
+          bounds: layout.bounds,
+        });
+        if (stash !== null) {
+          const nextCorner = resolveStashCorner(stash, currentY, clamped.height, layout.bounds);
+          runOnJS(commitStash)(stash, nextCorner, currentY, clamped.height);
+          return;
+        }
+        const vx = Math.max(-MAX_SNAP_VELOCITY, Math.min(MAX_SNAP_VELOCITY, event.velocityX));
+        const vy = Math.max(-MAX_SNAP_VELOCITY, Math.min(MAX_SNAP_VELOCITY, event.velocityY));
         const nextCorner = resolveNearestCorner(
           { x: currentX, y: currentY },
-          { x: event.velocityX, y: event.velocityY },
-          { width: currentW, height: currentH },
+          { x: vx, y: vy },
+          clamped,
           layout.bounds,
+          layout.corner,
         );
-        const target = computeCornerPosition(
-          nextCorner,
-          { width: currentW, height: currentH },
-          layout.bounds,
-        );
+        const target = computeCornerPosition(nextCorner, clamped, layout.bounds);
         if (layout.reduceMotion) {
+          pipW.set(clamped.width);
+          pipH.set(clamped.height);
           pipX.set(target.x);
           pipY.set(target.y);
         } else {
-          pipX.set(withSpring(target.x, { ...SNAP_SPRING, velocity: event.velocityX }));
-          pipY.set(withSpring(target.y, { ...SNAP_SPRING, velocity: event.velocityY }));
+          pipW.set(withSpring(clamped.width, SNAP_SPRING));
+          pipH.set(withSpring(clamped.height, SNAP_SPRING));
+          pipX.set(withSpring(target.x, { ...SNAP_SPRING, velocity: vx }));
+          pipY.set(withSpring(target.y, { ...SNAP_SPRING, velocity: vy }));
         }
-        runOnJS(commitCornerAndSize)(nextCorner, currentW);
+        runOnJS(commitCorner)(nextCorner, target.x, target.y, clamped.width, clamped.height);
+      })
+      .onFinalize((_event, success) => {
+        if (activeGestureSv.value === GESTURE_PAN) {
+          activeGestureSv.value = GESTURE_NONE;
+          runOnJS(finishInteraction)(Boolean(success));
+        }
       });
 
     const pinch = createPinchGesture()
+      .requireExternalGestureToFail(resize)
       .onTouchesDown((_event, manager) => {
         if (!layoutSv.value.isPip) manager.fail();
       })
-      .onStart(() => {
+      .onStart((event) => {
+        if (
+          !layoutSv.value.isPip ||
+          (activeGestureSv.value !== GESTURE_NONE && activeGestureSv.value !== GESTURE_PINCH)
+        ) {
+          return;
+        }
+        activeGestureSv.value = GESTURE_PINCH;
         cancelAnimation(pipW);
         cancelAnimation(pipH);
         cancelAnimation(pipX);
         cancelAnimation(pipY);
-        pinchStart.set({ w: pipW.value, x: pipX.value, y: pipY.value });
+        const startW = Math.max(1, pipW.value);
+        const startH = Math.max(1, pipH.value);
+        const ax = Math.max(0, Math.min(1, event.focalX / startW));
+        const ay = Math.max(0, Math.min(1, event.focalY / startH));
+        pinchStart.set({ w: startW, h: startH, x: pipX.value, y: pipY.value, ax, ay });
         runOnJS(markInteracting)(true);
       })
       .onUpdate((event) => {
+        if (activeGestureSv.value !== GESTURE_PINCH) return;
+        if (event.numberOfPointers < 2) return;
         const layout = layoutSv.value;
         const start = pinchStart.value;
-        const nextW = computeRubberBandWidth(start.w * event.scale, layout.limits);
-        const startH = start.w / layout.aspect;
+        const availW = Math.max(1, layout.bounds.right - layout.bounds.left);
+        const availH = Math.max(1, layout.bounds.bottom - layout.bounds.top);
+        const maxBoundsW = Math.max(1, Math.min(availW, availH * layout.aspect));
+        const nextW = Math.max(
+          1,
+          Math.min(computeRubberBandWidth(start.w * event.scale, layout.limits), maxBoundsW),
+        );
         const nextH = nextW / layout.aspect;
-        const ratio = start.w > 0 ? nextW / start.w : 1;
-        const focalX = Math.max(0, Math.min(start.w, event.focalX));
-        const focalY = Math.max(0, Math.min(startH, event.focalY));
+        const rawX = start.x + start.ax * (start.w - nextW);
+        const rawY = start.y + start.ay * (start.h - nextH);
+        const maxX = Math.max(layout.bounds.left, layout.bounds.right - nextW);
+        const maxY = Math.max(layout.bounds.top, layout.bounds.bottom - nextH);
         pipW.set(nextW);
         pipH.set(nextH);
-        pipX.set(start.x + focalX * (1 - ratio));
-        pipY.set(start.y + focalY * (1 - ratio));
+        pipX.set(Math.max(layout.bounds.left, Math.min(maxX, rawX)));
+        pipY.set(Math.max(layout.bounds.top, Math.min(maxY, rawY)));
       })
-      .onEnd(() => {
+      .onEnd((_event, success) => {
+        if (activeGestureSv.value !== GESTURE_PINCH) return;
+        if (!success) return;
         const layout = layoutSv.value;
         const clamped = clampFloatSize(pipW.value, layout.aspect, layout.limits);
+        const nextScale = scaleFromWidth(clamped.width, layout.limits);
         const nextCorner = resolveNearestCorner(
           { x: pipX.value, y: pipY.value },
           { x: 0, y: 0 },
           clamped,
           layout.bounds,
+          layout.corner,
         );
         const target = computeCornerPosition(nextCorner, clamped, layout.bounds);
         if (layout.reduceMotion) {
@@ -358,23 +733,51 @@ export function useDeviceFloatMotion(input: {
           pipX.set(withSpring(target.x, SNAP_SPRING));
           pipY.set(withSpring(target.y, SNAP_SPRING));
         }
-        runOnJS(commitCornerAndSize)(nextCorner, clamped.width);
+        runOnJS(commitResize)(
+          nextCorner,
+          nextScale,
+          clamped.width,
+          target.x,
+          target.y,
+          clamped.height,
+        );
+      })
+      .onFinalize((_event, success) => {
+        if (activeGestureSv.value === GESTURE_PINCH) {
+          activeGestureSv.value = GESTURE_NONE;
+          runOnJS(finishInteraction)(Boolean(success));
+        }
       });
 
     const doubleTap = createTapGesture()
       .numberOfTaps(2)
       .maxDuration(250)
-      .onEnd(() => {
-        runOnJS(doubleTapSize)();
+      .maxDelay(200)
+      .maxDistance(10)
+      .onTouchesDown((_event, manager) => {
+        if (!layoutSv.value.isPip) manager.fail();
+      })
+      .onEnd((_event, success) => {
+        if (success && layoutSv.value.isPip && activeGestureSv.value === GESTURE_NONE) {
+          runOnJS(doubleTapSize)();
+        }
       });
     const singleTap = createTapGesture()
       .numberOfTaps(1)
-      .onEnd(() => {
-        runOnJS(toggleControls)();
+      .maxDistance(10)
+      .onTouchesDown((_event, manager) => {
+        if (!layoutSv.value.isPip) manager.fail();
+      })
+      .onEnd((_event, success) => {
+        if (success && layoutSv.value.isPip && activeGestureSv.value === GESTURE_NONE) {
+          runOnJS(toggleControls)();
+        }
       });
+
     return {
-      dragPinch: combineSimultaneousGestures(pan, pinch),
+      dragPinch: combineRaceGestures(pinch, pan),
       tap: combineExclusiveGestures(doubleTap, singleTap),
+      resize,
     };
   });
 
@@ -391,14 +794,42 @@ export function useDeviceFloatMotion(input: {
       progress: fullProgress.value,
     });
     return {
-      left: frame.clipX,
-      top: frame.clipY,
       width: frame.clipWidth,
       height: frame.clipHeight,
       borderRadius: frame.borderRadius,
-      borderWidth: layout.isFull ? 0 : 1,
       opacity: windowOpacity.value,
-      transform: [{ scale: windowScale.value }],
+      transform: [
+        { translateX: frame.clipX },
+        { translateY: frame.clipY },
+        { scale: windowScale.value },
+      ],
+    };
+  });
+
+  const innerFrameStyle = useAnimatedStyle(() => {
+    const layout = layoutSv.value;
+    const frame = computeInterpolatedFloatFrame({
+      pipRect: { x: pipX.value, y: pipY.value, width: pipW.value, height: pipH.value },
+      fullVideoRect: layout.fullVideoRect,
+      containRect: layout.containRect,
+      progress: fullProgress.value,
+    });
+    return {
+      borderRadius: frame.borderRadius,
+    };
+  });
+
+  const borderStyle = useAnimatedStyle(() => {
+    const layout = layoutSv.value;
+    const frame = computeInterpolatedFloatFrame({
+      pipRect: { x: pipX.value, y: pipY.value, width: pipW.value, height: pipH.value },
+      fullVideoRect: layout.fullVideoRect,
+      containRect: layout.containRect,
+      progress: fullProgress.value,
+    });
+    return {
+      borderRadius: frame.borderRadius,
+      opacity: Math.max(0, Math.min(1, 1 - fullProgress.value)),
     };
   });
 
@@ -419,5 +850,22 @@ export function useDeviceFloatMotion(input: {
     };
   });
 
-  return { gestures, backdropStyle, frameStyle, webViewTransformStyle };
+  const resizeHandleStyle = useAnimatedStyle(() => {
+    const isResizing = activeGestureSv.value === GESTURE_RESIZE;
+    const layout = layoutSv.value;
+    return {
+      opacity: isResizing ? 1 : layout.controlsVisible ? 0.92 : 0.55,
+      transform: [{ scale: isResizing ? 1.12 : 1 }],
+    };
+  });
+
+  return {
+    gestures,
+    backdropStyle,
+    frameStyle,
+    innerFrameStyle,
+    borderStyle,
+    webViewTransformStyle,
+    resizeHandleStyle,
+  };
 }

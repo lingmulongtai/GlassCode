@@ -269,6 +269,52 @@ describe("mobile voice preferences persistence", () => {
     }),
   );
 
+  it.effect("persists and sanitizes deviceFloat corner, normalized scales, and legacy width", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({
+        deviceFloat: { corner: "bottom-left" },
+      });
+      expect(yield* store.load).toEqual({
+        deviceFloat: { corner: "bottom-left" },
+      });
+
+      yield* store.savePatch({
+        deviceFloat: { corner: "top-right", portraitScale: 0.52, landscapeScale: 0.95 },
+      });
+      expect(yield* store.load).toEqual({
+        deviceFloat: { corner: "top-right", portraitScale: 0.52, landscapeScale: 0.95 },
+      });
+
+      const clampedStore = yield* makeStore(
+        JSON.stringify({
+          deviceFloat: {
+            corner: "bottom-right",
+            width: 24,
+            portraitScale: -0.5,
+            landscapeScale: 1.75,
+          },
+        }),
+      );
+      expect(yield* clampedStore.load).toEqual({
+        deviceFloat: {
+          corner: "bottom-right",
+          width: 40,
+          portraitScale: 0,
+          landscapeScale: 1,
+        },
+      });
+
+      const invalidCornerStore = yield* makeStore(
+        JSON.stringify({
+          deviceFloat: { corner: "center", portraitScale: 0.5 },
+          baseFontSize: 16,
+        }),
+      );
+      expect(yield* invalidCornerStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
+
   it.effect("persists and sanitizes composerEffortColorsEnabled and effortColors", () =>
     Effect.gen(function* () {
       const store = yield* makeStore();

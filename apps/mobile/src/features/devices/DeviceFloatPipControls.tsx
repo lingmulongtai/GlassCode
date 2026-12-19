@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
-import { useEffect } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { useEffect, useMemo } from "react";
+import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   Easing,
@@ -16,12 +16,23 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { DeviceStreamStateSnapshot } from "./DeviceStreamWebView";
-import { STASH_TAB_HEIGHT, STASH_TAB_WIDTH, type StashSide } from "./deviceFloatLayout";
+import {
+  STASH_TAB_HEIGHT,
+  STASH_TAB_WIDTH,
+  type FloatCorner,
+  type StashSide,
+} from "./deviceFloatLayout";
 
 const PIP_DIM_COLOR = "rgba(0, 0, 0, 0.45)";
 const PIP_BUTTON_FILL = "rgba(0, 0, 0, 0.55)";
 const PIP_ACTION_FILL = "rgba(255, 255, 255, 0.24)";
 const PIP_BORDER_COLOR = "rgba(255, 255, 255, 0.18)";
+const RESIZE_HANDLE_STROKE_COLOR = "rgba(255, 255, 255, 0.92)";
+const RESIZE_HANDLE_HALO_COLOR = "rgba(0, 0, 0, 0.36)";
+const RESIZE_HANDLE_HIT_SIZE = 44;
+const RESIZE_HANDLE_ARC_SIZE = 18;
+const RESIZE_HANDLE_RADIUS = 11;
+const COMPACT_HEIGHT_THRESHOLD = 96;
 
 function createPanGesture() {
   return Gesture.Pan();
@@ -61,19 +72,156 @@ function PipActionButton(props: {
   );
 }
 
-export function DeviceFloatPipControls(props: {
+export interface DeviceFloatResizeHandleProps {
+  readonly corner: FloatCorner;
+  readonly gesture: ReturnType<typeof Gesture.Pan>;
+  readonly animatedStyle?: ReturnType<typeof useAnimatedStyle>;
+}
+
+function cornerHitContainerStyle(corner: FloatCorner): ViewStyle {
+  switch (corner) {
+    case "bottom-left":
+      return {
+        left: 0,
+        bottom: 0,
+        alignItems: "flex-start",
+        justifyContent: "flex-end",
+        paddingLeft: 4,
+        paddingBottom: 4,
+      };
+    case "bottom-right":
+      return {
+        right: 0,
+        bottom: 0,
+        alignItems: "flex-end",
+        justifyContent: "flex-end",
+        paddingRight: 4,
+        paddingBottom: 4,
+      };
+    case "top-left":
+      return {
+        left: 0,
+        top: 0,
+        alignItems: "flex-start",
+        justifyContent: "flex-start",
+        paddingLeft: 4,
+        paddingTop: 4,
+      };
+    case "top-right":
+      return {
+        right: 0,
+        top: 0,
+        alignItems: "flex-end",
+        justifyContent: "flex-start",
+        paddingRight: 4,
+        paddingTop: 4,
+      };
+  }
+}
+
+function cornerArcBorderStyle(corner: FloatCorner, strokeWidth: number, radius: number): ViewStyle {
+  switch (corner) {
+    case "bottom-left":
+      return {
+        borderTopWidth: 0,
+        borderRightWidth: 0,
+        borderBottomWidth: strokeWidth,
+        borderLeftWidth: strokeWidth,
+        borderBottomLeftRadius: radius,
+      };
+    case "bottom-right":
+      return {
+        borderTopWidth: 0,
+        borderLeftWidth: 0,
+        borderBottomWidth: strokeWidth,
+        borderRightWidth: strokeWidth,
+        borderBottomRightRadius: radius,
+      };
+    case "top-left":
+      return {
+        borderBottomWidth: 0,
+        borderRightWidth: 0,
+        borderTopWidth: strokeWidth,
+        borderLeftWidth: strokeWidth,
+        borderTopLeftRadius: radius,
+      };
+    case "top-right":
+      return {
+        borderBottomWidth: 0,
+        borderLeftWidth: 0,
+        borderTopWidth: strokeWidth,
+        borderRightWidth: strokeWidth,
+        borderTopRightRadius: radius,
+      };
+  }
+}
+
+export function DeviceFloatResizeHandle(props: DeviceFloatResizeHandleProps) {
+  return (
+    <GestureDetector gesture={props.gesture}>
+      <Animated.View
+        testID="pip-resize-handle"
+        collapsable={false}
+        style={[
+          {
+            position: "absolute",
+            width: RESIZE_HANDLE_HIT_SIZE,
+            height: RESIZE_HANDLE_HIT_SIZE,
+            ...cornerHitContainerStyle(props.corner),
+          },
+          props.animatedStyle,
+        ]}
+      >
+        <View
+          pointerEvents="none"
+          style={{
+            width: RESIZE_HANDLE_ARC_SIZE,
+            height: RESIZE_HANDLE_ARC_SIZE,
+            borderColor: RESIZE_HANDLE_HALO_COLOR,
+            ...cornerArcBorderStyle(props.corner, 5, RESIZE_HANDLE_RADIUS + 1),
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <View
+            style={{
+              position: "absolute",
+              width: RESIZE_HANDLE_ARC_SIZE - 2,
+              height: RESIZE_HANDLE_ARC_SIZE - 2,
+              borderColor: RESIZE_HANDLE_STROKE_COLOR,
+              ...cornerArcBorderStyle(props.corner, 2.75, RESIZE_HANDLE_RADIUS),
+            }}
+          />
+        </View>
+      </Animated.View>
+    </GestureDetector>
+  );
+}
+
+export interface DeviceFloatPipControlsProps {
   readonly visible: boolean;
   readonly reduceMotion: boolean;
   readonly windowWidth: number;
+  readonly windowHeight: number;
   readonly side: StashSide;
   readonly deviceCount: number;
   readonly streamState: DeviceStreamStateSnapshot;
+  readonly resizeHandleCorner?: FloatCorner;
+  readonly resizeGesture?: ReturnType<typeof Gesture.Pan>;
+  readonly resizeHandleStyle?: ReturnType<typeof useAnimatedStyle>;
+  readonly closeLabel?: string;
+  readonly maximizeLabel?: string;
+  readonly stashLabel?: string;
+  readonly nextLabel?: string;
+  readonly retryLabel?: string;
   readonly onClose: () => void;
   readonly onMaximize: () => void;
   readonly onStash: () => void;
-  readonly onNextDevice: () => void;
+  readonly onNextDevice?: () => void;
   readonly onRetry: () => void;
-}) {
+}
+
+export function DeviceFloatPipControls(props: DeviceFloatPipControlsProps) {
   const gt = useGT();
   const { themeVariables } = useAppearancePreferences();
   const opacity = useSharedValue(props.visible ? 1 : 0);
@@ -93,13 +241,27 @@ export function DeviceFloatPipControls(props: {
     opacity: opacity.value,
   }));
 
-  const buttonSize = props.windowWidth < 112 ? 28 : 32;
-  const inset = props.windowWidth < 112 ? 5 : 8;
+  const isCompactHeight = props.windowHeight < COMPACT_HEIGHT_THRESHOLD;
+  const buttonSize = isCompactHeight
+    ? props.windowWidth < 160
+      ? 26
+      : 28
+    : props.windowWidth < 112 || props.windowHeight < 120
+      ? 28
+      : 32;
+  const inset = props.windowWidth < 112 || props.windowHeight < 120 ? 5 : 8;
   const isFirstLoading =
     !props.streamState.hasShownFrame && props.streamState.status === "connecting";
   const isReconnecting =
     props.streamState.hasShownFrame && props.streamState.status === "connecting";
   const isError = props.streamState.status === "error";
+  const showNextButton = props.deviceCount > 1 && props.onNextDevice !== undefined;
+
+  const closeLabel = props.closeLabel ?? gt("Close small window");
+  const maximizeLabel = props.maximizeLabel ?? gt("Show device full screen");
+  const stashLabel = props.stashLabel ?? gt("Minimize to edge");
+  const nextLabel = props.nextLabel ?? gt("Next device");
+  const retryLabel = props.retryLabel ?? gt("Reconnect");
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -139,7 +301,7 @@ export function DeviceFloatPipControls(props: {
           </AppText>
           <PipActionButton
             icon="arrow.clockwise"
-            accessibilityLabel={gt("Reconnect")}
+            accessibilityLabel={retryLabel}
             size={buttonSize}
             disabled={false}
             onPress={props.onRetry}
@@ -164,112 +326,175 @@ export function DeviceFloatPipControls(props: {
         </View>
       ) : null}
 
+      {props.resizeHandleCorner !== undefined && props.resizeGesture !== undefined ? (
+        <DeviceFloatResizeHandle
+          corner={props.resizeHandleCorner}
+          gesture={props.resizeGesture}
+          animatedStyle={props.resizeHandleStyle}
+        />
+      ) : null}
+
       <Animated.View
         pointerEvents={props.visible ? "box-none" : "none"}
         accessibilityElementsHidden={!props.visible}
         importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
         style={[StyleSheet.absoluteFill, { backgroundColor: PIP_DIM_COLOR }, controlsStyle]}
       >
-        <View
-          pointerEvents="box-none"
-          style={{
-            position: "absolute",
-            top: inset,
-            left: inset,
-            right: inset,
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
-          <PipActionButton
-            icon="xmark"
-            accessibilityLabel={gt("Close small window")}
-            size={buttonSize}
-            disabled={!props.visible}
-            onPress={props.onClose}
-          />
-          <PipActionButton
-            icon="arrow.up.left.and.arrow.down.right"
-            accessibilityLabel={gt("Show device full screen")}
-            size={buttonSize}
-            disabled={!props.visible}
-            onPress={props.onMaximize}
-          />
-        </View>
-        <View
-          pointerEvents="box-none"
-          style={{
-            position: "absolute",
-            bottom: inset,
-            left: inset,
-            right: inset,
-            flexDirection: "row",
-            justifyContent: "center",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          <PipActionButton
-            icon={props.side === "left" ? "chevron.left" : "chevron.right"}
-            accessibilityLabel={gt("Minimize to edge")}
-            size={buttonSize}
-            disabled={!props.visible}
-            onPress={props.onStash}
-          />
-          {props.deviceCount > 1 ? (
+        {isCompactHeight ? (
+          <View
+            testID="pip-controls-compact-row"
+            pointerEvents="box-none"
+            style={{
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: props.windowWidth < 160 ? 6 : 10,
+              paddingHorizontal: 6,
+            }}
+          >
             <PipActionButton
-              icon="arrow.left.arrow.right"
-              accessibilityLabel={gt("Next device")}
+              icon="xmark"
+              accessibilityLabel={closeLabel}
               size={buttonSize}
               disabled={!props.visible}
-              onPress={props.onNextDevice}
+              onPress={props.onClose}
             />
-          ) : null}
-        </View>
+            <PipActionButton
+              icon={props.side === "left" ? "chevron.left" : "chevron.right"}
+              accessibilityLabel={stashLabel}
+              size={buttonSize}
+              disabled={!props.visible}
+              onPress={props.onStash}
+            />
+            {showNextButton ? (
+              <PipActionButton
+                icon="arrow.left.arrow.right"
+                accessibilityLabel={nextLabel}
+                size={buttonSize}
+                disabled={!props.visible}
+                onPress={() => props.onNextDevice?.()}
+              />
+            ) : null}
+            <PipActionButton
+              icon="arrow.up.left.and.arrow.down.right"
+              accessibilityLabel={maximizeLabel}
+              size={buttonSize}
+              disabled={!props.visible}
+              onPress={props.onMaximize}
+            />
+          </View>
+        ) : (
+          <>
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: "absolute",
+                top: inset,
+                left: inset,
+                right: inset,
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <PipActionButton
+                icon="xmark"
+                accessibilityLabel={closeLabel}
+                size={buttonSize}
+                disabled={!props.visible}
+                onPress={props.onClose}
+              />
+              <PipActionButton
+                icon="arrow.up.left.and.arrow.down.right"
+                accessibilityLabel={maximizeLabel}
+                size={buttonSize}
+                disabled={!props.visible}
+                onPress={props.onMaximize}
+              />
+            </View>
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: "absolute",
+                bottom: inset,
+                left: inset,
+                right: inset,
+                flexDirection: "row",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <PipActionButton
+                icon={props.side === "left" ? "chevron.left" : "chevron.right"}
+                accessibilityLabel={stashLabel}
+                size={buttonSize}
+                disabled={!props.visible}
+                onPress={props.onStash}
+              />
+              {showNextButton ? (
+                <PipActionButton
+                  icon="arrow.left.arrow.right"
+                  accessibilityLabel={nextLabel}
+                  size={buttonSize}
+                  disabled={!props.visible}
+                  onPress={() => props.onNextDevice?.()}
+                />
+              ) : null}
+            </View>
+          </>
+        )}
       </Animated.View>
     </View>
   );
 }
 
-export function DeviceFloatStashTab(props: {
+export interface DeviceFloatStashTabProps {
   readonly side: StashSide;
   readonly top: number;
   readonly deviceName: string;
+  readonly accessibilityLabel?: string;
+  readonly leftInset?: number;
+  readonly rightInset?: number;
   readonly onUnstash: () => void;
-}) {
+}
+
+export function DeviceFloatStashTab(props: DeviceFloatStashTabProps) {
   const gt = useGT();
   const { themeVariables } = useAppearancePreferences();
   const dragX = useSharedValue(0);
+  const isLeft = props.side === "left";
 
-  const notifyUnstash = () => {
-    props.onUnstash();
-  };
-
-  const pan = createPanGesture()
-    .activeOffsetX(props.side === "left" ? 6 : -6)
-    .failOffsetX(props.side === "left" ? -6 : 6)
-    .onUpdate((event) => {
-      const inward = props.side === "left" ? event.translationX : -event.translationX;
-      dragX.set(Math.max(0, Math.min(36, inward)));
-    })
-    .onEnd((event) => {
-      const inward = props.side === "left" ? event.translationX : -event.translationX;
-      const inwardVelocity = props.side === "left" ? event.velocityX : -event.velocityX;
-      dragX.set(withTiming(0, { duration: 120 }));
-      if (inward > 18 || inwardVelocity > 300) {
-        runOnJS(notifyUnstash)();
-      }
-    })
-    .onFinalize(() => {
-      dragX.set(0);
-    });
+  const { onUnstash } = props;
+  const pan = useMemo(
+    () =>
+      createPanGesture()
+        .activeOffsetX(isLeft ? 6 : -6)
+        .failOffsetX(isLeft ? -6 : 6)
+        .onUpdate((event) => {
+          const inward = isLeft ? event.translationX : -event.translationX;
+          dragX.set(Math.max(0, Math.min(36, inward)));
+        })
+        .onEnd((event) => {
+          const inward = isLeft ? event.translationX : -event.translationX;
+          const inwardVelocity = isLeft ? event.velocityX : -event.velocityX;
+          dragX.set(withTiming(0, { duration: 120 }));
+          if (inward > 18 || inwardVelocity > 300) {
+            runOnJS(onUnstash)();
+          }
+        })
+        .onFinalize(() => {
+          dragX.set(0);
+        }),
+    [dragX, isLeft, onUnstash],
+  );
 
   const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: props.side === "left" ? dragX.value : -dragX.value }],
+    transform: [{ translateX: isLeft ? dragX.value : -dragX.value }],
   }));
 
-  const isLeft = props.side === "left";
+  const edgeInset = isLeft ? Math.max(0, props.leftInset ?? 0) : Math.max(0, props.rightInset ?? 0);
 
   return (
     <GestureDetector gesture={pan}>
@@ -278,7 +503,7 @@ export function DeviceFloatStashTab(props: {
           {
             position: "absolute",
             top: props.top,
-            ...(isLeft ? { left: 0 } : { right: 0 }),
+            ...(isLeft ? { left: edgeInset } : { right: edgeInset }),
             width: 44,
             height: STASH_TAB_HEIGHT,
             alignItems: isLeft ? "flex-start" : "flex-end",
@@ -289,7 +514,10 @@ export function DeviceFloatStashTab(props: {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Show {device} small window", { device: props.deviceName })}
+          accessibilityLabel={
+            props.accessibilityLabel ??
+            gt("Show {device} small window", { device: props.deviceName })
+          }
           onPress={props.onUnstash}
           style={{
             width: 44,

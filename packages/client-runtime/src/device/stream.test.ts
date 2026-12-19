@@ -1232,6 +1232,11 @@ describe("WebRTC device streams", () => {
     expect(image.src).toBe(mjpegUrl);
     expect(peers.every((peer) => peer.close.mock.calls.length > 0)).toBe(true);
     imageReady();
+    expect(events.onScreen).toHaveBeenCalledWith({
+      width: 400,
+      height: 800,
+      orientation: "portrait",
+    });
     expect(events.onStatus).toHaveBeenLastCalledWith("streaming", undefined);
     const attempts = peers.length;
     await vi.advanceTimersByTimeAsync(30_000);
@@ -1288,6 +1293,64 @@ describe("WebRTC device streams", () => {
     image.dispatchEvent(new Event("load"));
     expect(events.onStatus).toHaveBeenLastCalledWith("streaming", undefined);
     client.stop();
+  });
+
+  it("emits onScreen from MJPEG natural dimensions only when no control screen config arrived yet", async () => {
+    const { client, events, fetch, image } = setup("ios", null);
+    fetch.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes("/webrtc/offer")
+          ? new Response(null, { status: 404 })
+          : Response.json({ serial: "sim" }),
+      ),
+    );
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.onMjpegFallback).toHaveBeenCalledWith(mjpegUrl);
+
+    image.naturalWidth = 1920;
+    image.naturalHeight = 1080;
+    image.dispatchEvent(new Event("load"));
+    expect(events.onScreen).toHaveBeenCalledTimes(1);
+    expect(events.onScreen).toHaveBeenCalledWith({
+      width: 1920,
+      height: 1080,
+      orientation: "landscape_left",
+    });
+
+    // Subsequent loads after screen is known do not overwrite or spam onScreen
+    events.onScreen.mockClear();
+    image.naturalWidth = 800;
+    image.naturalHeight = 600;
+    image.dispatchEvent(new Event("load"));
+    expect(events.onScreen).not.toHaveBeenCalled();
+
+    // Control socket screen config still takes precedence when arriving before MJPEG load
+    client.stop();
+    const next = setup("ios", null);
+    next.fetch.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes("/webrtc/offer")
+          ? new Response(null, { status: 404 })
+          : Response.json({ serial: "sim" }),
+      ),
+    );
+    next.client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const configBytes = new TextEncoder().encode(
+      JSON.stringify({ width: 1179, height: 2556, orientation: "portrait" }),
+    );
+    const packet = new Uint8Array(1 + configBytes.length);
+    packet[0] = 0x82;
+    packet.set(configBytes, 1);
+    next.sockets[0]!.onmessage?.({ data: packet.buffer } as unknown as { data: string });
+    next.events.onScreen.mockClear();
+
+    next.image.naturalWidth = 500;
+    next.image.naturalHeight = 1000;
+    next.image.dispatchEvent(new Event("load"));
+    expect(next.events.onScreen).not.toHaveBeenCalled();
+    next.client.stop();
   });
 
   it("shows the WebRTC canvas again when a restart follows an MJPEG fallback", async () => {

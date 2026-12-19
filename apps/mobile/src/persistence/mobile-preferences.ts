@@ -98,7 +98,12 @@ export type DeviceFloatCorner = "top-left" | "top-right" | "bottom-left" | "bott
 
 export interface DeviceFloatPreference {
   readonly corner: DeviceFloatCorner;
-  readonly width: number;
+  /** Legacy pixel width kept readable for backwards compatibility. */
+  readonly width?: number;
+  /** Normalized 0..1 size scale used when the stream aspect is portrait (< 1). */
+  readonly portraitScale?: number;
+  /** Normalized 0..1 size scale used when the stream aspect is landscape (>= 1). */
+  readonly landscapeScale?: number;
 }
 export type { VoiceFloatPreference, VoiceFloatSide };
 const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
@@ -900,19 +905,29 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.deviceFloat === "object" && parsed.deviceFloat !== null) {
     const rawFloat = parsed.deviceFloat as unknown as Record<string, unknown>;
     const corner = rawFloat.corner;
-    const width = rawFloat.width;
     if (
-      (corner === "top-left" ||
-        corner === "top-right" ||
-        corner === "bottom-left" ||
-        corner === "bottom-right") &&
-      typeof width === "number" &&
-      Number.isFinite(width) &&
-      width > 0
+      corner === "top-left" ||
+      corner === "top-right" ||
+      corner === "bottom-left" ||
+      corner === "bottom-right"
     ) {
+      const sanitizeScale = (value: unknown): number | undefined => {
+        if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+        const clamped = Math.max(0, Math.min(1, value));
+        return Math.round(clamped * 10_000) / 10_000;
+      };
+      const rawWidth = rawFloat.width;
+      const width =
+        typeof rawWidth === "number" && Number.isFinite(rawWidth) && rawWidth > 0
+          ? Math.min(1000, Math.max(40, Math.round(rawWidth)))
+          : undefined;
+      const portraitScale = sanitizeScale(rawFloat.portraitScale);
+      const landscapeScale = sanitizeScale(rawFloat.landscapeScale);
       preferences.deviceFloat = {
         corner,
-        width: Math.min(1000, Math.max(40, Math.round(width))),
+        ...(width !== undefined ? { width } : {}),
+        ...(portraitScale !== undefined ? { portraitScale } : {}),
+        ...(landscapeScale !== undefined ? { landscapeScale } : {}),
       };
     }
   }

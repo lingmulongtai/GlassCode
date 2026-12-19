@@ -1,16 +1,25 @@
 import { EnvironmentId, ThreadId, type DeviceServiceState } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { act, useEffect, type ReactNode } from "react";
+import { act, useEffect, useRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => {
-  type RecordedPanGesture = {
+  type RecordedGesture = {
+    kind: "pan" | "pinch" | "tap";
+    minDistance?: unknown;
+    maxPointers?: unknown;
     activeOffsetX?: unknown;
     failOffsetX?: unknown;
+    numberOfTaps?: unknown;
+    maxDistance?: unknown;
+    maxDelay?: unknown;
+    requiredExternal?: unknown[];
+    handlers: Record<string, (...args: unknown[]) => unknown>;
   };
-  const panGestures: RecordedPanGesture[] = [];
-  const makeGestureChain = (record?: RecordedPanGesture) => {
+  const gestures: RecordedGesture[] = [];
+  const panGestures: RecordedGesture[] = [];
+  const makeGestureChain = (record?: RecordedGesture) => {
     const chain: Record<string, (...args: unknown[]) => unknown> = {};
     for (const method of [
       "enabled",
@@ -20,6 +29,10 @@ const harness = vi.hoisted(() => {
       "failOffsetX",
       "numberOfTaps",
       "maxDuration",
+      "maxDelay",
+      "maxDistance",
+      "requireExternalGestureToFail",
+      "blocksExternalGesture",
       "onTouchesDown",
       "onBegin",
       "onStart",
@@ -28,8 +41,22 @@ const harness = vi.hoisted(() => {
       "onFinalize",
     ]) {
       chain[method] = (...args: unknown[]) => {
-        if (record && (method === "activeOffsetX" || method === "failOffsetX")) {
-          record[method] = args[0];
+        if (record) {
+          if (
+            method === "activeOffsetX" ||
+            method === "failOffsetX" ||
+            method === "minDistance" ||
+            method === "maxPointers" ||
+            method === "numberOfTaps" ||
+            method === "maxDistance" ||
+            method === "maxDelay"
+          ) {
+            record[method] = args[0];
+          } else if (method === "requireExternalGestureToFail") {
+            record.requiredExternal = args;
+          } else if (method.startsWith("on") && typeof args[0] === "function") {
+            record.handlers[method] = args[0] as (...eventArgs: unknown[]) => unknown;
+          }
         }
         return chain;
       };
@@ -39,32 +66,69 @@ const harness = vi.hoisted(() => {
   return {
     focused: true,
     foreground: true,
+    windowDims: { width: 400, height: 840 },
+    keyboardState: { isVisible: false, height: 0 },
+    preferencesResult: null as unknown as AsyncResult.AsyncResult<Record<string, unknown>>,
     webViewMounts: 0,
     webViewUnmounts: 0,
-    lastWebViewProps: null as null | { interactive?: boolean; hideOverlay?: boolean },
+    lastWebViewProps: null as null | {
+      interactive?: boolean;
+      hideOverlay?: boolean;
+      onScreen?: (screen: { readonly width: number; readonly height: number }) => void;
+      onStreamStateChange?: (state: {
+        readonly status: "connecting" | "streaming" | "error";
+        readonly hasShownFrame: boolean;
+        readonly error: string | null;
+      }) => void;
+    },
+    lastRootOnLayout: null as
+      | null
+      | ((event: { nativeEvent: { layout: { width: number; height: number } } }) => void),
     deviceState: null as DeviceServiceState | null,
     savePreferences: vi.fn(),
+    impactAsync: vi.fn(),
+    selectionAsync: vi.fn(),
+    gestures,
     panGestures,
     makeGestureChain,
   };
 });
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => AsyncResult.success({}),
+  useAtomValue: () => harness.preferencesResult,
 }));
 vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => harness.focused,
 }));
 vi.mock("expo-haptics", () => ({
-  selectionAsync: vi.fn(),
+  selectionAsync: (...args: unknown[]) => harness.selectionAsync(...args),
+  impactAsync: (...args: unknown[]) => harness.impactAsync(...args),
+  ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy" },
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },
   StyleSheet: { absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
-  useWindowDimensions: () => ({ width: 400, height: 840 }),
-  View: (props: { readonly children?: ReactNode; readonly accessibilityLabel?: string }) => (
-    <div data-a11y={props.accessibilityLabel}>{props.children}</div>
-  ),
+  useWindowDimensions: () => harness.windowDims,
+  View: (props: {
+    readonly children?: ReactNode;
+    readonly accessibilityLabel?: string;
+    readonly testID?: string;
+    readonly style?: unknown;
+    readonly onLayout?: (event: {
+      nativeEvent: { layout: { width: number; height: number } };
+    }) => void;
+  }) => {
+    if (props.onLayout) harness.lastRootOnLayout = props.onLayout;
+    return (
+      <div
+        data-a11y={props.accessibilityLabel}
+        data-testid={props.testID}
+        data-style={props.style ? JSON.stringify(props.style) : undefined}
+      >
+        {props.children}
+      </div>
+    );
+  },
   Pressable: (props: {
     readonly children?: ReactNode;
     readonly accessibilityLabel?: string;
@@ -84,12 +148,22 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-gesture-handler", () => ({
   Gesture: {
     Pan: () => {
-      const record: { activeOffsetX?: unknown; failOffsetX?: unknown } = {};
+      const record = { kind: "pan" as const, handlers: {} };
+      harness.gestures.push(record);
       harness.panGestures.push(record);
       return harness.makeGestureChain(record);
     },
-    Pinch: () => harness.makeGestureChain(),
-    Tap: () => harness.makeGestureChain(),
+    Pinch: () => {
+      const record = { kind: "pinch" as const, handlers: {} };
+      harness.gestures.push(record);
+      return harness.makeGestureChain(record);
+    },
+    Tap: () => {
+      const record = { kind: "tap" as const, handlers: {} };
+      harness.gestures.push(record);
+      return harness.makeGestureChain(record);
+    },
+    Race: () => harness.makeGestureChain(),
     Simultaneous: () => harness.makeGestureChain(),
     Exclusive: () => harness.makeGestureChain(),
   },
@@ -97,30 +171,48 @@ vi.mock("react-native-gesture-handler", () => ({
 }));
 vi.mock("react-native-keyboard-controller", () => ({
   useKeyboardState: (selector: (state: { isVisible: boolean; height: number }) => unknown) =>
-    selector({ isVisible: false, height: 0 }),
+    selector(harness.keyboardState),
 }));
 vi.mock("react-native-reanimated", () => ({
   default: {
-    View: (props: { readonly children?: ReactNode; readonly accessibilityLabel?: string }) => (
-      <div data-a11y={props.accessibilityLabel}>{props.children}</div>
+    View: (props: {
+      readonly children?: ReactNode;
+      readonly accessibilityLabel?: string;
+      readonly accessibilityElementsHidden?: boolean;
+      readonly testID?: string;
+      readonly style?: unknown;
+    }) => (
+      <div
+        data-a11y={props.accessibilityLabel}
+        data-a11y-hidden={
+          props.accessibilityElementsHidden !== undefined
+            ? String(props.accessibilityElementsHidden)
+            : undefined
+        }
+        data-testid={props.testID}
+        data-style={props.style ? JSON.stringify(props.style) : undefined}
+      >
+        {props.children}
+      </div>
     ),
   },
   cancelAnimation: vi.fn(),
   Easing: { out: () => () => 0, quad: () => 0 },
   ReduceMotion: { Never: "never", System: "system" },
   runOnJS: (fn: (...args: unknown[]) => unknown) => fn,
-  useAnimatedStyle: (fn: () => unknown) => {
-    fn();
-    return {};
-  },
+  useAnimatedStyle: (fn: () => unknown) => fn(),
   useSharedValue: <T,>(initial: T) => {
-    const box = {
-      value: initial,
-      set(next: T) {
-        box.value = next;
-      },
-    };
-    return box;
+    const ref = useRef<{ value: T; set: (next: T) => void } | null>(null);
+    if (ref.current === null) {
+      const box = {
+        value: initial,
+        set(next: T) {
+          box.value = next;
+        },
+      };
+      ref.current = box;
+    }
+    return ref.current;
   },
   withSpring: <T,>(target: T) => target,
   withTiming: <T,>(target: T, _config?: unknown, callback?: (finished?: boolean) => void) => {
@@ -212,10 +304,18 @@ vi.mock("./DeviceStreamWebView", () => ({
   DeviceStreamWebView: (props: {
     readonly interactive?: boolean;
     readonly hideOverlay?: boolean;
+    readonly onScreen?: (screen: { readonly width: number; readonly height: number }) => void;
+    readonly onStreamStateChange?: (state: {
+      readonly status: "connecting" | "streaming" | "error";
+      readonly hasShownFrame: boolean;
+      readonly error: string | null;
+    }) => void;
   }) => {
     harness.lastWebViewProps = {
       interactive: props.interactive,
       hideOverlay: props.hideOverlay,
+      onScreen: props.onScreen,
+      onStreamStateChange: props.onStreamStateChange,
     };
     useEffect(() => {
       harness.webViewMounts += 1;
@@ -227,7 +327,7 @@ vi.mock("./DeviceStreamWebView", () => ({
   },
 }));
 
-import { DeviceFloatStashTab } from "./DeviceFloatPipControls";
+import { DeviceFloatPipControls, DeviceFloatStashTab } from "./DeviceFloatPipControls";
 import { deviceFloatStore, deviceFloatThreadKey } from "./deviceFloatState";
 import { ThreadDeviceFloat } from "./ThreadDeviceFloat";
 
@@ -282,11 +382,18 @@ beforeEach(() => {
   deviceFloatStore.reset();
   harness.focused = true;
   harness.foreground = true;
+  harness.windowDims = { width: 400, height: 840 };
+  harness.keyboardState = { isVisible: false, height: 0 };
+  harness.preferencesResult = AsyncResult.success({});
   harness.webViewMounts = 0;
   harness.webViewUnmounts = 0;
   harness.lastWebViewProps = null;
+  harness.lastRootOnLayout = null;
   harness.deviceState = sampleState;
   harness.savePreferences.mockClear();
+  harness.impactAsync.mockClear();
+  harness.selectionAsync.mockClear();
+  harness.gestures.length = 0;
   harness.panGestures.length = 0;
   container = document.createElement("div");
   document.body.append(container);
@@ -316,18 +423,18 @@ describe("ThreadDeviceFloat", () => {
     expect(deviceFloatStore.getMode(threadKey)).toBe("pip");
     expect(harness.webViewMounts).toBe(1);
     expect(harness.webViewUnmounts).toBe(0);
-    expect(harness.lastWebViewProps).toEqual({ interactive: false, hideOverlay: true });
+    expect(harness.lastWebViewProps?.interactive).toBe(false);
+    expect(harness.lastWebViewProps?.hideOverlay).toBe(true);
 
-    // Maximize to full screen
     act(() => {
       deviceFloatStore.dispatch(threadKey, { type: "maximize" });
     });
     expect(deviceFloatStore.getMode(threadKey)).toBe("full");
     expect(harness.webViewMounts).toBe(1);
     expect(harness.webViewUnmounts).toBe(0);
-    expect(harness.lastWebViewProps).toEqual({ interactive: true, hideOverlay: false });
+    expect(harness.lastWebViewProps?.interactive).toBe(true);
+    expect(harness.lastWebViewProps?.hideOverlay).toBe(false);
 
-    // Return to pip via the "Back to small window" button
     const backToPip = container.querySelector('button[aria-label="Back to small window"]');
     expect(backToPip).not.toBeNull();
     act(() => {
@@ -336,7 +443,8 @@ describe("ThreadDeviceFloat", () => {
     expect(deviceFloatStore.getMode(threadKey)).toBe("pip");
     expect(harness.webViewMounts).toBe(1);
     expect(harness.webViewUnmounts).toBe(0);
-    expect(harness.lastWebViewProps).toEqual({ interactive: false, hideOverlay: true });
+    expect(harness.lastWebViewProps?.interactive).toBe(false);
+    expect(harness.lastWebViewProps?.hideOverlay).toBe(true);
   });
 
   it("unmounts the WebView while stashed and remounts when unstashed", () => {
@@ -358,7 +466,6 @@ describe("ThreadDeviceFloat", () => {
     expect(harness.webViewUnmounts).toBe(1);
     expect(container.querySelector('[data-testid="mock-device-webview"]')).toBeNull();
 
-    // Tap the stash tab to bring it back
     const stashTab = container.querySelector('button[aria-label="Show Pixel 9 small window"]');
     expect(stashTab).not.toBeNull();
     act(() => {
@@ -403,13 +510,20 @@ describe("ThreadDeviceFloat", () => {
     expect(harness.webViewUnmounts).toBe(2);
   });
 
-  it("configures DeviceFloatStashTab PanGesture with scalar directional activeOffsetX and opposite-sign failOffsetX", () => {
+  it("configures DeviceFloatStashTab PanGesture with scalar directional offsets, memoizes across top updates, and applies side insets", () => {
     const onUnstash = vi.fn();
 
     harness.panGestures.length = 0;
     act(() =>
       root.render(
-        <DeviceFloatStashTab side="left" top={120} deviceName="Pixel 9" onUnstash={onUnstash} />,
+        <DeviceFloatStashTab
+          side="left"
+          top={120}
+          leftInset={16}
+          rightInset={20}
+          deviceName="Pixel 9"
+          onUnstash={onUnstash}
+        />,
       ),
     );
     expect(harness.panGestures).toHaveLength(1);
@@ -422,11 +536,34 @@ describe("ThreadDeviceFloat", () => {
     expect(Math.sign(leftPan.failOffsetX as number)).toBe(
       -Math.sign(leftPan.activeOffsetX as number),
     );
+    expect(container.firstElementChild?.getAttribute("data-style")).toContain('"left":16');
+
+    // Re-rendering with a new top on the same side reuses the memoized PanGesture
+    act(() =>
+      root.render(
+        <DeviceFloatStashTab
+          side="left"
+          top={180}
+          leftInset={16}
+          rightInset={20}
+          deviceName="Pixel 9"
+          onUnstash={onUnstash}
+        />,
+      ),
+    );
+    expect(harness.panGestures).toHaveLength(1);
 
     harness.panGestures.length = 0;
     act(() =>
       root.render(
-        <DeviceFloatStashTab side="right" top={120} deviceName="Pixel 9" onUnstash={onUnstash} />,
+        <DeviceFloatStashTab
+          side="right"
+          top={120}
+          leftInset={16}
+          rightInset={20}
+          deviceName="Pixel 9"
+          onUnstash={onUnstash}
+        />,
       ),
     );
     expect(harness.panGestures).toHaveLength(1);
@@ -439,5 +576,301 @@ describe("ThreadDeviceFloat", () => {
     expect(Math.sign(rightPan.failOffsetX as number)).toBe(
       -Math.sign(rightPan.activeOffsetX as number),
     );
+    expect(container.firstElementChild?.getAttribute("data-style")).toContain('"right":20');
+  });
+
+  it("switches DeviceFloatPipControls to a single compact centered row when windowHeight < 96", () => {
+    const common = {
+      visible: true,
+      reduceMotion: false,
+      windowWidth: 160,
+      side: "right" as const,
+      deviceCount: 2,
+      streamState: { status: "streaming" as const, hasShownFrame: true, error: null },
+      onClose: vi.fn(),
+      onMaximize: vi.fn(),
+      onStash: vi.fn(),
+      onNextDevice: vi.fn(),
+      onRetry: vi.fn(),
+    };
+
+    act(() => root.render(<DeviceFloatPipControls {...common} windowHeight={86} />));
+    expect(container.querySelector('[data-testid="pip-controls-compact-row"]')).not.toBeNull();
+
+    act(() => root.render(<DeviceFloatPipControls {...common} windowHeight={120} />));
+    expect(container.querySelector('[data-testid="pip-controls-compact-row"]')).toBeNull();
+  });
+
+  it("persists corner only on pan, cycles 3-tier normalized scales on double-tap per orientation, and hides controls on drag start", () => {
+    act(() =>
+      root.render(
+        <ThreadDeviceFloat
+          environmentId={environmentId}
+          threadId={threadId}
+          topInset={92}
+          bottomInset={96}
+        />,
+      ),
+    );
+
+    const resizeGesture = harness.gestures.find((g) => g.kind === "pan" && g.minDistance === 4)!;
+    const panGesture = harness.gestures.find((g) => g.kind === "pan" && g.minDistance === 10)!;
+    const doubleTap = harness.gestures.find((g) => g.kind === "tap" && g.numberOfTaps === 2)!;
+    const singleTap = harness.gestures.find((g) => g.kind === "tap" && g.numberOfTaps === 1)!;
+
+    expect(resizeGesture).toBeDefined();
+    expect(panGesture).toBeDefined();
+    expect(panGesture.requiredExternal?.length).toBeGreaterThan(0);
+    expect(doubleTap.maxDistance).toBe(10);
+    expect(doubleTap.maxDelay).toBe(200);
+    expect(singleTap.maxDistance).toBe(10);
+    expect(container.querySelector('[data-testid="pip-resize-handle"]')).not.toBeNull();
+
+    // Tap to show controls, then start panning -> controls immediately hide (never stuck dark)
+    act(() => {
+      singleTap.handlers.onEnd?.({}, true);
+    });
+    expect(
+      container.querySelector('button[aria-label="Close small window"]')?.hasAttribute("disabled"),
+    ).toBe(false);
+
+    act(() => {
+      panGesture.handlers.onStart?.({});
+      panGesture.handlers.onUpdate?.({ translationX: -220, translationY: 360 });
+      panGesture.handlers.onEnd?.({ velocityX: -200, velocityY: 200 }, true);
+      panGesture.handlers.onFinalize?.({}, true);
+    });
+
+    expect(
+      container.querySelector('button[aria-label="Close small window"]')?.hasAttribute("disabled"),
+    ).toBe(true);
+    // Pan ONLY persists corner, never overwrites portraitScale / landscapeScale
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      deviceFloat: { corner: "bottom-left" },
+    });
+
+    // Double-tap cycles portraitScale: default (0.38) -> 0.52 -> 0.95 -> 0.18
+    act(() => {
+      doubleTap.handlers.onEnd?.({}, true);
+    });
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      deviceFloat: { corner: "bottom-left", portraitScale: 0.52 },
+    });
+    act(() => {
+      doubleTap.handlers.onEnd?.({}, true);
+    });
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      deviceFloat: { corner: "bottom-left", portraitScale: 0.95 },
+    });
+    act(() => {
+      doubleTap.handlers.onEnd?.({}, true);
+    });
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      deviceFloat: { corner: "bottom-left", portraitScale: 0.18 },
+    });
+
+    // Switch stream to 16:9 landscape -> double-tap updates landscapeScale while preserving portraitScale
+    act(() => {
+      harness.lastWebViewProps?.onScreen?.({ width: 1920, height: 1080 });
+    });
+    act(() => {
+      doubleTap.handlers.onEnd?.({}, true);
+    });
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      deviceFloat: { corner: "bottom-left", portraitScale: 0.18, landscapeScale: 0.52 },
+    });
+
+    // Cancelled pan does NOT persist corner or stash
+    harness.savePreferences.mockClear();
+    act(() => {
+      panGesture.handlers.onStart?.({});
+      panGesture.handlers.onUpdate?.({ translationX: -400, translationY: 0 });
+      panGesture.handlers.onEnd?.({ velocityX: -1500, velocityY: 0 }, false);
+      panGesture.handlers.onFinalize?.({}, false);
+    });
+    expect(harness.savePreferences).not.toHaveBeenCalled();
+    expect(deviceFloatStore.getMode(threadKey)).toBe("pip");
+
+    // Corner resize handle hitting max fires light haptic and persists landscapeScale
+    act(() => {
+      resizeGesture.handlers.onStart?.({});
+      resizeGesture.handlers.onUpdate?.({ translationX: 600, translationY: -400 });
+      resizeGesture.handlers.onEnd?.({}, true);
+      resizeGesture.handlers.onFinalize?.({}, true);
+    });
+    expect(harness.impactAsync).toHaveBeenCalledWith("light");
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      deviceFloat: { corner: "bottom-left", portraitScale: 0.18, landscapeScale: 1 },
+    });
+
+    // Two-finger pinch ignores single-pointer updates and commits normalized scale on release
+    const pinchGesture = harness.gestures.find((g) => g.kind === "pinch")!;
+    expect(pinchGesture).toBeDefined();
+    expect(pinchGesture.requiredExternal?.length).toBeGreaterThan(0);
+    act(() => {
+      pinchGesture.handlers.onStart?.({ focalX: 100, focalY: 60 });
+      pinchGesture.handlers.onUpdate?.({ scale: 0.65, numberOfPointers: 2 });
+      // Lifting one finger sends numberOfPointers=1 with bogus scale; must be ignored
+      pinchGesture.handlers.onUpdate?.({ scale: 0.1, numberOfPointers: 1 });
+      pinchGesture.handlers.onEnd?.({}, true);
+      pinchGesture.handlers.onFinalize?.({}, true);
+    });
+    const lastPinchCall = harness.savePreferences.mock.calls.at(-1)?.[0] as {
+      deviceFloat?: { landscapeScale?: number; portraitScale?: number };
+    };
+    expect(lastPinchCall?.deviceFloat?.portraitScale).toBe(0.18);
+    expect(lastPinchCall?.deviceFloat?.landscapeScale).toBeGreaterThan(0.2);
+    expect(lastPinchCall?.deviceFloat?.landscapeScale).toBeLessThan(0.95);
+  });
+
+  it("temporarily hides PiP when available height < 72dp and restores automatically when space returns", () => {
+    const renderWithInsets = (bottomInset: number) =>
+      act(() =>
+        root.render(
+          <ThreadDeviceFloat
+            environmentId={environmentId}
+            threadId={threadId}
+            topInset={92}
+            bottomInset={bottomInset}
+          />,
+        ),
+      );
+
+    harness.windowDims = { width: 840, height: 390 };
+    renderWithInsets(60);
+    expect(container.querySelector('[data-a11y="Pixel 9, small window"]')).not.toBeNull();
+    expect(deviceFloatStore.getMode(threadKey)).toBe("pip");
+
+    // Open keyboard in landscape -> availH drops below 72dp
+    harness.keyboardState = { isVisible: true, height: 240 };
+    renderWithInsets(60);
+    expect(container.querySelector('[data-a11y="Pixel 9, small window"]')).toBeNull();
+    expect(container.querySelector('[data-testid="mock-device-webview"]')).toBeNull();
+    // Mode remains pip so closing the keyboard restores automatically
+    expect(deviceFloatStore.getMode(threadKey)).toBe("pip");
+
+    harness.keyboardState = { isVisible: false, height: 0 };
+    renderWithInsets(60);
+    expect(container.querySelector('[data-a11y="Pixel 9, small window"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="mock-device-webview"]')).not.toBeNull();
+  });
+
+  it("prevents slow async preference hydration from overwriting user drag or resize", () => {
+    harness.preferencesResult = AsyncResult.initial();
+    const renderFloat = () =>
+      act(() =>
+        root.render(
+          <ThreadDeviceFloat
+            environmentId={environmentId}
+            threadId={threadId}
+            topInset={92}
+            bottomInset={96}
+          />,
+        ),
+      );
+
+    renderFloat();
+    const panGesture = harness.gestures.find((g) => g.kind === "pan" && g.minDistance === 10)!;
+    const doubleTap = harness.gestures.find((g) => g.kind === "tap" && g.numberOfTaps === 2)!;
+
+    // User drags to bottom-left BEFORE preferences finish hydrating
+    act(() => {
+      panGesture.handlers.onStart?.({});
+      panGesture.handlers.onUpdate?.({ translationX: -260, translationY: 420 });
+      panGesture.handlers.onEnd?.({ velocityX: 0, velocityY: 0 }, true);
+      panGesture.handlers.onFinalize?.({}, true);
+    });
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      deviceFloat: { corner: "bottom-left" },
+    });
+
+    // Late hydration arrives with stale corner "top-left" and scale 0.9
+    harness.preferencesResult = AsyncResult.success({
+      deviceFloat: { corner: "top-left", portraitScale: 0.9 },
+    });
+    renderFloat();
+
+    // User double-taps -> must still use "bottom-left" and default-derived step (0.52), NOT stale hydration
+    act(() => {
+      doubleTap.handlers.onEnd?.({}, true);
+    });
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      deviceFloat: { corner: "bottom-left", portraitScale: 0.52 },
+    });
+  });
+
+  it("resets aspect and streamState when switching devices and measures container via onLayout", () => {
+    harness.deviceState = {
+      ...sampleState,
+      devices: [
+        ...sampleState.devices,
+        {
+          hostId: "local",
+          id: "iphone-16",
+          platform: "ios",
+          name: "iPhone 16",
+          version: "iOS 18",
+          booted: true,
+          physical: false,
+        },
+      ],
+      sessions: [
+        ...sampleState.sessions,
+        {
+          threadId,
+          hostId: "local",
+          deviceId: "iphone-16",
+          platform: "ios",
+          openedAt: "2026-12-17T00:01:00Z",
+        },
+      ],
+    };
+
+    act(() =>
+      root.render(
+        <ThreadDeviceFloat
+          environmentId={environmentId}
+          threadId={threadId}
+          topInset={92}
+          bottomInset={96}
+        />,
+      ),
+    );
+
+    // Simulate container layout measurement
+    act(() => {
+      harness.lastRootOnLayout?.({ nativeEvent: { layout: { width: 390, height: 812 } } });
+    });
+
+    // First device reports 16:9 landscape and streaming frame
+    act(() => {
+      harness.lastWebViewProps?.onScreen?.({ width: 1920, height: 1080 });
+      harness.lastWebViewProps?.onStreamStateChange?.({
+        status: "streaming",
+        hasShownFrame: true,
+        error: null,
+      });
+    });
+
+    const doubleTap = harness.gestures.find((g) => g.kind === "tap" && g.numberOfTaps === 2)!;
+    const singleTap = harness.gestures.find((g) => g.kind === "tap" && g.numberOfTaps === 1)!;
+
+    // Show controls and press "Next device"
+    act(() => {
+      singleTap.handlers.onEnd?.({}, true);
+    });
+    const nextButton = container.querySelector('button[aria-label="Next device"]');
+    expect(nextButton).not.toBeNull();
+    act(() => {
+      nextButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    // Switched to iPhone 16: aspect reset back to portrait default, so double-tap writes portraitScale (not landscapeScale)
+    act(() => {
+      doubleTap.handlers.onEnd?.({}, true);
+    });
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({
+      deviceFloat: { corner: "top-right", portraitScale: 0.52 },
+    });
   });
 });
