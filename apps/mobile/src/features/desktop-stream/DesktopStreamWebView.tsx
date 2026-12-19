@@ -102,7 +102,7 @@ export function DesktopStreamWebView({ ref, ...props }: DesktopStreamWebViewProp
       modifiers={props.modifiers}
       hideOverlay={props.hideOverlay}
       background={background}
-      baseUrl={desktopStreamBaseUrl(Platform.OS)}
+      baseUrl={desktopStreamBaseUrl(Platform.OS, props.access.httpBase)}
       labels={{
         screen: gt("{source} screen", { source: props.sourceTitle }),
         keyboardInput: gt("PC keyboard input"),

@@ -97,9 +97,16 @@ export type DesktopStreamWebViewMessage =
   | { readonly type: "unauthorized" }
   | { readonly type: "keyboard"; readonly focused: boolean };
 
-export function desktopStreamBaseUrl(viewerPlatform: PlatformOSType): string {
-  // Android needs a secure context for createImageBitmap/WebSocket streaming consistency.
-  return viewerPlatform === "android" ? "https://localhost/" : "file:///";
+export function desktopStreamBaseUrl(viewerPlatform: PlatformOSType, httpBase?: string): string {
+  if (viewerPlatform !== "android") return "file:///";
+  // Match the environment origin on Android so plain-http LAN/loopback WebSockets (ws://)
+  // are never blocked as mixed content under a synthetic https://localhost/ document.
+  if (httpBase) {
+    try {
+      return `${new URL(httpBase).origin}/`;
+    } catch {}
+  }
+  return "https://localhost/";
 }
 
 export function desktopStreamDocument(

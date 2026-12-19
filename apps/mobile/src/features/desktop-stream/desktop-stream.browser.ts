@@ -140,6 +140,7 @@ export function start(configuration: DesktopStreamConfiguration) {
   let activeQuality = configuration.quality;
   let lastError: { code: string; message: string } | null = null;
   let client: DesktopStreamClient | null = null;
+  let connectGeneration = 0;
 
   let cursorX = 0.5;
   let cursorY = 0.5;
@@ -298,6 +299,7 @@ export function start(configuration: DesktopStreamConfiguration) {
   };
 
   const connect = () => {
+    const generation = ++connectGeneration;
     client?.stop();
     client = null;
     streaming = false;
@@ -305,7 +307,7 @@ export function start(configuration: DesktopStreamConfiguration) {
     post({ type: "status", status: "connecting" });
 
     // Always request interactive capability on the socket so PiP -> Fullscreen never reconnects.
-    const nextClient = createDesktopStreamClient({
+    client = createDesktopStreamClient({
       access: configuration.access,
       kind: configuration.kind,
       sourceId: configuration.sourceId,
@@ -314,7 +316,7 @@ export function start(configuration: DesktopStreamConfiguration) {
       quality: activeQuality,
       interactive: true,
       onFrame: (decoded) => {
-        if (stopped || client !== nextClient) {
+        if (stopped || generation !== connectGeneration) {
           decoded.bitmap.close();
           return;
         }
@@ -331,14 +333,14 @@ export function start(configuration: DesktopStreamConfiguration) {
         }
       },
       onScreen: (width, height) => {
-        if (stopped || client !== nextClient) return;
+        if (stopped || generation !== connectGeneration) return;
         sourceWidth = width;
         sourceHeight = height;
         post({ type: "screen", width, height });
         updateReticle();
       },
       onMeta: (meta) => {
-        if (stopped || client !== nextClient) return;
+        if (stopped || generation !== connectGeneration) return;
         canOperate = meta.canOperate;
         if (meta.width > 0 && meta.height > 0) {
           sourceWidth = meta.width;
@@ -355,11 +357,11 @@ export function start(configuration: DesktopStreamConfiguration) {
         updateReticle();
       },
       onError: (error) => {
-        if (stopped || client !== nextClient) return;
+        if (stopped || generation !== connectGeneration) return;
         lastError = error;
       },
       onState: (state) => {
-        if (stopped || client !== nextClient) return;
+        if (stopped || generation !== connectGeneration) return;
         if (state === "connecting" || state === "reconnecting") {
           streaming = false;
           post({ type: "status", status: "connecting" });
@@ -374,11 +376,10 @@ export function start(configuration: DesktopStreamConfiguration) {
         }
       },
       onUnauthorized: () => {
-        if (stopped || client !== nextClient) return;
+        if (stopped || generation !== connectGeneration) return;
         post({ type: "unauthorized" });
       },
     });
-    client = nextClient;
   };
 
   const canSendInput = () => interactive && canOperate && !stopped;

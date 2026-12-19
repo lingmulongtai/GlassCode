@@ -1,13 +1,14 @@
 // @effect-diagnostics globalTimers:off - This browser and WebView transport runs without an Effect runtime.
-import {
-  DESKTOP_STREAM_FRAME_MAGIC,
-  type DesktopCaptureSourceKind,
-  type DesktopStreamModifiers,
-  type DesktopStreamMouseButton,
+import type {
+  DesktopCaptureSourceKind,
+  DesktopStreamModifiers,
+  DesktopStreamMouseButton,
 } from "@t3tools/contracts";
 
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 
+// Keep magic inline so WebView IIFE bundles do not pull @t3tools/contracts (and Effect Schema) into the browser script.
+const DESKTOP_STREAM_FRAME_MAGIC = 0x47434a50;
 const GCJP_WS_HEADER_BYTES = 8;
 
 const CLOSE_CODE_PERMISSION_DENIED = 4403;

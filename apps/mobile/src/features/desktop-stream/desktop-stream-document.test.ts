@@ -9,9 +9,17 @@ import {
 } from "./desktop-stream-document";
 
 describe("desktop-stream-document", () => {
-  it("uses secure localhost baseUrl on Android and file:/// on iOS", () => {
+  it("matches environment origin on Android to avoid ws:// mixed-content blocks and uses file:/// on iOS", () => {
+    expect(desktopStreamBaseUrl("android", "http://127.0.0.1:38951/api/desktop-stream")).toBe(
+      "http://127.0.0.1:38951/",
+    );
+    expect(desktopStreamBaseUrl("android", "https://ombp.tail.ts.net/api/desktop-stream")).toBe(
+      "https://ombp.tail.ts.net/",
+    );
     expect(desktopStreamBaseUrl("android")).toBe("https://localhost/");
-    expect(desktopStreamBaseUrl("ios")).toBe("file:///");
+    expect(desktopStreamBaseUrl("ios", "http://127.0.0.1:38951/api/desktop-stream")).toBe(
+      "file:///",
+    );
   });
 
   it("defines distinct PiP and Fullscreen streaming budgets", () => {
