@@ -1,14 +1,17 @@
 package expo.modules.t3nativecontrols
 
-import com.sun.net.httpserver.HttpServer
+import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.InetSocketAddress
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
@@ -230,29 +233,72 @@ class T3FileTransferAndPptxTest {
     val payload = ByteArray(600 * 1024) { index -> (index % 251).toByte() }
     val cancelStarted = CountDownLatch(1)
     val releaseSlowServer = CountDownLatch(1)
-    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    try {
-      server.createContext("/redirect") { exchange ->
-        exchange.responseHeaders.add("Location", "/file.bin")
-        exchange.sendResponseHeaders(302, -1)
-        exchange.close()
-      }
-      server.createContext("/file.bin") { exchange ->
-        exchange.sendResponseHeaders(200, payload.size.toLong())
-        exchange.responseBody.use { out -> out.write(payload) }
-      }
-      server.createContext("/slow") { exchange ->
-        exchange.sendResponseHeaders(200, 10L * 1024L * 1024L)
-        exchange.responseBody.use { out ->
-          out.write(ByteArray(32 * 1024) { 7 })
-          out.flush()
-          cancelStarted.countDown()
-          releaseSlowServer.await(5, TimeUnit.SECONDS)
+    val serverStopped = AtomicBoolean(false)
+    val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+    val acceptThread = Thread {
+      while (!serverStopped.get()) {
+        val socket = try {
+          serverSocket.accept()
+        } catch (_: Exception) {
+          break
         }
+        Thread {
+          socket.use { client ->
+            try {
+              val reader = BufferedReader(InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII))
+              val requestLine = reader.readLine() ?: return@use
+              while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+              }
+              val path = requestLine.split(" ").getOrNull(1) ?: "/"
+              val out = client.getOutputStream()
+              when (path) {
+                "/redirect" -> {
+                  out.write(
+                    "HTTP/1.1 302 Found\r\nLocation: /file.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                      .toByteArray(StandardCharsets.US_ASCII),
+                  )
+                  out.flush()
+                }
+                "/file.bin" -> {
+                  out.write(
+                    "HTTP/1.1 200 OK\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n"
+                      .toByteArray(StandardCharsets.US_ASCII),
+                  )
+                  out.write(payload)
+                  out.flush()
+                }
+                "/slow" -> {
+                  out.write(
+                    "HTTP/1.1 200 OK\r\nContent-Length: ${10L * 1024L * 1024L}\r\nConnection: close\r\n\r\n"
+                      .toByteArray(StandardCharsets.US_ASCII),
+                  )
+                  out.write(ByteArray(32 * 1024) { 7 })
+                  out.flush()
+                  cancelStarted.countDown()
+                  releaseSlowServer.await(5, TimeUnit.SECONDS)
+                }
+                else -> {
+                  out.write(
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                      .toByteArray(StandardCharsets.US_ASCII),
+                  )
+                  out.flush()
+                }
+              }
+            } catch (_: Exception) {
+              // Expected when client disconnects on cancel.
+            }
+          }
+        }.start()
       }
-      server.start()
+    }
+    try {
+      acceptThread.isDaemon = true
+      acceptThread.start()
 
-      val port = server.address.port
+      val port = serverSocket.localPort
       val manager = T3FileDownloadManager()
       val destFile = File(tempRoot, "downloaded.bin")
       val events = ArrayList<Triple<Long, Long, Boolean>>()
@@ -295,8 +341,10 @@ class T3FileTransferAndPptxTest {
       assertFalse(cancelledDest.exists())
       assertFalse(File(tempRoot, "cancelled.bin.part").exists())
     } finally {
+      serverStopped.set(true)
       releaseSlowServer.countDown()
-      server.stop(0)
+      runCatching { serverSocket.close() }
+      acceptThread.join(2000)
       tempRoot.deleteRecursively()
     }
   }
