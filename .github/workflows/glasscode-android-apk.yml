@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.50"
+            VERSION="2.4.51"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -179,8 +179,17 @@ jobs:
             src/features/updates/github-apk-updates.test.ts \
             src/dependency-graph.test.ts \
             src/features/voice-input/onDeviceSpeechModels.test.ts \
+            src/features/voice-input/VoiceInputProvider.test.ts \
+            src/features/voice-input/voiceDestination.test.ts \
             src/native/voiceTranscription.android.test.ts \
-            src/features/settings/SettingsDeviceVoiceModelsRouteScreen.test.ts
+            src/features/settings/SettingsDeviceVoiceModelsRouteScreen.test.ts \
+            src/features/settings/environmentFleetUpdates.test.ts \
+            src/features/devices/deviceFloatLayout.test.ts \
+            src/features/desktop-stream/desktopFloatState.test.ts \
+            src/features/desktop-stream/desktop-stream-document.test.ts \
+            src/features/desktop-stream/desktop-stream.browser.test.ts \
+            src/features/desktop-stream/parsecLauncher.test.ts \
+            src/state/file-transfers.test.ts
 
       - name: Configure Android background push
         if: github.event_name == 'push' || inputs.enable_t3_connect
@@ -387,11 +396,14 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **Large \`.pptx\` Support (No 25 MB Limit)**: Replaced in-memory JS ZIP unpacking on Android with a disk-backed native \`ZipFile\` extractor (\`T3NativeControls\`) that streams presentations straight to cache on disk, reads only slide XMLs and referenced slide images (with automatic downsampling and \`file://\` caching, skipping huge embedded videos), and renders 25 MB–100 MB+ decks smoothly without memory spikes.
-          - **Live Download Progress Everywhere**: Added streaming native download progress (live MB written / total, percentage, smooth Liquid Glass progress bar, and **Cancel**) across \`.pptx\` slide loading, **Open in another app**, **Save to Downloads**, and **Share** — reusing already-downloaded \`.pptx\` cache files instantly when saving or opening externally.
-          - **Direct Save to Android Downloads & Separate Save / Share Controls**: Added zero-permission direct saving into Android's **Downloads** folder (\`MediaStore.Downloads\`, Android 10+) with a top Liquid Glass **Saved to Downloads** confirmation pill (including a quick **Open** button), and separated **Save to Downloads** (\`Save\`) and **Share** across the slide viewer toolbar, **File actions** menu, attachment viewer, and binary fallback screens.
+          - **True Android Background Execution (Voice, Live Transcription, Downloads & APK Updates)**: Voice dictation (including live partial transcription, post-stop transcription, LLM cleanup, and sending) now stays alive across screen switches, app switches, and pressing Home via a dual-slot Android Foreground Service (\`VoiceDictationForegroundService\`) that downgrades from microphone to \`dataSync\` after recording stops to clear the OS mic dot; file downloads (**Save to Downloads**), image saves, GGUF speech model downloads, and in-app APK self-updates now run via persistent Android Foreground Services (\`T3BackgroundTransferService\` / \`GlassCodeApkDownloadService\`) with HTTP Range resume and global Liquid Glass status banners so navigating away or backgrounding never cancels transfers.
+          - **PC Screen & Blender Real-Time Viewer + Parsec Hybrid**: Watch and control any display or individual window (including occluded Blender windows) from connected macOS (\`ScreenCaptureKit\` + \`CGEvent\`) or Windows (\`PrintWindow\` + \`SendInput\`) hosts directly inside GlassCode's floating PiP or Fullscreen viewer over LAN, Tailscale, or T3 Connect; renders the **real OS mouse cursor** directly in the stream (removing the fake pointer reticle) with an on-demand **Find cursor** sonar ping, smooth **2-finger pinch-to-zoom (\`1.0×\`–\`4.0×\`)** with zoomed **Trackpad edge auto-pan** and \`1×\` reset pill, **OS-adaptive modifiers and shortcuts** (\`⌘ Cmd\` / \`⌥ Option\` / \`⌃ Ctrl\` / \`⇧ Shift\` + \`⌘Z\`/\`⌘C\`/\`⌘V\` on macOS; \`Ctrl\` / \`Alt\` / \`Shift\` / \`Win\` on Windows), a 1-tap **Keyboard** button with a translucent 2-row **native Android keyboard dock** (Japanese IME & instant modifier shortcuts without resizing the stream), Blender orbit/shortcut controls, and 1-tap **Open in Parsec** hybrid launch.
+          - **Overhauled Picture-in-Picture (PiP) Ergonomics & Sizing**: Rebuilt PiP layout, clamping, and gestures for both portrait mobile streams and landscape 16:9 PC/Blender streams with a 1-thumb inner-corner resize handle, clamped 2-finger pinch without focal drift, 3-tier double-tap size presets (\`0.18 → 0.52 → 0.95\`), strict safe-area and keyboard bounds clamping so PiP never escapes off-screen, critically damped corner snap, and independent portrait/landscape size preferences.
+          - **One-Tap Multi-Environment & Agent CLI Updates**: Added an automatic channel-deduplicated Liquid Glass **Updates** card at the top of **Settings → Environments** with 1-tap **Update all** (safely updating agent CLIs first before restarting T3 Code servers), per-machine 1-tap **Update** pills, live update progress, and shared auto-check + 1-tap **Update T3 Code & all agents** / **Update all agents** inside each environment detail screen.
+          - **Fixed Off-Screen Voice Auto-Send from New Thread Drafts**: Starting voice dictation in a new thread draft, navigating to another screen, and tapping Send now creates and dispatches the new thread headlessly in the background with real outbox \`Sent\` confirmation instead of failing with \`Return to the draft to start this task.\`.
 
           ### Earlier Releases
+          - **Large \`.pptx\` Support (No 25 MB Limit), Live Download Progress & Direct Android Downloads Save**: Replaced in-memory JS ZIP unpacking on Android with a disk-backed native \`ZipFile\` extractor (\`T3NativeControls\`) for 25 MB–100 MB+ decks; added streaming live download progress with **Cancel** and cache reuse; and added zero-permission direct **Save to Downloads** (\`MediaStore.Downloads\`) separated cleanly from **Share**.
           - **Attach Button Fix, Linked Environments Fix, Liquid Glass Files & In-App \`.pptx\` Viewer, and Markdown Polish**: Fixed the Android swipe-back \`PanGesture\` swallowing taps on the composer \`+\` attachment button (and stashed device PiP tab); fixed "Enable Linked environments" lockups for older servers, \`settings:write\` scope gating, eager setting sync, and \`ThreadHandoffSheet\` state/scroll handling; removed leftover dark-navy backgrounds across **Files**, **File unavailable**, preview/loading screens, and \`AppBar\` with frosted Liquid Glass file rows; added dual-mode in-app \`.pptx\` / Office slide preview; fixed CJK bold edge cases after URLs and \`$HOME\`/\`$PATH\` env vars; and restored translucent hairline pill backgrounds on inline code.
           - **PC Performance Popover, Async Voice, Instant Cache, Tablet Glass Controls, Expanded Fonts & Offline Settle**: Added a Windows Task Manager-style Liquid Glass PC performance popover from the chat header machine pill with live sparklines and System Monitor shortcut; unlocked non-blocking background voice transcription/cleanup/FIFO sending with Japanese spacing fixes and Android speech engine diagnostics; added a bounded two-level LRU thread cache + background prefetcher and Android scroll-anchor stability when loading earlier history; moved the Undo toast beneath the top header; added 13 UI (3 Japanese) + 6 monospace fonts in a self-rendered Liquid Glass picker; unified compact Android chat transitions under a stationary glass header; upgraded tablet GitHub/Pulls/Issues and Usage navigation to sliding Liquid Glass controls; kept working threads inside their project folders; and persisted offline-settled threads reliably across reconnects.
           - **16-State Activity Pill, OKLab Color Morphing & Upward Sliding Labels**: Expands the floating activity pill above the composer to 16 live agent states across all 10 locales, upgrades its AGSL shader to continuous perceptual OKLab color and pattern interpolation with shared Apple Liquid Glass spring width morphing, and slides status labels smoothly upward on each transition.
