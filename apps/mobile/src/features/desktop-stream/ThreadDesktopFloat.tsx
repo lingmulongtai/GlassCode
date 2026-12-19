@@ -4,6 +4,7 @@ import type {
   DesktopCaptureSource,
   DesktopStreamModifiers,
   DesktopStreamMouseButton,
+  DesktopStreamPlatform,
   EnvironmentId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -72,6 +73,7 @@ import { openParsecHybrid } from "./parsecLauncher";
 const DEFAULT_DESKTOP_ASPECT = 16 / 9;
 const PIP_BORDER_COLOR = "rgba(255, 255, 255, 0.18)";
 const PIP_CONTROLS_AUTO_HIDE_MS = 3_000;
+const KEYBOARD_ACCESSORY_RESERVE = 56;
 
 export interface ThreadDesktopFloatProps {
   readonly environmentId: EnvironmentId;
@@ -103,6 +105,7 @@ function OpenDesktopStream({
   onScreen,
   onCanOperateChange,
   onKeyboardFocusChange,
+  onZoomChange,
   onStreamStateChange,
 }: {
   readonly environmentId: EnvironmentId;
@@ -117,6 +120,7 @@ function OpenDesktopStream({
   readonly onScreen: (screen: { readonly width: number; readonly height: number }) => void;
   readonly onCanOperateChange: (canOperate: boolean) => void;
   readonly onKeyboardFocusChange: (focused: boolean) => void;
+  readonly onZoomChange: (scale: number) => void;
   readonly onStreamStateChange: (state: DesktopStreamStateSnapshot) => void;
 }) {
   const gt = useGT();
@@ -142,6 +146,7 @@ function OpenDesktopStream({
         onScreen={onScreen}
         onCanOperateChange={onCanOperateChange}
         onKeyboardFocusChange={onKeyboardFocusChange}
+        onZoomChange={onZoomChange}
         onStreamStateChange={onStreamStateChange}
       />
     );
@@ -208,6 +213,7 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
   });
   const [canOperate, setCanOperate] = useState(true);
   const [pointerMode, setPointerMode] = useState<DesktopPointerMode>("trackpad");
+  const [zoomScale, setZoomScale] = useState(1);
   const [buttonOverride, setButtonOverride] = useState<DesktopStreamMouseButton | null>(null);
   const [modifiers, setModifiers] = useState<DesktopStreamModifiers>({});
   const [keyboardFocused, setKeyboardFocused] = useState(false);
@@ -232,6 +238,7 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
     setTrackedSourceKey(activeSourceKey);
     setStreamState({ status: "connecting", hasShownFrame: false, error: null });
     setCanOperate(true);
+    setZoomScale(1);
     setButtonOverride(null);
     setModifiers({});
     setKeyboardFocused(false);
@@ -259,6 +266,17 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
 
   const streamRef = useRef<DesktopStreamRef>(null);
   const hideControlsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevKeyboardHeightRef = useRef(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blurs the WebView textarea when the native soft keyboard is dismissed externally
+  useEffect(() => {
+    const prev = prevKeyboardHeightRef.current;
+    prevKeyboardHeightRef.current = keyboardHeight;
+    if (prev > 0 && keyboardHeight === 0 && keyboardFocused) {
+      streamRef.current?.blurKeyboard();
+      setKeyboardFocused(false);
+    }
+  }, [keyboardFocused, keyboardHeight]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the controls auto-hide timeout on unmount
   useLayoutEffect(
@@ -304,11 +322,13 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
   const pipSize = clampFloatSize(desiredWidth, aspect, limits);
   const restingCornerPos = computeCornerPosition(corner, pipSize, bounds);
   const handleCorner = resolveResizeHandleCorner(corner, pipSize.width, bounds);
+  const fullKeyboardReserve =
+    mode === "full" && keyboardHeight > 0 ? keyboardHeight + KEYBOARD_ACCESSORY_RESERVE : 0;
   const fullVideoRect: FloatRect = {
     x: 0,
     y: 0,
     width: Math.max(1, screenWidth),
-    height: Math.max(1, screenHeight),
+    height: Math.max(180, screenHeight - fullKeyboardReserve),
   };
   const containRect = computeContainRect(
     { width: fullVideoRect.width, height: fullVideoRect.height },
@@ -460,6 +480,8 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
   const handleMinimizeToPip = () => {
     hideControls();
     streamRef.current?.blurKeyboard();
+    streamRef.current?.resetZoom();
+    setZoomScale(1);
     setKeyboardFocused(false);
     setChromeHidden(false);
     desktopFloatStore.dispatch({ type: "minimize_to_pip" });
@@ -468,10 +490,21 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
   const handleClose = () => {
     hideControls();
     streamRef.current?.blurKeyboard();
+    streamRef.current?.resetZoom();
+    setZoomScale(1);
     setKeyboardFocused(false);
     setButtonOverride(null);
     setModifiers({});
     desktopFloatStore.dispatch({ type: "close" });
+  };
+
+  const handleResetZoom = () => {
+    streamRef.current?.resetZoom();
+    setZoomScale(1);
+  };
+
+  const handlePingCursor = () => {
+    streamRef.current?.pingCursor();
   };
 
   const handleSwitchSource = () => {
@@ -538,6 +571,17 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
   });
 
   if (!focused || !activeSource) return null;
+
+  const cachedHostPlatform = snapshot.hostPlatformByEnvironment[String(props.environmentId)];
+  const hostPlatform: DesktopStreamPlatform =
+    cachedHostPlatform ??
+    (activeSource.appName === "macOS"
+      ? "darwin"
+      : activeSource.appName === "Windows"
+        ? "win32"
+        : activeSource.bundleId
+          ? "darwin"
+          : "other");
 
   const isFull = mode === "full";
   const showWindow =
@@ -644,6 +688,7 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
                       onScreen={handleScreen}
                       onCanOperateChange={setCanOperate}
                       onKeyboardFocusChange={setKeyboardFocused}
+                      onZoomChange={setZoomScale}
                       onStreamStateChange={setStreamState}
                     />
                   ) : null}
@@ -699,15 +744,18 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
         {isFull ? (
           <DesktopViewerChrome
             source={activeSource}
+            hostPlatform={hostPlatform}
             topInset={safeInsets.top}
-            bottomInset={keyboardHeight > 0 ? keyboardHeight + 8 : safeInsets.bottom}
+            bottomInset={safeInsets.bottom}
             leftInset={safeInsets.left}
             rightInset={safeInsets.right}
             canOperate={canOperate}
             pointerMode={pointerMode}
+            zoomScale={zoomScale}
             buttonOverride={buttonOverride}
             modifiers={modifiers}
             keyboardFocused={keyboardFocused}
+            keyboardVisible={keyboardHeight > 0}
             shortcutBarExpanded={shortcutBarExpanded}
             chromeHidden={chromeHidden}
             onMinimizeToPip={handleMinimizeToPip}
@@ -726,13 +774,16 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
               setModifiers((current) => ({ ...current, [mod]: !current[mod] }))
             }
             onToggleKeyboard={() => {
-              if (keyboardFocused) {
+              if (keyboardFocused || keyboardHeight > 0) {
                 streamRef.current?.blurKeyboard();
+                setKeyboardFocused(false);
               } else {
                 streamRef.current?.focusKeyboard();
               }
             }}
             onFocusSource={handleFocusSource}
+            onResetZoom={handleResetZoom}
+            onPingCursor={handlePingCursor}
             onSendShortcutKey={(key, keyModifiers) => {
               streamRef.current?.sendKey(key, keyModifiers);
             }}

@@ -72,6 +72,8 @@ export type DesktopStreamBrowserCommand =
   | { readonly type: "focusSource" }
   | { readonly type: "focusKeyboard" }
   | { readonly type: "blurKeyboard" }
+  | { readonly type: "resetZoom" }
+  | { readonly type: "pingCursor" }
   | { readonly type: "retry" };
 
 export type DesktopStreamWebViewMessage =
@@ -95,7 +97,8 @@ export type DesktopStreamWebViewMessage =
       readonly canOperate: boolean;
     }
   | { readonly type: "unauthorized" }
-  | { readonly type: "keyboard"; readonly focused: boolean };
+  | { readonly type: "keyboard"; readonly focused: boolean }
+  | { readonly type: "zoom"; readonly scale: number };
 
 export function desktopStreamBaseUrl(viewerPlatform: PlatformOSType, httpBase?: string): string {
   if (viewerPlatform !== "android") return "file:///";
@@ -129,28 +132,28 @@ export function desktopStreamDocument(
   }
   .frame {
     position: relative; width: 100%; height: 100%;
+    transform-origin: 0 0;
     touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   }
   canvas {
     position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: contain; pointer-events: none;
   }
-  .reticle {
-    position: absolute; left: 0; top: 0; width: 22px; height: 22px;
-    margin-left: -11px; margin-top: -11px; pointer-events: none;
-    border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.94);
-    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.45);
-    opacity: 0; transition: opacity 120ms ease-out, border-color 120ms ease-out, background-color 120ms ease-out;
+  .cursor-ping {
+    position: absolute; left: 0; top: 0; width: 48px; height: 48px;
+    margin-left: -24px; margin-top: -24px; pointer-events: none;
+    border-radius: 50%; border: 2.5px solid rgba(56, 189, 248, 0.95);
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55), 0 0 14px rgba(56, 189, 248, 0.45);
+    opacity: 0;
   }
-  .reticle::after {
-    content: ""; position: absolute; left: 50%; top: 50%;
-    width: 4px; height: 4px; margin-left: -2px; margin-top: -2px;
-    border-radius: 50%; background: rgba(255, 255, 255, 0.95);
-    box-shadow: 0 0 2px rgba(0, 0, 0, 0.85);
+  .cursor-ping[data-active="true"] {
+    animation: gc-cursor-ping 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
-  .reticle[data-mode="middle"] { border-color: #fb923c; background-color: rgba(251, 146, 60, 0.22); }
-  .reticle[data-mode="right"] { border-color: #a78bfa; background-color: rgba(167, 139, 250, 0.22); }
-  .reticle[data-mode="left"] { border-color: #38bdf8; background-color: rgba(56, 189, 248, 0.22); }
+  @keyframes gc-cursor-ping {
+    0% { opacity: 0.95; transform: scale(0.35); }
+    65% { opacity: 0.65; }
+    100% { opacity: 0; transform: scale(1.65); }
+  }
   textarea {
     position: fixed; left: 0; top: 0; width: 1px; height: 1px;
     padding: 0; margin: -1px; border: 0; overflow: hidden;
@@ -172,6 +175,16 @@ export function desktopStreamMessage(data: string): DesktopStreamWebViewMessage 
       typeof message.focused === "boolean"
     ) {
       return { type: "keyboard", focused: message.focused };
+    }
+    if (
+      message.type === "zoom" &&
+      "scale" in message &&
+      typeof message.scale === "number" &&
+      Number.isFinite(message.scale) &&
+      message.scale >= 1 &&
+      message.scale <= 10
+    ) {
+      return { type: "zoom", scale: message.scale };
     }
     if (
       message.type === "screen" &&

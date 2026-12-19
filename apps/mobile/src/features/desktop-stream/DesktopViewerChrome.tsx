@@ -2,10 +2,12 @@ import type {
   DesktopCaptureSource,
   DesktopStreamModifiers,
   DesktopStreamMouseButton,
+  DesktopStreamPlatform,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
@@ -14,15 +16,18 @@ import type { DesktopPointerMode } from "./desktop-stream-document";
 
 export interface DesktopViewerChromeProps {
   readonly source: DesktopCaptureSource;
+  readonly hostPlatform: DesktopStreamPlatform;
   readonly topInset: number;
   readonly bottomInset: number;
   readonly leftInset: number;
   readonly rightInset: number;
   readonly canOperate: boolean;
   readonly pointerMode: DesktopPointerMode;
+  readonly zoomScale: number;
   readonly buttonOverride: DesktopStreamMouseButton | null;
   readonly modifiers: DesktopStreamModifiers;
   readonly keyboardFocused: boolean;
+  readonly keyboardVisible?: boolean;
   readonly shortcutBarExpanded: boolean;
   readonly chromeHidden: boolean;
   readonly onMinimizeToPip: () => void;
@@ -36,39 +41,177 @@ export interface DesktopViewerChromeProps {
   readonly onToggleModifier: (modifier: keyof DesktopStreamModifiers) => void;
   readonly onToggleKeyboard: () => void;
   readonly onFocusSource: () => void;
+  readonly onResetZoom: () => void;
+  readonly onPingCursor: () => void;
   readonly onSendShortcutKey: (key: string, modifiers?: DesktopStreamModifiers) => void;
+}
+
+interface ModifierChipSpec {
+  readonly modifier: keyof DesktopStreamModifiers;
+  readonly label: string;
+  readonly accessibilityLabel: string;
 }
 
 interface ShortcutKeySpec {
   readonly id: string;
   readonly label: string;
+  readonly accessibilityLabel?: string;
   readonly hint?: string;
   readonly key: string;
   readonly modifiers?: DesktopStreamModifiers;
 }
 
-const BLENDER_SHORTCUT_KEYS: ReadonlyArray<ShortcutKeySpec> = [
-  { id: "esc", label: msg("Esc"), key: "Escape" },
-  { id: "tab", label: msg("Tab"), key: "Tab" },
+const MAC_MODIFIER_CHIPS: ReadonlyArray<ModifierChipSpec> = [
+  { modifier: "meta", label: msg("⌘ Cmd"), accessibilityLabel: msg("Toggle Command modifier") },
+  { modifier: "alt", label: msg("⌥ Option"), accessibilityLabel: msg("Toggle Option modifier") },
+  { modifier: "ctrl", label: msg("⌃ Ctrl"), accessibilityLabel: msg("Toggle Control modifier") },
+  { modifier: "shift", label: msg("⇧ Shift"), accessibilityLabel: msg("Toggle Shift modifier") },
+];
+
+const NON_MAC_MODIFIER_CHIPS: ReadonlyArray<ModifierChipSpec> = [
+  { modifier: "ctrl", label: msg("Ctrl"), accessibilityLabel: msg("Toggle Ctrl modifier") },
+  { modifier: "alt", label: msg("Alt"), accessibilityLabel: msg("Toggle Alt modifier") },
+  { modifier: "shift", label: msg("Shift"), accessibilityLabel: msg("Toggle Shift modifier") },
+  { modifier: "meta", label: msg("Win"), accessibilityLabel: msg("Toggle Win modifier") },
+];
+
+const BLENDER_CORE_KEYS: ReadonlyArray<ShortcutKeySpec> = [
   { id: "grab", label: "G", hint: msg("Grab"), key: "g" },
   { id: "rotate", label: "R", hint: msg("Rot"), key: "r" },
   { id: "scale", label: "S", hint: msg("Scale"), key: "s" },
   { id: "shading", label: "Z", hint: msg("Shade"), key: "z" },
-  { id: "space", label: msg("Space"), key: "Space" },
-  { id: "delete", label: msg("Del"), key: "Delete" },
-  { id: "undo", label: msg("Undo"), hint: "⌃Z", key: "z", modifiers: { ctrl: true } },
-  {
-    id: "redo",
-    label: msg("Redo"),
-    hint: "⌃⇧Z",
-    key: "z",
-    modifiers: { ctrl: true, shift: true },
-  },
+];
+
+const BLENDER_VIEW_KEYS: ReadonlyArray<ShortcutKeySpec> = [
   { id: "num1", label: "1", hint: msg("Front"), key: "Numpad1" },
   { id: "num3", label: "3", hint: msg("Right"), key: "Numpad3" },
   { id: "num7", label: "7", hint: msg("Top"), key: "Numpad7" },
   { id: "num0", label: "0", hint: msg("Cam"), key: "Numpad0" },
 ];
+
+const NAV_AND_EDIT_KEYS: ReadonlyArray<ShortcutKeySpec> = [
+  { id: "left", label: "←", accessibilityLabel: msg("Left arrow"), key: "ArrowLeft" },
+  { id: "up", label: "↑", accessibilityLabel: msg("Up arrow"), key: "ArrowUp" },
+  { id: "down", label: "↓", accessibilityLabel: msg("Down arrow"), key: "ArrowDown" },
+  { id: "right", label: "→", accessibilityLabel: msg("Right arrow"), key: "ArrowRight" },
+  { id: "enter", label: msg("Enter"), hint: "↵", key: "Enter" },
+  { id: "backspace", label: "⌫", accessibilityLabel: msg("Backspace"), key: "Backspace" },
+];
+
+const KEY_ESC: ShortcutKeySpec = { id: "esc", label: msg("Esc"), key: "Escape" };
+const KEY_TAB: ShortcutKeySpec = { id: "tab", label: msg("Tab"), key: "Tab" };
+const KEY_SPACE: ShortcutKeySpec = { id: "space", label: msg("Space"), key: "Space" };
+const KEY_DELETE: ShortcutKeySpec = { id: "delete", label: msg("Del"), key: "Delete" };
+
+function buildOsShortcuts(isMac: boolean): {
+  readonly undo: ShortcutKeySpec;
+  readonly redo: ShortcutKeySpec;
+  readonly copy: ShortcutKeySpec;
+  readonly paste: ShortcutKeySpec;
+  readonly cut: ShortcutKeySpec;
+  readonly selectAll: ShortcutKeySpec;
+} {
+  const primaryMod: DesktopStreamModifiers = isMac ? { meta: true } : { ctrl: true };
+  const redoMod: DesktopStreamModifiers = isMac
+    ? { meta: true, shift: true }
+    : { ctrl: true, shift: true };
+  return {
+    undo: {
+      id: "undo",
+      label: msg("Undo"),
+      hint: isMac ? "⌘Z" : "Ctrl+Z",
+      key: "z",
+      modifiers: primaryMod,
+    },
+    redo: {
+      id: "redo",
+      label: msg("Redo"),
+      hint: isMac ? "⇧⌘Z" : "Ctrl+⇧Z",
+      key: "z",
+      modifiers: redoMod,
+    },
+    copy: {
+      id: "copy",
+      label: msg("Copy"),
+      hint: isMac ? "⌘C" : "Ctrl+C",
+      key: "c",
+      modifiers: primaryMod,
+    },
+    paste: {
+      id: "paste",
+      label: msg("Paste"),
+      hint: isMac ? "⌘V" : "Ctrl+V",
+      key: "v",
+      modifiers: primaryMod,
+    },
+    cut: {
+      id: "cut",
+      label: msg("Cut"),
+      hint: isMac ? "⌘X" : "Ctrl+X",
+      key: "x",
+      modifiers: primaryMod,
+    },
+    selectAll: {
+      id: "selectAll",
+      label: msg("Select All"),
+      hint: isMac ? "⌘A" : "Ctrl+A",
+      key: "a",
+      modifiers: primaryMod,
+    },
+  };
+}
+
+function buildShortcutKeys(isMac: boolean, isBlender: boolean): ReadonlyArray<ShortcutKeySpec> {
+  const os = buildOsShortcuts(isMac);
+  if (isBlender) {
+    return [
+      KEY_ESC,
+      KEY_TAB,
+      ...BLENDER_CORE_KEYS,
+      KEY_SPACE,
+      KEY_DELETE,
+      os.undo,
+      os.redo,
+      ...BLENDER_VIEW_KEYS,
+      os.copy,
+      os.paste,
+      os.cut,
+      os.selectAll,
+      ...NAV_AND_EDIT_KEYS,
+    ];
+  }
+  return [
+    KEY_ESC,
+    KEY_TAB,
+    os.undo,
+    os.redo,
+    os.copy,
+    os.paste,
+    os.cut,
+    os.selectAll,
+    ...NAV_AND_EDIT_KEYS,
+    KEY_SPACE,
+    KEY_DELETE,
+    ...BLENDER_CORE_KEYS,
+    ...BLENDER_VIEW_KEYS,
+  ];
+}
+
+function buildKeyboardAccessoryKeys(isMac: boolean): ReadonlyArray<ShortcutKeySpec> {
+  const os = buildOsShortcuts(isMac);
+  return [
+    KEY_ESC,
+    KEY_TAB,
+    NAV_AND_EDIT_KEYS[0]!,
+    NAV_AND_EDIT_KEYS[1]!,
+    NAV_AND_EDIT_KEYS[2]!,
+    NAV_AND_EDIT_KEYS[3]!,
+    os.undo,
+    os.copy,
+    os.paste,
+    KEY_DELETE,
+  ];
+}
 
 const GLASS_TINT = "rgba(10, 12, 18, 0.72)";
 const GLASS_FALLBACK = "rgba(12, 14, 20, 0.88)";
@@ -88,26 +231,43 @@ const ACTIVE_MOD_TEXT = "#bae6fd";
 function TopIconButton(props: {
   readonly icon: AppSymbolName;
   readonly accessibilityLabel: string;
+  readonly active?: boolean;
+  readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={{
+        ...(props.active !== undefined ? { selected: props.active } : {}),
+        ...(props.disabled ? { disabled: true } : {}),
+      }}
+      disabled={props.disabled}
       onPress={props.onPress}
       hitSlop={4}
       style={({ pressed }) => ({
-        width: 34,
-        height: 34,
-        borderRadius: 17,
+        width: 32,
+        height: 32,
+        borderRadius: 16,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: pressed ? "rgba(255, 255, 255, 0.18)" : CONTROL_BG,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: CONTROL_BORDER,
+        backgroundColor: props.active
+          ? ACTIVE_MOD_BG
+          : pressed
+            ? "rgba(255, 255, 255, 0.18)"
+            : CONTROL_BG,
+        borderWidth: props.active ? 1 : StyleSheet.hairlineWidth,
+        borderColor: props.active ? ACTIVE_MOD_BORDER : CONTROL_BORDER,
+        opacity: props.disabled ? 0.42 : 1,
       })}
     >
-      <SymbolView name={props.icon} size={15} tintColor="#ffffff" type="monochrome" />
+      <SymbolView
+        name={props.icon}
+        size={14}
+        tintColor={props.active ? ACTIVE_MOD_TEXT : "#ffffff"}
+        type="monochrome"
+      />
     </Pressable>
   );
 }
@@ -119,6 +279,8 @@ function ControlToggleChip(props: {
   readonly active?: boolean;
   readonly tone?: "orbit" | "rmb" | "mod";
   readonly disabled?: boolean;
+  readonly compact?: boolean;
+  readonly hapticStyle?: "selection" | "light";
   readonly onPress: () => void;
 }) {
   const activeColors =
@@ -138,13 +300,17 @@ function ControlToggleChip(props: {
       }}
       disabled={props.disabled}
       onPress={() => {
-        void Haptics.selectionAsync();
+        if (props.hapticStyle === "light") {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        } else {
+          void Haptics.selectionAsync();
+        }
         props.onPress();
       }}
       style={({ pressed }) => ({
-        minHeight: 36,
-        paddingHorizontal: 11,
-        borderRadius: 12,
+        minHeight: props.compact ? 32 : 36,
+        paddingHorizontal: props.compact ? 9 : 11,
+        borderRadius: props.compact ? 10 : 12,
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
@@ -177,12 +343,108 @@ function ControlToggleChip(props: {
   );
 }
 
+function ZoomResetPill(props: {
+  readonly zoomScale: number;
+  readonly accessibilityLabel: string;
+  readonly onPress: () => void;
+}) {
+  return (
+    <GlassSurface
+      tuningGroup="controls"
+      backdropChannel="content"
+      cornerRadius={16}
+      tintColor={GLASS_TINT}
+      fallbackColor={GLASS_FALLBACK}
+      rimColor={GLASS_RIM}
+      blurRadius={18}
+    >
+      <Pressable
+        testID="desktop-zoom-reset-pill"
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onPress();
+        }}
+        style={({ pressed }) => ({
+          minHeight: 30,
+          paddingHorizontal: 10,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 5,
+          backgroundColor: pressed ? "rgba(255, 255, 255, 0.16)" : "transparent",
+        })}
+      >
+        <AppText className="font-t3-semibold text-xs" style={{ color: ACTIVE_MOD_TEXT }}>
+          {`${props.zoomScale.toFixed(1)}×`}
+        </AppText>
+        <SymbolView name="arrow.uturn.backward" size={11} tintColor="#e5e7eb" type="monochrome" />
+      </Pressable>
+    </GlassSurface>
+  );
+}
+
+function ShortcutKeyButton(props: {
+  readonly item: ShortcutKeySpec;
+  readonly disabled: boolean;
+  readonly compact?: boolean;
+  readonly resolveMessage: ReturnType<typeof useMessages>;
+  readonly onPress: (key: string, modifiers?: DesktopStreamModifiers) => void;
+}) {
+  const keyLabel = props.resolveMessage(props.item.label);
+  const hintLabel = props.item.hint ? props.resolveMessage(props.item.hint) : undefined;
+  const baseA11y = props.item.accessibilityLabel
+    ? props.resolveMessage(props.item.accessibilityLabel)
+    : keyLabel;
+  const a11yLabel = hintLabel ? `${baseA11y} (${hintLabel})` : baseA11y;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={a11yLabel}
+      disabled={props.disabled}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        props.onPress(props.item.key, props.item.modifiers);
+      }}
+      style={({ pressed }) => ({
+        minWidth: props.compact ? 36 : 42,
+        minHeight: props.compact ? 32 : 36,
+        paddingHorizontal: props.compact ? 8 : 10,
+        borderRadius: props.compact ? 10 : 11,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: pressed ? "rgba(255, 255, 255, 0.20)" : "rgba(255, 255, 255, 0.07)",
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: CONTROL_BORDER,
+        opacity: props.disabled ? 0.42 : 1,
+      })}
+    >
+      <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
+        {keyLabel}
+      </AppText>
+      {!props.compact && hintLabel ? (
+        <AppText className="text-[9px]" style={{ color: "#9ca3af" }}>
+          {hintLabel}
+        </AppText>
+      ) : null}
+    </Pressable>
+  );
+}
+
 export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
   const gt = useGT();
   const resolveMessage = useMessages();
   const { width: windowWidth } = useWindowDimensions();
   const compactTopBar = windowWidth < 380;
   const horizontalInset = Math.max(props.leftInset, props.rightInset, 10);
+  const isMac = props.hostPlatform === "darwin";
+  const isBlender = props.source.isBlender === true;
+  const isZoomed = props.zoomScale > 1.02;
+  const isKeyboardOpen = props.keyboardFocused || Boolean(props.keyboardVisible);
+  const modifierChips = isMac ? MAC_MODIFIER_CHIPS : NON_MAC_MODIFIER_CHIPS;
+  const shortcutKeys = buildShortcutKeys(isMac, isBlender);
+  const keyboardAccessoryKeys = buildKeyboardAccessoryKeys(isMac);
 
   if (props.chromeHidden) {
     return (
@@ -197,34 +459,43 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
           },
         ]}
       >
-        <GlassSurface
-          tuningGroup="controls"
-          backdropChannel="content"
-          cornerRadius={18}
-          tintColor={GLASS_TINT}
-          fallbackColor={GLASS_FALLBACK}
-          rimColor={GLASS_RIM}
-          blurRadius={18}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Show controls")}
-            onPress={props.onToggleChromeHidden}
-            style={({ pressed }) => ({
-              minHeight: 36,
-              paddingHorizontal: 12,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              backgroundColor: pressed ? "rgba(255, 255, 255, 0.14)" : "transparent",
-            })}
+        <View pointerEvents="box-none" className="flex-row items-center gap-2">
+          {isZoomed ? (
+            <ZoomResetPill
+              zoomScale={props.zoomScale}
+              accessibilityLabel={gt("Reset zoom")}
+              onPress={props.onResetZoom}
+            />
+          ) : null}
+          <GlassSurface
+            tuningGroup="controls"
+            backdropChannel="content"
+            cornerRadius={18}
+            tintColor={GLASS_TINT}
+            fallbackColor={GLASS_FALLBACK}
+            rimColor={GLASS_RIM}
+            blurRadius={18}
           >
-            <SymbolView name="eye" size={14} tintColor="#ffffff" type="monochrome" />
-            <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
-              {gt("Controls")}
-            </AppText>
-          </Pressable>
-        </GlassSurface>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Show controls")}
+              onPress={props.onToggleChromeHidden}
+              style={({ pressed }) => ({
+                minHeight: 36,
+                paddingHorizontal: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                backgroundColor: pressed ? "rgba(255, 255, 255, 0.14)" : "transparent",
+              })}
+            >
+              <SymbolView name="eye" size={14} tintColor="#ffffff" type="monochrome" />
+              <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
+                {gt("Controls")}
+              </AppText>
+            </Pressable>
+          </GlassSurface>
+        </View>
       </View>
     );
   }
@@ -232,26 +503,36 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
   const activeLatchBadges: string[] = [];
   if (props.buttonOverride === "middle") activeLatchBadges.push(gt("MMB"));
   if (props.buttonOverride === "right") activeLatchBadges.push(gt("RMB"));
+  if (props.modifiers.meta) activeLatchBadges.push(isMac ? "⌘" : gt("Win"));
+  if (props.modifiers.ctrl) activeLatchBadges.push(isMac ? "⌃" : gt("Ctrl"));
+  if (props.modifiers.alt) activeLatchBadges.push(isMac ? "⌥" : gt("Alt"));
   if (props.modifiers.shift) activeLatchBadges.push(gt("Shift"));
-  if (props.modifiers.ctrl) activeLatchBadges.push(gt("Ctrl"));
-  if (props.modifiers.alt) activeLatchBadges.push(gt("Alt"));
+
+  const renderModifierChips = (compact: boolean) =>
+    modifierChips.map((chip) => (
+      <ControlToggleChip
+        key={chip.modifier}
+        label={resolveMessage(chip.label)}
+        accessibilityLabel={resolveMessage(chip.accessibilityLabel)}
+        active={Boolean(props.modifiers[chip.modifier])}
+        tone="mod"
+        compact={compact}
+        disabled={!props.canOperate}
+        onPress={() => props.onToggleModifier(chip.modifier)}
+      />
+    ));
 
   return (
-    <View
-      pointerEvents="box-none"
-      style={[
-        StyleSheet.absoluteFill,
-        {
-          justifyContent: "space-between",
+    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      {/* Top translucent Liquid Glass control bar + zoom reset pill */}
+      <View
+        pointerEvents="box-none"
+        style={{
           paddingTop: props.topInset + 6,
-          paddingBottom: Math.max(props.bottomInset, 10),
           paddingLeft: horizontalInset,
           paddingRight: horizontalInset,
-        },
-      ]}
-    >
-      {/* Top translucent Liquid Glass control bar */}
-      <View pointerEvents="box-none" className="w-full">
+        }}
+      >
         <GlassSurface
           tuningGroup="containers"
           backdropChannel="content"
@@ -262,7 +543,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
           blurRadius={20}
           refraction={0.2}
         >
-          <View className="flex-row items-center gap-1.5 px-2 py-1.5">
+          <View className="flex-row items-center gap-1 px-1.5 py-1.5">
             <TopIconButton
               icon="arrow.down.right.and.arrow.up.left"
               accessibilityLabel={gt("Minimize to small window")}
@@ -276,25 +557,25 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
               style={({ pressed }) => ({
                 flex: 1,
                 minWidth: 0,
-                minHeight: 34,
+                minHeight: 32,
                 borderRadius: 14,
-                paddingHorizontal: 8,
+                paddingHorizontal: 6,
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 6,
+                gap: 5,
                 backgroundColor: pressed ? "rgba(255, 255, 255, 0.14)" : "transparent",
               })}
             >
               <SymbolView
                 name={
-                  props.source.isBlender
+                  isBlender
                     ? "cube"
                     : props.source.kind === "display"
                       ? "desktopcomputer"
                       : "square.on.square"
                 }
                 size={14}
-                tintColor={props.source.isBlender ? "#fb923c" : "#e5e7eb"}
+                tintColor={isBlender ? "#fb923c" : "#e5e7eb"}
                 type="monochrome"
               />
               <AppText
@@ -319,9 +600,9 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
                 props.onTogglePointerMode();
               }}
               style={({ pressed }) => ({
-                height: 34,
-                paddingHorizontal: compactTopBar ? 8 : 10,
-                borderRadius: 17,
+                height: 32,
+                paddingHorizontal: compactTopBar ? 7 : 8,
+                borderRadius: 16,
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 4,
@@ -335,14 +616,25 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
               </AppText>
             </Pressable>
 
+            <TopIconButton
+              icon="keyboard"
+              accessibilityLabel={isKeyboardOpen ? gt("Hide keyboard") : gt("Show keyboard")}
+              active={isKeyboardOpen}
+              disabled={!props.canOperate}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                props.onToggleKeyboard();
+              }}
+            />
+
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt("Open in Parsec")}
               onPress={props.onOpenParsec}
               style={({ pressed }) => ({
-                height: 34,
-                paddingHorizontal: compactTopBar ? 8 : 10,
-                borderRadius: 17,
+                height: 32,
+                paddingHorizontal: compactTopBar ? 7 : 8,
+                borderRadius: 16,
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 4,
@@ -356,7 +648,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
                   {gt("Parsec")}
                 </AppText>
               ) : null}
-              <SymbolView name="arrow.up.right" size={13} tintColor="#ffffff" type="monochrome" />
+              <SymbolView name="arrow.up.right" size={12} tintColor="#ffffff" type="monochrome" />
             </Pressable>
 
             <TopIconButton
@@ -371,214 +663,366 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
             />
           </View>
         </GlassSurface>
-      </View>
 
-      {/* Bottom collapsible Blender & Desktop Shortcut Bar */}
-      <View pointerEvents="box-none" className="w-full items-center">
-        {props.shortcutBarExpanded ? (
-          <GlassSurface
-            tuningGroup="containers"
-            backdropChannel="content"
-            cornerRadius={22}
-            tintColor={GLASS_TINT}
-            fallbackColor={GLASS_FALLBACK}
-            rimColor={GLASS_RIM}
-            blurRadius={22}
-            refraction={0.22}
-            style={{ width: "100%" }}
+        {isZoomed ? (
+          <View
+            pointerEvents="box-none"
+            className="mt-1.5 flex-row items-center justify-center gap-2"
           >
-            <View testID="desktop-shortcut-bar" className="gap-2 py-2">
-              <View className="flex-row items-center justify-between px-3">
-                <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-                  <SymbolView
-                    name={props.source.isBlender ? "cube" : "slider.horizontal.3"}
-                    size={12}
-                    tintColor={props.source.isBlender ? "#fb923c" : "#9ca3af"}
-                    type="monochrome"
-                  />
-                  <AppText
-                    numberOfLines={1}
-                    className="min-w-0 shrink font-t3-medium text-[11px]"
-                    style={{ color: "#d1d5db" }}
-                  >
-                    {props.canOperate
-                      ? props.source.isBlender
-                        ? gt("Blender Controls · 2-finger zoom · 3-finger orbit")
-                        : gt("Desktop Controls · 2-finger scroll · 3-finger orbit")
-                      : gt("View only: remote input disabled on host")}
-                  </AppText>
-                </View>
+            <ZoomResetPill
+              zoomScale={props.zoomScale}
+              accessibilityLabel={gt("Reset zoom")}
+              onPress={props.onResetZoom}
+            />
+            {props.canOperate && props.pointerMode === "trackpad" ? (
+              <GlassSurface
+                tuningGroup="controls"
+                backdropChannel="content"
+                cornerRadius={16}
+                tintColor={GLASS_TINT}
+                fallbackColor={GLASS_FALLBACK}
+                rimColor={GLASS_RIM}
+                blurRadius={18}
+              >
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={gt("Collapse shortcut bar")}
-                  onPress={props.onToggleShortcutBar}
-                  hitSlop={8}
-                  style={{ paddingHorizontal: 4, paddingVertical: 2 }}
+                  accessibilityLabel={gt("Find cursor")}
+                  onPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    props.onPingCursor();
+                  }}
+                  style={({ pressed }) => ({
+                    width: 30,
+                    height: 30,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: pressed ? "rgba(255, 255, 255, 0.16)" : "transparent",
+                  })}
                 >
-                  <SymbolView name="chevron.down" size={14} tintColor="#d1d5db" type="monochrome" />
+                  <SymbolView
+                    name="circle.dashed.inset.filled"
+                    size={14}
+                    tintColor={ACTIVE_MOD_TEXT}
+                    type="monochrome"
+                  />
+                </Pressable>
+              </GlassSurface>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+
+      {/* Bottom Keyboard-Docked Accessory Bar or Collapsible Shortcut Bar */}
+      <KeyboardStickyView
+        pointerEvents="box-none"
+        offset={{ closed: 0, opened: 0 }}
+        style={{
+          position: "absolute",
+          left: horizontalInset,
+          right: horizontalInset,
+          bottom: 0,
+        }}
+      >
+        <View
+          pointerEvents="box-none"
+          className="w-full items-center"
+          style={{ paddingBottom: isKeyboardOpen ? 6 : Math.max(props.bottomInset, 10) }}
+        >
+          {isKeyboardOpen ? (
+            <GlassSurface
+              tuningGroup="containers"
+              backdropChannel="content"
+              cornerRadius={18}
+              tintColor={GLASS_TINT}
+              fallbackColor={GLASS_FALLBACK}
+              rimColor={GLASS_RIM}
+              blurRadius={22}
+              refraction={0.2}
+              style={{ width: "100%" }}
+            >
+              <View
+                testID="desktop-keyboard-accessory"
+                className="flex-row items-center gap-1.5 px-2 py-1.5"
+              >
+                <ScrollView
+                  horizontal
+                  keyboardShouldPersistTaps="always"
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 5, alignItems: "center", paddingRight: 4 }}
+                  style={{ flex: 1 }}
+                >
+                  {renderModifierChips(true)}
+                  {keyboardAccessoryKeys.map((item) => (
+                    <ShortcutKeyButton
+                      key={item.id}
+                      item={item}
+                      compact
+                      disabled={!props.canOperate}
+                      resolveMessage={resolveMessage}
+                      onPress={props.onSendShortcutKey}
+                    />
+                  ))}
+                </ScrollView>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Hide keyboard")}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    props.onToggleKeyboard();
+                  }}
+                  style={({ pressed }) => ({
+                    height: 32,
+                    paddingHorizontal: 10,
+                    borderRadius: 10,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 4,
+                    backgroundColor: pressed ? "rgba(255, 255, 255, 0.22)" : ACTIVE_MOD_BG,
+                    borderWidth: 1,
+                    borderColor: ACTIVE_MOD_BORDER,
+                  })}
+                >
+                  <SymbolView
+                    name={{ ios: "keyboard.chevron.compact.down", android: "keyboard_hide" }}
+                    size={15}
+                    tintColor={ACTIVE_MOD_TEXT}
+                    type="monochrome"
+                  />
                 </Pressable>
               </View>
-
-              {/* Row 1: Sticky mouse orbit/RMB locks, sticky modifiers, keyboard, focus */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ paddingHorizontal: 10, gap: 6, alignItems: "center" }}
-              >
-                <ControlToggleChip
-                  icon="cube"
-                  label={gt("MMB Orbit")}
-                  accessibilityLabel={gt("Toggle middle mouse orbit")}
-                  active={props.buttonOverride === "middle"}
-                  tone="orbit"
-                  disabled={!props.canOperate}
-                  onPress={() => props.onToggleButtonOverride("middle")}
-                />
-                <ControlToggleChip
-                  label={gt("RMB")}
-                  accessibilityLabel={gt("Toggle right mouse button")}
-                  active={props.buttonOverride === "right"}
-                  tone="rmb"
-                  disabled={!props.canOperate}
-                  onPress={() => props.onToggleButtonOverride("right")}
-                />
-                <ControlToggleChip
-                  label={gt("Shift")}
-                  accessibilityLabel={gt("Toggle Shift modifier")}
-                  active={Boolean(props.modifiers.shift)}
-                  tone="mod"
-                  disabled={!props.canOperate}
-                  onPress={() => props.onToggleModifier("shift")}
-                />
-                <ControlToggleChip
-                  label={gt("Ctrl")}
-                  accessibilityLabel={gt("Toggle Ctrl modifier")}
-                  active={Boolean(props.modifiers.ctrl)}
-                  tone="mod"
-                  disabled={!props.canOperate}
-                  onPress={() => props.onToggleModifier("ctrl")}
-                />
-                <ControlToggleChip
-                  label={gt("Alt")}
-                  accessibilityLabel={gt("Toggle Alt modifier")}
-                  active={Boolean(props.modifiers.alt)}
-                  tone="mod"
-                  disabled={!props.canOperate}
-                  onPress={() => props.onToggleModifier("alt")}
-                />
-                <ControlToggleChip
-                  icon="keyboard"
-                  label={gt("Keyboard")}
-                  accessibilityLabel={gt("Toggle keyboard")}
-                  active={props.keyboardFocused}
-                  tone="mod"
-                  disabled={!props.canOperate}
-                  onPress={props.onToggleKeyboard}
-                />
-                <ControlToggleChip
-                  icon="target"
-                  label={gt("Focus App")}
-                  accessibilityLabel={gt("Focus window on PC")}
-                  disabled={!props.canOperate}
-                  onPress={props.onFocusSource}
-                />
-              </ScrollView>
-
-              {/* Row 2: Horizontal scrollable Blender & desktop keys */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ paddingHorizontal: 10, gap: 6, alignItems: "center" }}
-              >
-                {BLENDER_SHORTCUT_KEYS.map((item) => {
-                  const keyLabel = resolveMessage(item.label);
-                  const hintLabel = item.hint ? resolveMessage(item.hint) : undefined;
-                  return (
-                    <Pressable
-                      key={item.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={hintLabel ? `${keyLabel} (${hintLabel})` : keyLabel}
-                      disabled={!props.canOperate}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        props.onSendShortcutKey(item.key, item.modifiers);
-                      }}
-                      style={({ pressed }) => ({
-                        minWidth: 42,
-                        minHeight: 36,
-                        paddingHorizontal: 10,
-                        borderRadius: 11,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        backgroundColor: pressed
-                          ? "rgba(255, 255, 255, 0.20)"
-                          : "rgba(255, 255, 255, 0.07)",
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: CONTROL_BORDER,
-                        opacity: props.canOperate ? 1 : 0.42,
-                      })}
-                    >
-                      <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
-                        {keyLabel}
-                      </AppText>
-                      {hintLabel ? (
-                        <AppText className="text-[9px]" style={{ color: "#9ca3af" }}>
-                          {hintLabel}
-                        </AppText>
-                      ) : null}
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          </GlassSurface>
-        ) : (
-          <GlassSurface
-            tuningGroup="controls"
-            backdropChannel="content"
-            cornerRadius={20}
-            tintColor={GLASS_TINT}
-            fallbackColor={GLASS_FALLBACK}
-            rimColor={GLASS_RIM}
-            blurRadius={20}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Open Blender and shortcut controls")}
-              onPress={props.onToggleShortcutBar}
-              style={({ pressed }) => ({
-                minHeight: 38,
-                paddingHorizontal: 14,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 7,
-                backgroundColor: pressed ? "rgba(255, 255, 255, 0.14)" : "transparent",
-              })}
+            </GlassSurface>
+          ) : props.shortcutBarExpanded ? (
+            <GlassSurface
+              tuningGroup="containers"
+              backdropChannel="content"
+              cornerRadius={22}
+              tintColor={GLASS_TINT}
+              fallbackColor={GLASS_FALLBACK}
+              rimColor={GLASS_RIM}
+              blurRadius={22}
+              refraction={0.22}
+              style={{ width: "100%" }}
             >
-              <SymbolView
-                name={props.source.isBlender ? "cube" : "slider.horizontal.3"}
-                size={14}
-                tintColor={props.source.isBlender ? "#fb923c" : "#ffffff"}
-                type="monochrome"
-              />
-              <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
-                {props.source.isBlender ? gt("Blender Keys") : gt("Controls")}
-              </AppText>
-              {activeLatchBadges.length > 0 ? (
-                <View
-                  className="rounded-full px-1.5 py-0.5"
-                  style={{ backgroundColor: ACTIVE_ORBIT_BG }}
-                >
-                  <AppText className="font-t3-medium text-[10px]" style={{ color: "#fdba74" }}>
-                    {activeLatchBadges.join(" · ")}
-                  </AppText>
+              <View testID="desktop-shortcut-bar" className="gap-2 py-2">
+                <View className="flex-row items-center justify-between px-3">
+                  <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+                    <SymbolView
+                      name={isBlender ? "cube" : "slider.horizontal.3"}
+                      size={12}
+                      tintColor={isBlender ? "#fb923c" : "#9ca3af"}
+                      type="monochrome"
+                    />
+                    <AppText
+                      numberOfLines={1}
+                      className="min-w-0 shrink font-t3-medium text-[11px]"
+                      style={{ color: "#d1d5db" }}
+                    >
+                      {props.canOperate
+                        ? isBlender
+                          ? gt("Blender Controls · 2-finger pinch zoom · 3-finger orbit")
+                          : gt("Desktop Controls · 2-finger pinch zoom · 2-finger scroll")
+                        : gt("View only: remote input disabled on host")}
+                    </AppText>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt("Collapse shortcut bar")}
+                    onPress={props.onToggleShortcutBar}
+                    hitSlop={8}
+                    style={{ paddingHorizontal: 4, paddingVertical: 2 }}
+                  >
+                    <SymbolView
+                      name="chevron.down"
+                      size={14}
+                      tintColor="#d1d5db"
+                      type="monochrome"
+                    />
+                  </Pressable>
                 </View>
+
+                {/* Row 1: OS modifiers, mouse overrides, find cursor, keyboard, focus */}
+                <ScrollView
+                  horizontal
+                  keyboardShouldPersistTaps="always"
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: 10, gap: 6, alignItems: "center" }}
+                >
+                  {isBlender ? (
+                    <>
+                      <ControlToggleChip
+                        icon="cube"
+                        label={gt("MMB Orbit")}
+                        accessibilityLabel={gt("Toggle middle mouse orbit")}
+                        active={props.buttonOverride === "middle"}
+                        tone="orbit"
+                        disabled={!props.canOperate}
+                        onPress={() => props.onToggleButtonOverride("middle")}
+                      />
+                      <ControlToggleChip
+                        label={gt("RMB")}
+                        accessibilityLabel={gt("Toggle right mouse button")}
+                        active={props.buttonOverride === "right"}
+                        tone="rmb"
+                        disabled={!props.canOperate}
+                        onPress={() => props.onToggleButtonOverride("right")}
+                      />
+                      {renderModifierChips(false)}
+                    </>
+                  ) : (
+                    <>
+                      {renderModifierChips(false)}
+                      <ControlToggleChip
+                        label={gt("RMB")}
+                        accessibilityLabel={gt("Toggle right mouse button")}
+                        active={props.buttonOverride === "right"}
+                        tone="rmb"
+                        disabled={!props.canOperate}
+                        onPress={() => props.onToggleButtonOverride("right")}
+                      />
+                      <ControlToggleChip
+                        icon="cube"
+                        label={gt("MMB Orbit")}
+                        accessibilityLabel={gt("Toggle middle mouse orbit")}
+                        active={props.buttonOverride === "middle"}
+                        tone="orbit"
+                        disabled={!props.canOperate}
+                        onPress={() => props.onToggleButtonOverride("middle")}
+                      />
+                    </>
+                  )}
+                  <ControlToggleChip
+                    icon="circle.dashed.inset.filled"
+                    label={gt("Find Cursor")}
+                    accessibilityLabel={gt("Find cursor")}
+                    tone="mod"
+                    hapticStyle="light"
+                    disabled={!props.canOperate}
+                    onPress={props.onPingCursor}
+                  />
+                  <ControlToggleChip
+                    icon="keyboard"
+                    label={gt("Keyboard")}
+                    accessibilityLabel={gt("Toggle keyboard")}
+                    active={isKeyboardOpen}
+                    tone="mod"
+                    disabled={!props.canOperate}
+                    onPress={props.onToggleKeyboard}
+                  />
+                  <ControlToggleChip
+                    icon="target"
+                    label={gt("Focus App")}
+                    accessibilityLabel={gt("Focus window on PC")}
+                    disabled={!props.canOperate}
+                    onPress={props.onFocusSource}
+                  />
+                </ScrollView>
+
+                {/* Row 2: Horizontal scrollable OS-adaptive desktop & Blender keys */}
+                <ScrollView
+                  horizontal
+                  keyboardShouldPersistTaps="always"
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: 10, gap: 6, alignItems: "center" }}
+                >
+                  {shortcutKeys.map((item) => (
+                    <ShortcutKeyButton
+                      key={item.id}
+                      item={item}
+                      disabled={!props.canOperate}
+                      resolveMessage={resolveMessage}
+                      onPress={props.onSendShortcutKey}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            </GlassSurface>
+          ) : (
+            <View pointerEvents="box-none" className="flex-row items-center gap-2">
+              <GlassSurface
+                tuningGroup="controls"
+                backdropChannel="content"
+                cornerRadius={20}
+                tintColor={GLASS_TINT}
+                fallbackColor={GLASS_FALLBACK}
+                rimColor={GLASS_RIM}
+                blurRadius={20}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Open Blender and shortcut controls")}
+                  onPress={props.onToggleShortcutBar}
+                  style={({ pressed }) => ({
+                    minHeight: 38,
+                    paddingHorizontal: 14,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 7,
+                    backgroundColor: pressed ? "rgba(255, 255, 255, 0.14)" : "transparent",
+                  })}
+                >
+                  <SymbolView
+                    name={isBlender ? "cube" : "slider.horizontal.3"}
+                    size={14}
+                    tintColor={isBlender ? "#fb923c" : "#ffffff"}
+                    type="monochrome"
+                  />
+                  <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
+                    {isBlender ? gt("Blender Keys") : gt("Controls")}
+                  </AppText>
+                  {activeLatchBadges.length > 0 ? (
+                    <View
+                      className="rounded-full px-1.5 py-0.5"
+                      style={{ backgroundColor: ACTIVE_ORBIT_BG }}
+                    >
+                      <AppText className="font-t3-medium text-[10px]" style={{ color: "#fdba74" }}>
+                        {activeLatchBadges.join(" · ")}
+                      </AppText>
+                    </View>
+                  ) : null}
+                  <SymbolView name="chevron.up" size={12} tintColor="#d1d5db" type="monochrome" />
+                </Pressable>
+              </GlassSurface>
+
+              {props.canOperate && props.pointerMode === "trackpad" ? (
+                <GlassSurface
+                  tuningGroup="controls"
+                  backdropChannel="content"
+                  cornerRadius={19}
+                  tintColor={GLASS_TINT}
+                  fallbackColor={GLASS_FALLBACK}
+                  rimColor={GLASS_RIM}
+                  blurRadius={20}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt("Find cursor")}
+                    onPress={() => {
+                      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      props.onPingCursor();
+                    }}
+                    style={({ pressed }) => ({
+                      width: 38,
+                      height: 38,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: pressed ? "rgba(255, 255, 255, 0.16)" : "transparent",
+                    })}
+                  >
+                    <SymbolView
+                      name="circle.dashed.inset.filled"
+                      size={16}
+                      tintColor={ACTIVE_MOD_TEXT}
+                      type="monochrome"
+                    />
+                  </Pressable>
+                </GlassSurface>
               ) : null}
-              <SymbolView name="chevron.up" size={12} tintColor="#d1d5db" type="monochrome" />
-            </Pressable>
-          </GlassSurface>
-        )}
-      </View>
+            </View>
+          )}
+        </View>
+      </KeyboardStickyView>
     </View>
   );
 }

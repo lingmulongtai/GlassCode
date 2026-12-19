@@ -125,6 +125,7 @@ vi.mock("react-native", () => ({
     readonly accessibilityLabel?: string;
     readonly accessibilityState?: { selected?: boolean; disabled?: boolean };
     readonly disabled?: boolean;
+    readonly testID?: string;
     readonly onPress?: () => void;
   }) => {
     if (props.accessibilityLabel) {
@@ -140,6 +141,7 @@ vi.mock("react-native", () => ({
         type="button"
         aria-label={props.accessibilityLabel}
         aria-pressed={props.accessibilityState?.selected}
+        data-testid={props.testID}
         disabled={props.disabled}
       >
         {props.children}
@@ -158,6 +160,9 @@ vi.mock("react-native-gesture-handler", () => ({
   GestureDetector: (props: { readonly children?: ReactNode }) => <>{props.children}</>,
 }));
 vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardStickyView: (props: { readonly children?: ReactNode }) => (
+    <div data-testid="keyboard-sticky-view">{props.children}</div>
+  ),
   useKeyboardState: (selector: (state: { isVisible: boolean; height: number }) => unknown) =>
     selector(harness.keyboardState),
 }));
@@ -461,25 +466,30 @@ describe("ThreadDesktopFloat, DesktopViewerChrome & DesktopStreamSourceSheet", (
     expect(desktopFloatStore.getSnapshot().mode).toBe("pip");
   });
 
-  it("renders expanded Blender shortcut bar, toggles MMB/RMB/modifiers/keys, and supports chrome-hidden pure viewport mode", () => {
+  it("renders expanded Windows & macOS OS-adaptive shortcut bars, zoom reset pill, find cursor, keyboard accessory bar, and chrome-hidden mode", () => {
     const onToggleButtonOverride = vi.fn();
     const onToggleModifier = vi.fn();
     const onToggleKeyboard = vi.fn();
     const onFocusSource = vi.fn();
+    const onResetZoom = vi.fn();
+    const onPingCursor = vi.fn();
     const onSendShortcutKey = vi.fn();
     const onToggleChromeHidden = vi.fn();
 
     const baseProps = {
       source: blenderSource,
+      hostPlatform: "win32" as const,
       topInset: 44,
       bottomInset: 24,
       leftInset: 0,
       rightInset: 0,
       canOperate: true,
       pointerMode: "trackpad" as const,
+      zoomScale: 1,
       buttonOverride: "middle" as const,
       modifiers: { shift: true },
       keyboardFocused: false,
+      keyboardVisible: false,
       shortcutBarExpanded: true,
       chromeHidden: false,
       onMinimizeToPip: vi.fn(),
@@ -493,22 +503,28 @@ describe("ThreadDesktopFloat, DesktopViewerChrome & DesktopStreamSourceSheet", (
       onToggleModifier,
       onToggleKeyboard,
       onFocusSource,
+      onResetZoom,
+      onPingCursor,
       onSendShortcutKey,
     };
 
-    // Expanded Blender bar renders Row 1 controls and Row 2 keys
-    const expandedMarkup = renderToStaticMarkup(<DesktopViewerChrome {...baseProps} />);
-    expect(expandedMarkup).toContain('data-testid="desktop-shortcut-bar"');
-    expect(expandedMarkup).toContain("MMB Orbit");
-    expect(expandedMarkup).toContain("RMB");
-    expect(expandedMarkup).toContain("Shift");
-    expect(expandedMarkup).toContain("Ctrl");
-    expect(expandedMarkup).toContain("Alt");
-    expect(expandedMarkup).toContain("Keyboard");
-    expect(expandedMarkup).toContain("Focus App");
-    expect(expandedMarkup).toContain("Grab");
-    expect(expandedMarkup).toContain("Front");
-    expect(expandedMarkup).toContain("Cam");
+    // Windows host: renders Ctrl / Alt / Shift / Win modifiers & Ctrl+Z / Ctrl+Shift+Z shortcuts
+    const winExpandedMarkup = renderToStaticMarkup(<DesktopViewerChrome {...baseProps} />);
+    expect(winExpandedMarkup).toContain('data-testid="desktop-shortcut-bar"');
+    expect(winExpandedMarkup).toContain('data-testid="keyboard-sticky-view"');
+    expect(winExpandedMarkup).not.toContain('data-testid="desktop-zoom-reset-pill"');
+    expect(winExpandedMarkup).toContain("MMB Orbit");
+    expect(winExpandedMarkup).toContain("RMB");
+    expect(winExpandedMarkup).toContain("Ctrl");
+    expect(winExpandedMarkup).toContain("Alt");
+    expect(winExpandedMarkup).toContain("Shift");
+    expect(winExpandedMarkup).toContain("Win");
+    expect(winExpandedMarkup).toContain("Find Cursor");
+    expect(winExpandedMarkup).toContain("Keyboard");
+    expect(winExpandedMarkup).toContain("Focus App");
+    expect(winExpandedMarkup).toContain("Grab");
+    expect(winExpandedMarkup).toContain("Front");
+    expect(winExpandedMarkup).toContain("Cam");
 
     harness.buttons.get("Toggle middle mouse orbit")?.onPress?.();
     expect(onToggleButtonOverride).toHaveBeenCalledWith("middle");
@@ -519,37 +535,135 @@ describe("ThreadDesktopFloat, DesktopViewerChrome & DesktopStreamSourceSheet", (
     harness.buttons.get("Toggle Shift modifier")?.onPress?.();
     expect(onToggleModifier).toHaveBeenCalledWith("shift");
 
+    harness.buttons.get("Toggle Win modifier")?.onPress?.();
+    expect(onToggleModifier).toHaveBeenCalledWith("meta");
+
+    harness.buttons.get("Find cursor")?.onPress?.();
+    expect(onPingCursor).toHaveBeenCalledTimes(1);
+
+    harness.buttons.get("Show keyboard")?.onPress?.();
     harness.buttons.get("Toggle keyboard")?.onPress?.();
-    expect(onToggleKeyboard).toHaveBeenCalledTimes(1);
+    expect(onToggleKeyboard).toHaveBeenCalledTimes(2);
 
     harness.buttons.get("Focus window on PC")?.onPress?.();
     expect(onFocusSource).toHaveBeenCalledTimes(1);
 
-    harness.buttons.get("Undo (⌃Z)")?.onPress?.();
-    harness.buttons.get("Redo (⌃⇧Z)")?.onPress?.();
+    harness.buttons.get("Undo (Ctrl+Z)")?.onPress?.();
+    harness.buttons.get("Redo (Ctrl+⇧Z)")?.onPress?.();
+    harness.buttons.get("Copy (Ctrl+C)")?.onPress?.();
+    harness.buttons.get("Paste (Ctrl+V)")?.onPress?.();
     harness.buttons.get("1 (Front)")?.onPress?.();
     harness.buttons.get("0 (Cam)")?.onPress?.();
     expect(onSendShortcutKey.mock.calls).toEqual([
       ["z", { ctrl: true }],
       ["z", { ctrl: true, shift: true }],
+      ["c", { ctrl: true }],
+      ["v", { ctrl: true }],
       ["Numpad1", undefined],
       ["Numpad0", undefined],
     ]);
 
-    // Collapsed bar displays latched MMB · Shift badge
+    // macOS host: renders ⌘ Cmd / ⌥ Option / ⌃ Ctrl / ⇧ Shift and dispatches meta shortcuts (⌘Z / ⇧⌘Z / ⌘C / ⌘V)
     harness.buttons.clear();
+    onSendShortcutKey.mockClear();
+    onToggleModifier.mockClear();
+    const macExpandedMarkup = renderToStaticMarkup(
+      <DesktopViewerChrome {...baseProps} source={displaySource} hostPlatform="darwin" />,
+    );
+    expect(macExpandedMarkup).toContain("⌘ Cmd");
+    expect(macExpandedMarkup).toContain("⌥ Option");
+    expect(macExpandedMarkup).toContain("⌃ Ctrl");
+    expect(macExpandedMarkup).toContain("⇧ Shift");
+    expect(macExpandedMarkup).toContain("⌘Z");
+    expect(macExpandedMarkup).toContain("⇧⌘Z");
+    // Non-Blender desktop source puts Undo/Copy/Paste before Blender Grab/Front keys
+    expect(macExpandedMarkup.indexOf("Undo")).toBeLessThan(macExpandedMarkup.indexOf("Grab"));
+
+    harness.buttons.get("Toggle Command modifier")?.onPress?.();
+    harness.buttons.get("Toggle Option modifier")?.onPress?.();
+    harness.buttons.get("Toggle Control modifier")?.onPress?.();
+    expect(onToggleModifier.mock.calls).toEqual([["meta"], ["alt"], ["ctrl"]]);
+
+    harness.buttons.get("Undo (⌘Z)")?.onPress?.();
+    harness.buttons.get("Redo (⇧⌘Z)")?.onPress?.();
+    harness.buttons.get("Copy (⌘C)")?.onPress?.();
+    harness.buttons.get("Paste (⌘V)")?.onPress?.();
+    harness.buttons.get("Cut (⌘X)")?.onPress?.();
+    harness.buttons.get("Select All (⌘A)")?.onPress?.();
+    harness.buttons.get("Left arrow")?.onPress?.();
+    expect(onSendShortcutKey.mock.calls).toEqual([
+      ["z", { meta: true }],
+      ["z", { meta: true, shift: true }],
+      ["c", { meta: true }],
+      ["v", { meta: true }],
+      ["x", { meta: true }],
+      ["a", { meta: true }],
+      ["ArrowLeft", undefined],
+    ]);
+
+    // Zoomed state (> 1.02) displays sleek translucent 2.4× Reset zoom pill beneath top bar
+    harness.buttons.clear();
+    const zoomedMarkup = renderToStaticMarkup(
+      <DesktopViewerChrome {...baseProps} hostPlatform="darwin" zoomScale={2.4} />,
+    );
+    expect(zoomedMarkup).toContain('data-testid="desktop-zoom-reset-pill"');
+    expect(zoomedMarkup).toContain("2.4×");
+    harness.buttons.get("Reset zoom")?.onPress?.();
+    expect(onResetZoom).toHaveBeenCalledTimes(1);
+
+    // Keyboard open docks OS Modifier + Arrow + Esc/Tab + Hide keyboard accessory bar even when collapsed
+    harness.buttons.clear();
+    onToggleKeyboard.mockClear();
+    const keyboardOpenMarkup = renderToStaticMarkup(
+      <DesktopViewerChrome
+        {...baseProps}
+        hostPlatform="darwin"
+        shortcutBarExpanded={false}
+        keyboardFocused
+      />,
+    );
+    expect(keyboardOpenMarkup).toContain('data-testid="desktop-keyboard-accessory"');
+    expect(keyboardOpenMarkup).toContain("⌘ Cmd");
+    expect(keyboardOpenMarkup).toContain("⌥ Option");
+    expect(keyboardOpenMarkup).toContain("Esc");
+    expect(keyboardOpenMarkup).toContain("Tab");
+    harness.buttons.get("Hide keyboard")?.onPress?.();
+    expect(onToggleKeyboard).toHaveBeenCalledTimes(1);
+
+    // Collapsed bar displays latched MMB · Shift badge + Find cursor quick trigger
+    harness.buttons.clear();
+    onPingCursor.mockClear();
     const collapsedMarkup = renderToStaticMarkup(
       <DesktopViewerChrome {...baseProps} shortcutBarExpanded={false} />,
     );
     expect(collapsedMarkup).not.toContain('data-testid="desktop-shortcut-bar"');
     expect(collapsedMarkup).toContain("MMB · Shift");
+    harness.buttons.get("Find cursor")?.onPress?.();
+    expect(onPingCursor).toHaveBeenCalledTimes(1);
 
-    // Hidden chrome leaves only the Show controls floating pill
+    // Hidden chrome leaves only Show controls (+ zoom reset pill when zoomed)
     harness.buttons.clear();
-    const hiddenMarkup = renderToStaticMarkup(<DesktopViewerChrome {...baseProps} chromeHidden />);
+    const hiddenMarkup = renderToStaticMarkup(
+      <DesktopViewerChrome {...baseProps} zoomScale={2.0} chromeHidden />,
+    );
     expect(hiddenMarkup).not.toContain('data-testid="desktop-shortcut-bar"');
     expect(hiddenMarkup).toContain("Controls");
+    expect(hiddenMarkup).toContain("2.0×");
     harness.buttons.get("Show controls")?.onPress?.();
     expect(onToggleChromeHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("propagates cached hostPlatform and keyboard-aware viewport height in ThreadDesktopFloat", () => {
+    desktopFloatStore.setHostPlatform(environmentId, "darwin");
+    desktopFloatStore.selectSource(environmentId, blenderSource, "full");
+    harness.keyboardState = { isVisible: true, height: 300 };
+
+    const markup = renderToStaticMarkup(
+      <ThreadDesktopFloat environmentId={environmentId} topInset={92} bottomInset={96} />,
+    );
+    // When keyboard is visible in fullscreen, OS-adaptive macOS keyboard accessory bar mounts automatically
+    expect(markup).toContain('data-testid="desktop-keyboard-accessory"');
+    expect(markup).toContain("⌘ Cmd");
+    expect(markup).toContain("⌥ Option");
   });
 });

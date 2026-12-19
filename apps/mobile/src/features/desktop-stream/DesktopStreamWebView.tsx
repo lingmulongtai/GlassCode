@@ -54,6 +54,8 @@ export interface DesktopStreamRef {
   readonly focusSource: () => void;
   readonly focusKeyboard: () => void;
   readonly blurKeyboard: () => void;
+  readonly resetZoom: () => void;
+  readonly pingCursor: () => void;
   readonly retry: () => void;
 }
 
@@ -74,6 +76,7 @@ export interface DesktopStreamWebViewProps {
   readonly onScreen?: (screen: { readonly width: number; readonly height: number }) => void;
   readonly onCanOperateChange?: (canOperate: boolean) => void;
   readonly onKeyboardFocusChange?: (focused: boolean) => void;
+  readonly onZoomChange?: (scale: number) => void;
   readonly onStreamStateChange?: (state: DesktopStreamStateSnapshot) => void;
 }
 
@@ -116,6 +119,7 @@ export function DesktopStreamWebView({ ref, ...props }: DesktopStreamWebViewProp
       onScreen={props.onScreen}
       onCanOperateChange={props.onCanOperateChange}
       onKeyboardFocusChange={props.onKeyboardFocusChange}
+      onZoomChange={props.onZoomChange}
       onStreamStateChange={props.onStreamStateChange}
       onRetry={() => {
         processRetried.current = false;
@@ -156,6 +160,7 @@ function DesktopStreamDocumentView({
   onScreen,
   onCanOperateChange,
   onKeyboardFocusChange,
+  onZoomChange,
   onStreamStateChange,
   onRetry,
   onStreaming,
@@ -179,6 +184,7 @@ function DesktopStreamDocumentView({
   readonly onScreen?: (screen: { readonly width: number; readonly height: number }) => void;
   readonly onCanOperateChange?: (canOperate: boolean) => void;
   readonly onKeyboardFocusChange?: (focused: boolean) => void;
+  readonly onZoomChange?: (scale: number) => void;
   readonly onStreamStateChange?: (state: DesktopStreamStateSnapshot) => void;
   readonly onRetry: () => void;
   readonly onStreaming: () => void;
@@ -323,6 +329,8 @@ function DesktopStreamDocumentView({
     focusSource: () => sendCommand({ type: "focusSource" }),
     focusKeyboard: () => sendCommand({ type: "focusKeyboard" }),
     blurKeyboard: () => sendCommand({ type: "blurKeyboard" }),
+    resetZoom: () => sendCommand({ type: "resetZoom" }),
+    pingCursor: () => sendCommand({ type: "pingCursor" }),
     retry: onRetry,
   }));
 
@@ -379,6 +387,9 @@ function DesktopStreamDocumentView({
                 return;
               case "keyboard":
                 onKeyboardFocusChange?.(message.focused);
+                return;
+              case "zoom":
+                onZoomChange?.(message.scale);
                 return;
               case "status":
                 clearBootstrapTimer();

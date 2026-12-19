@@ -50,7 +50,11 @@ import {
 import * as DesktopStreamService from "./DesktopStreamService.ts";
 import { makeMacDesktopCaptureBackend, macHelperBinaryName } from "./MacDesktopCapture.ts";
 import { detectParsec, PARSEC_DEEP_LINK_URL, parsecCandidatePaths } from "./ParsecDetector.ts";
-import { windowsCscCandidates, windowsHelperBinaryName } from "./WindowsDesktopCapture.ts";
+import {
+  makeWindowsDesktopCaptureBackend,
+  windowsCscCandidates,
+  windowsHelperBinaryName,
+} from "./WindowsDesktopCapture.ts";
 
 const platformLayer = NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -347,6 +351,52 @@ describe("DesktopStreamProtocol", () => {
       "D:\\Win\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe",
       "csc.exe",
     ]);
+  });
+
+  it.effect("writes Windows helper C# source with real OS cursor rendering and GDI cleanup", () => {
+    const commands: Array<{ command: string; args: ReadonlyArray<string> }> = [];
+    const runnerLayer = Layer.mock(ProcessRunner.ProcessRunner, {
+      run: (input) =>
+        Effect.sync(() => {
+          commands.push({ command: input.command, args: input.args });
+          return {
+            stdout: "",
+            stderr: "mock-csc-stop",
+            code: 1 as never,
+            timedOut: false,
+            stdoutTruncated: false,
+            stderrTruncated: false,
+            stdoutInvalidUtf8: false,
+            stderrInvalidUtf8: false,
+          };
+        }),
+    });
+
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "glasscode-win-desktop-" });
+      const backend = yield* makeWindowsDesktopCaptureBackend(cacheDir, {
+        SystemRoot: "C:\\Windows",
+      });
+      yield* Effect.exit(
+        backend.listSources({
+          installed: false,
+          hostName: "win-box",
+          deepLinkUrl: PARSEC_DEEP_LINK_URL,
+        }),
+      );
+      const entries = yield* fs.readDirectory(cacheDir);
+      const csFile = entries.find((entry) => entry.endsWith(".cs"));
+      expect(csFile).toBeDefined();
+      const source = yield* fs.readFileString(`${cacheDir}/${csFile!}`);
+      expect(source).toContain("GetCursorInfo(ref CURSORINFO pci)");
+      expect(source).toContain("GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo)");
+      expect(source).toContain("DrawIconEx(");
+      expect(source).toContain("DeleteObject(iconInfo.hbmMask)");
+      expect(source).toContain("DeleteObject(iconInfo.hbmColor)");
+      expect(source).toContain("DrawCursorOnBitmap(rawBmp, rect)");
+      expect(commands.length).toBe(1);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, runnerLayer)));
   });
 });
 

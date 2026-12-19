@@ -1,4 +1,9 @@
-import type { DesktopCaptureSource, DesktopParsecInfo, EnvironmentId } from "@t3tools/contracts";
+import type {
+  DesktopCaptureSource,
+  DesktopParsecInfo,
+  DesktopStreamPlatform,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 export type DesktopFloatMode = "pip" | "stashed" | "full" | "closed";
@@ -17,6 +22,7 @@ export interface DesktopFloatSnapshot {
   readonly activeSource: DesktopCaptureSource | null;
   readonly sourceSheetOpen: boolean;
   readonly sourceSheetEnvironmentId: EnvironmentId | null;
+  readonly hostPlatformByEnvironment: Readonly<Record<string, DesktopStreamPlatform>>;
 }
 
 export function reduceDesktopFloatMode(
@@ -52,6 +58,8 @@ export interface DesktopFloatStore {
   readonly dispatch: (event: DesktopFloatEvent) => DesktopFloatMode;
   readonly setHostParsecInfo: (environmentId: EnvironmentId, info: DesktopParsecInfo) => void;
   readonly getHostParsecInfo: (environmentId: EnvironmentId) => DesktopParsecInfo | null;
+  readonly setHostPlatform: (environmentId: EnvironmentId, platform: DesktopStreamPlatform) => void;
+  readonly getHostPlatform: (environmentId: EnvironmentId) => DesktopStreamPlatform | null;
   readonly subscribe: (listener: () => void) => () => void;
   readonly reset: () => void;
 }
@@ -62,6 +70,7 @@ const INITIAL_SNAPSHOT: DesktopFloatSnapshot = {
   activeSource: null,
   sourceSheetOpen: false,
   sourceSheetEnvironmentId: null,
+  hostPlatformByEnvironment: {},
 };
 
 export function createDesktopFloatStore(): DesktopFloatStore {
@@ -129,6 +138,21 @@ export function createDesktopFloatStore(): DesktopFloatStore {
   const getHostParsecInfo = (environmentId: EnvironmentId): DesktopParsecInfo | null =>
     parsecInfoByEnvironment.get(String(environmentId)) ?? null;
 
+  const setHostPlatform = (environmentId: EnvironmentId, platform: DesktopStreamPlatform) => {
+    const key = String(environmentId);
+    if (snapshot.hostPlatformByEnvironment[key] === platform) return;
+    emit({
+      ...snapshot,
+      hostPlatformByEnvironment: {
+        ...snapshot.hostPlatformByEnvironment,
+        [key]: platform,
+      },
+    });
+  };
+
+  const getHostPlatform = (environmentId: EnvironmentId): DesktopStreamPlatform | null =>
+    snapshot.hostPlatformByEnvironment[String(environmentId)] ?? null;
+
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
     return () => {
@@ -149,6 +173,8 @@ export function createDesktopFloatStore(): DesktopFloatStore {
     dispatch,
     setHostParsecInfo,
     getHostParsecInfo,
+    setHostPlatform,
+    getHostPlatform,
     subscribe,
     reset,
   };

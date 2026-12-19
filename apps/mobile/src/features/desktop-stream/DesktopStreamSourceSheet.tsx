@@ -309,6 +309,7 @@ function DesktopStreamSourceSheetContent(props: {
       }
       setData(result.value);
       desktopFloatStore.setHostParsecInfo(props.environmentId, result.value.capabilities.parsec);
+      desktopFloatStore.setHostPlatform(props.environmentId, result.value.capabilities.platform);
     },
   );
 

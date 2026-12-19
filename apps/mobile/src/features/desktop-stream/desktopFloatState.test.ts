@@ -58,6 +58,7 @@ describe("createDesktopFloatStore", () => {
       activeSource: null,
       sourceSheetOpen: false,
       sourceSheetEnvironmentId: null,
+      hostPlatformByEnvironment: {},
     });
 
     store.openSourceSheet(env1);
@@ -94,7 +95,7 @@ describe("createDesktopFloatStore", () => {
     expect(store.dispatch({ type: "unstash" })).toBe("pip");
     expect(store.dispatch({ type: "close" })).toBe("closed");
 
-    // Host Parsec info cache
+    // Host Parsec info & OS platform cache
     const parsec: DesktopParsecInfo = {
       installed: true,
       hostName: "StudioMac",
@@ -104,10 +105,27 @@ describe("createDesktopFloatStore", () => {
     expect(store.getHostParsecInfo(env1)).toEqual(parsec);
     expect(store.getHostParsecInfo(env2)).toBeNull();
 
+    store.setHostPlatform(env1, "darwin");
+    expect(store.getHostPlatform(env1)).toBe("darwin");
+    expect(store.getSnapshot().hostPlatformByEnvironment[String(env1)]).toBe("darwin");
+    expect(store.getHostPlatform(env2)).toBeNull();
+
+    // Setting the same platform again preserves snapshot referential stability
+    const snapAfterPlatform = store.getSnapshot();
+    const callsBeforeRepeat = listener.mock.calls.length;
+    store.setHostPlatform(env1, "darwin");
+    expect(store.getSnapshot()).toBe(snapAfterPlatform);
+    expect(listener).toHaveBeenCalledTimes(callsBeforeRepeat);
+
+    store.setHostPlatform(env2, "win32");
+    expect(store.getHostPlatform(env2)).toBe("win32");
+
     store.reset();
     expect(store.getSnapshot().mode).toBe("closed");
     expect(store.getSnapshot().activeSource).toBeNull();
     expect(store.getHostParsecInfo(env1)).toBeNull();
+    expect(store.getHostPlatform(env1)).toBeNull();
+    expect(store.getSnapshot().hostPlatformByEnvironment).toEqual({});
 
     unsubscribe();
   });

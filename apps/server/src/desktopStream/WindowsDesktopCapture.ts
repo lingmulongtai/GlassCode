@@ -46,6 +46,8 @@ namespace GlassCodeDesktopHelper
         private const int SW_RESTORE = 9;
         private const uint PW_RENDERFULLCONTENT = 0x00000002;
         private const uint MONITORINFOF_PRIMARY = 0x00000001;
+        private const int CURSOR_SHOWING = 0x00000001;
+        private const uint DI_NORMAL = 0x0003;
 
         private const int SM_XVIRTUALSCREEN = 76;
         private const int SM_YVIRTUALSCREEN = 77;
@@ -103,6 +105,32 @@ namespace GlassCodeDesktopHelper
             public uint dwFlags;
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
             public string szDevice;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CURSORINFO
+        {
+            public int cbSize;
+            public int flags;
+            public IntPtr hCursor;
+            public POINT ptScreenPos;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ICONINFO
+        {
+            public bool fIcon;
+            public int xHotspot;
+            public int yHotspot;
+            public IntPtr hbmMask;
+            public IntPtr hbmColor;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -211,6 +239,27 @@ namespace GlassCodeDesktopHelper
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorInfo(ref CURSORINFO pci);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+        [DllImport("user32.dll")]
+        private static extern bool DrawIconEx(
+            IntPtr hdc,
+            int xLeft,
+            int yTop,
+            IntPtr hIcon,
+            int cxWidth,
+            int cyHeight,
+            uint istepIfAniCur,
+            IntPtr hbrFlickerFreeDraw,
+            uint diFlags);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
@@ -434,6 +483,59 @@ namespace GlassCodeDesktopHelper
                 if (codec.MimeType == "image/jpeg") return codec;
             }
             return null;
+        }
+
+        private static void DrawCursorOnBitmap(Bitmap bitmap, RECT captureBounds)
+        {
+            try
+            {
+                var cursorInfo = new CURSORINFO { cbSize = Marshal.SizeOf(typeof(CURSORINFO)) };
+                if (!GetCursorInfo(ref cursorInfo)) return;
+                if ((cursorInfo.flags & CURSOR_SHOWING) == 0 || cursorInfo.hCursor == IntPtr.Zero) return;
+
+                int cx = cursorInfo.ptScreenPos.X;
+                int cy = cursorInfo.ptScreenPos.Y;
+                if (cx < captureBounds.Left - 128 || cx > captureBounds.Right + 128 ||
+                    cy < captureBounds.Top - 128 || cy > captureBounds.Bottom + 128)
+                {
+                    return;
+                }
+
+                int hotspotX = 0;
+                int hotspotY = 0;
+                ICONINFO iconInfo;
+                if (GetIconInfo(cursorInfo.hCursor, out iconInfo))
+                {
+                    try
+                    {
+                        hotspotX = iconInfo.xHotspot;
+                        hotspotY = iconInfo.yHotspot;
+                    }
+                    finally
+                    {
+                        if (iconInfo.hbmMask != IntPtr.Zero) DeleteObject(iconInfo.hbmMask);
+                        if (iconInfo.hbmColor != IntPtr.Zero) DeleteObject(iconInfo.hbmColor);
+                    }
+                }
+
+                int drawX = cx - captureBounds.Left - hotspotX;
+                int drawY = cy - captureBounds.Top - hotspotY;
+                using (var g = Graphics.FromImage(bitmap))
+                {
+                    IntPtr hdc = g.GetHdc();
+                    try
+                    {
+                        DrawIconEx(hdc, drawX, drawY, cursorInfo.hCursor, 0, 0, 0, IntPtr.Zero, DI_NORMAL);
+                    }
+                    finally
+                    {
+                        g.ReleaseHdc(hdc);
+                    }
+                }
+            }
+            catch
+            {
+            }
         }
 
         private static bool WriteGcjpFrame(Stream stdout, int width, int height, byte[] jpegBytes, int jpegLen)
@@ -933,6 +1035,7 @@ namespace GlassCodeDesktopHelper
 
                             if (captured)
                             {
+                                DrawCursorOnBitmap(rawBmp, rect);
                                 Bitmap toEncode = rawBmp;
                                 Bitmap scaledBmp = null;
                                 if (outW != rawW || outH != rawH)
