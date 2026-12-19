@@ -266,7 +266,17 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
   const hideControlsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevKeyboardHeightRef = useRef(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blurs the WebView textarea when the native soft keyboard is dismissed externally
+  const prevModeRef = useRef(mode);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses any background chat composer keyboard when entering fullscreen PC viewer
+  useEffect(() => {
+    const prev = prevModeRef.current;
+    prevModeRef.current = mode;
+    if (prev !== "full" && mode === "full" && !keyboardFocused && keyboardHeight > 0) {
+      Keyboard.dismiss();
+    }
+  }, [keyboardFocused, keyboardHeight, mode]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears keyboardFocused when the native soft keyboard is dismissed externally
   useEffect(() => {
     const prev = prevKeyboardHeightRef.current;
     prevKeyboardHeightRef.current = keyboardHeight;
@@ -787,7 +797,7 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
               setModifiers((current) => ({ ...current, [mod]: !current[mod] }))
             }
             onToggleKeyboard={() => {
-              if (keyboardFocused || keyboardHeight > 0) {
+              if (keyboardFocused) {
                 Keyboard.dismiss();
                 streamRef.current?.blurKeyboard();
                 setKeyboardFocused(false);
