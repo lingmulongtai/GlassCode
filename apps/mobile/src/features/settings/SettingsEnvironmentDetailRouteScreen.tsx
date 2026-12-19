@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   AuthProvidersManageScope,
@@ -13,10 +13,9 @@ import {
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
-import * as Cause from "effect/Cause";
-import * as Exit from "effect/Exit";
+import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import { AsyncResult } from "effect/reactivity";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -42,7 +41,17 @@ import {
   canUpdateEnvironmentProvider,
   supportsEnvironmentUpdate,
 } from "./environment-maintenance";
-import { environmentReleaseCheckAtom, releaseCheckValue } from "./environmentUpdateCheck";
+import { createMobileFleetUpdateExecutors } from "./EnvironmentFleetUpdatesSection";
+import {
+  checkFleetServerReleases,
+  formatFleetUpdateResultHeadline,
+  formatMachineRunStageLabel,
+  planEnvironmentFleetUpdates,
+  resolveTargetServerVersion,
+  runMachineUpdate,
+  useFleetUpdatesState,
+  type MachineUpdatePlan,
+} from "./environmentFleetUpdates";
 
 export function SettingsEnvironmentDetailRouteScreen({
   route,
@@ -79,12 +88,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const [connectionExpanded, setConnectionExpanded] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const pendingRef = useRef(false);
+  const autoCheckedVersionRef = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [releaseCheck, checkRelease] = useAtom(environmentReleaseCheckAtom(environmentId), {
-    mode: "promiseExit",
-  });
-  const release = releaseCheckValue(releaseCheck);
+  const fleetState = useFleetUpdatesState();
 
   const connected = environment?.isEnabled === true && environment.connectionState === "connected";
   const allowed =
@@ -95,17 +102,75 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       (provider) =>
         provider.updateState?.status === "running" || provider.updateState?.status === "queued",
     ) ?? false;
+  const fleetUpdatingHere =
+    fleetState.phase === "updating" && fleetState.activeMachineIds.includes(environmentId);
+  const machineProgress = fleetState.machineProgress[environmentId];
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const busy = !connected || pending !== null || running || providerBusy;
+  const busy = !connected || pending !== null || running || providerBusy || fleetUpdatingHere;
   const disabled = !allowed || busy;
   const version = config?.environment.serverVersion;
-  const checkedRelease = release?.fromVersion === version ? release : null;
   const capabilities = config?.environment.capabilities;
   const managedPolicy = config?.managedPolicy;
   const supportUrl = managedPolicy?.supportUrl;
   // The server refuses checks and installs; say so instead of offering them.
   const updatesDenial = managedUpdatesDenial(managedPolicy, messages);
+  const cachedChannelRelease =
+    version && !updatesDenial
+      ? fleetState.channelReleases[cliReleaseChannelOf(version)]
+      : undefined;
+  const checkedRelease =
+    version && cachedChannelRelease !== undefined && !updatesDenial
+      ? {
+          fromVersion: version,
+          targetVersion: resolveTargetServerVersion(version, cachedChannelRelease.latestVersion),
+        }
+      : null;
+  const autoCheckingRelease =
+    allowed &&
+    !outdated &&
+    !updatesDenial &&
+    Boolean(version) &&
+    checkedRelease === null &&
+    fleetState.phase === "checking";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-checks server releases once when opening a connected environment
+  useEffect(() => {
+    if (!allowed || outdated || !version || updatesDenial) return;
+    if (autoCheckedVersionRef.current === version) return;
+    autoCheckedVersionRef.current = version;
+    void checkFleetServerReleases({ [environmentId]: version });
+  }, [allowed, environmentId, outdated, updatesDenial, version]);
+
+  const machinePlan: MachineUpdatePlan | null = environment
+    ? (planEnvironmentFleetUpdates(
+        [
+          {
+            environmentId,
+            label: environment.environmentLabel,
+            connected,
+            outdated,
+            config,
+            session,
+            sessionFailed: AsyncResult.isFailure(sessionResult),
+            canManageProviders,
+            updateState,
+          },
+        ],
+        { channelReleases: fleetState.channelReleases },
+        messages,
+      ).machines[0] ?? null)
+    : null;
+  const canUpdateServerAndAgents =
+    machinePlan !== null &&
+    machinePlan.canUpdateServer &&
+    machinePlan.targetServerVersion !== null &&
+    machinePlan.canUpdateProviders &&
+    machinePlan.updatableProviders.length > 0;
+  const canUpdateAllAgents =
+    machinePlan !== null &&
+    machinePlan.canUpdateProviders &&
+    machinePlan.updatableProviders.length >= 2;
 
   async function run(label: string, action: () => Promise<void>) {
     if (pendingRef.current) return;
@@ -190,6 +255,76 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     });
   }
 
+  function runPlannedMachineUpdate(label: string, plan: MachineUpdatePlan) {
+    void run(label, async () => {
+      const result = await runMachineUpdate(plan, createMobileFleetUpdateExecutors(), {
+        resolve: m,
+      });
+      if (result.failures.length > 0) {
+        const headline = formatFleetUpdateResultHeadline(result, m);
+        if (result.updatedServers > 0 || result.updatedProviders > 0) {
+          setNotice(headline);
+        }
+        setError(result.failures.join("\n"));
+        return;
+      }
+      setNotice(formatFleetUpdateResultHeadline(result, m));
+    });
+  }
+
+  function requestServerAndAgentsUpdate() {
+    if (disabled || !machinePlan || !canUpdateServerAndAgents || !machinePlan.targetServerVersion)
+      return;
+    const agentNames = machinePlan.updatableProviders
+      .map((provider) => provider.displayName)
+      .join(", ");
+    Dialog.alert(
+      gt("Update {environment}?", { environment: machinePlan.label }),
+      machinePlan.serverSelfUpdateKind === "desktop-managed"
+        ? gt(
+            "Updates {agents}, then installs {product} {version}. The desktop app will close and relaunch. Running threads may be interrupted.",
+            { agents: agentNames, product: "T3 Code", version: machinePlan.targetServerVersion },
+          )
+        : gt(
+            "Updates {agents}, then installs {product} {version}. The server will restart and reconnect. Running threads may be interrupted.",
+            { agents: agentNames, product: "T3 Code", version: machinePlan.targetServerVersion },
+          ),
+      [
+        { text: gt("Cancel"), style: "cancel" },
+        {
+          text: gt("Update", { $context: "verb, install an update" }),
+          onPress: () => runPlannedMachineUpdate("all", machinePlan),
+        },
+      ],
+    );
+  }
+
+  function requestAllAgentsUpdate() {
+    if (busy || !machinePlan || !canUpdateAllAgents) return;
+    const agentNames = machinePlan.updatableProviders
+      .map((provider) => provider.displayName)
+      .join(", ");
+    const agentsOnlyPlan: MachineUpdatePlan = {
+      ...machinePlan,
+      canUpdateServer: false,
+      targetServerVersion: null,
+    };
+    Dialog.alert(
+      gt("Update all agents?"),
+      gt("Update {agents} on {environment}. The server will stay running.", {
+        agents: agentNames,
+        environment: machinePlan.label,
+      }),
+      [
+        { text: gt("Cancel"), style: "cancel" },
+        {
+          text: gt("Update", { $context: "verb, install an update" }),
+          onPress: () => runPlannedMachineUpdate("agents", agentsOnlyPlan),
+        },
+      ],
+    );
+  }
+
   return (
     <SettingsScreen title={environment?.environmentLabel ?? gt("Environment")}>
       <ScreenScrollView
@@ -271,7 +406,15 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     {updatesDenial ? (
                       <Text className="text-sm text-foreground-muted">{updatesDenial}</Text>
                     ) : null}
-                    {running ? (
+                    {fleetUpdatingHere && machineProgress ? (
+                      <Text className="text-sm text-foreground-muted">
+                        {formatMachineRunStageLabel(
+                          machineProgress,
+                          running ? updateState.stage : undefined,
+                          messages,
+                        )}
+                      </Text>
+                    ) : running ? (
                       <Text className="text-sm text-foreground-muted">
                         {updateState.stage === "resuming"
                           ? gt("Restarting and reconnecting…")
@@ -280,6 +423,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     ) : updateState.status === "failed" ? (
                       <Text selectable className="text-sm text-danger-foreground">
                         {serverUpdateFailureText(updateState, messages)}
+                      </Text>
+                    ) : null}
+                    {autoCheckingRelease ? (
+                      <Text className="text-sm text-foreground-muted">
+                        {gt("Checking for updates…")}
                       </Text>
                     ) : null}
                     {checkedRelease && !updatesDenial ? (
@@ -317,18 +465,39 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       icon="arrow.clockwise"
                       label={gt("Check for updates")}
                       disabled={disabled}
-                      loading={pending === "check"}
+                      loading={pending === "check" || autoCheckingRelease}
                       onPress={() => {
                         if (disabled) return;
                         const fromVersion = config.environment.serverVersion;
                         void run("check", async () => {
-                          const exit = await checkRelease(async () => fromVersion);
-                          // `run` owns the error message, so a failed lookup rethrows to it.
-                          if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+                          const result = await checkFleetServerReleases(
+                            { [environmentId]: fromVersion },
+                            { force: true },
+                          );
+                          if (result.errors.length > 0) {
+                            throw new Error(result.errors[0]);
+                          }
                         });
                       }}
                     />
                   )}
+                  {canUpdateServerAndAgents && machinePlan?.targetServerVersion ? (
+                    <SettingsActionRow
+                      icon="arrow.up.circle"
+                      label={gt("Update {product} & all agents", { product: "T3 Code" })}
+                      description={gt(
+                        "Updates {count, plural, one {{count} agent} other {{count} agents}} first, then {product} {version}.",
+                        {
+                          count: machinePlan.updatableProviders.length,
+                          product: "T3 Code",
+                          version: machinePlan.targetServerVersion,
+                        },
+                      )}
+                      disabled={disabled}
+                      loading={pending === "all" || fleetUpdatingHere}
+                      onPress={requestServerAndAgentsUpdate}
+                    />
+                  ) : null}
                   {checkedRelease?.targetVersion &&
                   !updatesDenial &&
                   supportsEnvironmentUpdate(config.environment.capabilities) ? (
@@ -361,6 +530,20 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       });
                     }}
                   />
+                  {canUpdateAllAgents && machinePlan ? (
+                    <SettingsActionRow
+                      icon="arrow.up.circle"
+                      label={gt("Update all agents ({count})", {
+                        count: machinePlan.updatableProviders.length,
+                      })}
+                      disabled={busy}
+                      loading={
+                        pending === "agents" ||
+                        (fleetUpdatingHere && machineProgress?.stage === "updating-providers")
+                      }
+                      onPress={requestAllAgentsUpdate}
+                    />
+                  ) : null}
                   {config.providers
                     .filter((provider) => provider.enabled)
                     .map((provider) => (
