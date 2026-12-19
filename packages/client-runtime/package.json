@@ -83,6 +83,10 @@
       "types": "./src/device/hubAccess.ts",
       "default": "./src/device/hubAccess.ts"
     },
+    "./desktop-stream/stream": {
+      "types": "./src/desktop-stream/stream.ts",
+      "default": "./src/desktop-stream/stream.ts"
+    },
     "./preview/server-browser-stream": {
       "types": "./src/preview/serverBrowserStream.ts",
       "default": "./src/preview/serverBrowserStream.ts"
@@ -318,6 +322,10 @@
     "./state/deviceHubAccess": {
       "types": "./src/state/deviceHubAccess.ts",
       "default": "./src/state/deviceHubAccess.ts"
+    },
+    "./state/desktopStream": {
+      "types": "./src/state/desktopStream.ts",
+      "default": "./src/state/desktopStream.ts"
     },
     "./state/previewTunnel": {
       "types": "./src/state/previewTunnel.ts",

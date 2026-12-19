@@ -363,6 +363,13 @@ import {
   PreviewSessionSnapshot,
 } from "./preview.ts";
 import {
+  DesktopStreamError,
+  DesktopStreamFocusWindowInput,
+  DesktopStreamFocusWindowOutput,
+  DesktopStreamListSourcesInput,
+  DesktopStreamListSourcesOutput,
+} from "./desktopStream.ts";
+import {
   DeviceActionInput,
   DeviceCloseInput,
   DeviceConfigureInput,
@@ -603,6 +610,9 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+
+  desktopStreamListSources: "desktopStream.listSources",
+  desktopStreamFocusWindow: "desktopStream.focusWindow",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -2605,6 +2615,18 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsDesktopStreamListSourcesRpc = Rpc.make(WS_METHODS.desktopStreamListSources, {
+  payload: DesktopStreamListSourcesInput,
+  success: DesktopStreamListSourcesOutput,
+  error: Schema.Union([DesktopStreamError, EnvironmentAuthorizationError]),
+});
+
+const WsDesktopStreamFocusWindowRpc = Rpc.make(WS_METHODS.desktopStreamFocusWindow, {
+  payload: DesktopStreamFocusWindowInput,
+  success: DesktopStreamFocusWindowOutput,
+  error: Schema.Union([DesktopStreamError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2854,6 +2876,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
   WsSubscribeDeviceStateRpc,
+  WsDesktopStreamListSourcesRpc,
+  WsDesktopStreamFocusWindowRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,

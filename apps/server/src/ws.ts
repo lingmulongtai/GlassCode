@@ -52,6 +52,7 @@ import {
   ClientOs,
   ClientSurface,
   ClientWebDeployment,
+  DesktopStreamError,
   type DiscoveredLocalServerList,
   type EditorId,
   type FileManagerRevealKind,
@@ -218,6 +219,7 @@ import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as DesktopStreamService from "./desktopStream/DesktopStreamService.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -1531,6 +1533,9 @@ export const layerWsRpc = (
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       const deviceService = yield* DeviceService.DeviceService;
+      const desktopStreamOption = yield* Effect.serviceOption(
+        DesktopStreamService.DesktopStreamService,
+      );
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
@@ -3615,6 +3620,22 @@ export const layerWsRpc = (
         [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
+        [WS_METHODS.desktopStreamListSources]: (_input) =>
+          Option.match(desktopStreamOption, {
+            onNone: () =>
+              Effect.fail(
+                new DesktopStreamError({ operation: "listSources", reason: "unavailable" }),
+              ),
+            onSome: (service) => service.listSources,
+          }),
+        [WS_METHODS.desktopStreamFocusWindow]: (input) =>
+          Option.match(desktopStreamOption, {
+            onNone: () =>
+              Effect.fail(
+                new DesktopStreamError({ operation: "focusWindow", reason: "unavailable" }),
+              ),
+            onSome: (service) => service.focusWindow(input),
+          }),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
           Stream.callback<DiscoveredLocalServerList>((queue) =>
@@ -3917,6 +3938,9 @@ export const WS_RPC_SERVER_OPTIONS = {
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const desktopStreamOption = yield* Effect.serviceOption(
+      DesktopStreamService.DesktopStreamService,
+    );
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
@@ -4039,6 +4063,14 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Option.isSome(desktopStreamOption)
+                  ? Layer.succeed(
+                      DesktopStreamService.DesktopStreamService,
+                      desktopStreamOption.value,
+                    )
+                  : Layer.empty,
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(
