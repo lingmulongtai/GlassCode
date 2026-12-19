@@ -146,6 +146,8 @@ export function deriveCustomAccentVariables(
     "--color-user-bubble": userBubble,
     "--color-user-bubble-foreground": bubbleFg,
     "--color-user-bubble-foreground-muted": bubbleFg,
+    "--color-md-user-code-bg":
+      bubbleFg === "#000000" ? "rgba(255, 255, 255, 0.24)" : "rgba(0, 0, 0, 0.16)",
     "--color-thread-selected": softTint,
   };
 }
@@ -222,7 +224,9 @@ export function applyLiquidGlassAndroidThemeVariables(
       "--color-status-bar": "#000000",
       "--color-md-body": "#FFFFFF",
       "--color-md-strong": "#FFFFFF",
+      "--color-md-code-bg": "rgba(255, 255, 255, 0.12)",
       "--color-md-code-text": "#FFFFFF",
+      "--color-md-user-code-bg": "rgba(255, 255, 255, 0.18)",
       "--color-md-user-code-text": "#FFFFFF",
       "--color-md-user-fence-text": "#FFFFFF",
       "--color-user-bubble": "#1D3A7A",
@@ -297,7 +301,9 @@ export function applyLiquidGlassAndroidThemeVariables(
     "--color-status-bar": "#000000",
     "--color-md-body": "#000000",
     "--color-md-strong": "#000000",
+    "--color-md-code-bg": "rgba(17, 17, 20, 0.08)",
     "--color-md-code-text": "#000000",
+    "--color-md-user-code-bg": "rgba(0, 0, 0, 0.16)",
     "--color-md-user-code-text": "#FFFFFF",
     "--color-md-user-fence-text": "#FFFFFF",
     "--color-user-bubble": "#2F6BFF",

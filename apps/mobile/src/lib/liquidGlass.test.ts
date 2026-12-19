@@ -315,6 +315,10 @@ describe("liquidGlassTheme contrast", () => {
     ).toBeGreaterThan(10);
     expect(dark["--color-primary"]).toBe("#6E9BFF");
     expect(light["--color-primary"]).toBe("#2F6BFF");
+    expect(dark["--color-md-code-bg"]).toBe("rgba(255, 255, 255, 0.12)");
+    expect(dark["--color-md-user-code-bg"]).toBe("rgba(255, 255, 255, 0.18)");
+    expect(light["--color-md-code-bg"]).toBe("rgba(17, 17, 20, 0.08)");
+    expect(light["--color-md-user-code-bg"]).toBe("rgba(0, 0, 0, 0.16)");
   });
 
   it("normalizes and applies custom hex accent overrides while keeping foreground legibility", () => {

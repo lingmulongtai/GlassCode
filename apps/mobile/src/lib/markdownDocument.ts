@@ -102,6 +102,68 @@ function markdownDestination(url: string): string {
 }
 
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;
+const SUMMARY_OPEN_TAG = /^<summary\b/i;
+const SUMMARY_CLOSE_TAG = /^<\/summary\s*>/i;
+const SUMMARY_TAG = /^<\/?summary[\s/>]/i;
+const BOLD_DELIMITERS = /(?<!\\)(?:\*\*|__)/;
+
+function hasBoldMarkdownOutsideCode(text: string): boolean {
+  return BOLD_DELIMITERS.test(text.replace(/(`+)[\s\S]*?\1/g, ""));
+}
+
+function containsStrongNode(node: MarkdownNode): boolean {
+  if (node.type === "strong") return true;
+  if (!("children" in node)) return false;
+  return node.children.some(containsStrongNode);
+}
+
+// Avoid wrapping <summary> in outer `**...**` when it already contains bold delimiters (`****...**`).
+function summaryBoldFlags(content: string, tags: readonly RegExpExecArray[]): boolean[] {
+  const summaryTags = tags.filter((tag) => SUMMARY_TAG.test(tag[0]));
+  const flags = summaryTags.map(() => true);
+  const open: Array<{ index: number; contentStart: number }> = [];
+  summaryTags.forEach((tag, index) => {
+    if (SUMMARY_OPEN_TAG.test(tag[0])) {
+      open.push({ index, contentStart: tag.index + tag[0].length });
+      return;
+    }
+    const opening = open.pop();
+    if (!opening) return;
+    if (hasBoldMarkdownOutsideCode(content.slice(opening.contentStart, tag.index))) {
+      flags[opening.index] = false;
+      flags[index] = false;
+    }
+  });
+  return flags;
+}
+
+function inlineSummaryBoldFlags(children: readonly MarkdownNode[]): boolean[] {
+  const flags: boolean[] = [];
+  const open: Array<{ flagIndex: number; hasStrong: boolean }> = [];
+  for (const child of children) {
+    if (child.type !== "html") {
+      if (open.length > 0 && containsStrongNode(child)) {
+        for (const entry of open) entry.hasStrong = true;
+      }
+      continue;
+    }
+    for (const tag of markdownHtmlTags(child.value)) {
+      if (!SUMMARY_TAG.test(tag[0])) continue;
+      const flagIndex = flags.length;
+      flags.push(true);
+      if (SUMMARY_OPEN_TAG.test(tag[0])) {
+        open.push({ flagIndex, hasStrong: false });
+      } else {
+        const opening = open.pop();
+        if (opening?.hasStrong) {
+          flags[opening.flagIndex] = false;
+          flags[flagIndex] = false;
+        }
+      }
+    }
+  }
+  return flags;
+}
 
 /** Replacements for the anchor tags still ahead, and how many emitted links are open. */
 type AnchorState = { readonly pending: string[]; open: number };
@@ -204,18 +266,23 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
  */
 export function markdownHtmlContent(
   content: string,
-  options: { readonly anchors?: AnchorState; readonly inTableCell?: boolean } = {},
+  options: {
+    readonly anchors?: AnchorState;
+    readonly summaryBold?: boolean[];
+    readonly inTableCell?: boolean;
+  } = {},
 ): string {
   const tags = markdownHtmlTags(content);
   const anchors =
     options.anchors ??
     anchorMarkdown(tags.map((tag) => tag[0]).filter((tag) => ANCHOR_TAG.test(tag)));
+  const summaryBold = options.summaryBold ?? summaryBoldFlags(content, tags);
   let result = "";
   let end = 0;
   for (const match of tags) {
     const text = content.slice(end, match.index);
     result += anchors.open > 0 ? escapeLinkLabel(text) : text;
-    const replacement = htmlTagMarkdown(match[0], anchors, options);
+    const replacement = htmlTagMarkdown(match[0], anchors, summaryBold, options);
     if (replacement === "[" && bangBefore(result, result.length))
       result = `${result.slice(0, -1)}\\!`;
     result +=
@@ -231,6 +298,7 @@ export function markdownHtmlContent(
 function htmlTagMarkdown(
   tag: string,
   anchors: AnchorState,
+  summaryBold: boolean[],
   options: { readonly inTableCell?: boolean },
 ): string {
   if (tag.startsWith("<!--")) return "";
@@ -250,8 +318,12 @@ function htmlTagMarkdown(
   const cellBreak = "&#10;";
   // A blank line inside an open link label would end the paragraph before its "]".
   const blockBreak = anchors.open > 0 ? " " : options.inTableCell ? cellBreak : "\n\n";
-  if (/^<summary\b/i.test(tag)) return `${blockBreak}**`;
-  if (/^<\/summary\s*>/i.test(tag)) return `**${blockBreak}`;
+  if (SUMMARY_OPEN_TAG.test(tag)) {
+    return (summaryBold.shift() ?? true) ? `${blockBreak}**` : blockBreak;
+  }
+  if (SUMMARY_CLOSE_TAG.test(tag)) {
+    return (summaryBold.shift() ?? true) ? `**${blockBreak}` : blockBreak;
+  }
   if (/^<br\b/i.test(tag)) return options.inTableCell ? cellBreak : "  \n";
   if (/^<\/?(?:p|div|details)\b/i.test(tag)) return blockBreak;
   return "";
@@ -265,19 +337,21 @@ export function markdownWithHtml(markdown: string): string {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
     const children: readonly MarkdownNode[] = node.children;
-    // Inline HTML arrives one tag per node, so anchors pair across phrasing siblings.
-    const anchors =
-      node.type === "root" || node.type === "blockquote" || node.type === "listItem"
-        ? undefined
-        : anchorMarkdown(
-            children.flatMap((child) =>
-              child.type === "html"
-                ? markdownHtmlTags(child.value)
-                    .map((tag) => tag[0])
-                    .filter((tag) => ANCHOR_TAG.test(tag))
-                : [],
-            ),
-          );
+    const isBlockContainer =
+      node.type === "root" || node.type === "blockquote" || node.type === "listItem";
+    // Inline HTML arrives one tag per node, so anchors and summaries pair across phrasing siblings.
+    const anchors = isBlockContainer
+      ? undefined
+      : anchorMarkdown(
+          children.flatMap((child) =>
+            child.type === "html"
+              ? markdownHtmlTags(child.value)
+                  .map((tag) => tag[0])
+                  .filter((tag) => ANCHOR_TAG.test(tag))
+              : [],
+          ),
+        );
+    const summaryBold = isBlockContainer ? undefined : inlineSummaryBoldFlags(children);
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
@@ -293,7 +367,7 @@ export function markdownWithHtml(markdown: string): string {
         visit(child, inTableCell, linkLabel);
         continue;
       }
-      const content = markdownHtmlContent(child.value, { anchors, inTableCell });
+      const content = markdownHtmlContent(child.value, { anchors, summaryBold, inTableCell });
       if (start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))

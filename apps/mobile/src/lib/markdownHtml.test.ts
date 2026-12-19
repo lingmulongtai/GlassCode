@@ -67,6 +67,19 @@ describe("HTML in native Markdown", () => {
     );
   });
 
+  it("avoids doubling bold markers around <summary> elements that already contain bold", () => {
+    const block = markdownWithHtml("<summary>**テスト（詳細）**です</summary>");
+    expect(block).not.toContain("****");
+    expect(block).toContain("**テスト（詳細）**です");
+
+    const inline = markdownWithHtml("前<summary>**テスト（詳細）**です</summary>");
+    expect(inline).not.toContain("****");
+    expect(inline).toContain("**テスト（詳細）**です");
+
+    const codeOnly = markdownWithHtml("<summary>Fix `**bold**`</summary>");
+    expect(codeOnly).toContain("**Fix `**bold**`**");
+  });
+
   it("collects HTML and Markdown screenshots while leaving inline and fenced code literal", () => {
     const markdown =
       '```html\n<img src="literal.png">\n```\n\nUse `<img src="inline.png">` here.\n\n<img src="one.png">\n\n![Two](two.png)\n\n<img src="one.png">';

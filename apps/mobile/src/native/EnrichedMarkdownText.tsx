@@ -41,6 +41,7 @@ import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
+import { themeColorWithAlpha } from "../lib/mobileTheme";
 import {
   ENRICHED_INLINE_FILE_LINK_REGEX,
   enrichedTextLinkRegex,
@@ -111,8 +112,8 @@ function enrichedStyle(
     code: {
       fontFamily: monospace,
       color: style.inlineCodeColor,
-      backgroundColor: "transparent",
-      borderColor: "transparent",
+      backgroundColor: style.codeBackgroundColor,
+      borderColor: themeColorWithAlpha(style.codeColor, dark ? 0.14 : 0.12),
       fontSize: style.fontSize * 0.9,
     },
     codeBlock: {
@@ -280,7 +281,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       const prepared = markdownWithTextDirection(
         markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX),
       );
-      const emphasized = markdownWithNativeEmphasis(prepared);
+      const emphasized = markdownWithNativeEmphasis(prepared, { mathRenderingEnabled });
       return {
         markdown: emphasized,
         fileHrefs: new Set<string>(),
@@ -293,7 +294,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     );
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     const prepared = markdownWithTextDirection(markdownWithTableBreaks(files.markdown));
-    const emphasized = markdownWithNativeEmphasis(prepared);
+    const emphasized = markdownWithNativeEmphasis(prepared, { mathRenderingEnabled });
     return {
       ...files,
       markdown: emphasized,
