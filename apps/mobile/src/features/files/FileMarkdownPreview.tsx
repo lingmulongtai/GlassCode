@@ -6,7 +6,7 @@ import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
@@ -14,6 +14,7 @@ import {
   withMarkdownDefinitions,
 } from "@t3tools/shared/markdownChunks";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
@@ -96,10 +97,13 @@ export function FileMarkdownPreview(props: {
   readonly markdown: string;
   readonly relativePath: string;
   readonly threadId: ThreadId | null;
+  readonly headerInsetTop?: number;
   readonly onRefresh?: () => Promise<void> | void;
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const topInset = props.headerInsetTop ?? glassHeaderTopInset;
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [expandedFile, setExpandedFile] = useState<FilePreviewSource | null>(null);
   const [expandedVideo, setExpandedVideo] = useState<VideoPreviewSource | null>(null);
@@ -238,7 +242,11 @@ export function FileMarkdownPreview(props: {
   };
 
   const refreshControl = props.onRefresh ? (
-    <RefreshControl refreshing={isPullRefreshing} onRefresh={() => void handlePullToRefresh()} />
+    <RefreshControl
+      refreshing={isPullRefreshing}
+      progressViewOffset={Platform.OS === "android" && topInset > 0 ? topInset : undefined}
+      onRefresh={() => void handlePullToRefresh()}
+    />
   ) : undefined;
   const renderMarkdown = (markdown: string) => (
     <SelectableMarkdownText
@@ -277,12 +285,13 @@ export function FileMarkdownPreview(props: {
       <SourceFileSurface
         contents={props.markdown}
         path={props.relativePath}
+        headerInsetTop={props.headerInsetTop}
         onRefresh={props.onRefresh}
       />
     );
   }
   return (
-    <View className="flex-1 bg-sheet">
+    <View className="flex-1 bg-sheet android:bg-transparent">
       <LegendList
         renderScrollComponent={NativeScrollView}
         contentInsetAdjustmentBehavior="automatic"
@@ -295,7 +304,11 @@ export function FileMarkdownPreview(props: {
           chunks.length
         }
         recycleItems={false}
-        contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 18 }}
+        contentContainerStyle={{
+          paddingHorizontal: 18,
+          paddingTop: 18 + topInset,
+          paddingBottom: 18,
+        }}
         ItemSeparatorComponent={ChunkSeparator}
         renderItem={({ item }) => (
           <View className="mx-auto w-full max-w-[760px]">

@@ -75,7 +75,7 @@ function PdfPreviewSession(props: { readonly uri: string }) {
 
   if (error) {
     return (
-      <View className="flex-1 gap-4 bg-card">
+      <View className="flex-1 gap-4 bg-card android:bg-transparent">
         <FilePreviewNotice title={gt("Could not load PDF")}>{error}</FilePreviewNotice>
         <View className="items-center">
           <ControlPill label={gt("Try again")} variant="pill" onPress={refresh} />
@@ -87,7 +87,7 @@ function PdfPreviewSession(props: { readonly uri: string }) {
     return <FilePreviewLoading message={gt("Loading PDF...")} background="card" />;
 
   return (
-    <View className="flex-1 bg-card">
+    <View className="flex-1 bg-card android:bg-transparent">
       {challenge !== null && challenge.file === file ? (
         <FilePasswordPrompt
           incorrect={challenge.incorrect}

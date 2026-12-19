@@ -13,6 +13,7 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import { useHardwareBack } from "../../lib/backHandler";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 
 export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
@@ -25,6 +26,8 @@ export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) 
 
 function DocumentWebPreview(props: { readonly uri: string }) {
   const headerInset = useContentTopInset();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const topInset = headerInset + glassHeaderTopInset;
   const gt = useGT();
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -37,14 +40,17 @@ function DocumentWebPreview(props: { readonly uri: string }) {
 
   if (isPdfPreviewUri(props.uri)) {
     return (
-      <View className="flex-1" style={{ paddingTop: headerInset }}>
+      <View className="flex-1" style={{ paddingTop: topInset }}>
         <PdfPreview uri={props.uri} />
       </View>
     );
   }
 
   return (
-    <View className="relative flex-1 bg-card">
+    <View
+      className="relative flex-1 bg-card android:bg-transparent"
+      style={glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset } : undefined}
+    >
       {linkedPdf ? (
         <View className="flex-1" style={{ paddingTop: headerInset }}>
           <PdfPreview key={linkedPdf} uri={linkedPdf} />
@@ -91,7 +97,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
             setLoadError(event.nativeEvent.description || gt("The file could not be rendered."));
           }}
           renderLoading={() => (
-            <View className="absolute inset-0 items-center justify-center bg-card">
+            <View className="absolute inset-0 items-center justify-center bg-card android:bg-transparent">
               <AppActivityIndicator />
             </View>
           )}
@@ -100,7 +106,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
         <View pointerEvents="box-none" className="absolute inset-x-0" style={{ top: headerInset }}>
           {loadProgress > 0 && loadProgress < 1 ? <LoadingStrip progress={loadProgress} /> : null}
           {loadError ? (
-            <View className="border-b border-border bg-card px-4 py-2">
+            <View className="border-b border-border bg-card px-4 py-2 android:bg-transparent">
               <Text className="text-xs font-t3-bold text-foreground">
                 <T>Preview failed</T>
               </Text>

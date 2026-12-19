@@ -5,11 +5,12 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import {
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
+  officePreviewKind,
 } from "@t3tools/shared/filePreview";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
-import { isVideoPreviewFile } from "./filePath";
+import { isAudioPreviewFile, isVideoPreviewFile } from "./filePath";
 import { prepareSourceFileDocument } from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
 import type { HighlightScheme } from "../../lib/highlights";
@@ -35,7 +36,9 @@ export function preloadWorkspaceFileContents(input: {
     !readEnvironmentScope(input.environmentId, AuthFilesystemReadScope) ||
     isWorkspaceBrowserPreviewPath(input.relativePath) ||
     isWorkspaceImagePreviewPath(input.relativePath) ||
-    isVideoPreviewFile(input.relativePath)
+    isVideoPreviewFile(input.relativePath) ||
+    isAudioPreviewFile(input.relativePath) ||
+    officePreviewKind({ name: input.relativePath }) !== null
   ) {
     return;
   }

@@ -17,7 +17,7 @@ export function LoadingScreen(props: {
 
   return (
     <View
-      className={props.embedded ? "flex-1" : "flex-1 bg-screen"}
+      className={props.embedded ? "flex-1" : "flex-1 bg-screen android:bg-transparent"}
       style={{ paddingTop: props.embedded ? 0 : insets.top }}
     >
       <StatusBar barStyle={colorScheme === "dark" ? "light-content" : "dark-content"} />

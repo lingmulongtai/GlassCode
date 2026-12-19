@@ -14,6 +14,7 @@ import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
 
 const EPUB_PREVIEW_PATH = "/epub-preview.html";
+const OFFICE_PREVIEW_PATH = "/office-preview.html";
 
 export function epubPreviewRequest(url: URL): { src: string; name: string } | null {
   const params = new URLSearchParams(url.hash.slice(1));
@@ -30,6 +31,54 @@ export function epubPreviewUrl(uri: string, name: string) {
   if (!asset.pathname.startsWith("/api/assets/") || asset.username || asset.password) return null;
   const viewer = new URL(EPUB_PREVIEW_PATH, asset.origin);
   viewer.hash = new URLSearchParams({ file: asset.pathname + asset.search, name }).toString();
+  return viewer.href;
+}
+
+export interface OfficePreviewRequest {
+  readonly src: string;
+  readonly name: string;
+  readonly kind: OfficePreviewKind;
+  readonly theme: "light" | "dark" | null;
+}
+
+export function officePreviewRequest(url: URL): OfficePreviewRequest | null {
+  const params = new URLSearchParams(url.hash.slice(1));
+  const path = params.get("src");
+  if (!path?.startsWith("/api/assets/")) return null;
+  const asset = parseUrl(path, url.origin);
+  if (asset?.origin !== url.origin || !asset.pathname.startsWith("/api/assets/")) return null;
+  const rawKind = params.get("kind");
+  if (!rawKind || !Object.hasOwn(OFFICE_MIME_TYPES, rawKind)) return null;
+  const kind = rawKind as OfficePreviewKind;
+  const rawTheme = params.get("theme");
+  const theme = rawTheme === "light" || rawTheme === "dark" ? rawTheme : null;
+  return {
+    src: asset.href,
+    name: params.get("name")?.slice(0, 300) || kind.toUpperCase(),
+    kind,
+    theme,
+  };
+}
+
+export function officePreviewUrl(
+  uri: string,
+  options: {
+    readonly name: string;
+    readonly kind: OfficePreviewKind;
+    readonly theme?: "light" | "dark";
+  },
+): string | null {
+  const asset = parseUrl(uri);
+  if (!asset || (asset.protocol !== "https:" && asset.protocol !== "http:")) return null;
+  if (!asset.pathname.startsWith("/api/assets/") || asset.username || asset.password) return null;
+  const viewer = new URL(OFFICE_PREVIEW_PATH, asset.origin);
+  const params = new URLSearchParams({
+    src: asset.pathname + asset.search,
+    name: options.name,
+    kind: options.kind,
+  });
+  if (options.theme) params.set("theme", options.theme);
+  viewer.hash = params.toString();
   return viewer.href;
 }
 

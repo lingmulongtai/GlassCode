@@ -4,6 +4,7 @@ import { joinPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import {
   isWorkspaceAudioPreviewPath,
   isWorkspaceVideoPreviewPath,
+  officePreviewKind,
 } from "@t3tools/shared/filePreview";
 
 function isWindowsAbsolutePath(value: string): boolean {
@@ -122,6 +123,11 @@ export function isMarkdownPreviewFile(path: string): boolean {
   return /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
 }
 
+export function isOfficePreviewFile(path: string): boolean {
+  const kind = officePreviewKind({ name: path });
+  return kind !== null && kind !== "epub";
+}
+
 export function needsWorkspaceFileContents(input: {
   readonly relativePath: string | null;
   readonly metadataKind: FilesystemEntryMetadata["kind"] | undefined;
@@ -133,6 +139,7 @@ export function needsWorkspaceFileContents(input: {
     path !== null &&
     !isVideoPreviewFile(path) &&
     !isAudioPreviewFile(path) &&
+    officePreviewKind({ name: path }) === null &&
     (input.activeMode === "source" ||
       isMarkdownPreviewFile(path) ||
       filePreviewDelimiter({ name: path }) !== null)

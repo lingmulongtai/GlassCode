@@ -18,6 +18,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { WebView } from "react-native-webview";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { LoadingStrip } from "../../components/ui/LoadingStrip";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import {
@@ -180,7 +181,7 @@ function SourceHighlightStatusView(props: { readonly status: SourceHighlightStat
   }
   if (props.status === "error") {
     return (
-      <View className="border-b border-border bg-card px-4 py-2">
+      <View className="border-b border-border bg-card px-4 py-2 android:bg-transparent">
         <Text className="text-2xs font-t3-medium uppercase text-foreground-muted">
           <T>Plain text</T>
         </Text>
@@ -211,6 +212,7 @@ function NativeSourceFileSurface(
 ) {
   const { NativeView, onLongPressLine, onRefresh } = props;
   const insets = useSafeAreaInsets();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const columnMetrics = useNativeColumnLayoutMetrics();
   const safeArea = columnMetrics?.safeArea ?? insets;
   const { codeSurface, codeWordBreak, nativeSourceStyle } = useAppearanceCodeSurface();
@@ -230,7 +232,7 @@ function NativeSourceFileSurface(
     : NATIVE_SOURCE_CONTENT_WIDTH;
 
   return (
-    <View className="relative flex-1 bg-sheet">
+    <View className="relative flex-1 bg-sheet android:bg-transparent">
       <SourceHighlightStatusView status={status} />
       <NativeView
         collapsable={false}
@@ -239,7 +241,14 @@ function NativeSourceFileSurface(
         appearanceScheme={themeAppearance}
         contentResetKey={props.path}
         contentWidth={contentWidth}
-        contentInsetTop={props.embedded ? 0 : (props.headerInsetTop ?? safeArea.top)}
+        contentInsetTop={
+          props.embedded
+            ? 0
+            : (props.headerInsetTop ??
+              (Platform.OS === "android" && glassHeaderTopInset > 0
+                ? glassHeaderTopInset
+                : safeArea.top))
+        }
         contentInsetBottom={props.embedded ? 0 : safeArea.bottom + 8}
         initialRowIndex={targetIndex ?? -1}
         rowHeight={nativeSourceStyle.rowHeight ?? codeSurface.rowHeight}
@@ -266,6 +275,8 @@ function NativeSourceFileSurface(
 
 function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   const usesAutomaticInsets = Platform.OS === "ios" && !props.embedded;
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const topInset = props.embedded ? 0 : (props.headerInsetTop ?? glassHeaderTopInset);
   const appTheme = useUniwindTheme();
   const foreground = appTheme["--color-foreground"];
   const { codeSurface, codeWordBreak, monoFontFamily } = useAppearanceCodeSurface();
@@ -274,7 +285,11 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   const listRef = useRef<LegendListRef>(null);
   const { isPullRefreshing, handlePullToRefresh } = useSourceFileRefresh(props.onRefresh);
   const refreshControl = props.onRefresh ? (
-    <RefreshControl refreshing={isPullRefreshing} onRefresh={() => void handlePullToRefresh()} />
+    <RefreshControl
+      refreshing={isPullRefreshing}
+      progressViewOffset={Platform.OS === "android" && topInset > 0 ? topInset : undefined}
+      onRefresh={() => void handlePullToRefresh()}
+    />
   ) : undefined;
 
   const usesLineList = !props.selectable;
@@ -408,7 +423,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       contentContainerStyle={{
         minWidth: codeWordBreak ? undefined : "100%",
         paddingBottom: codeSurface.rowHeight,
-        paddingTop: 8,
+        paddingTop: 8 + topInset,
       }}
       renderItem={renderLine}
     />
@@ -423,7 +438,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       contentContainerStyle={{
         paddingBottom: codeSurface.rowHeight,
         paddingHorizontal: 12,
-        paddingTop: 8,
+        paddingTop: 8 + topInset,
       }}
     >
       {selectableBlock}
@@ -431,7 +446,10 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   );
 
   return (
-    <View className="relative flex-1 bg-sheet">
+    <View
+      className="relative flex-1 bg-sheet android:bg-transparent"
+      style={usesWebSelection && topInset > 0 ? { paddingTop: topInset } : undefined}
+    >
       {usesWebSelection ? null : <SourceHighlightStatusView status={status} />}
       {usesLineList ? (
         codeWordBreak ? (

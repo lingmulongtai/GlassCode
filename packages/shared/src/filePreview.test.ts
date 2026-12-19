@@ -12,6 +12,8 @@ import {
   isWorkspacePreviewEntryPath,
   mediaKindFromPath,
   officePreviewKind,
+  officePreviewRequest,
+  officePreviewUrl,
 } from "./filePreview.ts";
 
 describe("workspace file previews", () => {
@@ -24,6 +26,54 @@ describe("workspace file previews", () => {
     expect(epubPreviewUrl("file:///user/Example.epub", "Example.epub")).toBeNull();
     viewer.hash = new URLSearchParams({ file: "/api/assets/../../admin" }).toString();
     expect(epubPreviewRequest(viewer)).toBeNull();
+  });
+
+  it("passes only a same-origin signed file and validated kind/theme to the Office viewer", () => {
+    const source = "https://code.example/api/assets/signed/Deck.pptx?version=2";
+    const viewer = new URL(
+      officePreviewUrl(source, { name: "Q4 #1.pptx", kind: "pptx", theme: "dark" })!,
+    );
+    expect(viewer.pathname).toBe("/office-preview.html");
+    expect(viewer.search).toBe("");
+    expect(officePreviewRequest(viewer)).toEqual({
+      src: source,
+      name: "Q4 #1.pptx",
+      kind: "pptx",
+      theme: "dark",
+    });
+    expect(
+      officePreviewUrl("file:///user/Deck.pptx", { name: "Deck.pptx", kind: "pptx" }),
+    ).toBeNull();
+    expect(
+      officePreviewUrl("https://user:pass@code.example/api/assets/signed/Deck.pptx", {
+        name: "Deck.pptx",
+        kind: "pptx",
+      }),
+    ).toBeNull();
+
+    viewer.hash = new URLSearchParams({
+      src: "/api/assets/../../admin",
+      kind: "pptx",
+    }).toString();
+    expect(officePreviewRequest(viewer)).toBeNull();
+
+    viewer.hash = new URLSearchParams({
+      src: "/api/assets/signed/Deck.pptx",
+      kind: "constructor",
+    }).toString();
+    expect(officePreviewRequest(viewer)).toBeNull();
+
+    viewer.hash = new URLSearchParams({
+      src: "/api/assets/signed/Deck.pptx",
+      kind: "docx",
+      theme: "neon",
+    }).toString();
+    expect(officePreviewRequest(viewer)).toEqual({
+      src: "https://code.example/api/assets/signed/Deck.pptx",
+      name: "DOCX",
+      kind: "docx",
+      theme: null,
+    });
   });
 
   it.each([

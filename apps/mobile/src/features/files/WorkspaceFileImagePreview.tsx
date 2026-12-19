@@ -2,6 +2,7 @@ import { useGT } from "gt-react-native";
 import { useId, useState } from "react";
 import { Image, Pressable, View } from "react-native";
 
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -18,6 +19,7 @@ function ResolvedWorkspaceFileImagePreview(props: {
 }) {
   const gt = useGT();
   const barOverlap = useBarOverlap();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const [loadError, setLoadError] = useState<string | null>(null);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const sourceIdentifier = useId();
@@ -25,7 +27,10 @@ function ResolvedWorkspaceFileImagePreview(props: {
   const imageSource = { uri: props.uri, cache: "force-cache" as const };
 
   return (
-    <View className="relative flex-1 bg-subtle" style={{ marginTop: barOverlap }}>
+    <View
+      className="relative flex-1 bg-subtle android:bg-transparent"
+      style={{ marginTop: barOverlap + glassHeaderTopInset }}
+    >
       <MediaActionsMenu media={mediaActions} style={{ flex: 1 }}>
         <Pressable
           accessibilityRole="button"
@@ -64,7 +69,7 @@ function ResolvedWorkspaceFileImagePreview(props: {
       {loadError !== null ? (
         <View
           pointerEvents="none"
-          className="absolute inset-0 items-center justify-center bg-card px-6"
+          className="absolute inset-0 items-center justify-center bg-card px-6 android:bg-transparent"
         >
           <EmptyState title={gt("Image unavailable")} detail={loadError} />
         </View>

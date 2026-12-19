@@ -92,7 +92,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inBottomSheet = use(BottomSheetContext) || use(PaneSheetChromeContext);
   const inSheet = Boolean(props.sheet || inFormSheet || inBottomSheet);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(inSheet);
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const searchCorners = useAndroidSplitHeaderRadii({ isolatedSurface: true });
   const sidebarToggle = useSidebarToggle();
@@ -267,9 +267,6 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     props.embedded || props.sheet ? null : (
       <NativeStackScreenOptions
         options={{
-          ...(props.matchSearchSurface
-            ? { contentStyle: { backgroundColor: themeVariables["--color-header"] } }
-            : undefined),
           headerShown: false,
           title: props.title,
         }}

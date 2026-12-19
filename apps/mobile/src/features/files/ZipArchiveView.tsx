@@ -376,7 +376,7 @@ function ZipArchiveProgress(props: {
   const gt = useGT();
   const messages = useMessages();
   return (
-    <View className="flex-1 justify-center gap-3 bg-sheet px-8">
+    <View className="flex-1 justify-center gap-3 bg-sheet px-8 android:bg-transparent">
       <Text className="text-xl font-t3-semibold text-foreground">
         {props.totalBytes > 0 ? (
           <T>
@@ -414,7 +414,7 @@ function ZipArchiveFailure(props: {
   const gt = useGT();
   const resolveMessage = useMessages();
   return (
-    <View className="flex-1 items-center justify-center bg-sheet px-6">
+    <View className="flex-1 items-center justify-center bg-sheet px-6 android:bg-transparent">
       <EmptyState
         variant="plain"
         title={resolveMessage(props.failure.title)}
@@ -455,7 +455,7 @@ function ZipArchiveList(props: {
   const fileCount = archive.fileCount;
   const bottomInset = useContentBottomInset();
   return (
-    <View className="flex-1 bg-sheet">
+    <View className="flex-1 bg-sheet android:bg-transparent">
       <LegendList
         renderScrollComponent={NativeScrollView}
         contentInset={{ top: props.headerInset, bottom: bottomInset }}
@@ -560,7 +560,7 @@ export function ZipArchiveView(props: {
   usePreventRemove(entryOpen, () => setSelection(null));
   const headerInset = useContentTopInset();
   return (
-    <View className="flex-1 bg-sheet">
+    <View className="flex-1 bg-sheet android:bg-transparent">
       {entryOpen ? null : (
         <ZipArchiveHeader
           name={props.name}
@@ -794,7 +794,7 @@ function ZipEntryView(props: {
   const folders = entry.path.split("/").slice(0, -1);
   const subtitle = `${[props.archiveName, ...folders].join(" / ")} · ${formatAttachmentSize(entry.sizeBytes, messages)}`;
   return (
-    <View className="flex-1 bg-sheet">
+    <View className="flex-1 bg-sheet android:bg-transparent">
       <AppBar
         title={entry.name}
         subtitle={subtitle}
@@ -862,7 +862,7 @@ function ZipEntryView(props: {
         </ScrollView>
       ) : viewerKind && uri && !viewerOpen ? (
         // Closing the viewer stays here so Save and Add to chat remain reachable.
-        <View className="flex-1 items-center justify-center bg-sheet px-6">
+        <View className="flex-1 items-center justify-center bg-sheet px-6 android:bg-transparent">
           <EmptyState
             title={viewerError ? gt("No preview for this file") : entry.name}
             detail={viewerError ?? gt("Open it in the file viewer, save it, or add it to chat.")}

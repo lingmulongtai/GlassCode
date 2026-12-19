@@ -12,7 +12,9 @@ export function FilePreviewLoading(props: {
     <View
       className={cn(
         "flex-1 justify-center px-5",
-        props.background === "card" ? "bg-card" : "bg-sheet",
+        props.background === "card"
+          ? "bg-card android:bg-transparent"
+          : "bg-sheet android:bg-transparent",
       )}
     >
       <GlassListSkeleton count={4} message={props.message} />

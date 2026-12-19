@@ -3,6 +3,7 @@ import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import type { AssetUrlFailureReason } from "../../state/asset-url-state";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { EnvironmentConnectionNotice } from "../connection/EnvironmentConnectionNotice";
@@ -15,6 +16,7 @@ export function WorkspaceFilePreviewError(props: {
 }) {
   const { environmentId, onRetry } = props;
   const gt = useGT();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
   const environment = useEnvironmentPresentation(environmentId);
   const retryEnvironment = useRetryEnvironment();
   const retryConnection = () => {
@@ -24,7 +26,10 @@ export function WorkspaceFilePreviewError(props: {
 
   if (props.reason === "disconnected") {
     return (
-      <View className="flex-1 bg-sheet">
+      <View
+        className="flex-1 bg-sheet android:bg-transparent"
+        style={glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset } : undefined}
+      >
         <EnvironmentConnectionNotice
           environmentLabel={
             environment.presentation?.entry.target.label ??
@@ -45,7 +50,10 @@ export function WorkspaceFilePreviewError(props: {
   }
 
   return (
-    <View className="flex-1 items-center justify-center bg-sheet px-6">
+    <View
+      className="flex-1 items-center justify-center bg-sheet px-6 android:bg-transparent"
+      style={glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset } : undefined}
+    >
       <EmptyState
         title={gt("Preview unavailable")}
         detail={gt("This file may be missing, unsupported, or unavailable on this environment.")}

@@ -1,8 +1,10 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { FilePreviewKind } from "@t3tools/shared/filePreview";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
@@ -11,8 +13,22 @@ import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
+import { OfficeFilePreview, type NonEpubOfficePreviewKind } from "./OfficeFilePreview";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
+
+function isNonEpubOfficeKind(kind: FilePreviewKind): kind is NonEpubOfficePreviewKind {
+  return (
+    kind === "docx" ||
+    kind === "xlsx" ||
+    kind === "pptx" ||
+    kind === "odt" ||
+    kind === "ods" ||
+    kind === "odp" ||
+    kind === "rtf" ||
+    kind === "ipynb"
+  );
+}
 
 export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>["kind"]) {
   if (kind === "image") return "image" as const;
@@ -40,13 +56,20 @@ export function AttachmentDocumentBody(props: {
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
+  readonly onShare?: () => void;
+  readonly sharing?: boolean;
 }) {
   const { document } = props;
   const gt = useGT();
   const headerInset = useContentTopInset();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const topInset = headerInset + glassHeaderTopInset;
   if (document.error) {
     return (
-      <View className="flex-1 items-center justify-center bg-sheet px-6">
+      <View
+        className="flex-1 items-center justify-center bg-sheet px-6 android:bg-transparent"
+        style={glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset } : undefined}
+      >
         <EmptyState
           title={gt("File unavailable")}
           detail={document.error}
@@ -66,14 +89,17 @@ export function AttachmentDocumentBody(props: {
   if (document.needsText && document.content) {
     const { content, table } = document;
     return (
-      <View className="flex-1 bg-sheet" style={{ paddingTop: content.truncated ? headerInset : 0 }}>
+      <View
+        className="flex-1 bg-sheet android:bg-transparent"
+        style={{ paddingTop: content.truncated ? topInset : 0 }}
+      >
         {content.truncated ? (
           <FilePreviewNotice title={gt("Partial file")}>
             {gt("Preview limited to the first 1 MB. Save or share the file to read it in full.")}
           </FilePreviewNotice>
         ) : null}
         {table && document.activeMode === "table" ? (
-          <DelimitedFilePreview table={table} />
+          <DelimitedFilePreview table={table} headerInsetTop={content.truncated ? 0 : undefined} />
         ) : document.activeMode === "markdown" && props.environmentId ? (
           <FileMarkdownPreview
             cwd=""
@@ -81,10 +107,16 @@ export function AttachmentDocumentBody(props: {
             environmentId={props.environmentId}
             threadId={null}
             markdown={content.text}
+            headerInsetTop={content.truncated ? 0 : undefined}
             captured
           />
         ) : (
-          <SourceFileSurface contents={content.text} path={props.name} selectable />
+          <SourceFileSurface
+            contents={content.text}
+            path={props.name}
+            headerInsetTop={content.truncated ? 0 : undefined}
+            selectable
+          />
         )}
       </View>
     );
@@ -92,6 +124,20 @@ export function AttachmentDocumentBody(props: {
   if (!document.uri) return null;
   if (document.kind === "epub")
     return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
+  if (isNonEpubOfficeKind(document.kind)) {
+    return (
+      <OfficeFilePreview
+        key={document.uri}
+        uri={document.uri}
+        name={props.name}
+        kind={document.kind}
+        onOpenExternal={props.onOpenNative}
+        onShare={props.onShare}
+        sharing={props.sharing}
+        onRetry={document.retry}
+      />
+    );
+  }
   if (document.kind === "audio") {
     return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
   }
@@ -103,7 +149,10 @@ export function AttachmentDocumentBody(props: {
     );
   }
   return (
-    <View className="flex-1 items-center justify-center bg-sheet px-6">
+    <View
+      className="flex-1 items-center justify-center bg-sheet px-6 android:bg-transparent"
+      style={glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset } : undefined}
+    >
       <EmptyState
         title={gt("No preview for this file")}
         detail={

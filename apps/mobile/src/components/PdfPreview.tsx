@@ -10,7 +10,7 @@ export function PdfPreview(props: { readonly uri: string }) {
   const gt = useGT();
   const [error, setError] = useState<string | null>(null);
   return (
-    <View className="flex-1 bg-card">
+    <View className="flex-1 bg-card android:bg-transparent">
       {error ? (
         <FilePreviewNotice title={gt("Could not load PDF")}>{error}</FilePreviewNotice>
       ) : null}

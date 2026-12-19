@@ -3,6 +3,7 @@ import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
+import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
@@ -10,13 +11,15 @@ import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 export function EpubFilePreview(props: { readonly uri: string | null; readonly name: string }) {
   const gt = useGT();
   const header = useContentTopInset();
+  const glassHeaderTopInset = useGlassHeaderTopInset();
+  const topInset = header + glassHeaderTopInset;
   const bottom = useContentBottomInset();
   const url = props.uri ? epubPreviewUrl(props.uri, props.name) : null;
   const [failed, setFailed] = useState(false);
   if (!props.uri) return <FilePreviewLoading message={gt("Loading file...")} />;
   if (!url || failed) {
     return (
-      <View className="flex-1 bg-sheet" style={{ paddingTop: header }}>
+      <View className="flex-1 bg-sheet android:bg-transparent" style={{ paddingTop: topInset }}>
         <FilePreviewNotice title={gt("No preview for this file")}>
           {gt("The file could not be rendered.")}
         </FilePreviewNotice>
@@ -26,8 +29,8 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
   const page = url.split("#", 1)[0];
   return (
     <View
-      className="flex-1 bg-sheet"
-      style={{ flex: 1, paddingTop: header, paddingBottom: bottom }}
+      className="flex-1 bg-sheet android:bg-transparent"
+      style={{ flex: 1, paddingTop: topInset, paddingBottom: bottom }}
     >
       <WebView
         source={{ uri: url }}

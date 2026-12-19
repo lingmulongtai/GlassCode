@@ -49,7 +49,14 @@ vi.mock("../../features/layout/adaptive-workspace-context", () => ({
 vi.mock("./useToolbarLayout", () => ({
   useToolbarLayout: () => ({ height: 48, paddingTop: 0, paddingBottom: 0 }),
 }));
-vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+const nativeStackScreenOptionsSpy =
+  vi.fn<(props: { readonly options: Record<string, unknown> }) => void>();
+vi.mock("../../native/StackHeader", () => ({
+  NativeStackScreenOptions: (props: { readonly options: Record<string, unknown> }) => {
+    nativeStackScreenOptionsSpy(props);
+    return null;
+  },
+}));
 vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
 vi.mock("../../features/liquid-glass/LiquidGlassProvider", () => ({
   useOptionalLiquidGlass: () => null,
@@ -70,6 +77,7 @@ afterEach(() => {
   useHasWorkspaceAppBarMock.mockReturnValue(false);
   workspaceAppBarSpy.mockClear();
   glassSurfaceSpy.mockClear();
+  nativeStackScreenOptionsSpy.mockClear();
 });
 
 it("delegates regular Settings subpage bars to WorkspaceAppBar while keeping onClose bars local", () => {
@@ -184,4 +192,22 @@ it("omits GlassSurface for an active search bar inside PaneSheetChromeContext wh
   );
 
   expect(glassSurfaceSpy).not.toHaveBeenCalled();
+});
+
+it("keeps stack screen containers transparent on Android even when matchSearchSurface is set", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  act(() => root.render(<AppBar title="Files" matchSearchSurface />));
+
+  expect(nativeStackScreenOptionsSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      options: { headerShown: false, title: "Files" },
+    }),
+  );
+  const renderedOptions = nativeStackScreenOptionsSpy.mock.calls[0]?.[0]?.options;
+  expect(renderedOptions?.contentStyle).toBeUndefined();
 });

@@ -4,7 +4,20 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const { harness, stub } = vi.hoisted(() => ({
-  harness: { appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }> },
+  harness: {
+    appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }>,
+    readFileCalls: 0,
+    readFileResponse: {
+      data: null,
+      error: null as string | null,
+      isSuccess: false,
+      failure: null as unknown,
+      refresh: async () => {},
+    },
+    decodedTextResult: { _tag: "Initial" } as unknown,
+    officePreviews: [] as Array<{ uri: string | null; name: string; kind: string }>,
+    emptyStates: [] as Array<{ title: string; detail: string; hasAction: boolean }>,
+  },
   stub: () => null,
 }));
 
@@ -24,7 +37,7 @@ vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ canGoBack: () => true, goBack: () => {}, dispatch: () => {} }),
   usePreventRemove: () => {},
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => ({ _tag: "Initial" }) }));
+vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.decodedTextResult }));
 vi.mock("@t3tools/client-runtime/state/filesystem", () => ({
   resolveFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
@@ -32,10 +45,16 @@ vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: () => "session" },
 }));
 vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: (atom: unknown) =>
-    atom === "metadata"
-      ? { data: { kind: "file" }, error: null, isSuccess: true, failure: null }
-      : { data: null, error: null, isSuccess: false, failure: null, refresh: async () => {} },
+  useEnvironmentQuery: (atom: unknown) => {
+    if (atom === "metadata") {
+      return { data: { kind: "file" }, error: null, isSuccess: true, failure: null };
+    }
+    if (atom === "read") {
+      harness.readFileCalls += 1;
+      return harness.readFileResponse;
+    }
+    return { data: null, error: null, isSuccess: false, failure: null, refresh: async () => {} };
+  },
 }));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
@@ -52,7 +71,10 @@ vi.mock("../../state/use-thread-selection", () => ({
 vi.mock("../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: "/repo" }),
 }));
-vi.mock("../../state/assets", () => ({ useFreshAssetUrl: () => ({ _tag: "Initial" }) }));
+vi.mock("../../state/assets", () => ({
+  refreshAssetUrl: vi.fn(async () => null),
+  useFreshAssetUrl: () => ({ _tag: "Initial" }),
+}));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   Inspector: stub,
@@ -93,7 +115,18 @@ vi.mock("../../components/ui/AppBar", () => ({
   },
 }));
 vi.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 }));
-vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: stub }));
+vi.mock("../../components/ui/Button", () => ({ Button: stub }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../components/ui/EmptyState", () => ({
+  EmptyState: (props: { title: string; detail: string; action?: ReactNode }) => {
+    harness.emptyStates.push({
+      title: props.title,
+      detail: props.detail,
+      hasAction: Boolean(props.action),
+    });
+    return null;
+  },
+}));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: stub }));
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -103,10 +136,19 @@ vi.mock("../../lib/attachmentDocument", () => ({
   attachmentTextAtom: () => null,
   noAttachmentText: null,
 }));
+vi.mock("../../lib/attachmentDownload", () => ({
+  downloadAndShareAttachment: vi.fn(async () => {}),
+}));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: () => {} }));
 vi.mock("./DelimitedFilePreview", () => ({ DelimitedFilePreview: stub }));
 vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: stub }));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: stub }));
+vi.mock("./OfficeFilePreview", () => ({
+  OfficeFilePreview: (props: { uri: string | null; name: string; kind: string }) => {
+    harness.officePreviews.push({ uri: props.uri, name: props.name, kind: props.kind });
+    return null;
+  },
+}));
 vi.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: stub, FilePreviewNotice: stub }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: stub }));
 vi.mock("./FileTreeBrowser", () => ({ FileTreeBrowser: stub }));
@@ -117,6 +159,9 @@ vi.mock("./WorkspaceFilePreviewError", () => ({ WorkspaceFilePreviewError: stub 
 vi.mock("./WorkspaceFileVideoPreview", () => ({ WorkspaceFileVideoPreview: stub }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: stub }));
 
+import { ProjectReadFileError } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+
 import { ThreadFileScreen } from "./ThreadFilesRouteScreen";
 
 function fileMenuIds(path: readonly string[]) {
@@ -124,6 +169,9 @@ function fileMenuIds(path: readonly string[]) {
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   harness.appBars.length = 0;
+  harness.readFileCalls = 0;
+  harness.officePreviews.length = 0;
+  harness.emptyStates.length = 0;
   try {
     const route = { params: { environmentId: "env", threadId: "thread", path: [...path] } };
     const props = { route } as unknown as Parameters<typeof ThreadFileScreen>[0];
@@ -137,4 +185,48 @@ function fileMenuIds(path: readonly string[]) {
 
 it("offers Open PDF for a workspace PDF with # in its name", () => {
   expect(fileMenuIds(["docs", "Invoice #42.pdf"])).toContain("open-pdf");
+});
+
+it("routes .pptx files to OfficeFilePreview without calling readFile and exposes external open/share actions", () => {
+  harness.readFileResponse = {
+    data: null,
+    error: null,
+    isSuccess: false,
+    failure: null,
+    refresh: async () => {},
+  };
+  harness.decodedTextResult = { _tag: "Initial" };
+  const ids = fileMenuIds(["decks", "Quarterly Review.pptx"]);
+  expect(harness.readFileCalls).toBe(0);
+  expect(harness.officePreviews).toEqual([
+    expect.objectContaining({
+      name: "Quarterly Review.pptx",
+      kind: "pptx",
+    }),
+  ]);
+  expect(ids).toContain("open-external");
+  expect(ids).toContain("save-share");
+});
+
+it("shows a friendly binary notice with open/share actions instead of a raw readFile error", () => {
+  harness.readFileResponse = {
+    data: null,
+    error: "Failed to read workspace file 'firmware.bin' in '/repo'",
+    isSuccess: false,
+    failure: new ProjectReadFileError({
+      cwd: "/repo",
+      relativePath: "firmware.bin",
+      failure: "binary_file",
+    }),
+    refresh: async () => {},
+  };
+  harness.decodedTextResult = AsyncResult.fail(new Error("binary"));
+  const ids = fileMenuIds(["firmware.bin"]);
+  expect(harness.emptyStates.at(-1)).toEqual({
+    title: "firmware.bin",
+    detail: "This binary file can't be displayed as text.",
+    hasAction: true,
+  });
+  expect(ids).toContain("open-external");
+  expect(ids).toContain("save-share");
 });

@@ -10,10 +10,17 @@ import { Platform, Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassListSkeleton } from "../../components/ui/GlassSkeleton";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { cn } from "../../lib/cn";
-import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
+import {
+  useContentBottomInset,
+  useContentTopInset,
+  useUnadjustedBottomInset,
+} from "../../components/ui/useBarInset";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   buildFileTree,
   flattenFileTree,
@@ -34,8 +41,11 @@ function cachedFileTree(entries: ReadonlyArray<ProjectEntry>): ReadonlyArray<Fil
   return tree;
 }
 
+const ANDROID_FILE_ROW_DARK_SHADE = "rgba(10, 13, 22, 0.36)";
+
 const FileTreeRow = function FileTreeRow(props: {
   readonly item: VisibleFileTreeNode;
+  readonly isDark: boolean;
   readonly selected: boolean;
   readonly expanded: boolean;
   readonly loading: boolean;
@@ -45,8 +55,9 @@ const FileTreeRow = function FileTreeRow(props: {
 }) {
   const { node, depth } = props.item;
   const gt = useGT();
+  const isAndroid = Platform.OS === "android";
 
-  return (
+  const row = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={node.path}
@@ -64,10 +75,12 @@ const FileTreeRow = function FileTreeRow(props: {
         props.onPressFile(node.path);
       }}
       className={cn(
-        "mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle android:min-h-[48px]",
+        isAndroid
+          ? "min-h-[48px] flex-row items-center gap-2.5 pr-3 active:bg-subtle"
+          : "mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle",
         props.selected && "bg-thread-selected",
       )}
-      style={{ paddingLeft: 8 + depth * 18 }}
+      style={{ paddingLeft: (isAndroid ? 12 : 8) + depth * 18 }}
     >
       {node.kind === "directory" ? (
         <SymbolView
@@ -86,8 +99,8 @@ const FileTreeRow = function FileTreeRow(props: {
           props.selected
             ? "font-t3-bold text-thread-selected-foreground"
             : node.ignored
-              ? "font-t3-medium text-foreground-tertiary"
-              : "font-t3-medium text-foreground-secondary",
+              ? "font-t3-medium text-foreground-tertiary android:text-foreground-muted"
+              : "font-t3-medium text-foreground-secondary android:text-foreground",
         )}
         numberOfLines={1}
       >
@@ -101,6 +114,24 @@ const FileTreeRow = function FileTreeRow(props: {
       ) : null}
     </Pressable>
   );
+
+  if (isAndroid) {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={16}
+        blurRadius={16}
+        refraction={0.18}
+        shadeColor={props.isDark ? ANDROID_FILE_ROW_DARK_SHADE : undefined}
+        className="mx-3 my-[3px] overflow-hidden"
+      >
+        {row}
+      </GlassSurface>
+    );
+  }
+
+  return row;
 };
 
 export function FileTreeBrowser(props: {
@@ -125,6 +156,9 @@ export function FileTreeBrowser(props: {
 }) {
   const { expandedPaths, setExpandedPaths } = props;
   const gt = useGT();
+  const isAndroid = Platform.OS === "android";
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const [pendingSelection, setPendingSelection] = useState<{
     readonly path: string;
     readonly selectedPathAtPress: string | null;
@@ -132,6 +166,7 @@ export function FileTreeBrowser(props: {
   const headerInset = useContentTopInset();
   const glassHeaderTopInset = useGlassHeaderTopInset();
   const bottomInset = useContentBottomInset();
+  const androidBottomInset = useUnadjustedBottomInset();
   const {
     onLoadDirectory,
     onPreviewFile,
@@ -209,6 +244,7 @@ export function FileTreeBrowser(props: {
   const renderItem = ({ item }: { readonly item: VisibleFileTreeNode }) => (
     <FileTreeRow
       item={item}
+      isDark={isDark}
       selected={item.node.kind === "file" && item.node.path === selectedPath}
       expanded={expandedPaths.has(item.node.path)}
       loading={loadingDirectories.has(item.node.path)}
@@ -218,7 +254,95 @@ export function FileTreeBrowser(props: {
     />
   );
 
-  const extraData = { expandedPaths, loadingDirectories, selectedPath };
+  const extraData = { expandedPaths, loadingDirectories, selectedPath, isDark };
+
+  const headerNotices =
+    (props.error && props.entries.length > 0) || props.searchTruncated ? (
+      <>
+        {props.error && props.entries.length > 0 ? (
+          isAndroid ? (
+            <GlassSurface
+              tuningGroup="containers"
+              backdropChannel="wallpaper"
+              cornerRadius={14}
+              blurRadius={14}
+              refraction={0.16}
+              shadeColor={isDark ? ANDROID_FILE_ROW_DARK_SHADE : undefined}
+              className="mx-3 my-1.5 px-3.5 py-2.5"
+            >
+              <Text accessibilityRole="alert" className="text-xs text-foreground-secondary">
+                {props.error}
+              </Text>
+            </GlassSurface>
+          ) : (
+            <Text accessibilityRole="alert" className="mx-4 my-2 text-xs text-foreground-muted">
+              {props.error}
+            </Text>
+          )
+        ) : null}
+        {props.searchTruncated ? (
+          isAndroid ? (
+            <GlassSurface
+              tuningGroup="containers"
+              backdropChannel="wallpaper"
+              cornerRadius={14}
+              blurRadius={14}
+              refraction={0.16}
+              shadeColor={isDark ? ANDROID_FILE_ROW_DARK_SHADE : undefined}
+              className="mx-3 my-1.5 px-3.5 py-2.5"
+            >
+              <Text className="text-xs text-foreground-secondary">
+                <T>More search results available. Refine your search to see them.</T>
+              </Text>
+            </GlassSurface>
+          ) : (
+            <Text className="mx-4 my-2 text-xs text-foreground-muted">
+              <T>More search results available. Refine your search to see them.</T>
+            </Text>
+          )
+        ) : null}
+      </>
+    ) : null;
+
+  const emptyStateBody =
+    props.error && props.entries.length === 0 ? (
+      <>
+        <Text className="text-sm font-t3-bold text-foreground">
+          <T>Files unavailable</T>
+        </Text>
+        <Text
+          accessibilityRole="alert"
+          className="mt-1 text-xs leading-normal text-foreground-muted android:text-foreground-secondary"
+        >
+          {props.error}
+        </Text>
+        <View className="mt-3">
+          <Button
+            label={gt("Try again")}
+            tone="secondary"
+            onPress={props.onRefresh}
+            disabled={props.isPending}
+          />
+        </View>
+      </>
+    ) : props.isPending ? (
+      isAndroid ? (
+        <GlassListSkeleton count={5} />
+      ) : (
+        <AppActivityIndicator size="small" />
+      )
+    ) : (
+      <>
+        <Text className="text-sm font-t3-bold text-foreground">
+          <T>No files found</T>
+        </Text>
+        <Text className="mt-1 text-xs leading-normal text-foreground-muted android:text-foreground-secondary">
+          {props.searchQuery.trim().length > 0
+            ? gt("Try a different search.")
+            : gt("The workspace is empty.")}
+        </Text>
+      </>
+    );
 
   // Keep the list as direct screen content so UIKit can apply header insets.
   return (
@@ -234,72 +358,41 @@ export function FileTreeBrowser(props: {
       automaticallyAdjustsScrollIndicatorInsets
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
-      estimatedItemSize={Platform.OS === "android" ? 48 : 46}
+      estimatedItemSize={isAndroid ? 54 : 46}
       recycleItems
       maintainVisibleContentPosition
       extraData={extraData}
-      contentContainerStyle={{ paddingTop: 8 + glassHeaderTopInset, paddingBottom: 8 }}
+      contentContainerStyle={{
+        paddingTop: 8 + glassHeaderTopInset,
+        paddingBottom: 8 + androidBottomInset,
+      }}
       refreshControl={
         <RefreshControl
           refreshing={props.isRefreshing}
           progressViewOffset={
-            Platform.OS === "android" && glassHeaderTopInset > 0 ? glassHeaderTopInset : undefined
+            isAndroid && glassHeaderTopInset > 0 ? glassHeaderTopInset : undefined
           }
           onRefresh={props.onRefresh}
         />
       }
       renderItem={renderItem}
-      ListHeaderComponent={
-        <>
-          {props.error && props.entries.length > 0 ? (
-            <Text accessibilityRole="alert" className="mx-4 my-2 text-xs text-foreground-muted">
-              {props.error}
-            </Text>
-          ) : null}
-          {props.searchTruncated ? (
-            <Text className="mx-4 my-2 text-xs text-foreground-muted">
-              <T>More search results available. Refine your search to see them.</T>
-            </Text>
-          ) : null}
-        </>
-      }
+      ListHeaderComponent={headerNotices}
       ListEmptyComponent={
-        <View className="px-4 py-5">
-          {props.error && props.entries.length === 0 ? (
-            <>
-              <Text className="text-sm font-t3-bold text-foreground">
-                <T>Files unavailable</T>
-              </Text>
-              <Text
-                accessibilityRole="alert"
-                className="mt-1 text-xs leading-normal text-foreground-muted"
-              >
-                {props.error}
-              </Text>
-              <View className="mt-3">
-                <Button
-                  label={gt("Try again")}
-                  tone="secondary"
-                  onPress={props.onRefresh}
-                  disabled={props.isPending}
-                />
-              </View>
-            </>
-          ) : props.isPending ? (
-            <AppActivityIndicator size="small" />
-          ) : (
-            <>
-              <Text className="text-sm font-t3-bold text-foreground">
-                <T>No files found</T>
-              </Text>
-              <Text className="mt-1 text-xs leading-normal text-foreground-muted">
-                {props.searchQuery.trim().length > 0
-                  ? gt("Try a different search.")
-                  : gt("The workspace is empty.")}
-              </Text>
-            </>
-          )}
-        </View>
+        isAndroid && !props.isPending ? (
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={22}
+            blurRadius={16}
+            refraction={0.18}
+            shadeColor={isDark ? ANDROID_FILE_ROW_DARK_SHADE : undefined}
+            className="mx-3 mt-2 p-5"
+          >
+            {emptyStateBody}
+          </GlassSurface>
+        ) : (
+          <View className="px-4 py-5">{emptyStateBody}</View>
+        )
       }
     />
   );

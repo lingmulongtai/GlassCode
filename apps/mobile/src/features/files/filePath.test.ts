@@ -4,6 +4,7 @@ import {
   fileRoutePathSegments,
   isAudioPreviewFile,
   isMarkdownPreviewFile,
+  isOfficePreviewFile,
   needsWorkspaceFileContents,
   resolveFileLinkPath,
   resolveMarkdownFileLinkPath,
@@ -68,6 +69,36 @@ describe("needsWorkspaceFileContents", () => {
     const input = { relativePath: "package.json", activeMode: "source" } as const;
     expect(needsWorkspaceFileContents({ ...input, metadataKind: undefined })).toBe(true);
     expect(needsWorkspaceFileContents({ ...input, metadataKind: "directory" })).toBe(false);
+  });
+
+  it.each([
+    "slides/deck.pptx",
+    "C:/Users/owner/Desktop/review.pptx",
+    "docs/spec.docx",
+    "finance/plan.xlsx",
+    "notes.odt",
+    "sheet.ods",
+    "slides.odp",
+    "letter.rtf",
+    "analysis.ipynb",
+    "book.epub",
+  ])("skips UTF-8 readFile for Office and EPUB asset %s", (relativePath) => {
+    expect(
+      needsWorkspaceFileContents({ relativePath, metadataKind: "file", activeMode: "preview" }),
+    ).toBe(false);
+    expect(
+      needsWorkspaceFileContents({ relativePath, metadataKind: "file", activeMode: "source" }),
+    ).toBe(false);
+    expect(
+      needsWorkspaceFileContents({ relativePath, metadataKind: undefined, activeMode: "preview" }),
+    ).toBe(false);
+  });
+
+  it("classifies Office files separately from EPUB", () => {
+    expect(isOfficePreviewFile("slides/deck.pptx")).toBe(true);
+    expect(isOfficePreviewFile("docs/report.docx")).toBe(true);
+    expect(isOfficePreviewFile("book.epub")).toBe(false);
+    expect(isOfficePreviewFile("src/index.ts")).toBe(false);
   });
 });
 
