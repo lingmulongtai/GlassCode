@@ -3784,6 +3784,7 @@
   "b06ef4b2859a190c": "Déplacer ce fil",
   "d390f18edf064da1": "Le fil n’a pas pu être déplacé.",
   "64fb20be36f52f62": "Impossible d'activer les environnements associés.",
+  "e29d195229c51867": "Impossible d'activer les environnements liés sur cette machine. Mettez à jour T3 Code dessus ou activez-le dans Réglages → Labs.",
   "1ed95057c624d058": "Environnements associés est désactivé sur cette machine. Activez-le pour déplacer ce fil.",
   "33b84d3bc110a802": "Environnements associés est désactivé sur cette machine. Activez-le dans Réglages → Labs pour déplacer des fils.",
   "b7e27e07d1d142cc": "Machine sur laquelle continuer",

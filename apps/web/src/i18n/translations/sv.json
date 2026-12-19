@@ -3784,6 +3784,7 @@
   "b06ef4b2859a190c": "Flytta den här tråden",
   "d390f18edf064da1": "Tråden kunde inte flyttas.",
   "64fb20be36f52f62": "Kunde inte aktivera länkade miljöer.",
+  "e29d195229c51867": "Kunde inte aktivera länkade miljöer på den här datorn. Uppdatera T3 Code på datorn eller aktivera det i Inställningar → Labs.",
   "1ed95057c624d058": "Länkade miljöer är avstängt på den här datorn. Slå på det för att flytta tråden.",
   "33b84d3bc110a802": "Länkade miljöer är avstängt på den här datorn. Slå på det i Inställningar → Labs för att flytta trådar.",
   "b7e27e07d1d142cc": "Dator att fortsätta på",

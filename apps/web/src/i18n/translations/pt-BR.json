@@ -3784,6 +3784,7 @@
   "b06ef4b2859a190c": "Mover esta conversa",
   "d390f18edf064da1": "Não foi possível mover a conversa.",
   "64fb20be36f52f62": "Não foi possível ativar os ambientes vinculados.",
+  "e29d195229c51867": "Não foi possível ativar Ambientes vinculados nesta máquina. Atualize o T3 Code nela ou ative em Configurações → Labs.",
   "1ed95057c624d058": "Ambientes vinculados está desativado nesta máquina. Ative para mover esta conversa.",
   "33b84d3bc110a802": "Ambientes vinculados está desativado nesta máquina. Ative em Configurações → Labs para mover conversas.",
   "b7e27e07d1d142cc": "Máquina na qual continuar",

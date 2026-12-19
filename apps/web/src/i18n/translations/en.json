@@ -3784,6 +3784,7 @@
   "b06ef4b2859a190c": "Move this thread",
   "d390f18edf064da1": "The thread could not be moved.",
   "64fb20be36f52f62": "Could not enable Linked environments.",
+  "e29d195229c51867": "Could not enable Linked environments on this machine. Update T3 Code on that machine or turn it on in Settings → Labs.",
   "1ed95057c624d058": "Linked environments is turned off on this machine. Turn it on to move this thread.",
   "33b84d3bc110a802": "Linked environments is turned off on this machine. Turn it on in Settings → Labs to move threads.",
   "b7e27e07d1d142cc": "Machine to continue on",
