@@ -17,11 +17,13 @@ import { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { nativeViewerErrorMessage } from "../../lib/attachmentDownload";
 import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { canSaveToDownloads } from "../../lib/saveFileToDownloads";
 import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { FileTransferBanner, type FileTransferBannerState } from "./FileDownloadProgressCard";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 
@@ -55,6 +57,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     : undefined;
   const localAttachment =
     draftAttachment && isFileBackedComposerAttachment(draftAttachment) ? draftAttachment : null;
+  const [cachedLocalUri, setCachedLocalUri] = useState<string | null>(null);
   const document = useAttachmentDocument({
     name: params.name,
     mimeType: params.mimeType,
@@ -62,6 +65,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     attachmentId: params.attachmentId,
     environmentId,
     attachment: localAttachment,
+    cachedLocalUri,
   });
   const [nativeOpen, setNativeOpen] = useState(false);
   const nativeKind = nativeViewerKind(document.kind);
@@ -84,6 +88,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     const kind = nativeKind ?? "document";
     const base = { kind, name: params.name, mimeType: params.mimeType };
     if (localAttachment) return { ...base, attachment: localAttachment };
+    if (cachedLocalUri) return { ...base, uri: cachedLocalUri };
     if (environmentId) return { ...base, environmentId, resource };
     return uri ? { ...base, uri } : null;
   })();
@@ -111,7 +116,32 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     handleBack();
   };
 
-  const { content, renderedMode, activeMode, setRendered, share, sharing } = document;
+  const {
+    content,
+    renderedMode,
+    activeMode,
+    setRendered,
+    share,
+    sharing,
+    saveToDownloads,
+    saving,
+    transferKind,
+    transferProgress,
+    savedName,
+    cancelTransfer,
+    dismissSaved,
+  } = document;
+  const directDownloadSupported = canSaveToDownloads();
+  const transferBannerState: FileTransferBannerState | null =
+    transferKind !== null
+      ? { kind: transferKind, fileName: params.name, progress: transferProgress }
+      : savedName !== null
+        ? { kind: "saved", fileName: savedName }
+        : null;
+  const openNativeViewer = () => {
+    setNativeViewer((current) => (current === null ? null : "open"));
+    setNativeOpen(true);
+  };
   const menuActions = [
     renderedMode
       ? ({
@@ -152,10 +182,25 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           onPress: () => copyTextWithHaptic(content.text),
         } as const)
       : null,
+    uri && directDownloadSupported
+      ? ({
+          id: "save-downloads",
+          title: saving ? gt("Saving to Downloads…") : gt("Save to Downloads"),
+          icon: "arrow.down.to.line",
+          inline: false,
+          onPress: () => void saveToDownloads(),
+        } as const)
+      : null,
     uri
       ? ({
           id: "share",
-          title: sharing ? gt("Opening share sheet…") : gt("Save or share"),
+          title: sharing
+            ? directDownloadSupported
+              ? gt("Preparing share…")
+              : gt("Opening share sheet…")
+            : directDownloadSupported
+              ? gt("Share")
+              : gt("Save or share"),
           icon: "square.and.arrow.up",
           inline: false,
           onPress: () => void share(),
@@ -167,10 +212,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           title: gt("Open in file viewer"),
           icon: "arrow.up.left.and.arrow.down.right",
           inline: false,
-          onPress: () => {
-            setNativeViewer((current) => (current === null ? null : "open"));
-            setNativeOpen(true);
-          },
+          onPress: openNativeViewer,
         } as const)
       : null,
     draftKey
@@ -234,24 +276,31 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         ? scopedThreadKey(environmentId, ThreadId.make(params.threadId))
         : null;
     return (
-      <ZipArchiveView
-        name={params.name}
-        subtitle={subtitle}
-        sizeBytes={sizeBytes}
-        uri={uri}
-        isLocal={localAttachment !== null}
-        refresh={refresh}
-        environmentId={environmentId}
-        // Entries go to the thread's chat composer, also from a question-answer draft.
-        draftKey={threadDraftKey ?? draftKey}
-        maxAttachmentBytes={
-          capabilities?.attachmentUploads && capabilities.fileAttachments
-            ? clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
-            : undefined
-        }
-        onSave={() => void share()}
-        onRemove={draftKey ? removeFromDraft : null}
-      />
+      <View className="flex-1">
+        <ZipArchiveView
+          name={params.name}
+          subtitle={subtitle}
+          sizeBytes={sizeBytes}
+          uri={uri}
+          isLocal={localAttachment !== null}
+          refresh={refresh}
+          environmentId={environmentId}
+          // Entries go to the thread's chat composer, also from a question-answer draft.
+          draftKey={threadDraftKey ?? draftKey}
+          maxAttachmentBytes={
+            capabilities?.attachmentUploads && capabilities.fileAttachments
+              ? clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
+              : undefined
+          }
+          onSave={() => void (directDownloadSupported ? saveToDownloads() : share())}
+          onRemove={draftKey ? removeFromDraft : null}
+        />
+        <FileTransferBanner
+          state={transferBannerState}
+          onCancel={cancelTransfer}
+          onDismiss={dismissSaved}
+        />
+      </View>
     );
   }
 
@@ -262,18 +311,25 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         <AttachmentDocumentBody
           document={document}
           name={params.name}
+          sizeBytes={sizeBytes > 0 ? sizeBytes : null}
           environmentId={environmentId}
           htmlRender={params.htmlRender === "1"}
           nativeViewer={nativeViewer}
           nativeError={nativeError}
-          onOpenNative={() => {
-            setNativeViewer((current) => (current === null ? null : "open"));
-            setNativeOpen(true);
-          }}
+          onOpenNative={openNativeViewer}
+          onSave={directDownloadSupported ? () => void saveToDownloads() : undefined}
+          saving={saving}
           onShare={() => void share()}
           sharing={sharing}
+          onCachedFileReady={setCachedLocalUri}
         />
       </ScreenContent>
+      <FileTransferBanner
+        state={transferBannerState}
+        onCancel={cancelTransfer}
+        onOpen={nativeSource ? openNativeViewer : undefined}
+        onDismiss={dismissSaved}
+      />
       {nativeOpen && nativeSource ? (
         <FilePreviewModal
           source={nativeSource}

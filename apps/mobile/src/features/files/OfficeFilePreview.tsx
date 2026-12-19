@@ -1,9 +1,9 @@
 import { isZipError } from "@t3tools/client-runtime/zip/error";
 import { officePreviewUrl, type OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { fetch } from "expo/fetch";
-import { File } from "expo-file-system";
+import { Directory, File, Paths } from "expo-file-system";
 import { useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { WebView } from "react-native-webview";
 
@@ -18,13 +18,22 @@ import {
   useContentTopInset,
   useUnadjustedBottomInset,
 } from "../../components/ui/useBarInset";
+import {
+  downloadAttachmentForPreview,
+  type AttachmentPreviewFile,
+  type FileDownloadProgress,
+} from "../../lib/attachmentDownload";
 import { cn } from "../../lib/cn";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { canExtractPptxNatively, extractPptxPackage } from "../../lib/saveFileToDownloads";
+import { uuidv4 } from "../../lib/uuid";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { FileDownloadProgressCard } from "./FileDownloadProgressCard";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
 import {
   parsePptxBuffer,
+  parsePptxFromEntries,
   PPTX_MAX_BYTES,
   type ParsedPptxDeck,
   type PptxSlide,
@@ -37,14 +46,23 @@ export interface OfficeFilePreviewProps {
   readonly uri: string | null;
   readonly name: string;
   readonly kind: NonEpubOfficePreviewKind;
+  readonly sizeBytes?: number | null;
   readonly onOpenExternal?: () => void;
+  readonly onSave?: () => void;
+  readonly saving?: boolean;
   readonly onShare?: () => void;
   readonly sharing?: boolean;
   readonly onRetry?: () => void;
+  readonly onCachedFileReady?: (localUri: string | null) => void;
 }
 
 const OFFICE_PREVIEW_PROBE_SCRIPT =
   '(function(){if(!document.getElementById("t3-office-preview")&&window.ReactNativeWebView){window.ReactNativeWebView.postMessage(JSON.stringify({type:"office-unavailable"}));}})();true;';
+
+const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+const PPTX_WEBVIEW_SKIP_BYTES = 45 * 1024 * 1024;
+const PPTX_SLIDE_MEDIA_DIRECTORY = "t3-pptx-slides";
+const PPTX_PROGRESS_THROTTLE_MS = 64;
 
 const ANDROID_SLIDE_CARD_DARK_SHADE = "rgba(10, 14, 24, 0.58)";
 const ANDROID_SLIDE_CARD_LIGHT_SHADE = "rgba(255, 255, 255, 0.24)";
@@ -53,15 +71,25 @@ const ANDROID_HEADER_DARK_SHADE = "rgba(10, 14, 24, 0.5)";
 
 const isLocalUri = (uri: string) => /^(file|content):/.test(uri);
 
-async function readBoundedPptxBytes(uri: string, signal: AbortSignal): Promise<ArrayBuffer> {
+function createPptxTooLargeError(): Error {
+  const error = new Error("Presentation exceeds preview size limit.");
+  error.name = "PptxTooLargeError";
+  return error;
+}
+
+async function readBoundedPptxBytes(
+  uri: string,
+  signal: AbortSignal,
+  onProgress?: (progress: FileDownloadProgress) => void,
+): Promise<ArrayBuffer> {
   if (isLocalUri(uri)) {
     const file = new File(uri);
     if ((file.size ?? 0) > PPTX_MAX_BYTES) {
-      throw new Error("Presentation exceeds the 25 MB preview limit.");
+      throw createPptxTooLargeError();
     }
     const buffer = await file.arrayBuffer();
     if (buffer.byteLength > PPTX_MAX_BYTES) {
-      throw new Error("Presentation exceeds the 25 MB preview limit.");
+      throw createPptxTooLargeError();
     }
     return buffer;
   }
@@ -70,34 +98,63 @@ async function readBoundedPptxBytes(uri: string, signal: AbortSignal): Promise<A
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
   }
-  const declaredSize = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declaredSize) && declaredSize > PPTX_MAX_BYTES) {
-    throw new Error("Presentation exceeds the 25 MB preview limit.");
+  const rawLength = response.headers.get("content-length");
+  const parsedLength = rawLength !== null ? Number(rawLength) : Number.NaN;
+  const totalBytes = Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : null;
+  if (totalBytes !== null && totalBytes > PPTX_MAX_BYTES) {
+    throw createPptxTooLargeError();
   }
 
   if (!response.body) {
     const buffer = await response.arrayBuffer();
     if (buffer.byteLength > PPTX_MAX_BYTES) {
-      throw new Error("Presentation exceeds the 25 MB preview limit.");
+      throw createPptxTooLargeError();
     }
+    onProgress?.({
+      bytesWritten: buffer.byteLength,
+      totalBytes: buffer.byteLength,
+      fraction: 1,
+    });
     return buffer;
   }
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let lastReportedAt = 0;
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       total += value.byteLength;
       if (total > PPTX_MAX_BYTES) {
-        throw new Error("Presentation exceeds the 25 MB preview limit.");
+        throw createPptxTooLargeError();
       }
       chunks.push(value);
+      const now = Date.now();
+      if (
+        onProgress &&
+        (now - lastReportedAt >= PPTX_PROGRESS_THROTTLE_MS ||
+          (totalBytes !== null && total >= totalBytes))
+      ) {
+        lastReportedAt = now;
+        onProgress({
+          bytesWritten: total,
+          totalBytes,
+          fraction: totalBytes !== null ? Math.min(1, total / totalBytes) : null,
+        });
+      }
     }
   } finally {
     void reader.cancel().catch(() => {});
+  }
+
+  if (onProgress && total > 0) {
+    onProgress({
+      bytesWritten: total,
+      totalBytes: totalBytes ?? total,
+      fraction: 1,
+    });
   }
 
   const combined = new Uint8Array(total);
@@ -370,18 +427,24 @@ function PptxSlideCard(props: {
   );
 }
 
+type PptxErrorCode = "encrypted" | "too-large" | "cancelled" | "render-failed";
+
 type PptxLoadState =
-  | { readonly status: "loading" }
+  | { readonly status: "downloading"; readonly progress: FileDownloadProgress | null }
+  | { readonly status: "parsing" }
   | { readonly status: "ready"; readonly deck: ParsedPptxDeck }
-  | { readonly status: "error"; readonly detail: string; readonly retryable: boolean };
+  | { readonly status: "error"; readonly code: PptxErrorCode; readonly retryable: boolean };
 
 function PptxDeckLoader(props: {
   readonly uri: string;
   readonly name: string;
   readonly onOpenExternal?: () => void;
+  readonly onSave?: () => void;
+  readonly saving?: boolean;
   readonly onShare?: () => void;
   readonly sharing?: boolean;
   readonly onRetry: () => void;
+  readonly onCachedFileReady?: (localUri: string | null) => void;
 }) {
   const gt = useGT();
   const isAndroid = Platform.OS === "android";
@@ -393,46 +456,190 @@ function PptxDeckLoader(props: {
   const bottomInset = useContentBottomInset();
   const androidBottomInset = useUnadjustedBottomInset();
   const topInset = headerInset + glassHeaderTopInset;
-  const [state, setState] = useState<PptxLoadState>({ status: "loading" });
+  const [state, setState] = useState<PptxLoadState>(() =>
+    isLocalUri(props.uri) ? { status: "parsing" } : { status: "downloading", progress: null },
+  );
   const [browseMode, setBrowseMode] = useState<"vertical" | "horizontal">("vertical");
+  const controllerRef = useRef<AbortController | null>(null);
+  const notifyCachedFileReady = useEffectEvent((localUri: string | null) => {
+    props.onCachedFileReady?.(localUri);
+  });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches and parses bounded PPTX bytes and aborts on cleanup
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams PPTX bytes or native disk extraction with live progress and cleans up cached slide media on unmount
   useEffect(() => {
     const controller = new AbortController();
-    void readBoundedPptxBytes(props.uri, controller.signal)
-      .then((bytes) => parsePptxBuffer(bytes, { signal: controller.signal }))
-      .then((deck) => {
+    controllerRef.current = controller;
+    let disposed = false;
+    let downloadedFile: AttachmentPreviewFile | null = null;
+    let mediaDir: Directory | null = null;
+
+    const cleanupMediaDir = () => {
+      if (!mediaDir) return;
+      try {
+        if (mediaDir.exists) mediaDir.delete();
+      } catch {
+        // Ignore cache cleanup errors.
+      }
+      mediaDir = null;
+    };
+
+    const cleanupAll = () => {
+      cleanupMediaDir();
+      if (downloadedFile) {
+        downloadedFile.dispose();
+        downloadedFile = null;
+      }
+      notifyCachedFileReady(null);
+    };
+
+    const load = async () => {
+      if (canExtractPptxNatively()) {
+        let localUri = props.uri;
+        if (!isLocalUri(props.uri)) {
+          const previewFile = await downloadAttachmentForPreview({
+            url: props.uri,
+            attachment: { name: props.name, mimeType: PPTX_MIME },
+            signal: controller.signal,
+            onProgress: (progress) => {
+              if (!controller.signal.aborted) {
+                setState({ status: "downloading", progress });
+              }
+            },
+          });
+          if (disposed || controller.signal.aborted || previewFile === null) {
+            previewFile?.dispose();
+            return;
+          }
+          downloadedFile = previewFile;
+          localUri = previewFile.uri;
+        }
+        notifyCachedFileReady(localUri);
+        if (controller.signal.aborted) return;
+        setState({ status: "parsing" });
+
+        const slidesRoot = new Directory(Paths.cache, PPTX_SLIDE_MEDIA_DIRECTORY);
+        slidesRoot.create({ idempotent: true, intermediates: true });
+        const slideMediaDir = new Directory(slidesRoot, `${Date.now()}-${uuidv4()}`);
+        slideMediaDir.create({ idempotent: true, intermediates: true });
+        if (disposed || controller.signal.aborted) {
+          try {
+            if (slideMediaDir.exists) slideMediaDir.delete();
+          } catch {
+            // Ignore cleanup failure after cancellation.
+          }
+          return;
+        }
+        mediaDir = slideMediaDir;
+
+        const extracted = await extractPptxPackage(localUri, slideMediaDir.uri, {
+          maxSlides: 200,
+          maxImageDim: 1600,
+        });
+        if (controller.signal.aborted) return;
+        if (extracted.encrypted) {
+          cleanupMediaDir();
+          setState({ status: "error", code: "encrypted", retryable: false });
+          return;
+        }
+        const deck = parsePptxFromEntries(
+          { xmlEntries: extracted.xmlEntries, mediaEntries: extracted.mediaEntries },
+          { signal: controller.signal },
+        );
         if (!controller.signal.aborted) {
           setState({ status: "ready", deck });
         }
-      })
-      .catch((cause: unknown) => {
-        if (controller.signal.aborted) return;
-        const encrypted = isZipError(cause) && cause.code === "password-required";
-        const detail = encrypted
-          ? gt("Password-protected presentations must be opened in another app.")
-          : cause instanceof Error && cause.message.includes("25 MB")
-            ? gt("Presentations over 25 MB can be opened in another app or saved.")
-            : gt(
-                "This presentation could not be rendered here. Open it in another app or save it.",
-              );
-        setState({ status: "error", detail, retryable: !encrypted });
-      });
-    return () => controller.abort();
-  }, [props.uri, gt]);
+        return;
+      }
 
-  if (state.status === "loading") {
+      const bytes = await readBoundedPptxBytes(props.uri, controller.signal, (progress) => {
+        if (!controller.signal.aborted) {
+          setState({ status: "downloading", progress });
+        }
+      });
+      if (controller.signal.aborted) return;
+      setState({ status: "parsing" });
+      const deck = await parsePptxBuffer(bytes, { signal: controller.signal });
+      if (!controller.signal.aborted) {
+        setState({ status: "ready", deck });
+      }
+    };
+
+    void load().catch((cause: unknown) => {
+      cleanupMediaDir();
+      if (controller.signal.aborted) return;
+      const encrypted =
+        (isZipError(cause) && cause.code === "password-required") ||
+        (cause instanceof Error && /encrypted|password/i.test(cause.message));
+      const tooLarge =
+        cause instanceof Error &&
+        (cause.name === "PptxTooLargeError" || /exceeds.*limit|too large/i.test(cause.message));
+      setState({
+        status: "error",
+        code: encrypted ? "encrypted" : tooLarge ? "too-large" : "render-failed",
+        retryable: !encrypted,
+      });
+    });
+
+    return () => {
+      disposed = true;
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
+      controller.abort();
+      cleanupAll();
+    };
+  }, [props.uri, props.name]);
+
+  const handleCancelDownload = () => {
+    controllerRef.current?.abort();
+    setState({ status: "error", code: "cancelled", retryable: true });
+  };
+
+  if (state.status === "downloading") {
+    return (
+      <View
+        className="flex-1 items-center justify-center bg-sheet px-6 android:bg-transparent"
+        style={topInset > 0 ? { paddingTop: topInset } : undefined}
+      >
+        <FileDownloadProgressCard
+          title={gt("Downloading presentation…")}
+          fileName={props.name}
+          progress={state.progress}
+          onCancel={handleCancelDownload}
+          onOpenExternal={props.onOpenExternal}
+          onSave={props.onSave}
+          saving={props.saving}
+          onShare={props.onShare}
+          sharing={props.sharing}
+        />
+      </View>
+    );
+  }
+
+  if (state.status === "parsing") {
     return (
       <View
         className="flex-1 bg-sheet android:bg-transparent"
         style={topInset > 0 ? { paddingTop: topInset } : undefined}
       >
-        <FilePreviewLoading message={gt("Loading slides...")} />
+        <FilePreviewLoading message={gt("Reading slides…")} />
       </View>
     );
   }
 
   if (state.status === "error") {
+    const detail =
+      state.code === "encrypted"
+        ? gt("Password-protected presentations must be opened in another app.")
+        : state.code === "too-large"
+          ? gt(
+              "This presentation is too large for in-app preview. Open it in another app or save it to Downloads.",
+            )
+          : state.code === "cancelled"
+            ? gt("Download cancelled.")
+            : gt(
+                "This presentation could not be rendered here. Open it in another app or save it.",
+              );
     return (
       <View
         className="flex-1 items-center justify-center bg-sheet px-6 android:bg-transparent"
@@ -440,7 +647,7 @@ function PptxDeckLoader(props: {
       >
         <EmptyState
           title={props.name}
-          detail={state.detail}
+          detail={detail}
           action={
             <View className="flex-row flex-wrap gap-2.5">
               {props.onOpenExternal ? (
@@ -452,11 +659,21 @@ function PptxDeckLoader(props: {
                   onPress={props.onOpenExternal}
                 />
               ) : null}
-              {props.onShare ? (
+              {props.onSave ? (
                 <Button
                   tone={props.onOpenExternal ? "secondary" : "primary"}
                   size="compact"
-                  label={gt("Save or share")}
+                  label={gt("Save to Downloads")}
+                  icon="arrow.down.to.line"
+                  loading={props.saving}
+                  onPress={props.onSave}
+                />
+              ) : null}
+              {props.onShare ? (
+                <Button
+                  tone={props.onOpenExternal || props.onSave ? "secondary" : "primary"}
+                  size="compact"
+                  label={props.onSave ? gt("Share") : gt("Save or share")}
                   icon="square.and.arrow.up"
                   loading={props.sharing}
                   onPress={props.onShare}
@@ -506,7 +723,7 @@ function PptxDeckLoader(props: {
         </View>
       </View>
 
-      <View className="flex-row items-center gap-2">
+      <View className="flex-row flex-wrap items-center gap-2">
         {canToggleLayout ? (
           <Pressable
             accessibilityRole="button"
@@ -533,6 +750,14 @@ function PptxDeckLoader(props: {
             label={gt("Open")}
             icon="arrow.up.right"
             onPress={props.onOpenExternal}
+          />
+        ) : null}
+        {props.onSave ? (
+          <CompactActionPill
+            label={gt("Save", { $context: "verb, saves file to Downloads" })}
+            icon="arrow.down.to.line"
+            disabled={props.saving}
+            onPress={props.onSave}
           />
         ) : null}
         {props.onShare ? (
@@ -624,8 +849,11 @@ function OfficeUnavailableFallback(props: {
   readonly name: string;
   readonly kind: NonEpubOfficePreviewKind;
   readonly onOpenExternal?: () => void;
+  readonly onSave?: () => void;
+  readonly saving?: boolean;
   readonly onShare?: () => void;
   readonly sharing?: boolean;
+  readonly onRetry?: () => void;
 }) {
   const gt = useGT();
   const isAndroid = Platform.OS === "android";
@@ -657,7 +885,7 @@ function OfficeUnavailableFallback(props: {
           },
         )}
       </Text>
-      {props.onOpenExternal || props.onShare ? (
+      {props.onOpenExternal || props.onSave || props.onShare || props.onRetry ? (
         <View className="mt-1 flex-row flex-wrap gap-2.5">
           {props.onOpenExternal ? (
             <Button
@@ -668,14 +896,32 @@ function OfficeUnavailableFallback(props: {
               onPress={props.onOpenExternal}
             />
           ) : null}
-          {props.onShare ? (
+          {props.onSave ? (
             <Button
               tone={props.onOpenExternal ? "secondary" : "primary"}
               size="compact"
-              label={gt("Save or share")}
+              label={gt("Save to Downloads")}
+              icon="arrow.down.to.line"
+              loading={props.saving}
+              onPress={props.onSave}
+            />
+          ) : null}
+          {props.onShare ? (
+            <Button
+              tone={props.onOpenExternal || props.onSave ? "secondary" : "primary"}
+              size="compact"
+              label={props.onSave ? gt("Share") : gt("Save or share")}
               icon="square.and.arrow.up"
               loading={props.sharing}
               onPress={props.onShare}
+            />
+          ) : null}
+          {props.onRetry ? (
+            <Button
+              tone="secondary"
+              size="compact"
+              label={gt("Try again")}
+              onPress={props.onRetry}
             />
           ) : null}
         </View>
@@ -736,7 +982,12 @@ export function OfficeFilePreview(props: OfficeFilePreviewProps) {
     kind: props.kind,
     theme: themeAppearance,
   });
-  const useFallback = viewerUrl === null || fallbackForUri === props.uri;
+  const preferNativePptx =
+    props.kind === "pptx" &&
+    props.sizeBytes != null &&
+    props.sizeBytes > PPTX_WEBVIEW_SKIP_BYTES &&
+    canExtractPptxNatively();
+  const useFallback = preferNativePptx || viewerUrl === null || fallbackForUri === props.uri;
 
   if (useFallback) {
     if (props.kind === "pptx") {
@@ -746,8 +997,11 @@ export function OfficeFilePreview(props: OfficeFilePreviewProps) {
           uri={props.uri}
           name={props.name}
           onOpenExternal={props.onOpenExternal}
+          onSave={props.onSave}
+          saving={props.saving}
           onShare={props.onShare}
           sharing={props.sharing}
+          onCachedFileReady={props.onCachedFileReady}
           onRetry={() => {
             setFallbackAttempt((count) => count + 1);
             props.onRetry?.();
@@ -760,8 +1014,15 @@ export function OfficeFilePreview(props: OfficeFilePreviewProps) {
         name={props.name}
         kind={props.kind}
         onOpenExternal={props.onOpenExternal}
+        onSave={props.onSave}
+        saving={props.saving}
         onShare={props.onShare}
         sharing={props.sharing}
+        onRetry={() => {
+          setFallbackForUri(null);
+          setFallbackAttempt((count) => count + 1);
+          props.onRetry?.();
+        }}
       />
     );
   }

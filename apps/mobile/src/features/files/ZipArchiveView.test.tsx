@@ -96,6 +96,10 @@ vi.mock("expo-file-system", () => ({
 }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("expo-crypto", () => ({ randomUUID: vi.fn() }));
+vi.mock("expo-haptics", () => ({
+  notificationAsync: vi.fn(async () => {}),
+  NotificationFeedbackType: { Success: "success" },
+}));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ canGoBack: () => false }),
   usePreventRemove: (enabled: boolean, remove: () => void) => {
@@ -142,6 +146,13 @@ vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { readonly children?: ReactNode }) => children,
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({}));
+vi.mock("../../lib/saveFileToDownloads", () => ({
+  canSaveToDownloads: () => false,
+}));
+vi.mock("./FileDownloadProgressCard", () => ({
+  FileDownloadProgressCard: () => null,
+  FileTransferBanner: () => null,
+}));
 vi.mock("./SourceFileSurface", () => ({
   SourceFileSurface: (props: { readonly contents: string }) => <pre>{props.contents}</pre>,
 }));

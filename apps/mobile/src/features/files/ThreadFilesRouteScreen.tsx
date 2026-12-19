@@ -10,6 +10,7 @@ import {
   usePreventRemove,
   type StaticScreenProps,
 } from "@react-navigation/native";
+import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import {
   type ComponentProps,
@@ -56,9 +57,16 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { m } from "../../i18n/messages";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
-import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
+import {
+  downloadAndSaveToDownloads,
+  downloadAndShareAttachment,
+  saveLocalFileToDownloads,
+  shareLocalAttachment,
+  type FileDownloadProgress,
+} from "../../lib/attachmentDownload";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { canSaveToDownloads } from "../../lib/saveFileToDownloads";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
 import { useMediaActions } from "../../state/mediaActions";
@@ -77,6 +85,7 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
+import { FileTransferBanner, type FileTransferBannerState } from "./FileDownloadProgressCard";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FileTreeBrowser } from "./FileTreeBrowser";
@@ -300,9 +309,13 @@ function FileContent(props: {
   readonly fileContents: string | null;
   readonly fileError: string | null;
   readonly binaryFile: boolean;
+  readonly fileSizeBytes?: number | null;
   readonly onOpenExternal?: () => void;
+  readonly onSaveFile?: () => void;
+  readonly savingFile?: boolean;
   readonly onShareFile?: () => void;
   readonly sharingFile?: boolean;
+  readonly onCachedFileReady?: (localUri: string | null) => void;
   readonly relativePath: string;
   readonly threadId: ThreadId | null;
   readonly initialLine: number | null;
@@ -372,9 +385,13 @@ function FileContent(props: {
         uri={props.previewUri}
         name={basename(props.relativePath)}
         kind={officeKind}
+        sizeBytes={props.fileSizeBytes}
         onOpenExternal={props.onOpenExternal}
+        onSave={props.onSaveFile}
+        saving={props.savingFile}
         onShare={props.onShareFile}
         sharing={props.sharingFile}
+        onCachedFileReady={props.onCachedFileReady}
         onRetry={props.onRetryPreview}
       />
     );
@@ -407,7 +424,7 @@ function FileContent(props: {
           title={basename(props.relativePath)}
           detail={gt("This binary file can't be displayed as text.")}
           action={
-            props.onOpenExternal || props.onShareFile ? (
+            props.onOpenExternal || props.onSaveFile || props.onShareFile ? (
               <View className="flex-row flex-wrap gap-2.5">
                 {props.onOpenExternal ? (
                   <Button
@@ -418,11 +435,21 @@ function FileContent(props: {
                     onPress={props.onOpenExternal}
                   />
                 ) : null}
-                {props.onShareFile ? (
+                {props.onSaveFile ? (
                   <Button
                     tone={props.onOpenExternal ? "secondary" : "primary"}
                     size="compact"
-                    label={gt("Save or share")}
+                    label={gt("Save to Downloads")}
+                    icon="arrow.down.to.line"
+                    loading={props.savingFile}
+                    onPress={props.onSaveFile}
+                  />
+                ) : null}
+                {props.onShareFile ? (
+                  <Button
+                    tone={props.onOpenExternal || props.onSaveFile ? "secondary" : "primary"}
+                    size="compact"
+                    label={props.onSaveFile ? gt("Share") : gt("Save or share")}
                     icon="square.and.arrow.up"
                     loading={props.sharingFile}
                     onPress={props.onShareFile}
@@ -767,43 +794,164 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   );
 }
 
-function useWorkspaceFileShare(input: {
+const SAVED_BANNER_DURATION_MS = 4000;
+
+function useWorkspaceFileTransfers(input: {
   readonly enabled: boolean;
   readonly environmentId: EnvironmentId | null;
   readonly resource: AssetResource | null;
   readonly fallbackUri: string | null;
+  readonly cachedLocalUri: string | null;
+  readonly fileKey: string;
   readonly name: string;
   readonly mimeType: string;
 }) {
-  const [sharing, setSharing] = useState(false);
+  const [activeTransfer, setActiveTransfer] = useState<{
+    readonly kind: "saving" | "sharing";
+    readonly progress: FileDownloadProgress | null;
+  } | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{
+    readonly fileKey: string;
+    readonly fileName: string;
+  } | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight file share download when leaving the screen
-  useEffect(() => () => controllerRef.current?.abort(), []);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight file transfer and clears confirmation timers when leaving the screen
+  useEffect(
+    () => () => {
+      controllerRef.current?.abort();
+      if (savedTimerRef.current !== null) {
+        clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
-  const share = async () => {
-    if (sharing || !input.enabled || input.environmentId === null || input.resource === null) {
+  const dismissSaved = () => {
+    if (savedTimerRef.current !== null) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+    setSavedNotice(null);
+  };
+
+  const cancelTransfer = () => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setActiveTransfer(null);
+  };
+
+  const resolveFreshUrl = async (signal: AbortSignal): Promise<string> => {
+    if (input.environmentId === null || input.resource === null) {
+      if (input.fallbackUri) return input.fallbackUri;
+      throw new Error(m(msg("Reconnect to this environment and try again.")));
+    }
+    const freshUrl =
+      (await refreshAssetUrl(input.environmentId, input.resource, signal).catch(() => null)) ??
+      input.fallbackUri;
+    if (!freshUrl) {
+      throw new Error(m(msg("Reconnect to this environment and try again.")));
+    }
+    return freshUrl;
+  };
+
+  const saveToDownloads = async () => {
+    if (
+      activeTransfer !== null ||
+      !input.enabled ||
+      !canSaveToDownloads() ||
+      (input.cachedLocalUri === null &&
+        (input.environmentId === null || input.resource === null) &&
+        input.fallbackUri === null)
+    ) {
       return;
     }
-    setSharing(true);
+    dismissSaved();
+    setActiveTransfer({ kind: "saving", progress: null });
     const controller = new AbortController();
     controllerRef.current = controller;
     const result = await settlePromise(async () => {
-      const freshUrl =
-        (await refreshAssetUrl(input.environmentId!, input.resource!, controller.signal).catch(
-          () => null,
-        )) ?? input.fallbackUri;
-      if (!freshUrl) {
-        throw new Error(m(msg("Reconnect to this environment and try again.")));
+      if (input.cachedLocalUri !== null) {
+        return await saveLocalFileToDownloads({
+          uri: input.cachedLocalUri,
+          attachment: { name: input.name, mimeType: input.mimeType },
+          signal: controller.signal,
+        });
       }
-      await downloadAndShareAttachment({
+      const freshUrl = await resolveFreshUrl(controller.signal);
+      return await downloadAndSaveToDownloads({
         url: freshUrl,
         attachment: { name: input.name, mimeType: input.mimeType },
         signal: controller.signal,
+        onProgress: (progress) => {
+          if (!controller.signal.aborted) {
+            setActiveTransfer({ kind: "saving", progress });
+          }
+        },
       });
     });
     if (controllerRef.current === controller) controllerRef.current = null;
     if (controller.signal.aborted) return;
-    setSharing(false);
+    setActiveTransfer(null);
+    if (AsyncResult.isFailure(result)) {
+      const cause = squashAtomCommandFailure(result);
+      Dialog.alert(
+        m(msg("Could not save file")),
+        errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
+      );
+      return;
+    }
+    if (result.value !== null) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      const finalName = result.value.savedName || input.name;
+      const targetKey = input.fileKey;
+      setSavedNotice({ fileKey: targetKey, fileName: finalName });
+      if (savedTimerRef.current !== null) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => {
+        savedTimerRef.current = null;
+        setSavedNotice((current) => (current?.fileKey === targetKey ? null : current));
+      }, SAVED_BANNER_DURATION_MS);
+    }
+  };
+
+  const share = async () => {
+    if (
+      activeTransfer !== null ||
+      !input.enabled ||
+      (input.cachedLocalUri === null &&
+        (input.environmentId === null || input.resource === null) &&
+        input.fallbackUri === null)
+    ) {
+      return;
+    }
+    setActiveTransfer({ kind: "sharing", progress: null });
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const result = await settlePromise(async () => {
+      if (input.cachedLocalUri !== null) {
+        await shareLocalAttachment({
+          uri: input.cachedLocalUri,
+          attachment: { name: input.name, mimeType: input.mimeType },
+          signal: controller.signal,
+        });
+        return;
+      }
+      const freshUrl = await resolveFreshUrl(controller.signal);
+      await downloadAndShareAttachment({
+        url: freshUrl,
+        attachment: { name: input.name, mimeType: input.mimeType },
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (!controller.signal.aborted) {
+            setActiveTransfer({ kind: "sharing", progress });
+          }
+        },
+      });
+    });
+    if (controllerRef.current === controller) controllerRef.current = null;
+    if (controller.signal.aborted) return;
+    setActiveTransfer(null);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
@@ -813,7 +961,28 @@ function useWorkspaceFileShare(input: {
     }
   };
 
-  return { sharing, share };
+  const visibleSavedName =
+    savedNotice !== null && savedNotice.fileKey === input.fileKey ? savedNotice.fileName : null;
+  const bannerState: FileTransferBannerState | null =
+    activeTransfer !== null
+      ? {
+          kind: activeTransfer.kind,
+          fileName: input.name,
+          progress: activeTransfer.progress,
+        }
+      : visibleSavedName !== null
+        ? { kind: "saved", fileName: visibleSavedName }
+        : null;
+
+  return {
+    saving: activeTransfer?.kind === "saving",
+    sharing: activeTransfer?.kind === "sharing",
+    bannerState,
+    saveToDownloads,
+    share,
+    cancelTransfer,
+    dismissSaved,
+  };
 }
 
 export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
@@ -862,6 +1031,11 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
   const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
+  const [cachedFile, setCachedFile] = useState<{
+    readonly key: string;
+    readonly uri: string;
+  } | null>(null);
+  const cachedLocalUri = cachedFile?.key === previewKey ? cachedFile.uri : null;
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
   const isVideoFile = relativePath !== null && isVideoPreviewFile(relativePath);
   const isAudioFile = relativePath !== null && !isVideoFile && isAudioPreviewFile(relativePath);
@@ -986,13 +1160,43 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const externalFileName = relativePath !== null ? basename(relativePath) : "";
   const externalFileMimeType =
     relativePath !== null ? workspaceFileMimeType(relativePath) : "application/octet-stream";
+  const fallbackDownloadResource = useMemo<AssetResource | null>(() => {
+    if (metadataPending || directoryPath !== null || targetPath === null || relativePath === null) {
+      return null;
+    }
+    if (threadId !== null) {
+      return { _tag: "media-file", threadId, path: targetPath, disposition: "attachment" };
+    }
+    return cwd === null
+      ? null
+      : { _tag: "draft-workspace-file", cwd, path: relativePath, disposition: "attachment" };
+  }, [metadataPending, directoryPath, targetPath, relativePath, threadId, cwd]);
+  const directDownloadSupported = canSaveToDownloads();
+  const transferResource =
+    externalFileResource ?? assetPreview.resource ?? fallbackDownloadResource;
   const canOpenOrShareExternal =
     supportsExternalFileActions &&
     relativePath !== null &&
     environmentId !== null &&
     externalFileResource !== null;
+  const canSaveFileToDownloads =
+    directDownloadSupported &&
+    relativePath !== null &&
+    environmentId !== null &&
+    transferResource !== null &&
+    directoryPath === null;
   const handleOpenExternal = () => {
-    if (!canOpenOrShareExternal || environmentId === null || externalFileResource === null) {
+    if (!canOpenOrShareExternal) return;
+    if (cachedLocalUri !== null) {
+      setFullScreenPreview({
+        kind: "document",
+        uri: cachedLocalUri,
+        name: externalFileName,
+        mimeType: externalFileMimeType,
+      });
+      return;
+    }
+    if (environmentId === null || externalFileResource === null) {
       return;
     }
     setFullScreenPreview({
@@ -1003,11 +1207,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       resource: externalFileResource,
     });
   };
-  const { sharing: sharingFile, share: handleShareExternal } = useWorkspaceFileShare({
-    enabled: canOpenOrShareExternal,
+  const transfers = useWorkspaceFileTransfers({
+    enabled: canOpenOrShareExternal || canSaveFileToDownloads,
     environmentId,
-    resource: externalFileResource,
+    resource: transferResource,
     fallbackUri: externalFileUri,
+    cachedLocalUri,
+    fileKey: previewKey,
     name: externalFileName,
     mimeType: externalFileMimeType,
   });
@@ -1229,13 +1435,28 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             onPress: handleOpenExternal,
           } as const)
         : null,
+      canSaveFileToDownloads
+        ? ({
+            id: "save-downloads",
+            title: transfers.saving ? gt("Saving to Downloads…") : gt("Save to Downloads"),
+            icon: "arrow.down.to.line",
+            inline: false,
+            onPress: () => void transfers.saveToDownloads(),
+          } as const)
+        : null,
       canOpenOrShareExternal
         ? ({
-            id: "save-share",
-            title: sharingFile ? gt("Opening share sheet…") : gt("Save or share"),
+            id: "share",
+            title: transfers.sharing
+              ? directDownloadSupported
+                ? gt("Preparing share…")
+                : gt("Opening share sheet…")
+              : directDownloadSupported
+                ? gt("Share")
+                : gt("Save or share"),
             icon: "square.and.arrow.up",
             inline: false,
-            onPress: () => void handleShareExternal(),
+            onPress: () => void transfers.share(),
           } as const)
         : null,
       isBrowserFile && typeof assetPreviewUri === "string"
@@ -1387,9 +1608,15 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           fileContents={fileContents}
           fileError={decodedTextPending || isBinaryFileError ? null : fileQuery.error}
           binaryFile={isBinaryFileError}
+          fileSizeBytes={metadata.data?.byteLength ?? null}
           onOpenExternal={canOpenOrShareExternal ? handleOpenExternal : undefined}
-          onShareFile={canOpenOrShareExternal ? () => void handleShareExternal() : undefined}
-          sharingFile={sharingFile}
+          onSaveFile={canSaveFileToDownloads ? () => void transfers.saveToDownloads() : undefined}
+          savingFile={transfers.saving}
+          onShareFile={canOpenOrShareExternal ? () => void transfers.share() : undefined}
+          sharingFile={transfers.sharing}
+          onCachedFileReady={(localUri) =>
+            setCachedFile(localUri === null ? null : { key: previewKey, uri: localUri })
+          }
           initialLine={targetLine}
           relativePath={relativePath}
           threadId={threadId}
@@ -1401,6 +1628,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           }}
         />
       </ScreenContent>
+      <FileTransferBanner
+        state={transfers.bannerState}
+        onCancel={transfers.cancelTransfer}
+        onOpen={canOpenOrShareExternal ? handleOpenExternal : undefined}
+        onDismiss={transfers.dismissSaved}
+      />
       <FilePreviewModal
         source={fullScreenPreview}
         onRequestClose={() => setFullScreenPreview(null)}

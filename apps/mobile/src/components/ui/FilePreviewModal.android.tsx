@@ -1,12 +1,12 @@
-import { T, useGT } from "gt-react-native";
+import { useGT } from "gt-react-native";
 
-import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Modal, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { openAttachmentInViewer } from "../../lib/attachmentDownload";
+import { FileDownloadProgressCard } from "../../features/files/FileDownloadProgressCard";
+import { openAttachmentInViewer, type FileDownloadProgress } from "../../lib/attachmentDownload";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import { AndroidImageViewer } from "./AndroidImageViewer.android";
@@ -28,7 +28,6 @@ export type {
 } from "./FilePreviewModal.types";
 import { PdfPreview } from "../PdfPreview";
 import { SheetHeader } from "./SheetHeader";
-import { AppText as Text } from "./AppText";
 
 function PdfDocumentPreview(props: {
   readonly source: ResolvedFilePreviewDocument;
@@ -80,6 +79,11 @@ function DocumentPreview(props: {
 }) {
   const gt = useGT();
   const { uri, name } = props.source;
+  const [progressEntry, setProgressEntry] = useState<{
+    readonly uri: string;
+    readonly progress: FileDownloadProgress;
+  } | null>(null);
+  const progress = progressEntry?.uri === uri ? progressEntry.progress : null;
   const onRequestClose = useEffectEvent(props.onRequestClose);
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
@@ -101,6 +105,11 @@ function DocumentPreview(props: {
           (props.source.kind === "pdf" ? "application/pdf" : "application/octet-stream"),
       },
       signal: controller.signal,
+      onProgress: (next: FileDownloadProgress) => {
+        if (!controller.signal.aborted) {
+          setProgressEntry({ uri, progress: next });
+        }
+      },
     };
     const opened = openAttachmentInViewer(input);
     void opened
@@ -115,17 +124,13 @@ function DocumentPreview(props: {
   return (
     <Modal transparent animationType="fade" onRequestClose={props.onRequestClose}>
       <View className="flex-1 items-center justify-center bg-backdrop p-6">
-        <View className="w-full max-w-sm gap-4 rounded-2xl bg-sheet-solid p-6">
-          <Text className="font-t3-semibold text-foreground">
-            <T>Opening document…</T>
-          </Text>
-          <Text className="text-foreground-muted" numberOfLines={2}>
-            {name ?? gt("Document")}
-          </Text>
-          <View className="items-end">
-            <Button label={gt("Cancel")} tone="text" onPress={props.onRequestClose} />
-          </View>
-        </View>
+        <FileDownloadProgressCard
+          title={gt("Opening document…")}
+          fileName={name ?? gt("Document")}
+          progress={progress}
+          surface="modal"
+          onCancel={props.onRequestClose}
+        />
       </View>
     </Modal>
   );

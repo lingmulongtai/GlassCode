@@ -3,6 +3,7 @@ import type { FilePreviewKind } from "@t3tools/shared/filePreview";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
+import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -51,13 +52,17 @@ export function AttachmentDocumentBody(props: {
     | "revision"
   >;
   readonly name: string;
+  readonly sizeBytes?: number | null;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
+  readonly onSave?: () => void;
+  readonly saving?: boolean;
   readonly onShare?: () => void;
   readonly sharing?: boolean;
+  readonly onCachedFileReady?: (localUri: string | null) => void;
 }) {
   const { document } = props;
   const gt = useGT();
@@ -131,9 +136,13 @@ export function AttachmentDocumentBody(props: {
         uri={document.uri}
         name={props.name}
         kind={document.kind}
+        sizeBytes={props.sizeBytes}
         onOpenExternal={props.onOpenNative}
+        onSave={props.onSave}
+        saving={props.saving}
         onShare={props.onShare}
         sharing={props.sharing}
+        onCachedFileReady={props.onCachedFileReady}
         onRetry={document.retry}
       />
     );
@@ -159,8 +168,36 @@ export function AttachmentDocumentBody(props: {
           props.nativeError ??
           gt("No app on this device can show this format. Save or share it to open it elsewhere.")
         }
-        actionLabel={gt("Try again")}
-        onAction={props.onOpenNative}
+        action={
+          <View className="flex-row flex-wrap gap-2.5">
+            <Button
+              tone="primary"
+              size="compact"
+              label={gt("Try again")}
+              onPress={props.onOpenNative}
+            />
+            {props.onSave ? (
+              <Button
+                tone="secondary"
+                size="compact"
+                label={gt("Save to Downloads")}
+                icon="arrow.down.to.line"
+                loading={props.saving}
+                onPress={props.onSave}
+              />
+            ) : null}
+            {props.onShare ? (
+              <Button
+                tone="secondary"
+                size="compact"
+                label={props.onSave ? gt("Share") : gt("Save or share")}
+                icon="square.and.arrow.up"
+                loading={props.sharing}
+                onPress={props.onShare}
+              />
+            ) : null}
+          </View>
+        }
       />
     </View>
   );

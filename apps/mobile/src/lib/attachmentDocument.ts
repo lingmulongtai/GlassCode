@@ -15,6 +15,7 @@ import {
 } from "@t3tools/shared/filePreview";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
+import * as Haptics from "expo-haptics";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -22,11 +23,19 @@ import { useEffect, useRef, useState } from "react";
 
 import type { FileBackedComposerAttachment } from "./composerImages";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
-import { downloadAndShareAttachment, shareLocalAttachment } from "./attachmentDownload";
+import {
+  downloadAndSaveToDownloads,
+  downloadAndShareAttachment,
+  saveLocalFileToDownloads,
+  shareLocalAttachment,
+  type FileDownloadProgress,
+} from "./attachmentDownload";
+import { canSaveToDownloads } from "./saveFileToDownloads";
 import { refreshAssetUrl, useFreshAssetUrl, useRefreshAssetUrl } from "../state/assets";
 import { attachmentDocumentPresentation } from "./attachmentDocumentPresentation";
 
 const isLocalUri = (uri: string) => /^(file|content):/.test(uri);
+const SAVED_BANNER_DURATION_MS = 4000;
 
 /** Signed asset URLs live for an hour; treat anything older than this as worth re-minting. */
 const STALE_URL_MS = 5 * 60_000;
@@ -100,6 +109,7 @@ export function useAttachmentDocument(input: {
   readonly attachmentId: string;
   readonly environmentId: EnvironmentId | null;
   readonly attachment: FileBackedComposerAttachment | null;
+  readonly cachedLocalUri?: string | null;
 }) {
   const resolve = useMessages();
   const officeKind = officePreviewKind(input);
@@ -114,9 +124,19 @@ export function useAttachmentDocument(input: {
           ? officeKind
           : filePreviewKind(input, { richDocuments: false });
   const delimiter = filePreviewDelimiter(input);
-  const shareController = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight attachment share download when the component unmounts
-  useEffect(() => () => shareController.current?.abort(), []);
+  const transferController = useRef<AbortController | null>(null);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight attachment download and clears saved notice timers when the component unmounts
+  useEffect(
+    () => () => {
+      transferController.current?.abort();
+      if (savedTimer.current !== null) {
+        clearTimeout(savedTimer.current);
+        savedTimer.current = null;
+      }
+    },
+    [],
+  );
   const resource = {
     _tag: "attachment" as const,
     attachmentId: input.attachmentId,
@@ -128,7 +148,11 @@ export function useAttachmentDocument(input: {
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const [rendered, setRendered] = useState(true);
   const [revision, setRevision] = useState(0);
-  const [sharing, setSharing] = useState(false);
+  const [transferKind, setTransferKind] = useState<"saving" | "sharing" | null>(null);
+  const [transferProgress, setTransferProgress] = useState<FileDownloadProgress | null>(null);
+  const [savedName, setSavedName] = useState<string | null>(null);
+  const sharing = transferKind === "sharing";
+  const saving = transferKind === "saving";
   const attachment = input.attachment;
   const localPreviewAtom = localAttachmentPreviewAtom(attachment);
   const localPreview = localAttachmentPreviewState(useAtomValue(localPreviewAtom));
@@ -171,22 +195,98 @@ export function useAttachmentDocument(input: {
       ? (Option.getOrNull(AsyncResult.error(remote))?.message ??
         resolve(msg("The attachment is unavailable.")))
       : null;
-  const share = async () => {
-    if (!uri || sharing) return;
-    setSharing(true);
+  const dismissSaved = () => {
+    if (savedTimer.current !== null) {
+      clearTimeout(savedTimer.current);
+      savedTimer.current = null;
+    }
+    setSavedName(null);
+  };
+  const cancelTransfer = () => {
+    transferController.current?.abort();
+    transferController.current = null;
+    setTransferKind(null);
+    setTransferProgress(null);
+  };
+  const saveToDownloads = async () => {
+    const localUri = input.cachedLocalUri ?? (uri && isLocalUri(uri) ? uri : null);
+    if ((!localUri && !uri) || transferKind !== null || !canSaveToDownloads()) return;
+    dismissSaved();
+    setTransferKind("saving");
+    setTransferProgress(null);
     const controller = new AbortController();
-    shareController.current = controller;
+    transferController.current = controller;
     const request = {
       attachment: { name: input.name, mimeType: input.mimeType },
       signal: controller.signal,
     };
     const result = await settlePromise(async () => {
-      if (isLocalUri(uri)) await shareLocalAttachment({ ...request, uri });
-      else await downloadAndShareAttachment({ ...request, url: (await refresh()) ?? uri });
+      if (localUri) {
+        return await saveLocalFileToDownloads({ ...request, uri: localUri });
+      }
+      return await downloadAndSaveToDownloads({
+        ...request,
+        url: (await refresh()) ?? uri!,
+        onProgress: (progress) => {
+          if (!controller.signal.aborted) {
+            setTransferProgress(progress);
+          }
+        },
+      });
     });
-    if (shareController.current === controller) shareController.current = null;
+    if (transferController.current === controller) transferController.current = null;
     if (controller.signal.aborted) return;
-    setSharing(false);
+    setTransferKind(null);
+    setTransferProgress(null);
+    if (AsyncResult.isFailure(result)) {
+      const cause = squashAtomCommandFailure(result);
+      Dialog.alert(
+        m(msg("Could not save file")),
+        errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
+      );
+      return;
+    }
+    if (result.value !== null) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      const finalName = result.value.savedName || input.name;
+      setSavedName(finalName);
+      if (savedTimer.current !== null) clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => {
+        savedTimer.current = null;
+        setSavedName(null);
+      }, SAVED_BANNER_DURATION_MS);
+    }
+  };
+  const share = async () => {
+    const localUri = input.cachedLocalUri ?? (uri && isLocalUri(uri) ? uri : null);
+    if ((!localUri && !uri) || transferKind !== null) return;
+    setTransferKind("sharing");
+    setTransferProgress(null);
+    const controller = new AbortController();
+    transferController.current = controller;
+    const request = {
+      attachment: { name: input.name, mimeType: input.mimeType },
+      signal: controller.signal,
+    };
+    const result = await settlePromise(async () => {
+      if (localUri) {
+        await shareLocalAttachment({ ...request, uri: localUri });
+      } else {
+        await downloadAndShareAttachment({
+          ...request,
+          url: (await refresh()) ?? uri!,
+          onProgress: (progress) => {
+            if (!controller.signal.aborted) {
+              setTransferProgress(progress);
+            }
+          },
+        });
+      }
+    });
+    if (transferController.current === controller) transferController.current = null;
+    if (controller.signal.aborted) return;
+    setTransferKind(null);
+    setTransferProgress(null);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
@@ -214,5 +314,12 @@ export function useAttachmentDocument(input: {
     },
     share,
     sharing,
+    saveToDownloads,
+    saving,
+    transferKind,
+    transferProgress,
+    savedName,
+    cancelTransfer,
+    dismissSaved,
   };
 }

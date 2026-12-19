@@ -5,22 +5,38 @@ import { expect, it, vi } from "vite-plus/test";
 
 const { harness, stub } = vi.hoisted(() => ({
   harness: {
-    appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }>,
+    appBars: [] as Array<{
+      menus?: Array<{ items: Array<{ id: string; title?: string; icon?: string }> }>;
+    }>,
+    canSaveToDownloads: false,
+    metadataByteLength: undefined as number | undefined,
     readFileCalls: 0,
     readFileResponse: {
-      data: null,
+      data: null as { contents: string; truncated: boolean; byteLength: number } | null,
       error: null as string | null,
       isSuccess: false,
       failure: null as unknown,
       refresh: async () => {},
     },
     decodedTextResult: { _tag: "Initial" } as unknown,
-    officePreviews: [] as Array<{ uri: string | null; name: string; kind: string }>,
+    officePreviews: [] as Array<{
+      uri: string | null;
+      name: string;
+      kind: string;
+      sizeBytes?: number | null;
+      hasSave: boolean;
+      hasShare: boolean;
+      hasOpenExternal: boolean;
+    }>,
     emptyStates: [] as Array<{ title: string; detail: string; hasAction: boolean }>,
   },
   stub: () => null,
 }));
 
+vi.mock("expo-haptics", () => ({
+  notificationAsync: vi.fn(async () => {}),
+  NotificationFeedbackType: { Success: "success" },
+}));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -47,7 +63,12 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (atom: unknown) => {
     if (atom === "metadata") {
-      return { data: { kind: "file" }, error: null, isSuccess: true, failure: null };
+      return {
+        data: { kind: "file", byteLength: harness.metadataByteLength },
+        error: null,
+        isSuccess: true,
+        failure: null,
+      };
     }
     if (atom === "read") {
       harness.readFileCalls += 1;
@@ -137,15 +158,41 @@ vi.mock("../../lib/attachmentDocument", () => ({
   noAttachmentText: null,
 }));
 vi.mock("../../lib/attachmentDownload", () => ({
+  downloadAndSaveToDownloads: vi.fn(async () => ({ savedName: "file" })),
   downloadAndShareAttachment: vi.fn(async () => {}),
+  saveLocalFileToDownloads: vi.fn(async () => ({ savedName: "file" })),
+  shareLocalAttachment: vi.fn(async () => {}),
+}));
+vi.mock("../../lib/saveFileToDownloads", () => ({
+  canSaveToDownloads: () => harness.canSaveToDownloads,
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: () => {} }));
+vi.mock("./FileDownloadProgressCard", () => ({
+  FileDownloadProgressCard: stub,
+  FileTransferBanner: stub,
+}));
 vi.mock("./DelimitedFilePreview", () => ({ DelimitedFilePreview: stub }));
 vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: stub }));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: stub }));
 vi.mock("./OfficeFilePreview", () => ({
-  OfficeFilePreview: (props: { uri: string | null; name: string; kind: string }) => {
-    harness.officePreviews.push({ uri: props.uri, name: props.name, kind: props.kind });
+  OfficeFilePreview: (props: {
+    uri: string | null;
+    name: string;
+    kind: string;
+    sizeBytes?: number | null;
+    onSave?: () => void;
+    onShare?: () => void;
+    onOpenExternal?: () => void;
+  }) => {
+    harness.officePreviews.push({
+      uri: props.uri,
+      name: props.name,
+      kind: props.kind,
+      sizeBytes: props.sizeBytes,
+      hasSave: Boolean(props.onSave),
+      hasShare: Boolean(props.onShare),
+      hasOpenExternal: Boolean(props.onOpenExternal),
+    });
     return null;
   },
 }));
@@ -164,7 +211,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import { ThreadFileScreen } from "./ThreadFilesRouteScreen";
 
-function fileMenuIds(path: readonly string[]) {
+function fileMenuItems(path: readonly string[]) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
@@ -176,18 +223,26 @@ function fileMenuIds(path: readonly string[]) {
     const route = { params: { environmentId: "env", threadId: "thread", path: [...path] } };
     const props = { route } as unknown as Parameters<typeof ThreadFileScreen>[0];
     act(() => root.render(<ThreadFileScreen {...props} />));
-    return harness.appBars.at(-1)?.menus?.[0]?.items.map((item) => item.id) ?? [];
+    return harness.appBars.at(-1)?.menus?.[0]?.items ?? [];
   } finally {
     act(() => root.unmount());
     container.remove();
   }
 }
 
+function fileMenuIds(path: readonly string[]) {
+  return fileMenuItems(path).map((item) => item.id);
+}
+
 it("offers Open PDF for a workspace PDF with # in its name", () => {
+  harness.canSaveToDownloads = false;
+  harness.metadataByteLength = undefined;
   expect(fileMenuIds(["docs", "Invoice #42.pdf"])).toContain("open-pdf");
 });
 
 it("routes .pptx files to OfficeFilePreview without calling readFile and exposes external open/share actions", () => {
+  harness.canSaveToDownloads = false;
+  harness.metadataByteLength = undefined;
   harness.readFileResponse = {
     data: null,
     error: null,
@@ -196,19 +251,57 @@ it("routes .pptx files to OfficeFilePreview without calling readFile and exposes
     refresh: async () => {},
   };
   harness.decodedTextResult = { _tag: "Initial" };
-  const ids = fileMenuIds(["decks", "Quarterly Review.pptx"]);
+  const items = fileMenuItems(["decks", "Quarterly Review.pptx"]);
+  const ids = items.map((item) => item.id);
   expect(harness.readFileCalls).toBe(0);
   expect(harness.officePreviews).toEqual([
     expect.objectContaining({
       name: "Quarterly Review.pptx",
       kind: "pptx",
+      hasOpenExternal: true,
+      hasSave: false,
+      hasShare: true,
     }),
   ]);
   expect(ids).toContain("open-external");
-  expect(ids).toContain("save-share");
+  expect(ids).toContain("share");
+  expect(ids).not.toContain("save-downloads");
+  expect(items.find((item) => item.id === "share")?.title).toBe("Save or share");
+});
+
+it("separates Save to Downloads and Share on Android 10+ and forwards file sizeBytes to OfficeFilePreview", () => {
+  harness.canSaveToDownloads = true;
+  harness.metadataByteLength = 60 * 1024 * 1024;
+  harness.readFileResponse = {
+    data: null,
+    error: null,
+    isSuccess: false,
+    failure: null,
+    refresh: async () => {},
+  };
+  harness.decodedTextResult = { _tag: "Initial" };
+  const items = fileMenuItems(["decks", "Launch Keynote.pptx"]);
+  const ids = items.map((item) => item.id);
+  expect(harness.officePreviews).toEqual([
+    expect.objectContaining({
+      name: "Launch Keynote.pptx",
+      kind: "pptx",
+      sizeBytes: 60 * 1024 * 1024,
+      hasOpenExternal: true,
+      hasSave: true,
+      hasShare: true,
+    }),
+  ]);
+  expect(ids).toContain("open-external");
+  expect(ids).toContain("save-downloads");
+  expect(ids).toContain("share");
+  expect(items.find((item) => item.id === "save-downloads")?.title).toBe("Save to Downloads");
+  expect(items.find((item) => item.id === "share")?.title).toBe("Share");
 });
 
 it("shows a friendly binary notice with open/share actions instead of a raw readFile error", () => {
+  harness.canSaveToDownloads = true;
+  harness.metadataByteLength = 4096;
   harness.readFileResponse = {
     data: null,
     error: "Failed to read workspace file 'firmware.bin' in '/repo'",
@@ -228,5 +321,20 @@ it("shows a friendly binary notice with open/share actions instead of a raw read
     hasAction: true,
   });
   expect(ids).toContain("open-external");
-  expect(ids).toContain("save-share");
+  expect(ids).toContain("save-downloads");
+  expect(ids).toContain("share");
+});
+
+it("offers Save to Downloads for regular workspace text files when supported", () => {
+  harness.canSaveToDownloads = true;
+  harness.metadataByteLength = 512;
+  harness.readFileResponse = {
+    data: { contents: "export const ok = true;\n", truncated: false, byteLength: 24 },
+    error: null,
+    isSuccess: true,
+    failure: null,
+    refresh: async () => {},
+  };
+  harness.decodedTextResult = { _tag: "Initial" };
+  expect(fileMenuIds(["src", "index.ts"])).toContain("save-downloads");
 });
