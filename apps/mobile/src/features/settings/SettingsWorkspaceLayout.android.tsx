@@ -59,6 +59,7 @@ import {
 } from "./appearance/AppearancePreferencesProvider";
 import { WorkspaceEmptyDetail } from "../layout/WorkspaceEmptyDetail";
 import {
+  androidSettingsSwipeBackGestureConfig,
   SettingsStackEntryActivityContext,
   useAndroidSettingsStack,
   usesStationaryCompactWorkspaceHeader,
@@ -304,11 +305,13 @@ function AndroidSettingsStackStage({
     swipeBackEnabled && targetDepth > 0 && topLiveEntry?.guardBack !== true && !topPrevented;
   const snapDuration = scaleAnimationDuration(STACK_SNAP_DURATION_MS, animationSpeed);
 
+  const swipeBackGesture = androidSettingsSwipeBackGestureConfig(isRtl);
   const panGesture = createPanGesture()
     .enabled(canSwipeBack)
-    .hitSlop(isRtl ? { right: 0, width: 52 } : { left: 0, width: 52 })
-    .activeOffsetX(isRtl ? [-9999, -20] : [20, 9999])
-    .failOffsetY([-12, 12])
+    .hitSlop(swipeBackGesture.hitSlop)
+    .activeOffsetX(swipeBackGesture.activeOffsetX)
+    .failOffsetX(swipeBackGesture.failOffsetX)
+    .failOffsetY(swipeBackGesture.failOffsetY)
     .onStart(() => {
       "worklet";
       cancelAnimation(depthSv);

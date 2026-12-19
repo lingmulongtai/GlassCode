@@ -247,7 +247,8 @@ export function DeviceFloatStashTab(props: {
   };
 
   const pan = createPanGesture()
-    .activeOffsetX(props.side === "left" ? [6, 999] : [-999, -6])
+    .activeOffsetX(props.side === "left" ? 6 : -6)
+    .failOffsetX(props.side === "left" ? -6 : 6)
     .onUpdate((event) => {
       const inward = props.side === "left" ? event.translationX : -event.translationX;
       dragX.set(Math.max(0, Math.min(36, inward)));

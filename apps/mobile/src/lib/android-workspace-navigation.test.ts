@@ -11,7 +11,10 @@ import {
   SPLIT_TAB_RESET_COALESCE_MS,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
-import { projectAndroidSettingsStackRoutes } from "../features/settings/android-settings-stack-context";
+import {
+  androidSettingsSwipeBackGestureConfig,
+  projectAndroidSettingsStackRoutes,
+} from "../features/settings/android-settings-stack-context";
 import {
   androidWorkspaceDestinationAnimation,
   linkedThreadStep,
@@ -501,6 +504,52 @@ describe("Android Settings tab", () => {
       expect(closure).not.toMatch(/\bprops\b/);
       expect(closure).not.toMatch(/\bchildren\b/);
     }
+  });
+
+  it("configures SettingsWorkspaceLayout swipe-back PanGesture with scalar directional activeOffsetX and opposite-sign failOffsetX", () => {
+    const evaluatesToActivateOnDx = (activeOffsetX: number, dx: number) =>
+      activeOffsetX < 0 ? dx < activeOffsetX : dx > activeOffsetX;
+    const evaluatesToFailOnDx = (failOffsetX: number, dx: number) =>
+      failOffsetX < 0 ? dx < failOffsetX : dx > failOffsetX;
+
+    const ltr = androidSettingsSwipeBackGestureConfig(false);
+    expect(ltr.hitSlop).toEqual({ left: 0, width: 28 });
+    expect(typeof ltr.activeOffsetX).toBe("number");
+    expect(Array.isArray(ltr.activeOffsetX)).toBe(false);
+    expect(ltr.activeOffsetX).toBe(20);
+    expect(typeof ltr.failOffsetX).toBe("number");
+    expect(ltr.failOffsetX).toBe(-12);
+    expect(Math.sign(ltr.failOffsetX)).toBe(-Math.sign(ltr.activeOffsetX));
+    expect(ltr.failOffsetY).toEqual([-12, 12]);
+    // A tap (dx = 0) must never activate swipe-back; rightward edge drags activate and leftward drags fail.
+    expect(evaluatesToActivateOnDx(ltr.activeOffsetX, 0)).toBe(false);
+    expect(evaluatesToActivateOnDx(ltr.activeOffsetX, 25)).toBe(true);
+    expect(evaluatesToFailOnDx(ltr.failOffsetX, 0)).toBe(false);
+    expect(evaluatesToFailOnDx(ltr.failOffsetX, -15)).toBe(true);
+
+    const rtl = androidSettingsSwipeBackGestureConfig(true);
+    expect(rtl.hitSlop).toEqual({ right: 0, width: 28 });
+    expect(typeof rtl.activeOffsetX).toBe("number");
+    expect(Array.isArray(rtl.activeOffsetX)).toBe(false);
+    expect(rtl.activeOffsetX).toBe(-20);
+    expect(typeof rtl.failOffsetX).toBe("number");
+    expect(rtl.failOffsetX).toBe(12);
+    expect(Math.sign(rtl.failOffsetX)).toBe(-Math.sign(rtl.activeOffsetX));
+    expect(rtl.failOffsetY).toEqual([-12, 12]);
+    expect(evaluatesToActivateOnDx(rtl.activeOffsetX, 0)).toBe(false);
+    expect(evaluatesToActivateOnDx(rtl.activeOffsetX, -25)).toBe(true);
+    expect(evaluatesToFailOnDx(rtl.failOffsetX, 0)).toBe(false);
+    expect(evaluatesToFailOnDx(rtl.failOffsetX, 15)).toBe(true);
+
+    const layoutSource = NodeFS.readFileSync(
+      NodeURL.fileURLToPath(
+        new URL("../features/settings/SettingsWorkspaceLayout.android.tsx", import.meta.url),
+      ),
+      "utf8",
+    );
+    expect(layoutSource).toContain("androidSettingsSwipeBackGestureConfig(isRtl)");
+    expect(layoutSource).toContain(".activeOffsetX(swipeBackGesture.activeOffsetX)");
+    expect(layoutSource).toContain(".failOffsetX(swipeBackGesture.failOffsetX)");
   });
 
   it("shows the compact Android floating tabs before initial route state settles", () => {

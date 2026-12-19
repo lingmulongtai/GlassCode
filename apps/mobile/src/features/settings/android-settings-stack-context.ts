@@ -92,3 +92,25 @@ export function projectAndroidSettingsStackRoutes<
   }
   return { stackRoutes: [first], settingsRoutes: tail };
 }
+
+export interface AndroidSettingsSwipeBackGestureConfig {
+  readonly hitSlop:
+    | { readonly left: 0; readonly width: number }
+    | { readonly right: 0; readonly width: number };
+  readonly activeOffsetX: number;
+  readonly failOffsetX: number;
+  readonly failOffsetY: [number, number];
+}
+
+// RNGH activates PanGestureHandler on dx ≈ 0 if activeOffsetX gets a same-sign [start, end] tuple;
+// use a scalar directional threshold with opposite-sign failOffsetX so edge taps pass through.
+export function androidSettingsSwipeBackGestureConfig(
+  isRtl: boolean,
+): AndroidSettingsSwipeBackGestureConfig {
+  return {
+    hitSlop: isRtl ? { right: 0, width: 28 } : { left: 0, width: 28 },
+    activeOffsetX: isRtl ? -20 : 20,
+    failOffsetX: isRtl ? 12 : -12,
+    failOffsetY: [-12, 12],
+  };
+}

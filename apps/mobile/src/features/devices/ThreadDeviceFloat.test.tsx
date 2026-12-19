@@ -5,13 +5,19 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => {
-  const makeGestureChain = () => {
+  type RecordedPanGesture = {
+    activeOffsetX?: unknown;
+    failOffsetX?: unknown;
+  };
+  const panGestures: RecordedPanGesture[] = [];
+  const makeGestureChain = (record?: RecordedPanGesture) => {
     const chain: Record<string, (...args: unknown[]) => unknown> = {};
     for (const method of [
       "enabled",
       "minDistance",
       "maxPointers",
       "activeOffsetX",
+      "failOffsetX",
       "numberOfTaps",
       "maxDuration",
       "onTouchesDown",
@@ -21,7 +27,12 @@ const harness = vi.hoisted(() => {
       "onEnd",
       "onFinalize",
     ]) {
-      chain[method] = () => chain;
+      chain[method] = (...args: unknown[]) => {
+        if (record && (method === "activeOffsetX" || method === "failOffsetX")) {
+          record[method] = args[0];
+        }
+        return chain;
+      };
     }
     return chain;
   };
@@ -33,6 +44,7 @@ const harness = vi.hoisted(() => {
     lastWebViewProps: null as null | { interactive?: boolean; hideOverlay?: boolean },
     deviceState: null as DeviceServiceState | null,
     savePreferences: vi.fn(),
+    panGestures,
     makeGestureChain,
   };
 });
@@ -71,7 +83,11 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-gesture-handler", () => ({
   Gesture: {
-    Pan: () => harness.makeGestureChain(),
+    Pan: () => {
+      const record: { activeOffsetX?: unknown; failOffsetX?: unknown } = {};
+      harness.panGestures.push(record);
+      return harness.makeGestureChain(record);
+    },
     Pinch: () => harness.makeGestureChain(),
     Tap: () => harness.makeGestureChain(),
     Simultaneous: () => harness.makeGestureChain(),
@@ -211,6 +227,7 @@ vi.mock("./DeviceStreamWebView", () => ({
   },
 }));
 
+import { DeviceFloatStashTab } from "./DeviceFloatPipControls";
 import { deviceFloatStore, deviceFloatThreadKey } from "./deviceFloatState";
 import { ThreadDeviceFloat } from "./ThreadDeviceFloat";
 
@@ -270,6 +287,7 @@ beforeEach(() => {
   harness.lastWebViewProps = null;
   harness.deviceState = sampleState;
   harness.savePreferences.mockClear();
+  harness.panGestures.length = 0;
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -383,5 +401,43 @@ describe("ThreadDeviceFloat", () => {
     renderFloat();
     expect(container.querySelector('[data-testid="overlay-portal"]')).toBeNull();
     expect(harness.webViewUnmounts).toBe(2);
+  });
+
+  it("configures DeviceFloatStashTab PanGesture with scalar directional activeOffsetX and opposite-sign failOffsetX", () => {
+    const onUnstash = vi.fn();
+
+    harness.panGestures.length = 0;
+    act(() =>
+      root.render(
+        <DeviceFloatStashTab side="left" top={120} deviceName="Pixel 9" onUnstash={onUnstash} />,
+      ),
+    );
+    expect(harness.panGestures).toHaveLength(1);
+    const leftPan = harness.panGestures[0]!;
+    expect(typeof leftPan.activeOffsetX).toBe("number");
+    expect(Array.isArray(leftPan.activeOffsetX)).toBe(false);
+    expect(leftPan.activeOffsetX).toBe(6);
+    expect(typeof leftPan.failOffsetX).toBe("number");
+    expect(leftPan.failOffsetX).toBe(-6);
+    expect(Math.sign(leftPan.failOffsetX as number)).toBe(
+      -Math.sign(leftPan.activeOffsetX as number),
+    );
+
+    harness.panGestures.length = 0;
+    act(() =>
+      root.render(
+        <DeviceFloatStashTab side="right" top={120} deviceName="Pixel 9" onUnstash={onUnstash} />,
+      ),
+    );
+    expect(harness.panGestures).toHaveLength(1);
+    const rightPan = harness.panGestures[0]!;
+    expect(typeof rightPan.activeOffsetX).toBe("number");
+    expect(Array.isArray(rightPan.activeOffsetX)).toBe(false);
+    expect(rightPan.activeOffsetX).toBe(-6);
+    expect(typeof rightPan.failOffsetX).toBe("number");
+    expect(rightPan.failOffsetX).toBe(6);
+    expect(Math.sign(rightPan.failOffsetX as number)).toBe(
+      -Math.sign(rightPan.activeOffsetX as number),
+    );
   });
 });
