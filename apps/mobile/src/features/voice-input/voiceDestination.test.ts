@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   markerWrite: vi.fn<(id: string) => void>(),
   probe: vi.fn(),
   fetch: vi.fn<typeof fetch>(),
+  preparedConnections: new Map<string, Atom.Writable<unknown, unknown>>(),
 }));
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
@@ -83,15 +84,17 @@ vi.mock("../../state/session", async () => {
   const Option = await import("effect/Option");
   return {
     environmentSession: {
-      preparedConnectionValueAtom: Atom.family((environmentId: string) =>
-        Atom.make(
+      preparedConnectionValueAtom: Atom.family((environmentId: string) => {
+        const atom = Atom.make<unknown>(
           Option.some({
             environmentId,
             httpBaseUrl: `https://${environmentId}.test`,
             httpAuthorization: { _tag: "Bearer", token: "fixture" },
           }),
-        ),
-      ),
+        );
+        mocks.preparedConnections.set(environmentId, atom);
+        return atom;
+      }),
       sessionStateAtom: Atom.family((_id: string) => Atom.make(true)),
     },
     sessionHasScope: () => true,
@@ -367,6 +370,113 @@ it("sends the configured speech options to environment and cloud transcription e
   }
 });
 
+it("survives PreparedConnection object replacement on reconnect for both voiceRouteAtom and deviceVoiceCleanupAtom", async () => {
+  const Option = await import("effect/Option");
+  type SpeechPreferences = Pick<
+    import("../../persistence/mobile-preferences").Preferences,
+    "speechLanguage" | "speechCustomWords" | "speechCleanupGrantId"
+  >;
+  const preferences = mobilePreferencesAtom as Atom.Writable<
+    AsyncResult.AsyncResult<SpeechPreferences>,
+    AsyncResult.AsyncResult<SpeechPreferences>
+  >;
+  const unmountRoute = appAtomRegistry.mount(voiceRouteAtom);
+  const unmountCleanup = appAtomRegistry.mount(deviceVoiceCleanupAtom);
+  const host = EnvironmentId.make("reconnect-server");
+  const options = { signal: new AbortController().signal };
+  try {
+    chooseVoiceDestination(host);
+    const grant = appAtomRegistry.get(voiceGrantAtom)!;
+    appAtomRegistry.set(
+      preferences,
+      AsyncResult.success({
+        speechLanguage: "en",
+        speechCleanupGrantId: grant.id,
+      }),
+    );
+
+    const route = appAtomRegistry.get(voiceRouteAtom)!;
+    mocks.fetch.mockResolvedValueOnce(
+      Response.json({
+        supported: true,
+        state: "ready",
+        modelId: "fixture",
+        model: "Fixture",
+        size: 1,
+        supportsStreaming: false,
+        supportsTranslation: false,
+        acceleration: "cpu",
+        modelUnloadTimeout: "never",
+        gpuDevices: [],
+        benchmarkTier: "cpu",
+      }),
+    );
+    const prepared = await route.transcriber!.prepare(options);
+    const cleanup = route.captureCleanup()!;
+
+    // Simulate a background WebSocket reconnect replacing the PreparedConnection object with a new token.
+    const connectionAtom = mocks.preparedConnections.get(host)!;
+    appAtomRegistry.set(
+      connectionAtom,
+      Option.some({
+        environmentId: host,
+        httpBaseUrl: `https://${host}.test`,
+        httpAuthorization: { _tag: "Bearer", token: "refreshed-token" },
+      }),
+    );
+
+    mocks.fetch
+      .mockResolvedValueOnce(Response.json({ text: "uploaded after reconnect" }))
+      .mockResolvedValueOnce(Response.json({ text: "Cleaned after reconnect." }));
+
+    await expect(prepared.transcribe("file:///voice.m4a", options)).resolves.toBe(
+      "uploaded after reconnect",
+    );
+    expect(new Headers(mocks.fetch.mock.lastCall![1]?.headers).get("authorization")).toBe(
+      "Bearer refreshed-token",
+    );
+
+    await expect(cleanup("uploaded after reconnect", options)).resolves.toBe(
+      "Cleaned after reconnect.",
+    );
+    expect(new Headers(mocks.fetch.mock.lastCall![1]?.headers).get("authorization")).toBe(
+      "Bearer refreshed-token",
+    );
+
+    // Device-side transcription with remote cleanup also survives PreparedConnection replacement.
+    chooseVoiceDestination(null);
+    appAtomRegistry.set(
+      preferences,
+      AsyncResult.success({
+        speechLanguage: "en",
+        speechCleanupGrantId: deviceCleanupGrantId(host),
+      }),
+    );
+    const deviceCleanup = appAtomRegistry.get(deviceVoiceCleanupAtom)!;
+    const runDeviceCleanup = deviceCleanup.captureCleanup()!;
+
+    appAtomRegistry.set(
+      connectionAtom,
+      Option.some({
+        environmentId: host,
+        httpBaseUrl: `https://${host}.test`,
+        httpAuthorization: { _tag: "Bearer", token: "refreshed-token-2" },
+      }),
+    );
+    mocks.fetch.mockResolvedValueOnce(Response.json({ text: "Device cleaned." }));
+    await expect(runDeviceCleanup("device raw", options)).resolves.toBe("Device cleaned.");
+    expect(new Headers(mocks.fetch.mock.lastCall![1]?.headers).get("authorization")).toBe(
+      "Bearer refreshed-token-2",
+    );
+  } finally {
+    unmountRoute();
+    unmountCleanup();
+    appAtomRegistry.set(preferences, AsyncResult.initial());
+    appAtomRegistry.reset();
+    mocks.fetch.mockReset();
+  }
+});
+
 it("resolves non-detecting model locale fallback, project vocabulary, windowed draft context, and on-device cleanup", async () => {
   type SpeechPreferences = Pick<
     import("../../persistence/mobile-preferences").Preferences,
@@ -474,6 +584,113 @@ it("resolves non-detecting model locale fallback, project vocabulary, windowed d
     });
   } finally {
     dateTimeSpy.mockRestore();
+    unmountRoute();
+    unmountCleanup();
+    appAtomRegistry.set(preferences, AsyncResult.initial());
+    appAtomRegistry.reset();
+    mocks.fetch.mockReset();
+  }
+});
+
+it("survives PreparedConnection object replacement on reconnect for both voiceRouteAtom and deviceVoiceCleanupAtom", async () => {
+  const Option = await import("effect/Option");
+  type SpeechPreferences = Pick<
+    import("../../persistence/mobile-preferences").Preferences,
+    "speechLanguage" | "speechCustomWords" | "speechCleanupGrantId"
+  >;
+  const preferences = mobilePreferencesAtom as Atom.Writable<
+    AsyncResult.AsyncResult<SpeechPreferences>,
+    AsyncResult.AsyncResult<SpeechPreferences>
+  >;
+  const unmountRoute = appAtomRegistry.mount(voiceRouteAtom);
+  const unmountCleanup = appAtomRegistry.mount(deviceVoiceCleanupAtom);
+  const host = EnvironmentId.make("reconnect-server");
+  const options = { signal: new AbortController().signal };
+  try {
+    chooseVoiceDestination(host);
+    const grant = appAtomRegistry.get(voiceGrantAtom)!;
+    appAtomRegistry.set(
+      preferences,
+      AsyncResult.success({
+        speechLanguage: "en",
+        speechCleanupGrantId: grant.id,
+      }),
+    );
+
+    const route = appAtomRegistry.get(voiceRouteAtom)!;
+    mocks.fetch.mockResolvedValueOnce(
+      Response.json({
+        supported: true,
+        state: "ready",
+        modelId: "fixture",
+        model: "Fixture",
+        size: 1,
+        supportsStreaming: false,
+        supportsTranslation: false,
+        acceleration: "cpu",
+        modelUnloadTimeout: "never",
+        gpuDevices: [],
+        benchmarkTier: "cpu",
+      }),
+    );
+    const prepared = await route.transcriber!.prepare(options);
+    const cleanup = route.captureCleanup()!;
+
+    // Simulate a background WebSocket reconnect replacing the PreparedConnection object with a new token.
+    const connectionAtom = mocks.preparedConnections.get(host)!;
+    appAtomRegistry.set(
+      connectionAtom,
+      Option.some({
+        environmentId: host,
+        httpBaseUrl: `https://${host}.test`,
+        httpAuthorization: { _tag: "Bearer", token: "refreshed-token" },
+      }),
+    );
+
+    mocks.fetch
+      .mockResolvedValueOnce(Response.json({ text: "uploaded after reconnect" }))
+      .mockResolvedValueOnce(Response.json({ text: "Cleaned after reconnect." }));
+
+    await expect(prepared.transcribe("file:///voice.m4a", options)).resolves.toBe(
+      "uploaded after reconnect",
+    );
+    expect(new Headers(mocks.fetch.mock.lastCall![1]?.headers).get("authorization")).toBe(
+      "Bearer refreshed-token",
+    );
+
+    await expect(cleanup("uploaded after reconnect", options)).resolves.toBe(
+      "Cleaned after reconnect.",
+    );
+    expect(new Headers(mocks.fetch.mock.lastCall![1]?.headers).get("authorization")).toBe(
+      "Bearer refreshed-token",
+    );
+
+    // Device-side transcription with remote cleanup also survives PreparedConnection replacement.
+    chooseVoiceDestination(null);
+    appAtomRegistry.set(
+      preferences,
+      AsyncResult.success({
+        speechLanguage: "en",
+        speechCleanupGrantId: deviceCleanupGrantId(host),
+      }),
+    );
+    const deviceCleanup = appAtomRegistry.get(deviceVoiceCleanupAtom)!;
+    const runDeviceCleanup = deviceCleanup.captureCleanup()!;
+
+    appAtomRegistry.set(
+      connectionAtom,
+      Option.some({
+        environmentId: host,
+        httpBaseUrl: `https://${host}.test`,
+        httpAuthorization: { _tag: "Bearer", token: "refreshed-token-2" },
+      }),
+    );
+    mocks.fetch.mockResolvedValueOnce(Response.json({ text: "Device cleaned." }));
+    await expect(runDeviceCleanup("device raw", options)).resolves.toBe("Device cleaned.");
+    expect(new Headers(mocks.fetch.mock.lastCall![1]?.headers).get("authorization")).toBe(
+      "Bearer refreshed-token-2",
+    );
+  } finally {
     unmountRoute();
     unmountCleanup();
     appAtomRegistry.set(preferences, AsyncResult.initial());

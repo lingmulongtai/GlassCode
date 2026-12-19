@@ -5,6 +5,7 @@ import { ProjectId, type EnvironmentId } from "@t3tools/contracts";
 import { RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import { msg } from "gt-react-native";
 import { useMemo, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { Effect } from "effect";
@@ -12,13 +13,22 @@ import * as Option from "effect/Option";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { makeMutable } from "react-native-reanimated";
 
+import { m } from "../../i18n/messages";
 import {
   type MicrophoneEntry,
   microphoneOrder,
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "../../lib/microphonePriority";
-import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
+import {
+  getLocalVoiceTranscriber,
+  isVoiceBackgroundSessionSupported,
+  startVoiceBackgroundSession,
+  stopVoiceBackgroundSession,
+  subscribeVoiceNotificationAction,
+  updateVoiceBackgroundSession,
+  type VoiceBackgroundSessionPhase,
+} from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import type { Preferences } from "../../persistence/mobile-preferences";
@@ -41,9 +51,11 @@ import {
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   deviceVoiceCleanupAtom,
+  voiceGrantAtom,
   voiceRouteAtom,
   type VoiceProjectContext,
 } from "./voiceDestination";
+import { setVoiceBackgroundWorkActive } from "./voiceBackgroundState";
 import { withVoiceTranscriptFormatting } from "./voiceTranscriptText";
 import {
   DEFAULT_VOICE_AUTO_STOP_MINUTES,
@@ -314,6 +326,63 @@ function createOutboxSendWatch(
   };
 }
 
+type VoiceBackgroundSessionDescriptor = {
+  readonly phase: VoiceBackgroundSessionPhase;
+  readonly title: string;
+  readonly subtitle: string | null;
+};
+
+function describeVoiceBackgroundSession(
+  snapshot: VoiceInputSnapshot,
+  finishingCapture: boolean,
+  microphoneAuthorized: boolean,
+): VoiceBackgroundSessionDescriptor | null {
+  if (
+    snapshot.state.phase === "recording" ||
+    (snapshot.state.phase === "preparing" && microphoneAuthorized)
+  ) {
+    const liveSubtitle =
+      snapshot.state.phase === "recording" && snapshot.partialTranscript.length > 0
+        ? m(msg("Live transcription active"))
+        : null;
+    return {
+      phase: "recording",
+      title: m(msg("Recording voice input")),
+      subtitle: snapshot.label ?? liveSubtitle,
+    };
+  }
+  const activeJob = snapshot.jobs.find(
+    (job) =>
+      job.phase === "transcribing" || job.phase === "post-processing" || job.phase === "sending",
+  );
+  if (
+    finishingCapture ||
+    snapshot.state.phase === "transcribing" ||
+    activeJob?.phase === "transcribing"
+  ) {
+    return {
+      phase: "processing",
+      title: m(msg("Transcribing voice input…")),
+      subtitle: activeJob?.label ?? snapshot.label ?? null,
+    };
+  }
+  if (snapshot.state.phase === "post-processing" || activeJob?.phase === "post-processing") {
+    return {
+      phase: "processing",
+      title: m(msg("Cleaning up transcript…")),
+      subtitle: activeJob?.label ?? snapshot.label ?? null,
+    };
+  }
+  if (activeJob?.phase === "sending" || snapshot.sendStatus?.phase === "sending") {
+    return {
+      phase: "processing",
+      title: m(msg("Sending voice message…")),
+      subtitle: activeJob?.label ?? snapshot.sendStatus?.label ?? snapshot.label ?? null,
+    };
+  }
+  return null;
+}
+
 export const voiceInputAvailableAtom = Atom.make((get) => {
   const route = get(voiceRouteAtom);
   if (route) return route.transcriber !== null;
@@ -335,7 +404,13 @@ export const voiceInputAtom = Atom.make((get) => {
   let keepAwakeSequence = 0;
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
+  let voiceFgsActive = false;
+  let microphoneFgsAuthorized = false;
+  let lastFgsDescriptorKey: string | null = null;
   const permission = createVoiceRecordingPermission(() => {
+    if (Platform.OS === "android" && voiceFgsActive) {
+      return;
+    }
     void session.controller.appMovedToBackground();
   });
   const usesSelectedModel = () =>
@@ -420,7 +495,25 @@ export const voiceInputAtom = Atom.make((get) => {
         postProcess,
       };
     },
-    requestPermission: permission.requestPermission,
+    requestPermission: async () => {
+      const result = await permission.requestPermission();
+      if (result.granted && Platform.OS === "android" && isVoiceBackgroundSessionSupported()) {
+        const title = m(msg("Recording voice input"));
+        const subtitle = session.label;
+        const started = await startVoiceBackgroundSession({
+          phase: "recording",
+          title,
+          subtitle,
+          channelName: m(msg("Voice dictation")),
+          stopLabel: m(msg("Stop")),
+        });
+        voiceFgsActive = started;
+        microphoneFgsAuthorized = started;
+        lastFgsDescriptorKey = started ? `recording:${title}:${subtitle ?? ""}` : null;
+        syncVoiceBackgroundSession();
+      }
+      return result;
+    },
     configureRecording: async () => {
       const token = acquireAudioSession("recording");
       audioToken = token;
@@ -438,7 +531,10 @@ export const voiceInputAtom = Atom.make((get) => {
           : null;
         const builtInMicFirst =
           Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
-        await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
+        await activateAudioSession(token, {
+          allowBluetoothRecording: !builtInMicFirst,
+          ...(Platform.OS === "android" ? { shouldPlayInBackground: true } : {}),
+        });
       } catch (error) {
         await releaseAudioSession(token).catch(() => {});
         throw error;
@@ -460,14 +556,50 @@ export const voiceInputAtom = Atom.make((get) => {
     getAutoStopMinutes: () => registry.get(voiceAutoStopMinutesAtom),
     beginOutboxSendWatch: (ownerKey) => createOutboxSendWatch(registry, ownerKey),
   });
-  get.subscribe(voiceRouteAtom, () => {
+  let previousGrantId = registry.get(voiceGrantAtom)?.id ?? null;
+  get.subscribe(voiceGrantAtom, (grant) => {
+    const nextGrantId = grant?.id ?? null;
+    if (nextGrantId === previousGrantId) return;
+    previousGrantId = nextGrantId;
     session.dismissAutoStopNotice();
     session.cancel();
   });
-  get.subscribe(deviceSpeechModelIdAtom, () => {
+  let previousDeviceModelId = registry.get(deviceSpeechModelIdAtom);
+  get.subscribe(deviceSpeechModelIdAtom, (modelId) => {
+    if (modelId === previousDeviceModelId) return;
+    previousDeviceModelId = modelId;
     session.dismissAutoStopNotice();
     session.cancel();
   });
+  const syncVoiceBackgroundSession = () => {
+    const snapshot = session.getSnapshot();
+    const capturing = isVoiceInputCapturing(snapshot.state);
+    if (!capturing) {
+      microphoneFgsAuthorized = false;
+    }
+    const finishingCapture = session.isFinishingCapture();
+    const descriptor = describeVoiceBackgroundSession(
+      snapshot,
+      finishingCapture,
+      microphoneFgsAuthorized,
+    );
+    setVoiceBackgroundWorkActive("voice", capturing || descriptor !== null);
+    if (Platform.OS !== "android" || !isVoiceBackgroundSessionSupported()) return;
+    if (!descriptor) {
+      if (voiceFgsActive || lastFgsDescriptorKey !== null) {
+        voiceFgsActive = false;
+        microphoneFgsAuthorized = false;
+        lastFgsDescriptorKey = null;
+        void stopVoiceBackgroundSession();
+      }
+      return;
+    }
+    if (!voiceFgsActive) return;
+    const nextKey = `${descriptor.phase}:${descriptor.title}:${descriptor.subtitle ?? ""}`;
+    if (nextKey === lastFgsDescriptorKey) return;
+    lastFgsDescriptorKey = nextKey;
+    void updateVoiceBackgroundSession(descriptor);
+  };
   let unsubscribeComposerDrafts: (() => void) | null = null;
   const syncComposerDraftsSubscription = () => {
     const hasPendingResults = session.getSnapshot().resultsByOwner.size > 0;
@@ -480,12 +612,41 @@ export const voiceInputAtom = Atom.make((get) => {
       unsubscribeComposerDrafts = null;
     }
   };
-  const unsubscribeSession = session.subscribe(syncComposerDraftsSubscription);
+  const unsubscribeSession = session.subscribe(() => {
+    syncComposerDraftsSubscription();
+    syncVoiceBackgroundSession();
+  });
+  const unsubscribeNotificationAction = subscribeVoiceNotificationAction((event) => {
+    if (event.action === "timeout") {
+      voiceFgsActive = false;
+      microphoneFgsAuthorized = false;
+      lastFgsDescriptorKey = null;
+    }
+    const phase = session.getSnapshot().state.phase;
+    if (phase === "recording") {
+      void session.stop();
+    } else if (phase === "preparing") {
+      session.cancel();
+    }
+  });
+  const unsubscribeAppActive = subscribeAppActive(() => {
+    session.reconcileAutoStopDeadline();
+  });
   syncComposerDraftsSubscription();
+  syncVoiceBackgroundSession();
   get.addFinalizer(() => {
     unsubscribeSession();
+    unsubscribeNotificationAction.remove();
+    unsubscribeAppActive();
     unsubscribeComposerDrafts?.();
     unsubscribeComposerDrafts = null;
+    setVoiceBackgroundWorkActive("voice", false);
+    if (voiceFgsActive || lastFgsDescriptorKey !== null) {
+      voiceFgsActive = false;
+      microphoneFgsAuthorized = false;
+      lastFgsDescriptorKey = null;
+      void stopVoiceBackgroundSession();
+    }
     permission.dispose();
     session.dispose();
     recorder.release();

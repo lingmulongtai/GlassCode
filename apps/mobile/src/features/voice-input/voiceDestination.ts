@@ -228,7 +228,7 @@ function deviceSpeechLocaleLanguage(): string | undefined {
 }
 
 function environmentTranscriber(
-  prepared: PreparedConnection,
+  resolvePrepared: () => PreparedConnection,
   canSend: () => boolean,
   options: SpeechTranscriptionOptions,
   cloud?: CloudDestination,
@@ -239,6 +239,7 @@ function environmentTranscriber(
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
+      const prepared = resolvePrepared();
       const language = options.speechLanguage;
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
@@ -281,6 +282,7 @@ function environmentTranscriber(
       return native.decodeRecording(uri);
     },
     upload: async (pcm, signal) => {
+      const prepared = resolvePrepared();
       return (
         await runSpeech(
           provider
@@ -342,8 +344,15 @@ export const voiceRouteAtom = Atom.make((get) => {
   );
   const connection = get(connectionAtom);
   const registry = get.registry;
-  const canSend = () =>
-    registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection;
+  const isConnectionAllowed = () => {
+    if (registry.get(connectionAtom) !== null) return true;
+    const environment = registry.get(
+      environmentPresentations.presentationAtom(grant.destination.environmentId),
+    );
+    return environment?.connection.phase !== "connected";
+  };
+  const resolveConnection = () => registry.get(connectionAtom) ?? connection!;
+  const canSend = () => registry.get(voiceGrantAtom)?.id === grant.id && isConnectionAllowed();
   const canCleanUp = () =>
     canSend() && readSpeechPreferences(registry).speechCleanupGrantId === grant.id;
   const getOptions = (projectContext?: VoiceProjectContext): SpeechTranscriptionOptions => {
@@ -375,7 +384,7 @@ export const voiceRouteAtom = Atom.make((get) => {
       prepare(input) {
         const options = getOptions(projectContext);
         return withVoiceTranscriptFormatting(
-          environmentTranscriber(connection, canSend, options, cloud),
+          environmentTranscriber(resolveConnection, canSend, options, cloud),
           {
             onDevice: false,
             words: options.speechCustomWords,
@@ -399,7 +408,7 @@ export const voiceRouteAtom = Atom.make((get) => {
         canCleanUp()
           ? runSpeech(
               postProcessEnvironmentTranscript(
-                connection,
+                resolveConnection(),
                 transcript,
                 buildVoiceCleanupDraftContext(options.draft),
                 {
@@ -427,10 +436,16 @@ export const deviceVoiceCleanupAtom = Atom.make((get) => {
   const connection = get(connectionAtom);
   if (!connection) return null;
   const registry = get.registry;
+  const isConnectionAllowed = () => {
+    if (registry.get(connectionAtom) !== null) return true;
+    const environment = registry.get(environmentPresentations.presentationAtom(environmentId));
+    return environment?.connection.phase !== "connected";
+  };
+  const resolveConnection = () => registry.get(connectionAtom) ?? connection;
   const canCleanUp = () =>
     registry.get(voiceGrantAtom) === null &&
     readSpeechPreferences(registry).speechCleanupGrantId === grantId &&
-    registry.get(connectionAtom) === connection;
+    isConnectionAllowed();
   return {
     environmentId,
     captureCleanup(projectContext?: VoiceProjectContext) {
@@ -451,7 +466,7 @@ export const deviceVoiceCleanupAtom = Atom.make((get) => {
         canCleanUp()
           ? runSpeech(
               postProcessEnvironmentTranscript(
-                connection,
+                resolveConnection(),
                 transcript,
                 buildVoiceCleanupDraftContext(options.draft),
                 {

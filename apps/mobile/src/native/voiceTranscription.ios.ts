@@ -49,12 +49,51 @@ function wrapError(
   return new VoiceTranscriptionError({ code, message, cause });
 }
 
-import type { LocalVoiceTranscriberOptions, SystemSpeechDiagnostics } from "./voiceTranscription";
+import type {
+  LocalVoiceTranscriberOptions,
+  StartVoiceBackgroundSessionOptions,
+  SystemSpeechDiagnostics,
+  UpdateVoiceBackgroundSessionOptions,
+  VoiceNotificationActionEvent,
+} from "./voiceTranscription";
+
+export type {
+  AndroidSystemSpeechMode,
+  LocalVoiceTranscriberOptions,
+  StartVoiceBackgroundSessionOptions,
+  SystemSpeechDiagnostics,
+  UpdateVoiceBackgroundSessionOptions,
+  VoiceBackgroundSessionPhase,
+  VoiceNotificationAction,
+  VoiceNotificationActionEvent,
+} from "./voiceTranscription";
 
 export async function getSystemSpeechDiagnostics(
   _speechLanguage?: VoiceSpeechLanguage,
 ): Promise<SystemSpeechDiagnostics | null> {
   return null;
+}
+
+export function isVoiceBackgroundSessionSupported(): boolean {
+  return false;
+}
+
+export async function startVoiceBackgroundSession(
+  _options: StartVoiceBackgroundSessionOptions,
+): Promise<boolean> {
+  return false;
+}
+
+export async function updateVoiceBackgroundSession(
+  _options: UpdateVoiceBackgroundSessionOptions,
+): Promise<void> {}
+
+export async function stopVoiceBackgroundSession(): Promise<void> {}
+
+export function subscribeVoiceNotificationAction(
+  _listener: (event: VoiceNotificationActionEvent) => void,
+): { remove(): void } {
+  return { remove() {} };
 }
 
 export async function getLocalVoiceTranscriber(

@@ -24,8 +24,52 @@ export async function getLocalVoiceTranscriber(
   return null;
 }
 
+export type VoiceBackgroundSessionPhase = "recording" | "processing";
+
+export type VoiceNotificationAction = "stop" | "timeout";
+
+export interface VoiceNotificationActionEvent {
+  readonly action: VoiceNotificationAction;
+}
+
+export interface StartVoiceBackgroundSessionOptions {
+  readonly phase: VoiceBackgroundSessionPhase;
+  readonly title: string;
+  readonly subtitle?: string | null;
+  readonly channelName: string;
+  readonly stopLabel?: string | null;
+}
+
+export interface UpdateVoiceBackgroundSessionOptions {
+  readonly phase: VoiceBackgroundSessionPhase;
+  readonly title: string;
+  readonly subtitle?: string | null;
+}
+
 export async function getSystemSpeechDiagnostics(
   _speechLanguage?: VoiceSpeechLanguage,
 ): Promise<SystemSpeechDiagnostics | null> {
   return null;
+}
+
+export function isVoiceBackgroundSessionSupported(): boolean {
+  return false;
+}
+
+export async function startVoiceBackgroundSession(
+  _options: StartVoiceBackgroundSessionOptions,
+): Promise<boolean> {
+  return false;
+}
+
+export async function updateVoiceBackgroundSession(
+  _options: UpdateVoiceBackgroundSessionOptions,
+): Promise<void> {}
+
+export async function stopVoiceBackgroundSession(): Promise<void> {}
+
+export function subscribeVoiceNotificationAction(
+  _listener: (event: VoiceNotificationActionEvent) => void,
+): { remove(): void } {
+  return { remove() {} };
 }

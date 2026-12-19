@@ -31,7 +31,21 @@ const mocks = vi.hoisted(() => ({
       ) => Promise<string>
     >(),
   partialListener: null as ((event: { readonly id: number; readonly text: string }) => void) | null,
+  notificationActionListener: null as ((event: { readonly action: string }) => void) | null,
   removeListener: vi.fn(),
+  startVoiceBackgroundSession:
+    vi.fn<
+      (
+        phase: string,
+        title: string,
+        subtitle: string | null,
+        channelName: string,
+        stopLabel: string | null,
+      ) => Promise<boolean>
+    >(),
+  updateVoiceBackgroundSession:
+    vi.fn<(phase: string, title: string, subtitle: string | null) => Promise<void>>(),
+  stopVoiceBackgroundSession: vi.fn<() => Promise<void>>(),
   LiveVoiceRecorder: class {
     readonly uri = "file:///live.pcm";
   },
@@ -49,15 +63,22 @@ vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({
     isAvailable: () => true,
     ...mocks,
-    addListener: (
-      eventName: string,
-      listener: (event: { readonly id: number; readonly text: string }) => void,
-    ) => {
-      if (eventName === "onPartialTranscript") mocks.partialListener = listener;
+    addListener: (eventName: string, listener: (event: never) => void) => {
+      if (eventName === "onPartialTranscript") {
+        mocks.partialListener = listener as (event: {
+          readonly id: number;
+          readonly text: string;
+        }) => void;
+      } else if (eventName === "onVoiceNotificationAction") {
+        mocks.notificationActionListener = listener as (event: { readonly action: string }) => void;
+      }
       return {
         remove: () => {
           mocks.removeListener();
           if (mocks.partialListener === listener) mocks.partialListener = null;
+          if (mocks.notificationActionListener === listener) {
+            mocks.notificationActionListener = null;
+          }
         },
       };
     },
@@ -70,7 +91,15 @@ import {
 } from "../../../../packages/client-runtime/src/voice-input/controller";
 import { Platform } from "react-native";
 
-import { createLiveVoiceRecorder, getLocalVoiceTranscriber } from "./voiceTranscription.android";
+import {
+  createLiveVoiceRecorder,
+  getLocalVoiceTranscriber,
+  isVoiceBackgroundSessionSupported,
+  startVoiceBackgroundSession,
+  stopVoiceBackgroundSession,
+  subscribeVoiceNotificationAction,
+  updateVoiceBackgroundSession,
+} from "./voiceTranscription.android";
 
 it.each([
   [30, null],
@@ -338,4 +367,52 @@ it("passes previewOnly=true to native startLive for live preview mode", async ()
     0,
     true,
   );
+});
+
+it("forwards Android voice background session calls and notification actions cleanly", async () => {
+  vi.resetAllMocks();
+  mocks.startVoiceBackgroundSession.mockResolvedValueOnce(true);
+  mocks.updateVoiceBackgroundSession.mockResolvedValueOnce(undefined);
+  mocks.stopVoiceBackgroundSession.mockResolvedValueOnce(undefined);
+
+  expect(isVoiceBackgroundSessionSupported()).toBe(true);
+  await expect(
+    startVoiceBackgroundSession({
+      phase: "recording",
+      title: "Recording voice input",
+      subtitle: "Thread 1",
+      channelName: "Voice dictation",
+      stopLabel: "Stop",
+    }),
+  ).resolves.toBe(true);
+  expect(mocks.startVoiceBackgroundSession).toHaveBeenCalledWith(
+    "recording",
+    "Recording voice input",
+    "Thread 1",
+    "Voice dictation",
+    "Stop",
+  );
+
+  await updateVoiceBackgroundSession({
+    phase: "processing",
+    title: "Transcribing voice input…",
+    subtitle: null,
+  });
+  expect(mocks.updateVoiceBackgroundSession).toHaveBeenCalledWith(
+    "processing",
+    "Transcribing voice input…",
+    null,
+  );
+
+  const actions: string[] = [];
+  const sub = subscribeVoiceNotificationAction((event) => actions.push(event.action));
+  mocks.notificationActionListener?.({ action: "stop" });
+  mocks.notificationActionListener?.({ action: "unknown" });
+  mocks.notificationActionListener?.({ action: "timeout" });
+  expect(actions).toEqual(["stop", "timeout"]);
+  sub.remove();
+  expect(mocks.removeListener).toHaveBeenCalledOnce();
+
+  await stopVoiceBackgroundSession();
+  expect(mocks.stopVoiceBackgroundSession).toHaveBeenCalledOnce();
 });

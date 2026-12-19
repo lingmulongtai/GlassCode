@@ -188,6 +188,8 @@ export type VoiceInputSessionDependencies = Omit<
   readonly getAutoStopMinutes?: () => VoiceAutoStopMinutes;
   /** Observes outbox delivery so "Sent" is only shown once the message actually leaves the phone. */
   readonly beginOutboxSendWatch?: (ownerKey: string) => VoiceOutboxSendWatch;
+  /** Wall-clock millisecond source for auto-stop deadline reconciliation; defaults to Date.now. */
+  readonly now?: () => number;
 };
 
 type CommittedDraftRecord = {
@@ -372,9 +374,11 @@ export class VoiceInputSession {
   private pendingPartialTranscript: string | null = null;
   private autoStopWarningTimer: ReturnType<typeof setTimeout> | null = null;
   private autoStopCountdownInterval: ReturnType<typeof setInterval> | null = null;
+  private autoStopDeadlineMs: number | null = null;
   private activeAutoStopMinutes: VoiceAutoStopMinutes = DEFAULT_VOICE_AUTO_STOP_MINUTES;
   private totalAutoStopMinutes: number = DEFAULT_VOICE_AUTO_STOP_MINUTES;
   private pendingAutoStop: VoiceAutoStopNotice | null = null;
+  private pendingDetaches = 0;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
     this.dependencies = dependencies;
@@ -437,6 +441,49 @@ export class VoiceInputSession {
   };
 
   readonly getSnapshot = (): VoiceInputSnapshot => this.snapshot;
+
+  isFinishingCapture(): boolean {
+    return this.pendingDetaches > 0;
+  }
+
+  reconcileAutoStopDeadline(): void {
+    if (this.controller.currentState.phase !== "recording" || this.autoStopDeadlineMs === null) {
+      return;
+    }
+    const remainingMs = this.autoStopDeadlineMs - this.now();
+    if (remainingMs <= 0) {
+      this.clearAutoStopTimers();
+      this.triggerAutoStop();
+      return;
+    }
+    const remainingSeconds = Math.ceil(remainingMs / 1_000);
+    if (remainingSeconds <= VOICE_AUTO_STOP_WARNING_SECONDS) {
+      if (this.autoStopWarningTimer !== null) {
+        clearTimeout(this.autoStopWarningTimer);
+        this.autoStopWarningTimer = null;
+      }
+      if (this.snapshot.autoStopWarningSeconds !== remainingSeconds) {
+        this.publishWithDerived({ ...this.snapshot, autoStopWarningSeconds: remainingSeconds });
+      }
+      if (this.autoStopCountdownInterval === null) {
+        this.autoStopCountdownInterval = setInterval(() => {
+          if (this.controller.currentState.phase !== "recording") {
+            this.clearAutoStopTimers();
+            return;
+          }
+          this.reconcileAutoStopDeadline();
+        }, 1_000);
+      }
+      return;
+    }
+    if (this.autoStopWarningTimer === null) {
+      const warningDelayMs = Math.max(0, remainingMs - VOICE_AUTO_STOP_WARNING_SECONDS * 1_000);
+      this.autoStopWarningTimer = setTimeout(() => {
+        this.autoStopWarningTimer = null;
+        this.reconcileAutoStopDeadline();
+      }, warningDelayMs);
+    }
+  }
 
   setOwnerFocused(ownerKey: string, focused: boolean): void {
     const hadFocus = this.snapshot.focusedOwners.has(ownerKey);
@@ -657,6 +704,7 @@ export class VoiceInputSession {
     }
 
     this.pendingAutoStop = null;
+    this.pendingDetaches = 0;
     this.activePostProcess = undefined;
     for (const job of this.jobsById.values()) {
       this.cleanupAndDeleteJob(job, { restoreDetached: !job.sent, deleteAudio: true });
@@ -902,6 +950,11 @@ export class VoiceInputSession {
   }
 
   handleRecorderStatus(status: VoiceRecorderStatus): Promise<void> | void {
+    const detaching =
+      this.controller.currentState.phase === "recording" &&
+      status.isFinished &&
+      !status.hasError &&
+      Boolean(status.url);
     if (
       this.controller.currentState.phase === "recording" &&
       status.isFinished &&
@@ -918,18 +971,37 @@ export class VoiceInputSession {
         label: this.label,
       };
     }
-    return this.controller.handleRecorderStatus(status);
+    if (!detaching) {
+      return this.controller.handleRecorderStatus(status);
+    }
+    this.pendingDetaches += 1;
+    const finishDetach = () => {
+      this.pendingDetaches = Math.max(0, this.pendingDetaches - 1);
+      if (this.pendingDetaches === 0 && !this.hasActiveWork()) {
+        this.publishWithDerived(this.snapshot);
+      }
+    };
+    const outcome = this.controller.handleRecorderStatus(status);
+    if (outcome && typeof outcome.finally === "function") {
+      return outcome.finally(finishDetach);
+    }
+    finishDetach();
+    return outcome;
   }
 
   extendAutoStop(): void {
     if (this.controller.currentState.phase !== "recording") return;
-    const remaining = this.snapshot.autoStopWarningSeconds;
-    if (remaining === null) return;
+    const remainingWarning = this.snapshot.autoStopWarningSeconds;
+    if (remainingWarning === null) return;
+    const remainingSeconds =
+      this.autoStopDeadlineMs !== null
+        ? Math.max(0, (this.autoStopDeadlineMs - this.now()) / 1_000)
+        : remainingWarning;
     const extensionMinutes = this.activeAutoStopMinutes;
     this.totalAutoStopMinutes += extensionMinutes;
     this.clearAutoStopTimers();
     this.publishWithDerived({ ...this.snapshot, autoStopWarningSeconds: null });
-    this.scheduleAutoStop(remaining + extensionMinutes * 60);
+    this.scheduleAutoStop(remainingSeconds + extensionMinutes * 60);
   }
 
   dismissAutoStopNotice(): void {
@@ -951,6 +1023,7 @@ export class VoiceInputSession {
   }
 
   dispose(): void {
+    this.pendingDetaches = 0;
     this.controller.dispose();
     this.stopRecordingActivity();
     this.clearPartialThrottle();
@@ -972,29 +1045,37 @@ export class VoiceInputSession {
     this.pendingAutoStop = null;
     this.activePostProcess = undefined;
 
-    this.publishWithDerived({ ...this.snapshot, finishAction: action });
-    const recording = await this.controller.stopCapture();
-    if (!recording || !target) {
-      if (this.snapshot.finishAction !== null) {
-        this.publishWithDerived({ ...this.snapshot, finishAction: null });
+    this.pendingDetaches += 1;
+    try {
+      this.publishWithDerived({ ...this.snapshot, finishAction: action });
+      const recording = await this.controller.stopCapture();
+      if (!recording || !target) {
+        if (this.snapshot.finishAction !== null) {
+          this.publishWithDerived({ ...this.snapshot, finishAction: null });
+        }
+        recording?.deleteRecording();
+        return null;
       }
-      recording?.deleteRecording();
-      return null;
+
+      const detachedSnapshot =
+        action === "send" && target.captureSendSnapshot && target.sendDetachedDraft
+          ? target.captureSendSnapshot(recording.capturedDraft)
+          : null;
+
+      return this.spawnRecordingJob({
+        target,
+        recording,
+        postProcess,
+        finishAction: action,
+        autoStopMinutes,
+        detachedSnapshot,
+      });
+    } finally {
+      this.pendingDetaches = Math.max(0, this.pendingDetaches - 1);
+      if (this.pendingDetaches === 0 && !this.hasActiveWork()) {
+        this.publishWithDerived(this.snapshot);
+      }
     }
-
-    const detachedSnapshot =
-      action === "send" && target.captureSendSnapshot && target.sendDetachedDraft
-        ? target.captureSendSnapshot(recording.capturedDraft)
-        : null;
-
-    return this.spawnRecordingJob({
-      target,
-      recording,
-      postProcess,
-      finishAction: action,
-      autoStopMinutes,
-      detachedSnapshot,
-    });
   }
 
   private spawnRecordingJob(input: {
@@ -1943,37 +2024,33 @@ export class VoiceInputSession {
 
   private scheduleAutoStop(remainingSeconds: number): void {
     this.clearAutoStopTimers();
-    const warningDelaySeconds = Math.max(0, remainingSeconds - VOICE_AUTO_STOP_WARNING_SECONDS);
-    if (warningDelaySeconds > 0) {
-      this.autoStopWarningTimer = setTimeout(() => {
-        this.autoStopWarningTimer = null;
-        this.enterAutoStopWarning(VOICE_AUTO_STOP_WARNING_SECONDS);
-      }, warningDelaySeconds * 1_000);
-    } else {
-      this.enterAutoStopWarning(remainingSeconds);
-    }
+    const remainingMs = Math.max(0, Math.round(remainingSeconds * 1_000));
+    this.autoStopDeadlineMs = this.now() + remainingMs;
+    this.reconcileAutoStopDeadline();
   }
 
-  private enterAutoStopWarning(secondsRemaining: number): void {
-    if (this.controller.currentState.phase !== "recording") return;
-    if (secondsRemaining <= 0) {
-      this.triggerAutoStop();
-      return;
+  private now(): number {
+    return this.dependencies.now?.() ?? Date.now();
+  }
+
+  private hasActiveWork(): boolean {
+    if (
+      isVoiceInputCapturing(this.controller.currentState) ||
+      this.controller.currentState.phase === "transcribing" ||
+      this.controller.currentState.phase === "post-processing"
+    ) {
+      return true;
     }
-    this.publishWithDerived({ ...this.snapshot, autoStopWarningSeconds: secondsRemaining });
-    this.autoStopCountdownInterval = setInterval(() => {
-      if (this.controller.currentState.phase !== "recording") {
-        this.clearAutoStopTimers();
-        return;
+    for (const job of this.jobsById.values()) {
+      if (
+        job.snapshot.phase === "transcribing" ||
+        job.snapshot.phase === "post-processing" ||
+        job.snapshot.phase === "sending"
+      ) {
+        return true;
       }
-      const next = (this.snapshot.autoStopWarningSeconds ?? 1) - 1;
-      if (next <= 0) {
-        this.clearAutoStopTimers();
-        this.triggerAutoStop();
-      } else {
-        this.publishWithDerived({ ...this.snapshot, autoStopWarningSeconds: next });
-      }
-    }, 1_000);
+    }
+    return false;
   }
 
   private triggerAutoStop(): void {
@@ -1993,6 +2070,7 @@ export class VoiceInputSession {
     this.autoStopWarningTimer = null;
     if (this.autoStopCountdownInterval !== null) clearInterval(this.autoStopCountdownInterval);
     this.autoStopCountdownInterval = null;
+    this.autoStopDeadlineMs = null;
   }
 
   private handlePartialTranscript(text: string): void {
@@ -2033,6 +2111,8 @@ export class VoiceInputSession {
   }
 
   private sampleRecording(): void {
+    if (this.controller.currentState.phase !== "recording") return;
+    this.reconcileAutoStopDeadline();
     if (this.controller.currentState.phase !== "recording") return;
     const sample = this.dependencies.sampleRecording();
     if (!sample) return;

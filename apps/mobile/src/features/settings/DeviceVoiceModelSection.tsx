@@ -40,6 +40,7 @@ import {
   formatSystemSpeechModeLabel,
   useSystemSpeechDiagnostics,
 } from "../voice-input/useSystemSpeechDiagnostics";
+import { setVoiceBackgroundWorkActive } from "../voice-input/voiceBackgroundState";
 import { SettingsSection } from "./components/SettingsSection";
 
 const activeDownloads = new Map<string, Promise<void>>();
@@ -83,6 +84,7 @@ function startDownloadInBackground(
   onSettled: () => void,
 ): void {
   if (activeDownloads.has(model.id)) return;
+  setVoiceBackgroundWorkActive("speech-model", true);
   const task = downloadOnDeviceSpeechModel(model)
     .then(async () => {
       bumpDeviceModelsRevision();
@@ -101,6 +103,7 @@ function startDownloadInBackground(
     })
     .finally(() => {
       activeDownloads.delete(model.id);
+      setVoiceBackgroundWorkActive("speech-model", activeDownloads.size > 0);
       onSettled();
     });
   activeDownloads.set(model.id, task);

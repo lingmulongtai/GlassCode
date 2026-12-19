@@ -2,4 +2,16 @@
     xmlns:tools="http://schemas.android.com/tools">
   <!-- Recognition is gated to API 31; older devices retain the rest of the app. -->
   <uses-sdk tools:overrideLibrary="com.google.mlkit.genai.speechrecognition,com.google.mlkit.genai.common" />
+
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+  <application>
+    <service
+      android:name=".VoiceDictationForegroundService"
+      android:exported="false"
+      android:foregroundServiceType="microphone|dataSync" />
+  </application>
 </manifest>

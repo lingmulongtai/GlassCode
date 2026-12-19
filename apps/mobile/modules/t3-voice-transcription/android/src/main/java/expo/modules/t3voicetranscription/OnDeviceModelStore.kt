@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -58,7 +59,9 @@ internal class OnDeviceModelStore(
     it.openConnection() as HttpURLConnection
   },
   private val freeSpaceMarginBytes: Long = 64L * 1024L * 1024L,
-  private val allowInsecureRedirect: Boolean = false
+  private val allowInsecureRedirect: Boolean = false,
+  private val maxTransientRetries: Int = 2,
+  private val retryDelayMillis: Long = 1_500L
 ) {
   private val downloads = ConcurrentHashMap<String, ActiveModelDownload>()
 
@@ -148,7 +151,7 @@ internal class OnDeviceModelStore(
       }
 
       if (existing < spec.size) {
-        existing = streamIntoPartFile(spec, part, existing, activeTracking, onProgress)
+        existing = streamWithTransientRetries(spec, part, existing, activeTracking, onProgress)
       }
       currentCoroutineContext().ensureActive()
       if (existing != spec.size) {
@@ -241,6 +244,44 @@ internal class OnDeviceModelStore(
     val marker = verifiedFile(spec.filename)
     val expected = verificationMarker(spec.size, spec.sha256.lowercase(), target.lastModified())
     return runCatching { marker.isFile && marker.readText().trim() == expected }.getOrDefault(false)
+  }
+
+  private suspend fun streamWithTransientRetries(
+    spec: LocalModelSpec,
+    part: File,
+    initialOffset: Long,
+    tracking: ActiveModelDownload?,
+    onProgress: (state: String, downloaded: Long, total: Long) -> Unit
+  ): Long {
+    var existing = initialOffset
+    var attempt = 0
+    while (existing < spec.size) {
+      currentCoroutineContext().ensureActive()
+      try {
+        existing = streamIntoPartFile(spec, part, existing, tracking, onProgress)
+        if (existing >= spec.size) return existing
+        if (attempt >= maxTransientRetries) return existing
+      } catch (error: IOException) {
+        currentCoroutineContext().ensureActive()
+        existing = if (part.isFile) {
+          val length = part.length()
+          if (length > spec.size) {
+            part.delete()
+            0L
+          } else {
+            length
+          }
+        } else {
+          0L
+        }
+        if (attempt >= maxTransientRetries) throw error
+      }
+      attempt += 1
+      if (retryDelayMillis > 0L) {
+        delay(retryDelayMillis * attempt)
+      }
+    }
+    return existing
   }
 
   private suspend fun streamIntoPartFile(

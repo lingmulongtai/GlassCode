@@ -24,7 +24,21 @@ import {
 import type {
   AndroidSystemSpeechMode,
   LocalVoiceTranscriberOptions,
+  StartVoiceBackgroundSessionOptions,
   SystemSpeechDiagnostics,
+  UpdateVoiceBackgroundSessionOptions,
+  VoiceNotificationActionEvent,
+} from "./voiceTranscription";
+
+export type {
+  AndroidSystemSpeechMode,
+  LocalVoiceTranscriberOptions,
+  StartVoiceBackgroundSessionOptions,
+  SystemSpeechDiagnostics,
+  UpdateVoiceBackgroundSessionOptions,
+  VoiceBackgroundSessionPhase,
+  VoiceNotificationAction,
+  VoiceNotificationActionEvent,
 } from "./voiceTranscription";
 
 type PreparedGoogleTranscription = { readonly locale: string; readonly mode: number };
@@ -55,10 +69,27 @@ type AndroidVoiceTranscriptionModule = {
     mode: number,
     previewOnly?: boolean,
   ): Promise<string>;
-  addListener?(
+  addListener?: ((
     eventName: "onPartialTranscript",
     listener: (event: PartialTranscriptEvent) => void,
-  ): { remove(): void };
+  ) => { remove(): void }) &
+    ((
+      eventName: "onVoiceNotificationAction",
+      listener: (event: VoiceNotificationActionEvent) => void,
+    ) => { remove(): void });
+  startVoiceBackgroundSession?: (
+    phase: string,
+    title: string,
+    subtitle: string | null,
+    channelName: string,
+    stopLabel: string | null,
+  ) => Promise<boolean>;
+  updateVoiceBackgroundSession?: (
+    phase: string,
+    title: string,
+    subtitle: string | null,
+  ) => Promise<void>;
+  stopVoiceBackgroundSession?: () => Promise<void>;
   isLocalModelEngineSupported?: () => boolean;
   listLocalModels?: (
     specs: ReadonlyArray<{
@@ -121,6 +152,61 @@ export function createLiveVoiceRecorder() {
   return Number(Platform.Version) >= 31 && native?.LiveVoiceRecorder
     ? new native.LiveVoiceRecorder()
     : null;
+}
+
+export function isVoiceBackgroundSessionSupported(): boolean {
+  return typeof native?.startVoiceBackgroundSession === "function";
+}
+
+export async function startVoiceBackgroundSession(
+  options: StartVoiceBackgroundSessionOptions,
+): Promise<boolean> {
+  if (!native?.startVoiceBackgroundSession) return false;
+  try {
+    return Boolean(
+      await native.startVoiceBackgroundSession(
+        options.phase,
+        options.title,
+        options.subtitle ?? null,
+        options.channelName,
+        options.stopLabel ?? null,
+      ),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function updateVoiceBackgroundSession(
+  options: UpdateVoiceBackgroundSessionOptions,
+): Promise<void> {
+  if (!native?.updateVoiceBackgroundSession) return;
+  try {
+    await native.updateVoiceBackgroundSession(
+      options.phase,
+      options.title,
+      options.subtitle ?? null,
+    );
+  } catch {}
+}
+
+export async function stopVoiceBackgroundSession(): Promise<void> {
+  if (!native?.stopVoiceBackgroundSession) return;
+  try {
+    await native.stopVoiceBackgroundSession();
+  } catch {}
+}
+
+export function subscribeVoiceNotificationAction(
+  listener: (event: VoiceNotificationActionEvent) => void,
+): { remove(): void } {
+  return (
+    native?.addListener?.("onVoiceNotificationAction", (event) => {
+      if (event.action === "stop" || event.action === "timeout") {
+        listener(event);
+      }
+    }) ?? { remove() {} }
+  );
 }
 
 function normalizeSystemSpeechMode(mode: string): AndroidSystemSpeechMode {

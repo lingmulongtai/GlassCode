@@ -40,6 +40,7 @@ function createSession(
       | "sampleRecording"
       | "getAutoStopMinutes"
       | "beginOutboxSendWatch"
+      | "now"
     >
   >,
 ) {
@@ -1419,5 +1420,56 @@ describe("global voice input", () => {
     expect(draftA).toBe("raw A");
     expect(session.getSnapshot().jobs).toEqual([]);
     session.dispose();
+  });
+
+  it("enforces auto-stop against wall-clock deadline even when background JS timers are throttled", async () => {
+    vi.useFakeTimers();
+    try {
+      let wallClockMs = 1_000_000;
+      let draftText = "";
+      const { session, prepare } = createSession({
+        getAutoStopMinutes: () => 2,
+        now: () => wallClockMs,
+      });
+      prepare.mockResolvedValue({
+        locale: "en-US",
+        transcribe: async () => "dictated while throttled",
+      });
+
+      await session.start({
+        ...createVoiceInputTarget(
+          "thread-bg",
+          () => draftText,
+          (text) => {
+            draftText = text;
+          },
+          { start: 0, end: 0 },
+        ),
+        label: "Background thread",
+      });
+      expect(session.getSnapshot().autoStopWarningSeconds).toBeNull();
+
+      // Simulate Android throttling JS timers for 105s (only 15s left before 2m deadline).
+      wallClockMs += 105_000;
+      vi.advanceTimersByTime(80);
+      expect(session.getSnapshot().autoStopWarningSeconds).toBe(15);
+
+      // Simulate another stall past the 2m deadline; returning to foreground reconciles immediately.
+      wallClockMs += 20_000;
+      session.reconcileAutoStopDeadline();
+      await vi.waitFor(() => {
+        expect(draftText).toBe("dictated while throttled");
+        expect(session.getSnapshot().state.phase).toBe("idle");
+      });
+      expect(session.getSnapshot().autoStopWarningSeconds).toBeNull();
+      expect(session.getSnapshot().autoStopNotice).toEqual({
+        minutes: 2,
+        ownerKey: "thread-bg",
+        label: "Background thread",
+      });
+      session.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

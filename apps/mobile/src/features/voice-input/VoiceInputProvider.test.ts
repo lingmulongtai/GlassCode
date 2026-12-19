@@ -2,9 +2,29 @@ import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+const platformMocks = vi.hoisted(() => ({
+  os: "ios" as "ios" | "android",
+  appState: "active",
+  appStateListeners: new Set<(state: string) => void>(),
+  permissionRequest: vi.fn(async () => ({ granted: true, canAskAgain: true })),
+  permissionGet: vi.fn(async () => ({ granted: true, canAskAgain: true })),
+}));
+
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
-  AppState: { addEventListener: () => ({ remove() {} }) },
+  Platform: {
+    get OS() {
+      return platformMocks.os;
+    },
+  },
+  AppState: {
+    get currentState() {
+      return platformMocks.appState;
+    },
+    addEventListener: (_event: string, listener: (state: string) => void) => {
+      platformMocks.appStateListeners.add(listener);
+      return { remove: () => platformMocks.appStateListeners.delete(listener) };
+    },
+  },
 }));
 vi.mock("react-native-reanimated", () => ({ makeMutable: () => ({ set() {} }) }));
 vi.mock("../showcase/nativeShowcaseScene", () => ({ getNativeShowcaseScene: () => null }));
@@ -20,16 +40,36 @@ vi.mock("expo-keep-awake", () => ({
 vi.mock("expo-audio", () => ({
   AudioModule: {},
   RecordingPresets: { HIGH_QUALITY: { ios: {}, android: {} } },
-  requestRecordingPermissionsAsync: async () => ({ granted: true }),
+  getRecordingPermissionsAsync: platformMocks.permissionGet,
+  requestRecordingPermissionsAsync: platformMocks.permissionRequest,
   setAudioModeAsync: vi.fn(async () => {}),
   setIsAudioActiveAsync: async () => {},
 }));
 vi.mock("../../native/voiceRecorder", () => ({ createVoiceRecorder: vi.fn() }));
 const voiceMocks = vi.hoisted(() => ({
   getLocalVoiceTranscriber: vi.fn<() => Promise<VoiceTranscriber | null>>(async () => null),
+  backgroundSupported: false,
+  startVoiceBackgroundSession: vi.fn(async () => true),
+  updateVoiceBackgroundSession: vi.fn(async () => {}),
+  stopVoiceBackgroundSession: vi.fn(async () => {}),
+  notificationActionListeners: new Set<(event: { readonly action: "stop" | "timeout" }) => void>(),
 }));
 vi.mock("../../native/voiceTranscription", () => ({
   getLocalVoiceTranscriber: voiceMocks.getLocalVoiceTranscriber,
+  isVoiceBackgroundSessionSupported: () => voiceMocks.backgroundSupported,
+  startVoiceBackgroundSession: voiceMocks.startVoiceBackgroundSession,
+  updateVoiceBackgroundSession: voiceMocks.updateVoiceBackgroundSession,
+  stopVoiceBackgroundSession: voiceMocks.stopVoiceBackgroundSession,
+  subscribeVoiceNotificationAction: (
+    listener: (event: { readonly action: "stop" | "timeout" }) => void,
+  ) => {
+    voiceMocks.notificationActionListeners.add(listener);
+    return {
+      remove: () => {
+        voiceMocks.notificationActionListeners.delete(listener);
+      },
+    };
+  },
 }));
 vi.mock("../../state/preferences", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
@@ -79,6 +119,7 @@ vi.mock("../../state/thread-composer-error", async () => {
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
+    voiceGrantAtom: Atom.make(null),
     voiceRouteAtom: Atom.make(null),
     deviceVoiceCleanupAtom: Atom.make(null),
   };
@@ -90,9 +131,23 @@ import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { threadOutboxManager } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
-import { voiceRouteAtom } from "./voiceDestination";
+import { hasActiveVoiceBackgroundWork, setVoiceBackgroundWorkActive } from "./voiceBackgroundState";
+import { voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
 import { localVoiceTranscriberAtom, voiceInputAtom } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
+
+function emitAppState(state: string) {
+  platformMocks.appState = state;
+  for (const listener of platformMocks.appStateListeners) {
+    listener(state);
+  }
+}
+
+function emitNotificationAction(action: "stop" | "timeout") {
+  for (const listener of voiceMocks.notificationActionListeners) {
+    listener({ action });
+  }
+}
 
 it("uses the loaded microphone order when recording starts before preferences hydrate", async () => {
   const registry = AtomRegistry.make();
@@ -426,5 +481,402 @@ it("isolates per-recording postProcess closures when Recording 2 starts before R
   } finally {
     session.cancel();
     registry.dispose();
+  }
+});
+
+it("keeps Android recording and detached processing alive in background across FGS transitions and notification Stop", async () => {
+  platformMocks.os = "android";
+  platformMocks.appState = "active";
+  voiceMocks.backgroundSupported = true;
+  voiceMocks.startVoiceBackgroundSession.mockReset().mockResolvedValue(true);
+  voiceMocks.updateVoiceBackgroundSession.mockReset().mockResolvedValue(undefined);
+  voiceMocks.stopVoiceBackgroundSession.mockReset().mockResolvedValue(undefined);
+  vi.mocked(setAudioModeAsync).mockReset().mockResolvedValue(undefined);
+
+  const registry = AtomRegistry.make();
+  const callOrder: string[] = [];
+  platformMocks.permissionGet.mockImplementationOnce(async () => {
+    callOrder.push("permission");
+    return { granted: true, canAskAgain: true };
+  });
+  voiceMocks.startVoiceBackgroundSession.mockImplementationOnce(async () => {
+    callOrder.push("startFgs");
+    return true;
+  });
+  const recordSpy = vi.fn(() => {
+    callOrder.push("record");
+  });
+
+  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+    uri: "file:///android-bg.pcm",
+    prepareToRecordAsync: async () => {},
+    record: recordSpy,
+    stop: async () => {},
+    getStatus: () => ({
+      canRecord: true,
+      isRecording: true,
+      durationMillis: 1_500,
+      fileSize: 48_000,
+      mediaServicesDidReset: false,
+      url: "file:///android-bg.pcm",
+    }),
+    addListener: () => ({ remove() {} }),
+    getAvailableInputs: () => [],
+    setInput: vi.fn(),
+    release() {},
+  });
+
+  const transcribeDeferred = Promise.withResolvers<string>();
+  const transcribeEntered = Promise.withResolvers<void>();
+  const cleanupDeferred = Promise.withResolvers<string>();
+  const cleanupEntered = Promise.withResolvers<void>();
+  let emitPartial: ((text: string) => void) | undefined;
+
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<Record<string, unknown>>>,
+    AsyncResult.success({}),
+  );
+  const routeAtom = voiceRouteAtom as unknown as Atom.Writable<unknown>;
+  const grantAtom = voiceGrantAtom as unknown as Atom.Writable<unknown>;
+  registry.set(grantAtom, {
+    id: "grant-android-1",
+    destination: { kind: "environment", environmentId: "env-1" },
+  });
+  registry.set(routeAtom, {
+    transcriber: {
+      prepare: async () => ({
+        locale: "en-US",
+        start: async (_uri: string, opts: { onPartialTranscript?: (text: string) => void }) => {
+          emitPartial = opts.onPartialTranscript;
+          return null;
+        },
+        transcribe: () => {
+          transcribeEntered.resolve();
+          return transcribeDeferred.promise;
+        },
+      }),
+    },
+    captureCleanup: () => () => {
+      cleanupEntered.resolve();
+      return cleanupDeferred.promise;
+    },
+  });
+
+  const { session } = registry.get(voiceInputAtom);
+  const bgSpy = vi.spyOn(session.controller, "appMovedToBackground");
+  try {
+    let draft = "";
+    await session.start(
+      createVoiceInputTarget(
+        "env:thread-bg",
+        () => draft,
+        (text) => {
+          draft = text;
+        },
+        { start: 0, end: 0 },
+      ),
+    );
+
+    // FGS starts right after permission succeeds and before recorder.record().
+    expect(callOrder).toEqual(["permission", "startFgs", "record"]);
+    expect(voiceMocks.startVoiceBackgroundSession).toHaveBeenCalledWith({
+      phase: "recording",
+      title: "Recording voice input",
+      subtitle: null,
+      channelName: "Voice dictation",
+      stopLabel: "Stop",
+    });
+    expect(setAudioModeAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ allowsRecording: true, shouldPlayInBackground: true }),
+    );
+    expect(hasActiveVoiceBackgroundWork()).toBe(true);
+
+    // Moving to background on Android MUST NOT interrupt active dictation.
+    emitAppState("background");
+    expect(bgSpy).not.toHaveBeenCalled();
+    expect(session.getSnapshot().state.phase).toBe("recording");
+
+    // Live partial transcript updates the recording notification subtitle once.
+    emitPartial?.("hello from background");
+    expect(voiceMocks.updateVoiceBackgroundSession).toHaveBeenCalledWith({
+      phase: "recording",
+      title: "Recording voice input",
+      subtitle: "Live transcription active",
+    });
+
+    // Tapping "Stop" in the Android notification stops capture, downgrades FGS in-place to "processing"
+    // without stopping FGS, and runs transcription + post-processing cleanly in background.
+    emitNotificationAction("stop");
+    await transcribeEntered.promise;
+    expect(voiceMocks.stopVoiceBackgroundSession).not.toHaveBeenCalled();
+    expect(voiceMocks.updateVoiceBackgroundSession).toHaveBeenCalledWith({
+      phase: "processing",
+      title: "Transcribing voice input…",
+      subtitle: null,
+    });
+    expect(hasActiveVoiceBackgroundWork()).toBe(true);
+
+    transcribeDeferred.resolve("hello from background");
+    await cleanupEntered.promise;
+    expect(voiceMocks.stopVoiceBackgroundSession).not.toHaveBeenCalled();
+    expect(voiceMocks.updateVoiceBackgroundSession).toHaveBeenCalledWith({
+      phase: "processing",
+      title: "Cleaning up transcript…",
+      subtitle: null,
+    });
+
+    cleanupDeferred.resolve("Hello from background.");
+    await vi.waitFor(() => {
+      expect(draft).toBe("Hello from background.");
+      expect(voiceMocks.stopVoiceBackgroundSession).toHaveBeenCalledTimes(1);
+    });
+    expect(hasActiveVoiceBackgroundWork()).toBe(false);
+  } finally {
+    bgSpy.mockRestore();
+    session.cancel();
+    registry.set(routeAtom, null);
+    registry.set(grantAtom, null);
+    registry.dispose();
+    platformMocks.os = "ios";
+    platformMocks.appState = "active";
+    voiceMocks.backgroundSupported = false;
+  }
+});
+
+it("keeps recording and detached jobs alive across transient voiceRouteAtom reconnects, but cancels on explicit grant change", async () => {
+  platformMocks.os = "android";
+  platformMocks.appState = "active";
+  voiceMocks.backgroundSupported = true;
+  voiceMocks.startVoiceBackgroundSession.mockReset().mockResolvedValue(true);
+  voiceMocks.updateVoiceBackgroundSession.mockReset().mockResolvedValue(undefined);
+  voiceMocks.stopVoiceBackgroundSession.mockReset().mockResolvedValue(undefined);
+
+  const registry = AtomRegistry.make();
+  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+    uri: "file:///reconnect.pcm",
+    prepareToRecordAsync: async () => {},
+    record() {},
+    stop: async () => {},
+    getStatus: () => ({
+      canRecord: true,
+      isRecording: true,
+      durationMillis: 500,
+      fileSize: 16_000,
+      mediaServicesDidReset: false,
+      url: "file:///reconnect.pcm",
+    }),
+    addListener: () => ({ remove() {} }),
+    getAvailableInputs: () => [],
+    setInput: vi.fn(),
+    release() {},
+  });
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<Record<string, unknown>>>,
+    AsyncResult.success({}),
+  );
+
+  const transcribeDeferred = Promise.withResolvers<string>();
+  const transcribeEntered = Promise.withResolvers<void>();
+  const grantAtom = voiceGrantAtom as unknown as Atom.Writable<unknown>;
+  const routeAtom = voiceRouteAtom as unknown as Atom.Writable<unknown>;
+  const initialRoute = {
+    transcriber: {
+      prepare: async () => ({
+        locale: "en-US",
+        transcribe: () => {
+          transcribeEntered.resolve();
+          return transcribeDeferred.promise;
+        },
+      }),
+    },
+    captureCleanup: () => null,
+  };
+  registry.set(grantAtom, {
+    id: "grant-reconnect-1",
+    destination: { kind: "environment", environmentId: "env-1" },
+  });
+  registry.set(routeAtom, initialRoute);
+
+  const { session } = registry.get(voiceInputAtom);
+  try {
+    let draft = "";
+    await session.start(
+      createVoiceInputTarget(
+        "env:thread-reconnect",
+        () => draft,
+        (text) => {
+          draft = text;
+        },
+        { start: 0, end: 0 },
+      ),
+    );
+    expect(session.getSnapshot().state.phase).toBe("recording");
+
+    // Simulate WebSocket drop and reconnect (voiceRouteAtom changes to null then a new object,
+    // while voiceGrantAtom stays on the same grant ID).
+    registry.set(routeAtom, null);
+    registry.set(routeAtom, { ...initialRoute });
+    expect(session.getSnapshot().state.phase).toBe("recording");
+
+    // Detached job also survives transient voiceRouteAtom updates.
+    const stopPromise = session.stop();
+    await transcribeEntered.promise;
+    registry.set(routeAtom, null);
+    registry.set(routeAtom, { ...initialRoute });
+    expect(session.getSnapshot().jobs).toHaveLength(1);
+
+    transcribeDeferred.resolve("survived reconnect");
+    await stopPromise;
+    expect(draft).toBe("survived reconnect");
+
+    // Explicit grant change DOES cancel active recording.
+    await session.start(
+      createVoiceInputTarget(
+        "env:thread-reconnect",
+        () => draft,
+        (text) => {
+          draft = text;
+        },
+        { start: 0, end: 0 },
+      ),
+    );
+    expect(session.getSnapshot().state.phase).toBe("recording");
+    registry.set(grantAtom, {
+      id: "grant-reconnect-2",
+      destination: { kind: "environment", environmentId: "env-2" },
+    });
+    expect(session.getSnapshot().state.phase).toBe("idle");
+  } finally {
+    session.cancel();
+    registry.set(routeAtom, null);
+    registry.set(grantAtom, null);
+    registry.dispose();
+    platformMocks.os = "ios";
+    platformMocks.appState = "active";
+    voiceMocks.backgroundSupported = false;
+  }
+});
+
+it("still interrupts recording when iOS moves to the background", async () => {
+  platformMocks.os = "ios";
+  platformMocks.appState = "active";
+  voiceMocks.backgroundSupported = false;
+
+  const registry = AtomRegistry.make();
+  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+    uri: "file:///ios-bg.m4a",
+    prepareToRecordAsync: async () => {},
+    record() {},
+    stop: async () => {},
+    getStatus: () => ({
+      canRecord: true,
+      isRecording: true,
+      durationMillis: 500,
+      fileSize: 1000,
+      mediaServicesDidReset: false,
+      url: "file:///ios-bg.m4a",
+    }),
+    addListener: () => ({ remove() {} }),
+    getAvailableInputs: () => [],
+    setInput: vi.fn(),
+    release() {},
+  });
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<Record<string, unknown>>>,
+    AsyncResult.success({}),
+  );
+  registry.set(localVoiceTranscriberAtom, {
+    prepare: async () => ({ locale: "en-US", transcribe: async () => "ios" }),
+  });
+
+  const { session } = registry.get(voiceInputAtom);
+  const bgSpy = vi.spyOn(session.controller, "appMovedToBackground");
+  try {
+    await session.start(
+      createVoiceInputTarget("env:ios-thread", () => "", vi.fn(), { start: 0, end: 0 }),
+    );
+    expect(session.getSnapshot().state.phase).toBe("recording");
+
+    emitAppState("background");
+    expect(bgSpy).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().state.phase).toBe("error");
+  } finally {
+    bgSpy.mockRestore();
+    session.cancel();
+    registry.dispose();
+    platformMocks.appState = "active";
+  }
+});
+
+it("commits recording on Android FGS timeout and ref-counts voiceBackgroundState independently of speech-model work", async () => {
+  platformMocks.os = "android";
+  platformMocks.appState = "active";
+  voiceMocks.backgroundSupported = true;
+  voiceMocks.startVoiceBackgroundSession.mockReset().mockResolvedValue(true);
+  voiceMocks.updateVoiceBackgroundSession.mockReset().mockResolvedValue(undefined);
+  voiceMocks.stopVoiceBackgroundSession.mockReset().mockResolvedValue(undefined);
+
+  const registry = AtomRegistry.make();
+  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+    uri: "file:///timeout.pcm",
+    prepareToRecordAsync: async () => {},
+    record() {},
+    stop: async () => {},
+    getStatus: () => ({
+      canRecord: true,
+      isRecording: true,
+      durationMillis: 1_000,
+      fileSize: 32_000,
+      mediaServicesDidReset: false,
+      url: "file:///timeout.pcm",
+    }),
+    addListener: () => ({ remove() {} }),
+    getAvailableInputs: () => [],
+    setInput: vi.fn(),
+    release() {},
+  });
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<Record<string, unknown>>>,
+    AsyncResult.success({}),
+  );
+  registry.set(localVoiceTranscriberAtom, {
+    prepare: async () => ({ locale: "en-US", transcribe: async () => "saved on timeout" }),
+  });
+
+  const { session } = registry.get(voiceInputAtom);
+  try {
+    setVoiceBackgroundWorkActive("speech-model", true);
+    expect(hasActiveVoiceBackgroundWork()).toBe(true);
+
+    let draft = "";
+    await session.start(
+      createVoiceInputTarget(
+        "env:timeout-thread",
+        () => draft,
+        (text) => {
+          draft = text;
+        },
+        { start: 0, end: 0 },
+      ),
+    );
+    expect(hasActiveVoiceBackgroundWork()).toBe(true);
+
+    emitNotificationAction("timeout");
+    await vi.waitFor(() => {
+      expect(draft).toBe("saved on timeout");
+      expect(session.getSnapshot().state.phase).toBe("idle");
+    });
+
+    // Speech model download key still keeps OTA guard active until cleared.
+    expect(hasActiveVoiceBackgroundWork()).toBe(true);
+    setVoiceBackgroundWorkActive("speech-model", false);
+    expect(hasActiveVoiceBackgroundWork()).toBe(false);
+  } finally {
+    setVoiceBackgroundWorkActive("speech-model", false);
+    session.cancel();
+    registry.dispose();
+    platformMocks.os = "ios";
+    platformMocks.appState = "active";
+    voiceMocks.backgroundSupported = false;
   }
 });
