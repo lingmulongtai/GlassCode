@@ -411,8 +411,18 @@ async function defaultFlushPendingWrites(): Promise<void> {
 }
 
 async function defaultIsSafeToRestartInBackground(): Promise<boolean> {
-  const { isForegroundHandoffActive } = await import("../../lib/foreground-handoff");
-  if (isForegroundHandoffActive()) return false;
+  const [
+    { isForegroundHandoffActive },
+    { hasActiveVoiceBackgroundWork },
+    { hasActiveFileTransfers },
+  ] = await Promise.all([
+    import("../../lib/foreground-handoff"),
+    import("../voice-input/voiceBackgroundState"),
+    import("../../state/file-transfers"),
+  ]);
+  if (isForegroundHandoffActive() || hasActiveVoiceBackgroundWork() || hasActiveFileTransfers()) {
+    return false;
+  }
   return AppState.currentState === "background";
 }
 

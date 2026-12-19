@@ -603,4 +603,37 @@ describe("streaming progress and Android Downloads saving", () => {
     );
     expect(extracted.encrypted).toBe(false);
   });
+
+  it("reuses the caller transferId as native Android downloadId for direct FGS progress tracking", async () => {
+    mocks.platform = { OS: "android", Version: 35 };
+    mocks.nativeDownloadEnabled = true;
+    mocks.nativeDownload.mockImplementationOnce(
+      async (_url: string, _destUri: string, downloadId: string) => {
+        for (const listener of mocks.progressListeners) {
+          listener({ downloadId, bytesWritten: 600, totalBytes: 1200, done: false });
+          listener({ downloadId, bytesWritten: 1200, totalBytes: 1200, done: true });
+        }
+      },
+    );
+
+    const updates: FileDownloadProgress[] = [];
+    const file = await downloadAttachmentForPreview({
+      ...input,
+      signal: new AbortController().signal,
+      transferId: "fgs-transfer-42",
+      onProgress: (progress) => updates.push(progress),
+    });
+
+    expect(mocks.nativeDownload).toHaveBeenCalledWith(
+      input.url,
+      expect.stringMatching(/^file:\/\/\/cache\/.+\/report\.pdf$/),
+      "fgs-transfer-42",
+    );
+    expect(updates).toEqual([
+      { bytesWritten: 600, totalBytes: 1200, fraction: 0.5 },
+      { bytesWritten: 1200, totalBytes: 1200, fraction: 1 },
+    ]);
+    expect(mocks.progressListeners.size).toBe(0);
+    file?.dispose();
+  });
 });

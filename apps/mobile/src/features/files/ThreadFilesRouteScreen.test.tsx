@@ -6,7 +6,9 @@ import { expect, it, vi } from "vite-plus/test";
 const { harness, stub } = vi.hoisted(() => ({
   harness: {
     appBars: [] as Array<{
-      menus?: Array<{ items: Array<{ id: string; title?: string; icon?: string }> }>;
+      menus?: Array<{
+        items: Array<{ id: string; title?: string; icon?: string; onPress?: () => unknown }>;
+      }>;
     }>,
     canSaveToDownloads: false,
     metadataByteLength: undefined as number | undefined,
@@ -159,6 +161,11 @@ vi.mock("../../lib/attachmentDocument", () => ({
 }));
 vi.mock("../../lib/attachmentDownload", () => ({
   downloadAndSaveToDownloads: vi.fn(async () => ({ savedName: "file" })),
+  downloadAttachmentForPreview: vi.fn(async () => ({
+    uri: "file:///cache/file",
+    share: vi.fn(async () => {}),
+    dispose: vi.fn(),
+  })),
   downloadAndShareAttachment: vi.fn(async () => {}),
   saveLocalFileToDownloads: vi.fn(async () => ({ savedName: "file" })),
   shareLocalAttachment: vi.fn(async () => {}),
@@ -209,6 +216,12 @@ vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: stub }));
 import { ProjectReadFileError } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
+import { downloadAndSaveToDownloads } from "../../lib/attachmentDownload";
+import {
+  getFileTransfersSnapshot,
+  hasActiveFileTransfers,
+  resetFileTransfersForTest,
+} from "../../state/file-transfers";
 import { ThreadFileScreen } from "./ThreadFilesRouteScreen";
 
 function fileMenuItems(path: readonly string[]) {
@@ -337,4 +350,67 @@ it("offers Save to Downloads for regular workspace text files when supported", (
   };
   harness.decodedTextResult = { _tag: "Initial" };
   expect(fileMenuIds(["src", "index.ts"])).toContain("save-downloads");
+});
+
+it("keeps an in-flight Save to Downloads transfer alive after ThreadFileScreen unmounts", async () => {
+  resetFileTransfersForTest();
+  harness.canSaveToDownloads = true;
+  harness.metadataByteLength = 4096;
+  harness.readFileResponse = {
+    data: null,
+    error: null,
+    isSuccess: false,
+    failure: null,
+    refresh: async () => {},
+  };
+  harness.decodedTextResult = { _tag: "Initial" };
+
+  let capturedSignal: AbortSignal | undefined;
+  const downloadDeferred = Promise.withResolvers<{ readonly savedName: string }>();
+  vi.mocked(downloadAndSaveToDownloads).mockImplementationOnce((input) => {
+    capturedSignal = input.signal;
+    return downloadDeferred.promise;
+  });
+
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  harness.appBars.length = 0;
+
+  try {
+    const route = {
+      params: { environmentId: "env", threadId: "thread", path: ["decks", "Big.pptx"] },
+    };
+    const props = { route } as unknown as Parameters<typeof ThreadFileScreen>[0];
+    act(() => root.render(<ThreadFileScreen {...props} />));
+    const saveItem = harness.appBars
+      .at(-1)
+      ?.menus?.[0]?.items.find((item) => item.id === "save-downloads");
+    expect(saveItem).toBeDefined();
+
+    act(() => {
+      saveItem?.onPress?.();
+    });
+
+    await vi.waitFor(() => {
+      expect(capturedSignal).toBeDefined();
+    });
+    expect(hasActiveFileTransfers()).toBe(true);
+
+    // Navigating away unmounts ThreadFileScreen; transfer MUST NOT abort.
+    act(() => root.unmount());
+    expect(capturedSignal?.aborted).toBe(false);
+    expect(hasActiveFileTransfers()).toBe(true);
+
+    downloadDeferred.resolve({ savedName: "Big.pptx" });
+    await vi.waitFor(() => {
+      expect(hasActiveFileTransfers()).toBe(false);
+    });
+    expect(getFileTransfersSnapshot()).toEqual([
+      expect.objectContaining({ phase: "saved", savedName: "Big.pptx" }),
+    ]);
+  } finally {
+    container.remove();
+    resetFileTransfersForTest();
+  }
 });

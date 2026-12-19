@@ -12,6 +12,7 @@ vi.mock("../../native/T3LiquidGlass", () => ({
 }));
 
 import {
+  downloadVerifiedGitHubApk,
   fetchGitHubReleaseNotesForVersion,
   GLASSCODE_RELEASES_PAGE_URL,
   glassCodeReleaseByTagApiUrl,
@@ -195,5 +196,86 @@ describe("github-apk-updates", () => {
       throw new Error("offline");
     }) as unknown as typeof fetch);
     expect(offline).toEqual({ kind: "unavailable" });
+  });
+
+  it("prepares the Android FGS lease before fetching SHA256SUMS.txt", async () => {
+    const callOrder: string[] = [];
+    const prepareApkDownload = vi.fn(() => {
+      callOrder.push("prepareApkDownload");
+      return true;
+    });
+    const cancelPreparedApkDownload = vi.fn();
+    (
+      globalThis as {
+        expo?: {
+          modules?: {
+            T3LiquidGlass?: Record<string, unknown>;
+          };
+        };
+      }
+    ).expo = {
+      modules: {
+        T3LiquidGlass: {
+          prepareApkDownload,
+          cancelPreparedApkDownload,
+        },
+      },
+    };
+
+    try {
+      const expectedHex = "c".repeat(64);
+      const checksumsUrl =
+        "https://github.com/lingmulongtai/GlassCode/releases/download/v2.5.0/SHA256SUMS.txt";
+      const parsed = parseGitHubReleaseUpdate(
+        {
+          tag_name: "v2.5.0",
+          html_url: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.5.0",
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              name: "GlassCode-v2.5.0.apk",
+              browser_download_url:
+                "https://github.com/lingmulongtai/GlassCode/releases/download/v2.5.0/GlassCode-v2.5.0.apk",
+              size: 48_123_456,
+              digest: null,
+            },
+            {
+              name: "SHA256SUMS.txt",
+              browser_download_url: checksumsUrl,
+              size: 128,
+            },
+          ],
+        },
+        "2.4.0",
+      );
+      expect(parsed.kind).toBe("available");
+      if (parsed.kind !== "available") return;
+
+      await downloadVerifiedGitHubApk(parsed.update, {
+        notification: {
+          version: "2.5.0",
+          channelName: "App updates",
+          progressTitleTemplate: "Downloading GlassCode v2.5.0… {percent}%",
+        },
+        fetchImpl: (async () => {
+          callOrder.push("fetchChecksums");
+          return {
+            ok: true,
+            text: async () => `${expectedHex}  GlassCode-v2.5.0.apk\n`,
+          };
+        }) as unknown as typeof fetch,
+      });
+
+      expect(callOrder).toEqual(["prepareApkDownload", "fetchChecksums"]);
+      expect(prepareApkDownload).toHaveBeenCalledWith(
+        "2.5.0",
+        "App updates",
+        "Downloading GlassCode v2.5.0… {percent}%",
+      );
+      expect(cancelPreparedApkDownload).not.toHaveBeenCalled();
+    } finally {
+      delete (globalThis as { expo?: unknown }).expo;
+    }
   });
 });

@@ -126,6 +126,7 @@ import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRout
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installGlassCodeAutoUpdater } from "./features/updates/glasscode-auto-updater";
 import { GlassCodeUpdateSheetHost } from "./features/updates/GlassCodeUpdateSheetHost";
+import { GlobalFileTransferBannerHost } from "./components/GlobalFileTransferBannerHost";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";
@@ -493,6 +494,7 @@ function AppContent() {
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>
             <OverlayPortalHost />
+            <GlobalFileTransferBannerHost />
             <GlassCodeUpdateSheetHost />
             <Dialog.Host />
           </SafeAreaProvider>

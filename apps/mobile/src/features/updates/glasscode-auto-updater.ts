@@ -12,11 +12,13 @@ import {
 } from "../../native/T3LiquidGlass";
 import { loadPreferences, savePreferencesPatch } from "../../persistence/imperative";
 import {
+  cancelPreparedAndroidApkDownload,
   checkForGitHubApkUpdate,
   downloadVerifiedGitHubApk,
   fetchGitHubReleaseNotesForVersion,
   glassCodeReleaseTagPageUrl,
   installDownloadedGitHubApk,
+  prepareAndroidApkDownload,
   type AvailableGitHubApkUpdate,
   type GitHubReleaseNotes,
 } from "./github-apk-updates";
@@ -408,6 +410,9 @@ export function startGlassCodeUpdateDownload(
       return;
     }
 
+    const notification = buildDownloadNotificationOptions(update.version, mode);
+    prepareAndroidApkDownload(update.version, notification);
+
     setState({
       phase: "downloading",
       availableUpdate: update,
@@ -420,7 +425,7 @@ export function startGlassCodeUpdateDownload(
 
     try {
       const downloaded = await downloadVerifiedGitHubApk(update, {
-        notification: buildDownloadNotificationOptions(update.version, mode),
+        notification,
       });
       setState({
         phase: "ready",
@@ -442,6 +447,7 @@ export function startGlassCodeUpdateDownload(
         pendingInstallOnActive = false;
       }
     } catch (error) {
+      cancelPreparedAndroidApkDownload();
       pendingInstallOnActive = false;
       const message =
         error instanceof Error ? error.message : m(msg("Failed to download or verify the update."));

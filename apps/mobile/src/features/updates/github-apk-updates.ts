@@ -349,6 +349,51 @@ export async function checkForGitHubApkUpdate(
   }
 }
 
+interface T3LiquidGlassPrepareModule {
+  readonly prepareApkDownload?: (
+    versionName: string | null,
+    channelName: string | null,
+    progressTitleTemplate: string | null,
+  ) => boolean;
+  readonly cancelPreparedApkDownload?: () => void;
+}
+
+interface ExpoGlobalWithLiquidGlass {
+  readonly expo?: {
+    readonly modules?: {
+      readonly T3LiquidGlass?: T3LiquidGlassPrepareModule;
+    };
+  };
+}
+
+export function prepareAndroidApkDownload(
+  versionName: string,
+  notification?: ApkDownloadNotificationOptions | null,
+): boolean {
+  try {
+    const mod = (globalThis as ExpoGlobalWithLiquidGlass).expo?.modules?.T3LiquidGlass;
+    if (typeof mod?.prepareApkDownload !== "function") return false;
+    return Boolean(
+      mod.prepareApkDownload(
+        notification?.version ?? versionName,
+        notification?.channelName ?? null,
+        notification?.progressTitleTemplate ?? null,
+      ),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function cancelPreparedAndroidApkDownload(): void {
+  try {
+    const mod = (globalThis as ExpoGlobalWithLiquidGlass).expo?.modules?.T3LiquidGlass;
+    mod?.cancelPreparedApkDownload?.();
+  } catch {
+    // Best-effort cleanup of prepared FGS lease.
+  }
+}
+
 export async function downloadVerifiedGitHubApk(
   update: AvailableGitHubApkUpdate,
   options?: {
@@ -363,14 +408,28 @@ export async function downloadVerifiedGitHubApk(
   if (!isTrustedGlassCodeApkUrl(artifact.downloadUrl, update.tagName, artifact.assetName)) {
     throw new Error(m(msg("Refused untrusted APK download URL.")));
   }
-  const expectedSha256 = await resolveArtifactSha256(update, options?.fetchImpl ?? fetch);
-  return downloadAndroidUpdateApk({
-    url: artifact.downloadUrl,
-    fileName: artifact.assetName,
-    expectedSize: artifact.size,
-    expectedSha256,
-    notification: options?.notification,
-  });
+  // Start the Android foreground service lease immediately while still in the foreground,
+  // before awaiting the SHA256SUMS.txt network fetch.
+  prepareAndroidApkDownload(update.version, options?.notification);
+  let expectedSha256: string | null;
+  try {
+    expectedSha256 = await resolveArtifactSha256(update, options?.fetchImpl ?? fetch);
+  } catch (error) {
+    cancelPreparedAndroidApkDownload();
+    throw error;
+  }
+  try {
+    return await downloadAndroidUpdateApk({
+      url: artifact.downloadUrl,
+      fileName: artifact.assetName,
+      expectedSize: artifact.size,
+      expectedSha256,
+      notification: options?.notification,
+    });
+  } catch (error) {
+    cancelPreparedAndroidApkDownload();
+    throw error;
+  }
 }
 
 export async function installDownloadedGitHubApk(

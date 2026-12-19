@@ -3,9 +3,12 @@ package expo.modules.t3liquidglass
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import expo.modules.kotlin.functions.Coroutine
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.kotlin.functions.Queues
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 
 class T3LiquidGlassModule : Module() {
@@ -91,65 +94,84 @@ class T3LiquidGlassModule : Module() {
       GlassCodeApkUpdater.canRequestPackageInstalls(context)
     }
 
-    AsyncFunction("downloadApk") {
+    Function("prepareApkDownload") {
+      versionName: String?,
+      channelName: String?,
+      progressTitleTemplate: String?,
+      ->
+      val context = appContext.reactContext ?: return@Function false
+      GlassCodeApkDownloadService.prepareDownload(
+        context = context,
+        version = versionName,
+        channelName = channelName,
+        progressTitleTemplate = progressTitleTemplate,
+      )
+      true
+    }
+
+    Function("cancelPreparedApkDownload") {
+      val context = appContext.reactContext ?: return@Function
+      GlassCodeApkDownloadService.cancelPreparedDownload(context)
+    }
+
+    AsyncFunction("downloadApk").Coroutine {
       url: String,
       fileName: String,
       expectedSize: Double,
       expectedSha256: String?,
       notificationOptions: Map<String, String>?,
       ->
-      val context = appContext.reactContext ?: error("The app is not active.")
-      val activeActivity =
-        appContext.currentActivity?.takeIf { !it.isFinishing && !it.isDestroyed }
-      val sessionId = GlassCodeApkDownloadService.startDownload(
-        context = context,
-        version = notificationOptions?.get("version"),
-        channelName = notificationOptions?.get("channelName"),
-        progressTitleTemplate = notificationOptions?.get("progressTitleTemplate"),
-        hasActiveActivity = activeActivity != null,
-      )
-      val result = try {
-        GlassCodeApkUpdater.downloadApk(
+      withContext(Dispatchers.IO) {
+        val context = appContext.reactContext ?: error("The app is not active.")
+        val sessionId = GlassCodeApkDownloadService.startDownload(
           context = context,
-          url = url,
-          fileName = fileName,
-          expectedSize = expectedSize.toLong().coerceAtLeast(0L),
-          expectedSha256 = expectedSha256,
-        ) { bytesWritten, totalBytes, progress ->
-          GlassCodeApkDownloadService.updateProgress(
+          version = notificationOptions?.get("version"),
+          channelName = notificationOptions?.get("channelName"),
+          progressTitleTemplate = notificationOptions?.get("progressTitleTemplate"),
+        )
+        val result = try {
+          GlassCodeApkUpdater.downloadApk(
             context = context,
-            sessionId = sessionId,
-            progress = progress,
-            totalBytes = totalBytes,
-          )
-          sendEvent(
-            "onApkDownloadProgress",
-            mapOf(
-              "bytesWritten" to bytesWritten.toDouble(),
-              "totalBytes" to totalBytes.toDouble(),
-              "progress" to progress,
-            ),
-          )
+            url = url,
+            fileName = fileName,
+            expectedSize = expectedSize.toLong().coerceAtLeast(0L),
+            expectedSha256 = expectedSha256,
+          ) { bytesWritten, totalBytes, progress ->
+            GlassCodeApkDownloadService.updateProgress(
+              context = context,
+              sessionId = sessionId,
+              progress = progress,
+              totalBytes = totalBytes,
+            )
+            sendEvent(
+              "onApkDownloadProgress",
+              mapOf(
+                "bytesWritten" to bytesWritten.toDouble(),
+                "totalBytes" to totalBytes.toDouble(),
+                "progress" to progress,
+              ),
+            )
+          }
+        } catch (error: Throwable) {
+          GlassCodeApkDownloadService.failDownload(context, sessionId)
+          throw error
         }
-      } catch (error: Throwable) {
-        GlassCodeApkDownloadService.failDownload(context, sessionId)
-        throw error
+        val inBackground = !GlassCodeApkDownloadService.isAppInForeground()
+        GlassCodeApkDownloadService.finishDownload(
+          context = context,
+          sessionId = sessionId,
+          showReadyNotification = inBackground,
+          readyTitle = notificationOptions?.get("readyTitle"),
+          readyBody = notificationOptions?.get("readyBody"),
+        )
+        mapOf(
+          "filePath" to result.filePath,
+          "fileUri" to result.fileUri,
+          "sha256" to result.sha256,
+          "bytes" to result.bytes.toDouble(),
+          "cached" to result.cached,
+        )
       }
-      val inBackground = !GlassCodeApkDownloadService.isAppInForeground(context)
-      GlassCodeApkDownloadService.finishDownload(
-        context = context,
-        sessionId = sessionId,
-        showReadyNotification = inBackground,
-        readyTitle = notificationOptions?.get("readyTitle"),
-        readyBody = notificationOptions?.get("readyBody"),
-      )
-      mapOf(
-        "filePath" to result.filePath,
-        "fileUri" to result.fileUri,
-        "sha256" to result.sha256,
-        "bytes" to result.bytes.toDouble(),
-        "cached" to result.cached,
-      )
     }
 
     AsyncFunction("installApk") { filePathOrUri: String ->

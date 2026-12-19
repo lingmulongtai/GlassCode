@@ -1,6 +1,3 @@
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import * as Dialog from "../components/ui/Dialog";
 import type { MediaActionsSource } from "../lib/mediaActionsSource";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT } from "gt-react-native";
@@ -17,21 +14,16 @@ import {
 } from "@t3tools/contracts";
 import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import { AsyncResult } from "effect/reactivity";
-import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState } from "react";
 
 import { useRefreshAssetUrl } from "./assets";
 import { appAtomRegistry } from "./atom-registry";
+import { startSaveImageToLibrary, startShareFile, useFileTransferForKey } from "./file-transfers";
 import { useEnvironmentQuery } from "./query";
 import { environmentSession } from "./session";
-import {
-  downloadAndShareAttachment,
-  downloadAttachmentForPreview,
-  shareLocalAttachment,
-} from "../lib/attachmentDownload";
+import { downloadAttachmentForPreview } from "../lib/attachmentDownload";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
-import { canSaveImageToLibrary, saveImageToLibrary } from "../lib/saveImageToLibrary";
+import { canSaveImageToLibrary } from "../lib/saveImageToLibrary";
 
 function allowsHostMedia(session: SessionGrantInput | null) {
   return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
@@ -43,11 +35,14 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
   return result._tag !== "Failure" && allowsHostMedia(AsyncResult.getOrElse(result, () => null));
 }
 
-export function useMediaActions(
-  source: MediaActionsSource | undefined,
-  onOpenFile?: () => void,
-  options?: { readonly getSaveImageSignal: () => AbortSignal },
-) {
+function mediaTransferKey(source: MediaActionsSource | undefined): string | null {
+  if (!source) return null;
+  if ("attachment" in source) return `media-attachment:${source.attachment.id}`;
+  if ("uri" in source) return `media-uri:${source.uri}:${source.name}`;
+  return `media-resource:${source.environmentId}:${JSON.stringify(source.resource)}`;
+}
+
+export function useMediaActions(source: MediaActionsSource | undefined, onOpenFile?: () => void) {
   const navigation = useNavigation();
   const gt = useGT();
   const hostEnvironmentId =
@@ -66,39 +61,20 @@ export function useMediaActions(
     source && "environmentId" in source ? source.environmentId : null,
     source && "resource" in source ? source.resource : null,
   );
-  const controller = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState<"share" | "save-image" | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
-  useEffect(() => () => controller.current?.abort(), []);
+  const fileKey = mediaTransferKey(source);
+  const activeTransfer = useFileTransferForKey(fileKey);
+  const busy: "share" | "save-image" | null =
+    activeTransfer?.phase === "running"
+      ? activeTransfer.kind === "saving-image"
+        ? "save-image"
+        : activeTransfer.kind === "sharing"
+          ? "share"
+          : null
+      : null;
 
-  const run = (
-    kind: "share" | "save-image",
-    task: (source: MediaActionsSource, signal: AbortSignal) => Promise<void>,
-  ) => {
-    if (!source || controller.current || !canReadHostMedia(hostEnvironmentId)) return;
-    const request = new AbortController();
-    controller.current = request;
-    setBusy(kind);
-    const signal = kind === "save-image" && options ? options.getSaveImageSignal() : request.signal;
-    return task(source, signal)
-      .catch((error: unknown) => {
-        if (!signal.aborted) {
-          Dialog.alert(
-            kind === "share" ? m(msg("Could not share file")) : m(msg("Could not save image")),
-            errorDisplayMessage(error, m) ?? m(msg("Try again.")),
-          );
-        }
-      })
-      .finally(() => {
-        if (controller.current === request) {
-          controller.current = null;
-          if (!request.signal.aborted) setBusy(null);
-        }
-      });
-  };
-
-  const hostUri = async (source: MediaActionsSource, signal: AbortSignal) => {
-    const uri = "uri" in source ? normalizeNativeMarkdownUrl(source.uri) : await refresh();
+  const hostUri = async (mediaSource: MediaActionsSource, signal: AbortSignal) => {
+    const uri =
+      "uri" in mediaSource ? normalizeNativeMarkdownUrl(mediaSource.uri) : await refresh();
     if (signal.aborted || !canReadHostMedia(hostEnvironmentId)) return null;
     if (uri === null) {
       throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
@@ -106,51 +82,48 @@ export function useMediaActions(
     return uri;
   };
 
-  const share = () =>
-    run("share", async (source, signal) => {
-      if ("attachment" in source) {
-        const preview = await loadLocalAttachmentPreview(source.attachment, signal);
-        if (!preview) return;
-        const shared = await settlePromise(() => preview.share(signal, source.sourceIdentifier));
-        preview.dispose();
-        if (AsyncResult.isFailure(shared)) throw squashAtomCommandFailure(shared);
-        return;
-      }
-      const uri = await hostUri(source, signal);
-      if (uri === null) return;
-      const input = {
-        attachment: { name: source.name, mimeType: source.mimeType },
-        signal,
+  const share = () => {
+    if (!source || fileKey === null || !canReadHostMedia(hostEnvironmentId)) return;
+    if ("attachment" in source) {
+      return startShareFile({
+        fileKey,
+        fileName: source.name,
+        mimeType: source.mimeType,
         sourceIdentifier: source.sourceIdentifier,
-      };
-      if (/^(file|content):/i.test(uri)) await shareLocalAttachment({ ...input, uri });
-      else await downloadAndShareAttachment({ ...input, url: uri });
-    });
-
-  const localImageFile = async (source: MediaActionsSource, signal: AbortSignal) => {
-    if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
-    const uri = await hostUri(source, signal);
-    if (uri === null) return null;
-    if (/^(file|content):/i.test(uri)) return { uri, dispose: () => {} };
-    return downloadAttachmentForPreview({
-      url: uri,
-      attachment: { name: source.name, mimeType: source.mimeType },
-      signal,
+        loadLocalPreview: (signal) => loadLocalAttachmentPreview(source.attachment, signal),
+      });
+    }
+    return startShareFile({
+      fileKey,
+      fileName: source.name,
+      mimeType: source.mimeType,
+      sourceIdentifier: source.sourceIdentifier,
+      resolveUrl: (signal) => hostUri(source, signal),
+      silentOnNullUrl: true,
     });
   };
 
-  const saveImage = () =>
-    run("save-image", async (source, signal) => {
-      const file = await localImageFile(source, signal);
-      if (!file) return;
-      const saved = signal.aborted
-        ? null
-        : await settlePromise(() => saveImageToLibrary(file.uri, source.mimeType, source.name));
-      file.dispose();
-      if (saved === null) return;
-      if (AsyncResult.isFailure(saved)) throw squashAtomCommandFailure(saved);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  const saveImage = () => {
+    if (!source || fileKey === null || !canReadHostMedia(hostEnvironmentId)) return;
+    return startSaveImageToLibrary({
+      fileKey,
+      fileName: source.name,
+      mimeType: source.mimeType,
+      loadLocalFile: async (signal, transferId, onProgress) => {
+        if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
+        const uri = await hostUri(source, signal);
+        if (uri === null) return null;
+        if (/^(file|content):/i.test(uri)) return { uri, dispose: () => {} };
+        return downloadAttachmentForPreview({
+          url: uri,
+          attachment: { name: source.name, mimeType: source.mimeType },
+          signal,
+          transferId,
+          onProgress,
+        });
+      },
     });
+  };
 
   const reference = source?.reference;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;

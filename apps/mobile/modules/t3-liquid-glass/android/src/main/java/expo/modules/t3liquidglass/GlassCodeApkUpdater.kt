@@ -14,10 +14,12 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class DownloadedApkResult(
   val filePath: String,
@@ -27,20 +29,44 @@ data class DownloadedApkResult(
   val cached: Boolean,
 )
 
+private class NonRetryableApkDownloadException(message: String) : IOException(message)
+
+private class ApkDownloadCancelledException : IOException("APK download cancelled.")
+
 /**
- * Handles background HTTPS APK downloads with streaming SHA-256 verification, cache reuse,
- * and Android PackageInstaller installation (with UPDATE_PACKAGES_WITHOUT_USER_ACTION on API 31+).
+ * Handles background HTTPS APK downloads with HTTP Range resume, SHA-256 verification, cache
+ * reuse, and Android PackageInstaller installation (with UPDATE_PACKAGES_WITHOUT_USER_ACTION on
+ * API 31+).
  */
 object GlassCodeApkUpdater {
   private const val UPDATES_SUBDIR = "glasscode-updates"
   private const val TRUSTED_PREFIX = "/lingmulongtai/GlassCode/releases/download/"
   private const val MAX_APK_BYTES = 250L * 1024L * 1024L
   private const val MAX_REDIRECTS = 5
+  private const val MAX_TRANSIENT_RETRIES = 2
+  private const val RETRY_BACKOFF_MS = 300L
+  private const val HTTP_RANGE_NOT_SATISFIABLE = 416
   private const val CONNECT_TIMEOUT_MS = 20_000
   private const val READ_TIMEOUT_MS = 60_000
   private const val PROGRESS_EMIT_INTERVAL_MS = 120L
   private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
+  private val CONTENT_RANGE_REGEX =
+    Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$", RegexOption.IGNORE_CASE)
   private val downloadLock = Any()
+
+  private val activeCancelFlag = AtomicBoolean(false)
+
+  @Volatile
+  private var activeConnection: HttpURLConnection? = null
+
+  fun cancelActiveDownload() {
+    activeCancelFlag.set(true)
+    val connection = activeConnection ?: return
+    Thread({ runCatching { connection.disconnect() } }, "glasscode-apk-cancel").apply {
+      isDaemon = true
+      start()
+    }
+  }
 
   fun isTrustedDownloadUrl(rawUrl: String): Boolean = runCatching {
     val uri = URI(rawUrl.trim())
@@ -86,6 +112,35 @@ object GlassCodeApkUpdater {
     context.startActivity(intent)
   }
 
+  private data class OpenedApkConnection(
+    val connection: HttpURLConnection,
+    val status: Int,
+  )
+
+  private data class ParsedApkContentRange(
+    val start: Long,
+    val end: Long,
+    val total: Long?,
+  )
+
+  private fun parseContentRange(header: String?): ParsedApkContentRange? {
+    if (header.isNullOrBlank()) return null
+    val match = CONTENT_RANGE_REGEX.matchEntire(header.trim()) ?: return null
+    val start = match.groupValues[1].toLongOrNull() ?: return null
+    val end = match.groupValues[2].toLongOrNull() ?: return null
+    val totalRaw = match.groupValues[3]
+    val total = if (totalRaw == "*") null else totalRaw.toLongOrNull() ?: return null
+    if (start < 0L || end < start) return null
+    if (total != null && end >= total) return null
+    return ParsedApkContentRange(start = start, end = end, total = total)
+  }
+
+  private fun checkNotCancelled() {
+    if (activeCancelFlag.get()) {
+      throw ApkDownloadCancelledException()
+    }
+  }
+
   fun downloadApk(
     context: Context,
     url: String,
@@ -100,6 +155,7 @@ object GlassCodeApkUpdater {
     val safeName = sanitizeApkFileName(fileName)
 
     synchronized(downloadLock) {
+      activeCancelFlag.set(false)
       val updatesDir = File(context.cacheDir, UPDATES_SUBDIR).apply { mkdirs() }
       val finalFile = File(updatesDir, safeName)
 
@@ -124,43 +180,163 @@ object GlassCodeApkUpdater {
       val partFile = File(updatesDir, "$safeName.part")
       if (partFile.exists()) partFile.delete()
 
-      val connection = openFollowingHttpsRedirects(url)
+      var connection: HttpURLConnection? = null
       try {
-        val contentLength = connection.contentLengthLong.takeIf { it > 0L } ?: expectedSize.coerceAtLeast(0L)
-        if (contentLength > MAX_APK_BYTES) {
-          error("Downloaded APK exceeds maximum supported size.")
-        }
-
-        val digest = MessageDigest.getInstance("SHA-256")
+        var knownTotalBytes = expectedSize.coerceAtLeast(0L)
         var totalWritten = 0L
         var lastEmitMs = 0L
-        onProgress(0L, contentLength, 0.0)
+        var emittedInitialProgress = false
+        var usedRetryOrResume = false
+        var streamingDigest: MessageDigest? = null
 
-        BufferedInputStream(connection.inputStream).use { input ->
-          FileOutputStream(partFile).use { output ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-              val read = input.read(buffer)
-              if (read < 0) break
-              if (read == 0) continue
-              totalWritten += read
-              if (totalWritten > MAX_APK_BYTES) {
-                error("Downloaded APK exceeded maximum supported size.")
+        for (attempt in 0..MAX_TRANSIENT_RETRIES) {
+          checkNotCancelled()
+          val existingBytes = if (attempt > 0 && partFile.isFile) partFile.length() else 0L
+
+          try {
+            var opened = openFollowingHttpsRedirects(url, rangeStart = existingBytes)
+            if (existingBytes > 0L && opened.status == HTTP_RANGE_NOT_SATISFIABLE) {
+              runCatching { opened.connection.disconnect() }
+              activeConnection = null
+              runCatching { partFile.delete() }
+              opened = openFollowingHttpsRedirects(url, rangeStart = 0L)
+            }
+
+            connection = opened.connection
+            checkNotCancelled()
+
+            val status = opened.status
+            val responseLength = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
+            val appendToPart: Boolean
+
+            if (existingBytes > 0L && status == HttpURLConnection.HTTP_PARTIAL) {
+              val parsedRange = parseContentRange(connection.getHeaderField("Content-Range"))
+              when {
+                parsedRange != null && parsedRange.start == existingBytes -> {
+                  appendToPart = true
+                  totalWritten = existingBytes
+                  knownTotalBytes = parsedRange.total
+                    ?: if (responseLength > 0L) existingBytes + responseLength else knownTotalBytes
+                }
+                parsedRange == null -> {
+                  appendToPart = true
+                  totalWritten = existingBytes
+                  if (responseLength > 0L) {
+                    knownTotalBytes = existingBytes + responseLength
+                  }
+                }
+                parsedRange.start == 0L -> {
+                  appendToPart = false
+                  totalWritten = 0L
+                  knownTotalBytes = parsedRange.total
+                    ?: responseLength.takeIf { it > 0L }
+                    ?: expectedSize.coerceAtLeast(0L)
+                }
+                else -> {
+                  throw IOException(
+                    "Unexpected APK Content-Range start ${parsedRange.start} (expected $existingBytes).",
+                  )
+                }
               }
-              output.write(buffer, 0, read)
-              digest.update(buffer, 0, read)
-              val now = SystemClock.uptimeMillis()
-              if (now - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS) {
-                lastEmitMs = now
-                val progress =
-                  if (contentLength > 0L) (totalWritten.toDouble() / contentLength.toDouble()).coerceIn(0.0, 0.99)
-                  else 0.0
-                onProgress(totalWritten, contentLength, progress)
+            } else {
+              appendToPart = false
+              totalWritten = 0L
+              knownTotalBytes =
+                responseLength.takeIf { it > 0L } ?: expectedSize.coerceAtLeast(0L)
+            }
+
+            if (knownTotalBytes > MAX_APK_BYTES) {
+              throw NonRetryableApkDownloadException("Downloaded APK exceeds maximum supported size.")
+            }
+
+            if (attempt > 0 || appendToPart) {
+              usedRetryOrResume = true
+              streamingDigest = null
+            } else {
+              streamingDigest = MessageDigest.getInstance("SHA-256")
+            }
+
+            if (!emittedInitialProgress) {
+              emittedInitialProgress = true
+              onProgress(0L, knownTotalBytes, 0.0)
+            }
+
+            var bytesThisAttempt = 0L
+            BufferedInputStream(connection.inputStream).use { input ->
+              FileOutputStream(partFile, appendToPart).use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                  checkNotCancelled()
+                  val read = try {
+                    input.read(buffer)
+                  } catch (error: IOException) {
+                    if (activeCancelFlag.get()) {
+                      throw ApkDownloadCancelledException()
+                    }
+                    throw error
+                  }
+                  if (read < 0) break
+                  if (read == 0) continue
+                  checkNotCancelled()
+                  totalWritten += read
+                  bytesThisAttempt += read
+                  if (totalWritten > MAX_APK_BYTES) {
+                    throw NonRetryableApkDownloadException(
+                      "Downloaded APK exceeded maximum supported size.",
+                    )
+                  }
+                  output.write(buffer, 0, read)
+                  streamingDigest?.update(buffer, 0, read)
+                  val now = SystemClock.uptimeMillis()
+                  if (now - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS) {
+                    lastEmitMs = now
+                    val progress =
+                      if (knownTotalBytes > 0L) {
+                        (totalWritten.toDouble() / knownTotalBytes.toDouble()).coerceIn(0.0, 0.99)
+                      } else {
+                        0.0
+                      }
+                    onProgress(totalWritten, knownTotalBytes, progress)
+                  }
+                }
+                output.flush()
+                runCatching { output.fd.sync() }
               }
             }
-            output.fd.sync()
+
+            checkNotCancelled()
+
+            if (responseLength > 0L && bytesThisAttempt < responseLength) {
+              throw IOException(
+                "APK download stream interrupted prematurely ($bytesThisAttempt of $responseLength bytes).",
+              )
+            }
+            if (knownTotalBytes > 0L && totalWritten < knownTotalBytes) {
+              throw IOException(
+                "APK download ended prematurely ($totalWritten of $knownTotalBytes bytes).",
+              )
+            }
+
+            runCatching { connection.disconnect() }
+            connection = null
+            activeConnection = null
+            break
+          } catch (error: IOException) {
+            runCatching { connection?.disconnect() }
+            connection = null
+            activeConnection = null
+
+            if (activeCancelFlag.get() || error is ApkDownloadCancelledException) {
+              throw ApkDownloadCancelledException()
+            }
+            if (error is NonRetryableApkDownloadException || attempt >= MAX_TRANSIENT_RETRIES) {
+              throw error
+            }
+            sleepCancelable(RETRY_BACKOFF_MS * (attempt + 1))
           }
         }
+
+        checkNotCancelled()
 
         if (totalWritten <= 0L) {
           partFile.delete()
@@ -170,7 +346,12 @@ object GlassCodeApkUpdater {
           partFile.delete()
           error("Downloaded APK size did not match GitHub Release metadata.")
         }
-        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+        val digest = streamingDigest
+        val actualSha = if (!usedRetryOrResume && digest != null) {
+          digest.digest().joinToString("") { "%02x".format(it) }
+        } else {
+          computeFileSha256(partFile)
+        }
         if (normalizedExpectedSha != null && actualSha != normalizedExpectedSha) {
           partFile.delete()
           error("Downloaded APK SHA-256 checksum mismatch.")
@@ -192,10 +373,11 @@ object GlassCodeApkUpdater {
           cached = false,
         )
       } catch (error: Throwable) {
-        partFile.delete()
+        runCatching { partFile.delete() }
         throw error
       } finally {
-        connection.disconnect()
+        runCatching { connection?.disconnect() }
+        activeConnection = null
       }
     }
   }
@@ -321,9 +503,13 @@ object GlassCodeApkUpdater {
     }
   }
 
-  private fun openFollowingHttpsRedirects(initialUrl: String): HttpURLConnection {
+  private fun openFollowingHttpsRedirects(
+    initialUrl: String,
+    rangeStart: Long = 0L,
+  ): OpenedApkConnection {
     var currentUrl = initialUrl
     for (hop in 0..MAX_REDIRECTS) {
+      checkNotCancelled()
       val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
         instanceFollowRedirects = false
         connectTimeout = CONNECT_TIMEOUT_MS
@@ -331,24 +517,63 @@ object GlassCodeApkUpdater {
         requestMethod = "GET"
         setRequestProperty("Accept", "application/octet-stream")
         setRequestProperty("User-Agent", "GlassCode-Android-Updater")
+        if (rangeStart > 0L) {
+          setRequestProperty("Range", "bytes=$rangeStart-")
+        }
       }
-      val status = connection.responseCode
+      activeConnection = connection
+      if (activeCancelFlag.get()) {
+        runCatching { connection.disconnect() }
+        activeConnection = null
+        throw ApkDownloadCancelledException()
+      }
+      val status = try {
+        connection.responseCode
+      } catch (error: IOException) {
+        runCatching { connection.disconnect() }
+        activeConnection = null
+        if (activeCancelFlag.get()) {
+          throw ApkDownloadCancelledException()
+        }
+        throw error
+      }
       if (status in 300..399) {
         val location = connection.getHeaderField("Location")
         connection.disconnect()
+        activeConnection = null
         require(!location.isNullOrBlank()) { "Redirect response missing Location header." }
         val resolved = URL(URL(currentUrl), location).toString()
         require(isAllowedRedirectUrl(resolved)) { "Refused non-HTTPS APK redirect." }
         currentUrl = resolved
         continue
       }
-      if (status != HttpURLConnection.HTTP_OK) {
-        connection.disconnect()
-        error("GitHub APK download failed (HTTP $status).")
+      if (status == HTTP_RANGE_NOT_SATISFIABLE && rangeStart > 0L) {
+        return OpenedApkConnection(connection, status)
       }
-      return connection
+      if (status != HttpURLConnection.HTTP_OK && status != HttpURLConnection.HTTP_PARTIAL) {
+        connection.disconnect()
+        activeConnection = null
+        throw NonRetryableApkDownloadException("GitHub APK download failed (HTTP $status).")
+      }
+      return OpenedApkConnection(connection, status)
     }
-    error("Too many redirects while downloading APK.")
+    throw NonRetryableApkDownloadException("Too many redirects while downloading APK.")
+  }
+
+  private fun sleepCancelable(durationMs: Long) {
+    if (durationMs <= 0L) return
+    val deadline = System.nanoTime() + durationMs * 1_000_000L
+    while (System.nanoTime() < deadline) {
+      checkNotCancelled()
+      val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).coerceIn(1L, 25L)
+      try {
+        Thread.sleep(remainingMs)
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        checkNotCancelled()
+        return
+      }
+    }
   }
 
   private fun computeFileSha256(file: File): String {

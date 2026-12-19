@@ -12,6 +12,8 @@ import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
@@ -368,6 +370,173 @@ class T3FileTransferAndPptxTest {
     val sanitizedLong = T3AndroidDownloads.sanitizeDownloadFileName(longName)
     assertTrue(sanitizedLong.endsWith(".pptx"))
     assertTrue(sanitizedLong.toByteArray(StandardCharsets.UTF_8).size <= 255)
+  }
+
+  @Test
+  fun parsesContentRangeHeadersStrictly() {
+    assertEquals(
+      ParsedContentRange(start = 1024L, end = 4095L, total = 4096L),
+      parseContentRange("bytes 1024-4095/4096"),
+    )
+    assertEquals(
+      ParsedContentRange(start = 0L, end = 99L, total = null),
+      parseContentRange("BYTES 0-99/*"),
+    )
+    assertNull(parseContentRange(null))
+    assertNull(parseContentRange(""))
+    assertNull(parseContentRange("bytes 500-400/1000"))
+    assertNull(parseContentRange("bytes 0-1000/1000"))
+    assertNull(parseContentRange("items 0-10/20"))
+  }
+
+  @Test
+  fun resumesHttpDownloadWithRange206AndFallsBackCleanlyOn200AndCleansPartOnFinalError() {
+    val tempRoot = Files.createTempDirectory("t3-download-resume-test").toFile()
+    val payload = ByteArray(256 * 1024) { index -> ((index * 31 + 7) % 251).toByte() }
+    val splitOffset = 100 * 1024
+    val resumeRequests = AtomicInteger(0)
+    val fallbackRequests = AtomicInteger(0)
+    val failRequests = AtomicInteger(0)
+    val recordedRangeHeaders = CopyOnWriteArrayList<String?>()
+    val serverStopped = AtomicBoolean(false)
+    val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+
+    val acceptThread = Thread {
+      while (!serverStopped.get()) {
+        val socket = try {
+          serverSocket.accept()
+        } catch (_: Exception) {
+          break
+        }
+        Thread {
+          socket.use { client ->
+            try {
+              val reader = BufferedReader(InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII))
+              val requestLine = reader.readLine() ?: return@use
+              var rangeHeader: String? = null
+              while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+                if (line.startsWith("Range:", ignoreCase = true)) {
+                  rangeHeader = line.substringAfter(':').trim()
+                }
+              }
+              val path = requestLine.split(" ").getOrNull(1) ?: "/"
+              val out = client.getOutputStream()
+              when (path) {
+                "/resume-206" -> {
+                  val attempt = resumeRequests.incrementAndGet()
+                  recordedRangeHeaders.add(rangeHeader)
+                  if (attempt == 1) {
+                    out.write(
+                      "HTTP/1.1 200 OK\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n"
+                        .toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    out.write(payload, 0, splitOffset)
+                    out.flush()
+                  } else {
+                    val start = rangeHeader?.removePrefix("bytes=")?.substringBefore('-')?.toIntOrNull() ?: 0
+                    val remaining = payload.size - start
+                    out.write(
+                      ("HTTP/1.1 206 Partial Content\r\n" +
+                        "Content-Range: bytes $start-${payload.size - 1}/${payload.size}\r\n" +
+                        "Content-Length: $remaining\r\n" +
+                        "Connection: close\r\n\r\n")
+                        .toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    out.write(payload, start, remaining)
+                    out.flush()
+                  }
+                }
+                "/fallback-200" -> {
+                  val attempt = fallbackRequests.incrementAndGet()
+                  if (attempt == 1) {
+                    out.write(
+                      "HTTP/1.1 200 OK\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n"
+                        .toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    out.write(payload, 0, splitOffset)
+                    out.flush()
+                  } else {
+                    out.write(
+                      "HTTP/1.1 200 OK\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n"
+                        .toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    out.write(payload)
+                    out.flush()
+                  }
+                }
+                "/always-truncates" -> {
+                  failRequests.incrementAndGet()
+                  out.write(
+                    "HTTP/1.1 200 OK\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n"
+                      .toByteArray(StandardCharsets.US_ASCII),
+                  )
+                  out.write(payload, 0, 16 * 1024)
+                  out.flush()
+                }
+              }
+            } catch (_: Exception) {
+              // Ignore expected socket closure errors.
+            }
+          }
+        }.start()
+      }
+    }
+
+    try {
+      acceptThread.isDaemon = true
+      acceptThread.start()
+      val port = serverSocket.localPort
+      val manager = T3FileDownloadManager(maxTransientRetries = 2, retryBackoffMs = 10L)
+
+      val resumedFile = File(tempRoot, "resumed.bin")
+      val resumeProgress = ArrayList<Triple<Long, Long, Boolean>>()
+      manager.downloadFile(
+        url = "http://127.0.0.1:$port/resume-206",
+        destinationUri = resumedFile.toURI().toString(),
+        downloadId = "dl-resume",
+      ) { written, total, done ->
+        resumeProgress.add(Triple(written, total, done))
+      }
+
+      assertEquals(2, resumeRequests.get())
+      assertEquals(listOf(null, "bytes=$splitOffset-"), recordedRangeHeaders)
+      assertArrayEquals(payload, resumedFile.readBytes())
+      assertFalse(File(tempRoot, "resumed.bin.part").exists())
+      assertEquals(Triple(payload.size.toLong(), payload.size.toLong(), true), resumeProgress.last())
+
+      val fallbackFile = File(tempRoot, "fallback.bin")
+      manager.downloadFile(
+        url = "http://127.0.0.1:$port/fallback-200",
+        destinationUri = fallbackFile.toURI().toString(),
+        downloadId = "dl-fallback",
+      ) { _, _, _ -> }
+
+      assertEquals(2, fallbackRequests.get())
+      assertArrayEquals(payload, fallbackFile.readBytes())
+      assertFalse(File(tempRoot, "fallback.bin.part").exists())
+
+      val failedFile = File(tempRoot, "failed.bin")
+      try {
+        manager.downloadFile(
+          url = "http://127.0.0.1:$port/always-truncates",
+          destinationUri = failedFile.toURI().toString(),
+          downloadId = "dl-fail",
+        ) { _, _, _ -> }
+        fail("Expected download to fail after exhausting transient retries.")
+      } catch (_: Exception) {
+        // Expected.
+      }
+      assertEquals(3, failRequests.get())
+      assertFalse(failedFile.exists())
+      assertFalse(File(tempRoot, "failed.bin.part").exists())
+    } finally {
+      serverStopped.set(true)
+      runCatching { serverSocket.close() }
+      acceptThread.join(2000)
+      tempRoot.deleteRecursively()
+    }
   }
 
   private fun writeZip(target: File, entries: List<Pair<String, ByteArray>>) {

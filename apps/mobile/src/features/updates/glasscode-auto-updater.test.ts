@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => {
     downloadVerifiedGitHubApk: vi.fn(),
     fetchGitHubReleaseNotesForVersion: vi.fn(),
     installDownloadedGitHubApk: vi.fn(),
+    prepareAndroidApkDownload: vi.fn(() => true),
+    cancelPreparedAndroidApkDownload: vi.fn(),
     canRequestAndroidPackageInstalls: vi.fn(() => true),
     loadPreferences: vi.fn(async () => storedPreferences),
     savePreferencesPatch: vi.fn(async (patch: StoredUpdatePreferences) => {
@@ -75,12 +77,14 @@ vi.mock("../../persistence/imperative", () => ({
 }));
 
 vi.mock("./github-apk-updates", () => ({
+  cancelPreparedAndroidApkDownload: mocks.cancelPreparedAndroidApkDownload,
   checkForGitHubApkUpdate: mocks.checkForGitHubApkUpdate,
   downloadVerifiedGitHubApk: mocks.downloadVerifiedGitHubApk,
   fetchGitHubReleaseNotesForVersion: mocks.fetchGitHubReleaseNotesForVersion,
   glassCodeReleaseTagPageUrl: (version: string) =>
     `https://github.com/lingmulongtai/GlassCode/releases/tag/v${version}`,
   installDownloadedGitHubApk: mocks.installDownloadedGitHubApk,
+  prepareAndroidApkDownload: mocks.prepareAndroidApkDownload,
 }));
 
 import type { AvailableGitHubApkUpdate } from "./github-apk-updates";
@@ -355,6 +359,11 @@ describe("glasscode-auto-updater", () => {
     expect(failedState.phase).toBe("error");
     expect(failedState.errorMessage).toBe("Network dropped");
     expect(failedState.availableUpdate?.version).toBe("2.5.0");
+    expect(mocks.prepareAndroidApkDownload).toHaveBeenCalledWith(
+      "2.5.0",
+      expect.objectContaining({ version: "2.5.0" }),
+    );
+    expect(mocks.cancelPreparedAndroidApkDownload).toHaveBeenCalledTimes(1);
     expect(mocks.installDownloadedGitHubApk).not.toHaveBeenCalled();
   });
 

@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
 
 import * as Dialog from "./Dialog";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Modal, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -148,12 +148,9 @@ function ImagePreviewHeaderWithActions(props: {
   readonly topInset: number;
   readonly onClose: () => void;
   readonly onOpenFile: () => void;
-  readonly getSaveImageSignal: () => AbortSignal;
 }) {
   const gt = useGT();
-  const mediaActions = useMediaActions(props.actionsSource, props.onOpenFile, {
-    getSaveImageSignal: props.getSaveImageSignal,
-  });
+  const mediaActions = useMediaActions(props.actionsSource, props.onOpenFile);
   return (
     <MediaPreviewHeader
       title={props.title}
@@ -166,13 +163,12 @@ function ImagePreviewHeaderWithActions(props: {
   );
 }
 
-// Keyed by page so swiping away clears the busy state and aborts pending share preparation.
+// Saves and shares live in the app-level file transfer store so closing or swiping away never aborts them.
 function ImagePreviewPageHeader(props: {
   readonly image: FilePreviewImage | undefined;
   readonly galleryPosition: string | null;
   readonly onClose: () => void;
   readonly onOpenFile: () => void;
-  readonly getSaveImageSignal: () => AbortSignal;
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -186,7 +182,6 @@ function ImagePreviewPageHeader(props: {
         topInset={insets.top}
         onClose={props.onClose}
         onOpenFile={props.onOpenFile}
-        getSaveImageSignal={props.getSaveImageSignal}
       />
     );
   }
@@ -202,21 +197,6 @@ function ImagePreviewPageHeader(props: {
 }
 
 function ImagePreview(props: ImagePreviewProps) {
-  const saveController = useRef<AbortController | null>(null);
-  const getSaveImageSignal = () => {
-    if (saveController.current === null) {
-      saveController.current = new AbortController();
-    }
-    return saveController.current.signal;
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves survive a page change but stop when the gallery unmounts
-  useEffect(
-    () => () => {
-      saveController.current?.abort();
-      saveController.current = null;
-    },
-    [],
-  );
   return (
     <AndroidImageViewer
       source={props.source}
@@ -228,7 +208,6 @@ function ImagePreview(props: ImagePreviewProps) {
           galleryPosition={formatGalleryPosition(imageIndex, total)}
           onClose={onClose}
           onOpenFile={props.onRequestClose}
-          getSaveImageSignal={getSaveImageSignal}
         />
       )}
     />

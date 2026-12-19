@@ -29,6 +29,28 @@ import java.util.zip.ZipFile
 
 internal class DownloadCancelledException : IOException("Download cancelled.")
 
+internal class NonRetryableDownloadException(message: String) : IOException(message)
+
+internal data class ParsedContentRange(
+  val start: Long,
+  val end: Long,
+  val total: Long?,
+)
+
+private val CONTENT_RANGE_REGEX = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$", RegexOption.IGNORE_CASE)
+
+internal fun parseContentRange(header: String?): ParsedContentRange? {
+  if (header.isNullOrBlank()) return null
+  val match = CONTENT_RANGE_REGEX.matchEntire(header.trim()) ?: return null
+  val start = match.groupValues[1].toLongOrNull() ?: return null
+  val end = match.groupValues[2].toLongOrNull() ?: return null
+  val totalRaw = match.groupValues[3]
+  val total = if (totalRaw == "*") null else totalRaw.toLongOrNull() ?: return null
+  if (start < 0L || end < start) return null
+  if (total != null && end >= total) return null
+  return ParsedContentRange(start = start, end = end, total = total)
+}
+
 internal class DownloadCancellation {
   val cancelled = AtomicBoolean(false)
 
@@ -38,9 +60,12 @@ internal class DownloadCancellation {
 
 /**
  * Streams HTTP/HTTPS file downloads straight to disk via a `.part` file with throttled progress
- * callbacks and prompt socket-level cancellation.
+ * callbacks, HTTP Range resume across transient IO retries, and prompt socket-level cancellation.
  */
-internal class T3FileDownloadManager {
+internal class T3FileDownloadManager(
+  private val maxTransientRetries: Int = DEFAULT_MAX_TRANSIENT_RETRIES,
+  private val retryBackoffMs: Long = DEFAULT_RETRY_BACKOFF_MS,
+) {
   private val activeDownloads = ConcurrentHashMap<String, DownloadCancellation>()
 
   fun downloadFile(
@@ -66,49 +91,138 @@ internal class T3FileDownloadManager {
 
     var connection: HttpURLConnection? = null
     try {
-      connection = openFollowingRedirects(url, cancellation)
-      checkNotCancelled(cancellation)
-
-      val contentLength = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
+      var knownTotalBytes = -1L
       var totalWritten = 0L
       var bytesSinceLastEmit = 0L
       var lastEmitNs = System.nanoTime()
+      var emittedInitialProgress = false
 
-      onProgress(0L, contentLength, false)
+      for (attempt in 0..maxTransientRetries) {
+        checkNotCancelled(cancellation)
+        val existingBytes = if (attempt > 0 && partFile.isFile) partFile.length() else 0L
 
-      BufferedInputStream(connection.inputStream).use { input ->
-        FileOutputStream(partFile).use { output ->
-          val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
-          while (true) {
-            checkNotCancelled(cancellation)
-            val read = try {
-              input.read(buffer)
-            } catch (error: IOException) {
-              if (cancellation.cancelled.get()) {
-                throw DownloadCancelledException()
+        try {
+          var opened = openFollowingRedirects(url, cancellation, rangeStart = existingBytes)
+          if (existingBytes > 0L && opened.status == HTTP_RANGE_NOT_SATISFIABLE) {
+            runCatching { opened.connection.disconnect() }
+            cancellation.connection = null
+            runCatching { partFile.delete() }
+            opened = openFollowingRedirects(url, cancellation, rangeStart = 0L)
+          }
+
+          connection = opened.connection
+          checkNotCancelled(cancellation)
+
+          val status = opened.status
+          val responseLength = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
+          val appendToPart: Boolean
+
+          if (existingBytes > 0L && status == HttpURLConnection.HTTP_PARTIAL) {
+            val parsedRange = parseContentRange(connection.getHeaderField("Content-Range"))
+            when {
+              parsedRange != null && parsedRange.start == existingBytes -> {
+                appendToPart = true
+                totalWritten = existingBytes
+                knownTotalBytes = parsedRange.total
+                  ?: if (responseLength > 0L) existingBytes + responseLength else knownTotalBytes
               }
-              throw error
+              parsedRange == null -> {
+                appendToPart = true
+                totalWritten = existingBytes
+                if (responseLength > 0L) {
+                  knownTotalBytes = existingBytes + responseLength
+                }
+              }
+              parsedRange.start == 0L -> {
+                appendToPart = false
+                totalWritten = 0L
+                knownTotalBytes = parsedRange.total ?: responseLength
+              }
+              else -> {
+                throw IOException(
+                  "Unexpected Content-Range start ${parsedRange.start} (expected $existingBytes).",
+                )
+              }
             }
-            if (read < 0) break
-            if (read == 0) continue
-            checkNotCancelled(cancellation)
+          } else {
+            // Fresh download or server ignored Range and returned HTTP 200.
+            appendToPart = false
+            totalWritten = 0L
+            knownTotalBytes = responseLength
+          }
 
-            output.write(buffer, 0, read)
-            totalWritten += read
-            bytesSinceLastEmit += read
+          if (!emittedInitialProgress) {
+            emittedInitialProgress = true
+            onProgress(totalWritten, knownTotalBytes, false)
+          }
 
-            val nowNs = System.nanoTime()
-            if (
-              nowNs - lastEmitNs >= PROGRESS_EMIT_INTERVAL_NS ||
-              bytesSinceLastEmit >= PROGRESS_EMIT_BYTE_STEP
-            ) {
-              lastEmitNs = nowNs
-              bytesSinceLastEmit = 0L
-              onProgress(totalWritten, contentLength, false)
+          var bytesThisAttempt = 0L
+          BufferedInputStream(connection.inputStream).use { input ->
+            FileOutputStream(partFile, appendToPart).use { output ->
+              val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
+              while (true) {
+                checkNotCancelled(cancellation)
+                val read = try {
+                  input.read(buffer)
+                } catch (error: IOException) {
+                  if (cancellation.cancelled.get()) {
+                    throw DownloadCancelledException()
+                  }
+                  throw error
+                }
+                if (read < 0) break
+                if (read == 0) continue
+                checkNotCancelled(cancellation)
+
+                output.write(buffer, 0, read)
+                totalWritten += read
+                bytesThisAttempt += read
+                bytesSinceLastEmit += read
+
+                val nowNs = System.nanoTime()
+                if (
+                  nowNs - lastEmitNs >= PROGRESS_EMIT_INTERVAL_NS ||
+                  bytesSinceLastEmit >= PROGRESS_EMIT_BYTE_STEP
+                ) {
+                  lastEmitNs = nowNs
+                  bytesSinceLastEmit = 0L
+                  onProgress(totalWritten, knownTotalBytes, false)
+                }
+              }
+              output.flush()
+              runCatching { output.fd.sync() }
             }
           }
-          output.flush()
-          runCatching { output.fd.sync() }
+
+          checkNotCancelled(cancellation)
+
+          if (responseLength > 0L && bytesThisAttempt < responseLength) {
+            throw IOException(
+              "Download stream ended prematurely ($bytesThisAttempt of $responseLength bytes).",
+            )
+          }
+          if (knownTotalBytes > 0L && totalWritten < knownTotalBytes) {
+            throw IOException(
+              "Download ended prematurely ($totalWritten of $knownTotalBytes bytes).",
+            )
+          }
+
+          runCatching { connection.disconnect() }
+          connection = null
+          cancellation.connection = null
+          break
+        } catch (error: IOException) {
+          runCatching { connection?.disconnect() }
+          connection = null
+          cancellation.connection = null
+
+          if (cancellation.cancelled.get() || error is DownloadCancelledException) {
+            throw DownloadCancelledException()
+          }
+          if (error is NonRetryableDownloadException || attempt >= maxTransientRetries) {
+            throw error
+          }
+          sleepCancelable(cancellation, retryBackoffMs * (attempt + 1))
         }
       }
 
@@ -122,7 +236,7 @@ internal class T3FileDownloadManager {
         partFile.delete()
       }
 
-      val finalTotal = if (contentLength > 0L) contentLength else totalWritten
+      val finalTotal = if (knownTotalBytes > 0L) knownTotalBytes else totalWritten
       onProgress(totalWritten, finalTotal, true)
     } catch (error: Throwable) {
       runCatching { partFile.delete() }
@@ -152,10 +266,16 @@ internal class T3FileDownloadManager {
     }
   }
 
+  private data class OpenedDownloadConnection(
+    val connection: HttpURLConnection,
+    val status: Int,
+  )
+
   private fun openFollowingRedirects(
     initialUrl: String,
     cancellation: DownloadCancellation,
-  ): HttpURLConnection {
+    rangeStart: Long = 0L,
+  ): OpenedDownloadConnection {
     var currentUrl = initialUrl.trim()
     require(isHttpOrHttpsUrl(currentUrl)) { "Unsupported download URL scheme." }
 
@@ -166,6 +286,9 @@ internal class T3FileDownloadManager {
         connectTimeout = CONNECT_TIMEOUT_MS
         readTimeout = READ_TIMEOUT_MS
         requestMethod = "GET"
+        if (rangeStart > 0L) {
+          setRequestProperty("Range", "bytes=$rangeStart-")
+        }
       }
       cancellation.connection = connection
       if (cancellation.cancelled.get()) {
@@ -188,7 +311,7 @@ internal class T3FileDownloadManager {
         runCatching { connection.disconnect() }
         cancellation.connection = null
         if (hop == MAX_REDIRECTS) {
-          throw IOException("Too many redirects while downloading file.")
+          throw NonRetryableDownloadException("Too many redirects while downloading file.")
         }
         require(!location.isNullOrBlank()) { "Redirect response missing Location header." }
         val resolved = resolveRedirectUrl(currentUrl, location.trim())
@@ -197,16 +320,36 @@ internal class T3FileDownloadManager {
         continue
       }
 
+      if (status == HTTP_RANGE_NOT_SATISFIABLE && rangeStart > 0L) {
+        return OpenedDownloadConnection(connection, status)
+      }
+
       if (status !in 200..299) {
         runCatching { connection.disconnect() }
         cancellation.connection = null
-        throw IOException("Download failed (HTTP $status).")
+        throw NonRetryableDownloadException("Download failed (HTTP $status).")
       }
 
-      return connection
+      return OpenedDownloadConnection(connection, status)
     }
 
-    throw IOException("Too many redirects while downloading file.")
+    throw NonRetryableDownloadException("Too many redirects while downloading file.")
+  }
+
+  private fun sleepCancelable(cancellation: DownloadCancellation, durationMs: Long) {
+    if (durationMs <= 0L) return
+    val deadline = System.nanoTime() + durationMs * 1_000_000L
+    while (System.nanoTime() < deadline) {
+      checkNotCancelled(cancellation)
+      val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).coerceIn(1L, 25L)
+      try {
+        Thread.sleep(remainingMs)
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        checkNotCancelled(cancellation)
+        return
+      }
+    }
   }
 
   private fun checkNotCancelled(cancellation: DownloadCancellation) {
@@ -227,6 +370,9 @@ internal class T3FileDownloadManager {
 
   companion object {
     private const val MAX_REDIRECTS = 5
+    private const val DEFAULT_MAX_TRANSIENT_RETRIES = 2
+    private const val DEFAULT_RETRY_BACKOFF_MS = 250L
+    private const val HTTP_RANGE_NOT_SATISFIABLE = 416
     private const val CONNECT_TIMEOUT_MS = 30_000
     private const val READ_TIMEOUT_MS = 60_000
     private const val TRANSFER_BUFFER_BYTES = 64 * 1024

@@ -1,8 +1,6 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { environmentSession } from "../../state/session";
 import {
   StackActions,
@@ -10,17 +8,8 @@ import {
   usePreventRemove,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
-import {
-  type ComponentProps,
-  type ReactNode,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ComponentProps, type ReactNode, useId, useMemo, useState } from "react";
 import { Platform, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useAtomValue } from "@effect/atom-react";
@@ -51,24 +40,24 @@ import { AudioFilePreview } from "./AudioFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
 import { OfficeFilePreview, type NonEpubOfficePreviewKind } from "./OfficeFilePreview";
 import { Button } from "../../components/ui/Button";
-import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { m } from "../../i18n/messages";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
-import {
-  downloadAndSaveToDownloads,
-  downloadAndShareAttachment,
-  saveLocalFileToDownloads,
-  shareLocalAttachment,
-  type FileDownloadProgress,
-} from "../../lib/attachmentDownload";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { canSaveToDownloads } from "../../lib/saveFileToDownloads";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
+import {
+  cancelFileTransfer,
+  dismissFileTransfer,
+  startSaveWorkspaceOrAttachmentToDownloads,
+  startShareFile,
+  useFileTransferForKey,
+  useIsGlobalFileTransferBannerMounted,
+} from "../../state/file-transfers";
 import { useMediaActions } from "../../state/mediaActions";
 import { type MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -794,8 +783,6 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   );
 }
 
-const SAVED_BANNER_DURATION_MS = 4000;
-
 function useWorkspaceFileTransfers(input: {
   readonly enabled: boolean;
   readonly environmentId: EnvironmentId | null;
@@ -806,43 +793,23 @@ function useWorkspaceFileTransfers(input: {
   readonly name: string;
   readonly mimeType: string;
 }) {
-  const [activeTransfer, setActiveTransfer] = useState<{
-    readonly kind: "saving" | "sharing";
-    readonly progress: FileDownloadProgress | null;
-  } | null>(null);
-  const [savedNotice, setSavedNotice] = useState<{
-    readonly fileKey: string;
-    readonly fileName: string;
-  } | null>(null);
-  const controllerRef = useRef<AbortController | null>(null);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight file transfer and clears confirmation timers when leaving the screen
-  useEffect(
-    () => () => {
-      controllerRef.current?.abort();
-      if (savedTimerRef.current !== null) {
-        clearTimeout(savedTimerRef.current);
-        savedTimerRef.current = null;
-      }
-    },
-    [],
-  );
+  const transfer = useFileTransferForKey(input.fileKey);
+  const globalBannerMounted = useIsGlobalFileTransferBannerMounted();
+  const isRunning = transfer?.phase === "running";
 
   const dismissSaved = () => {
-    if (savedTimerRef.current !== null) {
-      clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = null;
+    if (transfer && transfer.phase !== "running") {
+      dismissFileTransfer(transfer.id);
     }
-    setSavedNotice(null);
   };
 
   const cancelTransfer = () => {
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    setActiveTransfer(null);
+    if (transfer?.phase === "running") {
+      cancelFileTransfer(transfer.id);
+    }
   };
 
-  const resolveFreshUrl = async (signal: AbortSignal): Promise<string> => {
+  const resolveFreshUrl = async (signal: AbortSignal): Promise<string | null> => {
     if (input.environmentId === null || input.resource === null) {
       if (input.fallbackUri) return input.fallbackUri;
       throw new Error(m(msg("Reconnect to this environment and try again.")));
@@ -856,127 +823,62 @@ function useWorkspaceFileTransfers(input: {
     return freshUrl;
   };
 
-  const saveToDownloads = async () => {
+  const saveToDownloads = () => {
     if (
-      activeTransfer !== null ||
+      isRunning ||
       !input.enabled ||
       !canSaveToDownloads() ||
       (input.cachedLocalUri === null &&
         (input.environmentId === null || input.resource === null) &&
         input.fallbackUri === null)
     ) {
-      return;
+      return Promise.resolve();
     }
-    dismissSaved();
-    setActiveTransfer({ kind: "saving", progress: null });
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    const result = await settlePromise(async () => {
-      if (input.cachedLocalUri !== null) {
-        return await saveLocalFileToDownloads({
-          uri: input.cachedLocalUri,
-          attachment: { name: input.name, mimeType: input.mimeType },
-          signal: controller.signal,
-        });
-      }
-      const freshUrl = await resolveFreshUrl(controller.signal);
-      return await downloadAndSaveToDownloads({
-        url: freshUrl,
-        attachment: { name: input.name, mimeType: input.mimeType },
-        signal: controller.signal,
-        onProgress: (progress) => {
-          if (!controller.signal.aborted) {
-            setActiveTransfer({ kind: "saving", progress });
-          }
-        },
-      });
+    return startSaveWorkspaceOrAttachmentToDownloads({
+      fileKey: input.fileKey,
+      fileName: input.name,
+      mimeType: input.mimeType,
+      localUri: input.cachedLocalUri,
+      resolveUrl: resolveFreshUrl,
+      fallbackUrl: input.fallbackUri,
     });
-    if (controllerRef.current === controller) controllerRef.current = null;
-    if (controller.signal.aborted) return;
-    setActiveTransfer(null);
-    if (AsyncResult.isFailure(result)) {
-      const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
-        m(msg("Could not save file")),
-        errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
-      );
-      return;
-    }
-    if (result.value !== null) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      const finalName = result.value.savedName || input.name;
-      const targetKey = input.fileKey;
-      setSavedNotice({ fileKey: targetKey, fileName: finalName });
-      if (savedTimerRef.current !== null) clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = setTimeout(() => {
-        savedTimerRef.current = null;
-        setSavedNotice((current) => (current?.fileKey === targetKey ? null : current));
-      }, SAVED_BANNER_DURATION_MS);
-    }
   };
 
-  const share = async () => {
+  const share = () => {
     if (
-      activeTransfer !== null ||
+      isRunning ||
       !input.enabled ||
       (input.cachedLocalUri === null &&
         (input.environmentId === null || input.resource === null) &&
         input.fallbackUri === null)
     ) {
-      return;
+      return Promise.resolve();
     }
-    setActiveTransfer({ kind: "sharing", progress: null });
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    const result = await settlePromise(async () => {
-      if (input.cachedLocalUri !== null) {
-        await shareLocalAttachment({
-          uri: input.cachedLocalUri,
-          attachment: { name: input.name, mimeType: input.mimeType },
-          signal: controller.signal,
-        });
-        return;
-      }
-      const freshUrl = await resolveFreshUrl(controller.signal);
-      await downloadAndShareAttachment({
-        url: freshUrl,
-        attachment: { name: input.name, mimeType: input.mimeType },
-        signal: controller.signal,
-        onProgress: (progress) => {
-          if (!controller.signal.aborted) {
-            setActiveTransfer({ kind: "sharing", progress });
-          }
-        },
-      });
+    return startShareFile({
+      fileKey: input.fileKey,
+      fileName: input.name,
+      mimeType: input.mimeType,
+      localUri: input.cachedLocalUri,
+      resolveUrl: resolveFreshUrl,
+      fallbackUrl: input.fallbackUri,
     });
-    if (controllerRef.current === controller) controllerRef.current = null;
-    if (controller.signal.aborted) return;
-    setActiveTransfer(null);
-    if (AsyncResult.isFailure(result)) {
-      const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
-        m(msg("Could not share file")),
-        errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
-      );
-    }
   };
 
-  const visibleSavedName =
-    savedNotice !== null && savedNotice.fileKey === input.fileKey ? savedNotice.fileName : null;
-  const bannerState: FileTransferBannerState | null =
-    activeTransfer !== null
+  const bannerState: FileTransferBannerState | null = globalBannerMounted
+    ? null
+    : transfer?.phase === "running" && (transfer.kind === "saving" || transfer.kind === "sharing")
       ? {
-          kind: activeTransfer.kind,
-          fileName: input.name,
-          progress: activeTransfer.progress,
+          kind: transfer.kind,
+          fileName: transfer.fileName,
+          progress: transfer.progress,
         }
-      : visibleSavedName !== null
-        ? { kind: "saved", fileName: visibleSavedName }
+      : transfer?.phase === "saved"
+        ? { kind: "saved", fileName: transfer.savedName ?? transfer.fileName }
         : null;
 
   return {
-    saving: activeTransfer?.kind === "saving",
-    sharing: activeTransfer?.kind === "sharing",
+    saving: isRunning && transfer.kind === "saving",
+    sharing: isRunning && transfer.kind === "sharing",
     bannerState,
     saveToDownloads,
     share,

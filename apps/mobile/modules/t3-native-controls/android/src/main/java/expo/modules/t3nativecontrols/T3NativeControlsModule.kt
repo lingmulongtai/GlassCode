@@ -29,9 +29,24 @@ class T3NativeControlsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
-    Events("onFileDownloadProgress")
+    Events("onFileDownloadProgress", "onFileTransferNotificationAction")
+
+    OnCreate {
+      T3BackgroundTransferService.onCancelNativeDownload = { downloadId ->
+        fileDownloadManager.cancel(downloadId)
+      }
+      T3BackgroundTransferService.onCancelAllNativeDownloads = {
+        fileDownloadManager.cancelAll()
+      }
+      T3BackgroundTransferService.onNotificationAction = { payload ->
+        sendEvent("onFileTransferNotificationAction", payload)
+      }
+    }
 
     OnDestroy {
+      T3BackgroundTransferService.onCancelNativeDownload = null
+      T3BackgroundTransferService.onCancelAllNativeDownloads = null
+      T3BackgroundTransferService.onNotificationAction = null
       fileDownloadManager.cancelAll()
     }
 
@@ -80,13 +95,63 @@ class T3NativeControlsModule : Module() {
       }
     }
 
-    AsyncFunction("saveImageToLibrary") { uri: String, mimeType: String, name: String ->
-      val context = appContext.reactContext ?: error("The app is not active.")
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        saveImageToPictures(context, Uri.parse(uri), mimeType, name)
-      } else {
-        error("Saving images needs Android 10 or later.")
+    AsyncFunction("saveImageToLibrary").Coroutine { uri: String, mimeType: String, name: String ->
+      withContext(Dispatchers.IO) {
+        val context = appContext.reactContext ?: error("The app is not active.")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          saveImageToPictures(context, Uri.parse(uri), mimeType, name)
+        } else {
+          error("Saving images needs Android 10 or later.")
+        }
       }
+    }
+
+    Function("beginBackgroundTransfer") {
+      transferId: String,
+      fileName: String,
+      channelName: String,
+      title: String,
+      cancelLabel: String,
+      ->
+      val context = appContext.reactContext ?: return@Function false
+      T3BackgroundTransferService.beginTransfer(
+        context = context,
+        transferId = transferId,
+        fileName = fileName,
+        channelName = channelName,
+        title = title,
+        cancelLabel = cancelLabel,
+      )
+    }
+
+    Function("updateBackgroundTransfer") {
+      transferId: String,
+      bytesWritten: Double,
+      totalBytes: Double,
+      ->
+      val context = appContext.reactContext ?: return@Function
+      T3BackgroundTransferService.updateProgress(
+        context = context,
+        transferId = transferId,
+        bytesWritten = bytesWritten.toLong().coerceAtLeast(0L),
+        totalBytes = if (totalBytes > 0.0) totalBytes.toLong() else -1L,
+      )
+    }
+
+    Function("finishBackgroundTransfer") {
+      transferId: String,
+      status: String,
+      title: String?,
+      body: String?,
+      ->
+      val context = appContext.reactContext ?: return@Function
+      T3BackgroundTransferService.finishTransfer(
+        context = context,
+        transferId = transferId,
+        status = status,
+        title = title,
+        body = body,
+      )
     }
 
     AsyncFunction("downloadFileWithProgress").Coroutine {
@@ -100,6 +165,16 @@ class T3NativeControlsModule : Module() {
           destinationUri = destinationUri,
           downloadId = downloadId,
         ) { bytesWritten, totalBytes, done ->
+          if (T3BackgroundTransferService.hasActiveTransfer(downloadId)) {
+            appContext.reactContext?.let { context ->
+              T3BackgroundTransferService.updateProgress(
+                context = context,
+                transferId = downloadId,
+                bytesWritten = bytesWritten,
+                totalBytes = totalBytes,
+              )
+            }
+          }
           sendEvent(
             "onFileDownloadProgress",
             mapOf(
@@ -115,6 +190,46 @@ class T3NativeControlsModule : Module() {
 
     Function("cancelFileDownload") { downloadId: String ->
       fileDownloadManager.cancel(downloadId)
+    }
+
+    AsyncFunction("isAppInstalled") { packageName: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      val trimmed = packageName.trim()
+      if (trimmed.isEmpty()) return@AsyncFunction false
+      runCatching {
+        context.packageManager.getLaunchIntentForPackage(trimmed) != null
+      }.getOrDefault(false)
+    }
+
+    AsyncFunction("openExternalApp") { packageName: String, fallbackUrl: String? ->
+      val context = appContext.currentActivity ?: appContext.reactContext
+        ?: return@AsyncFunction "unavailable"
+      val trimmedPackage = packageName.trim()
+      if (trimmedPackage.isNotEmpty()) {
+        val launchIntent = runCatching {
+          context.packageManager.getLaunchIntentForPackage(trimmedPackage)
+        }.getOrNull()
+        if (launchIntent != null) {
+          launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          val launched = runCatching {
+            context.startActivity(launchIntent)
+            true
+          }.getOrDefault(false)
+          if (launched) return@AsyncFunction "app"
+        }
+      }
+      val trimmedFallback = fallbackUrl?.trim()
+      if (!trimmedFallback.isNullOrEmpty()) {
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmedFallback)).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launched = runCatching {
+          context.startActivity(fallbackIntent)
+          true
+        }.getOrDefault(false)
+        if (launched) return@AsyncFunction "fallback"
+      }
+      "unavailable"
     }
 
     AsyncFunction("saveFileToDownloads").Coroutine {

@@ -84,24 +84,93 @@ function toFileDownloadProgress(
   };
 }
 
+interface NativeFileDownloadModule {
+  downloadFileWithProgress?: (
+    url: string,
+    destinationUri: string,
+    downloadId: string,
+  ) => Promise<void>;
+  cancelFileDownload?: (downloadId: string) => void;
+  addListener?: (
+    eventName: "onFileDownloadProgress",
+    listener: (event: {
+      readonly downloadId: string;
+      readonly bytesWritten: number;
+      readonly totalBytes: number;
+      readonly done: boolean;
+    }) => void,
+  ) => { remove(): void };
+}
+
+function createDownloadAbortError(reason?: unknown): Error {
+  const error = new Error(typeof reason === "string" ? reason : "Download cancelled.");
+  error.name = "AbortError";
+  return error;
+}
+
 async function tryDownloadNatively(
   url: string,
   destinationUri: string,
   signal: AbortSignal,
   onProgress?: (progress: FileDownloadProgress) => void,
+  transferId?: string,
 ): Promise<boolean> {
-  let canUseNative = false;
+  let nativeMod: NativeFileDownloadModule | null = null;
   try {
     const { Platform } = await import("react-native");
     if (Platform.OS === "android") {
       const { requireNativeModule } = await import("expo");
-      const mod = requireNativeModule<{ downloadFileWithProgress?: unknown }>("T3NativeControls");
-      canUseNative = typeof mod.downloadFileWithProgress === "function";
+      const mod = requireNativeModule<NativeFileDownloadModule>("T3NativeControls");
+      if (typeof mod.downloadFileWithProgress === "function") {
+        nativeMod = mod;
+      }
     }
   } catch {
     return false;
   }
-  if (!canUseNative) return false;
+  if (!nativeMod || typeof nativeMod.downloadFileWithProgress !== "function") return false;
+
+  if (transferId) {
+    if (signal.aborted) {
+      throw createDownloadAbortError(signal.reason);
+    }
+    const subscription =
+      onProgress && typeof nativeMod.addListener === "function"
+        ? nativeMod.addListener("onFileDownloadProgress", (event) => {
+            if (event.downloadId !== transferId) return;
+            onProgress(
+              toFileDownloadProgress(
+                event.bytesWritten,
+                event.totalBytes > 0 ? event.totalBytes : null,
+              ),
+            );
+          })
+        : null;
+    const onAbort = () => {
+      try {
+        nativeMod?.cancelFileDownload?.(transferId);
+      } catch {
+        // Best-effort cancellation of native download.
+      }
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      await nativeMod.downloadFileWithProgress(url, destinationUri, transferId);
+      if (signal.aborted) {
+        throw createDownloadAbortError(signal.reason);
+      }
+    } catch (error) {
+      if (signal.aborted) {
+        throw createDownloadAbortError(signal.reason);
+      }
+      throw error;
+    } finally {
+      subscription?.remove();
+      signal.removeEventListener("abort", onAbort);
+    }
+    return true;
+  }
+
   const { downloadNativeFileWithProgress } = await import("./saveFileToDownloads");
   await downloadNativeFileWithProgress({
     url,
@@ -120,8 +189,9 @@ async function downloadUrlToFile(
   file: ExpoFile,
   signal: AbortSignal,
   onProgress?: (progress: FileDownloadProgress) => void,
+  transferId?: string,
 ): Promise<void> {
-  if (await tryDownloadNatively(url, file.uri, signal, onProgress)) {
+  if (await tryDownloadNatively(url, file.uri, signal, onProgress, transferId)) {
     return;
   }
   const { File } = await import("expo-file-system");
@@ -247,6 +317,7 @@ export async function openAttachmentInViewer(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly transferId?: string;
   readonly onProgress?: (progress: FileDownloadProgress) => void;
 }): Promise<void> {
   const { File } = await import("expo-file-system");
@@ -257,7 +328,13 @@ export async function openAttachmentInViewer(input: {
     if (/^(file|content):/.test(input.uri)) {
       await new File(input.uri).copy(cached.file);
     } else {
-      await downloadUrlToFile(input.uri, cached.file, input.signal, input.onProgress);
+      await downloadUrlToFile(
+        input.uri,
+        cached.file,
+        input.signal,
+        input.onProgress,
+        input.transferId,
+      );
     }
     if (input.signal.aborted) return;
     const endHandoff = beginForegroundHandoff();
@@ -282,6 +359,7 @@ export async function downloadAttachmentForPreview(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly transferId?: string;
   readonly onProgress?: (progress: FileDownloadProgress) => void;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
@@ -291,7 +369,13 @@ export async function downloadAttachmentForPreview(input: {
       cached.preview.dispose();
       return null;
     }
-    await downloadUrlToFile(input.url, cached.file, input.signal, input.onProgress);
+    await downloadUrlToFile(
+      input.url,
+      cached.file,
+      input.signal,
+      input.onProgress,
+      input.transferId,
+    );
     if (input.signal.aborted) {
       cached.preview.dispose();
       return null;
@@ -315,6 +399,7 @@ export async function downloadAndShareAttachment(input: {
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly sourceIdentifier?: string;
+  readonly transferId?: string;
   readonly onProgress?: (progress: FileDownloadProgress) => void;
 }): Promise<void> {
   if ((await availableSharing(input.signal)) === null) return;
@@ -331,6 +416,7 @@ export async function downloadAndSaveToDownloads(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly transferId?: string;
   readonly onProgress?: (progress: FileDownloadProgress) => void;
 }): Promise<{ readonly savedName: string } | null> {
   if (input.signal.aborted) return null;

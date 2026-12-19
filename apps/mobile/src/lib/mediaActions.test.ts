@@ -23,8 +23,13 @@ vi.mock("react", () => ({
   useEffect: () => {},
   useRef: <A>(current: A) => ({ current }),
   useState: <A>(initial: A) => [initial, () => {}],
+  useSyncExternalStore: <T>(_subscribe: () => () => void, getSnapshot: () => T) => getSnapshot(),
 }));
-vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("react-native", () => ({
+  Alert: { alert: vi.fn() },
+  Platform: { OS: "ios" },
+  AppState: { currentState: "active" },
+}));
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
   return { ...gt, useGT: () => gt.mFallback, useMessages: () => gt.mFallback };
@@ -57,9 +62,14 @@ vi.mock("../state/atom-registry", () => ({
   },
 }));
 vi.mock("./attachmentDownload", () => ({
+  downloadAndSaveToDownloads: vi.fn(),
   downloadAndShareAttachment: state.download,
   downloadAttachmentForPreview: state.downloadPreview,
+  saveLocalFileToDownloads: vi.fn(),
   shareLocalAttachment: state.shareLocal,
+}));
+vi.mock("./saveFileToDownloads", () => ({
+  canSaveToDownloads: () => false,
 }));
 vi.mock("./saveImageToLibrary", () => ({
   canSaveImageToLibrary: (mimeType: string) => mimeType === "image/png",
@@ -74,6 +84,7 @@ vi.mock("./localAttachmentPreview", () => ({
   loadLocalAttachmentPreview: async () => ({ share: state.shareDraft, dispose: vi.fn() }),
 }));
 
+import { resetFileTransfersForTest } from "../state/file-transfers";
 import { useMediaActions } from "../state/mediaActions";
 import type { MediaActionsSource } from "./mediaActionsSource";
 
@@ -101,11 +112,16 @@ function hostSource(_tag: "workspace-file" | "media-file" = "media-file"): Media
 }
 
 beforeEach(() => {
+  resetFileTransfersForTest();
   state.sessions.clear();
   state.sessions.set(environmentId, denied);
   state.refresh.mockReset().mockResolvedValue("https://host.test/image.png");
   state.download.mockReset().mockResolvedValue(undefined);
-  state.downloadPreview.mockReset();
+  state.downloadPreview.mockReset().mockImplementation(async () => ({
+    uri: "file:///cache/image.png",
+    share: state.shareDraft,
+    dispose: vi.fn(),
+  }));
   state.saveImage.mockReset().mockResolvedValue(undefined);
   state.shareLocal.mockReset().mockResolvedValue(undefined);
   state.shareDraft.mockReset().mockResolvedValue(undefined);
@@ -122,7 +138,7 @@ it.each(["workspace-file", "media-file"] as const)(
     media.actions.find(({ id }) => id === "copy-full-path")!.run();
 
     expect(state.refresh).not.toHaveBeenCalled();
-    expect(state.download).not.toHaveBeenCalled();
+    expect(state.downloadPreview).not.toHaveBeenCalled();
     expect(state.navigate).not.toHaveBeenCalled();
     expect(state.copy).toHaveBeenCalledWith("/repo/image.png");
     expect(media.actions.find(({ id }) => id === "save")?.disabled).toBe(true);
@@ -149,7 +165,8 @@ it("reenables sharing after gaining access while preserving a retained callback"
 
   await media.share();
 
-  expect(state.download).toHaveBeenCalledOnce();
+  expect(state.downloadPreview).toHaveBeenCalledOnce();
+  expect(state.shareDraft).toHaveBeenCalledOnce();
   expect(useMediaActions(hostSource()).actions.find(({ id }) => id === "save")?.disabled).toBe(
     false,
   );
@@ -162,7 +179,7 @@ it.each([false, true])("uses the media environment's grant (allowed: %s)", async
   await useMediaActions(hostSource()).share();
 
   expect(state.refresh).toHaveBeenCalledTimes(allowed ? 1 : 0);
-  expect(state.download).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  expect(state.downloadPreview).toHaveBeenCalledTimes(allowed ? 1 : 0);
 });
 
 it("stops before downloading if access is revoked while the URL is refreshed", async () => {
@@ -175,7 +192,7 @@ it("stops before downloading if access is revoked while the URL is refreshed", a
   await useMediaActions(hostSource()).share();
 
   expect(state.refresh).toHaveBeenCalledOnce();
-  expect(state.download).not.toHaveBeenCalled();
+  expect(state.downloadPreview).not.toHaveBeenCalled();
 });
 
 it("lets an unresolved grant be authorized by an explicit server request", async () => {
@@ -184,7 +201,7 @@ it("lets an unresolved grant be authorized by an explicit server request", async
   await useMediaActions(hostSource()).share();
 
   expect(state.refresh).toHaveBeenCalledOnce();
-  expect(state.download).toHaveBeenCalledOnce();
+  expect(state.downloadPreview).toHaveBeenCalledOnce();
 });
 
 it.each(["https://cdn.test/image.png", "file:///device/image.png"])(
@@ -193,7 +210,9 @@ it.each(["https://cdn.test/image.png", "file:///device/image.png"])(
     await useMediaActions({ uri, name: "image.png", mimeType: "image/png" }).share();
 
     expect(state.refresh).not.toHaveBeenCalled();
-    expect(uri.startsWith("file:") ? state.shareLocal : state.download).toHaveBeenCalledOnce();
+    expect(
+      uri.startsWith("file:") ? state.shareLocal : state.downloadPreview,
+    ).toHaveBeenCalledOnce();
   },
 );
 

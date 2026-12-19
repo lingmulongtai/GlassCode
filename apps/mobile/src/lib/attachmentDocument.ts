@@ -1,8 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Atom, AsyncResult } from "effect/reactivity";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import * as Dialog from "../components/ui/Dialog";
 import { msg, useMessages } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
@@ -15,27 +13,26 @@ import {
 } from "@t3tools/shared/filePreview";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
-import * as Haptics from "expo-haptics";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import type { FileBackedComposerAttachment } from "./composerImages";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
-import {
-  downloadAndSaveToDownloads,
-  downloadAndShareAttachment,
-  saveLocalFileToDownloads,
-  shareLocalAttachment,
-  type FileDownloadProgress,
-} from "./attachmentDownload";
 import { canSaveToDownloads } from "./saveFileToDownloads";
 import { refreshAssetUrl, useFreshAssetUrl, useRefreshAssetUrl } from "../state/assets";
+import {
+  cancelFileTransfer,
+  dismissFileTransfer,
+  startSaveWorkspaceOrAttachmentToDownloads,
+  startShareFile,
+  useFileTransferForKey,
+  useIsGlobalFileTransferBannerMounted,
+} from "../state/file-transfers";
 import { attachmentDocumentPresentation } from "./attachmentDocumentPresentation";
 
 const isLocalUri = (uri: string) => /^(file|content):/.test(uri);
-const SAVED_BANNER_DURATION_MS = 4000;
 
 /** Signed asset URLs live for an hour; treat anything older than this as worth re-minting. */
 const STALE_URL_MS = 5 * 60_000;
@@ -124,19 +121,6 @@ export function useAttachmentDocument(input: {
           ? officeKind
           : filePreviewKind(input, { richDocuments: false });
   const delimiter = filePreviewDelimiter(input);
-  const transferController = useRef<AbortController | null>(null);
-  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight attachment download and clears saved notice timers when the component unmounts
-  useEffect(
-    () => () => {
-      transferController.current?.abort();
-      if (savedTimer.current !== null) {
-        clearTimeout(savedTimer.current);
-        savedTimer.current = null;
-      }
-    },
-    [],
-  );
   const resource = {
     _tag: "attachment" as const,
     attachmentId: input.attachmentId,
@@ -148,11 +132,28 @@ export function useAttachmentDocument(input: {
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const [rendered, setRendered] = useState(true);
   const [revision, setRevision] = useState(0);
-  const [transferKind, setTransferKind] = useState<"saving" | "sharing" | null>(null);
-  const [transferProgress, setTransferProgress] = useState<FileDownloadProgress | null>(null);
-  const [savedName, setSavedName] = useState<string | null>(null);
-  const sharing = transferKind === "sharing";
-  const saving = transferKind === "saving";
+  const fileKey = input.attachment
+    ? `attachment-local:${input.attachment.id}`
+    : `attachment:${input.environmentId ?? "none"}:${input.attachmentId}`;
+  const transfer = useFileTransferForKey(fileKey);
+  const globalBannerMounted = useIsGlobalFileTransferBannerMounted();
+  const activeKind =
+    transfer?.phase === "running" && (transfer.kind === "saving" || transfer.kind === "sharing")
+      ? transfer.kind
+      : null;
+  const sharing = activeKind === "sharing";
+  const saving = activeKind === "saving";
+  const transferKind = globalBannerMounted ? null : activeKind;
+  const transferProgress = globalBannerMounted
+    ? null
+    : transfer?.phase === "running"
+      ? transfer.progress
+      : null;
+  const savedName = globalBannerMounted
+    ? null
+    : transfer?.phase === "saved"
+      ? (transfer.savedName ?? input.name)
+      : null;
   const attachment = input.attachment;
   const localPreviewAtom = localAttachmentPreviewAtom(attachment);
   const localPreview = localAttachmentPreviewState(useAtomValue(localPreviewAtom));
@@ -196,104 +197,42 @@ export function useAttachmentDocument(input: {
         resolve(msg("The attachment is unavailable.")))
       : null;
   const dismissSaved = () => {
-    if (savedTimer.current !== null) {
-      clearTimeout(savedTimer.current);
-      savedTimer.current = null;
+    if (transfer && transfer.phase !== "running") {
+      dismissFileTransfer(transfer.id);
     }
-    setSavedName(null);
   };
   const cancelTransfer = () => {
-    transferController.current?.abort();
-    transferController.current = null;
-    setTransferKind(null);
-    setTransferProgress(null);
-  };
-  const saveToDownloads = async () => {
-    const localUri = input.cachedLocalUri ?? (uri && isLocalUri(uri) ? uri : null);
-    if ((!localUri && !uri) || transferKind !== null || !canSaveToDownloads()) return;
-    dismissSaved();
-    setTransferKind("saving");
-    setTransferProgress(null);
-    const controller = new AbortController();
-    transferController.current = controller;
-    const request = {
-      attachment: { name: input.name, mimeType: input.mimeType },
-      signal: controller.signal,
-    };
-    const result = await settlePromise(async () => {
-      if (localUri) {
-        return await saveLocalFileToDownloads({ ...request, uri: localUri });
-      }
-      return await downloadAndSaveToDownloads({
-        ...request,
-        url: (await refresh()) ?? uri!,
-        onProgress: (progress) => {
-          if (!controller.signal.aborted) {
-            setTransferProgress(progress);
-          }
-        },
-      });
-    });
-    if (transferController.current === controller) transferController.current = null;
-    if (controller.signal.aborted) return;
-    setTransferKind(null);
-    setTransferProgress(null);
-    if (AsyncResult.isFailure(result)) {
-      const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
-        m(msg("Could not save file")),
-        errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
-      );
-      return;
-    }
-    if (result.value !== null) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      const finalName = result.value.savedName || input.name;
-      setSavedName(finalName);
-      if (savedTimer.current !== null) clearTimeout(savedTimer.current);
-      savedTimer.current = setTimeout(() => {
-        savedTimer.current = null;
-        setSavedName(null);
-      }, SAVED_BANNER_DURATION_MS);
+    if (transfer?.phase === "running") {
+      cancelFileTransfer(transfer.id);
     }
   };
-  const share = async () => {
+  const saveToDownloads = () => {
     const localUri = input.cachedLocalUri ?? (uri && isLocalUri(uri) ? uri : null);
-    if ((!localUri && !uri) || transferKind !== null) return;
-    setTransferKind("sharing");
-    setTransferProgress(null);
-    const controller = new AbortController();
-    transferController.current = controller;
-    const request = {
-      attachment: { name: input.name, mimeType: input.mimeType },
-      signal: controller.signal,
-    };
-    const result = await settlePromise(async () => {
-      if (localUri) {
-        await shareLocalAttachment({ ...request, uri: localUri });
-      } else {
-        await downloadAndShareAttachment({
-          ...request,
-          url: (await refresh()) ?? uri!,
-          onProgress: (progress) => {
-            if (!controller.signal.aborted) {
-              setTransferProgress(progress);
-            }
-          },
-        });
-      }
-    });
-    if (transferController.current === controller) transferController.current = null;
-    if (controller.signal.aborted) return;
-    setTransferKind(null);
-    setTransferProgress(null);
-    if (AsyncResult.isFailure(result)) {
-      const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
-        m(msg("Could not share file")),
-        errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
-      );
+    if ((!localUri && !uri) || activeKind !== null || !canSaveToDownloads()) {
+      return Promise.resolve();
     }
+    return startSaveWorkspaceOrAttachmentToDownloads({
+      fileKey,
+      fileName: input.name,
+      mimeType: input.mimeType,
+      localUri,
+      resolveUrl: () => refresh(),
+      fallbackUrl: uri,
+    });
+  };
+  const share = () => {
+    const localUri = input.cachedLocalUri ?? (uri && isLocalUri(uri) ? uri : null);
+    if ((!localUri && !uri) || activeKind !== null) {
+      return Promise.resolve();
+    }
+    return startShareFile({
+      fileKey,
+      fileName: input.name,
+      mimeType: input.mimeType,
+      localUri,
+      resolveUrl: () => refresh(),
+      fallbackUrl: uri,
+    });
   };
   return {
     kind,
