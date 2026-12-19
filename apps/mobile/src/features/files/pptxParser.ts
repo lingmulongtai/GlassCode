@@ -1,11 +1,11 @@
 import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 
-export const PPTX_MAX_BYTES = 25 * 1024 * 1024;
+export const PPTX_MAX_BYTES = 100 * 1024 * 1024;
 const PPTX_MAX_SLIDES = 200;
-const PPTX_MAX_IMAGES_PER_SLIDE = 6;
-const PPTX_MAX_TOTAL_IMAGES = 48;
-const PPTX_MAX_SINGLE_IMAGE_BYTES = 2 * 1024 * 1024;
-const PPTX_MAX_TOTAL_IMAGE_BYTES = 12 * 1024 * 1024;
+const PPTX_MAX_IMAGES_PER_SLIDE = 8;
+const PPTX_MAX_TOTAL_IMAGES = 96;
+const PPTX_MAX_SINGLE_IMAGE_BYTES = 6 * 1024 * 1024;
+const PPTX_MAX_TOTAL_IMAGE_BYTES = 36 * 1024 * 1024;
 const PPTX_MAX_TABLE_ROWS = 40;
 const PPTX_MAX_TABLE_COLS = 16;
 const PPTX_DEFAULT_ASPECT_RATIO = 16 / 9;
@@ -446,43 +446,36 @@ function extractNotesText(notesXml: string): string | null {
   return joined.length > 0 ? joined : null;
 }
 
-export async function parsePptxBuffer(
-  bytes: ArrayBuffer,
+interface ResolvedPptxMedia {
+  readonly uri: string;
+  readonly mimeType: string;
+  readonly width: number | null;
+  readonly height: number | null;
+}
+
+function parsePptxDeckCore(
+  input: {
+    readonly entryPaths: ReadonlyArray<string>;
+    readonly hasEntry: (normalizedPath: string) => boolean;
+    readonly readText: (normalizedPath: string) => string | null;
+    readonly resolveMedia: (mediaPath: string) => ResolvedPptxMedia | null;
+  },
   options?: { readonly signal?: AbortSignal },
-): Promise<ParsedPptxDeck> {
-  if (bytes.byteLength > PPTX_MAX_BYTES) {
-    throw new Error("Presentation exceeds the 25 MB preview limit.");
-  }
+): ParsedPptxDeck {
   options?.signal?.throwIfAborted();
 
-  const rawFiles = await boundedZip(bytes, 10 * 1024 * 1024, {
-    totalLimit: 50 * 1024 * 1024,
-    xmlLimit: 4 * 1024 * 1024,
-    signal: options?.signal,
-  });
-  options?.signal?.throwIfAborted();
-
-  const entries = new Map<string, Uint8Array>();
-  for (const [rawPath, file] of rawFiles) {
-    if (file.directory) continue;
-    entries.set(normalizeZipPath(rawPath), file.bytes);
-  }
-
-  const readText = (normalizedPath: string): string | null => {
-    const fileBytes = entries.get(normalizedPath);
-    return fileBytes ? utf8Decoder.decode(fileBytes) : null;
-  };
-
-  const presentationXml = readText("ppt/presentation.xml");
-  const presentationRelsXml = readText("ppt/_rels/presentation.xml.rels");
+  const presentationXml = input.readText("ppt/presentation.xml");
+  const presentationRelsXml = input.readText("ppt/_rels/presentation.xml.rels");
   const presentationRels = presentationRelsXml
     ? parseRelationships(presentationRelsXml)
     : new Map<string, OoxmlRelationship>();
 
-  const { aspectRatio, slidePaths } = parsePresentationMeta(presentationXml, presentationRels, [
-    ...entries.keys(),
-  ]);
-  const existingSlidePaths = slidePaths.filter((path) => entries.has(path));
+  const { aspectRatio, slidePaths } = parsePresentationMeta(
+    presentationXml,
+    presentationRels,
+    input.entryPaths,
+  );
+  const existingSlidePaths = slidePaths.filter((path) => input.hasEntry(path));
 
   if (existingSlidePaths.length === 0) {
     throw new Error("This file does not contain any readable slides.");
@@ -492,15 +485,13 @@ export async function parsePptxBuffer(
   const truncatedSlides = totalSlideCount > PPTX_MAX_SLIDES;
   const boundedSlidePaths = existingSlidePaths.slice(0, PPTX_MAX_SLIDES);
 
-  let totalImageCount = 0;
-  let totalImageBytes = 0;
   const slides: PptxSlide[] = [];
 
   for (let slideIndex = 0; slideIndex < boundedSlidePaths.length; slideIndex += 1) {
     options?.signal?.throwIfAborted();
     const slidePath = boundedSlidePaths[slideIndex]!;
     const slideNumber = slideIndex + 1;
-    const slideXml = readText(slidePath);
+    const slideXml = input.readText(slidePath);
     if (!slideXml) continue;
 
     const cleanedSlide = stripXmlComments(slideXml);
@@ -508,7 +499,7 @@ export async function parsePptxBuffer(
     const sldRootAttrs = sldRootMatch ? parseXmlAttributes(sldRootMatch[1] ?? "") : {};
     const hidden = sldRootAttrs.show === "0" || sldRootAttrs.show === "false";
 
-    const slideRelsXml = readText(relsPathForPart(slidePath));
+    const slideRelsXml = input.readText(relsPathForPart(slidePath));
     const slideRels = slideRelsXml
       ? parseRelationships(slideRelsXml)
       : new Map<string, OoxmlRelationship>();
@@ -591,7 +582,7 @@ export async function parsePptxBuffer(
     const seenEmbedIds = new Set<string>();
     const picBlocks = extractBalancedBlocks(cleanedSlide, "pic");
     for (let picIndex = 0; picIndex < picBlocks.length; picIndex += 1) {
-      if (images.length >= PPTX_MAX_IMAGES_PER_SLIDE || totalImageCount >= PPTX_MAX_TOTAL_IMAGES) {
+      if (images.length >= PPTX_MAX_IMAGES_PER_SLIDE) {
         break;
       }
       const picXml = picBlocks[picIndex]!;
@@ -606,33 +597,21 @@ export async function parsePptxBuffer(
       if (!rel || rel.external) continue;
       const mediaPath = resolveOoxmlTarget(slidePath, rel.target);
       if (!mediaPath) continue;
-      const mediaBytes = entries.get(mediaPath);
-      if (!mediaBytes || mediaBytes.byteLength === 0) continue;
-      if (
-        mediaBytes.byteLength > PPTX_MAX_SINGLE_IMAGE_BYTES ||
-        totalImageBytes + mediaBytes.byteLength > PPTX_MAX_TOTAL_IMAGE_BYTES
-      ) {
-        continue;
-      }
 
-      const dot = mediaPath.lastIndexOf(".");
-      const mimeType = dot > 0 ? IMAGE_MIME_BY_EXTENSION.get(mediaPath.slice(dot)) : undefined;
-      if (!mimeType) continue;
+      const resolved = input.resolveMedia(mediaPath);
+      if (!resolved) continue;
 
       const cNvPrMatch = /<(?:[A-Za-z_][\w.-]*:)?cNvPr\b([^>]*)\/?>/.exec(picXml);
       const cNvPrAttrs = cNvPrMatch ? parseXmlAttributes(cNvPrMatch[1] ?? "") : {};
       const alt = cNvPrAttrs.descr?.trim() || cNvPrAttrs.name?.trim() || null;
-      const dimensions = readImageDimensions(mediaBytes, mimeType);
 
-      totalImageCount += 1;
-      totalImageBytes += mediaBytes.byteLength;
       images.push({
         id: `s${slideNumber}-img-${picIndex}-${embedId}`,
-        uri: `data:${mimeType};base64,${encodeBase64(mediaBytes)}`,
-        mimeType,
+        uri: resolved.uri,
+        mimeType: resolved.mimeType,
         alt,
-        width: dimensions?.width ?? null,
-        height: dimensions?.height ?? null,
+        width: resolved.width,
+        height: resolved.height,
       });
     }
 
@@ -644,7 +623,7 @@ export async function parsePptxBuffer(
         /notesslides\/notesslide\d+\.xml$/i.test(rel.target)
       ) {
         const notesPath = resolveOoxmlTarget(slidePath, rel.target);
-        const notesXml = notesPath ? readText(notesPath) : null;
+        const notesXml = notesPath ? input.readText(notesPath) : null;
         if (notesXml) {
           notes = extractNotesText(notesXml);
           if (notes) break;
@@ -670,4 +649,110 @@ export async function parsePptxBuffer(
     truncatedSlides,
     totalSlideCount,
   };
+}
+
+export function parsePptxFromEntries(
+  input: {
+    readonly xmlEntries: Readonly<Record<string, string>>;
+    readonly mediaEntries: Readonly<
+      Record<
+        string,
+        {
+          readonly uri: string;
+          readonly mimeType: string;
+          readonly width: number | null;
+          readonly height: number | null;
+        }
+      >
+    >;
+  },
+  options?: { readonly signal?: AbortSignal },
+): ParsedPptxDeck {
+  const xmlMap = new Map<string, string>();
+  for (const [rawPath, xml] of Object.entries(input.xmlEntries)) {
+    xmlMap.set(normalizeZipPath(rawPath), xml);
+  }
+  const mediaMap = new Map<string, ResolvedPptxMedia>();
+  for (const [rawPath, media] of Object.entries(input.mediaEntries)) {
+    mediaMap.set(normalizeZipPath(rawPath), media);
+  }
+
+  return parsePptxDeckCore(
+    {
+      entryPaths: [...xmlMap.keys()],
+      hasEntry: (normalizedPath) => xmlMap.has(normalizedPath),
+      readText: (normalizedPath) => xmlMap.get(normalizedPath) ?? null,
+      resolveMedia: (mediaPath) => mediaMap.get(mediaPath) ?? null,
+    },
+    options,
+  );
+}
+
+export async function parsePptxBuffer(
+  bytes: ArrayBuffer,
+  options?: { readonly signal?: AbortSignal },
+): Promise<ParsedPptxDeck> {
+  if (bytes.byteLength > PPTX_MAX_BYTES) {
+    throw new Error("Presentation exceeds the 100 MB preview limit.");
+  }
+  options?.signal?.throwIfAborted();
+
+  const rawFiles = await boundedZip(bytes, 25 * 1024 * 1024, {
+    totalLimit: 150 * 1024 * 1024,
+    xmlLimit: 4 * 1024 * 1024,
+    signal: options?.signal,
+  });
+  options?.signal?.throwIfAborted();
+
+  const entries = new Map<string, Uint8Array>();
+  for (const [rawPath, file] of rawFiles) {
+    if (file.directory) continue;
+    entries.set(normalizeZipPath(rawPath), file.bytes);
+  }
+
+  let totalImageCount = 0;
+  let totalImageBytes = 0;
+  const encodedByPath = new Map<string, ResolvedPptxMedia>();
+
+  return parsePptxDeckCore(
+    {
+      entryPaths: [...entries.keys()],
+      hasEntry: (normalizedPath) => entries.has(normalizedPath),
+      readText: (normalizedPath) => {
+        const fileBytes = entries.get(normalizedPath);
+        return fileBytes ? utf8Decoder.decode(fileBytes) : null;
+      },
+      resolveMedia: (mediaPath) => {
+        if (totalImageCount >= PPTX_MAX_TOTAL_IMAGES) return null;
+        const cached = encodedByPath.get(mediaPath);
+        if (cached) {
+          totalImageCount += 1;
+          return cached;
+        }
+        const mediaBytes = entries.get(mediaPath);
+        if (!mediaBytes || mediaBytes.byteLength === 0) return null;
+        if (
+          mediaBytes.byteLength > PPTX_MAX_SINGLE_IMAGE_BYTES ||
+          totalImageBytes + mediaBytes.byteLength > PPTX_MAX_TOTAL_IMAGE_BYTES
+        ) {
+          return null;
+        }
+        const dot = mediaPath.lastIndexOf(".");
+        const mimeType = dot > 0 ? IMAGE_MIME_BY_EXTENSION.get(mediaPath.slice(dot)) : undefined;
+        if (!mimeType) return null;
+        const dimensions = readImageDimensions(mediaBytes, mimeType);
+        const resolved: ResolvedPptxMedia = {
+          uri: `data:${mimeType};base64,${encodeBase64(mediaBytes)}`,
+          mimeType,
+          width: dimensions?.width ?? null,
+          height: dimensions?.height ?? null,
+        };
+        totalImageCount += 1;
+        totalImageBytes += mediaBytes.byteLength;
+        encodedByPath.set(mediaPath, resolved);
+        return resolved;
+      },
+    },
+    options,
+  );
 }

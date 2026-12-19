@@ -1,5 +1,5 @@
 import type { ChatFileAttachment } from "@t3tools/contracts";
-import type { Directory } from "expo-file-system";
+import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { msg } from "gt-react-native";
 
@@ -57,10 +57,84 @@ function removeDownloadDirectory(directory: Directory): void {
 
 type AttachmentFileMetadata = Pick<ChatFileAttachment, "name" | "mimeType">;
 
+export interface FileDownloadProgress {
+  readonly bytesWritten: number;
+  readonly totalBytes: number | null;
+  readonly fraction: number | null;
+}
+
 export interface AttachmentPreviewFile {
   readonly uri: string;
   readonly share: (signal: AbortSignal, sourceIdentifier?: string) => Promise<void>;
   readonly dispose: () => void;
+}
+
+function toFileDownloadProgress(
+  bytesWritten: number,
+  totalBytes: number | null,
+): FileDownloadProgress {
+  const safeWritten = Number.isFinite(bytesWritten) && bytesWritten > 0 ? bytesWritten : 0;
+  const safeTotal =
+    totalBytes !== null && Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : null;
+  const fraction = safeTotal !== null ? Math.min(1, Math.max(0, safeWritten / safeTotal)) : null;
+  return {
+    bytesWritten: safeWritten,
+    totalBytes: safeTotal,
+    fraction,
+  };
+}
+
+async function tryDownloadNatively(
+  url: string,
+  destinationUri: string,
+  signal: AbortSignal,
+  onProgress?: (progress: FileDownloadProgress) => void,
+): Promise<boolean> {
+  let canUseNative = false;
+  try {
+    const { Platform } = await import("react-native");
+    if (Platform.OS === "android") {
+      const { requireNativeModule } = await import("expo");
+      const mod = requireNativeModule<{ downloadFileWithProgress?: unknown }>("T3NativeControls");
+      canUseNative = typeof mod.downloadFileWithProgress === "function";
+    }
+  } catch {
+    return false;
+  }
+  if (!canUseNative) return false;
+  const { downloadNativeFileWithProgress } = await import("./saveFileToDownloads");
+  await downloadNativeFileWithProgress({
+    url,
+    destinationUri,
+    signal,
+    onProgress: onProgress
+      ? ({ bytesWritten, totalBytes }) =>
+          onProgress(toFileDownloadProgress(bytesWritten, totalBytes))
+      : undefined,
+  });
+  return true;
+}
+
+async function downloadUrlToFile(
+  url: string,
+  file: ExpoFile,
+  signal: AbortSignal,
+  onProgress?: (progress: FileDownloadProgress) => void,
+): Promise<void> {
+  if (await tryDownloadNatively(url, file.uri, signal, onProgress)) {
+    return;
+  }
+  const { File } = await import("expo-file-system");
+  if (onProgress) {
+    await File.downloadFileAsync(url, file, {
+      signal,
+      onProgress: ({ bytesWritten, totalBytes }) => {
+        onProgress(toFileDownloadProgress(bytesWritten, totalBytes > 0 ? totalBytes : null));
+      },
+    });
+    return;
+  }
+  await File.downloadFileAsync(url, file, { signal });
 }
 
 async function availableSharing(signal: AbortSignal) {
@@ -173,6 +247,7 @@ export async function openAttachmentInViewer(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly onProgress?: (progress: FileDownloadProgress) => void;
 }): Promise<void> {
   const { File } = await import("expo-file-system");
   const { requireNativeModule } = await import("expo");
@@ -182,7 +257,7 @@ export async function openAttachmentInViewer(input: {
     if (/^(file|content):/.test(input.uri)) {
       await new File(input.uri).copy(cached.file);
     } else {
-      await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
+      await downloadUrlToFile(input.uri, cached.file, input.signal, input.onProgress);
     }
     if (input.signal.aborted) return;
     const endHandoff = beginForegroundHandoff();
@@ -207,16 +282,16 @@ export async function downloadAttachmentForPreview(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly onProgress?: (progress: FileDownloadProgress) => void;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
-  const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);
   try {
     if (input.signal.aborted) {
       cached.preview.dispose();
       return null;
     }
-    await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
+    await downloadUrlToFile(input.url, cached.file, input.signal, input.onProgress);
     if (input.signal.aborted) {
       cached.preview.dispose();
       return null;
@@ -240,6 +315,7 @@ export async function downloadAndShareAttachment(input: {
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly sourceIdentifier?: string;
+  readonly onProgress?: (progress: FileDownloadProgress) => void;
 }): Promise<void> {
   if ((await availableSharing(input.signal)) === null) return;
   const file = await downloadAttachmentForPreview(input);
@@ -248,6 +324,54 @@ export async function downloadAndShareAttachment(input: {
     await file.share(input.signal, input.sourceIdentifier);
   } finally {
     file.dispose();
+  }
+}
+
+export async function downloadAndSaveToDownloads(input: {
+  readonly url: string;
+  readonly attachment: AttachmentFileMetadata;
+  readonly signal: AbortSignal;
+  readonly onProgress?: (progress: FileDownloadProgress) => void;
+}): Promise<{ readonly savedName: string } | null> {
+  if (input.signal.aborted) return null;
+  const cached = await downloadAttachmentForPreview(input);
+  if (cached === null) return null;
+  try {
+    if (input.signal.aborted) return null;
+    const { saveFileToDownloads } = await import("./saveFileToDownloads");
+    const savedName = await saveFileToDownloads(
+      cached.uri,
+      input.attachment.mimeType,
+      downloadFileName(input.attachment.name),
+    );
+    if (input.signal.aborted) return null;
+    return { savedName };
+  } catch (error) {
+    if (input.signal.aborted) return null;
+    throw error;
+  } finally {
+    cached.dispose();
+  }
+}
+
+export async function saveLocalFileToDownloads(input: {
+  readonly uri: string;
+  readonly attachment: AttachmentFileMetadata;
+  readonly signal: AbortSignal;
+}): Promise<{ readonly savedName: string } | null> {
+  if (input.signal.aborted) return null;
+  try {
+    const { saveFileToDownloads } = await import("./saveFileToDownloads");
+    const savedName = await saveFileToDownloads(
+      input.uri,
+      input.attachment.mimeType,
+      downloadFileName(input.attachment.name),
+    );
+    if (input.signal.aborted) return null;
+    return { savedName };
+  } catch (error) {
+    if (input.signal.aborted) return null;
+    throw error;
   }
 }
 

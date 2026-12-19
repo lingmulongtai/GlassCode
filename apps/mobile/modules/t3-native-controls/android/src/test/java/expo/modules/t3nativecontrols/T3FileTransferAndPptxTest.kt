@@ -1,0 +1,334 @@
+package expo.modules.t3nativecontrols
+
+import com.sun.net.httpserver.HttpServer
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.net.InetSocketAddress
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class T3FileTransferAndPptxTest {
+  @Test
+  fun extractsOrderedSlidesNotesAndReferencedImagesWhileSkippingVideoAndUnreferencedMedia() {
+    val tempRoot = Files.createTempDirectory("t3-pptx-extract-test").toFile()
+    try {
+      val pptxFile = File(tempRoot, "deck.pptx")
+      val outDir = File(tempRoot, "out")
+
+      val samplePng = byteArrayOf(
+        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03,
+      )
+      val fakeVideo = ByteArray(1024) { 0x42 }
+      val unusedImage = ByteArray(512) { 0x11 }
+
+      writeZip(
+        pptxFile,
+        listOf(
+          "ppt/presentation.xml" to """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <p:sldIdLst>
+                <p:sldId id="256" r:id="rId2"/>
+                <p:sldId id="257" r:id="rId1"/>
+              </p:sldIdLst>
+            </p:presentation>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/_rels/presentation.xml.rels" to """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+              <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>
+            </Relationships>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/slides/slide2.xml" to """
+            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                   xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <p:cSld><p:spTree>
+                <p:pic><p:blipFill><a:blip r:embed="rIdImg"/></p:blipFill></p:pic>
+              </p:spTree></p:cSld>
+            </p:sld>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/slides/_rels/slide2.xml.rels" to """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/Chart.PNG"/>
+              <Relationship Id="rIdVid" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/video" Target="../media/demo.mp4"/>
+              <Relationship Id="rIdNote" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide2.xml"/>
+            </Relationships>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/slides/slide1.xml" to """
+            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+              <p:cSld><p:spTree/></p:cSld>
+            </p:sld>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/notesSlides/notesSlide2.xml" to """
+            <p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                     xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Speaker note</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>
+            </p:notes>
+          """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+          "ppt/media/Chart.PNG" to samplePng,
+          "ppt/media/demo.mp4" to fakeVideo,
+          "ppt/media/unused.jpg" to unusedImage,
+        ),
+      )
+
+      val result = T3PptxExtractor.extractPptxPackageFromFile(
+        zipFile = pptxFile,
+        outputDir = outDir,
+        maxSlides = 200,
+        maxImageDim = 1600,
+        imageWriter = T3PptxExtractor.plainStreamImageWriter,
+      )
+
+      assertFalse(result.encrypted)
+      val slideKeys = result.xmlEntries.keys.filter { it.startsWith("ppt/slides/slide") }
+      assertEquals(listOf("ppt/slides/slide2.xml", "ppt/slides/slide1.xml"), slideKeys)
+      assertTrue(result.xmlEntries.containsKey("ppt/presentation.xml"))
+      assertTrue(result.xmlEntries.containsKey("ppt/_rels/presentation.xml.rels"))
+      assertTrue(result.xmlEntries.containsKey("ppt/slides/_rels/slide2.xml.rels"))
+      assertTrue(result.xmlEntries.containsKey("ppt/notesslides/notesslide2.xml"))
+
+      assertEquals(1, result.mediaEntries.size)
+      val chartMedia = result.mediaEntries["ppt/media/chart.png"]
+      assertNotNull(chartMedia)
+      assertEquals("image/png", chartMedia!!.mimeType)
+      assertTrue(chartMedia.uri.startsWith("file:"))
+      val extractedFile = resolveLocalFile(chartMedia.uri)
+      assertTrue(extractedFile.isFile)
+      assertEquals(samplePng.size.toLong(), extractedFile.length())
+
+      assertNull(result.mediaEntries["ppt/media/demo.mp4"])
+      assertNull(result.mediaEntries["ppt/media/unused.jpg"])
+    } finally {
+      tempRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun respectsMaxSlidesLimitInPresentationOrder() {
+    val tempRoot = Files.createTempDirectory("t3-pptx-maxslides-test").toFile()
+    try {
+      val pptxFile = File(tempRoot, "many.pptx")
+      val outDir = File(tempRoot, "out")
+      writeZip(
+        pptxFile,
+        listOf(
+          "ppt/slides/slide3.xml" to "<p:sld/>".toByteArray(StandardCharsets.UTF_8),
+          "ppt/slides/slide1.xml" to "<p:sld/>".toByteArray(StandardCharsets.UTF_8),
+          "ppt/slides/slide2.xml" to "<p:sld/>".toByteArray(StandardCharsets.UTF_8),
+        ),
+      )
+
+      val result = T3PptxExtractor.extractPptxPackageFromFile(
+        zipFile = pptxFile,
+        outputDir = outDir,
+        maxSlides = 2,
+        maxImageDim = 1600,
+        imageWriter = T3PptxExtractor.plainStreamImageWriter,
+      )
+
+      assertFalse(result.encrypted)
+      assertEquals(
+        listOf("ppt/slides/slide1.xml", "ppt/slides/slide2.xml"),
+        result.xmlEntries.keys.toList(),
+      )
+    } finally {
+      tempRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun detectsOle2EncryptedPptxHeaderCleanly() {
+    val tempRoot = Files.createTempDirectory("t3-pptx-ole2-test").toFile()
+    try {
+      val encryptedFile = File(tempRoot, "locked.pptx")
+      val outDir = File(tempRoot, "out")
+      val ole2Bytes = byteArrayOf(
+        0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(),
+        0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte(),
+        0x00, 0x00, 0x00, 0x00,
+      )
+      encryptedFile.writeBytes(ole2Bytes)
+
+      val result = T3PptxExtractor.extractPptxPackageFromFile(
+        zipFile = encryptedFile,
+        outputDir = outDir,
+        maxSlides = 200,
+        maxImageDim = 1600,
+        imageWriter = T3PptxExtractor.plainStreamImageWriter,
+      )
+
+      assertTrue(result.encrypted)
+      assertTrue(result.xmlEntries.isEmpty())
+      assertTrue(result.mediaEntries.isEmpty())
+    } finally {
+      tempRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun boundsOversizedXmlZipBombEntryCleanly() {
+    val tempRoot = Files.createTempDirectory("t3-pptx-bomb-test").toFile()
+    try {
+      val bombFile = File(tempRoot, "bomb.pptx")
+      val outDir = File(tempRoot, "out")
+      // Highly compressible 3 MB XML payload (> 2 MB single-entry safety cap).
+      val oversizedXml = ("<p:sld>" + "A".repeat(3 * 1024 * 1024) + "</p:sld>")
+        .toByteArray(StandardCharsets.UTF_8)
+      writeZip(bombFile, listOf("ppt/slides/slide1.xml" to oversizedXml))
+
+      try {
+        T3PptxExtractor.extractPptxPackageFromFile(
+          zipFile = bombFile,
+          outputDir = outDir,
+          maxSlides = 200,
+          maxImageDim = 1600,
+          imageWriter = T3PptxExtractor.plainStreamImageWriter,
+        )
+        fail("Expected oversized XML entry to be rejected.")
+      } catch (error: IllegalStateException) {
+        assertTrue(error.message?.contains("2 MB") == true)
+      }
+
+      // Also verify stream-level bounding even when declared entry size is absent.
+      val rawStream = ByteArrayInputStream(ByteArray(2 * 1024 * 1024 + 64) { 'B'.code.toByte() })
+      try {
+        T3PptxExtractor.readBoundedEntryBytes(
+          input = rawStream,
+          maxSingleBytes = 2 * 1024 * 1024,
+          remainingTotalBytes = 24 * 1024 * 1024,
+        )
+        fail("Expected raw stream exceeding single-entry limit to be rejected.")
+      } catch (error: IllegalStateException) {
+        assertTrue(error.message?.contains("2 MB") == true)
+      }
+    } finally {
+      tempRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun streamsHttpDownloadAcrossRedirectWithProgressAndCleansUpOnCancel() {
+    val tempRoot = Files.createTempDirectory("t3-download-manager-test").toFile()
+    val payload = ByteArray(600 * 1024) { index -> (index % 251).toByte() }
+    val cancelStarted = CountDownLatch(1)
+    val releaseSlowServer = CountDownLatch(1)
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    try {
+      server.createContext("/redirect") { exchange ->
+        exchange.responseHeaders.add("Location", "/file.bin")
+        exchange.sendResponseHeaders(302, -1)
+        exchange.close()
+      }
+      server.createContext("/file.bin") { exchange ->
+        exchange.sendResponseHeaders(200, payload.size.toLong())
+        exchange.responseBody.use { out -> out.write(payload) }
+      }
+      server.createContext("/slow") { exchange ->
+        exchange.sendResponseHeaders(200, 10L * 1024L * 1024L)
+        exchange.responseBody.use { out ->
+          out.write(ByteArray(32 * 1024) { 7 })
+          out.flush()
+          cancelStarted.countDown()
+          releaseSlowServer.await(5, TimeUnit.SECONDS)
+        }
+      }
+      server.start()
+
+      val port = server.address.port
+      val manager = T3FileDownloadManager()
+      val destFile = File(tempRoot, "downloaded.bin")
+      val events = ArrayList<Triple<Long, Long, Boolean>>()
+
+      manager.downloadFile(
+        url = "http://127.0.0.1:$port/redirect",
+        destinationUri = destFile.toURI().toString(),
+        downloadId = "dl-1",
+      ) { written, total, done ->
+        events.add(Triple(written, total, done))
+      }
+
+      assertTrue(destFile.isFile)
+      assertArrayEquals(payload, destFile.readBytes())
+      assertFalse(File(tempRoot, "downloaded.bin.part").exists())
+      assertTrue(events.size >= 3)
+      assertEquals(Triple(payload.size.toLong(), payload.size.toLong(), true), events.last())
+
+      val cancelledDest = File(tempRoot, "cancelled.bin")
+      var thrown: Throwable? = null
+      val worker = Thread {
+        try {
+          manager.downloadFile(
+            url = "http://127.0.0.1:$port/slow",
+            destinationUri = cancelledDest.toURI().toString(),
+            downloadId = "dl-cancel",
+          ) { _, _, _ -> }
+        } catch (error: Throwable) {
+          thrown = error
+        }
+      }
+      worker.start()
+      assertTrue(cancelStarted.await(5, TimeUnit.SECONDS))
+      manager.cancel("dl-cancel")
+      releaseSlowServer.countDown()
+      worker.join(5000)
+
+      assertNotNull(thrown)
+      assertEquals("Download cancelled.", thrown?.message)
+      assertFalse(cancelledDest.exists())
+      assertFalse(File(tempRoot, "cancelled.bin.part").exists())
+    } finally {
+      releaseSlowServer.countDown()
+      server.stop(0)
+      tempRoot.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun sanitizesDownloadFileNamesAcrossTraversalControlCharsJapaneseAndEmptyInputs() {
+    assertEquals("secret.pptx", T3AndroidDownloads.sanitizeDownloadFileName("../../etc/secret.pptx"))
+    assertEquals("deck.pptx", T3AndroidDownloads.sanitizeDownloadFileName("C:\\Users\\demo\\deck.pptx"))
+    assertEquals("helloworld.pdf", T3AndroidDownloads.sanitizeDownloadFileName("hello\u0000\n\tworld.pdf"))
+    assertEquals(
+      "四半期レビュー_資料2026.pptx",
+      T3AndroidDownloads.sanitizeDownloadFileName("四半期レビュー_資料2026.pptx"),
+    )
+    assertEquals("download", T3AndroidDownloads.sanitizeDownloadFileName(""))
+    assertEquals("download", T3AndroidDownloads.sanitizeDownloadFileName("   "))
+    assertEquals("download", T3AndroidDownloads.sanitizeDownloadFileName(".."))
+    assertEquals("download", T3AndroidDownloads.sanitizeDownloadFileName("../../"))
+    assertEquals("download", T3AndroidDownloads.sanitizeDownloadFileName("\u0000\u0007\u001F"))
+
+    val longName = "あ".repeat(120) + ".pptx"
+    val sanitizedLong = T3AndroidDownloads.sanitizeDownloadFileName(longName)
+    assertTrue(sanitizedLong.endsWith(".pptx"))
+    assertTrue(sanitizedLong.toByteArray(StandardCharsets.UTF_8).size <= 255)
+  }
+
+  private fun writeZip(target: File, entries: List<Pair<String, ByteArray>>) {
+    ZipOutputStream(FileOutputStream(target)).use { zos ->
+      for ((name, bytes) in entries) {
+        zos.putNextEntry(ZipEntry(name))
+        zos.write(bytes)
+        zos.closeEntry()
+      }
+    }
+  }
+}

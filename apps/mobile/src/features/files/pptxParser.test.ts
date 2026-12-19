@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { parsePptxBuffer, PPTX_MAX_BYTES } from "./pptxParser";
+import { parsePptxBuffer, parsePptxFromEntries, PPTX_MAX_BYTES } from "./pptxParser";
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -289,11 +289,159 @@ describe("parsePptxBuffer", () => {
     await expect(parsePptxBuffer(garbage)).rejects.toThrow();
 
     const oversized = new ArrayBuffer(PPTX_MAX_BYTES + 1);
-    await expect(parsePptxBuffer(oversized)).rejects.toThrow(/25 MB/);
+    await expect(parsePptxBuffer(oversized)).rejects.toThrow(/100 MB/);
   });
 
   it("rejects valid ZIP archives that contain no slides", async () => {
     const emptyDeck = buildStoreZip([["[Content_Types].xml", "<Types/>"]]);
     await expect(parsePptxBuffer(emptyDeck)).rejects.toThrow(/readable slides/i);
+  });
+});
+
+describe("parsePptxFromEntries", () => {
+  it("parses pre-extracted XML entries and disk file:// media URIs with slide order, tables, notes, and hidden flags", () => {
+    const deck = parsePptxFromEntries({
+      xmlEntries: {
+        "PPT/Presentation.xml": `<?xml version="1.0" encoding="UTF-8"?>
+          <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <p:sldIdLst>
+              <p:sldId id="256" r:id="rIdSecond"/>
+              <p:sldId id="257" r:id="rIdFirst"/>
+            </p:sldIdLst>
+            <p:sldSz cx="9144000" cy="6858000"/>
+          </p:presentation>`,
+        "ppt/_rels/presentation.xml.rels": `<?xml version="1.0" encoding="UTF-8"?>
+          <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="rIdFirst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+            <Relationship Id="rIdSecond" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>
+          </Relationships>`,
+        "ppt/slides/slide2.xml": `<?xml version="1.0" encoding="UTF-8"?>
+          <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                 xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <p:cSld>
+              <p:spTree>
+                <p:sp>
+                  <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                  <p:txBody><a:p><a:r><a:t>大規模スライド資料</a:t></a:r></a:p></p:txBody>
+                </p:sp>
+                <p:sp>
+                  <p:nvSpPr><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+                  <p:txBody>
+                    <a:p><a:r><a:t>ネイティブ展開で省メモリ</a:t></a:r></a:p>
+                  </p:txBody>
+                </p:sp>
+                <p:pic>
+                  <p:nvPicPr><p:cNvPr id="4" name="Hero" descr="構成図"/></p:nvPicPr>
+                  <p:blipFill><a:blip r:embed="rIdImg"/></p:blipFill>
+                </p:pic>
+                <p:pic>
+                  <p:nvPicPr><p:cNvPr id="5" name="External"/></p:nvPicPr>
+                  <p:blipFill><a:blip r:embed="rIdExt"/></p:blipFill>
+                </p:pic>
+              </p:spTree>
+            </p:cSld>
+          </p:sld>`,
+        "ppt/slides/_rels/slide2.xml.rels": `<?xml version="1.0" encoding="UTF-8"?>
+          <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/diagram.jpg"/>
+            <Relationship Id="rIdExt" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="https://example.invalid/pic.jpg" TargetMode="External"/>
+            <Relationship Id="rIdNote" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide2.xml"/>
+          </Relationships>`,
+        "ppt/notesSlides/notesSlide2.xml": `<?xml version="1.0" encoding="UTF-8"?>
+          <p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld><p:spTree>
+              <p:sp>
+                <p:nvSpPr><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+                <p:txBody><a:p><a:r><a:t>300MBデッキでも高速表示</a:t></a:r></a:p></p:txBody>
+              </p:sp>
+            </p:spTree></p:cSld>
+          </p:notes>`,
+        "ppt/slides/slide1.xml": `<?xml version="1.0" encoding="UTF-8"?>
+          <p:sld show="false" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                 xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld>
+              <p:spTree>
+                <p:sp>
+                  <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                  <p:txBody><a:p><a:r><a:t>付録テーブル</a:t></a:r></a:p></p:txBody>
+                </p:sp>
+                <p:graphicFrame><a:graphic><a:graphicData>
+                  <a:tbl>
+                    <a:tr>
+                      <a:tc><a:txBody><a:p><a:r><a:t>項目</a:t></a:r></a:p></a:txBody></a:tc>
+                      <a:tc><a:txBody><a:p><a:r><a:t>値</a:t></a:r></a:p></a:txBody></a:tc>
+                    </a:tr>
+                    <a:tr>
+                      <a:tc><a:txBody><a:p><a:r><a:t>メモリ</a:t></a:r></a:p></a:txBody></a:tc>
+                      <a:tc><a:txBody><a:p><a:r><a:t>8 MB</a:t></a:r></a:p></a:txBody></a:tc>
+                    </a:tr>
+                  </a:tbl>
+                </a:graphicData></a:graphic></p:graphicFrame>
+              </p:spTree>
+            </p:cSld>
+          </p:sld>`,
+      },
+      mediaEntries: {
+        "ppt/media/diagram.jpg": {
+          uri: "file:///cache/pptx/img_0.jpg",
+          mimeType: "image/jpeg",
+          width: 1600,
+          height: 900,
+        },
+      },
+    });
+
+    expect(deck.aspectRatio).toBeCloseTo(4 / 3, 4);
+    expect(deck.totalSlideCount).toBe(2);
+    expect(deck.truncatedSlides).toBe(false);
+    expect(deck.slides).toHaveLength(2);
+
+    const [first, second] = deck.slides;
+    expect(first?.number).toBe(1);
+    expect(first?.hidden).toBe(false);
+    expect(first?.title).toBe("大規模スライド資料");
+    expect(first?.paragraphs.map((p) => p.text)).toEqual(["ネイティブ展開で省メモリ"]);
+    expect(first?.images).toEqual([
+      {
+        id: "s1-img-0-rIdImg",
+        uri: "file:///cache/pptx/img_0.jpg",
+        mimeType: "image/jpeg",
+        alt: "構成図",
+        width: 1600,
+        height: 900,
+      },
+    ]);
+    expect(first?.notes).toBe("300MBデッキでも高速表示");
+
+    expect(second?.number).toBe(2);
+    expect(second?.hidden).toBe(true);
+    expect(second?.title).toBe("付録テーブル");
+    expect(second?.tables[0]?.rows.map((row) => row.cells.map((cell) => cell.text))).toEqual([
+      ["項目", "値"],
+      ["メモリ", "8 MB"],
+    ]);
+  });
+
+  it("respects abort signals and rejects empty entry maps", () => {
+    const controller = new AbortController();
+    controller.abort();
+    expect(() =>
+      parsePptxFromEntries(
+        {
+          xmlEntries: {
+            "ppt/slides/slide1.xml": "<p:sld/>",
+          },
+          mediaEntries: {},
+        },
+        { signal: controller.signal },
+      ),
+    ).toThrow();
+
+    expect(() => parsePptxFromEntries({ xmlEntries: {}, mediaEntries: {} })).toThrow(
+      /readable slides/i,
+    );
   });
 });

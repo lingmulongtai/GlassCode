@@ -12,18 +12,28 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URI
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
+  private val fileDownloadManager = T3FileDownloadManager()
 
   @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
+
+    Events("onFileDownloadProgress")
+
+    OnDestroy {
+      fileDownloadManager.cancelAll()
+    }
 
     // React Native sets this once, at launch, from the system theme rather than the app's.
     AsyncFunction("setNavigationBarStyle") { light: Boolean ->
@@ -76,6 +86,67 @@ class T3NativeControlsModule : Module() {
         saveImageToPictures(context, Uri.parse(uri), mimeType, name)
       } else {
         error("Saving images needs Android 10 or later.")
+      }
+    }
+
+    AsyncFunction("downloadFileWithProgress").Coroutine {
+      url: String,
+      destinationUri: String,
+      downloadId: String,
+      ->
+      withContext(Dispatchers.IO) {
+        fileDownloadManager.downloadFile(
+          url = url,
+          destinationUri = destinationUri,
+          downloadId = downloadId,
+        ) { bytesWritten, totalBytes, done ->
+          sendEvent(
+            "onFileDownloadProgress",
+            mapOf(
+              "downloadId" to downloadId,
+              "bytesWritten" to bytesWritten.toDouble(),
+              "totalBytes" to totalBytes.toDouble(),
+              "done" to done,
+            ),
+          )
+        }
+      }
+    }
+
+    Function("cancelFileDownload") { downloadId: String ->
+      fileDownloadManager.cancel(downloadId)
+    }
+
+    AsyncFunction("saveFileToDownloads").Coroutine {
+      uri: String,
+      mimeType: String,
+      name: String,
+      ->
+      withContext(Dispatchers.IO) {
+        val context = appContext.reactContext ?: error("The app is not active.")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          T3AndroidDownloads.saveFileToDownloads(context, uri, mimeType, name)
+        } else {
+          error("Saving directly to Downloads needs Android 10 or later.")
+        }
+      }
+    }
+
+    AsyncFunction("extractPptxPackage").Coroutine {
+      localUri: String,
+      outputDirUri: String,
+      maxSlides: Int,
+      maxImageDim: Int,
+      ->
+      withContext(Dispatchers.IO) {
+        val context = appContext.reactContext ?: error("The app is not active.")
+        T3PptxExtractor.extractPptxPackageAndroid(
+          context = context,
+          localUri = localUri,
+          outputDirUri = outputDirUri,
+          maxSlides = maxSlides,
+          maxImageDim = maxImageDim,
+        )
       }
     }
 

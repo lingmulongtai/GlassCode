@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { NativeFileDownloadProgressEvent } from "./saveFileToDownloads";
+
 const mocks = vi.hoisted(() => ({
+  platform: { OS: "ios" as "ios" | "android", Version: 18 as number | string },
   directories: new Set<string>(),
   deleted: vi.fn(),
   download: vi.fn(),
@@ -10,6 +13,19 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
+  nativeDownloadEnabled: false,
+  nativeDownload: vi.fn(),
+  nativeCancelDownload: vi.fn(),
+  nativeSaveToDownloads: vi.fn(),
+  nativeExtractPptx: vi.fn(),
+  progressListeners: new Set<(event: NativeFileDownloadProgressEvent) => void>(),
+  removedListeners: 0,
+}));
+
+vi.mock("react-native", () => ({
+  get Platform() {
+    return mocks.platform;
+  },
 }));
 
 vi.mock("expo-file-system", () => {
@@ -61,7 +77,30 @@ vi.mock("expo-file-system", () => {
   return { Directory, File, Paths: { cache: "file:///cache" } };
 });
 
-vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+vi.mock("expo", () => ({
+  requireNativeModule: () => {
+    const base: Record<string, unknown> = { openFile: mocks.open };
+    if (mocks.nativeDownloadEnabled) {
+      base.downloadFileWithProgress = mocks.nativeDownload;
+      base.cancelFileDownload = mocks.nativeCancelDownload;
+      base.saveFileToDownloads = mocks.nativeSaveToDownloads;
+      base.extractPptxPackage = mocks.nativeExtractPptx;
+      base.addListener = (
+        _event: "onFileDownloadProgress",
+        listener: (event: NativeFileDownloadProgressEvent) => void,
+      ) => {
+        mocks.progressListeners.add(listener);
+        return {
+          remove: () => {
+            mocks.progressListeners.delete(listener);
+            mocks.removedListeners += 1;
+          },
+        };
+      };
+    }
+    return base;
+  },
+}));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
@@ -72,11 +111,20 @@ vi.mock("./uuid", () => ({ uuidv4: mocks.uuid }));
 vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSource }));
 
 import {
+  downloadAndSaveToDownloads,
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
+  type FileDownloadProgress,
+  openAttachmentInViewer,
+  saveLocalFileToDownloads,
   shareLocalAttachment,
 } from "./attachmentDownload";
 import { isForegroundHandoffActive } from "./foreground-handoff";
+import {
+  canExtractPptxNatively,
+  canSaveToDownloads,
+  extractPptxPackage,
+} from "./saveFileToDownloads";
 
 const NOW = 1_787_990_400_000;
 const DAY_MS = 24 * 60 * 60_000;
@@ -86,6 +134,14 @@ const input = {
 };
 
 beforeEach(() => {
+  mocks.platform = { OS: "ios", Version: 18 };
+  mocks.nativeDownloadEnabled = false;
+  mocks.progressListeners.clear();
+  mocks.removedListeners = 0;
+  mocks.nativeDownload.mockReset();
+  mocks.nativeCancelDownload.mockReset();
+  mocks.nativeSaveToDownloads.mockReset();
+  mocks.nativeExtractPptx.mockReset();
   mocks.open.mockReset();
   mocks.open.mockResolvedValue(undefined);
   mocks.directories.clear();
@@ -101,6 +157,8 @@ beforeEach(() => {
   mocks.share.mockResolvedValue(undefined);
   mocks.shareFromSource.mockResolvedValue(undefined);
   mocks.available.mockResolvedValue(true);
+  mocks.nativeDownload.mockResolvedValue(undefined);
+  mocks.nativeSaveToDownloads.mockResolvedValue("report.pdf");
   let sequence = 0;
   mocks.uuid.mockImplementation(
     () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`,
@@ -342,5 +400,207 @@ describe("attachment preview files", () => {
     await task;
     expect(mocks.share).not.toHaveBeenCalled();
     expect(mocks.deleted).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("streaming progress and Android Downloads saving", () => {
+  it("reports streaming progress through native Android downloads and cleans up listeners", async () => {
+    mocks.platform = { OS: "android", Version: 35 };
+    mocks.nativeDownloadEnabled = true;
+
+    mocks.nativeDownload.mockImplementation(
+      async (_url: string, _destUri: string, downloadId: string) => {
+        for (const listener of mocks.progressListeners) {
+          listener({
+            downloadId: "unrelated-download-id",
+            bytesWritten: 999,
+            totalBytes: 1000,
+            done: false,
+          });
+          listener({ downloadId, bytesWritten: 256, totalBytes: 1024, done: false });
+          listener({ downloadId, bytesWritten: 1024, totalBytes: 1024, done: true });
+        }
+      },
+    );
+
+    const progressUpdates: FileDownloadProgress[] = [];
+    const file = await downloadAttachmentForPreview({
+      ...input,
+      signal: new AbortController().signal,
+      onProgress: (progress) => progressUpdates.push(progress),
+    });
+
+    expect(file?.uri).toMatch(/^file:\/\/\/cache\/.+\/report\.pdf$/);
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(mocks.nativeDownload).toHaveBeenCalledTimes(1);
+    expect(progressUpdates).toEqual([
+      { bytesWritten: 256, totalBytes: 1024, fraction: 0.25 },
+      { bytesWritten: 1024, totalBytes: 1024, fraction: 1 },
+    ]);
+    expect(mocks.progressListeners.size).toBe(0);
+    expect(mocks.removedListeners).toBe(1);
+    file?.dispose();
+  });
+
+  it("cancels an in-flight native Android download on abort and removes listeners", async () => {
+    mocks.platform = { OS: "android", Version: 35 };
+    mocks.nativeDownloadEnabled = true;
+
+    const started = Promise.withResolvers<string>();
+    const transfer = Promise.withResolvers<void>();
+    mocks.nativeDownload.mockImplementation(
+      (_url: string, _destUri: string, downloadId: string) => {
+        started.resolve(downloadId);
+        return transfer.promise;
+      },
+    );
+
+    const controller = new AbortController();
+    const task = downloadAttachmentForPreview({
+      ...input,
+      signal: controller.signal,
+      onProgress: () => undefined,
+    });
+    const activeDownloadId = await started.promise;
+
+    controller.abort();
+    expect(mocks.nativeCancelDownload).toHaveBeenCalledWith(activeDownloadId);
+
+    transfer.reject(new Error("Download cancelled."));
+    await expect(task).resolves.toBeNull();
+    expect(mocks.progressListeners.size).toBe(0);
+    expect(mocks.removedListeners).toBe(1);
+    expect(mocks.deleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards progress through expo-file-system fallback on iOS and normalizes unknown totals", async () => {
+    mocks.platform = { OS: "ios", Version: 18 };
+    mocks.download.mockImplementation(
+      async (
+        _url: string,
+        file: { uri: string },
+        options?: { onProgress?: (data: { bytesWritten: number; totalBytes: number }) => void },
+      ) => {
+        options?.onProgress?.({ bytesWritten: 512, totalBytes: -1 });
+        options?.onProgress?.({ bytesWritten: 1024, totalBytes: 2048 });
+        return file;
+      },
+    );
+
+    const progressUpdates: FileDownloadProgress[] = [];
+    await openAttachmentInViewer({
+      uri: input.url,
+      attachment: input.attachment,
+      signal: new AbortController().signal,
+      onProgress: (progress) => progressUpdates.push(progress),
+    });
+
+    expect(progressUpdates).toEqual([
+      { bytesWritten: 512, totalBytes: null, fraction: null },
+      { bytesWritten: 1024, totalBytes: 2048, fraction: 0.5 },
+    ]);
+    expect(mocks.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("downloads, saves directly to Downloads, and disposes the temp cache file", async () => {
+    mocks.platform = { OS: "android", Version: 35 };
+    mocks.nativeDownloadEnabled = true;
+    mocks.nativeSaveToDownloads.mockResolvedValue("report (1).pdf");
+    mocks.nativeDownload.mockImplementation(
+      async (_url: string, _destUri: string, downloadId: string) => {
+        for (const listener of mocks.progressListeners) {
+          listener({ downloadId, bytesWritten: 500, totalBytes: 1000, done: false });
+          listener({ downloadId, bytesWritten: 1000, totalBytes: 1000, done: true });
+        }
+      },
+    );
+
+    const progressUpdates: FileDownloadProgress[] = [];
+    const saved = await downloadAndSaveToDownloads({
+      url: input.url,
+      attachment: { name: "../../report.pdf", mimeType: "application/pdf; charset=utf-8" },
+      signal: new AbortController().signal,
+      onProgress: (progress) => progressUpdates.push(progress),
+    });
+
+    expect(saved).toEqual({ savedName: "report (1).pdf" });
+    expect(mocks.nativeSaveToDownloads).toHaveBeenCalledWith(
+      expect.stringMatching(/^file:\/\/\/cache\/.+\/report\.pdf$/),
+      "application/pdf",
+      "report.pdf",
+    );
+    expect(progressUpdates).toEqual([
+      { bytesWritten: 500, totalBytes: 1000, fraction: 0.5 },
+      { bytesWritten: 1000, totalBytes: 1000, fraction: 1 },
+    ]);
+    expect(mocks.deleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("disposes the temp cache file when saving to Downloads fails", async () => {
+    mocks.platform = { OS: "android", Version: 35 };
+    mocks.nativeDownloadEnabled = true;
+    mocks.nativeSaveToDownloads.mockRejectedValue(new Error("Storage full"));
+
+    await expect(
+      downloadAndSaveToDownloads({
+        ...input,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("Storage full");
+    expect(mocks.deleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves a local file directly to Downloads without copying or downloading", async () => {
+    mocks.platform = { OS: "android", Version: 35 };
+    mocks.nativeDownloadEnabled = true;
+    mocks.nativeSaveToDownloads.mockResolvedValue("slides.pptx");
+
+    const saved = await saveLocalFileToDownloads({
+      uri: "file:///local/deck.pptx",
+      attachment: {
+        name: "slides.pptx",
+        mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      },
+      signal: new AbortController().signal,
+    });
+
+    expect(saved).toEqual({ savedName: "slides.pptx" });
+    expect(mocks.nativeSaveToDownloads).toHaveBeenCalledWith(
+      "file:///local/deck.pptx",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "slides.pptx",
+    );
+    expect(mocks.copy).not.toHaveBeenCalled();
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(mocks.nativeDownload).not.toHaveBeenCalled();
+  });
+
+  it("gates Downloads saving on Android API 29+ and native PPTX extraction on Android", async () => {
+    mocks.platform = { OS: "ios", Version: 18 };
+    mocks.nativeDownloadEnabled = true;
+    expect(canSaveToDownloads()).toBe(false);
+    expect(canExtractPptxNatively()).toBe(false);
+
+    mocks.platform = { OS: "android", Version: 28 };
+    expect(canSaveToDownloads()).toBe(false);
+    expect(canExtractPptxNatively()).toBe(true);
+
+    mocks.platform = { OS: "android", Version: 29 };
+    expect(canSaveToDownloads()).toBe(true);
+    expect(canExtractPptxNatively()).toBe(true);
+
+    mocks.nativeExtractPptx.mockResolvedValue({
+      encrypted: false,
+      xmlEntries: { "ppt/slides/slide1.xml": "<p:sld/>" },
+      mediaEntries: {},
+    });
+    const extracted = await extractPptxPackage("file:///tmp/big.pptx", "file:///cache/out");
+    expect(mocks.nativeExtractPptx).toHaveBeenCalledWith(
+      "file:///tmp/big.pptx",
+      "file:///cache/out",
+      200,
+      1600,
+    );
+    expect(extracted.encrypted).toBe(false);
   });
 });
