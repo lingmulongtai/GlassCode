@@ -177,6 +177,10 @@ vi.mock("react-native-keyboard-controller", () => ({
   KeyboardStickyView: (props: { readonly children?: ReactNode }) => (
     <div data-testid="keyboard-sticky-view">{props.children}</div>
   ),
+  useReanimatedKeyboardAnimation: () => ({
+    height: { value: 0 },
+    progress: { value: 0 },
+  }),
   useKeyboardState: (selector: (state: { isVisible: boolean; height: number }) => unknown) =>
     selector(harness.keyboardState),
 }));
@@ -526,7 +530,7 @@ describe("ThreadDesktopFloat, DesktopViewerChrome & DesktopStreamSourceSheet", (
     // Windows host: renders Ctrl / Alt / Shift / Win modifiers & Ctrl+Z / Ctrl+Shift+Z shortcuts
     const winExpandedMarkup = renderToStaticMarkup(<DesktopViewerChrome {...baseProps} />);
     expect(winExpandedMarkup).toContain('data-testid="desktop-shortcut-bar"');
-    expect(winExpandedMarkup).toContain('data-testid="keyboard-sticky-view"');
+    expect(winExpandedMarkup).toContain('data-testid="desktop-bottom-chrome"');
     expect(winExpandedMarkup).not.toContain('data-testid="desktop-zoom-reset-pill"');
     expect(winExpandedMarkup).toContain("MMB Orbit");
     expect(winExpandedMarkup).toContain("RMB");
@@ -668,7 +672,7 @@ describe("ThreadDesktopFloat, DesktopViewerChrome & DesktopStreamSourceSheet", (
     expect(onToggleChromeHidden).toHaveBeenCalledTimes(1);
   });
 
-  it("propagates cached hostPlatform and keyboard-aware viewport height in ThreadDesktopFloat", () => {
+  it("propagates cached hostPlatform and avoids auto-remounting keyboard dock from passive keyboardVisible", () => {
     desktopFloatStore.setHostPlatform(environmentId, "darwin");
     desktopFloatStore.selectSource(environmentId, blenderSource, "full");
     harness.keyboardState = { isVisible: true, height: 300 };
@@ -676,9 +680,9 @@ describe("ThreadDesktopFloat, DesktopViewerChrome & DesktopStreamSourceSheet", (
     const markup = renderToStaticMarkup(
       <ThreadDesktopFloat environmentId={environmentId} topInset={92} bottomInset={96} />,
     );
-    // When keyboard is visible in fullscreen, OS-adaptive macOS keyboard accessory bar mounts automatically
-    expect(markup).toContain('data-testid="desktop-keyboard-accessory"');
-    expect(markup).toContain("⌘ Cmd");
-    expect(markup).toContain("⌥ Option");
+    // Passive keyboardVisible without explicit keyboardFocused must NOT auto-mount DesktopKeyboardDock
+    expect(markup).not.toContain('data-testid="desktop-keyboard-accessory"');
+    expect(markup).toContain('data-testid="desktop-bottom-chrome"');
+    expect(markup).toContain("Show keyboard");
   });
 });

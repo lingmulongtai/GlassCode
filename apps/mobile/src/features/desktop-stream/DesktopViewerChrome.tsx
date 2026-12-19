@@ -8,6 +8,7 @@ import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,7 +17,11 @@ import {
   View,
   type TextInputKeyPressEvent,
 } from "react-native";
-import { KeyboardStickyView } from "react-native-keyboard-controller";
+import {
+  KeyboardStickyView,
+  useReanimatedKeyboardAnimation,
+} from "react-native-keyboard-controller";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
@@ -457,11 +462,11 @@ function DesktopKeyboardDock(props: {
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [draftText, setDraftText] = useState("");
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the native TextInput inside OverlayPortal so Android/iOS reliably summons the soft keyboard
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the native TextInput once after layout so Android/iOS summons the soft keyboard cleanly without pre-layout focus races
   useEffect(() => {
     const id = setTimeout(() => {
       inputRef.current?.focus();
-    }, 30);
+    }, 60);
     return () => clearTimeout(id);
   }, []);
 
@@ -542,7 +547,6 @@ function DesktopKeyboardDock(props: {
         <View className="flex-row items-center gap-1.5">
           <TextInput
             ref={inputRef}
-            autoFocus
             testID="desktop-keyboard-input"
             value={draftText}
             onChangeText={handleChangeText}
@@ -647,7 +651,12 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
   const isMac = props.hostPlatform === "darwin";
   const isBlender = props.source.isBlender === true;
   const isZoomed = props.zoomScale > 1.02;
-  const isKeyboardOpen = props.keyboardFocused || Boolean(props.keyboardVisible);
+  // Explicit user toggle only: tying conditional mount to lagging keyboardVisible flickers on Android IME transitions.
+  const isKeyboardOpen = props.keyboardFocused;
+  const { height: keyboardTranslation } = useReanimatedKeyboardAnimation();
+  const androidKeyboardStickyStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: keyboardTranslation.value }],
+  }));
   const modifierChips = isMac ? MAC_MODIFIER_CHIPS : NON_MAC_MODIFIER_CHIPS;
   const shortcutKeys = buildShortcutKeys(isMac, isBlender);
   const keyboardAccessoryKeys = buildKeyboardAccessoryKeys(isMac);
@@ -727,6 +736,250 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
         onPress={() => props.onToggleModifier(chip.modifier)}
       />
     ));
+
+  const bottomChromeContent = (
+    <View
+      pointerEvents="box-none"
+      className="w-full items-center"
+      style={{ paddingBottom: props.keyboardVisible ? 6 : Math.max(props.bottomInset, 10) }}
+    >
+      {isKeyboardOpen ? (
+        <DesktopKeyboardDock
+          canOperate={props.canOperate}
+          modifiers={props.modifiers}
+          modifierChips={modifierChips}
+          accessoryKeys={keyboardAccessoryKeys}
+          resolveMessage={resolveMessage}
+          onToggleModifier={props.onToggleModifier}
+          onSendShortcutKey={props.onSendShortcutKey}
+          onSendText={props.onSendText}
+          onHideKeyboard={props.onToggleKeyboard}
+        />
+      ) : props.shortcutBarExpanded ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="content"
+          cornerRadius={22}
+          tintColor={GLASS_TINT}
+          fallbackColor={GLASS_FALLBACK}
+          rimColor={GLASS_RIM}
+          blurRadius={22}
+          refraction={0.22}
+          style={{ width: "100%" }}
+        >
+          <View testID="desktop-shortcut-bar" className="gap-2 py-2">
+            <View className="flex-row items-center justify-between px-3">
+              <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+                <SymbolView
+                  name={isBlender ? "cube" : "slider.horizontal.3"}
+                  size={12}
+                  tintColor={isBlender ? "#fb923c" : "#9ca3af"}
+                  type="monochrome"
+                />
+                <AppText
+                  numberOfLines={1}
+                  className="min-w-0 shrink font-t3-medium text-[11px]"
+                  style={{ color: "#d1d5db" }}
+                >
+                  {props.canOperate
+                    ? isBlender
+                      ? gt("Blender Controls · 2-finger pinch zoom · 3-finger orbit")
+                      : gt("Desktop Controls · 2-finger pinch zoom · 2-finger scroll")
+                    : gt("View only: remote input disabled on host")}
+                </AppText>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("Collapse shortcut bar")}
+                onPress={props.onToggleShortcutBar}
+                hitSlop={8}
+                style={{ paddingHorizontal: 4, paddingVertical: 2 }}
+              >
+                <SymbolView name="chevron.down" size={14} tintColor="#d1d5db" type="monochrome" />
+              </Pressable>
+            </View>
+
+            {/* Row 1: OS modifiers, mouse overrides, find cursor, keyboard, focus */}
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="always"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 10, gap: 6, alignItems: "center" }}
+            >
+              {isBlender ? (
+                <>
+                  <ControlToggleChip
+                    icon="cube"
+                    label={gt("MMB Orbit")}
+                    accessibilityLabel={gt("Toggle middle mouse orbit")}
+                    active={props.buttonOverride === "middle"}
+                    tone="orbit"
+                    disabled={!props.canOperate}
+                    onPress={() => props.onToggleButtonOverride("middle")}
+                  />
+                  <ControlToggleChip
+                    label={gt("RMB")}
+                    accessibilityLabel={gt("Toggle right mouse button")}
+                    active={props.buttonOverride === "right"}
+                    tone="rmb"
+                    disabled={!props.canOperate}
+                    onPress={() => props.onToggleButtonOverride("right")}
+                  />
+                  {renderModifierChips(false)}
+                </>
+              ) : (
+                <>
+                  {renderModifierChips(false)}
+                  <ControlToggleChip
+                    label={gt("RMB")}
+                    accessibilityLabel={gt("Toggle right mouse button")}
+                    active={props.buttonOverride === "right"}
+                    tone="rmb"
+                    disabled={!props.canOperate}
+                    onPress={() => props.onToggleButtonOverride("right")}
+                  />
+                  <ControlToggleChip
+                    icon="cube"
+                    label={gt("MMB Orbit")}
+                    accessibilityLabel={gt("Toggle middle mouse orbit")}
+                    active={props.buttonOverride === "middle"}
+                    tone="orbit"
+                    disabled={!props.canOperate}
+                    onPress={() => props.onToggleButtonOverride("middle")}
+                  />
+                </>
+              )}
+              <ControlToggleChip
+                icon="circle.dashed.inset.filled"
+                label={gt("Find Cursor")}
+                accessibilityLabel={gt("Find cursor")}
+                tone="mod"
+                hapticStyle="light"
+                disabled={!props.canOperate}
+                onPress={props.onPingCursor}
+              />
+              <ControlToggleChip
+                icon="keyboard"
+                label={gt("Keyboard")}
+                accessibilityLabel={gt("Toggle keyboard")}
+                active={isKeyboardOpen}
+                tone="mod"
+                disabled={!props.canOperate}
+                onPress={props.onToggleKeyboard}
+              />
+              <ControlToggleChip
+                icon="target"
+                label={gt("Focus App")}
+                accessibilityLabel={gt("Focus window on PC")}
+                disabled={!props.canOperate}
+                onPress={props.onFocusSource}
+              />
+            </ScrollView>
+
+            {/* Row 2: Horizontal scrollable OS-adaptive desktop & Blender keys */}
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="always"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 10, gap: 6, alignItems: "center" }}
+            >
+              {shortcutKeys.map((item) => (
+                <ShortcutKeyButton
+                  key={item.id}
+                  item={item}
+                  disabled={!props.canOperate}
+                  resolveMessage={resolveMessage}
+                  onPress={props.onSendShortcutKey}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        </GlassSurface>
+      ) : (
+        <View pointerEvents="box-none" className="flex-row items-center gap-2">
+          <GlassSurface
+            tuningGroup="controls"
+            backdropChannel="content"
+            cornerRadius={20}
+            tintColor={GLASS_TINT}
+            fallbackColor={GLASS_FALLBACK}
+            rimColor={GLASS_RIM}
+            blurRadius={20}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Open Blender and shortcut controls")}
+              onPress={props.onToggleShortcutBar}
+              style={({ pressed }) => ({
+                minHeight: 38,
+                paddingHorizontal: 14,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 7,
+                backgroundColor: pressed ? "rgba(255, 255, 255, 0.14)" : "transparent",
+              })}
+            >
+              <SymbolView
+                name={isBlender ? "cube" : "slider.horizontal.3"}
+                size={14}
+                tintColor={isBlender ? "#fb923c" : "#ffffff"}
+                type="monochrome"
+              />
+              <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
+                {isBlender ? gt("Blender Keys") : gt("Controls")}
+              </AppText>
+              {activeLatchBadges.length > 0 ? (
+                <View
+                  className="rounded-full px-1.5 py-0.5"
+                  style={{ backgroundColor: ACTIVE_ORBIT_BG }}
+                >
+                  <AppText className="font-t3-medium text-[10px]" style={{ color: "#fdba74" }}>
+                    {activeLatchBadges.join(" · ")}
+                  </AppText>
+                </View>
+              ) : null}
+              <SymbolView name="chevron.up" size={12} tintColor="#d1d5db" type="monochrome" />
+            </Pressable>
+          </GlassSurface>
+
+          {props.canOperate && props.pointerMode === "trackpad" ? (
+            <GlassSurface
+              tuningGroup="controls"
+              backdropChannel="content"
+              cornerRadius={19}
+              tintColor={GLASS_TINT}
+              fallbackColor={GLASS_FALLBACK}
+              rimColor={GLASS_RIM}
+              blurRadius={20}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("Find cursor")}
+                onPress={() => {
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  props.onPingCursor();
+                }}
+                style={({ pressed }) => ({
+                  width: 38,
+                  height: 38,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: pressed ? "rgba(255, 255, 255, 0.16)" : "transparent",
+                })}
+              >
+                <SymbolView
+                  name="circle.dashed.inset.filled"
+                  size={16}
+                  tintColor={ACTIVE_MOD_TEXT}
+                  type="monochrome"
+                />
+              </Pressable>
+            </GlassSurface>
+          ) : null}
+        </View>
+      )}
+    </View>
+  );
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -919,263 +1172,36 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
       </View>
 
       {/* Bottom Keyboard-Docked Accessory Bar or Collapsible Shortcut Bar */}
-      <KeyboardStickyView
-        pointerEvents="box-none"
-        offset={{ closed: 0, opened: 0 }}
-        style={{
-          position: "absolute",
-          left: horizontalInset,
-          right: horizontalInset,
-          bottom: 0,
-        }}
-      >
-        <View
+      {Platform.OS === "android" ? (
+        <Animated.View
+          testID="desktop-bottom-chrome"
           pointerEvents="box-none"
-          className="w-full items-center"
-          style={{ paddingBottom: props.keyboardVisible ? 6 : Math.max(props.bottomInset, 10) }}
+          style={[
+            {
+              position: "absolute",
+              left: horizontalInset,
+              right: horizontalInset,
+              bottom: 0,
+            },
+            androidKeyboardStickyStyle,
+          ]}
         >
-          {isKeyboardOpen ? (
-            <DesktopKeyboardDock
-              canOperate={props.canOperate}
-              modifiers={props.modifiers}
-              modifierChips={modifierChips}
-              accessoryKeys={keyboardAccessoryKeys}
-              resolveMessage={resolveMessage}
-              onToggleModifier={props.onToggleModifier}
-              onSendShortcutKey={props.onSendShortcutKey}
-              onSendText={props.onSendText}
-              onHideKeyboard={props.onToggleKeyboard}
-            />
-          ) : props.shortcutBarExpanded ? (
-            <GlassSurface
-              tuningGroup="containers"
-              backdropChannel="content"
-              cornerRadius={22}
-              tintColor={GLASS_TINT}
-              fallbackColor={GLASS_FALLBACK}
-              rimColor={GLASS_RIM}
-              blurRadius={22}
-              refraction={0.22}
-              style={{ width: "100%" }}
-            >
-              <View testID="desktop-shortcut-bar" className="gap-2 py-2">
-                <View className="flex-row items-center justify-between px-3">
-                  <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-                    <SymbolView
-                      name={isBlender ? "cube" : "slider.horizontal.3"}
-                      size={12}
-                      tintColor={isBlender ? "#fb923c" : "#9ca3af"}
-                      type="monochrome"
-                    />
-                    <AppText
-                      numberOfLines={1}
-                      className="min-w-0 shrink font-t3-medium text-[11px]"
-                      style={{ color: "#d1d5db" }}
-                    >
-                      {props.canOperate
-                        ? isBlender
-                          ? gt("Blender Controls · 2-finger pinch zoom · 3-finger orbit")
-                          : gt("Desktop Controls · 2-finger pinch zoom · 2-finger scroll")
-                        : gt("View only: remote input disabled on host")}
-                    </AppText>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt("Collapse shortcut bar")}
-                    onPress={props.onToggleShortcutBar}
-                    hitSlop={8}
-                    style={{ paddingHorizontal: 4, paddingVertical: 2 }}
-                  >
-                    <SymbolView
-                      name="chevron.down"
-                      size={14}
-                      tintColor="#d1d5db"
-                      type="monochrome"
-                    />
-                  </Pressable>
-                </View>
-
-                {/* Row 1: OS modifiers, mouse overrides, find cursor, keyboard, focus */}
-                <ScrollView
-                  horizontal
-                  keyboardShouldPersistTaps="always"
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ paddingHorizontal: 10, gap: 6, alignItems: "center" }}
-                >
-                  {isBlender ? (
-                    <>
-                      <ControlToggleChip
-                        icon="cube"
-                        label={gt("MMB Orbit")}
-                        accessibilityLabel={gt("Toggle middle mouse orbit")}
-                        active={props.buttonOverride === "middle"}
-                        tone="orbit"
-                        disabled={!props.canOperate}
-                        onPress={() => props.onToggleButtonOverride("middle")}
-                      />
-                      <ControlToggleChip
-                        label={gt("RMB")}
-                        accessibilityLabel={gt("Toggle right mouse button")}
-                        active={props.buttonOverride === "right"}
-                        tone="rmb"
-                        disabled={!props.canOperate}
-                        onPress={() => props.onToggleButtonOverride("right")}
-                      />
-                      {renderModifierChips(false)}
-                    </>
-                  ) : (
-                    <>
-                      {renderModifierChips(false)}
-                      <ControlToggleChip
-                        label={gt("RMB")}
-                        accessibilityLabel={gt("Toggle right mouse button")}
-                        active={props.buttonOverride === "right"}
-                        tone="rmb"
-                        disabled={!props.canOperate}
-                        onPress={() => props.onToggleButtonOverride("right")}
-                      />
-                      <ControlToggleChip
-                        icon="cube"
-                        label={gt("MMB Orbit")}
-                        accessibilityLabel={gt("Toggle middle mouse orbit")}
-                        active={props.buttonOverride === "middle"}
-                        tone="orbit"
-                        disabled={!props.canOperate}
-                        onPress={() => props.onToggleButtonOverride("middle")}
-                      />
-                    </>
-                  )}
-                  <ControlToggleChip
-                    icon="circle.dashed.inset.filled"
-                    label={gt("Find Cursor")}
-                    accessibilityLabel={gt("Find cursor")}
-                    tone="mod"
-                    hapticStyle="light"
-                    disabled={!props.canOperate}
-                    onPress={props.onPingCursor}
-                  />
-                  <ControlToggleChip
-                    icon="keyboard"
-                    label={gt("Keyboard")}
-                    accessibilityLabel={gt("Toggle keyboard")}
-                    active={isKeyboardOpen}
-                    tone="mod"
-                    disabled={!props.canOperate}
-                    onPress={props.onToggleKeyboard}
-                  />
-                  <ControlToggleChip
-                    icon="target"
-                    label={gt("Focus App")}
-                    accessibilityLabel={gt("Focus window on PC")}
-                    disabled={!props.canOperate}
-                    onPress={props.onFocusSource}
-                  />
-                </ScrollView>
-
-                {/* Row 2: Horizontal scrollable OS-adaptive desktop & Blender keys */}
-                <ScrollView
-                  horizontal
-                  keyboardShouldPersistTaps="always"
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ paddingHorizontal: 10, gap: 6, alignItems: "center" }}
-                >
-                  {shortcutKeys.map((item) => (
-                    <ShortcutKeyButton
-                      key={item.id}
-                      item={item}
-                      disabled={!props.canOperate}
-                      resolveMessage={resolveMessage}
-                      onPress={props.onSendShortcutKey}
-                    />
-                  ))}
-                </ScrollView>
-              </View>
-            </GlassSurface>
-          ) : (
-            <View pointerEvents="box-none" className="flex-row items-center gap-2">
-              <GlassSurface
-                tuningGroup="controls"
-                backdropChannel="content"
-                cornerRadius={20}
-                tintColor={GLASS_TINT}
-                fallbackColor={GLASS_FALLBACK}
-                rimColor={GLASS_RIM}
-                blurRadius={20}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt("Open Blender and shortcut controls")}
-                  onPress={props.onToggleShortcutBar}
-                  style={({ pressed }) => ({
-                    minHeight: 38,
-                    paddingHorizontal: 14,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 7,
-                    backgroundColor: pressed ? "rgba(255, 255, 255, 0.14)" : "transparent",
-                  })}
-                >
-                  <SymbolView
-                    name={isBlender ? "cube" : "slider.horizontal.3"}
-                    size={14}
-                    tintColor={isBlender ? "#fb923c" : "#ffffff"}
-                    type="monochrome"
-                  />
-                  <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
-                    {isBlender ? gt("Blender Keys") : gt("Controls")}
-                  </AppText>
-                  {activeLatchBadges.length > 0 ? (
-                    <View
-                      className="rounded-full px-1.5 py-0.5"
-                      style={{ backgroundColor: ACTIVE_ORBIT_BG }}
-                    >
-                      <AppText className="font-t3-medium text-[10px]" style={{ color: "#fdba74" }}>
-                        {activeLatchBadges.join(" · ")}
-                      </AppText>
-                    </View>
-                  ) : null}
-                  <SymbolView name="chevron.up" size={12} tintColor="#d1d5db" type="monochrome" />
-                </Pressable>
-              </GlassSurface>
-
-              {props.canOperate && props.pointerMode === "trackpad" ? (
-                <GlassSurface
-                  tuningGroup="controls"
-                  backdropChannel="content"
-                  cornerRadius={19}
-                  tintColor={GLASS_TINT}
-                  fallbackColor={GLASS_FALLBACK}
-                  rimColor={GLASS_RIM}
-                  blurRadius={20}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt("Find cursor")}
-                    onPress={() => {
-                      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      props.onPingCursor();
-                    }}
-                    style={({ pressed }) => ({
-                      width: 38,
-                      height: 38,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: pressed ? "rgba(255, 255, 255, 0.16)" : "transparent",
-                    })}
-                  >
-                    <SymbolView
-                      name="circle.dashed.inset.filled"
-                      size={16}
-                      tintColor={ACTIVE_MOD_TEXT}
-                      type="monochrome"
-                    />
-                  </Pressable>
-                </GlassSurface>
-              ) : null}
-            </View>
-          )}
-        </View>
-      </KeyboardStickyView>
+          {bottomChromeContent}
+        </Animated.View>
+      ) : (
+        <KeyboardStickyView
+          pointerEvents="box-none"
+          offset={{ closed: 0, opened: 0 }}
+          style={{
+            position: "absolute",
+            left: horizontalInset,
+            right: horizontalInset,
+            bottom: 0,
+          }}
+        >
+          {bottomChromeContent}
+        </KeyboardStickyView>
+      )}
     </View>
   );
 }

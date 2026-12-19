@@ -105,7 +105,6 @@ function OpenDesktopStream({
   hideOverlay,
   onScreen,
   onCanOperateChange,
-  onKeyboardFocusChange,
   onZoomChange,
   onStreamStateChange,
 }: {
@@ -120,7 +119,6 @@ function OpenDesktopStream({
   readonly hideOverlay: boolean;
   readonly onScreen: (screen: { readonly width: number; readonly height: number }) => void;
   readonly onCanOperateChange: (canOperate: boolean) => void;
-  readonly onKeyboardFocusChange: (focused: boolean) => void;
   readonly onZoomChange: (scale: number) => void;
   readonly onStreamStateChange: (state: DesktopStreamStateSnapshot) => void;
 }) {
@@ -146,7 +144,6 @@ function OpenDesktopStream({
         onUnauthorized={refresh}
         onScreen={onScreen}
         onCanOperateChange={onCanOperateChange}
-        onKeyboardFocusChange={onKeyboardFocusChange}
         onZoomChange={onZoomChange}
         onStreamStateChange={onStreamStateChange}
       />
@@ -323,14 +320,23 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
   const pipSize = clampFloatSize(desiredWidth, aspect, limits);
   const restingCornerPos = computeCornerPosition(corner, pipSize, bounds);
   const handleCorner = resolveResizeHandleCorner(corner, pipSize.width, bounds);
-  const fullKeyboardReserve =
-    mode === "full" && keyboardHeight > 0 ? keyboardHeight + KEYBOARD_ACCESSORY_RESERVE : 0;
+  // Keep the WebView height fixed at screenHeight so opening the soft keyboard never resizes
+  // Chromium WebView (which steals focus back from the native keyboard dock on Android).
   const fullVideoRect: FloatRect = {
     x: 0,
     y: 0,
     width: Math.max(1, screenWidth),
-    height: Math.max(180, screenHeight - fullKeyboardReserve),
+    height: Math.max(1, screenHeight),
   };
+  const topChromeSafe = safeInsets.top + 58;
+  const keyboardVisibleBottom = Math.max(
+    topChromeSafe + 120,
+    screenHeight - keyboardHeight - KEYBOARD_ACCESSORY_RESERVE,
+  );
+  const keyboardVideoOffsetY =
+    mode === "full" && keyboardHeight > 0
+      ? Math.min(0, (topChromeSafe + keyboardVisibleBottom) / 2 - screenHeight / 2)
+      : 0;
   const containRect = computeContainRect(
     { width: fullVideoRect.width, height: fullVideoRect.height },
     aspect,
@@ -675,23 +681,29 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
                   ]}
                 >
                   {shouldMountStream ? (
-                    <OpenDesktopStream
-                      key={`${activeSource.kind}:${activeSource.id}`}
-                      environmentId={props.environmentId}
-                      source={activeSource}
-                      streamRef={streamRef}
-                      budget={activeBudget}
-                      interactive={isFull}
-                      pointerMode={pointerMode}
-                      buttonOverride={buttonOverride}
-                      modifiers={modifiers}
-                      hideOverlay={!isFull}
-                      onScreen={handleScreen}
-                      onCanOperateChange={setCanOperate}
-                      onKeyboardFocusChange={setKeyboardFocused}
-                      onZoomChange={setZoomScale}
-                      onStreamStateChange={setStreamState}
-                    />
+                    <View
+                      style={{
+                        flex: 1,
+                        transform: [{ translateY: keyboardVideoOffsetY }],
+                      }}
+                    >
+                      <OpenDesktopStream
+                        key={`${activeSource.kind}:${activeSource.id}`}
+                        environmentId={props.environmentId}
+                        source={activeSource}
+                        streamRef={streamRef}
+                        budget={activeBudget}
+                        interactive={isFull}
+                        pointerMode={pointerMode}
+                        buttonOverride={buttonOverride}
+                        modifiers={modifiers}
+                        hideOverlay={!isFull}
+                        onScreen={handleScreen}
+                        onCanOperateChange={setCanOperate}
+                        onZoomChange={setZoomScale}
+                        onStreamStateChange={setStreamState}
+                      />
+                    </View>
                   ) : null}
                 </Animated.View>
 
