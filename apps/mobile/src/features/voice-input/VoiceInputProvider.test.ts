@@ -380,6 +380,86 @@ it("detects outbox delivery for unfocused sends even when sendDraft returns only
   }
 });
 
+it("tracks outbox delivery for a detached new-thread draft whose message lands under a fresh thread key", async () => {
+  const registry = AtomRegistry.make();
+  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+    uri: "file:///draft-outbox.m4a",
+    prepareToRecordAsync: async () => {},
+    record() {},
+    stop: async () => {},
+    getStatus: () => ({
+      canRecord: true,
+      isRecording: false,
+      durationMillis: 0,
+      fileSize: 0,
+      mediaServicesDidReset: false,
+      url: null,
+    }),
+    addListener: () => ({ remove() {} }),
+    getAvailableInputs: () => [],
+    setInput: vi.fn(),
+    release() {},
+  });
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<Record<string, unknown>>>,
+    AsyncResult.success({}),
+  );
+  registry.set(localVoiceTranscriberAtom, {
+    prepare: async () => ({ locale: "en-US", transcribe: async () => "start new feature" }),
+  });
+  const outboxAtom = threadOutboxManager.queuedMessagesByThreadKeyAtom as unknown as Atom.Writable<
+    Record<string, ReadonlyArray<{ readonly messageId: string; readonly environmentId?: string }>>
+  >;
+  registry.set(outboxAtom, {});
+  const { session } = registry.get(voiceInputAtom);
+  try {
+    let draftText = "";
+    await session.start({
+      ...createVoiceInputTarget(
+        "new:draft-42",
+        () => draftText,
+        (text) => {
+          draftText = text;
+        },
+        { start: 0, end: 0 },
+      ),
+      label: "New chat",
+      captureSendSnapshot: (captured) => ({
+        text: captured.text,
+        selection: captured.selection,
+        hasAttachmentsOrContext: false,
+        payload: {},
+        restore: () => {},
+      }),
+      sendDetachedDraft: async (_snapshot, _text) => {
+        // New thread draft enqueues under a newly minted scoped thread key, not "new:draft-42".
+        registry.set(outboxAtom, {
+          "env-1:thread-fresh-99": [{ messageId: "fresh-msg-99", environmentId: "env-1" }],
+        });
+        return { ok: true, messageId: "fresh-msg-99" };
+      },
+    });
+
+    await session.stopAndSend();
+    expect(session.getSnapshot().sendStatus).toEqual({
+      ownerKey: "new:draft-42",
+      label: "New chat",
+      phase: "sending",
+    });
+
+    // Server accepts the newly created thread and outbox drains -> transitions to "sent".
+    registry.set(outboxAtom, {});
+    expect(session.getSnapshot().sendStatus).toEqual({
+      ownerKey: "new:draft-42",
+      label: "New chat",
+      phase: "sent",
+    });
+  } finally {
+    session.cancel();
+    registry.dispose();
+  }
+});
+
 it("isolates per-recording postProcess closures when Recording 2 starts before Recording 1 finishes transcribing", async () => {
   const registry = AtomRegistry.make();
   let uriIndex = 0;

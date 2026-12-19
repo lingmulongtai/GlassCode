@@ -654,6 +654,11 @@ export interface ThreadComposerProps {
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
   ) => Promise<MessageId | null>;
+  /** Headless send path for draft threads when voice finishes after navigating away. */
+  readonly onSendDetachedDraft?: (input: {
+    readonly draft: ComposerDraft;
+    readonly text: string;
+  }) => Promise<VoiceSendDraftResult>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly onSelectModel?: (option: ModelOption) => void;
   readonly onUpdateModelOptions?: (
@@ -1046,6 +1051,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const targetThreadTitle = props.selectedThread.title;
   const targetEnvironmentLabel = props.environmentLabel ?? "T3 Code";
   const isDraftThread = props.isDraft === true;
+  const onSendDetachedDraftProp = props.onSendDetachedDraft;
+  const supportsDetachedVoiceSend = !isDraftThread || onSendDetachedDraftProp !== undefined;
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt("Untitled thread"),
@@ -1070,7 +1077,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     ...(queuedEdit === null
       ? {
-          ...(!isDraftThread
+          ...(supportsDetachedVoiceSend
             ? {
                 captureSendSnapshot: (capturedDraft): VoiceDetachedSendSnapshot | null => {
                   if (
@@ -1128,6 +1135,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     readonly freshContext: boolean;
                     readonly state: { restored: boolean; consumed: boolean };
                   };
+                  if (isDraftThread && onSendDetachedDraftProp) {
+                    const result = await onSendDetachedDraftProp({
+                      draft: payload.draft,
+                      text: finalText,
+                    });
+                    if (result.ok) {
+                      payload.state.consumed = true;
+                    }
+                    return result;
+                  }
                   const result = await sendThreadComposerDraft({
                     environmentId: targetEnvironmentId,
                     threadId: targetThreadId,
@@ -1161,6 +1178,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 : { ok: false, reason: result.reason };
             }
             if (!mounted) {
+              if (isDraftThread && onSendDetachedDraftProp) {
+                const liveDraft = getComposerDraftSnapshot(composerDraftKey);
+                return onSendDetachedDraftProp({ draft: liveDraft, text: liveDraft.text });
+              }
               return {
                 ok: false,
                 reason: m(msg("Return to the draft to start this task.")),

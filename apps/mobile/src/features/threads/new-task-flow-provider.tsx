@@ -49,6 +49,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   appendComposerDraftAttachments,
+  type ComposerDraft,
   type ComposerDraftInsertion,
   type ComposerDraftWorkspaceSelection,
   composerDraftsLoadedAtom,
@@ -220,6 +221,7 @@ type NewTaskFlowContextValue = {
     metadata: TurnCommandMetadata,
     options?: {
       readonly currentCheckoutBranch?: string | null;
+      readonly draftOverride?: ComposerDraft;
     },
   ) => QueuedThreadMessage | null;
   readonly setPrompt: (value: string) => void;
@@ -820,12 +822,15 @@ export function NewTaskFlowProvider(
 
   const buildPendingTaskMessage = (
     metadata: TurnCommandMetadata,
-    options?: { readonly currentCheckoutBranch?: string | null },
+    options?: {
+      readonly currentCheckoutBranch?: string | null;
+      readonly draftOverride?: ComposerDraft;
+    },
   ): QueuedThreadMessage | null => {
     if (!selectedProject || !selectedProjectDraftKey) {
       return null;
     }
-    const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
+    const draft = options?.draftOverride ?? getComposerDraftSnapshot(selectedProjectDraftKey);
     const text = draft.text.trim();
     const draftModelSelection =
       resolveSelectableModelSelection(

@@ -62,10 +62,13 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
 import {
   clearComposerDraftContent,
+  type ComposerDraft,
   getComposerDraftSnapshot,
   updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
 } from "../../state/use-composer-drafts";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
+import type { VoiceSendDraftResult } from "../voice-input/voiceInputSession";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
@@ -187,6 +190,16 @@ export function NewTaskDraftScreen(props: {
   }
   const navigation = useNavigation();
   const isFocused = useIsFocused();
+  const isMountedRef = useRef(true);
+  const isFocusedRef = useRef(isFocused);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount and focus so detached voice sends avoid navigating after leaving the draft screen
+  useEffect(() => {
+    isMountedRef.current = true;
+    isFocusedRef.current = isFocused;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, [isFocused]);
   const goBack = useWorkspaceBackNavigation();
   const currentRoute = useRoute();
   const flowKey = newTaskFlowKey(currentRoute);
@@ -761,6 +774,178 @@ export function NewTaskDraftScreen(props: {
     return message.messageId;
   }
 
+  async function handleStartDetached(input: {
+    readonly draft: ComposerDraft;
+    readonly text: string;
+  }): Promise<VoiceSendDraftResult> {
+    const selectedProject = flow.selectedProject;
+    const draftKey = flow.draftKey;
+    if (!selectedProject || !draftKey) {
+      return { ok: false, reason: gt("Could not send the message.") };
+    }
+    if (
+      cloneBlocksStart ||
+      !isIncomingShareReady ||
+      isImportingShare ||
+      isComposerInteractionLocked
+    ) {
+      return { ok: false, reason: setupBlockReason ?? gt("Wait a moment before sending.") };
+    }
+    if (
+      environmentConnected &&
+      !readEnvironmentScope(selectedProject.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return { ok: false, reason: gt("This connection cannot control this task.") };
+    }
+    const mergedDraft: ComposerDraft = {
+      ...input.draft,
+      text: input.text,
+    };
+    const detachedAttachmentBlockReason = composerAttachmentUploadBlockReason(
+      {
+        environmentId: selectedProject.environmentId,
+        attachments: mergedDraft.attachments,
+        connected: environmentConnected,
+        serverConfig: selectedEnvironmentServerConfig,
+        states: uploadStates,
+      },
+      m,
+    );
+    if (detachedAttachmentBlockReason !== null) {
+      return { ok: false, reason: detachedAttachmentBlockReason };
+    }
+    const modelSelection =
+      resolveSelectableModelSelection(
+        selectedEnvironmentServerConfig,
+        mergedDraft.modelSelection ?? null,
+        selectedProject.id,
+      ) ?? flow.selectedModel;
+    const workspaceSelection = flow.resolveWorkspaceSelection(mergedDraft.workspaceSelection);
+    const workspaceMode = workspaceSelection.mode;
+    const selectedBranchName = workspaceSelection.branch;
+    const initialMessageText = mergedDraft.text.trim();
+    if (initialMessageText.length === 0 && mergedDraft.attachments.length === 0) {
+      return { ok: false, reason: gt("Nothing to send.") };
+    }
+    if (!modelSelection) {
+      return { ok: false, reason: gt("The selected model is unavailable.") };
+    }
+    if (workspaceMode === "worktree" && flow.isGitRepo && !selectedBranchName) {
+      return { ok: false, reason: gt("Choose a base branch before creating a worktree.") };
+    }
+    if (
+      environmentConnected &&
+      isModelSelectionUnavailable(
+        selectedEnvironmentServerConfig,
+        modelSelection,
+        selectedProject.id,
+      )
+    ) {
+      return { ok: false, reason: gt("The selected model is unavailable.") };
+    }
+    if (mergedDraft.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      return {
+        ok: false,
+        reason: gt("Remove attachments until there are at most {max}.", {
+          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        }),
+      };
+    }
+    const contextBlockReason = composerContextSendBlockReason(mergedDraft.context);
+    if (contextBlockReason) {
+      return { ok: false, reason: contextBlockReason };
+    }
+    const strandedThread = threadContextsOutsideEnvironment({
+      text: mergedDraft.text,
+      records: mergedDraft.context?.records ?? [],
+      environmentId: selectedProject.environmentId,
+      linkedEnvironments: flow.linkedEnvironments,
+    })[0];
+    if (strandedThread) {
+      const owner = flow.environments.find(
+        (environment) => environment.environmentId === strandedThread.environmentId,
+      )?.environmentLabel;
+      return {
+        ok: false,
+        reason:
+          owner === undefined
+            ? gt(
+                '"{title}" is on another machine. Switch back to its machine or remove it from the draft.',
+                { title: strandedThread.title },
+              )
+            : gt(
+                '"{title}" is on another machine. Switch back to {owner} or remove it from the draft.',
+                { title: strandedThread.title, owner },
+              ),
+      };
+    }
+
+    const canNavigate = isMountedRef.current && isFocusedRef.current;
+    const detachedAttachmentsUploading =
+      environmentConnected &&
+      composerAttachmentsStillUploading({
+        environmentId: selectedProject.environmentId,
+        attachments: mergedDraft.attachments,
+        serverConfig: selectedEnvironmentServerConfig,
+        states: uploadStates,
+      });
+    const message = flow.buildPendingTaskMessage(
+      canNavigate ? creationMetadata : makeTurnCommandMetadata(),
+      {
+        currentCheckoutBranch:
+          !environmentConnected || detachedAttachmentsUploading
+            ? null
+            : flow.currentCheckoutBranchName,
+        draftOverride: mergedDraft,
+      },
+    );
+    if (!message) {
+      return { ok: false, reason: gt("Could not send the message.") };
+    }
+    if (isMountedRef.current) {
+      flow.setSubmitting(true);
+    }
+    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
+    if (isMountedRef.current) {
+      flow.setSubmitting(false);
+    }
+    if (AsyncResult.isFailure(queued)) {
+      const error = squashAtomCommandFailure(queued);
+      return {
+        ok: false,
+        reason: errorDisplayMessage(error, m) ?? gt("The task could not be saved to the outbox."),
+      };
+    }
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: selectedProject.environmentId,
+      threadTitle: flow.isScratchDraft ? gt("New chat") : selectedProject.title,
+      projectTitle: selectedEnvironmentLabel,
+    });
+    if (canNavigate) {
+      promptInputRef.current?.blur();
+      navigation.dispatch(
+        CommonActions.setParams(
+          submittedThreadParams(String(message.environmentId), String(message.threadId)),
+        ),
+      );
+      abortComposerDraftOperations(draftKey);
+    }
+    const liveDraft = getComposerDraftSnapshot(draftKey);
+    if (
+      canNavigate ||
+      (liveDraft.attachments.length === 0 &&
+        (liveDraft.text.length === 0 || liveDraft.text === mergedDraft.text))
+    ) {
+      clearComposerDraftContent(draftKey, {
+        clearModelSelection: canNavigate,
+        clearWorkspaceSelection: canNavigate,
+        deferAttachmentCleanup: true,
+      });
+    }
+    scheduleUnusedComposerAttachmentCleanup(mergedDraft.attachments);
+    return { ok: true, messageId: message.messageId };
+  }
+
   // Keep the current surface until the local draft selection is ready. Publishing
   // an empty loading surface here flashes between two already-cached threads.
   if (!selectedProject) return null;
@@ -1127,6 +1312,7 @@ export function NewTaskDraftScreen(props: {
           interactionLocked: isComposerInteractionLocked,
           onSelectModel: (option) => flow.setSelectedModelKey(option.key, option.selection.options),
           onUpdateModelOptions: flow.setSelectedModelOptions,
+          onSendDetachedDraft: handleStartDetached,
         }}
         canOperateThread={canOperate}
         selectedThread={thread}

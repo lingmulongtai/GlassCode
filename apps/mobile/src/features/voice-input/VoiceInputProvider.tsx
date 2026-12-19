@@ -217,15 +217,15 @@ function createOutboxSendWatch(
   registry: AtomRegistry.AtomRegistry,
   ownerKey: string,
 ): VoiceOutboxSendWatch {
-  const readQueue = () =>
-    registry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[ownerKey] ?? [];
-  const existingIds = new Set(readQueue().map((entry) => entry.messageId));
+  const readAllQueues = () => registry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  const readOwnerQueue = () => readAllQueues()[ownerKey] ?? [];
+  const existingIds = new Set(readOwnerQueue().map((entry) => entry.messageId));
   let capturedMessageId: string | null = null;
   let disposed = false;
 
   const captureFromQueue = () => {
     if (capturedMessageId !== null) return;
-    for (const entry of readQueue()) {
+    for (const entry of readOwnerQueue()) {
       if (!existingIds.has(entry.messageId)) {
         capturedMessageId = entry.messageId;
         return;
@@ -243,12 +243,32 @@ function createOutboxSendWatch(
   };
 
   const scoped = parseScopedThreadKey(ownerKey);
-  const readOffline = (): boolean => {
-    if (!scoped) return false;
+  const findQueuedMessage = (messageId: string) => {
+    const allQueues = readAllQueues();
+    const ownerEntries = allQueues[ownerKey];
+    if (ownerEntries) {
+      const match = ownerEntries.find((entry) => entry.messageId === messageId);
+      if (match) return match;
+    }
+    for (const entries of Object.values(allQueues)) {
+      const match = entries.find((entry) => entry.messageId === messageId);
+      if (match) return match;
+    }
+    return null;
+  };
+  const findComposerError = (messageId: string) => {
+    const errors = registry.get(threadComposerErrorsAtom);
+    const direct = errors[ownerKey];
+    if (direct && direct.messageId === messageId) return direct;
+    for (const candidate of Object.values(errors)) {
+      if (candidate && candidate.messageId === messageId) return candidate;
+    }
+    return null;
+  };
+  const readOffline = (environmentId: EnvironmentId | null): boolean => {
+    if (!environmentId) return false;
     try {
-      const presentation = registry.get(
-        environmentPresentations.presentationAtom(scoped.environmentId),
-      );
+      const presentation = registry.get(environmentPresentations.presentationAtom(environmentId));
       return isOfflineConnectionState(presentation?.connection.phase);
     } catch {
       return false;
@@ -269,6 +289,9 @@ function createOutboxSendWatch(
         onUpdate({ kind: "sent" });
         return () => {};
       }
+
+      const initialQueued = findQueuedMessage(messageId);
+      const watchedEnvironmentId = scoped?.environmentId ?? initialQueued?.environmentId ?? null;
 
       let settled = false;
       let unsubQueue: (() => void) | null = null;
@@ -291,17 +314,17 @@ function createOutboxSendWatch(
 
       const evaluate = () => {
         if (settled) return;
-        const composerError = registry.get(threadComposerErrorsAtom)[ownerKey];
-        if (composerError && composerError.messageId === messageId) {
+        const composerError = findComposerError(messageId);
+        if (composerError) {
           emit({ kind: "failed", reason: composerError.message });
           return;
         }
-        const stillQueued = readQueue().some((entry) => entry.messageId === messageId);
+        const stillQueued = findQueuedMessage(messageId) !== null;
         if (!stillQueued) {
           emit({ kind: "sent" });
           return;
         }
-        if (readOffline()) {
+        if (readOffline(watchedEnvironmentId)) {
           emit({ kind: "waiting" });
         }
       };
@@ -311,10 +334,10 @@ function createOutboxSendWatch(
 
       unsubQueue = registry.subscribe(threadOutboxManager.queuedMessagesByThreadKeyAtom, evaluate);
       unsubErrors = registry.subscribe(threadComposerErrorsAtom, evaluate);
-      if (scoped) {
+      if (watchedEnvironmentId) {
         try {
           unsubPresentation = registry.subscribe(
-            environmentPresentations.presentationAtom(scoped.environmentId),
+            environmentPresentations.presentationAtom(watchedEnvironmentId),
             evaluate,
           );
         } catch {

@@ -280,6 +280,7 @@ export interface ThreadDetailScreenProps {
     readonly onUpdateModelOptions?: (
       options: ReadonlyArray<ProviderOptionSelection> | undefined,
     ) => void;
+    readonly onSendDetachedDraft?: ThreadComposerProps["onSendDetachedDraft"];
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly canOperateThread: boolean;
@@ -2206,6 +2207,7 @@ function ThreadDetailBody(
               <>
                 <ThreadComposer
                   isDraft={Boolean(props.draftMode)}
+                  onSendDetachedDraft={props.draftMode?.onSendDetachedDraft}
                   canOperateThread={props.canOperateThread}
                   reportedModelSelection={reportedModelSelection}
                   editorRef={composerEditorRef}
