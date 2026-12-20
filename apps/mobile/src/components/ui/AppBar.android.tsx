@@ -18,6 +18,8 @@ import {
   type AndroidHeaderAction,
 } from "./AndroidScreenHeader.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
+import { SymbolView } from "./AppSymbol";
+import { AppText } from "./AppText";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
 import { GlassSurface } from "./GlassSurface";
@@ -26,6 +28,8 @@ import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItem
 import type { AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";
 import { useHasWorkspaceAppBar, WorkspaceAppBar } from "./WorkspaceAppBar.android";
 import { useAndroidSplitHeaderRadii } from "./splitHeaderCorners";
+
+export const listSearchMode = "collapsible";
 
 function selectMenuItem(items: ReadonlyArray<AppBarMenuItem>, id: string) {
   const action = findAppBarMenuItem(items, id);
@@ -59,7 +63,8 @@ export function AppBar(barProps: AppBarProps) {
 function SearchableAppBar(props: AppBarProps & { readonly search: AppBarSearch }) {
   const { search } = props;
   const [searchOpen, setSearchOpen] = useState(false);
-  const inputRef = useRef<TextInputInstance>(null);
+  const localInputRef = useRef<TextInputInstance>(null);
+  const inputRef = search.inputRef ?? localInputRef;
   const inline = search.mode === "inline";
   const controlled = search.active !== undefined;
   const searching =
@@ -127,7 +132,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       <SearchField
         inputRef={searchState.inputRef}
         accessibilityLabel={searchLabel}
-        clearAccessibilityLabel={search.clearAccessibilityLabel ?? gt("Clear search")}
+        clearAccessibilityLabel={search.clearAccessibilityLabel ?? gt`Clear search`}
         placeholder={
           search.compactToolbar
             ? (search.compactPlaceholder ?? search.placeholder)
@@ -135,6 +140,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         }
         value={search.value}
         onChangeText={search.onChangeText}
+        onSubmit={search.onSubmit}
+        onClear={search.onClear}
         autoFocus={!inline}
       />
     ) : null;
@@ -202,6 +209,39 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     </AndroidAnchoredMenu>
   ));
 
+  const titleMenu = props.titleMenu?.items;
+  const titleContent = titleMenu?.length ? (
+    <AndroidAnchoredMenu
+      // The popup retains its submenu until the available actions or their date change.
+      key={titleMenu
+        .flatMap((item) =>
+          "items" in item ? [item.id, ...item.items.map((choice) => choice.id)] : item.id,
+        )
+        .join("/")}
+      accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
+      actions={menuActionsFromAppBarItems(titleMenu)}
+      onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
+    >
+      <View className="flex-row items-center gap-1.5">
+        <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
+          {props.title}
+        </AppText>
+        <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
+      </View>
+      {props.subtitle ? (
+        <AppText
+          textRole="label"
+          numberOfLines={1}
+          className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
+        >
+          {props.subtitle}
+        </AppText>
+      ) : null}
+    </AndroidAnchoredMenu>
+  ) : (
+    props.titleContent
+  );
+
   if (inWorkspace) {
     const filterMenu = singleFilterMenu;
     const filterIcon =
@@ -230,8 +270,9 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     return (
       <WorkspaceAppBar
         title={props.title}
-        titleContent={props.titleContent}
+        titleContent={titleContent}
         subtitle={props.subtitle}
+        subtitleAccent={props.subtitleAccent}
         onBack={props.onBack}
         guardBack={props.guardBack}
         leading={leadingButton}
@@ -276,13 +317,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const header = (
     <AndroidScreenHeader
       title={props.title}
-      titleContent={props.titleContent}
+      titleContent={titleContent}
       subtitle={props.subtitle}
+      subtitleAccent={props.subtitleAccent}
       onBack={props.onClose ? undefined : props.onBack}
       leading={
         (props.onClose ? (
           <AndroidHeaderIconButton
-            accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
+            accessibilityLabel={props.closeAccessibilityLabel ?? gt`Close`}
             icon="xmark"
             onPress={props.onClose}
           />
@@ -319,7 +361,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             {confirmButton}
             {closeInspector ? (
               <AndroidHeaderIconButton
-                accessibilityLabel={gt("Close inspector")}
+                accessibilityLabel={gt`Close inspector`}
                 icon="xmark"
                 onPress={closeInspector}
               />
@@ -337,31 +379,43 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       </>
     );
   }
+  const hasLeadingSearchControl = Boolean(!inline || props.onClose || props.onBack);
+  const hasTrailingSearchControl = Boolean(
+    (inBottomSheet && props.refresh) || menuView.length > 0 || (inline && confirmButton),
+  );
   const searchRow = (
     <View className="flex-row items-center gap-1" style={{ height }}>
       {inline ? (
         props.onClose ? (
           <ScreenHeaderButton
-            accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
+            accessibilityLabel={props.closeAccessibilityLabel ?? gt`Close`}
             icon="xmark"
             onPress={props.onClose}
           />
         ) : props.onBack ? (
           <ScreenHeaderButton
-            accessibilityLabel={gt("Navigate up")}
+            accessibilityLabel={gt`Navigate up`}
             icon="arrow.left"
             onPress={props.onBack}
           />
         ) : null
       ) : (
         <ScreenHeaderButton
-          accessibilityLabel={search.closeAccessibilityLabel ?? gt("Close search")}
+          accessibilityLabel={search.closeAccessibilityLabel ?? gt`Close search`}
           icon="arrow.left"
           onPress={closeSearch}
         />
       )}
       {searchField}
-      {inline ? menuView : null}
+      {inBottomSheet && props.refresh ? (
+        <ScreenHeaderButton
+          accessibilityLabel={props.refresh.accessibilityLabel}
+          disabled={props.refresh.disabled}
+          icon="arrow.clockwise"
+          onPress={props.refresh.onPress}
+        />
+      ) : null}
+      {menuView}
       {inline ? confirmButton : null}
     </View>
   );
@@ -376,7 +430,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
               style={{
                 paddingTop,
                 paddingBottom,
-                paddingHorizontal: 4,
+                paddingStart: hasLeadingSearchControl ? 4 : 16,
+                paddingEnd: hasTrailingSearchControl ? 4 : 16,
                 zIndex: 4,
               }}
             >
@@ -402,7 +457,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             style={{
               paddingTop,
               paddingBottom,
-              paddingHorizontal: 4,
+              paddingStart: hasLeadingSearchControl ? 4 : 16,
+              paddingEnd: hasTrailingSearchControl ? 4 : 16,
               borderTopLeftRadius: searchCorners.topLeftRadius,
               borderTopRightRadius: searchCorners.topRightRadius,
               borderBottomLeftRadius: searchCorners.bottomLeftRadius,

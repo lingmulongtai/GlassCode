@@ -1,6 +1,18 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
+vi.mock("../../components/EnvironmentMachineSymbol", () => ({
+  ENVIRONMENT_MACHINE_SYMBOLS: {
+    server: "server.rack",
+    cloud: "cloud",
+    linux: "terminal",
+    desktop: "desktopcomputer",
+    laptop: "laptopcomputer",
+    "mac-mini": "macmini",
+    "mac-studio": "macstudio",
+  },
+}));
+
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 
@@ -8,6 +20,7 @@ function environment(
   environmentId: string,
   environmentLabel: string,
   isEnabled: boolean,
+  isPinned = false,
 ): WorkspaceEnvironment {
   return {
     environmentId: environmentId as EnvironmentId,
@@ -15,6 +28,7 @@ function environment(
     displayUrl: "",
     isRelayManaged: false,
     isEnabled,
+    isPinned,
     connectionState: isEnabled ? "connected" : "available",
     connectionError: null,
     connectionErrorTraceId: null,
@@ -23,14 +37,29 @@ function environment(
 
 it("offers only switched-on environments, sorted by label", () => {
   expect(
-    homeListFilterEnvironments([
-      environment("env-studio", "Studio", true),
-      environment("env-laptop", "Laptop", false),
-      environment("env-desk", "Desk", true),
-    ]),
+    homeListFilterEnvironments(
+      [
+        environment("env-studio", "Studio", true),
+        environment("env-laptop", "Laptop", false),
+        environment("env-desk", "Desk", true),
+      ],
+      new Map(),
+    ),
   ).toEqual([
-    { environmentId: "env-desk", label: "Desk", connectionState: "connected" },
-    { environmentId: "env-studio", label: "Studio", connectionState: "connected" },
+    {
+      environmentId: "env-desk",
+      label: "Desk",
+      icon: "server.rack",
+      connectionState: "connected",
+      isPinned: false,
+    },
+    {
+      environmentId: "env-studio",
+      label: "Studio",
+      icon: "server.rack",
+      connectionState: "connected",
+      isPinned: false,
+    },
   ]);
 });
 

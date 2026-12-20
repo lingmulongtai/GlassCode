@@ -18,13 +18,14 @@ import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "./ui/GlassSurfa
 import { Menu } from "./ui/Menu";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
-const MEDIA_ACTION_ICON: Record<MediaActionId, Extract<AppSymbolName, string>> = {
+const MEDIA_ACTION_ICON: Record<MediaActionId | "add-to-chat", Extract<AppSymbolName, string>> = {
+  "add-to-chat": "plus.bubble",
   "copy-full-path": "doc.on.doc",
   "copy-image": "doc.on.doc",
   "copy-relative-path": "doc.on.doc",
   "copy-url": "link",
   "open-file": "doc.text",
-  "save-image": "tray.and.arrow.down",
+  "save-to-library": "tray.and.arrow.down",
   save: "square.and.arrow.up",
 };
 
@@ -111,7 +112,8 @@ function MediaOverflowTrigger(props: {
 export function MediaActionsMenu(props: {
   readonly media: ReturnType<typeof useMediaActions>;
   readonly inModal?: boolean;
-  readonly children?: ReactElement<PressableProps>;
+  readonly openOnLongPress?: boolean;
+  readonly children?: ReactElement<PressableProps> | ReactElement;
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const gt = useGT();
@@ -119,9 +121,13 @@ export function MediaActionsMenu(props: {
   // Android's normal anchored menu lives in the app-root portal, behind native modals.
   const nativeAndroidMenu = props.inModal && Platform.OS === "android";
   const MediaMenu = nativeAndroidMenu ? MenuView : Menu;
-  const saving = props.media.actions.some(
-    (action) => action.id === "save-image" && action.title === gt("Saving image…"),
-  );
+  const saving =
+    Boolean(props.media.saving) ||
+    props.media.actions.some(
+      (action) =>
+        action.id === "save-to-library" &&
+        (action.title === gt`Saving image…` || action.title === gt`Saving video…`),
+    );
   const busy = props.media.sharing || saving;
   const useGlass = !props.inModal && Platform.OS === "android";
 
@@ -129,7 +135,7 @@ export function MediaActionsMenu(props: {
     <MediaMenu
       title={props.media.title}
       style={props.style}
-      shouldOpenOnLongPress={props.children !== undefined}
+      shouldOpenOnLongPress={props.openOnLongPress ?? props.children !== undefined}
       actions={props.media.actions.map(({ id, title, disabled }) => ({
         id,
         title,
@@ -142,7 +148,7 @@ export function MediaActionsMenu(props: {
     >
       {props.children ?? (
         <MediaOverflowTrigger
-          accessibilityLabel={gt("Media actions")}
+          accessibilityLabel={gt`Media actions`}
           busy={busy}
           glass={useGlass}
         />

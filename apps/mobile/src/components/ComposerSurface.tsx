@@ -69,9 +69,10 @@ const EXPANDED_EDITOR_INSET = 14;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
 
+/** `value`: draft text or boolean indicating a draft/wrapping placeholder that may need the row. */
 export function useCompactComposerEditor(
   text: ScaledTextRole,
-  value: string,
+  value: string | boolean,
   animate: boolean,
   overrideRowHeight?: number | null,
 ) {
@@ -83,7 +84,7 @@ export function useCompactComposerEditor(
   const editorWidth = useSharedValue(0);
   const reducedMotion = useReducedMotion();
   const isAndroid = Platform.OS === "android";
-  const hasValue = value.length > 0;
+  const hasValue = typeof value === "boolean" ? value : value.length > 0;
   const inset = isAndroid ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
   const metrics = computeCompactEditorMetrics({
     lineHeight: text.lineHeight,
@@ -106,19 +107,34 @@ export function useCompactComposerEditor(
     targetRowHeight,
   } = metrics;
   const isRTL = I18nManager.isRTL;
-  const expansion = useDerivedValue<number>(() => {
-    const target: number = isExpanded ? 1 : 0;
-    if (!animate) return target;
-    if (isAndroid) {
-      return reducedMotion
-        ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
-        : withSpring(target, COMPOSER_SPRING_CONFIG);
+  const target = isExpanded ? 1 : 0;
+  const expansion = useSharedValue(target);
+  const expansionTarget = useSharedValue(target);
+  // Only a new target moves the editor. A send blurs it mid-collapse, and stopping to snap there
+  // would drop the composer, and the feed resting on it, in one frame.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives editor expansion shared value only when the expansion target changes
+  useEffect(() => {
+    if (target === expansionTarget.get()) return;
+    expansionTarget.set(target);
+    if (!animate) {
+      expansion.set(target);
+      return;
     }
-    return withTiming(target, {
-      duration: COMPOSER_TRANSITION_DURATION_MS,
-      reduceMotion: ReduceMotion.System,
-    });
-  });
+    if (isAndroid) {
+      expansion.set(
+        reducedMotion
+          ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
+          : withSpring(target, COMPOSER_SPRING_CONFIG),
+      );
+      return;
+    }
+    expansion.set(
+      withTiming(target, {
+        duration: COMPOSER_TRANSITION_DURATION_MS,
+        reduceMotion: ReduceMotion.System,
+      }),
+    );
+  }, [animate, expansion, expansionTarget, isAndroid, reducedMotion, target]);
   const resolvedTargetRowHeight =
     isAndroid && typeof overrideRowHeight === "number" ? overrideRowHeight : targetRowHeight;
   const animatedRowHeight = useDerivedValue(() => {
@@ -182,6 +198,7 @@ export function useCompactComposerEditor(
     isExpanded,
     expansion,
     animatedRowHeight,
+    rowHeight: animatedRowHeight,
     compactRowHeight,
     expandedRowHeight,
     targetRowHeight,

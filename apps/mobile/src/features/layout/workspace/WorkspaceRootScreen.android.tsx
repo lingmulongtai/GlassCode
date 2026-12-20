@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
@@ -74,33 +75,19 @@ function WorkspaceRoot() {
     : visibleWorkspaceTabs;
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
-  // Each pane gets values for its own tab, so switching tabs leaves every pane's context alone
-  // and hidden panes do not re-render.
-  const panes = useMemo(() => {
-    const paneFor = (paneTab: AndroidWorkspaceNavigationTab) => {
-      const bottomClearance = layout.usesSplitView
-        ? controls.bottomClearance
-        : floatingTabsEnabled
-          ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
-          : paneTab === "threads"
-            ? fabClearance + 16
-            : 16;
-      return {
-        context: { ...controls, bottomClearance },
-        insets: layout.usesSplitView
-          ? insets
-          : floatingTabsEnabled
-            ? paneTab === "settings" || !workspaceUsesColumns(paneTab)
-              ? { ...insets, bottom: bottomClearance }
-              : insets
-            : { ...insets, bottom: 0 },
-      };
-    };
-    return Object.fromEntries(COMPACT_TABS.map((paneTab) => [paneTab, paneFor(paneTab)])) as Record<
-      AndroidWorkspaceNavigationTab,
-      ReturnType<typeof paneFor>
-    >;
-  }, [controls, layout.usesSplitView, floatingTabsEnabled, insets, fabClearance, fabSize]);
+  const paneInsets = useMemo(
+    () => (layout.usesSplitView || floatingTabsEnabled ? insets : { ...insets, bottom: 0 }),
+    [layout.usesSplitView, floatingTabsEnabled, insets],
+  );
+  // Keep context references stable across tab switches so hidden panes do not re-render.
+  const paneContext = useMemo(() => {
+    const bottomClearance = layout.usesSplitView
+      ? controls.bottomClearance
+      : floatingTabsEnabled
+        ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
+        : fabClearance + 16;
+    return { ...controls, bottomClearance };
+  }, [controls, layout.usesSplitView, floatingTabsEnabled, insets.bottom, fabClearance, fabSize]);
   const selectTab = useSelectWorkspaceTab();
   const handleSelectPaneTab = (next: AndroidWorkspaceNavigationTab) => {
     if (next === "settings") {
@@ -127,65 +114,79 @@ function WorkspaceRoot() {
 
   const renderTab = useCallback(
     (paneTab: AndroidWorkspaceNavigationTab) => (
-      <WorkspaceTabsContext value={panes[paneTab].context}>
-        <SafeAreaInsetsContext value={panes[paneTab].insets}>
-          {paneTab === "settings" ? (
-            <SettingsListScreen sidebar={false} selected={null} workspaceRoot />
-          ) : paneTab === "threads" ? (
-            <HomeRouteScreen />
-          ) : paneTab === "usage" || paneTab === "workflows" || paneTab === "github" ? (
-            <WorkspacePageFrame width={workspacePageWidth ?? null}>
-              <WorkspaceExtraTab tab={paneTab} />
-            </WorkspacePageFrame>
-          ) : layout.usesSplitView ? (
-            <>
-              <NativeStackScreenOptions options={{ headerShown: false }} />
-              <AppBar
-                embedded
-                title={
-                  adjacentSidebar
-                    ? ""
-                    : paneTab === "issues"
-                      ? gt("Issues", { $context: "screen title, list of issues" })
-                      : gt("Pull requests")
-                }
+      <WorkspaceTabsContext value={paneContext}>
+        <SafeAreaInsetsContext value={paneInsets}>
+          <AndroidHomeFabLayout
+            disabled={layout.usesSplitView}
+            reserveSafeAreaBottom={paneTab === "settings" || !workspaceUsesColumns(paneTab)}
+            onStartNewTask={startNewTask}
+          >
+            {paneTab === "settings" ? (
+              <SettingsListScreen sidebar={false} selected={null} workspaceRoot />
+            ) : paneTab === "threads" ? (
+              <HomeRouteScreen />
+            ) : paneTab === "usage" || paneTab === "workflows" || paneTab === "github" ? (
+              <WorkspacePageFrame width={workspacePageWidth ?? null}>
+                <WorkspaceExtraTab tab={paneTab} />
+              </WorkspacePageFrame>
+            ) : layout.usesSplitView ? (
+              <>
+                <NativeStackScreenOptions options={{ headerShown: false }} />
+                <AppBar
+                  embedded
+                  title={
+                    adjacentSidebar
+                      ? ""
+                      : paneTab === "issues"
+                        ? gt({ context: "screen title, list of issues" })`Issues`
+                        : gt`Pull requests`
+                  }
+                />
+                <WorkspaceEmptyDetail tab={paneTab} />
+              </>
+            ) : paneTab === "issues" ? (
+              <IssuesScreen
+                renderFrame={(filters, list) => (
+                  <>
+                    <ListSearchToolbar tab="issues" filters={filters} />
+                    <ScreenContent>{list}</ScreenContent>
+                  </>
+                )}
               />
-              <WorkspaceEmptyDetail tab={paneTab} />
-            </>
-          ) : paneTab === "issues" ? (
-            <IssuesScreen
-              renderFrame={(filters, list) => (
-                <>
-                  <ListSearchToolbar tab="issues" filters={filters} />
-                  <ScreenContent>{list}</ScreenContent>
-                </>
-              )}
-            />
-          ) : (
-            <PullRequestsScreen
-              renderFrame={(filters, list) => (
-                <>
-                  <ListSearchToolbar tab="pullRequests" filters={filters} />
-                  <ScreenContent>{list}</ScreenContent>
-                </>
-              )}
-            />
-          )}
+            ) : (
+              <PullRequestsScreen
+                renderFrame={(filters, list) => (
+                  <>
+                    <ListSearchToolbar tab="pullRequests" filters={filters} />
+                    <ScreenContent>{list}</ScreenContent>
+                  </>
+                )}
+              />
+            )}
+          </AndroidHomeFabLayout>
         </SafeAreaInsetsContext>
       </WorkspaceTabsContext>
     ),
-    [adjacentSidebar, gt, layout.usesSplitView, panes, workspacePageWidth],
+    [
+      adjacentSidebar,
+      gt,
+      layout.usesSplitView,
+      paneContext,
+      paneInsets,
+      startNewTask,
+      workspacePageWidth,
+    ],
   );
 
   return (
     <AndroidTabPagerProvider>
-      <WorkspaceTabsContext value={panes[activeTab].context}>
+      <WorkspaceTabsContext value={paneContext}>
         <View className="flex-1 bg-transparent">
           {!layout.usesSplitView ? (
             <NativeStackScreenOptions options={{ headerShown: false }} />
           ) : null}
           {enabled.length === 0 && activeTab !== "settings" ? (
-            <SafeAreaInsetsContext value={panes[activeTab].insets}>
+            <SafeAreaInsetsContext value={paneInsets}>
               {layout.usesSplitView ? (
                 <View className="flex-1 bg-transparent" />
               ) : (

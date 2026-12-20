@@ -88,7 +88,6 @@ import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { savedConnectionsByIdAtom } from "../../state/use-remote-environment-registry";
 import { workspaceConnections } from "../../state/workspace";
 import {
   DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
@@ -122,6 +121,7 @@ import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/h
 import {
   newTaskDestination,
   newTaskFilteredProject,
+  newTaskListEnvironmentId,
   resolveNewTaskScratchTarget,
 } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
@@ -157,9 +157,11 @@ import {
 import { dispatchRootStackReset, rootStackState } from "../../lib/root-stack-reset";
 import {
   currentWorkspaceSelections,
+  markWorkspaceThreadReopened,
   workspaceSelectionCheck,
 } from "./workspace/workspace-selection-store";
 import {
+  threadReopenedByTab,
   workspaceTabColumns,
   workspaceTabNavigationState,
 } from "./workspace/workspace-tab-navigation";
@@ -168,7 +170,7 @@ import {
   workspaceTabOf,
   type WorkspaceTab,
 } from "./workspace/workspace-tabs-state";
-import { workspaceRoutesOf } from "./workspace-overlay-routes";
+import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import {
   AndroidSplitSettingsOverlay,
   SettingsWorkspaceLayout,
@@ -379,24 +381,24 @@ function AdaptiveWorkspaceLayoutContent(
       ? "/"
       : pathname;
   // The overlay sidebar closes when a page opens from it, and stays open on a list or on the
-  // page a tab switch opened (`keepOpenFor`, set by that switch).
+  // page a tab switch opened (`keepOpenFor`, set by that switch). UIKit opens or resizes the
+  // native split with the overlay closed.
   const [overlaySidebar, setOverlaySidebar] = useState({
     active: baseLayout.variant === "medium",
     pathname: columnsPathname,
-    visible: isWorkspaceListPath(columnsPathname),
+    visible: !nativeWorkspace && isWorkspaceListPath(columnsPathname),
     keepOpenFor: null as string | null,
   });
-  if (
-    overlaySidebar.active !== (baseLayout.variant === "medium") ||
-    (overlaySidebar.active && overlaySidebar.pathname !== columnsPathname)
-  ) {
+  const overlayFlipped = overlaySidebar.active !== (baseLayout.variant === "medium");
+  if (overlayFlipped || (overlaySidebar.active && overlaySidebar.pathname !== columnsPathname)) {
     setOverlaySidebar({
       active: baseLayout.variant === "medium",
       pathname: columnsPathname,
       visible:
-        isWorkspaceListPath(columnsPathname) ||
-        (overlaySidebar.keepOpenFor !== null &&
-          overlaySidebar.keepOpenFor === props.workspaceRouteKey),
+        !(nativeWorkspace && overlayFlipped) &&
+        (isWorkspaceListPath(columnsPathname) ||
+          (overlaySidebar.keepOpenFor !== null &&
+            overlaySidebar.keepOpenFor === props.workspaceRouteKey)),
       keepOpenFor: null,
     });
   }
@@ -684,11 +686,14 @@ function AdaptiveWorkspaceLayoutContent(
    */
   const openWorkspaceTab = (
     tab: WorkspaceTab | "settings",
-    options?: { readonly columns?: boolean },
+    options?: { readonly columns?: boolean; readonly keepPages?: boolean },
   ) => {
     const state = rootStackState(navigation);
     if (!state) return;
-    const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
+    const { workspace, overlays } = workspaceTabRoutesOf(
+      state.routes.slice(0, state.index + 1),
+      options?.keepPages,
+    );
     if (Platform.OS === "android" && !layout.usesSplitView) {
       androidActions?.setCompactSettingsTab(tab === "settings");
       if (workspace.length === 1 && workspace[0]?.name === "Home" && overlays.length === 0) {
@@ -719,6 +724,10 @@ function AdaptiveWorkspaceLayoutContent(
         seedPullRequest: withKnownPullRequestSummary,
       },
     );
+    if (tab === "threads") {
+      const reopened = threadReopenedByTab(workspace, next.routes, currentWorkspaceSelections());
+      if (reopened !== "unchanged") markWorkspaceThreadReopened(reopened);
+    }
     if (layout.variant === "medium") {
       const opened = next.routes.at(-1 - overlays.length)?.key ?? null;
       setOverlaySidebar((current) => ({ ...current, visible: true, keepOpenFor: opened }));
@@ -736,6 +745,8 @@ function AdaptiveWorkspaceLayoutContent(
       if (layout.variant === "medium") setPrimarySidebarVisible(false);
       androidActions?.setCompactSettingsTab(false);
       workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
+      // A chat the user selects is theirs, also when the app had reopened that same chat.
+      if (detail.name === "Thread") markWorkspaceThreadReopened(undefined);
       startOpeningDetail(detail);
       navigation.dispatch(selectWorkspaceDetail(detail, sheet));
     });
@@ -774,14 +785,9 @@ function AdaptiveWorkspaceLayoutContent(
         : undefined;
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-    // Resolve the thread list's filter as useHomeListOptions does: a removed connection's filter reads as all.
     const listFilters = saved?.threadListFilters;
-    const listEnvironmentId =
-      listFilters?.environmentId != null &&
-      appAtomRegistry.get(savedConnectionsByIdAtom)[listFilters.environmentId] !== undefined
-        ? listFilters.environmentId
-        : null;
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+    const listEnvironmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
 
     if (saved?.useLastProjectForNewThreads !== true) {
       const lastUsedEnvironmentId = environmentId
@@ -820,9 +826,9 @@ function AdaptiveWorkspaceLayoutContent(
             if (!isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
               Dialog.alert(
-                gt("Could not start without a project"),
+                gt`Could not start without a project`,
                 errorDisplayMessage(error, m) ??
-                  gt("The folder for threads without a project could not be created."),
+                  gt`The folder for threads without a project could not be created.`,
               );
             }
             return;
@@ -841,7 +847,6 @@ function AdaptiveWorkspaceLayoutContent(
       );
       return;
     }
-
     const filteredScope = resolveHomeProjectFilterScope(
       buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
       projects,
@@ -1197,8 +1202,7 @@ function AdaptiveWorkspaceLayoutContent(
       ? primarySidebarPinned || primarySidebarPreferredVisible
       : panes.primarySidebarVisible;
   const sidebarInPortrait =
-    primarySidebarPinned ||
-    (baseLayout.variant === "medium" ? overlaySidebar.visible : isWorkspaceListPath(pathname));
+    primarySidebarPinned || (baseLayout.variant === "medium" && overlaySidebar.visible);
   const sidebarByOrientation = useMemo(
     () =>
       sidebarOverRotates ? { landscape: sidebarInLandscape, portrait: sidebarInPortrait } : null,
@@ -1318,8 +1322,8 @@ function AdaptiveWorkspaceLayoutContent(
                 renderFallback={(fallback) => (
                   <RenderFailureView
                     {...fallback}
-                    title={gt("The sidebar couldn't be displayed")}
-                    exit={{ label: gt("Open settings"), onPress: handleOpenSettings }}
+                    title={gt`The sidebar couldn't be displayed`}
+                    exit={{ label: gt`Open settings`, onPress: handleOpenSettings }}
                   />
                 )}
               >
@@ -1423,7 +1427,7 @@ function AdaptiveWorkspaceLayoutContent(
         <PrimarySidebarDivider
           key="primary-sidebar-divider"
           testID="workspace-sidebar-divider"
-          accessibilityLabel={gt("Resize sidebar")}
+          accessibilityLabel={gt`Resize sidebar`}
           currentWidth={layout.listPaneWidth}
           renderedWidth={renderedSidebarWidth}
           bounds={sidebarResizeBounds}
@@ -1474,7 +1478,7 @@ function AdaptiveWorkspaceLayoutContent(
         style={[{ zIndex: 1 }, scrimAnimatedStyle]}
       >
         <Pressable
-          accessibilityLabel={gt("Hide sidebar")}
+          accessibilityLabel={gt`Hide sidebar`}
           className="flex-1"
           onPress={() => setPrimarySidebarVisible(false)}
         />

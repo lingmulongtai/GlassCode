@@ -37,7 +37,7 @@ export function ScrollComposeButton(props: {
   const reducedMotion = useReducedMotion();
   const fabSize = props.size ?? scaledFabSize;
   const visible = props.visible !== false;
-  const label = gt("New thread");
+  const label = gt`New thread`;
   const accentColor =
     themeVariables?.["--color-prominent-action"] ??
     (themeAppearance === "dark" ? "#6E9BFF" : "#2F6BFF");

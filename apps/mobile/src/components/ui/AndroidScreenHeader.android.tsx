@@ -351,6 +351,7 @@ export function AndroidScreenHeader(props: {
   readonly title: string;
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
+  readonly subtitleAccent?: boolean;
   readonly actions?: ReadonlyArray<AndroidHeaderAction>;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
@@ -360,7 +361,7 @@ export function AndroidScreenHeader(props: {
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
   const isDark = themeAppearance === "dark";
   const ink = isDark ? "#FFFFFF" : "#000000";
@@ -415,7 +416,7 @@ export function AndroidScreenHeader(props: {
           <View collapsable={false} className="flex-row items-center gap-1">
             {props.onBack ? (
               <AndroidHeaderIconButton
-                accessibilityLabel={gt("Navigate up")}
+                accessibilityLabel={gt`Navigate up`}
                 icon="arrow.left"
                 onPress={props.onBack}
               />
@@ -448,7 +449,9 @@ export function AndroidScreenHeader(props: {
                 <AppText
                   numberOfLines={1}
                   style={{
-                    color: ink,
+                    color: props.subtitleAccent
+                      ? (themeVariables?.["--color-primary-text"] ?? ink)
+                      : ink,
                     fontSize: Math.round(13 * scale),
                     lineHeight: Math.round(17 * scale),
                   }}
@@ -519,7 +522,7 @@ export function AndroidScreenHeader(props: {
               >
                 {(open) => (
                   <AndroidHeaderIconButton
-                    accessibilityLabel={gt("More actions")}
+                    accessibilityLabel={gt`More actions`}
                     icon="ellipsis"
                     onPress={open}
                   />

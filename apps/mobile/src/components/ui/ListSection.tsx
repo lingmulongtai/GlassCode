@@ -6,6 +6,9 @@ import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { AppText as Text } from "./AppText";
 import { GlassSurface } from "./GlassSurface";
 
+export const LIST_SECTION_RADIUS =
+  Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
+
 export function ListSection(props: {
   readonly title?: string;
   readonly titleIcon?: ReactNode;
@@ -65,9 +68,7 @@ export function ListSection(props: {
       ) : (
         <View
           className="overflow-hidden border-continuous bg-grouped-card"
-          style={{
-            borderRadius: MOBILE_SHAPE.group.ios,
-          }}
+          style={{ borderRadius: LIST_SECTION_RADIUS }}
         >
           {props.children}
         </View>

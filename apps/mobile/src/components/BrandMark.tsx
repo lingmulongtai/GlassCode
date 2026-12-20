@@ -9,10 +9,10 @@ import { GLASSCODE_BRAND_MARK_SOURCE } from "./brandAssets";
 const appVariant = Constants.expoConfig?.extra?.appVariant;
 const DEFAULT_STAGE_LABEL =
   appVariant === "development"
-    ? msg("Dev", { $context: "app release stage badge" })
+    ? msg({ context: "app release stage badge" })`Dev`
     : appVariant === "preview"
-      ? msg("Preview", { $context: "app release stage badge" })
-      : msg("Glass", { $context: "app release stage badge" });
+      ? msg({ context: "app release stage badge" })`Preview`
+      : msg({ context: "app release stage badge" })`Glass`;
 
 export function BrandMark(props: { readonly compact?: boolean; readonly stageLabel?: string }) {
   const m = useMessages();
@@ -34,11 +34,13 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
       <View className="min-w-0 flex-1 gap-1">
         <View className="flex-row items-center gap-2">
           <Text className="text-lg font-t3-bold tracking-[-0.4px] text-foreground">GlassCode</Text>
-          <View className="rounded-full bg-subtle px-2 py-1">
-            <Text className="text-3xs font-t3-bold tracking-[1.1px] uppercase text-foreground-muted">
-              {stageLabel}
-            </Text>
-          </View>
+          {stageLabel ? (
+            <View className="rounded-full bg-subtle px-2 py-1">
+              <Text className="text-3xs font-t3-bold tracking-[1.1px] uppercase text-foreground-muted">
+                {stageLabel}
+              </Text>
+            </View>
+          ) : null}
         </View>
         {!compact ? (
           <Text className="text-xs font-medium text-foreground-muted">

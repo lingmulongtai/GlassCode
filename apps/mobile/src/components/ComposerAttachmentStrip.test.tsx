@@ -88,6 +88,9 @@ vi.mock("./PierreEntryIcon", () => ({
 vi.mock("./VideoAttachmentTile", () => ({
   VideoAttachmentTile: () => <span data-testid="video" />,
 }));
+vi.mock("../features/threads/ThreadInlineFilePreview", () => ({
+  ThreadInlineFilePreview: () => null,
+}));
 vi.mock("../lib/uuid", () => ({
   uuidv4: () => "uuid",
   randomHex: () => "0000",

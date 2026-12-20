@@ -33,7 +33,12 @@ vi.mock("./AndroidAnchoredMenu.android", () => ({
     readonly children?: ReactNode | ((open: () => void) => ReactNode);
   }) => (typeof props.children === "function" ? props.children(() => {}) : props.children),
 }));
-vi.mock("./ScreenHeaderButton.android", () => ({ ScreenHeaderButton: () => null }));
+vi.mock("./ScreenHeaderButton.android", () => ({
+  ScreenHeaderButton: (props: {
+    readonly accessibilityLabel: string;
+    readonly disabled?: boolean;
+  }) => <button aria-label={props.accessibilityLabel} disabled={props.disabled} />,
+}));
 const glassSurfaceSpy = vi.fn<(props: unknown) => void>();
 vi.mock("./GlassSurface", () => ({
   GlassSurface: (props: { readonly children?: ReactNode }) => {
@@ -42,6 +47,7 @@ vi.mock("./GlassSurface", () => ({
   },
 }));
 vi.mock("./SearchField", () => ({ SearchField: () => null }));
+vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
@@ -70,6 +76,16 @@ import { BottomSheetContext } from "./BottomSheetContext";
 import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
 
 const roots: Root[] = [];
+
+function render(node: ReactNode) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  act(() => root.render(node));
+  return container;
+}
 
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
@@ -102,40 +118,26 @@ it("delegates regular Settings subpage bars to WorkspaceAppBar while keeping onC
 });
 
 it("renders a sheet bar without search outside a navigation container", () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  roots.push(root);
-
-  act(() => root.render(<AppBar sheet title="Arrange threads" />));
+  const container = render(<AppBar sheet title="Arrange threads" />);
 
   expect(container.textContent).toBe("Arrange threads");
 });
 
-it("does not mount the hidden screen header while inline search is active", () => {
+it("keeps the refresh button while searching in a bottom sheet", () => {
   useIsFocusedMock.mockReturnValueOnce(true);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  roots.push(root);
-
-  act(() =>
-    root.render(
+  const container = render(
+    <BottomSheetContext value>
       <AppBar
-        title="Archived threads"
-        search={{
-          mode: "inline",
-          value: "",
-          placeholder: "Search",
-          onChangeText: () => {},
-        }}
-      />,
-    ),
+        sheet
+        title="Branches"
+        search={{ mode: "inline", placeholder: "Search", value: "", onChangeText: () => {} }}
+        refresh={{ accessibilityLabel: "Refresh branches", disabled: true, onPress: () => {} }}
+      />
+    </BottomSheetContext>,
   );
 
-  expect(container.querySelector("h1")).toBeNull();
+  const refresh = container.querySelector<HTMLButtonElement>('[aria-label="Refresh branches"]');
+  expect(refresh?.disabled).toBe(true);
 });
 
 it("omits GlassSurface for an active search bar inside a bottom sheet", () => {

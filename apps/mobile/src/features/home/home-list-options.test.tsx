@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { EnvironmentId } from "@t3tools/contracts";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -19,6 +20,7 @@ const ENVIRONMENT = "env-1" as EnvironmentId;
 const AVAILABLE = new Set([ENVIRONMENT]);
 
 it("saves the scope from every update made in one event", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   harness.saved = [];
   let controls: ReturnType<typeof useHomeListOptions> | undefined;
   function Probe() {
@@ -30,28 +32,32 @@ it("saves the scope from every update made in one event", async () => {
   }
 
   const root = createRoot(document.createElement("div"));
-  await act(async () =>
-    root.render(
-      <HomeListOptionsProvider projectGroupingMode="repository">
-        <Probe />
-      </HomeListOptionsProvider>,
-    ),
-  );
-  act(() => {
-    controls!.setSelectedEnvironmentId(ENVIRONMENT);
-    controls!.setSelectedProjectKey("env-1:project-1");
-    controls!.setSelectedAgentKey("model:claudeAgent:claude-sonnet-5-5");
-  });
+  try {
+    await act(async () =>
+      root.render(
+        <HomeListOptionsProvider projectGroupingMode="repository">
+          <Probe />
+        </HomeListOptionsProvider>,
+      ),
+    );
+    act(() => {
+      controls!.setSelectedEnvironmentId(ENVIRONMENT);
+      controls!.setSelectedProjectKey("env-1:project-1");
+      controls!.setSelectedAgentKey("model:claudeAgent:claude-sonnet-5-5");
+    });
 
-  expect(harness.saved.at(-1)).toEqual({
-    threadListFilters: {
-      environmentId: ENVIRONMENT,
-      projectKey: "env-1:project-1",
-      agentKey: "model:claudeAgent:claude-sonnet-5-5",
-    },
-  });
-  expect(controls!.options.selectedEnvironmentId).toBe(ENVIRONMENT);
-  expect(controls!.options.selectedProjectKey).toBe("env-1:project-1");
-  expect(controls!.options.selectedAgentKey).toBe("model:claudeAgent:claude-sonnet-5-5");
-  act(() => root.unmount());
+    expect(harness.saved.at(-1)).toEqual({
+      threadListFilters: {
+        environmentId: ENVIRONMENT,
+        projectKey: "env-1:project-1",
+        agentKey: "model:claudeAgent:claude-sonnet-5-5",
+      },
+    });
+    expect(controls!.options.selectedEnvironmentId).toBe(ENVIRONMENT);
+    expect(controls!.options.selectedProjectKey).toBe("env-1:project-1");
+    expect(controls!.options.selectedAgentKey).toBe("model:claudeAgent:claude-sonnet-5-5");
+    act(() => root.unmount());
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

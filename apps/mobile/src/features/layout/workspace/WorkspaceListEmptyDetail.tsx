@@ -32,7 +32,7 @@ export function WorkspaceListEmptyDetail(props: {
       />
       <Toolbar placement="left">
         <Toolbar.Button
-          accessibilityLabel={gt("New task")}
+          accessibilityLabel={gt`New task`}
           icon="square.and.pencil"
           onPress={props.onStartNewTask}
         />
@@ -42,7 +42,7 @@ export function WorkspaceListEmptyDetail(props: {
         title={
           Platform.OS === "android" && panes.primarySidebarVisible
             ? ""
-            : gt("Threads", { $context: "screen title, list of chat threads" })
+            : gt({ context: "screen title, list of chat threads" })`Threads`
         }
       />
       <WorkspaceEmptyDetail

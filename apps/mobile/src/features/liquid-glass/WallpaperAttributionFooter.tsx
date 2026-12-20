@@ -69,7 +69,7 @@ export function WallpaperAttributionFooter() {
         {/* A photo can wash out the UI, so a new one is one tap away wherever its credit shows. */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Change wallpaper")}
+          accessibilityLabel={gt`Change wallpaper`}
           accessibilityState={{ disabled: changing, busy: changing }}
           disabled={changing}
           hitSlop={12}

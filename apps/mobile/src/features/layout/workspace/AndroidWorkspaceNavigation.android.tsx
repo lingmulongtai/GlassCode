@@ -34,7 +34,7 @@ export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
 
 const TAB_TITLES = {
   ...NAVIGATION_TAB_LABELS,
-  threads: msg("Chats", { $context: "navigation tab, list of chat threads" }),
+  threads: msg({ context: "navigation tab, list of chat threads" })`Chats`,
   settings: msg("Settings"),
 };
 
@@ -116,8 +116,8 @@ export function AndroidWorkspaceNavigation(props: {
         visible={barVisible}
         tabs={tabs}
         tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
-        expandedTabTitles={{ pullRequests: gt("Pull requests") }}
-        newThreadTitle={gt("New thread")}
+        expandedTabTitles={{ pullRequests: gt`Pull requests` }}
+        newThreadTitle={gt`New thread`}
         selectedTab={selectedTab}
         dark={themeAppearance === "dark"}
         textScale={scale}

@@ -92,7 +92,7 @@ export function WorkspaceInspectorPane(props: {
       {inspectorVisible ? (
         <WorkspacePaneDivider
           testID="workspace-inspector-divider"
-          accessibilityLabel={gt("Resize detail pane")}
+          accessibilityLabel={gt`Resize detail pane`}
           currentWidth={inspectorWidth ?? bounds.defaultWidth}
           renderedWidth={renderedInspectorWidth}
           bounds={bounds}

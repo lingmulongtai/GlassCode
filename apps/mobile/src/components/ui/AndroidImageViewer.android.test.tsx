@@ -199,11 +199,14 @@ describe("AndroidImageViewer and MediaPreviewHeader markup", () => {
     const media = {
       title: "/repo/apps/mobile/shots/long-screenshot-name.png",
       sharing: false,
+      saving: false,
+      saved: false,
       share: () => undefined,
+      saveToLibrary: () => undefined,
       actions: [
         { id: "copy-full-path" as const, title: "Copy full path", run: () => {} },
         { id: "open-file" as const, title: "Open in file viewer", run: () => {} },
-        { id: "save-image" as const, title: "Save image", run: () => {} },
+        { id: "save-to-library" as const, title: "Save image", run: () => {} },
         { id: "save" as const, title: "Share", run: () => {} },
       ],
     };
@@ -257,7 +260,7 @@ describe("AndroidImageViewer and MediaPreviewHeader markup", () => {
     expect(harness.menuCalls[0]?.actions).toMatchObject([
       { id: "copy-full-path", image: "doc.on.doc" },
       { id: "open-file", image: "doc.text" },
-      { id: "save-image", image: "tray.and.arrow.down" },
+      { id: "save-to-library", image: "tray.and.arrow.down" },
       { id: "save", image: "square.and.arrow.up" },
     ]);
   });
@@ -281,7 +284,10 @@ describe("AndroidImageViewer and MediaPreviewHeader markup", () => {
         media={{
           title: "/repo/clip.mp4",
           sharing: true,
+          saving: false,
+          saved: false,
           share: () => undefined,
+          saveToLibrary: () => undefined,
           actions: [{ id: "save", title: "Opening share sheet…", run: () => {}, disabled: true }],
         }}
         closeAccessibilityLabel="Close video"

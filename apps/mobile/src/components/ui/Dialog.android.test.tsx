@@ -105,13 +105,6 @@ vi.mock("react-native-keyboard-controller", () => ({
   useKeyboardState: (selector: (state: { isVisible: boolean; height: number }) => unknown) =>
     selector({ isVisible: false, height: 0 }),
 }));
-vi.mock("gt-react-native", () => ({
-  msg: (text: string) => text,
-  useGT: () => (text: string) => text,
-}));
-vi.mock("../../i18n/messages", () => ({
-  m: (text: string) => text,
-}));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () =>
     appearanceState.themeAppearance === "dark"
@@ -221,7 +214,6 @@ it("keeps presenting dialogs after an older root's Host unmounts", () => {
 
   expect(current.container.textContent).toContain("Saved");
 });
-
 it("presents a dialog requested before any Host mounted", () => {
   Dialog.alert("Could not import shared content", undefined, [{ text: "Dismiss" }]);
 

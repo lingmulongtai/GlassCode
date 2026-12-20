@@ -416,23 +416,23 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
         testID={props.testID}
         className="relative z-[45] -mx-[12px] w-[24px] self-stretch items-center justify-center"
         accessibilityActions={[
-          { name: "increment", label: gt("Make pane wider") },
-          { name: "decrement", label: gt("Make pane narrower") },
+          { name: "increment", label: gt`Make pane wider` },
+          { name: "decrement", label: gt`Make pane narrower` },
           ...(props.renderedWidth !== undefined && props.onResetWidth
-            ? [{ name: "reset", label: gt("Reset pane width") }]
+            ? [{ name: "reset", label: gt`Reset pane width` }]
             : []),
         ]}
         accessibilityLabel={props.accessibilityLabel}
         accessibilityHint={
           props.renderedWidth !== undefined
-            ? gt("Drag to resize, or double-tap to reset width")
+            ? gt`Drag to resize, or double-tap to reset width`
             : undefined
         }
         accessibilityRole="adjustable"
         accessibilityValue={{
           ...(props.bounds ? { min: props.bounds.minWidth, max: props.bounds.maxWidth } : {}),
           now: Math.round(props.currentWidth),
-          text: gt("{width} points wide", { width: Math.round(props.currentWidth) }),
+          text: gt`${{ width: Math.round(props.currentWidth) }} points wide`,
         }}
         onHoverIn={() => {
           hoveredSv.set(1);

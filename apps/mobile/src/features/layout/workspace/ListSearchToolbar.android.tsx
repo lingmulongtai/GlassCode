@@ -10,6 +10,7 @@ import type { SharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import type { PullRequestFilterMenu } from "../../pull-requests/PullRequestListFilters";
+import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
 
 /** Pull request and issue search share the thread list's Android header. */
 export function ListSearchToolbar(props: {
@@ -25,6 +26,7 @@ export function ListSearchToolbar(props: {
   const { onRequestVisibility } = props;
   const tab = useWorkspaceTabsSelector((state) => state.tabs[section])!;
   const searching = tab.searchMode !== "resting";
+  const openPullRequestReference = useOpenPullRequestReference();
   const openSearch = () => {
     onRequestVisibility?.();
     dispatch({
@@ -69,7 +71,11 @@ export function ListSearchToolbar(props: {
       search={{
         value: tab.query,
         onChangeText: (query) => dispatch({ type: "query", tab: section, query }),
-        placeholder: section === "issues" ? gt("Search issues") : gt("Search pull requests"),
+        onSubmit: () => {
+          if (section === "pullRequests" && openPullRequestReference(tab.query))
+            dispatch({ type: "query", tab: section, query: "" });
+        },
+        placeholder: section === "issues" ? gt`Search issues` : gt`Search pull requests`,
         active: searching,
         onOpen: openSearch,
         onClose: closeSearch,
@@ -78,7 +84,7 @@ export function ListSearchToolbar(props: {
         filters
           ? [
               {
-                title: section === "issues" ? gt("Filter issues") : gt("Filter pull requests"),
+                title: section === "issues" ? gt`Filter issues` : gt`Filter pull requests`,
                 icon: filters.customized
                   ? "line.3.horizontal.decrease.circle.fill"
                   : "line.3.horizontal.decrease.circle",

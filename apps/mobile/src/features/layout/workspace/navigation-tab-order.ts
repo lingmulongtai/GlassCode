@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
 
 export const NAVIGATION_TAB_ORDER = [
   "threads",
@@ -26,20 +26,40 @@ export function sharedSlotHolder(
   selected: NavigationTab,
   sessionLast: unknown,
   defaultTab: unknown = "github",
+  hidden: readonly unknown[] = [],
 ): SharedSlotTab {
-  if (isSharedSlotTab(selected)) return selected;
-  if (isSharedSlotTab(sessionLast)) return sessionLast;
-  if (isSharedSlotTab(defaultTab)) return defaultTab;
-  return "github";
+  let holder: SharedSlotTab = isSharedSlotTab(selected)
+    ? selected
+    : isSharedSlotTab(sessionLast)
+      ? sessionLast
+      : isSharedSlotTab(defaultTab)
+        ? defaultTab
+        : "github";
+  if (hidden.includes(holder)) {
+    const fallback = SHARED_SLOT_TABS.find((tab) => !hidden.includes(tab));
+    if (fallback !== undefined) holder = fallback;
+  }
+  return holder;
 }
 
 export function sharedSlotAbsentees(
   selected: NavigationTab,
   sessionLast: unknown,
   defaultTab: unknown = "github",
+  hidden: readonly unknown[] = [],
 ): readonly SharedSlotTab[] {
-  const holder = sharedSlotHolder(selected, sessionLast, defaultTab);
+  const holder = sharedSlotHolder(selected, sessionLast, defaultTab, hidden);
   return SHARED_SLOT_TABS.filter((tab) => tab !== holder);
+}
+
+export function effectiveHiddenNavigationTabs(
+  saved: readonly unknown[] | undefined,
+  selected: NavigationTab,
+  sessionLast: unknown,
+  defaultTab: unknown = "github",
+): readonly NavigationTab[] {
+  const hidden = resolveHiddenNavigationTabs(saved);
+  return [...hidden, ...sharedSlotAbsentees(selected, sessionLast, defaultTab, hidden)];
 }
 
 export function navigationCustomizationAvailable(
@@ -48,13 +68,13 @@ export function navigationCustomizationAvailable(
   return registeredSections > 4;
 }
 
-export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
-  threads: msg("Threads", { $context: "navigation tab, list of chat threads" }),
-  github: msg("GitHub", { $context: "navigation tab, GitHub profile and dashboard" }),
-  pullRequests: msg("Pulls", { $context: "navigation tab, pull requests" }),
-  issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),
-  workflows: msg("Workflows", { $context: "navigation tab, durable workflow runs" }),
-  usage: msg("Usage", { $context: "navigation tab, provider usage limits" }),
+export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
+  threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
+  github: msg({ context: "navigation tab, GitHub profile and dashboard" })`GitHub`,
+  pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
+  issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
+  workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
+  usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
 };
 
 function isNavigationTab(value: unknown): value is NavigationTab {

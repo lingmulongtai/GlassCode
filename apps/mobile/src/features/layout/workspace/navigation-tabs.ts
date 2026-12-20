@@ -4,10 +4,8 @@ import { AsyncResult } from "effect/reactivity";
 import { Platform } from "react-native";
 import {
   NAVIGATION_TAB_LABELS,
-  navigationCustomizationAvailable,
-  resolveHiddenNavigationTabs,
+  effectiveHiddenNavigationTabs,
   enabledNavigationTabs,
-  sharedSlotAbsentees,
   sharedSlotHolder,
   type NavigationTab,
 } from "./navigation-tab-order";
@@ -21,8 +19,8 @@ export const WORKSPACE_TAB_LABELS = {
   ...NAVIGATION_TAB_LABELS,
   ...(Platform.OS === "ios"
     ? {
-        threads: msg("Chats", { $context: "navigation tab, list of chat threads" }),
-        pullRequests: msg("PRs", { $context: "navigation tab, pull requests" }),
+        threads: msg({ context: "navigation tab, list of chat threads" })`Chats`,
+        pullRequests: msg({ context: "navigation tab, pull requests" })`PRs`,
       }
     : {}),
 };
@@ -48,18 +46,19 @@ export function useHiddenNavigationTabs() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   const defaultSharedSlotTab = saved?.defaultSharedSlotTab;
+  const hiddenNavigationTabs = saved?.hiddenNavigationTabs;
   // Select only the resolved shared-slot holder ("github" | "pullRequests" | "issues") so
   // switching between Chats, GitHub, Usage, and Settings does not re-render every layout consumer.
   const holder =
     useWorkspaceTabsSelector((state) =>
-      sharedSlotHolder(state.selectedTab, state.sessionSharedSlotTab, defaultSharedSlotTab),
-    ) ?? sharedSlotHolder("threads", null, defaultSharedSlotTab);
-  return [
-    ...(navigationCustomizationAvailable()
-      ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
-      : []),
-    ...sharedSlotAbsentees(holder, holder, defaultSharedSlotTab),
-  ];
+      sharedSlotHolder(
+        state.selectedTab,
+        state.sessionSharedSlotTab,
+        defaultSharedSlotTab,
+        hiddenNavigationTabs,
+      ),
+    ) ?? sharedSlotHolder("threads", null, defaultSharedSlotTab, hiddenNavigationTabs);
+  return effectiveHiddenNavigationTabs(hiddenNavigationTabs, holder, holder, defaultSharedSlotTab);
 }
 
 export function useEnabledNavigationTabs() {

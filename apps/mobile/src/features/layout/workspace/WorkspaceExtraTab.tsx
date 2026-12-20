@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-
+import type { ReactNode } from "react";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { GitHubDashboardScreen } from "../../github/GitHubDashboardScreen";
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
@@ -9,7 +9,8 @@ import { SharedSlotTitle } from "./SharedSlotTitle";
 import { type NavigationTab } from "./navigation-tab-order";
 
 export function WorkspaceExtraTab(props: {
-  tab: Extract<NavigationTab, "github" | "usage" | "workflows">;
+  readonly tab: Extract<NavigationTab, "github" | "usage" | "workflows">;
+  readonly headerTrailing?: ReactNode;
 }) {
   const navigation = useNavigation();
   return (
@@ -29,7 +30,7 @@ export function WorkspaceExtraTab(props: {
       ) : props.tab === "workflows" ? (
         <WorkflowsScreen />
       ) : (
-        <UsageRouteScreen workspace />
+        <UsageRouteScreen workspace headerTrailing={props.headerTrailing} />
       )}
     </>
   );

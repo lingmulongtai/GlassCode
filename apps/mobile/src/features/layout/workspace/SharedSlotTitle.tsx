@@ -1,5 +1,8 @@
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Platform, Pressable } from "react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import { mobilePreferencesAtom } from "../../../state/preferences";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -12,7 +15,7 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 const TITLES = {
   github: msg("GitHub"),
   pullRequests: msg("Pull requests"),
-  issues: msg("Issues", { $context: "screen title, list of issues" }),
+  issues: msg({ context: "screen title, list of issues" })`Issues`,
 } as const;
 
 /** The header title of the tab pull requests and issues share: names the list and switches it. */
@@ -23,13 +26,41 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
   const { themeAppearance } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
   const ink = themeAppearance === "dark" ? "#FFFFFF" : "#000000";
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const hidden = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.hiddenNavigationTabs ?? [])
+    : [];
+  const title = (
+    <Text
+      allowFontScaling={Platform.OS === "ios"}
+      maxFontSizeMultiplier={1.4}
+      numberOfLines={1}
+      className="font-t3-bold text-foreground"
+      style={
+        Platform.OS === "android"
+          ? {
+              color: ink,
+              fontSize: Math.round(28 * scale),
+              lineHeight: Math.round(34 * scale),
+              letterSpacing: -0.5,
+            }
+          : { fontSize: 20 * scale, letterSpacing: -0.4 * scale }
+      }
+    >
+      {messages(TITLES[props.tab])}
+    </Text>
+  );
+  const menuActions = Object.entries(TITLES)
+    .filter(([id]) => !hidden.includes(id))
+    .map(([id, entryTitle]) => ({
+      id,
+      title: messages(entryTitle),
+      state: id === props.tab ? ("on" as const) : ("off" as const),
+    }));
+  if (menuActions.length <= 1) return title;
   return (
     <Menu
-      actions={Object.entries(TITLES).map(([id, title]) => ({
-        id,
-        title: messages(title),
-        state: id === props.tab ? ("on" as const) : ("off" as const),
-      }))}
+      actions={menuActions}
       onPressAction={({ nativeEvent }) => {
         const id = nativeEvent.event;
         if (isSharedSlotTab(id) && id !== props.tab) selectTab(id);
@@ -37,28 +68,11 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("{list}, switch list", { list: messages(TITLES[props.tab]) })}
+        accessibilityLabel={gt`${{ list: messages(TITLES[props.tab]) }}, switch list`}
         hitSlop={8}
         className="flex-row items-center gap-1.5"
       >
-        <Text
-          allowFontScaling={Platform.OS === "ios"}
-          maxFontSizeMultiplier={1.4}
-          numberOfLines={1}
-          className="font-t3-bold text-foreground"
-          style={
-            Platform.OS === "android"
-              ? {
-                  color: ink,
-                  fontSize: Math.round(28 * scale),
-                  lineHeight: Math.round(34 * scale),
-                  letterSpacing: -0.5,
-                }
-              : { fontSize: 20 * scale, letterSpacing: -0.4 * scale }
-          }
-        >
-          {messages(TITLES[props.tab])}
-        </Text>
+        {title}
         <SymbolView
           name="chevron.down"
           size={Math.round((Platform.OS === "android" ? 14 : 12) * scale)}

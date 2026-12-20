@@ -40,7 +40,7 @@ export function GitHubSlotSwitcher(props: {
     <View
       testID="github-slot-switcher"
       accessibilityRole="tablist"
-      accessibilityLabel={gt("GitHub sections")}
+      accessibilityLabel={gt`GitHub sections`}
       className={props.className}
       style={{ overflow: "visible" }}
     >

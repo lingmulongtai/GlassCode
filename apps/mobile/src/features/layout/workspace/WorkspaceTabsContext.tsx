@@ -4,9 +4,7 @@ import { createContext, use, useMemo, useState, type Dispatch, type ReactNode } 
 
 import { mobilePreferencesAtom } from "../../../state/preferences";
 import {
-  sharedSlotAbsentees,
-  navigationCustomizationAvailable,
-  resolveHiddenNavigationTabs,
+  effectiveHiddenNavigationTabs,
   resolveSelectedNavigationTab,
 } from "./navigation-tab-order";
 import {
@@ -75,16 +73,12 @@ function resolveWorkspaceTabsSelection(
       })
     : state;
   const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
-  const hidden = [
-    ...(navigationCustomizationAvailable()
-      ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
-      : []),
-    ...sharedSlotAbsentees(
-      effectiveState.selectedTab,
-      effectiveState.sessionSharedSlotTab,
-      saved?.defaultSharedSlotTab,
-    ),
-  ];
+  const hidden = effectiveHiddenNavigationTabs(
+    saved?.hiddenNavigationTabs,
+    effectiveState.selectedTab,
+    effectiveState.sessionSharedSlotTab,
+    saved?.defaultSharedSlotTab,
+  );
   const selected = resolveSelectedNavigationTab(order, hidden, effectiveState.selectedTab);
   return selected && selected !== effectiveState.selectedTab
     ? workspaceTabsReducer(effectiveState, {

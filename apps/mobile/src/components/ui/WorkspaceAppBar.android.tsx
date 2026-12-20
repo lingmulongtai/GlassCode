@@ -64,6 +64,7 @@ export interface WorkspaceAppBarProps {
   readonly title: string;
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
+  readonly subtitleAccent?: boolean;
   readonly onBack?: () => void;
   readonly guardBack?: boolean;
   readonly leading?: ReactNode;
@@ -197,6 +198,7 @@ function areWorkspaceAppBarPropsEqual(
   if (
     left.title !== right.title ||
     left.subtitle !== right.subtitle ||
+    left.subtitleAccent !== right.subtitleAccent ||
     left.guardBack !== right.guardBack ||
     Boolean(left.onBack) !== Boolean(right.onBack) ||
     !Object.is(left.titleContent, right.titleContent) ||
@@ -537,7 +539,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
 function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transitionId?: string }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { scale } = useAndroidControlSizing();
   const headerEdges = useAndroidSplitHeaderEdges();
   const corners = useAndroidSplitHeaderRadii();
@@ -617,7 +619,6 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
       )}
     </AndroidAnchoredMenu>
   ) : null;
-
   const actionButtons = (
     <>
       {visibleActions.map((action) =>
@@ -678,7 +679,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
         >
           {(open) => (
             <AndroidHeaderIconButton
-              accessibilityLabel={gt("More actions")}
+              accessibilityLabel={gt`More actions`}
               icon="ellipsis"
               onPress={open}
             />
@@ -727,14 +728,14 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
             {inlineSearch ? (
               props.onBack ? (
                 <AndroidHeaderIconButton
-                  accessibilityLabel={gt("Navigate up")}
+                  accessibilityLabel={gt`Navigate up`}
                   icon="arrow.left"
                   onPress={props.onBack}
                 />
               ) : null
             ) : (
               <AndroidHeaderIconButton
-                accessibilityLabel={gt("Close search")}
+                accessibilityLabel={gt`Close search`}
                 icon="arrow.left"
                 onPress={search.onClose}
               />
@@ -749,7 +750,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
               <View collapsable={false} className="flex-row items-center gap-1">
                 {props.onBack ? (
                   <AndroidHeaderIconButton
-                    accessibilityLabel={gt("Navigate up")}
+                    accessibilityLabel={gt`Navigate up`}
                     icon="arrow.left"
                     onPress={props.onBack}
                   />
@@ -782,7 +783,9 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
                     <AppText
                       numberOfLines={1}
                       style={{
-                        color: ink,
+                        color: props.subtitleAccent
+                          ? (themeVariables?.["--color-primary-text"] ?? ink)
+                          : ink,
                         fontSize: Math.round(13 * scale),
                         lineHeight: Math.round(17 * scale),
                       }}

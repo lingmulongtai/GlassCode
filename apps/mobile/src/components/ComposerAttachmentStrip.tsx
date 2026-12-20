@@ -1,8 +1,12 @@
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { FilePreviewGallery, useFilePreviewGallery } from "./ui/FilePreviewGallery";
 import { composerImageGallery } from "../lib/composerImageGallery";
 import { SymbolView } from "./ui/AppSymbol";
+import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import { imageMimeType } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -68,13 +72,6 @@ type ComposerAttachmentThumbnailProps = {
   readonly onPressDocument?: (attachment: DraftComposerFileAttachment) => void;
 };
 
-function uploadPercent(progress: number): number {
-  if (!Number.isFinite(progress)) return 0;
-  const clamped = Math.max(0, Math.min(1, progress));
-  const floored = Math.floor(clamped * 100);
-  return (floored + 1) / 100 <= clamped ? floored + 1 : floored;
-}
-
 /** Isolated subscriber so progress ticks only re-render this overlay, never the thumbnail or composer. */
 function ComposerAttachmentUploadOverlay(props: {
   readonly environmentId?: EnvironmentId;
@@ -83,8 +80,10 @@ function ComposerAttachmentUploadOverlay(props: {
   readonly size: number;
   readonly borderRadius: number;
   readonly compact?: boolean;
+  readonly isVoiceAudio?: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const upload = useComposerAttachmentUploadState(props.environmentId, props.attachmentId);
   if (!upload || upload.status === "ready") {
     return null;
@@ -100,13 +99,16 @@ function ComposerAttachmentUploadOverlay(props: {
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Retry uploading {name}", { name: props.attachmentName })}
-          accessibilityHint={upload.reason}
+          accessibilityLabel={gt`Retry uploading ${{ name: props.attachmentName }}`}
+          accessibilityHint={
+            upload.i18nMessage ? resolveMarkedText(upload.i18nMessage, m) : upload.reason
+          }
           onPress={() =>
             props.environmentId &&
             retryComposerAttachmentUpload(props.environmentId, props.attachmentId)
           }
           className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/75 px-1.5 py-0.5"
+          style={props.isVoiceAudio ? { left: 54, bottom: 14 } : undefined}
         >
           <SymbolView
             name="arrow.clockwise"
@@ -114,7 +116,7 @@ function ComposerAttachmentUploadOverlay(props: {
             tintColor="#ffffff"
             type="monochrome"
           />
-          {!props.compact ? <Text className="text-2xs text-white">{gt("Retry")}</Text> : null}
+          {!props.compact ? <Text className="text-2xs text-white">{gt`Retry`}</Text> : null}
         </Pressable>
       </>
     );
@@ -126,7 +128,7 @@ function ComposerAttachmentUploadOverlay(props: {
         pointerEvents="none"
         accessible
         accessibilityRole="text"
-        accessibilityLabel={gt("Queued for upload: {name}", { name: props.attachmentName })}
+        accessibilityLabel={gt`Queued for upload: ${{ name: props.attachmentName }}`}
         className="absolute inset-0 bg-black/30"
         style={{ borderRadius: props.borderRadius }}
       >
@@ -139,14 +141,14 @@ function ComposerAttachmentUploadOverlay(props: {
         ) : (
           <View className="absolute bottom-1 left-1 flex-row items-center gap-1 rounded-full bg-black/75 px-1.5 py-0.5">
             <SymbolView name="clock" size={10} tintColor="#ffffff" type="monochrome" />
-            <Text className="text-2xs text-white">{gt("Queued")}</Text>
+            <Text className="text-2xs text-white">{gt`Queued`}</Text>
           </View>
         )}
       </View>
     );
   }
 
-  const percent = uploadPercent(upload.progress);
+  const percent = wholeUploadPercent(upload.progress);
   const discSize = props.compact ? 22 : Math.min(44, Math.max(36, Math.round(props.size * 0.6)));
   const ringSize = discSize - 4;
   return (
@@ -154,10 +156,7 @@ function ComposerAttachmentUploadOverlay(props: {
       pointerEvents="none"
       accessible
       accessibilityRole="progressbar"
-      accessibilityLabel={gt("Uploading {name}, {percent}%", {
-        name: props.attachmentName,
-        percent,
-      })}
+      accessibilityLabel={gt`Uploading ${{ name: props.attachmentName }}, ${{ percent }}%`}
       accessibilityValue={{ min: 0, max: 100, now: percent }}
       className="absolute inset-0 items-center justify-center bg-black/35"
       style={{ borderRadius: props.borderRadius }}
@@ -194,7 +193,7 @@ export function PreparingAttachmentThumbnail(props: {
     <View
       accessible
       accessibilityRole="text"
-      accessibilityLabel={gt("Preparing {name}", { name: attachment.name })}
+      accessibilityLabel={gt`Preparing ${{ name: attachment.name }}`}
       accessibilityState={{ busy: true }}
       style={{ width: props.size, height: props.size }}
     >
@@ -230,7 +229,7 @@ export function PreparingAttachmentThumbnail(props: {
         <AppActivityIndicator size="small" color="#ffffff" />
         {!props.compact ? (
           <View className="absolute bottom-1 left-1 rounded-full bg-black/75 px-1.5 py-0.5">
-            <Text className="text-2xs text-white">{gt("Preparing")}</Text>
+            <Text className="text-2xs text-white">{gt`Preparing`}</Text>
           </View>
         ) : null}
       </View>
@@ -239,16 +238,31 @@ export function PreparingAttachmentThumbnail(props: {
 }
 
 export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
+  const gt = useGT();
+  const { attachment } = props;
+  const duration = attachment.type === "file" ? voiceMessageDuration(attachment) : null;
+  const isVoiceAudio = duration !== null && attachment.type === "file";
+  const attachmentName = isVoiceAudio ? gt`Audio` : attachment.name;
   return (
-    <View style={{ width: props.size, height: props.size }}>
-      <ComposerAttachmentContent {...props} />
+    <View style={isVoiceAudio ? undefined : { width: props.size, height: props.size }}>
+      {duration !== null && attachment.type === "file" ? (
+        <ThreadInlineFilePreview
+          draft
+          source={{ kind: "document", attachment }}
+          voiceDuration={duration}
+          onOpen={props.onPressDocument ? () => props.onPressDocument?.(attachment) : undefined}
+        />
+      ) : (
+        <ComposerAttachmentContent {...props} />
+      )}
       <ComposerAttachmentUploadOverlay
         environmentId={props.environmentId}
-        attachmentId={props.attachment.id}
-        attachmentName={props.attachment.name}
+        attachmentId={attachment.id}
+        attachmentName={attachmentName}
         size={props.size}
-        borderRadius={props.borderRadius}
+        borderRadius={isVoiceAudio ? 24 : props.borderRadius}
         compact={props.compact}
+        isVoiceAudio={isVoiceAudio}
       />
     </View>
   );
@@ -298,7 +312,7 @@ function ComposerImageAttachment(
     <PresentationSource identifier={sourceIdentifier}>
       <Pressable
         accessibilityRole="imagebutton"
-        accessibilityLabel={gt("Open {name}", { name: attachment.name })}
+        accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
         disabled={!props.onPressPreview}
         onPress={() =>
           props.onPressPreview?.(
@@ -373,7 +387,7 @@ function ComposerFileAttachment(
       <PresentationSource identifier={sourceIdentifier}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Open {name}", { name: attachment.name })}
+          accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
           disabled={!canPreview && onPressDocument === undefined}
           onPress={() =>
             canPreview
@@ -439,6 +453,7 @@ function ComposerVideoAttachment(props: {
 
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const gt = useGT();
+  const audio = gt`Audio`;
   const gallery = composerImageGallery(props.attachments);
   const size = props.imageSize ?? 72;
   const radius = props.imageBorderRadius ?? 16;
@@ -470,7 +485,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               className="relative"
               style={{
                 paddingTop: removeButtonGutter,
-                paddingRight: removeButtonGutter,
+                paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
               }}
             >
               <ComposerAttachmentThumbnail
@@ -484,7 +499,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Remove {name}", { name: attachment.name })}
+                accessibilityLabel={gt`Remove ${{ name: voiceMessageDuration(attachment) === null ? attachment.name : audio }}`}
                 className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
                 style={{
                   top: removeButtonPlacement === "gutter" ? 0 : 4,
@@ -520,7 +535,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               {props.onCancelPreparing ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={gt("Cancel {name}", { name: preparing.name })}
+                  accessibilityLabel={gt`Cancel ${{ name: preparing.name }}`}
                   className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
                   style={{
                     top: removeButtonPlacement === "gutter" ? 0 : 4,
@@ -543,7 +558,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
           {Array.from({ length: pendingImageCount }, (_, index) => (
             <View
               key={`pending-${index}`}
-              accessibilityLabel={gt("Preparing pasted image")}
+              accessibilityLabel={gt`Preparing pasted image`}
               className="items-center justify-center bg-subtle"
               style={{
                 width: size,

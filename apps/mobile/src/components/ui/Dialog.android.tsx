@@ -1,4 +1,4 @@
-import { msg, useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Pressable,
@@ -27,7 +27,6 @@ import Animated, {
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
-import { m } from "../../i18n/messages";
 import { useHardwareBack } from "../../lib/backHandler";
 import { themeColorWithContrast } from "../../lib/mobileTheme";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
@@ -53,6 +52,7 @@ const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
 export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
 type AlertRequest = {
+  readonly choiceList?: boolean;
   readonly title: Parameters<typeof Alert.alert>[0];
   readonly message: Parameters<typeof Alert.alert>[1];
   readonly buttons: Parameters<typeof Alert.alert>[2];
@@ -113,13 +113,19 @@ function getPresented() {
 }
 
 export function alert(...[title, message, buttons, options]: Parameters<typeof Alert.alert>): void {
-  const actions = buttons?.length ? buttons.slice(0, 3) : [{ text: m(msg("OK")) }];
-  const normalized = actions.map((action, index) =>
-    index === actions.length - 1 ? { ...action, text: action.text || m(msg("OK")) } : action,
-  );
+  submitRequest({ kind: "alert", request: { title, message, buttons, options } });
+}
+
+export function choose(title: string, choices: readonly AlertButton[]): void {
   submitRequest({
     kind: "alert",
-    request: { title, message, buttons: normalized, options },
+    request: {
+      title,
+      message: undefined,
+      choiceList: true,
+      buttons: [...choices],
+      options: { cancelable: true },
+    },
   });
 }
 
@@ -132,7 +138,7 @@ export function prompt(request: TextInputDialogRequest): void {
 }
 
 export function Host() {
-  const gt = useGT();
+  const m = useMessages();
   const current = useSyncExternalStore(subscribe, getPresented, getPresented);
   const [rendered, setRendered] = useState<RenderedDialog | null>(() =>
     current ? { dialog: current, phase: "open" } : null,
@@ -173,6 +179,12 @@ export function Host() {
   };
 
   if (activeDialog.kind === "alert") {
+    const buttons = activeDialog.request.buttons;
+    const actions: AlertButton[] = activeDialog.request.choiceList
+      ? [...(buttons ?? []), { text: m(msg("Cancel")), style: "cancel" }]
+      : buttons?.length
+        ? buttons.slice(0, 3)
+        : [{}];
     return (
       <DialogPresentation
         key={activeDialog.id}
@@ -184,7 +196,10 @@ export function Host() {
           message: activeDialog.request.message ?? undefined,
           confirmText: "",
         }}
-        alertActions={activeDialog.request.buttons ?? [{ text: gt("OK") }]}
+        alertActions={actions.map((action, index) =>
+          index === actions.length - 1 ? { ...action, text: action.text || m(msg("OK")) } : action,
+        )}
+        choiceList={activeDialog.request.choiceList === true}
         dismissable={activeDialog.request.options?.cancelable ?? false}
         onAlertAction={(action) => {
           if (closing) return;
@@ -492,7 +507,7 @@ function DialogPresentation(props: DialogPresentationProps) {
     props.onConfirm(value);
   };
   const actions: ReadonlyArray<DialogActionButton> = props.alertActions ?? [
-    { text: props.request.cancelText ?? gt("Cancel"), onPress: props.onCancel },
+    { text: props.request.cancelText ?? gt`Cancel`, onPress: props.onCancel },
     {
       text: props.request.confirmText,
       style: props.request.destructive ? ("destructive" as const) : ("default" as const),
@@ -505,8 +520,10 @@ function DialogPresentation(props: DialogPresentationProps) {
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
 
   const renderAction = (action: DialogActionButton, index: number) => {
+    const isCancel = action.style === "cancel";
     const isDestructive = action.style === "destructive";
-    const isPrimary = isDestructive || index === actions.length - 1;
+    const isPrimary =
+      isDestructive || (!isCancel && !props.choiceList && index === actions.length - 1);
     const isDisabled = action.disabled === true || closing;
     const label = action.text ?? "";
     const handlePress = () => {
@@ -718,6 +735,10 @@ function DialogPresentation(props: DialogPresentationProps) {
                     ]}
                   />
                 </View>
+              ) : props.choiceList ? (
+                <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+                  <View style={{ gap: 8 }}>{actions.slice(0, -1).map(renderAction)}</View>
+                </ScrollView>
               ) : props.request.message ? (
                 <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
                   <AppText
@@ -737,7 +758,11 @@ function DialogPresentation(props: DialogPresentationProps) {
                   paddingTop: 4,
                 }}
               >
-                {actions.map(renderAction)}
+                {props.choiceList
+                  ? actions.length > 0
+                    ? renderAction(actions[actions.length - 1]!, actions.length - 1)
+                    : null
+                  : actions.map(renderAction)}
               </View>
             </Animated.View>
           </AnimatedGlassSurface>
@@ -753,6 +778,7 @@ interface DialogPresentationProps {
   readonly dialogId: number;
   readonly closing: boolean;
   readonly onCloseComplete: (dialogId: number) => void;
+  readonly choiceList?: boolean;
   readonly alertActions?: readonly AlertButton[];
   readonly onAlertAction?: (action: AlertButton) => void;
   readonly dismissable?: boolean;

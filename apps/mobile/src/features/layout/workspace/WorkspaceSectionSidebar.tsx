@@ -244,7 +244,7 @@ export function WorkspaceSectionSidebar(props: { readonly tab: WorkspaceSectionT
                   refraction={0.18}
                   className="px-4 py-4"
                 >
-                  <Text className="text-sm text-foreground-muted">{gt("Loading sections…")}</Text>
+                  <Text className="text-sm text-foreground-muted">{gt`Loading sections…`}</Text>
                 </GlassSurface>
               )}
             </ScrollView>
