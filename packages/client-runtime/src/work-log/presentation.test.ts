@@ -67,6 +67,9 @@ describe("liveThoughtLine", () => {
     ["Redacted ****1234 here.", "Redacted ****1234 here."],
     ["Search `**/foo/**` and `2**3` next.", "Search **/foo/** and 2**3 next."],
     ["Check **the `**/*.ts` glob** in dist/** now.", "Check the **/*.ts glob in dist/** now."],
+    ["**重要：**モバイルの強調表示を確認中。", "重要：モバイルの強調表示を確認中。"],
+    ["**テスト（詳細）**です。", "テスト（詳細）です。"],
+    ["日本語**「確認」**です。", "日本語「確認」です。"],
   ])("strips bold markers and keeps literal double asterisks in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });

@@ -1056,6 +1056,13 @@ export function toolGroupSummaryKind(
 
 const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
+// Matches remark-cjk-friendly: CJK punctuation acts like a letter and CJK neighbors flank punctuation.
+const isCjk = (char: string) =>
+  /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u.test(
+    char,
+  );
+const isNonCjkPunctuation = (char: string) => isPunctuation(char) && !isCjk(char);
+const flanksPunctuation = (char: string) => isBlank(char) || isPunctuation(char) || isCjk(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
 const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 
@@ -1097,15 +1104,13 @@ function stripBoldMarkers(text: string): string {
     if (codeSpan < codeSpans.length && index > codeSpans[codeSpan]![0]) continue;
     if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
     scanned = end;
-    const prev = text[index - 1] ?? "";
-    const next = text[end] ?? "";
+    const prev = Array.from(text.slice(Math.max(0, index - 2), index)).at(-1) ?? "";
+    const next = Array.from(text.slice(end, end + 2))[0] ?? "";
     if (isPathSeparator(prev) || isPathSeparator(next)) pathRuns.push(index);
     // A backslash escapes the asterisk after it.
     if (prev === "\\" || (prev === "/" && isPathSeparator(next))) continue;
-    const leftFlanking =
-      !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
-    const rightFlanking =
-      !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
+    const leftFlanking = !isBlank(next) && (!isNonCjkPunctuation(next) || flanksPunctuation(prev));
+    const rightFlanking = !isBlank(prev) && (!isNonCjkPunctuation(prev) || flanksPunctuation(next));
     const opener = openers.at(-1);
     if (opener && rightFlanking) {
       const inner = text.slice(opener.end, index);
@@ -1125,7 +1130,7 @@ function stripBoldMarkers(text: string): string {
       // After a closing bracket it is an exponent: `(a+b)**2`.
       certain: !rightFlanking && !isPathSeparator(next) && !/[)\]}]/.test(prev),
       path: !rightFlanking && isPathSeparator(next),
-      unclosed: isBlank(prev) && /[\p{L}\p{N}`]/u.test(next),
+      unclosed: isBlank(prev) && (/[\p{L}\p{N}`]/u.test(next) || isCjk(next)),
     });
   }
   endParagraph();

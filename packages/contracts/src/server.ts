@@ -1205,7 +1205,7 @@ const serverConfigFields = {
   hostPressure: Schema.optional(HostPressure),
 };
 
-const ServerConfigValue = Schema.Struct(serverConfigFields);
+export const ServerConfigValue = Schema.Struct(serverConfigFields);
 
 export const ServerConfig = ServerConfigValue.pipe(
   Schema.decodeTo(

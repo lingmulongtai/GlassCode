@@ -14,6 +14,7 @@ import {
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
+import { markdownWithNativeAutolinks } from "./markdownNativeAutolinks.ts";
 
 describe("isMarkdownFileLinkLabel", () => {
   // regression: #15509 descriptive labels are not mistaken for the linked file name
@@ -421,5 +422,28 @@ describe("absoluteFilePathMatches", () => {
     ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
   ])("skips a path with `#` or `?` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
+  });
+});
+
+describe("markdownWithNativeAutolinks", () => {
+  it.each([
+    ["https://www.日本語.jp/test", "<https://www.日本語.jp/test>"],
+    ["https://ja.wikipedia.org/wiki/東京", "<https://ja.wikipedia.org/wiki/東京>"],
+    [
+      "https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)",
+      "<https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)>",
+    ],
+    ["https://example.com/glob/**/東京", "<https://example.com/glob/**/東京>"],
+    ["https://example.com/docsを開いて**確認**", "<https://example.com/docs>を開いて**確認**"],
+    [
+      "https://a.comを参照してhttps://b.comも確認",
+      "<https://a.com>を参照して<https://b.com>も確認",
+    ],
+    [
+      "**https://a.com**を参照してhttps://b.comも確認",
+      "**<https://a.com>**を参照して<https://b.com>も確認",
+    ],
+  ])("wraps bare URL boundaries cleanly in %s", (input, expected) => {
+    expect(markdownWithNativeAutolinks(input)).toBe(expected);
   });
 });

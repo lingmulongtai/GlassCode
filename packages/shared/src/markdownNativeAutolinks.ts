@@ -1,4 +1,6 @@
 import type { Link, Root, RootContent } from "mdast";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -16,12 +18,101 @@ import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 const autolinkParser = unified()
   .use(remarkParse)
   .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkCjkFriendlyGfmStrikethrough)
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-/** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
+const CJK_LETTER = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\p{Script=Hangul}]/u;
+// Cut CJK prose glued onto a completed ASCII host (TLD, port, localhost, or IPv4), never after
+// a dot where an IDN subdomain begins (e.g. `https://www.日本語.jp/test`).
+const HOST_END_CJK =
+  /(?:^localhost|^(?:\d{1,3}\.){3}\d{1,3}|\.[a-z]{2,}|:\d+)(?=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\p{Script=Hangul}])/iu;
+// Cut Japanese kana prose glued directly onto an ASCII path segment (e.g. `/docsを開いて`)
+// while leaving CJK path segments after `/` or `_` (e.g. `/wiki/東京`, `/wiki/東京_(曖昧さ回避)`) intact.
+const PATH_ASCII_KANA = /[A-Za-z0-9](?=[\p{Script=Hiragana}\p{Script=Katakana}])/u;
+
+/** Ending URLs at CJK punctuation or CJK-adjacent prose needs `markdownWithNativeAutolinks`' own parse. */
 export const needsOwnAutolinkParse = (markdown: string): boolean =>
-  SCRIPT_PUNCTUATION.test(markdown);
+  SCRIPT_PUNCTUATION.test(markdown) || CJK_LETTER.test(markdown);
+
+/**
+ * Trims trailing CJK prose, unmatched closing parens, or emphasis markers (`**` / `~~`) that GFM
+ * bare autolinks swallow when no ASCII whitespace separates a URL from CJK text.
+ */
+function trimCjkSwallowedUrlTail(raw: string): number {
+  if (!CJK_LETTER.test(raw) && !SCRIPT_PUNCTUATION.test(raw)) return raw.length;
+  let limit = raw.length;
+  const schemeEnd = raw.indexOf("://") + 3;
+  const firstDelimiter = raw.slice(schemeEnd).search(/[/?#]/);
+  const hostEnd = firstDelimiter < 0 ? raw.length : schemeEnd + firstDelimiter;
+  const hostCjk = HOST_END_CJK.exec(raw.slice(schemeEnd, hostEnd));
+  if (hostCjk) {
+    limit = Math.min(limit, schemeEnd + hostCjk.index + hostCjk[0].length);
+  }
+
+  if (hostEnd < limit) {
+    const rest = raw.slice(hostEnd, limit);
+    const pathKana = PATH_ASCII_KANA.exec(rest);
+    if (pathKana && !/[^\x00-\x7F]/.test(rest.slice(0, pathKana.index))) {
+      limit = Math.min(limit, hostEnd + pathKana.index + 1);
+    }
+  }
+
+  // Cut before `**` or `~~` swallowed into a bare URL when it is an emphasis boundary (not a
+  // path glob like `https://example.com/glob/**/東京`).
+  const emphasisRegex = /\*\*|~~/g;
+  emphasisRegex.lastIndex = schemeEnd;
+  for (
+    let match = emphasisRegex.exec(raw);
+    match && match.index < limit;
+    match = emphasisRegex.exec(raw)
+  ) {
+    const before = raw[match.index - 1] ?? "";
+    const after = raw[match.index + 2] ?? "";
+    if (before === "/" || after === "/") continue;
+    const boundaryAfter =
+      after === "" ||
+      CJK_LETTER.test(after) ||
+      SCRIPT_PUNCTUATION.test(after) ||
+      /[\p{P}\p{S}]/u.test(after);
+    const closingIndex = boundaryAfter ? -1 : raw.indexOf(match[0], match.index + 2);
+    const closingAfter = closingIndex >= 0 ? (raw[closingIndex + 2] ?? "") : "";
+    const pairedWithCjk =
+      closingIndex >= 0 &&
+      raw[closingIndex - 1] !== "/" &&
+      closingAfter !== "/" &&
+      (closingAfter === "" ||
+        CJK_LETTER.test(closingAfter) ||
+        SCRIPT_PUNCTUATION.test(closingAfter));
+    if (boundaryAfter || pairedWithCjk) {
+      limit = Math.min(limit, match.index);
+      break;
+    }
+  }
+
+  // Cut at an unbalanced `)` (e.g. `(https://example.com)**テスト**`).
+  let openParens = 0;
+  for (let i = schemeEnd; i < limit; i += 1) {
+    const ch = raw[i];
+    if (ch === "(") openParens += 1;
+    else if (ch === ")") {
+      if (openParens === 0) {
+        limit = i;
+        break;
+      }
+      openParens -= 1;
+    }
+  }
+
+  // Strip trailing GFM-excluded punctuation left exposed by trimming above.
+  if (limit < raw.length) {
+    while (limit > schemeEnd && /[?!.,:*_~'"]/.test(raw[limit - 1]!)) {
+      limit -= 1;
+    }
+  }
+  return limit;
+}
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.
@@ -80,6 +171,21 @@ export function nativeAutolinkEdit(
     inUnfinishedHtmlTag(source, start)
   )
     return null;
+  const raw = source.slice(start, end);
+  const trimmedLength = trimCjkSwallowedUrlTail(raw);
+  if (trimmedLength < raw.length) {
+    if (trimmedLength <= raw.indexOf("://") + 3) return null;
+    const trimmedUrl = raw.slice(0, trimmedLength);
+    const tail = raw.slice(trimmedLength);
+    if (/https?:\/\//i.test(tail)) {
+      return {
+        start,
+        end,
+        content: `<${trimmedUrl}>${markdownWithNativeAutolinks(tail)}`,
+      };
+    }
+    return { start, end: start + trimmedLength, content: `<${trimmedUrl}>` };
+  }
   // Web keeps the `_` and `~` GFM drops from a URL's end (remarkKeepAutolinkSuffixes).
   const suffix = next?.type === "text" ? (/^[_~]+/.exec(next.value)?.[0] ?? "") : "";
   const to = source.startsWith(suffix, end) ? end + suffix.length : end;
