@@ -44,7 +44,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, {
@@ -58,6 +58,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import {
   GlassHeaderOverlayHostedContext,
   GlassHeaderTopInsetContext,
@@ -1034,7 +1035,8 @@ function ModelRail() {
               accessibilityState={{ selected }}
               className={cn(
                 "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
-                selected && (isAndroid ? "bg-subtle" : "bg-grouped-card"),
+                selected &&
+                  (isAndroid ? "border border-border-subtle bg-subtle-strong" : "bg-grouped-card"),
               )}
               onPress={() => session.selectRail(key)}
             >
@@ -1338,6 +1340,8 @@ function ThreadSettingsGlassFrame(props: {
 }) {
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout(false);
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes live backdrop sampling when entering or switching ThreadSettings stack routes
@@ -1363,6 +1367,20 @@ function ThreadSettingsGlassFrame(props: {
     <GlassHeaderOverlayHostedContext value>
       <GlassHeaderTopInsetContext value={headerInset}>
         <View collapsable={false} className="flex-1 bg-transparent">
+          <GlassSurface
+            pointerEvents="none"
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            forceNested={false}
+            cornerRadius={0}
+            blurRadius={28}
+            refraction={0.04}
+            tintColor={isDark ? "rgba(6, 10, 18, 0.72)" : "rgba(248, 250, 255, 0.78)"}
+            rimColor="rgba(255, 255, 255, 0)"
+            style={StyleSheet.absoluteFill}
+          >
+            {null}
+          </GlassSurface>
           {props.children}
           <View
             pointerEvents="box-none"
