@@ -21,11 +21,13 @@ export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
   elapsedSeconds: number,
   resolve?: MessageResolver,
+  rawAudio?: boolean,
 ): VoiceComposerPresentation;
 export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
   elapsedOrResolve?: number | MessageResolver,
   resolveOrRawAudio?: MessageResolver | boolean,
+  rawAudioArg?: boolean,
 ): VoiceComposerPresentation {
   const hasElapsed = typeof elapsedOrResolve === "number";
   const elapsedSeconds = hasElapsed ? elapsedOrResolve : undefined;
@@ -34,7 +36,7 @@ export function resolveVoiceComposerPresentation(
       ? resolveOrRawAudio
       : m
     : (elapsedOrResolve ?? m);
-  const rawAudio = !hasElapsed && resolveOrRawAudio === true;
+  const rawAudio = hasElapsed ? rawAudioArg === true : resolveOrRawAudio === true;
 
   switch (state.phase) {
     case "idle":
@@ -84,14 +86,23 @@ export function resolveVoiceComposerPresentation(
     }
     case "transcribing":
     case "post-processing":
+      if (rawAudio) {
+        return {
+          leadingAction: "cancel",
+          trailingAction: "confirm",
+          showsSend: false,
+          statusKind: "active",
+          statusLabel: resolve(msg("Saving…")),
+          confirmationEnabled: false,
+        };
+      }
       return {
         leadingAction: null,
         trailingAction: "mic",
         showsSend: true,
         statusKind: null,
-        statusLabel: rawAudio
-          ? resolve(msg("Saving…"))
-          : state.phase === "post-processing"
+        statusLabel:
+          state.phase === "post-processing"
             ? resolve(msg("Cleaning up…"))
             : resolve(msg({ context: "voice input status" })`Transcribing`),
         confirmationEnabled: false,

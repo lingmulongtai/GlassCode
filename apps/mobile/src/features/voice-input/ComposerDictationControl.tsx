@@ -332,26 +332,34 @@ export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
   );
 });
 
+function computeWaveformBarCount(width: number): number {
+  return Math.max(
+    1,
+    Math.min(VOICE_WAVEFORM_SAMPLE_COUNT, Math.floor(width / WAVEFORM_BAR_SPACING)),
+  );
+}
+
 export const VoiceWaveform = memo(function VoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
   readonly height?: number;
+  readonly expectedWidth?: number;
 }) {
   const height = Math.max(
     WAVEFORM_MIN_BAR_HEIGHT,
     Math.min(WAVEFORM_BAR_HEIGHT, props.height ?? WAVEFORM_BAR_HEIGHT),
   );
-  const [barCount, setBarCount] = useState(0);
+  const [barCount, setBarCount] = useState(() =>
+    props.expectedWidth !== undefined &&
+    Number.isFinite(props.expectedWidth) &&
+    props.expectedWidth > 0
+      ? computeWaveformBarCount(props.expectedWidth)
+      : 0,
+  );
   const { previousLevels, progress } = useSmoothedWaveformProgress(props.audioLevels);
   const handleLayout = (event: LayoutChangeEvent) => {
-    setBarCount(
-      Math.max(
-        1,
-        Math.min(
-          VOICE_WAVEFORM_SAMPLE_COUNT,
-          Math.floor(event.nativeEvent.layout.width / WAVEFORM_BAR_SPACING),
-        ),
-      ),
-    );
+    const width = event.nativeEvent.layout.width;
+    if (!Number.isFinite(width) || width <= 0) return;
+    setBarCount(computeWaveformBarCount(width));
   };
 
   return (
@@ -410,7 +418,11 @@ export function ComposerDictationLevelPill(props: {
         style={{ borderRadius: 18, borderCurve: "circular", paddingHorizontal: 12 }}
       >
         <View className="h-9 flex-row items-center" style={{ width: LEVEL_PILL_WIDTH }}>
-          <VoiceWaveform audioLevels={props.audioLevels} height={LEVEL_PILL_BAR_HEIGHT} />
+          <VoiceWaveform
+            audioLevels={props.audioLevels}
+            height={LEVEL_PILL_BAR_HEIGHT}
+            expectedWidth={LEVEL_PILL_WIDTH}
+          />
         </View>
       </ComposerSurface>
     </View>
@@ -935,6 +947,7 @@ export function ComposerDictationPrimaryAction(props: {
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly presentation: VoiceComposerPresentation;
+  readonly rawAudio?: boolean;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
   readonly finishAction?: VoiceFinishAction | null;
@@ -1003,18 +1016,38 @@ export function ComposerDictationPrimaryAction(props: {
 export function ComposerDictationStartAction(props: {
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
+  readonly rawAudio?: boolean;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
   readonly onStart: () => void;
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
-  if (!props.isAvailable) return null;
+  const navigation = useNavigation();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  if (!props.isAvailable) {
+    if (props.state.phase !== "error" || props.state.errorCode === "no-speech") return null;
+    const openVoice = () => navigation.navigate("SettingsVoice");
+    return (
+      <VoiceActionButton
+        size={props.size}
+        accessibilityLabel={gt`Voice`}
+        icon="gearshape"
+        onPress={closeInspectorSheet ? () => closeInspectorSheet(openVoice) : openVoice}
+      />
+    );
+  }
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
   return (
     <VoiceActionButton
       size={props.size}
-      accessibilityLabel={openSettings ? gt`Open microphone settings` : gt`Start dictation`}
+      accessibilityLabel={
+        openSettings
+          ? gt`Open microphone settings`
+          : props.rawAudio
+            ? gt`Raw audio`
+            : gt`Start dictation`
+      }
       disabled={props.disabled}
       icon="mic"
       onPress={

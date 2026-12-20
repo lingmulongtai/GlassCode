@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { StyleSheet, View, type LayoutChangeEvent, type ViewInstance } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -58,7 +58,6 @@ type PopoverPhase = "open" | "closing";
 type PopoverSession = {
   readonly phase: "closed" | PopoverPhase;
   readonly sessionId: number;
-  readonly retainedChildren: ReactNode;
 };
 
 type TransitionSnapshot = {
@@ -190,9 +189,9 @@ function AndroidComposerPopoverSurface(props: {
     ],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- completes close immediately if dismissed before initial content layout measures
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- completes close immediately when no morphable popover frame exists
   useEffect(() => {
-    if (phase === "closing" && finalFrame === null && measuredHeightRef.current === null) {
+    if (phase === "closing" && finalFrame === null) {
       onTargetHeightChange(0);
       onCloseComplete(sessionId);
     }
@@ -560,34 +559,29 @@ export function ComposerPopoverAnchor(props: {
   const [session, setSession] = useState<PopoverSession>(() => ({
     phase: visible && props.children != null ? "open" : "closed",
     sessionId: visible && props.children != null ? allocatePopoverSessionId() : 0,
-    retainedChildren: visible ? props.children : null,
   }));
+  const lastOpenChildrenRef = useRef<ReactNode>(null);
 
   if (visible && props.children != null) {
-    if (session.phase !== "open" || session.retainedChildren !== props.children) {
+    if (session.phase !== "open") {
       setSession({
         phase: "open",
-        sessionId: session.phase === "open" ? session.sessionId : allocatePopoverSessionId(),
-        retainedChildren: props.children,
+        sessionId: allocatePopoverSessionId(),
       });
     }
   } else if (session.phase === "open") {
     const nextSessionId = allocatePopoverSessionId();
     setSession(
-      frame === null
-        ? { phase: "closed", sessionId: nextSessionId, retainedChildren: null }
-        : {
-            phase: "closing",
-            sessionId: nextSessionId,
-            retainedChildren: session.retainedChildren,
-          },
+      host === null || frame === null
+        ? { phase: "closed", sessionId: nextSessionId }
+        : { phase: "closing", sessionId: nextSessionId },
     );
   }
 
   const finishClose = useCallback((closingSessionId: number) => {
     setSession((current) =>
       current.phase === "closing" && current.sessionId === closingSessionId
-        ? { phase: "closed", sessionId: closingSessionId, retainedChildren: null }
+        ? { phase: "closed", sessionId: closingSessionId }
         : current,
     );
   }, []);
@@ -610,22 +604,37 @@ export function ComposerPopoverAnchor(props: {
       );
     });
   };
+  const measureAnchor = useEffectEvent(measure);
 
   const activePhase = session.phase;
   const activeSessionId = session.sessionId;
-  const renderedChildren = activePhase === "open" ? props.children : session.retainedChildren;
 
   // Measure while active: composer padding or expansion can move the anchor without resizing it.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the anchor view and hands the morphing popover surface to the composer popover host
   useEffect(() => {
     if (activePhase === "closed") {
+      lastOpenChildrenRef.current = null;
       host?.setContent(null);
       popoverHeight?.set(0);
       return;
     }
-    measure();
+    if (activePhase === "open") {
+      lastOpenChildrenRef.current = props.children;
+    }
+    measureAnchor();
+    const renderedChildren = activePhase === "open" ? props.children : lastOpenChildrenRef.current;
     if (frame === null || renderedChildren == null) {
       host?.setContent(null);
+      if (activePhase === "closing") {
+        popoverHeight?.set(0);
+        let cancelled = false;
+        queueMicrotask(() => {
+          if (!cancelled) finishClose(activeSessionId);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
       return;
     }
     host?.setContent(
@@ -641,12 +650,24 @@ export function ComposerPopoverAnchor(props: {
         {renderedChildren}
       </AndroidComposerPopoverSurface>,
     );
-  });
+  }, [
+    activePhase,
+    activeSessionId,
+    finishClose,
+    frame,
+    handleTargetHeightChange,
+    host,
+    popoverHeight,
+    props.children,
+    props.passthrough,
+    reduceMotion,
+  ]);
 
   const setHostContent = host?.setContent;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the popover host's content and shared height value when the anchor unmounts
   useEffect(
     () => () => {
+      lastOpenChildrenRef.current = null;
       setHostContent?.(null);
       popoverHeight?.set(0);
     },
@@ -654,7 +675,7 @@ export function ComposerPopoverAnchor(props: {
   );
 
   if (host === null) {
-    if (activePhase === "closed" || renderedChildren == null) {
+    if (activePhase !== "open" || props.children == null) {
       return null;
     }
     return (
@@ -662,7 +683,7 @@ export function ComposerPopoverAnchor(props: {
         pointerEvents={props.passthrough ? "none" : undefined}
         className="absolute inset-x-0 bottom-full z-10 mb-2"
       >
-        {renderedChildren}
+        {props.children}
       </View>
     );
   }
