@@ -221,6 +221,11 @@ export interface StoredGitHubDashboardLayout {
 }
 
 export type DefaultSharedSlotTab = "github" | "pullRequests" | "issues";
+export type TailscalePromptMode = "prompt" | "auto" | "off";
+
+export function isTailscalePromptMode(value: unknown): value is TailscalePromptMode {
+  return value === "prompt" || value === "auto" || value === "off";
+}
 
 export interface Preferences {
   readonly readAloud?: ReadAloudSettings;
@@ -359,6 +364,8 @@ export interface Preferences {
   readonly deviceFloat?: DeviceFloatPreference;
   /** Saved dock side, width, and vertical offset for the floating voice dictation window. */
   readonly voiceFloat?: VoiceFloatPreference;
+  /** Android Tailscale VPN auto-prompt behavior; unset defaults to `"prompt"`. */
+  readonly tailscalePromptMode?: TailscalePromptMode;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -511,6 +518,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     lastSeenGlassCodeVersion?: string | null;
     deviceFloat?: DeviceFloatPreference;
     voiceFloat?: VoiceFloatPreference;
+    tailscalePromptMode?: TailscalePromptMode;
   } = {};
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
@@ -1027,6 +1035,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   const voiceFloat = sanitizeVoiceFloatPreference(parsed.voiceFloat);
   if (voiceFloat !== undefined) {
     preferences.voiceFloat = voiceFloat;
+  }
+  if (isTailscalePromptMode(parsed.tailscalePromptMode)) {
+    preferences.tailscalePromptMode = parsed.tailscalePromptMode;
   }
   return preferences;
 }

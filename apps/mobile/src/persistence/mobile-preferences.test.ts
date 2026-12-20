@@ -394,4 +394,23 @@ describe("mobile voice preferences persistence", () => {
       expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
     }),
   );
+
+  it.effect("persists valid tailscalePromptMode values and strips invalid ones on load", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({ tailscalePromptMode: "auto" });
+      expect(yield* store.load).toEqual({ tailscalePromptMode: "auto" });
+
+      yield* store.savePatch({ tailscalePromptMode: "off" });
+      expect(yield* store.load).toEqual({ tailscalePromptMode: "off" });
+
+      yield* store.savePatch({ tailscalePromptMode: "prompt" });
+      expect(yield* store.load).toEqual({ tailscalePromptMode: "prompt" });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({ tailscalePromptMode: "always", baseFontSize: 16 }),
+      );
+      expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
 });

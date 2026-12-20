@@ -24,12 +24,17 @@ import java.net.URI
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
   private val fileDownloadManager = T3FileDownloadManager()
+  private val tailscaleVpnMonitor = TailscaleVpnMonitor()
 
   @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
-    Events("onFileDownloadProgress", "onFileTransferNotificationAction")
+    Events(
+      "onFileDownloadProgress",
+      "onFileTransferNotificationAction",
+      "onTailscaleVpnStateChange",
+    )
 
     OnCreate {
       T3BackgroundTransferService.onCancelNativeDownload = { downloadId ->
@@ -43,11 +48,24 @@ class T3NativeControlsModule : Module() {
       }
     }
 
+    OnStartObserving("onTailscaleVpnStateChange") {
+      appContext.reactContext?.let { ctx ->
+        tailscaleVpnMonitor.startObserving(ctx) { status ->
+          runCatching { sendEvent("onTailscaleVpnStateChange", status.toMap()) }
+        }
+      }
+    }
+
+    OnStopObserving("onTailscaleVpnStateChange") {
+      tailscaleVpnMonitor.stopObserving()
+    }
+
     OnDestroy {
       T3BackgroundTransferService.onCancelNativeDownload = null
       T3BackgroundTransferService.onCancelAllNativeDownloads = null
       T3BackgroundTransferService.onNotificationAction = null
       fileDownloadManager.cancelAll()
+      tailscaleVpnMonitor.stopObserving()
     }
 
     // React Native sets this once, at launch, from the system theme rather than the app's.
@@ -240,6 +258,20 @@ class T3NativeControlsModule : Module() {
         if (launched) return@AsyncFunction "fallback"
       }
       "unavailable"
+    }
+
+    AsyncFunction("getTailscaleVpnStatus") {
+      (appContext.reactContext?.let(tailscaleVpnMonitor::readStatus) ?: TailscaleVpnStatus.EMPTY)
+        .toMap()
+    }
+
+    AsyncFunction("requestTailscaleConnect") {
+      appContext.reactContext?.let(tailscaleVpnMonitor::requestTailscaleConnect) ?: false
+    }
+
+    AsyncFunction("openAndroidVpnSettings") {
+      (appContext.currentActivity ?: appContext.reactContext)
+        ?.let(tailscaleVpnMonitor::openVpnSettings) ?: false
     }
 
     AsyncFunction("saveFileToDownloads").Coroutine {

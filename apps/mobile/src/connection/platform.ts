@@ -16,7 +16,12 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import Constants from "expo-constants";
 import * as Network from "expo-network";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
+
+import {
+  getTailscaleVpnStatus,
+  subscribeTailscaleVpnStatus,
+} from "../features/connection/tailscaleVpn";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
@@ -46,9 +51,16 @@ const layerConnectivity = mobileNetworkState.layerConnectivity;
 const networkPathChanges = mobileNetworkState.networkPathChanges;
 
 const manualWakeupListeners = new Set<() => void>();
+const networkChangedWakeupListeners = new Set<() => void>();
 
 export function emitManualConnectionWakeup(): void {
   for (const listener of manualWakeupListeners) {
+    listener();
+  }
+}
+
+export function emitNetworkChangedWakeup(): void {
+  for (const listener of networkChangedWakeupListeners) {
     listener();
   }
 }
@@ -94,7 +106,50 @@ const layerWakeups = Wakeups.layer({
       managedRelayAccountChanges(appAtomRegistry).pipe(
         Stream.map(() => "credentials-changed" as const),
       ),
+      Stream.callback<"network-changed">((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const listener = () => {
+              Queue.offerUnsafe(queue, "network-changed");
+            };
+            networkChangedWakeupListeners.add(listener);
+            return listener;
+          }),
+          (listener) =>
+            Effect.sync(() => {
+              networkChangedWakeupListeners.delete(listener);
+            }),
+        ).pipe(Effect.asVoid),
+      ),
       networkPathChanges,
+      ...(Platform.OS === "android"
+        ? [
+            Stream.callback<"network-changed">((queue) =>
+              Effect.acquireRelease(
+                Effect.sync(() => {
+                  let active = true;
+                  let previousTailscaleActive: boolean | null = null;
+                  void getTailscaleVpnStatus().then((initial) => {
+                    if (!active || initial === null || previousTailscaleActive !== null) return;
+                    previousTailscaleActive = initial.tailscaleActive;
+                  });
+                  const unsubscribe = subscribeTailscaleVpnStatus((status) => {
+                    if (!active) return;
+                    if (previousTailscaleActive !== true && status.tailscaleActive) {
+                      Queue.offerUnsafe(queue, "network-changed");
+                    }
+                    previousTailscaleActive = status.tailscaleActive;
+                  });
+                  return () => {
+                    active = false;
+                    unsubscribe();
+                  };
+                }),
+                (dispose) => Effect.sync(dispose),
+              ).pipe(Effect.asVoid),
+            ),
+          ]
+        : []),
     ],
     { concurrency: "unbounded" },
   ),
