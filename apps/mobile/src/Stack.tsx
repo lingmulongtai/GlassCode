@@ -58,6 +58,7 @@ import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRo
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
+import { ThreadMediaGalleryScreen } from "./features/threads/ThreadMediaGalleryScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
 import {
   HardwareKeyboardCommandOverlay,
@@ -247,6 +248,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
+  ThreadMediaGallery: msg("Media, links & docs"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   ActionsRun: msg("Actions run"),
   SettingsLegal: msg("Legal"),
@@ -872,6 +874,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadFiles: createNativeStackScreen({
       screen: ThreadFilesTreeScreen,
       linking: `${THREAD_LINKING_PREFIX}/files`,
+      options: pageRoute(),
+    }),
+    ThreadMediaGallery: createNativeStackScreen({
+      screen: ThreadMediaGalleryScreen,
+      linking: `${THREAD_LINKING_PREFIX}/media`,
       options: pageRoute(),
     }),
     ThreadFile: createNativeStackScreen({

@@ -52,6 +52,7 @@ const STATIONARY_COMPACT_WORKSPACE_HEADER_ROUTES = new Set([
   "ActionsRun",
   "WorkflowRun",
   "ThreadFiles",
+  "ThreadMediaGallery",
   "ThreadFile",
   "NewTaskFiles",
   "NewTaskFile",

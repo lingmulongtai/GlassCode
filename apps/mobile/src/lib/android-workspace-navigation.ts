@@ -104,6 +104,7 @@ const COMPACT_SLIDE_PUSH_ROUTES = new Set([
   "IssueAssignees",
   "IssueFilterSearch",
   "ThreadFiles",
+  "ThreadMediaGallery",
   "ThreadFile",
   "ThreadReview",
   "ThreadTerminal",

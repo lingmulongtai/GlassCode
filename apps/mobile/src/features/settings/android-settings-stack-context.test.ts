@@ -108,6 +108,7 @@ describe("usesStationaryCompactWorkspaceHeader", () => {
       "ActionsRun",
       "WorkflowRun",
       "ThreadFiles",
+      "ThreadMediaGallery",
       "ThreadFile",
       "NewTaskFiles",
       "NewTaskFile",
