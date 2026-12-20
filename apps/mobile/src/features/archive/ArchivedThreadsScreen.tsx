@@ -26,7 +26,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
-import { useHasWorkspaceAppBar } from "../../components/ui/WorkspaceAppBar.android";
+import { useHasWorkspaceAppBar } from "../../components/ui/WorkspaceAppBar";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
