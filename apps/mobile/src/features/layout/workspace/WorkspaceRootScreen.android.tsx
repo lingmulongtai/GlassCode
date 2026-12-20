@@ -117,7 +117,7 @@ function WorkspaceRoot() {
       <WorkspaceTabsContext value={paneContext}>
         <SafeAreaInsetsContext value={paneInsets}>
           <AndroidHomeFabLayout
-            disabled={layout.usesSplitView}
+            disabled={layout.usesSplitView || paneTab !== "threads"}
             reserveSafeAreaBottom={paneTab === "settings" || !workspaceUsesColumns(paneTab)}
             onStartNewTask={startNewTask}
           >

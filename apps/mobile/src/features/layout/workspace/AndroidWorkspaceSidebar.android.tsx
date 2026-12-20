@@ -34,13 +34,18 @@ import type { WorkspaceTab } from "./workspace-tabs-state";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 
 function SidebarFabShell(props: {
+  readonly disabled?: boolean;
   readonly onStartNewTask: () => void;
   readonly children: ReactNode;
 }) {
   // Settings replaces the workspace with its own two-pane shell; top-level tabs keep the sidebar.
   const coveredByPage = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
   return (
-    <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={props.onStartNewTask}>
+    <AndroidHomeFabLayout
+      sidebar
+      disabled={coveredByPage || props.disabled}
+      onStartNewTask={props.onStartNewTask}
+    >
       {props.children}
     </AndroidHomeFabLayout>
   );
@@ -108,7 +113,7 @@ export function AndroidWorkspaceSidebar() {
   if (enabled.length === 0) return <WorkspaceNoTabs />;
   return (
     <WorkspaceTabsContext value={context}>
-      <SidebarFabShell onStartNewTask={startNewTask}>
+      <SidebarFabShell disabled={selectedTab !== "threads"} onStartNewTask={startNewTask}>
         <WorkspaceAppBarScope>
           <WorkspaceTabPanes
             tabs={NAVIGATION_TAB_ORDER}
