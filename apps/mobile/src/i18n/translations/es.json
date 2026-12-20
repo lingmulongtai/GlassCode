@@ -3859,6 +3859,8 @@
   "2c5ad3233c3687d6": "Sesión iniciada",
   "2da10feda785e931": "Sin sesión iniciada",
   "0ff2465b58b32b0c": "No instalado",
+  "923433741e1c10a2": "Connected",
+  "8a95fab6cceb4f5f": "Another VPN active",
   "9b8cb359d2026cd5": [
     "¿Quitar ",
     [
@@ -4178,6 +4180,10 @@
   "97ad12179f56f0a0": "Last project",
   "346cecd805e234a7": "Open in the project you used last on this device.",
   "30744965b7824336": "Desactivado",
+  "dc3c37f9d8707589": "Tailscale VPN",
+  "2ae162803828606a": "Status",
+  "d4e55b8da84ff0de": "Install Tailscale",
+  "e0ba31a8b02bd1a8": "Turn on",
   "a0027242afc82925": "Los agentes no envían comentarios al equipo de T3.",
   "67b629d0f2dcabdb": "Cuando lo pida",
   "0c642bfe7530bfda": "Cuando lo pides, ves un breve informe y lo envías si lo apruebas.",
@@ -20148,6 +20154,55 @@
   "db1e3734340dd332": "No se pudo guardar el permiso de enrutamiento de pull requests",
   "f7b7925a1f069786": "Vuelve a intentarlo antes de salir de esta pantalla.",
   "126e9cbfa92cec84": "Elige los entornos en los que confías para compartir datos de PR y usar el acceso al control de versiones de los demás. Activa ambos entornos. Solo se aplica a este cliente.",
+  "c8251a9bffe0b695": "Another VPN is active",
+  "4bea95b1fbb9fa2c": "Turning on Tailscale…",
+  "4308b44c3456810c": "Tap to open Tailscale",
+  "740ad15a04f64829": "Tailscale is off",
+  "e8b5d894f8704c9a": [
+    "Required to reach ",
+    [
+      "environment"
+    ]
+  ],
+  "b64988cd2f3cb7a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Required to reach ",
+          [
+            "count"
+          ],
+          " environment"
+        ],
+        "other": [
+          "Required to reach ",
+          [
+            "count"
+          ],
+          " environments"
+        ]
+      }
+    ]
+  ],
+  "7a0d1030a171de31": "Dismiss Tailscale prompt",
+  "b0e34b46ef09230b": "Open Tailscale",
+  "5b432cd949eef913": "VPN settings",
+  "7bcc382e986c89ba": "Turn on Tailscale",
+  "3a9d9e3ceb1a5c3d": "Turning on…",
+  "6747ef5363d42326": "Ask when Tailscale is off",
+  "7e16c39d199e0bf6": "Show a quick banner when Tailscale environments cannot connect.",
+  "f66e68f2cfc2a7b8": "Try connecting automatically",
+  "77a41db3790514a8": [
+    "Attempt to turn Tailscale on when opening ",
+    [
+      "product"
+    ],
+    ", and show a banner if manual approval is needed."
+  ],
+  "5d2cb17110337d37": "Off",
+  "0c48d092e97dcde8": "Do not check Tailscale status or show prompts.",
   "98ea6718b81be04d": [
     "Los permisos de ",
     [
@@ -22716,6 +22771,7 @@
   "71f9ecae9e2b676f": "coautores",
   "b97458947ebf9019": "clonar en carpetas por host",
   "a9030c9eba6d00fd": "vincular máquina",
+  "0f0c069687d2128e": "tailscale prompt",
   "1760c55a7a195c2c": "caché de clones",
   "356b52cd742988fa": "compactación en segundo plano",
   "e72c32b39bb2065f": "unsplash",

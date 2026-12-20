@@ -13,6 +13,7 @@ import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
+import { TailscalePromptSettings } from "./TailscalePromptSettings";
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 
@@ -135,6 +136,7 @@ export function ConnectionsRouteScreen() {
             </Fragment>
           ))}
         <PullRequestRoutingSettings />
+        <TailscalePromptSettings />
       </ScrollView>
     </SheetGlassRoot>
   );

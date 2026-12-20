@@ -159,6 +159,7 @@ import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installGlassCodeAutoUpdater } from "./features/updates/glasscode-auto-updater";
 import { GlassCodeUpdateSheetHost } from "./features/updates/GlassCodeUpdateSheetHost";
 import { GlobalFileTransferBannerHost } from "./components/GlobalFileTransferBannerHost";
+import { TailscalePromptHost } from "./features/connection/TailscalePromptHost";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -504,7 +505,15 @@ function SplashScreenCoordinator({
       // hide() lets Android draw. Give the first frame a chance to paint before starting speech.
       requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
     }
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, failsafeEnded, welcomeHeld, welcomePending]);
+  }, [
+    isReady,
+    shellCachesRead,
+    homeRowsPending,
+    waitEnded,
+    failsafeEnded,
+    welcomeHeld,
+    welcomePending,
+  ]);
 
   return null;
 }
@@ -625,6 +634,7 @@ function AppContent() {
             </GlobalVoiceInputControl>
             <OverlayPortalHost />
             <GlobalFileTransferBannerHost />
+            <TailscalePromptHost />
             <GlassCodeUpdateSheetHost />
             <Dialog.Host />
             {hasCloudPublicConfig() ? <WelcomeAfterSignOut /> : null}

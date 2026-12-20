@@ -3607,6 +3607,8 @@
   "2c5ad3233c3687d6": "로그인됨",
   "2da10feda785e931": "로그인하지 않음",
   "0ff2465b58b32b0c": "설치되지 않음",
+  "923433741e1c10a2": "Connected",
+  "8a95fab6cceb4f5f": "Another VPN active",
   "9b8cb359d2026cd5": [
     [
       "account"
@@ -3918,6 +3920,10 @@
   "97ad12179f56f0a0": "Last project",
   "346cecd805e234a7": "Open in the project you used last on this device.",
   "30744965b7824336": "끔",
+  "dc3c37f9d8707589": "Tailscale VPN",
+  "2ae162803828606a": "Status",
+  "d4e55b8da84ff0de": "Install Tailscale",
+  "e0ba31a8b02bd1a8": "Turn on",
   "a0027242afc82925": "에이전트가 T3 팀에 피드백을 보내지 않습니다.",
   "67b629d0f2dcabdb": "내가 요청할 때",
   "0c642bfe7530bfda": "요청하면 짧은 보고서가 표시되며, 승인하면 보냅니다.",
@@ -17716,6 +17722,55 @@
   "db1e3734340dd332": "풀 리퀘스트 라우팅 권한을 저장할 수 없습니다",
   "f7b7925a1f069786": "이 화면을 나가기 전에 다시 시도하세요.",
   "126e9cbfa92cec84": "PR 데이터를 공유하고 서로의 소스 제어 액세스를 사용할 신뢰하는 환경을 선택하세요. 두 환경 모두에서 사용하도록 설정하세요. 이 클라이언트에만 적용됩니다.",
+  "c8251a9bffe0b695": "Another VPN is active",
+  "4bea95b1fbb9fa2c": "Turning on Tailscale…",
+  "4308b44c3456810c": "Tap to open Tailscale",
+  "740ad15a04f64829": "Tailscale is off",
+  "e8b5d894f8704c9a": [
+    "Required to reach ",
+    [
+      "environment"
+    ]
+  ],
+  "b64988cd2f3cb7a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Required to reach ",
+          [
+            "count"
+          ],
+          " environment"
+        ],
+        "other": [
+          "Required to reach ",
+          [
+            "count"
+          ],
+          " environments"
+        ]
+      }
+    ]
+  ],
+  "7a0d1030a171de31": "Dismiss Tailscale prompt",
+  "b0e34b46ef09230b": "Open Tailscale",
+  "5b432cd949eef913": "VPN settings",
+  "7bcc382e986c89ba": "Turn on Tailscale",
+  "3a9d9e3ceb1a5c3d": "Turning on…",
+  "6747ef5363d42326": "Ask when Tailscale is off",
+  "7e16c39d199e0bf6": "Show a quick banner when Tailscale environments cannot connect.",
+  "f66e68f2cfc2a7b8": "Try connecting automatically",
+  "77a41db3790514a8": [
+    "Attempt to turn Tailscale on when opening ",
+    [
+      "product"
+    ],
+    ", and show a banner if manual approval is needed."
+  ],
+  "5d2cb17110337d37": "Off",
+  "0c48d092e97dcde8": "Do not check Tailscale status or show prompts.",
   "98ea6718b81be04d": [
     [
       "environment"
@@ -20155,6 +20210,7 @@
   "71f9ecae9e2b676f": "공동 작성자",
   "b97458947ebf9019": "호스트 폴더에 복제",
   "a9030c9eba6d00fd": "머신 연결",
+  "0f0c069687d2128e": "tailscale prompt",
   "1760c55a7a195c2c": "복제 캐시",
   "356b52cd742988fa": "백그라운드 압축",
   "e72c32b39bb2065f": "unsplash",

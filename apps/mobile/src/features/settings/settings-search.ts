@@ -23,6 +23,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`linked environments`,
     msg({ context: "settings search keyword" })`link machine`,
     "tailscale",
+    "vpn",
+    msg({ context: "settings search keyword" })`tailscale prompt`,
   ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,

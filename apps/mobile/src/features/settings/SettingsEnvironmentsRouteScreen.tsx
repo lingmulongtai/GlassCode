@@ -16,6 +16,7 @@ import { EnvironmentFleetUpdatesSection } from "./EnvironmentFleetUpdatesSection
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
+import { TailscalePromptSettings } from "../connection/TailscalePromptSettings";
 import { splitEnvironmentSections } from "../connection/environmentSections";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -209,6 +210,7 @@ export function SettingsEnvironmentsRouteScreen() {
             : {})}
         />
         <PullRequestRoutingSettings />
+        <TailscalePromptSettings />
       </ScrollView>
     </SettingsScreen>
   );
