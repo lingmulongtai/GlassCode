@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.55"
+            VERSION="2.4.56"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -198,7 +198,12 @@ jobs:
             src/features/connection/tailscaleVpn.test.ts \
             src/widgets/homeWidgets.test.ts \
             src/features/settings/SettingsToolsRouteScreen.test.ts \
-            src/features/threads/environmentUpdatePrompt.test.ts
+            src/features/settings/android-settings-stack-context.test.ts \
+            src/features/threads/environmentUpdatePrompt.test.ts \
+            src/features/threads/temporaryChat.test.ts \
+            src/features/threads/threadMediaGallery.test.ts \
+            src/features/threads/new-task-flow-provider.test.tsx \
+            src/features/threads/NewTaskRouteScreen.test.tsx
 
       - name: Configure Android background push
         if: github.event_name == 'push' || inputs.enable_t3_connect
@@ -405,10 +410,12 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **Restored In-Composer Voice Waveform Bar, Live Transcription & Ergonomic Dictation Toolbar**: Brings back the full-width real-time \`VoiceWaveform\` bar, elapsed timer, real-time live partial transcription (\`ComposerDictationLiveDraft\` / \`LiveTranscriptTicker\`), and clear **Cancel (\`×\`) / Finish (\`✓\`) / Finish & Send (\`➤\`)** toolbar directly inside the chat composer (while preserving non-blocking background transcription/cleanup/send queue, uncapped recording, raw-audio saving, and smooth Android Liquid Glass transitions), and fixes Android \`ComposerPopoverAnchor\` render-loop and closing edge cases.
-          - **Fixed Intermittent Missing Unsent Attached Images in Composer**: Keeps the 72×72 attachment preview strip (\`ComposerAttachmentStrip\`) consistently visible above the text input even after Android photo/file pickers blur focus; eliminates the \`preparing -> empty -> attached\` flicker race and Android top-accessory \`finishTopAccessoryCollapse\` zero-height clip bug; keeps DocumentPicker image cache copies readable while preparing thumbnails render; and hardens composer image thumbnails with fallback URIs, bounded remount retry, and deterministic \`ScrollView\` layout height.
+          - **Temporary Chats (Private Cross-PC Sandbox)**: Start private temporary chats from the New Chat header, hero toggle, Project Picker, or the **Temporary Chats** folder. Automatically provisions an isolated non-git \`glasscode-temp-chats\` folder on any connected macOS or Windows machine and seeds \`AGENTS.md\` / \`CLAUDE.md\` / \`GEMINI.md\` rules that block memory/skill writes and external sync while keeping your normal reply style. Ships with a **default-collapsed** Temporary Chats folder ordered below active work projects, 1-tap **Delete temporary chat** in the active chat header, bulk **Delete all temporary chats** on the folder, and exclusion from remembered default projects.
+          - **WhatsApp-Style Media, Links & Docs Thread Gallery**: Tap any thread's header title and choose **Media, links & docs** to browse every image, video, document, and link exchanged in that thread. Features a sliding Liquid Glass \`Media / Docs / Links\` segmented control, WhatsApp-style time sections (*Recent, Last week, Last month, Month/Year*), multi-select source filters (**All / You / Final / Steps / Thinking**) covering user attachments, AI final answers/plans, intermediate tool outputs/viewed images/file changes, and reasoning, fullscreen swipeable image lightbox, centered video preview, native doc viewer, safe external links, **Load earlier messages**, and **Jump to message**.
+          - **Android Draft-to-Live Transition Stability**: Replaced a nested native \`<GlassSurface>\` inside the Temporary Chat draft hero that triggered an Android Fabric \`SurfaceMountingManager\` unmount crash when sending a new temporary chat into the live thread view.
 
           ### Earlier Releases
+          - **Restored In-Composer Voice Waveform Bar, Live Transcription & Reliable Unsent Attachment Previews**: Restored the full-width \`VoiceWaveform\` bar, live partial transcription, and clear **Cancel / Finish / Finish & Send** dictation toolbar inside the composer, fixed Android \`ComposerPopoverAnchor\` closing/render-loop edge cases, and stabilized the 72×72 unsent attachment preview strip (\`ComposerAttachmentStrip\`) across Android picker focus changes and cache moves.
           - **Full Liquid Glass Restoration, Rich Project Folder Cards, Chats-Only FAB, Frosted Model Picker & Pre-Send Machine Updates**: Restored refracting \`<GlassSurface>\` cards across all Chats rows and full-card PR/agent/model/subagent/branch/environment metadata inside Project Folders; eliminated opaque navy Android surfaces across \`ThreadAgentsSheet\` and 50+ views; added a dark frosted AGSL blur backdrop to the model picker (\`ThreadSettingsSheet\`); restricted the New Chat FAB to the **Chats** tab; and added pre-send machine update confirmation (**Update and send / Send without updating / Cancel**), a chat header update badge, and 1-tap updates in \`MachinePerformancePopover\`.
           - **Upstream T3 Code v0.1.17+ Full Sync, Agent-Made Android Widgets, Mobile MCP Tools & Tailscale Auto-Prompt**: Synced the workspace with upstream \`v0.1.17\` / \`v0.1.18-nightly\` (\`[NBR]\`, direct pairing, cold-start notification routing, bulk selection, custom swipes, Thread Groups, auto CLI updates, per-row streaming, \`/fork\`, \`:\` skills, uncapped dictation, Read Aloud, PR Artifacts, combined Usage charts), ported interactive agent-made Android Home Screen widgets, added Liquid Glass **Settings → Tools** (MCP management), migrated all 11 locales to GT v12, and added Android Tailscale VPN auto-detection with 1-tap ON and instant reconnect.
           - **True Android Background Execution, PC & Blender Live Viewer + Parsec Hybrid, Overhauled PiP, Multi-Environment Updates & Draft Auto-Send Fix**: Keeps Android voice dictation, downloads, GGUF speech model downloads, and APK self-updates alive in the background via Android Foreground Services; adds real-time macOS/Windows PC screen & Blender viewing/control with native cursor, pinch-to-zoom, edge auto-pan, OS-adaptive shortcuts, native Android keyboard dock, and 1-tap Parsec hybrid launch; overhauls PiP sizing/clamping; adds 1-tap multi-environment & agent CLI updates in **Settings → Environments**; and fixes off-screen voice auto-send from new thread drafts.
