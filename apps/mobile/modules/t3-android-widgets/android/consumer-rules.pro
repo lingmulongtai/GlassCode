@@ -8,5 +8,10 @@
 -keep class expo.modules.t3androidwidgets.WidgetHeadlessRefreshService { *; }
 -keep class expo.modules.t3androidwidgets.WidgetBootReceiver { *; }
 -keep class expo.modules.t3androidwidgets.WidgetRefreshWorker { *; }
+-keep class expo.modules.t3androidwidgets.HomeWidgetProvider { *; }
+-keep class expo.modules.t3androidwidgets.HomeWidgetConfigureActivity { *; }
+-keep class expo.modules.t3androidwidgets.HomeWidgetActionActivity { *; }
+-keep class expo.modules.t3androidwidgets.HomeWidgetEditReceiver { *; }
+-keep class expo.modules.t3androidwidgets.HomeWidgetPinnedReceiver { *; }
 -keep class * extends androidx.glance.appwidget.action.ActionCallback { <init>(); }
 -keep class * extends androidx.work.CoroutineWorker { <init>(android.content.Context, androidx.work.WorkerParameters); }

@@ -28,7 +28,7 @@ function row(phase: Row["phase"], status: string): Row {
 
 function aggregate(activities: ReadonlyArray<Row>): RelayAgentActivityAggregateState {
   return {
-    title: "T3 Code",
+    title: "GlassCode",
     subtitle: "Agent work in progress",
     activeCount: activities.length,
     updatedAt: "2026-10-18T09:59:00.000Z",
@@ -60,13 +60,9 @@ describe("agentActivityWidgetTimeline", () => {
     ]);
   });
 
-  it("keeps finished outcomes on a single entry", () => {
-    const timeline = agentActivityWidgetTimeline(
-      { kind: "snapshot", aggregate: aggregate([row("failed", "Failed")]) },
-      now,
-    );
-
+  it("uses GlassCode as the fallback title when no snapshot is available", () => {
+    const timeline = agentActivityWidgetTimeline({ kind: "loading" }, now);
     expect(timeline).toHaveLength(1);
-    expect(timeline[0]?.props.activities[0]?.phase).toBe("failed");
+    expect(timeline[0]?.props.title).toBe("GlassCode");
   });
 });

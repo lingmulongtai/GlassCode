@@ -14,5 +14,6 @@ class WidgetBootReceiver : BroadcastReceiver() {
       WidgetRefreshWorker.ensurePeriodicScheduled(context)
       WidgetUpdater.updateAllAsync(context)
     }
+    HomeWidgetProvider.updateAll(context)
   }
 }

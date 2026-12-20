@@ -4,7 +4,7 @@ import type {
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
-import { msg } from "gt-react-native";
+import { msg, part, plural } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import type { AgentActivityPhase } from "./AgentActivity";
@@ -118,17 +118,17 @@ function isInFlightPhase(phase: AgentActivityPhase): boolean {
 function phaseStatusLabel(phase: AgentActivityPhase, resolve: MessageResolver): string {
   switch (phase) {
     case "waiting_for_approval":
-      return resolve(msg("Needs approval", { $context: "agent widget row status" }));
+      return resolve(msg({ context: "agent widget row status" })`Needs approval`);
     case "waiting_for_input":
-      return resolve(msg("Needs input", { $context: "agent widget row status" }));
+      return resolve(msg({ context: "agent widget row status" })`Needs input`);
     case "failed":
-      return resolve(msg("Failed", { $context: "agent work status" }));
+      return resolve(msg({ context: "agent work status" })`Failed`);
     case "starting":
-      return resolve(msg("Starting", { $context: "agent widget row status" }));
+      return resolve(msg({ context: "agent widget row status" })`Starting`);
     case "running":
-      return resolve(msg("Working", { $context: "agent widget row status" }));
+      return resolve(msg({ context: "agent widget row status" })`Working`);
     case "completed":
-      return resolve(msg("Done", { $context: "agent work status" }));
+      return resolve(msg({ context: "agent work status" })`Done`);
     case "stale":
       return resolve(msg("Out of date"));
   }
@@ -142,17 +142,17 @@ export function formatRelativeWidgetTime(
   const diffMs = Math.max(0, now - updatedAtMs);
   const minutes = Math.floor(diffMs / 60_000);
   if (minutes < 1) {
-    return resolve(msg("just now", { $context: "relative time in widget row" }));
+    return resolve(msg({ context: "relative time in widget row" })`just now`);
   }
   if (minutes < 60) {
-    return resolve(msg("{count}m ago", { count: minutes, $context: "minutes ago in widget row" }));
+    return resolve(msg({ context: "minutes ago in widget row" })`${{ count: minutes }}m ago`);
   }
   const hours = Math.floor(minutes / 60);
   if (hours < 24) {
-    return resolve(msg("{count}h ago", { count: hours, $context: "hours ago in widget row" }));
+    return resolve(msg({ context: "hours ago in widget row" })`${{ count: hours }}h ago`);
   }
   const days = Math.floor(hours / 24);
-  return resolve(msg("{count}d ago", { count: days, $context: "days ago in widget row" }));
+  return resolve(msg({ context: "days ago in widget row" })`${{ count: days }}d ago`);
 }
 
 function buildThreadLaunchUrl(appUrl: string, environmentId: string, threadId: string): string {
@@ -223,7 +223,7 @@ export function buildAndroidAgentActivitySnapshot(input: {
       const awareness = projectThreadAwarenessV2({
         environmentId: source.environmentId,
         project: {
-          title: projectTitle || resolve(msg("Project", { $context: "fallback project name" })),
+          title: projectTitle || resolve(msg({ context: "fallback project name" })`Project`),
         },
         thread,
       });
@@ -296,39 +296,52 @@ export function buildAndroidAgentActivitySnapshot(input: {
     ...(needsYou > 0
       ? {
           needsYou: resolve(
-            msg("{count, plural, one {{count} needs you} other {{count} need you}}", {
-              count: needsYou,
-            }),
+            msg`${plural(
+              { count: needsYou },
+              {
+                one: part`${{ count: needsYou }} needs you`,
+                other: part`${{ count: needsYou }} need you`,
+              },
+            )}`,
           ),
         }
       : {}),
     ...(working > 0
       ? {
           working: resolve(
-            msg("{count, plural, one {{count} working} other {{count} working}}", {
-              count: working,
-              $context: "number of agents currently working",
-            }),
+            msg({ context: "number of agents currently working" })`${plural(
+              { count: working },
+              {
+                one: part`${{ count: working }} working`,
+                other: part`${{ count: working }} working`,
+              },
+            )}`,
           ),
         }
       : {}),
     ...(failed > 0
       ? {
           failed: resolve(
-            msg("{count, plural, one {{count} failed} other {{count} failed}}", {
-              count: failed,
-              $context: "number of recently failed agents",
-            }),
+            msg({ context: "number of recently failed agents" })`${plural(
+              { count: failed },
+              {
+                one: part`${{ count: failed }} failed`,
+                other: part`${{ count: failed }} failed`,
+              },
+            )}`,
           ),
         }
       : {}),
     ...(done > 0
       ? {
           done: resolve(
-            msg("{count, plural, one {{count} done} other {{count} done}}", {
-              count: done,
-              $context: "number of recently finished agents",
-            }),
+            msg({ context: "number of recently finished agents" })`${plural(
+              { count: done },
+              {
+                one: part`${{ count: done }} done`,
+                other: part`${{ count: done }} done`,
+              },
+            )}`,
           ),
         }
       : {}),
@@ -347,16 +360,16 @@ export function buildAndroidAgentActivitySnapshot(input: {
   const moreCount: Record<string, string> = {};
   for (let hidden = 1; hidden <= totalRows; hidden += 1) {
     moreCount[String(hidden)] = resolve(
-      msg("+{count} more", { count: hidden, $context: "overflow count in agent widget" }),
+      msg({ context: "overflow count in agent widget" })`+${{ count: hidden }} more`,
     );
   }
 
   const text: AndroidAgentActivityText = {
-    title: resolve(msg("Agents", { $context: "home screen widget title for active agents" })),
-    updated: resolve(msg("Updated {time}", { time: "{time}" })),
+    title: resolve(msg({ context: "home screen widget title for active agents" })`Agents`),
+    updated: resolve(msg`Updated ${{ time: "{time}" }}`),
     outOfDate: resolve(msg("Out of date")),
     noActiveAgents: resolve(msg("No active agents")),
-    emptyHint: resolve(msg("Tap to open {app}", { app: "GlassCode" })),
+    emptyHint: resolve(msg`Tap to open ${{ app: "GlassCode" }}`),
     moreCount,
   };
 

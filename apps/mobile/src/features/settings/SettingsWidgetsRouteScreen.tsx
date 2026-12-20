@@ -19,6 +19,7 @@ import {
 import type { WidgetStylePreset } from "../../widgets/androidWidgetConfig";
 import { estimateWidgetGridCells } from "../../widgets/androidWidgetLayout";
 import { triggerImmediateSubscriptionUsageRefresh } from "../../widgets/useSubscriptionUsage";
+import { AgentHomeWidgetsSection } from "./AgentHomeWidgetsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -205,6 +206,7 @@ export function SettingsWidgetsRouteScreen() {
             </View>
           </>
         )}
+        <AgentHomeWidgetsSection />
       </ScrollView>
     </SettingsScreen>
   );

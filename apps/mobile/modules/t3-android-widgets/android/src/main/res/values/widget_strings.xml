@@ -4,4 +4,9 @@
   <string name="glasscode_usage_widget_description">Track Claude, Codex, Antigravity, and other quotas at a glance.</string>
   <string name="glasscode_agents_widget_label">Agents</string>
   <string name="glasscode_agents_widget_description">Monitor running, waiting, and recently finished GlassCode agents.</string>
+  <string name="glasscode_home_widget_label">Custom Widget</string>
+  <string name="glasscode_home_widget_description">Show an interactive widget an agent made for you in GlassCode.</string>
+  <string name="glasscode_home_widget_choose">Choose a widget</string>
+  <string name="glasscode_home_widget_empty">Ask an agent in GlassCode to make a widget, then open the app.</string>
+  <string name="glasscode_home_widget_deleted">This widget was deleted. Tap to choose another.</string>
 </resources>

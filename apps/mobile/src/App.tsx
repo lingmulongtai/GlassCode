@@ -119,6 +119,7 @@ import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installMinuteTickAppStatePause } from "./lib/clock";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
+import { HomeWidgetSyncCoordinator } from "./widgets/HomeWidgetSyncCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { installLocalThreadNotifications } from "./features/agent-awareness/localThreadNotifications";
@@ -600,6 +601,7 @@ function AppContent() {
       {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
+      <HomeWidgetSyncCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView className="flex-1" {...touchCaptureProps}>
         <KeyboardProvider statusBarTranslucent>

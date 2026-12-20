@@ -66,17 +66,29 @@ export function SubscriptionUsage(
     updated: "Updated {time}",
     resetsIn: "resets in {duration}",
     resetsAt: "resets {time}",
-    refresh: "Open T3 to refresh",
+    refresh: "Open GlassCode to refresh",
     left: "left",
     asOf: "As of {time}",
-    tapToConnect: "Tap to connect in T3",
+    tapToConnect: "Tap to connect in GlassCode",
     moreInApp: {} as Record<string, string>,
   };
   const providers = props.providers ?? [
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
-    { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0, totalWindows: 0 },
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
-    { name: "Claude", detail: "Open T3 to connect", windows: [], expiresAt: 0, totalWindows: 0 },
+    {
+      name: "Codex",
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
+      detail: "Open GlassCode to connect",
+      windows: [],
+      expiresAt: 0,
+      totalWindows: 0,
+    },
+    {
+      name: "Claude",
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
+      detail: "Open GlassCode to connect",
+      windows: [],
+      expiresAt: 0,
+      totalWindows: 0,
+    },
   ];
 
   const widgetWidth = environment.width ?? 320;
@@ -243,15 +255,24 @@ export function SubscriptionUsage(
     multi: boolean,
     labels: { name: boolean; percent: boolean },
   ) => {
+    const safeWidth = Math.max(0, segmentWidth);
     if (account.remaining === undefined) {
-      return <Spacer key={account.name} modifiers={[size(segmentWidth, barHeight)]} />;
+      return <Spacer key={account.name} modifiers={[size(safeWidth, barHeight)]} />;
     }
     const radius = Math.min(6, Math.max(3, Math.floor(barHeight / 2)));
-    const fill = (segmentWidth * Math.max(0, Math.min(100, account.remaining))) / 100;
-    const refill = (segmentWidth * Math.min(100 - account.remaining, account.refill ?? 0)) / 100;
+    const fill = Math.max(0, Math.min(safeWidth, (safeWidth * account.remaining) / 100));
+    const refill = Math.max(
+      0,
+      Math.min(
+        safeWidth,
+        (safeWidth * Math.min(100 - account.remaining, account.refill ?? 0)) / 100,
+      ),
+    );
     const left = timeLeft(account);
     const tick =
-      left === null ? null : Math.max(0, Math.min(segmentWidth - 4, segmentWidth * left - 2));
+      left === null || safeWidth < 4
+        ? null
+        : Math.max(0, Math.min(safeWidth - 4, safeWidth * left - 2));
     const fillColor = low(account.remaining)
       ? colors.error
       : multi && labels.percent
@@ -261,20 +282,19 @@ export function SubscriptionUsage(
     return (
       <Box
         key={account.name}
-        modifiers={[size(segmentWidth, barHeight), background(colors.track), cornerRadius(radius)]}
+        modifiers={[size(safeWidth, barHeight), background(colors.track), cornerRadius(radius)]}
       >
         {fill > 0 ? (
           <Box
             modifiers={[
-              size(Math.min(segmentWidth, Math.max(radius * 2, fill)), barHeight),
+              size(Math.min(safeWidth, Math.max(radius * 2, fill)), barHeight),
               background(fillColor),
               cornerRadius(radius),
             ]}
           />
         ) : null}
         {refill > 0 ? (
-          <Row modifiers={[size(segmentWidth, barHeight)]}>
-            <Spacer modifiers={[width(segmentWidth - refill)]} />
+          <Box contentAlignment="centerEnd" modifiers={[fillMaxSize()]}>
             <Image
               source={{ uri: "t3_widget_hatch" }}
               tint={color}
@@ -282,10 +302,10 @@ export function SubscriptionUsage(
               contentScale="fillBounds"
               modifiers={[size(refill, barHeight)]}
             />
-          </Row>
+          </Box>
         ) : null}
-        {tick === null ? null : (
-          <Row modifiers={[size(segmentWidth, barHeight)]}>
+        {tick !== null ? (
+          <Row modifiers={[fillMaxSize()]}>
             <Spacer modifiers={[width(tick)]} />
             <Box
               contentAlignment="center"
@@ -300,11 +320,11 @@ export function SubscriptionUsage(
               />
             </Box>
           </Row>
-        )}
+        ) : null}
         {labels.percent ? (
           <Row
             verticalAlignment="center"
-            modifiers={[size(segmentWidth, barHeight), padding(5, 0, 5, 0)]}
+            modifiers={[size(safeWidth, barHeight), padding(5, 0, 5, 0)]}
           >
             {labels.name ? (
               <Text color={colors.onSurface} maxLines={1} style={{ fontSize: 10 }}>
@@ -336,10 +356,14 @@ export function SubscriptionUsage(
     const accounts = listed.length > 0 && listed.length <= 5 ? listed : [fallback];
     const multi = accounts.length > 1;
     const barHeight = multi && roomy ? 16 : roomy ? 10 : 8;
+    const safeBarWidth = Math.max(0, barWidth);
     const gap = 3;
-    const segmentWidth = (barWidth - gap * (accounts.length - 1)) / accounts.length;
+    const segmentWidth = Math.max(
+      0,
+      (safeBarWidth - gap * (accounts.length - 1)) / accounts.length,
+    );
     return (
-      <Row modifiers={[size(barWidth, barHeight)]}>
+      <Row modifiers={[size(safeBarWidth, barHeight)]}>
         {accounts.flatMap((account, index) => [
           index > 0 ? <Spacer key={`gap-${account.name}`} modifiers={[width(gap)]} /> : null,
           segment(account, account.color ?? providerColor, segmentWidth, barHeight, multi, {
@@ -492,7 +516,7 @@ export function SubscriptionUsage(
                 modifiers={[padding(0, 2, 0, 0)]}
               >
                 {/* oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text */}
-                {text.moreInApp[String(hiddenWindows)] ?? `${hiddenWindows} more in T3`}
+                {text.moreInApp[String(hiddenWindows)] ?? `${hiddenWindows} more in GlassCode`}
               </Text>
             ) : null}
           </Column>

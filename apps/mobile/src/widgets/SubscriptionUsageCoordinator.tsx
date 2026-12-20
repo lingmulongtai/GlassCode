@@ -10,6 +10,7 @@ import { m, type MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentPresentations } from "../state/presentation";
 import {
+  isAndroidWidgetsNativeAvailable,
   refreshNativeWidget,
   subscribeAndroidWidgetRefreshRequests,
   syncNativeWidgetAppContext,
@@ -22,6 +23,7 @@ import {
   type SubscriptionUsageText,
   type WidgetLimitAccount,
 } from "./subscriptionUsageSnapshot";
+import { useSubscriptionUsageWidgetInstalled } from "./subscriptionUsageWidgetPresence";
 import { triggerImmediateSubscriptionUsageRefresh } from "./useSubscriptionUsage";
 import { createWidgetTheme } from "./widgetTheme";
 
@@ -187,7 +189,13 @@ function snapshotAtom(locale: string, resolve: MessageResolver) {
   return atom;
 }
 
-export function SubscriptionUsageCoordinator() {
+function SubscriptionUsagePublisher({
+  locale,
+  resolve,
+}: {
+  readonly locale: string;
+  readonly resolve: MessageResolver;
+}) {
   const {
     themeMode,
     themeAppearance,
@@ -195,8 +203,6 @@ export function SubscriptionUsageCoordinator() {
     isReady: appearanceReady,
   } = useAppearancePreferences();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const resolve = useMessages();
-  const locale = useLocale();
   const snapshot = useAtomValue(snapshotAtom(locale, resolve));
   const androidAppearance = Platform.OS === "android" ? themeAppearance : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes subscription usage and theme to the native home screen widget
@@ -221,6 +227,20 @@ export function SubscriptionUsageCoordinator() {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Android stores resolved colors; System appearance changes must republish them.
     androidAppearance,
   ]);
+  return null;
+}
+
+export function SubscriptionUsageCoordinator() {
+  const {
+    themeMode,
+    themeAppearance,
+    themeVariablesByAppearance,
+    isReady: appearanceReady,
+  } = useAppearancePreferences();
+  const resolve = useMessages();
+  const locale = useLocale();
+  const widgetInstalled = useSubscriptionUsageWidgetInstalled();
+  const androidAppearance = Platform.OS === "android" ? themeAppearance : null;
   const republishActivity = useEffectEvent(() => {
     const widgetTheme = appearanceReady
       ? createWidgetTheme(themeMode, themeVariablesByAppearance)
@@ -281,5 +301,10 @@ export function SubscriptionUsageCoordinator() {
       handleWidgetRefreshRequest();
     });
   }, []);
-  return null;
+
+  // Native Glance widgets on Android also rely on cached snapshots for Settings previews.
+  const shouldPublishUsage =
+    widgetInstalled || (Platform.OS === "android" && isAndroidWidgetsNativeAvailable());
+  if (!shouldPublishUsage) return null;
+  return <SubscriptionUsagePublisher locale={locale} resolve={resolve} />;
 }

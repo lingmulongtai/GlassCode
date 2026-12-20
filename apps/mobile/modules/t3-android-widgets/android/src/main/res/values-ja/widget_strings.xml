@@ -4,4 +4,9 @@
   <string name="glasscode_usage_widget_description">Claude・Codex・Antigravity などの残り枠をホーム画面で一目で確認します。</string>
   <string name="glasscode_agents_widget_label">エージェント</string>
   <string name="glasscode_agents_widget_description">実行中・承認待ち・完了した GlassCode エージェントを監視します。</string>
+  <string name="glasscode_home_widget_label">カスタムウィジェット</string>
+  <string name="glasscode_home_widget_description">GlassCode のエージェントが作成したインタラクティブなウィジェットを表示します。</string>
+  <string name="glasscode_home_widget_choose">ウィジェットを選択</string>
+  <string name="glasscode_home_widget_empty">GlassCode でエージェントにウィジェットの作成を頼んでから、アプリを開いてください。</string>
+  <string name="glasscode_home_widget_deleted">このウィジェットは削除されました。タップして別のウィジェットを選択してください。</string>
 </resources>

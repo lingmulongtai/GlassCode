@@ -24,5 +24,44 @@
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
+
+    <receiver
+      android:name="expo.modules.t3androidwidgets.HomeWidgetProvider"
+      android:exported="true"
+      android:label="@string/glasscode_home_widget_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/home_widget_info" />
+    </receiver>
+
+    <activity
+      android:name="expo.modules.t3androidwidgets.HomeWidgetConfigureActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:label="@string/glasscode_home_widget_choose"
+      android:theme="@style/Theme.GlassCodeHomeWidgetConfigure">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+      </intent-filter>
+    </activity>
+
+    <activity
+      android:name="expo.modules.t3androidwidgets.HomeWidgetActionActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+    <receiver
+      android:name="expo.modules.t3androidwidgets.HomeWidgetEditReceiver"
+      android:exported="false" />
+
+    <receiver
+      android:name="expo.modules.t3androidwidgets.HomeWidgetPinnedReceiver"
+      android:exported="false" />
   </application>
 </manifest>

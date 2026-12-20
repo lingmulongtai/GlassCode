@@ -222,7 +222,7 @@ describe("SubscriptionUsage.android", () => {
       configuration: undefined,
     });
     expect(collectGlanceViolations(small)).toEqual([]);
-    expect(JSON.stringify(small)).toContain("more in T3");
+    expect(JSON.stringify(small)).toContain("more in GlassCode");
   });
 
   it("handles undefined props before first publish and preserves windows after expiry", () => {

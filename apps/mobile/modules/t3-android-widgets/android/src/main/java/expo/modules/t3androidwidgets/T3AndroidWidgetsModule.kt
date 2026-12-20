@@ -10,9 +10,9 @@ class T3AndroidWidgetsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3AndroidWidgets")
 
-    Events("onWidgetRefreshRequested")
+    Events("onWidgetRefreshRequested", "onHomeWidgetAction")
 
-    OnStartObserving {
+    OnStartObserving("onWidgetRefreshRequested") {
       WidgetEvents.setRefreshListener { kind, appWidgetId ->
         sendEvent(
           "onWidgetRefreshRequested",
@@ -24,8 +24,21 @@ class T3AndroidWidgetsModule : Module() {
       }
     }
 
-    OnStopObserving {
+    OnStopObserving("onWidgetRefreshRequested") {
       WidgetEvents.setRefreshListener(null)
+    }
+
+    OnStartObserving("onHomeWidgetAction") {
+      HomeWidgetActionBus.setListener { envelopeJson ->
+        sendEvent(
+          "onHomeWidgetAction",
+          mapOf("envelopeJson" to envelopeJson),
+        )
+      }
+    }
+
+    OnStopObserving("onHomeWidgetAction") {
+      HomeWidgetActionBus.setListener(null)
     }
 
     AsyncFunction("publishUsageSnapshot") { snapshotJson: String ->
@@ -52,6 +65,7 @@ class T3AndroidWidgetsModule : Module() {
       val context = requireContext()
       WidgetStore.setAppContextInfo(context, scheme, accentHex)
       WidgetUpdater.updateAllAsync(context)
+      HomeWidgetProvider.updateAll(context)
     }
 
     AsyncFunction("getWidgetConfig") { appWidgetId: Int, fallbackKind: String? ->
@@ -133,6 +147,47 @@ class T3AndroidWidgetsModule : Module() {
     AsyncFunction("refreshAllWidgets") {
       val context = requireContext()
       WidgetUpdater.updateAllAsync(context)
+      HomeWidgetProvider.updateAll(context)
+    }
+
+    AsyncFunction("syncHomeWidgets") { json: String ->
+      val context = requireContext()
+      HomeWidgetStore.savePayload(context, json)
+      HomeWidgetProvider.updateAll(context)
+    }
+
+    AsyncFunction("requestPinHomeWidget") { widgetKey: String ->
+      val context = requireContext()
+      HomeWidgetStore.requestPin(context, widgetKey)
+    }
+
+    AsyncFunction("readHomeWidgetEdits") {
+      val context = requireContext()
+      HomeWidgetStore.readEdits(context).toString()
+    }
+
+    AsyncFunction("removeHomeWidgetEdits") { keys: List<String>, revs: List<Double> ->
+      val context = requireContext()
+      HomeWidgetStore.removeEdits(context, keys, revs)
+    }
+
+    AsyncFunction("consumeHomeWidgetEdits") {
+      val context = requireContext()
+      HomeWidgetStore.consumeEdits(context)
+    }
+
+    AsyncFunction("getPinnedHomeWidgetKeys") {
+      val context = requireContext()
+      HomeWidgetStore.getPinnedKeys(context)
+    }
+
+    AsyncFunction("canPinHomeWidgets") {
+      val context = requireContext()
+      HomeWidgetStore.canPin(context)
+    }
+
+    AsyncFunction("consumePendingHomeWidgetActions") {
+      HomeWidgetActionBus.consumePending()
     }
   }
 
