@@ -39,10 +39,10 @@ export function TextAppearanceSection() {
     setMathRenderingEnabled,
   } = useAppearancePreferences();
 
-  const fontRowLabel = gt("Font", { $context: "settings row for the app typeface" });
-  const monoFontRowLabel = gt("Monospace font", {
-    $context: "settings row for the typeface of code, diffs, and the terminal",
-  });
+  const fontRowLabel = gt({ context: "settings row for the app typeface" })`Font`;
+  const monoFontRowLabel = gt({
+    context: "settings row for the typeface of code, diffs, and the terminal",
+  })`Monospace font`;
 
   const selectedUiEntry = MOBILE_FONT_CATALOG.find((entry) => entry.id === fontId);
   const selectedUiLabel = fontId === "system" ? m(SYSTEM_FONT_LABEL) : selectedUiEntry?.displayName;
@@ -54,19 +54,19 @@ export function TextAppearanceSection() {
 
   return (
     <>
-      <SettingsSection title={gt("Text", { $context: "settings section for text size" })}>
+      <SettingsSection title={gt({ context: "settings section for text size" })`Text`}>
         <TextAppearancePreview fontSize={appearance.baseFontSize} />
         <AppearancePreviewSeparator />
         <FontSizeSliderRow
           disabled={!isReady}
           icon="textformat.size"
-          label={gt("Text size")}
+          label={gt`Text size`}
           max={MAX_BASE_FONT_SIZE}
           min={MIN_BASE_FONT_SIZE}
           onChange={setBaseFontSize}
           step={BASE_FONT_SIZE_STEP}
           value={appearance.baseFontSize}
-          valueLabel={gt("{size} pt", { size: appearance.baseFontSize })}
+          valueLabel={gt`${{ size: appearance.baseFontSize }} pt`}
         />
         <SettingsRow
           disabled={!isReady}
@@ -91,7 +91,7 @@ export function TextAppearanceSection() {
         <SettingsSwitchRow
           disabled={!isReady}
           icon="plusminus"
-          label={gt("Render math")}
+          label={gt`Render math`}
           value={mathRenderingEnabled}
           onValueChange={setMathRenderingEnabled}
         />

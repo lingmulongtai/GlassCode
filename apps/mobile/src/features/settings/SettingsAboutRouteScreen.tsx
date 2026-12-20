@@ -49,7 +49,7 @@ export function SettingsAboutRouteScreen() {
   const insets = useSafeAreaInsets();
 
   return (
-    <SettingsScreen title={gt("About")}>
+    <SettingsScreen title={gt`About`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -109,41 +109,30 @@ function GlassCodeEditionSection() {
   };
 
   const statusText = downloading
-    ? gt("Downloading update v{version} ({percent}%)", {
-        version: autoUpdate.availableUpdate?.version ?? "",
-        percent,
-      })
+    ? gt`Downloading update v${{ version: autoUpdate.availableUpdate?.version ?? "" }} (${{ percent }}%)`
     : ready
-      ? gt("Update v{version} downloaded and verified. Ready to install.", {
-          version: autoUpdate.downloadedVersion ?? autoUpdate.availableUpdate?.version ?? "",
-        })
+      ? gt`Update v${{ version: autoUpdate.downloadedVersion ?? autoUpdate.availableUpdate?.version ?? "" }} downloaded and verified. Ready to install.`
       : installing
-        ? gt("Starting Android package installer…")
+        ? gt`Starting Android package installer…`
         : awaitingPermission
-          ? gt(
-              'Enable "Install unknown apps" for GlassCode; installation will resume automatically.',
-            )
+          ? gt`Enable "Install unknown apps" for GlassCode; installation will resume automatically.`
           : autoUpdate.phase === "up-to-date"
-            ? gt("GlassCode is up to date.")
+            ? gt`GlassCode is up to date.`
             : autoUpdate.phase === "error"
               ? autoUpdate.errorMessage
               : autoUpdate.availableUpdate
-                ? gt("Update available: v{version}", {
-                    version: autoUpdate.availableUpdate.version,
-                  })
+                ? gt`Update available: v${{ version: autoUpdate.availableUpdate.version }}`
                 : null;
 
   return (
     <SettingsSection
-      title={gt("GlassCode")}
-      footer={gt(
-        "GlassCode is an unofficial Android Liquid Glass edition derived from the MIT-licensed pingdotgg/t3code source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.",
-      )}
+      title={gt`GlassCode`}
+      footer={gt`GlassCode is an unofficial Android Liquid Glass edition derived from the MIT-licensed pingdotgg/t3code source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.`}
     >
       <View className="gap-4 p-4">
         <BrandMark />
         <Text textRole="caption" className="text-foreground-muted">
-          {gt("Installed build: {version}", { version: versionText })}
+          {gt`Installed build: ${{ version: versionText }}`}
         </Text>
         <View className="flex-row flex-wrap items-center gap-2">
           {Platform.OS === "android" ? (
@@ -151,27 +140,25 @@ function GlassCodeEditionSection() {
               tone="primary"
               label={
                 checking
-                  ? gt("Checking…")
+                  ? gt`Checking…`
                   : downloading
-                    ? gt("Downloading {percent}%", { percent })
+                    ? gt`Downloading ${{ percent }}%`
                     : installing
-                      ? gt("Installing…")
+                      ? gt`Installing…`
                       : ready || canRetryInstall
-                        ? gt("Install v{version}", {
+                        ? gt`Install v${{
                             version:
                               autoUpdate.downloadedVersion ??
                               autoUpdate.availableUpdate?.version ??
                               "",
-                          })
+                          }}`
                         : awaitingPermission
-                          ? gt("Allow unknown apps")
+                          ? gt`Allow unknown apps`
                           : canRetryDownload
-                            ? gt("Retry download")
+                            ? gt`Retry download`
                             : availableWithApk
-                              ? gt("Update to v{version}", {
-                                  version: autoUpdate.availableUpdate?.version ?? "",
-                                })
-                              : gt("Check for GitHub update")
+                              ? gt`Update to v${{ version: autoUpdate.availableUpdate?.version ?? "" }}`
+                              : gt`Check for GitHub update`
               }
               loading={checking || installing}
               disabled={checking || installing}
@@ -180,12 +167,12 @@ function GlassCodeEditionSection() {
           ) : null}
           <Button
             tone="secondary"
-            label={gt("GitHub repo")}
+            label={gt`GitHub repo`}
             onPress={() => void tryOpenExternalUrl(GLASSCODE_PROJECT_URL)}
           />
           <Button
             tone="text"
-            label={gt("Releases")}
+            label={gt`Releases`}
             onPress={() => void tryOpenExternalUrl(GLASSCODE_RELEASES_PAGE_URL)}
           />
         </View>
@@ -213,9 +200,7 @@ function GlassCodeEditionSection() {
             className="gap-2.5 p-3.5"
           >
             <Text textRole="footnote" className="font-t3-semibold text-foreground">
-              {gt("What's new in v{version}", {
-                version: autoUpdate.availableUpdate.version,
-              })}
+              {gt`What's new in v${{ version: autoUpdate.availableUpdate.version }}`}
             </Text>
             <ReleaseNotesContent markdown={autoUpdate.availableUpdate.releaseNotes} compact />
           </GlassSurface>
@@ -226,7 +211,7 @@ function GlassCodeEditionSection() {
           <View className="flex-row flex-wrap items-center gap-2">
             <Button
               tone="secondary"
-              label={gt("Open release page")}
+              label={gt`Open release page`}
               onPress={() =>
                 void tryOpenExternalUrl(
                   autoUpdate.availableUpdate?.releasePageUrl ?? GLASSCODE_RELEASES_PAGE_URL,
@@ -275,7 +260,7 @@ function AppSettingsSection() {
     await settlePromise(() =>
       runAppUpdateCheck({
         applyMode: "immediate",
-        onFailure: (message) => Dialog.alert(gt("Update failed"), message),
+        onFailure: (message) => Dialog.alert(gt`Update failed`, message),
         onStateChange: (state) =>
           setCheckState({
             state,
@@ -297,15 +282,15 @@ function AppSettingsSection() {
 
   const statusLabel =
     updateState === "checking"
-      ? gt("Checking…")
+      ? gt`Checking…`
       : updateState === "downloading"
-        ? gt("Downloading…")
+        ? gt`Downloading…`
         : updateState === "ready"
-          ? gt("Update ready")
+          ? gt`Update ready`
           : updateState === "restarting"
-            ? gt("Restarting…")
+            ? gt`Restarting…`
             : updateState === "current"
-              ? gt("Up to date")
+              ? gt`Up to date`
               : null;
 
   const versionRow = (
@@ -328,25 +313,21 @@ function AppSettingsSection() {
   );
 
   return (
-    <SettingsSection title={gt("App", { $context: "settings section about this mobile app" })}>
+    <SettingsSection title={gt({ context: "settings section about this mobile app" })`App`}>
       <SettingsRow
         icon="tag"
-        label={gt("What's new")}
-        value={gt("Release notes for v{version}", { version })}
+        label={gt`What's new`}
+        value={gt`Release notes for v${{ version }}`}
         onPress={() => void openCurrentVersionWhatsNewSheet()}
       />
-      <SettingsRow
-        icon="internaldrive"
-        label={gt("Client Storage")}
-        target="SettingsClientStorage"
-      />
-      <SettingsRow icon="stethoscope" label={gt("Diagnostics")} target="SettingsDiagnostics" />
+      <SettingsRow icon="internaldrive" label={gt`Client Storage`} target="SettingsClientStorage" />
+      <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
       <SettingsRow
         icon="doc.on.doc"
-        label={gt("Open source licenses")}
+        label={gt`Open source licenses`}
         target="SettingsOpenSourceLicenses"
       />
-      <SettingsRow icon="doc.text" label={gt("Legal")} fullScreenTarget="SettingsLegal" />
+      <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
       {Platform.OS === "android" && (speechDiagnostics.loading || speechDiagnostics.diagnostics) ? (
         <View className="flex-row items-center gap-4 border-t border-border-subtle p-4">
           <SymbolView
@@ -357,10 +338,10 @@ function AppSettingsSection() {
             weight="regular"
           />
           <View className="min-w-0 flex-1">
-            <Text className="text-lg text-foreground">{gt("Speech engine")}</Text>
+            <Text className="text-lg text-foreground">{gt`Speech engine`}</Text>
             <Text textRole="caption" className="text-foreground-muted">
               {speechDiagnostics.loading
-                ? gt("Checking…")
+                ? gt`Checking…`
                 : [
                     selectedDeviceSpeechModel ? selectedDeviceSpeechModel.name : null,
                     speechDiagnostics.diagnostics
@@ -380,7 +361,7 @@ function AppSettingsSection() {
       ) : null}
       {updateCheckAvailable ? (
         <Pressable
-          accessibilityLabel={gt("Version {version}", { version: versionLabel })}
+          accessibilityLabel={gt`Version ${{ version: versionLabel }}`}
           accessibilityRole="text"
           disabled={busy}
           onPress={handleVersionPress}

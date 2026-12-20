@@ -9,7 +9,7 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect } from "react";
 import { Platform, Pressable, View } from "react-native";
 
@@ -254,29 +254,19 @@ export function EnvironmentFleetUpdatesSection(props: {
     const hasServer = machine.canUpdateServer && machine.targetServerVersion !== null;
     if (hasServer && agentNames.length > 0) {
       return machine.serverVersion
-        ? gt("{product} {from} → {to} · {agents}", {
-            product: "T3 Code",
-            from: machine.serverVersion,
+        ? gt`${{ product: "T3 Code" }} ${{ from: machine.serverVersion }} → ${{
             to: machine.targetServerVersion,
+          }} · ${{ agents: agentNames }}`
+        : gt`${{ product: "T3 Code" }} → ${{ to: machine.targetServerVersion }} · ${{
             agents: agentNames,
-          })
-        : gt("{product} → {to} · {agents}", {
-            product: "T3 Code",
-            to: machine.targetServerVersion,
-            agents: agentNames,
-          });
+          }}`;
     }
     if (hasServer) {
       return machine.serverVersion
-        ? gt("{product} {from} → {to}", {
-            product: "T3 Code",
-            from: machine.serverVersion,
+        ? gt`${{ product: "T3 Code" }} ${{ from: machine.serverVersion }} → ${{
             to: machine.targetServerVersion,
-          })
-        : gt("{product} → {to}", {
-            product: "T3 Code",
-            to: machine.targetServerVersion,
-          });
+          }}`
+        : gt`${{ product: "T3 Code" }} → ${{ to: machine.targetServerVersion }}`;
     }
     return agentNames;
   }
@@ -318,27 +308,22 @@ export function EnvironmentFleetUpdatesSection(props: {
     );
     const note =
       summary.serverUpdateCount > 0 && summary.providerUpdateCount > 0
-        ? gt(
-            "Agents update first. Then {product} restarts on updated machines, which may interrupt running threads.",
-            { product: "T3 Code" },
-          )
+        ? gt`Agents update first. Then ${{ product: "T3 Code" }} restarts on updated machines, which may interrupt running threads.`
         : summary.serverUpdateCount > 0
-          ? gt("{product} will restart on updated machines, which may interrupt running threads.", {
-              product: "T3 Code",
-            })
-          : gt("Servers will stay running while agents update.");
+          ? gt`${{ product: "T3 Code" }} will restart on updated machines, which may interrupt running threads.`
+          : gt`Servers will stay running while agents update.`;
 
     const title =
       summary.serverUpdateCount > 0 && summary.providerUpdateCount > 0
-        ? gt("Update all environments and agents?")
+        ? gt`Update all environments and agents?`
         : summary.serverUpdateCount > 0
-          ? gt("Update all environments?")
-          : gt("Update all agents?");
+          ? gt`Update all environments?`
+          : gt`Update all agents?`;
 
     Dialog.alert(title, `${lines.join("\n")}\n\n${note}`, [
-      { text: gt("Cancel"), style: "cancel" },
+      { text: gt`Cancel`, style: "cancel" },
       {
-        text: gt("Update all"),
+        text: gt`Update all`,
         onPress: () => {
           void runFleetUpdate(actionableMachines, createMobileFleetUpdateExecutors(), {
             resolve: m,
@@ -359,33 +344,26 @@ export function EnvironmentFleetUpdatesSection(props: {
     const message =
       hasServer && agentNames.length > 0
         ? isDesktopManaged
-          ? gt(
-              "Updates {agents}, then installs {product} {version}. The desktop app will close and relaunch. Running threads may be interrupted.",
-              { agents: agentNames, product: "T3 Code", version: machine.targetServerVersion },
-            )
-          : gt(
-              "Updates {agents}, then installs {product} {version}. The server will restart and reconnect. Running threads may be interrupted.",
-              { agents: agentNames, product: "T3 Code", version: machine.targetServerVersion },
-            )
+          ? gt`Updates ${{ agents: agentNames }}, then installs ${{ product: "T3 Code" }} ${{
+              version: machine.targetServerVersion,
+            }}. The desktop app will close and relaunch. Running threads may be interrupted.`
+          : gt`Updates ${{ agents: agentNames }}, then installs ${{ product: "T3 Code" }} ${{
+              version: machine.targetServerVersion,
+            }}. The server will restart and reconnect. Running threads may be interrupted.`
         : hasServer
           ? isDesktopManaged
-            ? gt(
-                "Install {product} {version}. The desktop app will close and relaunch. Running threads may be interrupted.",
-                { product: "T3 Code", version: machine.targetServerVersion },
-              )
-            : gt(
-                "Install {product} {version}. The server will restart and reconnect. Running threads may be interrupted.",
-                { product: "T3 Code", version: machine.targetServerVersion },
-              )
-          : gt("Update {agents} on {environment}. The server will stay running.", {
-              agents: agentNames,
-              environment: machine.label,
-            });
+            ? gt`Install ${{ product: "T3 Code" }} ${{
+                version: machine.targetServerVersion,
+              }}. The desktop app will close and relaunch. Running threads may be interrupted.`
+            : gt`Install ${{ product: "T3 Code" }} ${{
+                version: machine.targetServerVersion,
+              }}. The server will restart and reconnect. Running threads may be interrupted.`
+          : gt`Update ${{ agents: agentNames }} on ${{ environment: machine.label }}. The server will stay running.`;
 
-    Dialog.alert(gt("Update {environment}?", { environment: machine.label }), message, [
-      { text: gt("Cancel"), style: "cancel" },
+    Dialog.alert(gt`Update ${{ environment: machine.label }}?`, message, [
+      { text: gt`Cancel`, style: "cancel" },
       {
-        text: gt("Update", { $context: "verb, install an update" }),
+        text: gt({ context: "verb, install an update" })`Update`,
         onPress: () => {
           void runMachineUpdate(machine, createMobileFleetUpdateExecutors(), { resolve: m });
         },
@@ -395,44 +373,67 @@ export function EnvironmentFleetUpdatesSection(props: {
 
   const availableSummaryText =
     summary.serverUpdateCount > 0 && summary.providerUpdateCount > 0
-      ? gt(
-          "{servers, plural, one {{servers} server} other {{servers} servers}} · {agents, plural, one {{agents} agent} other {{agents} agents}} can be updated",
-          { servers: summary.serverUpdateCount, agents: summary.providerUpdateCount },
-        )
+      ? gt`${plural(
+          { servers: summary.serverUpdateCount },
+          {
+            one: part`${{ servers: summary.serverUpdateCount }} server`,
+            other: part`${{ servers: summary.serverUpdateCount }} servers`,
+          },
+        )} · ${plural(
+          { agents: summary.providerUpdateCount },
+          {
+            one: part`${{ agents: summary.providerUpdateCount }} agent`,
+            other: part`${{ agents: summary.providerUpdateCount }} agents`,
+          },
+        )} can be updated`
       : summary.serverUpdateCount > 0
-        ? gt(
-            "{servers, plural, one {{servers} server can be updated} other {{servers} servers can be updated}}",
+        ? gt`${plural(
             { servers: summary.serverUpdateCount },
-          )
-        : gt(
-            "{agents, plural, one {{agents} agent can be updated} other {{agents} agents can be updated}}",
+            {
+              one: part`${{ servers: summary.serverUpdateCount }} server can be updated`,
+              other: part`${{ servers: summary.serverUpdateCount }} servers can be updated`,
+            },
+          )}`
+        : gt`${plural(
             { agents: summary.providerUpdateCount },
-          );
+            {
+              one: part`${{ agents: summary.providerUpdateCount }} agent can be updated`,
+              other: part`${{ agents: summary.providerUpdateCount }} agents can be updated`,
+            },
+          )}`;
 
   const updateAllDescription =
     summary.serverUpdateCount > 0 && summary.providerUpdateCount > 0
-      ? gt(
-          "Updates agents first, then restarts {count, plural, one {{count} server} other {{count} servers}}.",
+      ? gt`Updates agents first, then restarts ${plural(
           { count: summary.serverUpdateCount },
-        )
+          {
+            one: part`${{ count: summary.serverUpdateCount }} server`,
+            other: part`${{ count: summary.serverUpdateCount }} servers`,
+          },
+        )}.`
       : summary.serverUpdateCount > 0
-        ? gt(
-            "Restarts {count, plural, one {{count} server} other {{count} servers}} to finish installing.",
+        ? gt`Restarts ${plural(
             { count: summary.serverUpdateCount },
-          )
-        : gt("Updates outdated agents without restarting servers.");
+            {
+              one: part`${{ count: summary.serverUpdateCount }} server`,
+              other: part`${{ count: summary.serverUpdateCount }} servers`,
+            },
+          )} to finish installing.`
+        : gt`Updates outdated agents without restarting servers.`;
 
   const lastResult = fleetState.lastResult;
 
   return (
     <View collapsable={false} className="mb-5">
       <SettingsSection
-        title={gt("Updates")}
+        title={gt`Updates`}
         trailing={
           summary.totalUpdateCount > 0 && !isUpdating ? (
             <Button
               label={
-                isChecking ? gt("Checking…") : gt("Check", { $context: "verb, check for updates" })
+                isChecking
+                  ? gt`Checking…`
+                  : gt({ context: "verb, check for updates" })`Check`
               }
               tone="text"
               disabled={isChecking || isUpdating}
@@ -508,7 +509,7 @@ export function EnvironmentFleetUpdatesSection(props: {
           <View className="flex-row items-center gap-3 px-4 py-3.5">
             <AppActivityIndicator colorClassName="accent-icon" />
             <Text textRole="footnote" className="min-w-0 flex-1 text-foreground-muted">
-              {gt("Checking environments for updates…")}
+              {gt`Checking environments for updates…`}
             </Text>
           </View>
         ) : summary.totalUpdateCount > 0 ? (
@@ -528,8 +529,8 @@ export function EnvironmentFleetUpdatesSection(props: {
               icon="arrow.up.circle"
               label={
                 summary.totalUpdateCount > 1
-                  ? gt("Update all ({count})", { count: summary.totalUpdateCount })
-                  : gt("Update all")
+                  ? gt`Update all (${{ count: summary.totalUpdateCount }})`
+                  : gt`Update all`
               }
               description={updateAllDescription}
               disabled={anyActionableBusy}
@@ -552,7 +553,7 @@ export function EnvironmentFleetUpdatesSection(props: {
                   <Pressable
                     className="min-w-0 flex-1 gap-0.5 active:opacity-70"
                     accessibilityRole="button"
-                    accessibilityLabel={gt("Manage {environment}", { environment: machine.label })}
+                    accessibilityLabel={gt`Manage ${{ environment: machine.label }}`}
                     onPress={() => props.onOpenEnvironment(machine.environmentId)}
                   >
                     <View className="flex-row items-center gap-1.5">
@@ -578,10 +579,8 @@ export function EnvironmentFleetUpdatesSection(props: {
                   ) : (
                     <Chip
                       selected
-                      label={gt("Update", { $context: "verb, install an update" })}
-                      accessibilityLabel={gt("Update {environment}", {
-                        environment: machine.label,
-                      })}
+                      label={gt({ context: "verb, install an update" })`Update`}
+                      accessibilityLabel={gt`Update ${{ environment: machine.label }}`}
                       onPress={() => requestSingleMachineUpdate(machine)}
                     />
                   )}
@@ -598,20 +597,23 @@ export function EnvironmentFleetUpdatesSection(props: {
                 </Text>
               ) : manualOnlyMachines.length > 0 ? (
                 <Text textRole="footnote" className="text-foreground-muted">
-                  {gt(
-                    "{count, plural, one {{count} environment needs a manual update on its machine.} other {{count} environments need manual updates on their machines.}}",
+                  {gt`${plural(
                     { count: manualOnlyMachines.length },
-                  )}
+                    {
+                      one: part`${{ count: manualOnlyMachines.length }} environment needs a manual update on its machine.`,
+                      other: part`${{ count: manualOnlyMachines.length }} environments need manual updates on their machines.`,
+                    },
+                  )}`}
                 </Text>
               ) : (
                 <Text textRole="footnote" className="text-foreground-muted">
-                  {gt("All connected environments and agents are up to date.")}
+                  {gt`All connected environments and agents are up to date.`}
                 </Text>
               )}
             </View>
             <SettingsActionRow
               icon="arrow.clockwise"
-              label={gt("Check all for updates")}
+              label={gt`Check all for updates`}
               loading={isChecking}
               disabled={isChecking || isUpdating}
               onPress={handleCheckAll}
@@ -636,7 +638,7 @@ export function EnvironmentFleetUpdatesSection(props: {
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Dismiss message")}
+                accessibilityLabel={gt`Dismiss message`}
                 hitSlop={10}
                 onPress={clearFleetUpdateFeedback}
                 className="min-h-6 min-w-6 items-center justify-center active:opacity-60"

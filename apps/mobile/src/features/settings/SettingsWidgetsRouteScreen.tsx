@@ -25,14 +25,14 @@ import { SettingsSection } from "./components/SettingsSection";
 function presetLabel(preset: WidgetStylePreset, gt: ReturnType<typeof useGT>): string {
   switch (preset) {
     case "solid":
-      return gt("Solid");
+      return gt`Solid`;
     case "transparent":
-      return gt("Transparent");
+      return gt`Transparent`;
     case "oneUi":
-      return gt("Match One UI");
+      return gt`Match One UI`;
     case "liquidGlass":
     default:
-      return gt("Liquid Glass");
+      return gt`Liquid Glass`;
   }
 }
 
@@ -90,7 +90,7 @@ export function SettingsWidgetsRouteScreen() {
   };
 
   return (
-    <SettingsScreen title={gt("Widgets")}>
+    <SettingsScreen title={gt`Widgets`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -101,32 +101,28 @@ export function SettingsWidgetsRouteScreen() {
         {Platform.OS !== "android" ? (
           <EmptyState
             variant="plain"
-            title={gt("Android home-screen widgets")}
-            detail={gt("Per-widget appearance settings are available on Android devices.")}
+            title={gt`Android home-screen widgets`}
+            detail={gt`Per-widget appearance settings are available on Android devices.`}
           />
         ) : (
           <>
             <SettingsSection
-              title={gt("Placed widgets")}
-              footer={gt(
-                "You can also long-press any GlassCode widget on your home screen and tap Settings to customize that widget directly.",
-              )}
+              title={gt`Placed widgets`}
+              footer={gt`You can also long-press any GlassCode widget on your home screen and tap Settings to customize that widget directly.`}
             >
               {loading ? (
                 <View className="p-4">
                   <Text textRole="footnote" className="text-foreground-muted">
-                    {gt("Loading home-screen widgets…")}
+                    {gt`Loading home-screen widgets…`}
                   </Text>
                 </View>
               ) : placed.length === 0 ? (
                 <View className="gap-2 p-4">
                   <Text textRole="body" className="font-t3-medium text-foreground">
-                    {gt("No widgets on your home screen yet")}
+                    {gt`No widgets on your home screen yet`}
                   </Text>
                   <Text textRole="footnote" className="text-foreground-muted">
-                    {gt(
-                      "Add an Agents or Subscription usage widget below, or place one from your launcher’s widget picker.",
-                    )}
+                    {gt`Add an Agents or Subscription usage widget below, or place one from your launcher’s widget picker.`}
                   </Text>
                 </View>
               ) : (
@@ -135,12 +131,10 @@ export function SettingsWidgetsRouteScreen() {
                     widthDp: windowDimensions.width,
                     heightDp: windowDimensions.height,
                   });
-                  const name = widget.kind === "usage" ? gt("Subscription usage") : gt("Agents");
-                  const summary = gt("{size} · {preset} · {opacity}%", {
-                    size: grid.label,
+                  const name = widget.kind === "usage" ? gt`Subscription usage` : gt`Agents`;
+                  const summary = gt`${{ size: grid.label }} · ${{
                     preset: presetLabel(widget.config.look.stylePreset, gt),
-                    opacity: widget.config.look.backgroundOpacity,
-                  });
+                  }} · ${{ opacity: widget.config.look.backgroundOpacity }}%`;
                   return (
                     <ListRow
                       key={widget.appWidgetId}
@@ -155,27 +149,27 @@ export function SettingsWidgetsRouteScreen() {
             </SettingsSection>
 
             <SettingsSection
-              title={gt("Add to Home screen")}
-              footer={gt("Resize widgets freely from 1×1 up to 4×4 to match your One UI grid.")}
+              title={gt`Add to Home screen`}
+              footer={gt`Resize widgets freely from 1×1 up to 4×4 to match your One UI grid.`}
             >
               <ListActionRow
                 icon="robot"
-                label={gt("Add Agents widget")}
-                description={gt("Live working, waiting, and recent agent runs")}
+                label={gt`Add Agents widget`}
+                description={gt`Live working, waiting, and recent agent runs`}
                 onPress={() => void handleAddWidget("agents")}
               />
               <ListActionRow
                 icon="chart.bar.xaxis"
-                label={gt("Add Subscription usage widget")}
-                description={gt("Claude, Antigravity, Codex, and other connected limits")}
+                label={gt`Add Subscription usage widget`}
+                description={gt`Claude, Antigravity, Codex, and other connected limits`}
                 onPress={() => void handleAddWidget("usage")}
               />
             </SettingsSection>
 
-            <SettingsSection title={gt("Quick preview")}>
+            <SettingsSection title={gt`Quick preview`}>
               <ListRow
                 icon="slider.horizontal.3"
-                label={gt("Preview Agents widget styles")}
+                label={gt`Preview Agents widget styles`}
                 onPress={() =>
                   navigation.navigate("SettingsWidgetConfig", {
                     appWidgetId: "0",
@@ -187,7 +181,7 @@ export function SettingsWidgetsRouteScreen() {
               />
               <ListRow
                 icon="paintbrush"
-                label={gt("Preview Usage widget styles")}
+                label={gt`Preview Usage widget styles`}
                 onPress={() =>
                   navigation.navigate("SettingsWidgetConfig", {
                     appWidgetId: "0",
@@ -201,7 +195,7 @@ export function SettingsWidgetsRouteScreen() {
 
             <View className="pt-1">
               <Button
-                label={gt("Refresh all widgets")}
+                label={gt`Refresh all widgets`}
                 icon="arrow.clockwise"
                 tone="secondary"
                 fullWidth

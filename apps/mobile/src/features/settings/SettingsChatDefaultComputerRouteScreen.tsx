@@ -38,7 +38,7 @@ export function SettingsChatDefaultComputerRouteScreen() {
   };
 
   return (
-    <SettingsScreen title={gt("Default computer")}>
+    <SettingsScreen title={gt`Default computer`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -47,13 +47,11 @@ export function SettingsChatDefaultComputerRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection
-          footer={gt(
-            "Applies to chats without a project. If that computer is offline, a connected one is used.",
-          )}
+          footer={gt`Applies to chats without a project. If that computer is offline, a connected one is used.`}
         >
           <ListChoiceRow
-            label={gt("Automatic")}
-            description={gt("The one you used last, or any that is connected.")}
+            label={gt`Automatic`}
+            description={gt`The one you used last, or any that is connected.`}
             selected={preferencesReady && selectedEnvironmentId === null}
             disabled={!preferencesReady}
             onPress={() => choose(null)}

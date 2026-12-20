@@ -68,10 +68,10 @@ export function SettingsDeviceVoiceModelsRouteScreen() {
 
   return (
     <PullRequestSearchSheet
-      title={gt("On-device models")}
-      placeholder={gt("Search models or languages")}
-      closeAccessibilityLabel={gt("Close on-device models")}
-      clearAccessibilityLabel={gt("Clear search")}
+      title={gt`On-device models`}
+      placeholder={gt`Search models or languages`}
+      closeAccessibilityLabel={gt`Close on-device models`}
+      clearAccessibilityLabel={gt`Clear search`}
       query={query}
       onQueryChange={setQuery}
       glassBackdrop
@@ -87,13 +87,11 @@ export function SettingsDeviceVoiceModelsRouteScreen() {
         >
           {!needle ? (
             <ListSection
-              footer={gt(
-                "Downloaded models run offline on CPU and don’t rely on Google voice services.",
-              )}
+              footer={gt`Downloaded models run offline on CPU and don’t rely on Google voice services.`}
             >
               <ListChoiceRow
-                label={gt("System speech recognition")}
-                description={gt("Uses built-in speech recognition with no model download")}
+                label={gt`System speech recognition`}
+                description={gt`Uses built-in speech recognition with no model download`}
                 selected={selectedId === null}
                 onPress={() => {
                   selectSystem();
@@ -103,7 +101,7 @@ export function SettingsDeviceVoiceModelsRouteScreen() {
             </ListSection>
           ) : null}
           {models.length > 0 ? (
-            <ListSection {...(needle ? {} : { title: gt("Offline GGUF models") })}>
+            <ListSection {...(needle ? {} : { title: gt`Offline GGUF models` })}>
               {models.map((item, index) => (
                 <DeviceVoiceModelRow
                   key={item.id}
@@ -126,11 +124,11 @@ export function SettingsDeviceVoiceModelsRouteScreen() {
             <AppActivityIndicator className="my-8" />
           ) : (
             <EmptyState
-              title={needle ? gt("No models match") : gt("No on-device models")}
+              title={needle ? gt`No models match` : gt`No on-device models`}
               detail={
                 needle
-                  ? gt("Try another language or model name.")
-                  : gt("No offline speech models are configured.")
+                  ? gt`Try another language or model name.`
+                  : gt`No offline speech models are configured.`
               }
             />
           )}

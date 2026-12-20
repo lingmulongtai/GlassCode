@@ -3,7 +3,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, type Msg, useGT, useMessages } from "gt-react-native";
 import { useEffect } from "react";
 import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,12 +30,12 @@ import { SettingsSection } from "./components/SettingsSection";
 
 const CATEGORY_SECTIONS: ReadonlyArray<{
   readonly category: NotificationSoundCategory;
-  readonly title: string;
+  readonly title: string | Msg;
 }> = [
-  { category: "cool", title: msg("Cool", { $context: "notification sound category" }) },
-  { category: "cute", title: msg("Cute", { $context: "notification sound category" }) },
-  { category: "fun", title: msg("Playful", { $context: "notification sound category" }) },
-  { category: "standard", title: msg("Standard", { $context: "notification sound category" }) },
+  { category: "cool", title: msg({ context: "notification sound category" })`Cool` },
+  { category: "cute", title: msg({ context: "notification sound category" })`Cute` },
+  { category: "fun", title: msg({ context: "notification sound category" })`Playful` },
+  { category: "standard", title: msg({ context: "notification sound category" })`Standard` },
 ];
 
 export function SettingsNotificationSoundRouteScreen() {
@@ -76,7 +76,7 @@ export function SettingsNotificationSoundRouteScreen() {
   );
 
   return (
-    <SettingsScreen title={gt("Notification sound")}>
+    <SettingsScreen title={gt`Notification sound`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -96,26 +96,26 @@ export function SettingsNotificationSoundRouteScreen() {
           );
         })}
 
-        <SettingsSection title={gt("Test & system")}>
+        <SettingsSection title={gt`Test & system`}>
           <SettingsRow
             icon="bell.badge"
-            label={gt("Test notification")}
-            value={gt("Send a sample notification with the selected sound.")}
+            label={gt`Test notification`}
+            value={gt`Send a sample notification with the selected sound.`}
             valuePosition="below"
             onPress={() => {
               void sendTestNotification(selectedSoundId)
                 .then((delivered) => {
                   if (!delivered) {
                     Dialog.alert(
-                      gt("Notifications disabled"),
-                      gt("Check the Agent alerts channel in system notification settings."),
+                      gt`Notifications disabled`,
+                      gt`Check the Agent alerts channel in system notification settings.`,
                     );
                   }
                 })
                 .catch(() =>
                   Dialog.alert(
-                    gt("Notifications unavailable"),
-                    gt("Could not show the test notification."),
+                    gt`Notifications unavailable`,
+                    gt`Could not show the test notification.`,
                   ),
                 );
             }}
@@ -123,10 +123,8 @@ export function SettingsNotificationSoundRouteScreen() {
           {Platform.OS === "android" ? (
             <SettingsRow
               icon="gearshape"
-              label={gt("Android channel settings")}
-              value={gt(
-                "Adjust vibration, Do Not Disturb, or override the sound in system Settings.",
-              )}
+              label={gt`Android channel settings`}
+              value={gt`Adjust vibration, Do Not Disturb, or override the sound in system Settings.`}
               valuePosition="below"
               onPress={() => void openAndroidNotificationChannelSettings(selectedSoundId)}
             />

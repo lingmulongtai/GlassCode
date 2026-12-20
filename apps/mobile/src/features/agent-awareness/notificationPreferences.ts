@@ -19,10 +19,14 @@ export const isNotificationKinds = Schema.is(NotificationKinds);
 export function notificationEnabled(
   preferences: {
     readonly deviceNotificationsEnabled?: boolean;
+    readonly notificationsOnlyWhenNeeded?: boolean;
     readonly notificationKinds?: NotificationKinds;
   },
   kind: NotificationKind,
 ): boolean {
+  if (kind === "completion" && preferences.notificationsOnlyWhenNeeded === true) {
+    return false;
+  }
   return (
     preferences.deviceNotificationsEnabled !== false &&
     preferences.notificationKinds?.[kind] !== false

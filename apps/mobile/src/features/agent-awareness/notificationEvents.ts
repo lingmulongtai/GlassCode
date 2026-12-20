@@ -194,6 +194,7 @@ export function collectThreadNotificationEvents(input: {
   readonly deliveredAlertKeys: Set<string>;
   readonly preferences: {
     readonly deviceNotificationsEnabled?: boolean;
+    readonly notificationsOnlyWhenNeeded?: boolean;
     readonly notificationKinds?: NotificationKinds;
   };
   readonly now: number;

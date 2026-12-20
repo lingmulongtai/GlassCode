@@ -16,6 +16,7 @@ import {
   usageThresholdNotification,
   usageThresholdNotificationIdentifier,
 } from "./notificationEvents";
+import { notificationEnabled } from "./notificationPreferences";
 
 const now = Date.parse("2026-01-02T00:00:00Z");
 const running: ThreadAlertRow = {
@@ -270,6 +271,66 @@ describe("collectThreadNotificationEvents", () => {
     });
     expect(mutedCompletion.alerts).toEqual([]);
     expect(mutedCompletion.completedEnvironmentIds).toEqual([envId]);
+
+    expect(notificationEnabled({ notificationsOnlyWhenNeeded: true }, "completion")).toBe(false);
+    expect(notificationEnabled({ notificationsOnlyWhenNeeded: true }, "failure")).toBe(true);
+    expect(notificationEnabled({ notificationsOnlyWhenNeeded: true }, "approval")).toBe(true);
+    expect(notificationEnabled({ notificationsOnlyWhenNeeded: true }, "input")).toBe(true);
+
+    const onlyNeededEnv = EnvironmentId.make("env-only-needed");
+    const questionThread: ThreadAlertRow = {
+      ...running,
+      id: ThreadId.make("thread-question"),
+      title: "Question",
+    };
+    const failedThread: ThreadAlertRow = {
+      ...running,
+      id: ThreadId.make("thread-failed"),
+      title: "Failed",
+    };
+    lastLiveThreads.set(
+      onlyNeededEnv,
+      new Map([
+        [running.id, running],
+        [questionThread.id, questionThread],
+        [failedThread.id, failedThread],
+      ]),
+    );
+    const onlyNeededBatch = collectThreadNotificationEvents({
+      sources: [
+        {
+          environmentId: onlyNeededEnv,
+          isLive: true,
+          threads: [
+            { ...running, status: "completed", updatedAt: DateTime.makeUnsafe(now) },
+            {
+              ...questionThread,
+              pendingRuntimeRequest: {
+                id: RuntimeRequestId.make("req-needed"),
+                kind: "user_input",
+                createdAt: DateTime.makeUnsafe(now),
+              },
+            },
+            {
+              ...failedThread,
+              latestRunId: RunId.make("run-failed"),
+              status: "failed",
+              updatedAt: DateTime.makeUnsafe(now),
+            },
+          ],
+          remotePushHandlesAlerts: false,
+        },
+      ],
+      lastLiveThreads,
+      deliveredAlertKeys,
+      preferences: { notificationsOnlyWhenNeeded: true },
+      now,
+    });
+    expect(onlyNeededBatch.alerts.map((alert) => [alert.threadId, alert.kind])).toEqual([
+      [questionThread.id, "input"],
+      [failedThread.id, "failure"],
+    ]);
+    expect(onlyNeededBatch.completedEnvironmentIds).toEqual([onlyNeededEnv]);
 
     const secondEnv = EnvironmentId.make("env-2");
     lastLiveThreads.set(secondEnv, new Map([[running.id, running]]));

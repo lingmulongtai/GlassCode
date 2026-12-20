@@ -71,7 +71,7 @@ export function SettingsProviderRow(props: {
         <Pressable
           className="min-w-0 flex-1 active:opacity-70"
           accessibilityRole="button"
-          accessibilityLabel={gt("Manage {provider}", { provider: props.label })}
+          accessibilityLabel={gt`Manage ${{ provider: props.label }}`}
           accessibilityHint={props.description}
           onPress={props.onPress}
         >
@@ -80,6 +80,9 @@ export function SettingsProviderRow(props: {
       ) : (
         summary
       )}
+      {props.onPress && props.toggle ? (
+        <View className="h-6 w-px bg-icon-muted opacity-60" />
+      ) : null}
       {props.toggle ? (
         <ThemedSwitch
           accessibilityLabel={props.toggle.accessibilityLabel}
@@ -89,7 +92,7 @@ export function SettingsProviderRow(props: {
           value={props.toggle.value}
         />
       ) : null}
-      {props.onPress ? (
+      {props.onPress && !props.toggle ? (
         <Pressable
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"

@@ -47,9 +47,9 @@ export function SettingsModelPickerSheet(props: {
   return (
     <PullRequestSearchSheet
       title={props.title}
-      placeholder={gt("Search models")}
+      placeholder={gt`Search models`}
       closeAccessibilityLabel={props.closeAccessibilityLabel}
-      clearAccessibilityLabel={gt("Clear search")}
+      clearAccessibilityLabel={gt`Clear search`}
       query={query}
       onQueryChange={setQuery}
       glassBackdrop
@@ -91,8 +91,8 @@ export function SettingsModelPickerSheet(props: {
             </ListSection>
           ) : (
             <EmptyState
-              title={needle ? gt("No models match") : gt("No available models")}
-              detail={needle ? gt("Try another model or provider name.") : props.emptyDetail}
+              title={needle ? gt`No models match` : gt`No available models`}
+              detail={needle ? gt`Try another model or provider name.` : props.emptyDetail}
             />
           )}
         </NativeScrollView>

@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
@@ -20,23 +20,23 @@ import { WorkingSectionSettings } from "./ThreadSettingsSections";
 
 const GROUPING_OPTIONS: ReadonlyArray<{
   readonly mode: SidebarProjectGroupingMode;
-  readonly label: string;
-  readonly description: string;
+  readonly label: string | Msg;
+  readonly description: string | Msg;
 }> = [
   {
     mode: "repository",
-    label: msg("Group by repository"),
-    description: msg("Matching repositories appear as one project."),
+    label: msg`Group by repository`,
+    description: msg`Matching repositories appear as one project.`,
   },
   {
     mode: "repository_path",
-    label: msg("Group by repository path"),
-    description: msg("Keep monorepo paths separate."),
+    label: msg`Group by repository path`,
+    description: msg`Keep monorepo paths separate.`,
   },
   {
     mode: "separate",
-    label: msg("Keep separate"),
-    description: msg("Show every workspace as its own project."),
+    label: msg`Keep separate`,
+    description: msg`Show every workspace as its own project.`,
   },
 ];
 
@@ -52,7 +52,7 @@ export function SettingsProjectGroupingRouteScreen() {
     : null;
 
   return (
-    <SettingsScreen title={gt("General")}>
+    <SettingsScreen title={gt`General`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -62,7 +62,7 @@ export function SettingsProjectGroupingRouteScreen() {
       >
         <LanguageSettingsSection />
         <WorkspaceNavigationSettingsSection />
-        <SettingsSection title={gt("Project grouping")}>
+        <SettingsSection title={gt`Project grouping`}>
           {GROUPING_OPTIONS.map((option, index) => (
             <SettingsChoiceRow
               key={option.mode}

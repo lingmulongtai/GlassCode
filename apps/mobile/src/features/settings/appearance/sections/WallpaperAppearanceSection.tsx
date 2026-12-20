@@ -33,14 +33,14 @@ export function WallpaperAppearanceSection() {
 
   const statusText =
     wallpaper.status === "updating"
-      ? gt("Updating daily photo…")
+      ? gt`Updating daily photo…`
       : wallpaper.status === "offline"
-        ? gt("Offline: showing cached wallpaper or ambient gradient.")
+        ? gt`Offline: showing cached wallpaper or ambient gradient.`
         : wallpaper.status === "api-unavailable"
-          ? gt("Unsplash Editorial API unavailable: check your access key.")
+          ? gt`Unsplash Editorial API unavailable: check your access key.`
           : wallpaper.hasAccessKey
-            ? gt("Daily Editorial photography via personal Unsplash API key.")
-            : gt("Curated six-photo daily rotation (no API key required).");
+            ? gt`Daily Editorial photography via personal Unsplash API key.`
+            : gt`Curated six-photo daily rotation (no API key required).`;
 
   const handleToggle = (enabled: boolean) => {
     setSaving(true);
@@ -75,16 +75,14 @@ export function WallpaperAppearanceSection() {
 
   return (
     <SettingsSection
-      title={gt("Daily wallpaper")}
-      footer={gt(
-        "Refracts live behind frosted Liquid Glass cards, pinned headers, and the floating navigation bar.",
-      )}
+      title={gt`Daily wallpaper`}
+      footer={gt`Refracts live behind frosted Liquid Glass cards, pinned headers, and the floating navigation bar.`}
     >
       <SettingsSwitchRow
         disabled={!isReady || saving}
         icon="photo"
-        label={gt("Unsplash daily background")}
-        subtitle={gt("Rotate ambient photography daily behind frosted glass surfaces.")}
+        label={gt`Unsplash daily background`}
+        subtitle={gt`Rotate ambient photography daily behind frosted glass surfaces.`}
         value={wallpaper.enabled}
         onValueChange={handleToggle}
       />
@@ -101,15 +99,13 @@ export function WallpaperAppearanceSection() {
         </Text>
         {wallpaper.day ? (
           <Text textRole="micro" className="text-foreground-muted">
-            {gt("Selected day: {day}", { day: wallpaper.day })}
+            {gt`Selected day: ${{ day: wallpaper.day }}`}
           </Text>
         ) : null}
         {wallpaper.photo ? (
           <Button
             tone="text"
-            label={gt("Photo by {photographer} on Unsplash", {
-              photographer: wallpaper.photo.photographer,
-            })}
+            label={gt`Photo by ${{ photographer: wallpaper.photo.photographer }} on Unsplash`}
             onPress={() => {
               const url = buildUnsplashAttributionUrl(wallpaper.photo!.profileUrl);
               if (url) void tryOpenExternalUrl(url);
@@ -119,23 +115,21 @@ export function WallpaperAppearanceSection() {
         <View className="flex-row flex-wrap items-center gap-2 pt-1">
           <Button
             tone="secondary"
-            label={gt("Change photo")}
+            label={gt`Change photo`}
             disabled={!wallpaper.enabled || saving || wallpaper.status === "updating"}
             loading={wallpaper.status === "updating"}
             onPress={handleRefresh}
           />
           <Button
             tone="text"
-            label={showApi ? gt("Hide API settings") : gt("Unsplash API key")}
+            label={showApi ? gt`Hide API settings` : gt`Unsplash API key`}
             onPress={() => setShowApi((previous) => !previous)}
           />
         </View>
         {showApi ? (
           <View className="gap-3 rounded-2xl border border-border bg-subtle p-3">
             <Text textRole="caption" className="text-foreground-muted">
-              {gt(
-                "Optional personal Unsplash Editorial Access Key. Stored encrypted on this device and never read back into the UI.",
-              )}
+              {gt`Optional personal Unsplash Editorial Access Key. Stored encrypted on this device and never read back into the UI.`}
             </Text>
             <TextInput
               value={accessKey}
@@ -143,7 +137,7 @@ export function WallpaperAppearanceSection() {
                 setAccessKey(value);
                 setKeyError(false);
               }}
-              placeholder={gt("Paste Unsplash Access Key")}
+              placeholder={gt`Paste Unsplash Access Key`}
               placeholderTextColor={colors["--color-placeholder"]}
               secureTextEntry
               autoCapitalize="none"
@@ -163,20 +157,20 @@ export function WallpaperAppearanceSection() {
             />
             {keyError ? (
               <Text textRole="caption" className="text-danger-foreground">
-                {gt("Key must be 16–128 alphanumeric, underscore, or hyphen characters.")}
+                {gt`Key must be 16–128 alphanumeric, underscore, or hyphen characters.`}
               </Text>
             ) : null}
             <View className="flex-row flex-wrap items-center gap-2">
               <Button
                 tone="primary"
-                label={gt("Save key")}
+                label={gt`Save key`}
                 disabled={saving || accessKey.trim().length === 0}
                 onPress={handleSaveKey}
               />
               {wallpaper.hasAccessKey ? (
                 <Button
                   tone="text"
-                  label={gt("Remove key")}
+                  label={gt`Remove key`}
                   disabled={saving}
                   onPress={handleRemoveKey}
                 />
@@ -187,11 +181,10 @@ export function WallpaperAppearanceSection() {
       </View>
       <SettingsRow
         icon="flask"
-        label={gt("Wallpaper themes & schedule")}
-        value={gt("{theme} · {interval}", {
-          theme: m(WALLPAPER_THEME_META[wallpaper.theme].label),
+        label={gt`Wallpaper themes & schedule`}
+        value={gt`${{ theme: m(WALLPAPER_THEME_META[wallpaper.theme].label) }} · ${{
           interval: m(WALLPAPER_INTERVAL_META[wallpaper.updateInterval].label),
-        })}
+        }}`}
         target="SettingsLabs"
       />
     </SettingsSection>

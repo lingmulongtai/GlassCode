@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { memo, useId, useState } from "react";
 import { Platform, Pressable, TextInput, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
@@ -19,11 +19,11 @@ import type { MessageResolver } from "../../../../i18n/messages";
 import { cn } from "../../../../lib/cn";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
-const THEME_NAMES: Readonly<Record<string, string>> = {
-  grove: msg("Grove", { $context: "color theme name" }),
-  ocean: msg("Ocean", { $context: "color theme name" }),
-  ember: msg("Ember", { $context: "color theme name" }),
-  iris: msg("Iris", { $context: "color theme name" }),
+const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
+  grove: msg({ context: "color theme name" })`Grove`,
+  ocean: msg({ context: "color theme name" })`Ocean`,
+  ember: msg({ context: "color theme name" })`Ember`,
+  iris: msg({ context: "color theme name" })`Iris`,
 };
 
 function themeName(
@@ -127,7 +127,7 @@ function ThemeCard(props: {
   const gt = useGT();
   return (
     <Pressable
-      accessibilityLabel={gt("{theme} theme", { theme: props.label })}
+      accessibilityLabel={gt`${{ theme: props.label }} theme`}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled, selected: props.selected }}
       className={cn(
@@ -183,15 +183,15 @@ function SectionLabel({ children }: { readonly children: string }) {
   );
 }
 
-const ACCENT_PRESET_LABELS: Readonly<Record<string, string>> = {
-  blue: msg("Blue", { $context: "accent color name" }),
-  cyan: msg("Cyan", { $context: "accent color name" }),
-  teal: msg("Teal", { $context: "accent color name" }),
-  emerald: msg("Emerald", { $context: "accent color name" }),
-  violet: msg("Violet", { $context: "accent color name" }),
-  pink: msg("Pink", { $context: "accent color name" }),
-  rose: msg("Rose", { $context: "accent color name" }),
-  amber: msg("Amber", { $context: "accent color name" }),
+const ACCENT_PRESET_LABELS: Readonly<Record<string, string | Msg>> = {
+  blue: msg({ context: "accent color name" })`Blue`,
+  cyan: msg({ context: "accent color name" })`Cyan`,
+  teal: msg({ context: "accent color name" })`Teal`,
+  emerald: msg({ context: "accent color name" })`Emerald`,
+  violet: msg({ context: "accent color name" })`Violet`,
+  pink: msg({ context: "accent color name" })`Pink`,
+  rose: msg({ context: "accent color name" })`Rose`,
+  amber: msg({ context: "accent color name" })`Amber`,
 };
 
 function swatchCheckTint(hex: string): "#FFFFFF" | "#000000" {
@@ -225,7 +225,7 @@ function AccentColorSection() {
 
   return (
     <View className="gap-2.5">
-      <SectionLabel>{gt("Accent color")}</SectionLabel>
+      <SectionLabel>{gt`Accent color`}</SectionLabel>
       <GlassSurface
         tuningGroup="containers"
         backdropChannel="wallpaper"
@@ -245,7 +245,7 @@ function AccentColorSection() {
             return (
               <Pressable
                 key={preset.id}
-                accessibilityLabel={gt("{color} accent color", { color: label })}
+                accessibilityLabel={gt`${{ color: label }} accent color`}
                 accessibilityRole="button"
                 accessibilityState={{ selected, disabled: !isReady }}
                 disabled={!isReady}
@@ -296,7 +296,7 @@ function AccentColorSection() {
             onSubmitEditing={() => {
               if (canApplyDraft) setAccentColor(normalizedDraft);
             }}
-            placeholder={gt("#38BDF8 (custom hex)")}
+            placeholder={gt`#38BDF8 (custom hex)`}
             placeholderTextColor={isDark ? "rgba(255, 255, 255, 0.45)" : "rgba(0, 0, 0, 0.45)"}
             autoCapitalize="characters"
             autoCorrect={false}
@@ -318,7 +318,7 @@ function AccentColorSection() {
           <Button
             tone="primary"
             size="compact"
-            label={gt("Apply")}
+            label={gt`Apply`}
             disabled={!canApplyDraft}
             onPress={() => {
               if (normalizedDraft) setAccentColor(normalizedDraft);
@@ -328,7 +328,7 @@ function AccentColorSection() {
             <Button
               tone="secondary"
               size="compact"
-              label={gt("Reset")}
+              label={gt`Reset`}
               disabled={!isReady}
               onPress={() => setAccentColor(null)}
             />
@@ -351,7 +351,7 @@ export function ThemeAppearanceSection() {
 
       {Platform.OS === "android" ? null : (
         <View className="gap-3">
-          <SectionLabel>{gt("Themes")}</SectionLabel>
+          <SectionLabel>{gt`Themes`}</SectionLabel>
           <View className="flex-row flex-wrap gap-3">
             {MOBILE_THEME_OPTIONS.filter(
               (theme) => theme.id !== "material-you" || systemColorsAvailable,

@@ -670,7 +670,7 @@ export function AndroidSplitSettingsOverlay(props: { readonly navigationRailWidt
       {showSettingsDivider ? (
         <WorkspacePaneDivider
           testID="settings-sidebar-divider"
-          accessibilityLabel={gt("Resize settings sidebar")}
+          accessibilityLabel={gt`Resize settings sidebar`}
           currentWidth={targetSidebarWidth}
           renderedWidth={renderedSettingsSidebarWidth}
           bounds={sidebarResizeBounds}
@@ -684,7 +684,12 @@ export function AndroidSplitSettingsOverlay(props: { readonly navigationRailWidt
         {split && (detailEntries.length > 0 || emptyDetail) ? (
           <SplitHeaderAdjacentSidebarContext value>
             <View className="flex-1">
-              <WorkspaceAppBarScope enabled>
+              <WorkspaceAppBarScope
+                enabled={
+                  emptyDetail ||
+                  usesStationaryCompactWorkspaceHeader(settingsStack.visibleRouteName)
+                }
+              >
                 {emptyDetail ? (
                   <NavigationRouteContext value={route}>
                     <SettingsScreen title="" workspaceRoot>

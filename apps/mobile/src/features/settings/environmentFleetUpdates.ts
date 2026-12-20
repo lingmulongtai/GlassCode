@@ -26,7 +26,7 @@ import {
 import { cliReleaseChannelOf, type CliReleaseChannel } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { msg, part, plural } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -466,7 +466,7 @@ async function fetchChannelLatestRelease(
 
   const timeoutId = setTimeout(() => {
     timedOut = true;
-    controller.abort(new Error(m(msg("Checking for updates timed out. Try again."))));
+    controller.abort(new Error(m(msg`Checking for updates timed out. Try again.`)));
   }, FLEET_RELEASE_CHECK_TIMEOUT_MS);
 
   try {
@@ -478,7 +478,7 @@ async function fetchChannelLatestRelease(
     };
   } catch (error) {
     if (timedOut) {
-      throw new Error(m(msg("Checking for updates timed out. Try again.")), { cause: error });
+      throw new Error(m(msg`Checking for updates timed out. Try again.`), { cause: error });
     }
     throw error;
   } finally {
@@ -559,7 +559,7 @@ export async function checkFleetServerReleases(
             resolvedVersions.set(env.environmentId, descriptor.serverVersion);
           }
         } catch (error) {
-          const message = formatThrownError(error, m(msg("Could not check for updates.")));
+          const message = formatThrownError(error, m(msg`Could not check for updates.`));
           errors.push(env.label ? `${env.label}: ${message}` : message);
         }
       }),
@@ -612,7 +612,7 @@ export async function checkFleetServerReleases(
         latestByChannel[channel] = entry.latestVersion;
         updatedChannelEntries[channel] = entry;
       } catch (error) {
-        errors.push(formatThrownError(error, m(msg("Could not check for updates."))));
+        errors.push(formatThrownError(error, m(msg`Could not check for updates.`)));
       }
     }),
   );
@@ -623,11 +623,11 @@ export async function checkFleetServerReleases(
         const result = await target.refresh();
         if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
           const cause = squashAtomCommandFailure(result);
-          const message = formatThrownError(cause, m(msg("Could not refresh providers.")));
+          const message = formatThrownError(cause, m(msg`Could not refresh providers.`));
           errors.push(`${target.label}: ${message}`);
         }
       } catch (error) {
-        const message = formatThrownError(error, m(msg("Could not refresh providers.")));
+        const message = formatThrownError(error, m(msg`Could not refresh providers.`));
         errors.push(`${target.label}: ${message}`);
       }
     }),
@@ -764,11 +764,7 @@ async function executeFleetUpdateRun(
           if (!executors.canManageProviders(machine.environmentId)) {
             recordFailure(
               machine.environmentId,
-              resolve(
-                msg("{target}: Missing permission to update providers.", {
-                  target: itemLabel,
-                }),
-              ),
+              resolve(msg`${{ target: itemLabel }}: Missing permission to update providers.`),
             );
             break;
           }
@@ -782,17 +778,13 @@ async function executeFleetUpdateRun(
             if (isAtomCommandInterrupted(result)) {
               recordFailure(
                 machine.environmentId,
-                resolve(msg("{target}: Update was interrupted.", { target: itemLabel })),
+                resolve(msg`${{ target: itemLabel }}: Update was interrupted.`),
               );
               continue;
             }
             if (AsyncResult.isFailure(result)) {
               const cause = squashAtomCommandFailure(result);
-              const reason = formatThrownError(
-                cause,
-                resolve(msg("Provider update failed.")),
-                resolve,
-              );
+              const reason = formatThrownError(cause, resolve(msg`Provider update failed.`), resolve);
               recordFailure(machine.environmentId, `${itemLabel}: ${reason}`);
               continue;
             }
@@ -804,8 +796,8 @@ async function executeFleetUpdateRun(
               const reason =
                 updated?.updateState?.message ??
                 (status === "unchanged"
-                  ? resolve(msg("Provider still appears outdated."))
-                  : resolve(msg("Provider update failed.")));
+                  ? resolve(msg`Provider still appears outdated.`)
+                  : resolve(msg`Provider update failed.`));
               recordFailure(machine.environmentId, `${itemLabel}: ${reason}`);
               continue;
             }
@@ -813,11 +805,7 @@ async function executeFleetUpdateRun(
             updatedProvidersTotal += 1;
             updatedMachineIds.add(machine.environmentId);
           } catch (error) {
-            const reason = formatThrownError(
-              error,
-              resolve(msg("Provider update failed.")),
-              resolve,
-            );
+            const reason = formatThrownError(error, resolve(msg`Provider update failed.`), resolve);
             recordFailure(machine.environmentId, `${itemLabel}: ${reason}`);
           }
         }
@@ -869,9 +857,7 @@ async function executeFleetUpdateRun(
           recordFailure(
             machine.environmentId,
             resolve(
-              msg("{machine}: Missing permission to update this environment.", {
-                machine: machine.label,
-              }),
+              msg`${{ machine: machine.label }}: Missing permission to update this environment.`,
             ),
           );
         } else {
@@ -890,17 +876,11 @@ async function executeFleetUpdateRun(
             if (isAtomCommandInterrupted(result)) {
               recordFailure(
                 machine.environmentId,
-                resolve(
-                  msg("{machine}: Server update was interrupted.", { machine: machine.label }),
-                ),
+                resolve(msg`${{ machine: machine.label }}: Server update was interrupted.`),
               );
             } else if (AsyncResult.isFailure(result)) {
               const cause = squashAtomCommandFailure(result);
-              const reason = formatThrownError(
-                cause,
-                resolve(msg("Server update failed.")),
-                resolve,
-              );
+              const reason = formatThrownError(cause, resolve(msg`Server update failed.`), resolve);
               recordFailure(machine.environmentId, `${machine.label}: ${reason}`);
             } else {
               serverSucceeded = true;
@@ -919,7 +899,7 @@ async function executeFleetUpdateRun(
               }
             }
           } catch (error) {
-            const reason = formatThrownError(error, resolve(msg("Server update failed.")), resolve);
+            const reason = formatThrownError(error, resolve(msg`Server update failed.`), resolve);
             recordFailure(machine.environmentId, `${machine.label}: ${reason}`);
           }
         }
@@ -997,30 +977,47 @@ export function formatFleetUpdateResultHeadline(
   const { updatedServers, updatedProviders, failures } = result;
   if (updatedServers > 0 && updatedProviders > 0) {
     return resolve(
-      msg(
-        "Updated {servers, plural, one {{servers} server} other {{servers} servers}} and {agents, plural, one {{agents} agent} other {{agents} agents}}.",
-        { servers: updatedServers, agents: updatedProviders },
-      ),
+      msg`Updated ${plural(
+        { servers: updatedServers },
+        {
+          one: part`${{ servers: updatedServers }} server`,
+          other: part`${{ servers: updatedServers }} servers`,
+        },
+      )} and ${plural(
+        { agents: updatedProviders },
+        {
+          one: part`${{ agents: updatedProviders }} agent`,
+          other: part`${{ agents: updatedProviders }} agents`,
+        },
+      )}.`,
     );
   }
   if (updatedServers > 0) {
     return resolve(
-      msg("Updated {servers, plural, one {{servers} server} other {{servers} servers}}.", {
-        servers: updatedServers,
-      }),
+      msg`Updated ${plural(
+        { servers: updatedServers },
+        {
+          one: part`${{ servers: updatedServers }} server`,
+          other: part`${{ servers: updatedServers }} servers`,
+        },
+      )}.`,
     );
   }
   if (updatedProviders > 0) {
     return resolve(
-      msg("Updated {agents, plural, one {{agents} agent} other {{agents} agents}}.", {
-        agents: updatedProviders,
-      }),
+      msg`Updated ${plural(
+        { agents: updatedProviders },
+        {
+          one: part`${{ agents: updatedProviders }} agent`,
+          other: part`${{ agents: updatedProviders }} agents`,
+        },
+      )}.`,
     );
   }
   if (failures.length > 0) {
-    return resolve(msg("Update failed."));
+    return resolve(msg`Update failed.`);
   }
-  return resolve(msg("No updates were needed."));
+  return resolve(msg`No updates were needed.`);
 }
 
 export function formatFleetRunHeadline(
@@ -1033,16 +1030,16 @@ export function formatFleetRunHeadline(
     if (progress) {
       if (progress.stage === "updating-providers") {
         return progress.activeProviderName
-          ? resolve(msg("Updating {provider}…", { provider: progress.activeProviderName }))
-          : resolve(msg("Updating agents on {machine}…", { machine: progress.label }));
+          ? resolve(msg`Updating ${{ provider: progress.activeProviderName }}…`)
+          : resolve(msg`Updating agents on ${{ machine: progress.label }}…`);
       }
-      return resolve(msg("Updating {machine}…", { machine: progress.label }));
+      return resolve(msg`Updating ${{ machine: progress.label }}…`);
     }
   }
   if (state.runStage === "providers") {
-    return resolve(msg("Updating agents…"));
+    return resolve(msg`Updating agents…`);
   }
-  return resolve(msg("Updating environments…"));
+  return resolve(msg`Updating environments…`);
 }
 
 export function formatMachineRunStageLabel(
@@ -1052,32 +1049,29 @@ export function formatMachineRunStageLabel(
 ): string {
   switch (progress.stage) {
     case "queued":
-      return resolve(msg("Waiting…"));
+      return resolve(msg`Waiting…`);
     case "updating-providers":
       return progress.activeProviderName
-        ? resolve(msg("Updating {provider}…", { provider: progress.activeProviderName }))
-        : resolve(msg("Updating agents…"));
+        ? resolve(msg`Updating ${{ provider: progress.activeProviderName }}…`)
+        : resolve(msg`Updating agents…`);
     case "updating-server":
       if (liveServerStage === "resuming") {
-        return resolve(msg("Restarting and reconnecting…"));
+        return resolve(msg`Restarting and reconnecting…`);
       }
       if (liveServerStage === "installing") {
-        return resolve(msg("Installing update…"));
+        return resolve(msg`Installing update…`);
       }
       if (liveServerStage === "downloading") {
-        return resolve(msg("Downloading update…"));
+        return resolve(msg`Downloading update…`);
       }
       return progress.targetServerVersion
         ? resolve(
-            msg("Updating {product} to {version}…", {
-              product: "T3 Code",
-              version: progress.targetServerVersion,
-            }),
+            msg`Updating ${{ product: "T3 Code" }} to ${{ version: progress.targetServerVersion }}…`,
           )
-        : resolve(msg("Updating {product}…", { product: "T3 Code" }));
+        : resolve(msg`Updating ${{ product: "T3 Code" }}…`);
     case "done":
-      return resolve(msg("Updated"));
+      return resolve(msg`Updated`);
     case "failed":
-      return progress.failures[0] ?? resolve(msg("Update failed"));
+      return progress.failures[0] ?? resolve(msg`Update failed`);
   }
 }

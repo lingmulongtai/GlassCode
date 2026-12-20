@@ -45,18 +45,16 @@ export function SettingsVoiceCleanupModelRouteScreen({
 
   return (
     <SettingsModelPickerSheet
-      title={gt("Cleanup model")}
-      closeAccessibilityLabel={gt("Close cleanup models")}
+      title={gt`Cleanup model`}
+      closeAccessibilityLabel={gt`Close cleanup models`}
       models={models}
       selected={chosen}
       defaultOption={{
-        label: gt("Same as text generation"),
+        label: gt`Same as text generation`,
         ...(defaultLabel ? { description: defaultLabel } : {}),
-        footer: gt(
-          "Pick a model with quota left; cleanup fails while the chosen model is rate limited.",
-        ),
+        footer: gt`Pick a model with quota left; cleanup fails while the chosen model is rate limited.`,
       }}
-      emptyDetail={gt("Connect a provider on this environment first.")}
+      emptyDetail={gt`Connect a provider on this environment first.`}
       onSelect={choose}
     />
   );
@@ -74,7 +72,7 @@ export function VoiceCleanupModelRow(props: { readonly environmentId: Environmen
     )?.label ?? effective.model;
   return (
     <ListRow
-      label={gt("Cleanup model")}
+      label={gt`Cleanup model`}
       description={label}
       onPress={() =>
         navigation.navigate("SettingsVoiceCleanupModel", { environmentId: props.environmentId })

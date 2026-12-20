@@ -180,7 +180,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
   };
 
   const appAccentHex = themeVariables?.["--color-primary"] ?? "#6E9BFF";
-  const screenTitle = config.kind === "usage" ? gt("Usage") : gt("Agents");
+  const screenTitle = config.kind === "usage" ? gt`Usage` : gt`Agents`;
 
   const availableEnvironments = (() => {
     const map = new Map<string, string>();
@@ -227,10 +227,10 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
   const stylePresets: ReadonlyArray<{ readonly value: WidgetStylePreset; readonly label: string }> =
     [
-      { value: "liquidGlass", label: gt("Liquid Glass") },
-      { value: "solid", label: gt("Solid") },
-      { value: "transparent", label: gt("Transparent") },
-      { value: "oneUi", label: gt("Match One UI") },
+      { value: "liquidGlass", label: gt`Liquid Glass` },
+      { value: "solid", label: gt`Solid` },
+      { value: "transparent", label: gt`Transparent` },
+      { value: "oneUi", label: gt`Match One UI` },
     ];
 
   return (
@@ -239,7 +239,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
       trailing={
         fromConfigure ? (
           <Button
-            label={gt("Done")}
+            label={gt`Done`}
             tone="primary"
             size="compact"
             onPress={() => {
@@ -273,16 +273,16 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
         />
 
         <SettingsSection
-          title={gt("Style & shape")}
+          title={gt`Style & shape`}
           footer={
             appWidgetId > 0
-              ? gt("Changes apply immediately to this widget instance.")
-              : gt("Preview mode: place a widget on your home screen to save per-instance styles.")
+              ? gt`Changes apply immediately to this widget instance.`
+              : gt`Preview mode: place a widget on your home screen to save per-instance styles.`
           }
         >
           <View className="gap-3 p-4">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-              {gt("Preset")}
+              {gt`Preset`}
             </Text>
             <View className="flex-row flex-wrap gap-2">
               {stylePresets.map((preset) => (
@@ -303,15 +303,15 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
           <View className="gap-2 px-4 pb-4">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-              {gt("Color mode")}
+              {gt`Color mode`}
             </Text>
             <SegmentedControl<WidgetColorScheme>
               variant="card"
               selected={config.look.colorScheme}
               options={[
-                { value: "auto", label: gt("Auto") },
-                { value: "dark", label: gt("Dark") },
-                { value: "light", label: gt("Light") },
+                { value: "auto", label: gt`Auto` },
+                { value: "dark", label: gt`Dark` },
+                { value: "light", label: gt`Light` },
               ]}
               onSelect={(colorScheme) =>
                 updateConfig((current) => ({ ...current, look: { ...current.look, colorScheme } }))
@@ -321,15 +321,15 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
           <View className="gap-2 px-4 pb-4">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-              {gt("Corner shape")}
+              {gt`Corner shape`}
             </Text>
             <SegmentedControl<WidgetCornerMode>
               variant="card"
               selected={config.look.cornerMode}
               options={[
-                { value: "launcher", label: gt("Launcher") },
-                { value: "custom", label: gt("Custom") },
-                { value: "square", label: gt("Square") },
+                { value: "launcher", label: gt`Launcher` },
+                { value: "custom", label: gt`Custom` },
+                { value: "square", label: gt`Square` },
               ]}
               onSelect={(cornerMode) =>
                 updateConfig((current) => ({ ...current, look: { ...current.look, cornerMode } }))
@@ -340,7 +340,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
           {config.look.cornerMode === "custom" ? (
             <SliderRow
               icon="square.grid.2x2"
-              label={gt("Corner radius")}
+              label={gt`Corner radius`}
               value={config.look.cornerRadiusDp}
               min={WIDGET_CORNER_RADIUS_MIN}
               max={WIDGET_CORNER_RADIUS_MAX}
@@ -357,7 +357,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
           <SettingsSwitchRow
             icon="eye"
-            label={gt("Show header & logo")}
+            label={gt`Show header & logo`}
             value={config.look.showHeader}
             onValueChange={(showHeader) =>
               updateConfig((current) => ({ ...current, look: { ...current.look, showHeader } }))
@@ -365,7 +365,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
           />
           <SettingsSwitchRow
             icon="circle.dashed"
-            label={gt("Glass border")}
+            label={gt`Glass border`}
             value={config.look.showBorder}
             onValueChange={(showBorder) =>
               updateConfig((current) => ({ ...current, look: { ...current.look, showBorder } }))
@@ -373,19 +373,19 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
           />
         </SettingsSection>
 
-        <SettingsSection title={gt("Background & colors")}>
+        <SettingsSection title={gt`Background & colors`}>
           <View className="gap-2 p-4">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-              {gt("Background")}
+              {gt`Background`}
             </Text>
             <SegmentedControl<WidgetBackgroundMode>
               variant="card"
               selected={config.look.backgroundMode}
               options={[
-                { value: "appTheme", label: gt("App") },
-                { value: "dynamic", label: gt("Dynamic") },
-                { value: "solid", label: gt("Solid") },
-                { value: "wallpaperTint", label: gt("Wallpaper") },
+                { value: "appTheme", label: gt`App` },
+                { value: "dynamic", label: gt`Dynamic` },
+                { value: "solid", label: gt`Solid` },
+                { value: "wallpaperTint", label: gt`Wallpaper` },
               ]}
               onSelect={(backgroundMode) =>
                 updateConfig((current) => ({
@@ -411,7 +411,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
           <SliderRow
             icon="photo"
-            label={gt("Background opacity")}
+            label={gt`Background opacity`}
             value={config.look.backgroundOpacity}
             min={WIDGET_OPACITY_MIN}
             max={WIDGET_OPACITY_MAX}
@@ -427,14 +427,14 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
           <View className="gap-2 px-4 pb-3">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-              {gt("Text color")}
+              {gt`Text color`}
             </Text>
             <SegmentedControl<WidgetColorMode>
               variant="card"
               selected={config.look.textColorMode}
               options={[
-                { value: "auto", label: gt("Auto") },
-                { value: "custom", label: gt("Custom") },
+                { value: "auto", label: gt`Auto` },
+                { value: "custom", label: gt`Custom` },
               ]}
               onSelect={(textColorMode) =>
                 updateConfig((current) => ({
@@ -457,15 +457,15 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
           <View className="gap-2 px-4 pb-3">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-              {gt("Accent color")}
+              {gt`Accent color`}
             </Text>
             <SegmentedControl<WidgetAccentColorMode>
               variant="card"
               selected={config.look.accentColorMode}
               options={[
-                { value: "app", label: gt("App") },
-                { value: "dynamic", label: gt("Dynamic") },
-                { value: "custom", label: gt("Custom") },
+                { value: "app", label: gt`App` },
+                { value: "dynamic", label: gt`Dynamic` },
+                { value: "custom", label: gt`Custom` },
               ]}
               onSelect={(accentColorMode) =>
                 updateConfig((current) => ({
@@ -487,10 +487,10 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
           ) : null}
         </SettingsSection>
 
-        <SettingsSection title={gt("Typography & density")}>
+        <SettingsSection title={gt`Typography & density`}>
           <SliderRow
             icon="textformat.size"
-            label={gt("Font scale")}
+            label={gt`Font scale`}
             value={config.look.fontScale}
             min={WIDGET_FONT_SCALE_MIN}
             max={WIDGET_FONT_SCALE_MAX}
@@ -505,14 +505,14 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
           />
           <View className="gap-2 px-4 pb-4">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-              {gt("Density")}
+              {gt`Density`}
             </Text>
             <SegmentedControl<WidgetDensity>
               variant="card"
               selected={config.look.density}
               options={[
-                { value: "compact", label: gt("Compact") },
-                { value: "regular", label: gt("Regular") },
+                { value: "compact", label: gt`Compact` },
+                { value: "regular", label: gt`Regular` },
               ]}
               onSelect={(density) =>
                 updateConfig((current) => ({ ...current, look: { ...current.look, density } }))
@@ -522,16 +522,16 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
         </SettingsSection>
 
         {config.kind === "agents" ? (
-          <SettingsSection title={gt("Agents content")}>
+          <SettingsSection title={gt`Agents content`}>
             {availableEnvironments.length > 0 ? (
               <View className="gap-2 p-4">
                 <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                  {gt("Environments")}
+                  {gt`Environments`}
                 </Text>
                 <View className="flex-row flex-wrap gap-2">
                   <Chip
                     size="small"
-                    label={gt("All")}
+                    label={gt`All`}
                     selected={config.agents.environmentIds.length === 0}
                     onPress={() =>
                       updateConfig((current) => ({
@@ -564,12 +564,12 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
             {availableProjects.length > 0 ? (
               <View className="gap-2 px-4 pb-4">
                 <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                  {gt("Projects")}
+                  {gt`Projects`}
                 </Text>
                 <View className="flex-row flex-wrap gap-2">
                   <Chip
                     size="small"
-                    label={gt("All")}
+                    label={gt`All`}
                     selected={config.agents.projectKeys.length === 0}
                     onPress={() =>
                       updateConfig((current) => ({
@@ -601,7 +601,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
             <SettingsSwitchRow
               icon="bolt.circle"
-              label={gt("Working")}
+              label={gt`Working`}
               value={config.agents.states.working}
               onValueChange={(working) =>
                 updateConfig((current) => ({
@@ -615,7 +615,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
             />
             <SettingsSwitchRow
               icon="exclamationmark.shield"
-              label={gt("Waiting for approval")}
+              label={gt`Waiting for approval`}
               value={config.agents.states.waiting}
               onValueChange={(waiting) =>
                 updateConfig((current) => ({
@@ -629,7 +629,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
             />
             <SettingsSwitchRow
               icon="questionmark.bubble"
-              label={gt("Needs input")}
+              label={gt`Needs input`}
               value={config.agents.states.needsInput}
               onValueChange={(needsInput) =>
                 updateConfig((current) => ({
@@ -643,7 +643,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
             />
             <SettingsSwitchRow
               icon="checkmark.circle"
-              label={gt("Done")}
+              label={gt`Done`}
               value={config.agents.states.done}
               onValueChange={(done) =>
                 updateConfig((current) => ({
@@ -657,7 +657,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
             />
             <SettingsSwitchRow
               icon="exclamationmark.triangle"
-              label={gt("Errors")}
+              label={gt`Errors`}
               value={config.agents.states.error}
               onValueChange={(error) =>
                 updateConfig((current) => ({
@@ -672,7 +672,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
             <SliderRow
               icon="list.number"
-              label={gt("Max rows")}
+              label={gt`Max rows`}
               value={config.agents.maxRows}
               min={WIDGET_MAX_ROWS_MIN}
               max={WIDGET_MAX_ROWS_MAX}
@@ -685,15 +685,15 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
             <View className="gap-2 px-4 pb-4">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("Sort order")}
+                {gt`Sort order`}
               </Text>
               <SegmentedControl<AgentWidgetSortOrder>
                 variant="card"
                 selected={config.agents.sortOrder}
                 options={[
-                  { value: "priority", label: gt("Priority") },
-                  { value: "recent", label: gt("Recent") },
-                  { value: "project", label: gt("Project") },
+                  { value: "priority", label: gt`Priority` },
+                  { value: "recent", label: gt`Recent` },
+                  { value: "project", label: gt`Project` },
                 ]}
                 onSelect={(sortOrder) =>
                   updateConfig((current) => ({
@@ -706,7 +706,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
             <SettingsSwitchRow
               icon="robot"
-              label={gt("Show model & provider")}
+              label={gt`Show model & provider`}
               value={config.agents.showModelProvider}
               onValueChange={(showModelProvider) =>
                 updateConfig((current) => ({
@@ -717,7 +717,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
             />
             <SettingsSwitchRow
               icon="clock"
-              label={gt("Show elapsed time")}
+              label={gt`Show elapsed time`}
               value={config.agents.showElapsedTime}
               onValueChange={(showElapsedTime) =>
                 updateConfig((current) => ({
@@ -729,14 +729,14 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
             <View className="gap-2 px-4 pb-4">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("Tap action")}
+                {gt`Tap action`}
               </Text>
               <SegmentedControl<AgentWidgetTapAction>
                 variant="card"
                 selected={config.agents.tapAction}
                 options={[
-                  { value: "openThread", label: gt("Open thread") },
-                  { value: "openApp", label: gt("Open app") },
+                  { value: "openThread", label: gt`Open thread` },
+                  { value: "openApp", label: gt`Open app` },
                 ]}
                 onSelect={(tapAction) =>
                   updateConfig((current) => ({
@@ -748,15 +748,15 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
             </View>
           </SettingsSection>
         ) : (
-          <SettingsSection title={gt("Usage content")}>
+          <SettingsSection title={gt`Usage content`}>
             <View className="gap-2 p-4">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("Providers")}
+                {gt`Providers`}
               </Text>
               <View className="flex-row flex-wrap gap-2">
                 <Chip
                   size="small"
-                  label={gt("All")}
+                  label={gt`All`}
                   selected={config.usage.providerIds.length === 0}
                   onPress={() =>
                     updateConfig((current) => ({
@@ -787,15 +787,15 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
             <View className="gap-2 px-4 pb-4">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("Limits")}
+                {gt`Limits`}
               </Text>
               <SegmentedControl<UsageWidgetLimitKinds>
                 variant="card"
                 selected={config.usage.limitKinds}
                 options={[
-                  { value: "both", label: gt("Both") },
-                  { value: "session", label: gt("Session") },
-                  { value: "weekly", label: gt("Weekly") },
+                  { value: "both", label: gt`Both` },
+                  { value: "session", label: gt`Session` },
+                  { value: "weekly", label: gt`Weekly` },
                 ]}
                 onSelect={(limitKinds) =>
                   updateConfig((current) => ({
@@ -808,16 +808,16 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
             <View className="gap-2 px-4 pb-4">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("Display style")}
+                {gt`Display style`}
               </Text>
               <SegmentedControl<UsageWidgetDisplayStyle>
                 variant="card"
                 selected={config.usage.displayStyle}
                 options={[
-                  { value: "bars", label: gt("Bars") },
-                  { value: "rings", label: gt("Rings") },
-                  { value: "numbers", label: gt("Numbers") },
-                  { value: "compact", label: gt("Compact") },
+                  { value: "bars", label: gt`Bars` },
+                  { value: "rings", label: gt`Rings` },
+                  { value: "numbers", label: gt`Numbers` },
+                  { value: "compact", label: gt`Compact` },
                 ]}
                 onSelect={(displayStyle) =>
                   updateConfig((current) => ({
@@ -830,14 +830,14 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
             <View className="gap-2 px-4 pb-4">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("Percentage mode")}
+                {gt`Percentage mode`}
               </Text>
               <SegmentedControl<UsageWidgetValueMode>
                 variant="card"
                 selected={config.usage.valueMode}
                 options={[
-                  { value: "remaining", label: gt("Remaining") },
-                  { value: "used", label: gt("Used") },
+                  { value: "remaining", label: gt`Remaining` },
+                  { value: "used", label: gt`Used` },
                 ]}
                 onSelect={(valueMode) =>
                   updateConfig((current) => ({
@@ -850,7 +850,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
             <SettingsSwitchRow
               icon="clock"
-              label={gt("Show reset time")}
+              label={gt`Show reset time`}
               value={config.usage.showResetTime}
               onValueChange={(showResetTime) =>
                 updateConfig((current) => ({
@@ -864,7 +864,7 @@ export function SettingsWidgetConfigRouteScreen({ route }: WidgetConfigScreenPro
 
         <View className="pt-1">
           <Button
-            label={gt("Reset to defaults")}
+            label={gt`Reset to defaults`}
             icon="arrow.uturn.backward"
             tone="secondary"
             fullWidth

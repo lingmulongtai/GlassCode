@@ -55,25 +55,25 @@ export function SettingsDevGlassRouteScreen() {
 
   const groupLabels: ReadonlyArray<{ readonly value: GlassSurfaceGroup; readonly label: string }> =
     [
-      { value: "containers", label: gt("Cards") },
-      { value: "header", label: gt("Header") },
-      { value: "navigation", label: gt("Tab bar") },
-      { value: "controls", label: gt("Controls") },
+      { value: "containers", label: gt`Cards` },
+      { value: "header", label: gt`Header` },
+      { value: "navigation", label: gt`Tab bar` },
+      { value: "controls", label: gt`Controls` },
     ];
 
   const parameterLabels: Readonly<Record<GlassParameter, string>> = {
-    frost: gt("Frost · blur"),
-    bend: gt("Bend · strength multiplier"),
-    dispersion: gt("Dispersion · color split"),
-    rim: gt("Rim · border light"),
-    shine: gt("Edge shine"),
-    saturation: gt("Saturation"),
-    tint: gt("Tint opacity"),
-    reach: gt("Bend reach multiplier"),
+    frost: gt`Frost · blur`,
+    bend: gt`Bend · strength multiplier`,
+    dispersion: gt`Dispersion · color split`,
+    rim: gt`Rim · border light`,
+    shine: gt`Edge shine`,
+    saturation: gt`Saturation`,
+    tint: gt`Tint opacity`,
+    reach: gt`Bend reach multiplier`,
   };
 
   return (
-    <SettingsScreen title={gt("Dev glass tuning")}>
+    <SettingsScreen title={gt`Dev glass tuning`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -84,16 +84,14 @@ export function SettingsDevGlassRouteScreen() {
         <SettingsSection>
           <View className="gap-3 p-[18px]">
             <Text textRole="headline" className="font-t3-bold text-foreground">
-              {gt("Animation")}
+              {gt`Animation`}
             </Text>
             <Text textRole="body" className="text-foreground">
-              {gt(
-                "Use the app’s speed independently of Android animation settings. 0.5× is slower; 2× is faster.",
-              )}
+              {gt`Use the app’s speed independently of Android animation settings. 0.5× is slower; 2× is faster.`}
             </Text>
             <View className="flex-row items-center justify-between">
               <Text textRole="body" className="text-foreground">
-                {gt("Speed")}
+                {gt`Speed`}
               </Text>
               <Text textRole="body" className="font-t3-bold text-foreground">
                 {formatSpeed(glassSettings.animationSpeed)}
@@ -129,7 +127,7 @@ export function SettingsDevGlassRouteScreen() {
         </SettingsSection>
 
         <Text textRole="title" className="px-1 font-t3-bold text-foreground">
-          {gt("Liquid Glass")}
+          {gt`Liquid Glass`}
         </Text>
         <HorizontalScrollView
           horizontal
@@ -163,7 +161,7 @@ export function SettingsDevGlassRouteScreen() {
               {PREVIEW_SPECIMEN}
             </Text>
             <Text textRole="footnote" className="font-t3-medium text-foreground">
-              {gt("Live glass preview")}
+              {gt`Live glass preview`}
             </Text>
           </View>
         </GlassSurface>
@@ -171,9 +169,7 @@ export function SettingsDevGlassRouteScreen() {
         <SettingsSection>
           <View className="gap-3.5 p-[18px]">
             <Text textRole="body" className="text-foreground">
-              {gt(
-                "Default keeps each component’s original material. Bend and reach are multipliers, preserving pressed-only lenses. Inner panels retain their flat translucent layer.",
-              )}
+              {gt`Default keeps each component’s original material. Bend and reach are multipliers, preserving pressed-only lenses. Inner panels retain their flat translucent layer.`}
             </Text>
             {GLASS_PARAMETERS.map((parameter) => {
               const range = GLASS_PARAMETER_RANGES[parameter];
@@ -191,7 +187,7 @@ export function SettingsDevGlassRouteScreen() {
                     <Text textRole="footnote" className="font-t3-medium text-foreground">
                       {typeof override === "number"
                         ? formatParameterValue(parameter, override)
-                        : gt("Default")}
+                        : gt`Default`}
                     </Text>
                   </View>
                   <T3GlassSliderView
@@ -228,7 +224,7 @@ export function SettingsDevGlassRouteScreen() {
             })}
             <Button
               tone="secondary"
-              label={gt("Reset this group")}
+              label={gt`Reset this group`}
               disabled={!isReady}
               onPress={() => saveGlassSettings(resetGlassGroup(glassSettings, group))}
             />
@@ -237,7 +233,7 @@ export function SettingsDevGlassRouteScreen() {
 
         <Button
           tone="secondary"
-          label={gt("Reset all Dev settings")}
+          label={gt`Reset all Dev settings`}
           disabled={!isReady}
           onPress={() => saveGlassSettings(DEFAULT_GLASS_DEVELOPER_SETTINGS)}
         />

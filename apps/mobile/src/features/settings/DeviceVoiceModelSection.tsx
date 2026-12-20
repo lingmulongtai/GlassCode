@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { speechModelDownloadPercent, type SpeechRecommendationRole } from "@t3tools/shared/speech";
-import { T, useGT, useLocale, Var } from "gt-react-native";
+import { n, part, plural, T, useGT, useLocale, Var } from "gt-react-native";
 import { type ReactNode, useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 
@@ -188,7 +188,7 @@ export function useDeviceVoiceModels() {
   const startDownload = (model: OnDeviceSpeechModel) => {
     startDownloadInBackground(
       model,
-      gt("Couldn’t download speech model"),
+      gt`Couldn’t download speech model`,
       bumpDeviceModelsRevision,
     );
   };
@@ -199,11 +199,9 @@ export function useDeviceVoiceModels() {
 
   const confirmRemove = (model: OnDeviceSpeechModel) => {
     Dialog.confirm({
-      title: gt("Remove {name}?", { name: model.name }),
-      message: gt("Frees {size} of storage on this phone. You can download it again later.", {
-        size: formatBytes(model.size),
-      }),
-      confirmText: gt("Remove"),
+      title: gt`Remove ${{ name: model.name }}?`,
+      message: gt`Frees ${{ size: formatBytes(model.size) }} of storage on this phone. You can download it again later.`,
+      confirmText: gt`Remove`,
       destructive: true,
       onConfirm: () => {
         void removeOnDeviceSpeechModel(model)
@@ -215,7 +213,7 @@ export function useDeviceVoiceModels() {
           })
           .catch((error: unknown) => {
             const detail = error instanceof Error ? error.message : String(error);
-            Dialog.alert(gt("Couldn’t remove speech model"), detail);
+            Dialog.alert(gt`Couldn’t remove speech model`, detail);
           });
       },
     });
@@ -242,10 +240,10 @@ function RecommendationBadge(props: { readonly role: SpeechRecommendationRole })
   const gt = useGT();
   const label =
     props.role === "recommended"
-      ? gt("Recommended")
+      ? gt`Recommended`
       : props.role === "faster"
-        ? gt("Faster")
-        : gt("Most accurate");
+        ? gt`Faster`
+        : gt`Most accurate`;
   return (
     <View
       className={
@@ -292,17 +290,19 @@ function ModelStats(props: { readonly model: OnDeviceSpeechModel; readonly langu
       ? ([
           [
             "speed",
-            gt("~{seconds}s / 30s audio", {
-              seconds: Math.max(0.1, speedSeconds).toFixed(1),
-            }),
+            gt`~${{ seconds: Math.max(0.1, speedSeconds).toFixed(1) }}s / 30s audio`,
           ],
         ] as const)
       : []),
     [
       "languages",
-      gt("{count, plural, one {# language} other {# languages}}", {
-        count: props.model.languages.length,
-      }),
+      gt`${plural(
+        { count: props.model.languages.length },
+        {
+          one: part`${n} language`,
+          other: part`${n} languages`,
+        },
+      )}`,
     ],
     ["size", formatBytes(props.model.size)],
   ];
@@ -338,9 +338,9 @@ export function DeviceVoiceModelRow(props: {
   const percent = speechModelDownloadPercent(status.downloaded, model.size);
 
   const detail = isVerifying
-    ? gt("Verifying...")
+    ? gt`Verifying...`
     : isDownloading
-      ? gt("{percent}%", { percent })
+      ? gt`${{ percent }}%`
       : undefined;
 
   const leading = isInstalled ? (
@@ -394,15 +394,14 @@ export function DeviceVoiceModelRow(props: {
             <View className="gap-1.5 pt-1">
               <Progress
                 percent={isVerifying ? undefined : percent}
-                label={gt("Downloading {name}", { name: model.name })}
+                label={gt`Downloading ${{ name: model.name }}`}
               />
               <Text textRole="caption" className="text-foreground-muted">
                 {isVerifying
-                  ? gt("Verifying checksum · Tap to cancel")
-                  : gt("{downloaded} of {total} · Tap to cancel", {
-                      downloaded: formatBytes(status.downloaded),
+                  ? gt`Verifying checksum · Tap to cancel`
+                  : gt`${{ downloaded: formatBytes(status.downloaded) }} of ${{
                       total: formatBytes(model.size),
-                    })}
+                    }} · Tap to cancel`}
               </Text>
             </View>
           ) : null}
@@ -428,35 +427,31 @@ export function DeviceMethodSection() {
 
   const selectedStatus = selectedModel ? statusFor(selectedModel.id) : undefined;
 
-  const modelDetail = selectedModel ? selectedModel.name : gt("System default");
+  const modelDetail = selectedModel ? selectedModel.name : gt`System default`;
   const modelDescription = selectedModel
     ? selectedStatus?.state === "installed"
-      ? gt("Offline GGUF · {size}", { size: formatBytes(selectedModel.size) })
+      ? gt`Offline GGUF · ${{ size: formatBytes(selectedModel.size) }}`
       : selectedStatus?.state === "verifying"
-        ? gt("Verifying downloaded model...")
+        ? gt`Verifying downloaded model...`
         : selectedStatus?.state === "downloading"
-          ? gt("Downloading ({percent}%)", {
+          ? gt`Downloading (${{
               percent: speechModelDownloadPercent(selectedStatus.downloaded, selectedModel.size),
-            })
-          : gt("Model not downloaded ({size})", { size: formatBytes(selectedModel.size) })
-    : gt("Uses built-in speech recognition, or pick an offline GGUF model");
+            }}%)`
+          : gt`Model not downloaded (${{ size: formatBytes(selectedModel.size) }})`
+    : gt`Uses built-in speech recognition, or pick an offline GGUF model`;
 
   return (
     <SettingsSection
-      title={gt("Speech recognition")}
+      title={gt`Speech recognition`}
       footer={
         selectedModel
-          ? gt(
-              "Offline models run locally on this phone’s CPU and need no internet once downloaded.",
-            )
-          : gt(
-              "Download an on-device model such as Cohere Transcribe 2 Nano for offline dictation.",
-            )
+          ? gt`Offline models run locally on this phone’s CPU and need no internet once downloaded.`
+          : gt`Download an on-device model such as Cohere Transcribe 2 Nano for offline dictation.`
       }
     >
       <ListRow
         icon="brain"
-        label={gt("Model")}
+        label={gt`Model`}
         description={modelDescription}
         detail={modelDetail}
         onPress={() => navigation.navigate("SettingsDeviceVoiceModels")}
@@ -472,11 +467,11 @@ export function DeviceMethodSection() {
           />
           <View className="min-w-0 flex-1">
             <Text textRole="body" className="text-foreground">
-              {gt("System speech engine")}
+              {gt`System speech engine`}
             </Text>
             <Text textRole="caption" className="text-foreground-muted">
               {speechDiagnostics.loading
-                ? gt("Checking…")
+                ? gt`Checking…`
                 : speechDiagnostics.diagnostics
                   ? formatSystemSpeechDetailLine(speechDiagnostics.diagnostics)
                   : ""}
@@ -493,7 +488,7 @@ export function DeviceMethodSection() {
         <View className="border-t border-border-subtle">
           <ListActionRow
             icon="arrow.down.circle"
-            label={gt("Download {name}", { name: selectedModel.name })}
+            label={gt`Download ${{ name: selectedModel.name }}`}
             description={formatBytes(selectedModel.size)}
             onPress={() => startDownload(selectedModel)}
           />
@@ -510,23 +505,22 @@ export function DeviceMethodSection() {
             <View className="gap-2 px-4 pt-3 pb-2">
               <Text textRole="footnote" className="text-foreground-muted">
                 {downloadingStatus.state === "verifying"
-                  ? gt("Verifying {name}...", { name: downloadingModel.name })
-                  : gt("Downloading {name} · {percent}%", {
-                      name: downloadingModel.name,
+                  ? gt`Verifying ${{ name: downloadingModel.name }}...`
+                  : gt`Downloading ${{ name: downloadingModel.name }} · ${{
                       percent: downloadingPercent,
-                    })}
+                    }}%`}
               </Text>
               <Progress
                 percent={downloadingStatus.state === "verifying" ? undefined : downloadingPercent}
-                label={gt("Downloading {name}", { name: downloadingModel.name })}
+                label={gt`Downloading ${{ name: downloadingModel.name }}`}
               />
             </View>
             <ListActionRow
               icon="xmark.circle.fill"
               label={
                 downloadingModels.length > 1
-                  ? gt("Cancel {name} download", { name: downloadingModel.name })
-                  : gt("Cancel download")
+                  ? gt`Cancel ${{ name: downloadingModel.name }} download`
+                  : gt`Cancel download`
               }
               onPress={() => cancelDownload(downloadingModel)}
             />
@@ -540,8 +534,8 @@ export function DeviceMethodSection() {
             icon="trash"
             label={
               installedModels.length > 1
-                ? gt("Remove {name}", { name: installed.name })
-                : gt("Remove downloaded model")
+                ? gt`Remove ${{ name: installed.name }}`
+                : gt`Remove downloaded model`
             }
             description={formatBytes(installed.size)}
             onPress={() => confirmRemove(installed)}

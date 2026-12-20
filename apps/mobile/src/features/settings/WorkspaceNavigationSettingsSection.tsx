@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, type Msg, useGT, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
 
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -16,40 +16,40 @@ import { SettingsSection } from "./components/SettingsSection";
 
 const DEFAULT_GITHUB_TAB_OPTIONS: ReadonlyArray<{
   readonly id: DefaultSharedSlotTab;
-  readonly label: string;
-  readonly description: string;
+  readonly label: string | Msg;
+  readonly description: string | Msg;
 }> = [
   {
     id: "github",
-    label: msg("GitHub"),
-    description: msg("Show your GitHub dashboard and widgets by default."),
+    label: msg`GitHub`,
+    description: msg`Show your GitHub dashboard and widgets by default.`,
   },
   {
     id: "pullRequests",
-    label: msg("Pull requests"),
-    description: msg("Open pull requests first in the shared GitHub slot."),
+    label: msg`Pull requests`,
+    description: msg`Open pull requests first in the shared GitHub slot.`,
   },
   {
     id: "issues",
-    label: msg("Issues", { $context: "screen title, list of issues" }),
-    description: msg("Open issues first in the shared GitHub slot."),
+    label: msg({ context: "screen title, list of issues" })`Issues`,
+    description: msg`Open issues first in the shared GitHub slot.`,
   },
 ];
 
 const TABLET_SIDE_OPTIONS: ReadonlyArray<{
   readonly id: TabletNavigationSide;
-  readonly label: string;
-  readonly description: string;
+  readonly label: string | Msg;
+  readonly description: string | Msg;
 }> = [
   {
     id: "left",
-    label: msg("Left"),
-    description: msg("Keep navigation tabs and the tablet sidebar on the left."),
+    label: msg`Left`,
+    description: msg`Keep navigation tabs and the tablet sidebar on the left.`,
   },
   {
     id: "right",
-    label: msg("Right"),
-    description: msg("Move navigation tabs and the tablet sidebar to the right."),
+    label: msg`Right`,
+    description: msg`Move navigation tabs and the tablet sidebar to the right.`,
   },
 ];
 
@@ -68,7 +68,7 @@ export function WorkspaceNavigationSettingsSection() {
 
   return (
     <>
-      <SettingsSection title={gt("Default GitHub tab")}>
+      <SettingsSection title={gt`Default GitHub tab`}>
         {DEFAULT_GITHUB_TAB_OPTIONS.map((option, index) => (
           <ListChoiceRow
             key={option.id}
@@ -86,7 +86,7 @@ export function WorkspaceNavigationSettingsSection() {
       </SettingsSection>
 
       {Platform.OS === "android" ? (
-        <SettingsSection title={gt("Tablet navigation & sidebar")}>
+        <SettingsSection title={gt`Tablet navigation & sidebar`}>
           {TABLET_SIDE_OPTIONS.map((option, index) => (
             <ListChoiceRow
               key={option.id}

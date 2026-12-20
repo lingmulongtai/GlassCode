@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, useLocale, Var } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
@@ -19,7 +19,13 @@ import { useEnvironments } from "../../state/environments";
 import { voiceSpeechBenchmarksAtom } from "../voice-input/voiceDestination";
 import { voiceSpeechLanguageAtom } from "../voice-input/VoiceInputProvider";
 import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
-import { useVoiceModels, VoiceModelRow } from "./VoiceModelSection";
+import {
+  deviceSpeechLanguage,
+  languageLabel,
+  useVoiceModels,
+  VoiceModelMemoryRow,
+  VoiceModelRow,
+} from "./VoiceModelSection";
 
 const RECOMMENDATION_RANK: Readonly<Record<SpeechRecommendationRole, number>> = {
   recommended: 0,
@@ -46,10 +52,11 @@ export function SettingsVoiceModelsRouteScreen({
   route,
 }: StaticScreenProps<{ readonly environmentId: EnvironmentId }>) {
   const gt = useGT();
+  const locale = useLocale();
   const { environments } = useEnvironments();
   const label =
     environments.find((environment) => environment.environmentId === route.params.environmentId)
-      ?.label ?? gt("This environment");
+      ?.label ?? gt`This environment`;
   const voice = useVoiceModels(route.params.environmentId, label);
   const preferredSpeechLanguage = useAtomValue(voiceSpeechLanguageAtom);
   const benchmarks = new Map(
@@ -61,9 +68,7 @@ export function SettingsVoiceModelsRouteScreen({
     ).map((model) => [model.id, model.benchmark]),
   );
   const language =
-    preferredSpeechLanguage !== "auto"
-      ? preferredSpeechLanguage
-      : new Intl.DateTimeFormat().resolvedOptions().locale.split(/[-_]/, 1)[0]!.toLowerCase();
+    preferredSpeechLanguage !== "auto" ? preferredSpeechLanguage : deviceSpeechLanguage();
   const [query, setQuery] = useState("");
   const [hardwareSheetOpen, setHardwareSheetOpen] = useState(false);
   const needle = query.trim().toLowerCase();
@@ -75,18 +80,23 @@ export function SettingsVoiceModelsRouteScreen({
   });
   const recommendations = recommendSpeechModels(enrichedModels, [language], benchmarkTier);
   const models = orderVoiceModelsByRecommendation(enrichedModels, recommendations).filter((model) =>
-    `${model.name} ${model.description} ${model.languages.join(" ")}`
+    [
+      model.name,
+      model.description,
+      ...model.languages.flatMap((code) => [code, languageLabel(code, locale)]),
+    ]
+      .join(" ")
       .toLowerCase()
       .includes(needle),
   );
   const supportedStatus = voice.status?.supported ? voice.status : null;
   const accelerationLabel = (value: SpeechAcceleration) =>
     value === "auto"
-      ? gt("Auto")
+      ? gt`Auto`
       : value === "cpu"
-        ? gt("CPU")
+        ? gt`CPU`
         : (supportedStatus?.gpuDevices.find((device) => `gpu:${device.id}` === value)?.name ??
-          gt("Selected GPU"));
+          gt`Selected GPU`);
   const hardwareChoices: ReadonlyArray<{
     readonly value: SpeechAcceleration;
     readonly label: string;
@@ -95,10 +105,10 @@ export function SettingsVoiceModelsRouteScreen({
     ? [
         {
           value: "auto",
-          label: gt("Auto"),
-          description: gt("Use the environment’s GPU when available."),
+          label: gt`Auto`,
+          description: gt`Use the environment’s GPU when available.`,
         },
-        { value: "cpu", label: gt("CPU") },
+        { value: "cpu", label: gt`CPU` },
         ...supportedStatus.gpuDevices.map((device) => ({
           value: `gpu:${device.id}` as SpeechAcceleration,
           label: device.name,
@@ -109,10 +119,10 @@ export function SettingsVoiceModelsRouteScreen({
   return (
     <>
       <PullRequestSearchSheet
-        title={gt("Transcription models")}
-        placeholder={gt("Search models or languages")}
-        closeAccessibilityLabel={gt("Close transcription models")}
-        clearAccessibilityLabel={gt("Clear model search")}
+        title={gt`Transcription models`}
+        placeholder={gt`Search models or languages`}
+        closeAccessibilityLabel={gt`Close transcription models`}
+        clearAccessibilityLabel={gt`Clear model search`}
         query={query}
         onQueryChange={setQuery}
         glassBackdrop
@@ -143,7 +153,7 @@ export function SettingsVoiceModelsRouteScreen({
               <ListSection>
                 <ListRow
                   icon="bolt.circle"
-                  label={gt("Hardware")}
+                  label={gt`Hardware`}
                   description={
                     Platform.OS === "android"
                       ? accelerationLabel(supportedStatus.acceleration)
@@ -157,6 +167,7 @@ export function SettingsVoiceModelsRouteScreen({
                   disabled={!voice.canManage || voice.busy || voice.downloading}
                   onPress={() => setHardwareSheetOpen(true)}
                 />
+                <VoiceModelMemoryRow voice={voice} separated />
               </ListSection>
             ) : null}
             {models.length > 0 ? (
@@ -175,13 +186,21 @@ export function SettingsVoiceModelsRouteScreen({
               </ListSection>
             ) : voice.loading ? (
               <AppActivityIndicator className="my-8" />
+            ) : voice.failed && voice.models.length === 0 ? (
+              <EmptyState
+                title={gt`Couldn’t load transcription models`}
+                detail={gt`${{ environment: label }} didn’t return its model list.`}
+                actionLabel={gt`Try again`}
+                onAction={voice.retry}
+                variant="plain"
+              />
             ) : (
               <EmptyState
-                title={needle ? gt("No models match") : gt("No transcription models")}
+                title={needle ? gt`No models match` : gt`No transcription models`}
                 detail={
                   needle
-                    ? gt("Try another name or language.")
-                    : gt("{environment} has no models to list.", { environment: label })
+                    ? gt`Try another name or language.`
+                    : gt`${{ environment: label }} has no models to list.`
                 }
                 variant="plain"
               />
@@ -190,12 +209,12 @@ export function SettingsVoiceModelsRouteScreen({
         )}
       </PullRequestSearchSheet>
       {hardwareSheetOpen && supportedStatus ? (
-        <Sheet title={gt("Hardware")} onClose={() => setHardwareSheetOpen(false)}>
+        <Sheet title={gt`Hardware`} onClose={() => setHardwareSheetOpen(false)}>
           <SheetScrollView
             contentInsetAdjustmentBehavior="automatic"
             contentContainerClassName="gap-4 px-5 pt-2 pb-8"
           >
-            <ListSection footer={gt("Auto uses the environment’s GPU when it has one.")}>
+            <ListSection footer={gt`Auto uses the environment’s GPU when it has one.`}>
               {hardwareChoices.map((choice, index) => (
                 <ListChoiceRow
                   key={choice.value}

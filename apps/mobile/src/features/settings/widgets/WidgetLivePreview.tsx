@@ -30,8 +30,8 @@ import type { SubscriptionUsageSnapshot } from "../../../widgets/subscriptionUsa
 function buildSampleUsageProviders(
   gt: ReturnType<typeof useGT>,
 ): ReadonlyArray<UsageWidgetProviderEntry> {
-  const sessionLabel = gt("Session");
-  const weeklyLabel = gt("Weekly");
+  const sessionLabel = gt`Session`;
+  const weeklyLabel = gt`Weekly`;
   return [
     {
       driver: "claudeAgent",
@@ -63,7 +63,7 @@ function buildSampleUsageProviders(
 function buildSampleAgentRows(
   gt: ReturnType<typeof useGT>,
 ): ReadonlyArray<AndroidAgentActivityRow> {
-  const hostLabel = gt("Workstation");
+  const hostLabel = gt`Workstation`;
   return [
     {
       id: "sample-0",
@@ -72,9 +72,9 @@ function buildSampleAgentRows(
       threadId: "t-1",
       projectKey: "sample-env:GlassCode",
       projectTitle: "GlassCode",
-      threadTitle: gt("Approve release workflow"),
+      threadTitle: gt`Approve release workflow`,
       phase: "waiting_for_approval",
-      status: gt("Needs approval"),
+      status: gt`Needs approval`,
       model: "claude-4",
       provider: "claudeAgent",
       updatedAtMs: Date.now() - 60_000,
@@ -88,9 +88,9 @@ function buildSampleAgentRows(
       threadId: "t-2",
       projectKey: "sample-env:GlassCode",
       projectTitle: "GlassCode",
-      threadTitle: gt("Android Glance widgets"),
+      threadTitle: gt`Android Glance widgets`,
       phase: "running",
-      status: gt("Working"),
+      status: gt`Working`,
       model: "gemini-4-neon",
       provider: "antigravity",
       updatedAtMs: Date.now() - 180_000,
@@ -104,9 +104,9 @@ function buildSampleAgentRows(
       threadId: "t-3",
       projectKey: "sample-env:Web",
       projectTitle: "glasscode-web",
-      threadTitle: gt("Fix responsive layout test"),
+      threadTitle: gt`Fix responsive layout test`,
       phase: "completed",
-      status: gt("Done"),
+      status: gt`Done`,
       model: "gemini-4-neon",
       provider: "antigravity",
       updatedAtMs: Date.now() - 900_000,
@@ -1114,16 +1114,14 @@ export function WidgetLivePreview(props: {
                 providers={
                   liveUsageProviders.length > 0 ? liveUsageProviders : buildSampleUsageProviders(gt)
                 }
-                usageTitle={props.usageSnapshot?.text?.usageTitle ?? gt("Usage")}
-                updatedLabel={gt("Updated just now")}
-                valueSuffix={props.config.usage.valueMode === "used" ? gt("used") : gt("left")}
-                complementSuffix={props.config.usage.valueMode === "used" ? gt("left") : gt("used")}
+                usageTitle={props.usageSnapshot?.text?.usageTitle ?? gt`Usage`}
+                updatedLabel={gt`Updated just now`}
+                valueSuffix={props.config.usage.valueMode === "used" ? gt`used` : gt`left`}
+                complementSuffix={props.config.usage.valueMode === "used" ? gt`left` : gt`used`}
                 formatResetLabel={(duration) =>
-                  isRelativeResetDuration(duration)
-                    ? gt("resets in {duration}", { duration })
-                    : duration
+                  isRelativeResetDuration(duration) ? gt`resets in ${{ duration }}` : duration
                 }
-                noLimitsLabel={gt("No matching limits")}
+                noLimitsLabel={gt`No matching limits`}
               />
             ) : (
               <AgentsPreviewBody
@@ -1133,9 +1131,9 @@ export function WidgetLivePreview(props: {
                 widthDp={Math.max(40, widthDp)}
                 heightDp={Math.max(40, heightDp)}
                 rows={liveAgentRows.length > 0 ? liveAgentRows : buildSampleAgentRows(gt)}
-                agentsTitle={props.agentsSnapshot?.text.title ?? gt("Agents")}
-                updatedLabel={gt("Updated just now")}
-                emptyLabel={props.agentsSnapshot?.text.noActiveAgents ?? gt("No matching agents")}
+                agentsTitle={props.agentsSnapshot?.text.title ?? gt`Agents`}
+                updatedLabel={gt`Updated just now`}
+                emptyLabel={props.agentsSnapshot?.text.noActiveAgents ?? gt`No matching agents`}
               />
             )}
           </View>
@@ -1153,14 +1151,11 @@ export function WidgetLivePreview(props: {
         >
           {usingSampleData ? (
             <Text style={{ color: "rgba(226, 232, 240, 0.72)", fontSize: 10 }}>
-              {gt("Sample data")}
+              {gt`Sample data`}
             </Text>
           ) : null}
           <Text style={{ color: "rgba(226, 232, 240, 0.72)", fontSize: 10 }}>
-            {gt("{width}×{height} dp", {
-              width: Math.round(widthDp),
-              height: Math.round(heightDp),
-            })}
+            {gt`${{ width: Math.round(widthDp) }}×${{ height: Math.round(heightDp) }} dp`}
           </Text>
         </View>
       </View>
@@ -1172,7 +1167,7 @@ export function WidgetLivePreview(props: {
       >
         <Chip
           size="small"
-          label={gt("Actual ({size})", { size: actualGrid.label })}
+          label={gt`Actual (${{ size: actualGrid.label }})`}
           selected={props.previewSizeId === "actual"}
           onPress={() => props.onSelectPreviewSize("actual")}
         />

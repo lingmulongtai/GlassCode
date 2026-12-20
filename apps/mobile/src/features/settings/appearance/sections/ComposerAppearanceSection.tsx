@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, type Msg, useGT, useMessages } from "gt-react-native";
 import { useId, useState } from "react";
 import { Platform, Pressable, TextInput, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -20,19 +20,19 @@ import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 const STOP_INDICES = [0, 1, 2, 3] as const;
 type StopIndex = (typeof STOP_INDICES)[number];
 
-const STOP_LABELS: Readonly<Record<StopIndex, string>> = {
-  0: msg("Low", { $context: "effort level gradient stop label" }),
-  1: msg("Mid", { $context: "effort level gradient stop label" }),
-  2: msg("High", { $context: "effort level gradient stop label" }),
-  3: msg("Max", { $context: "effort level gradient stop label" }),
+const STOP_LABELS: Readonly<Record<StopIndex, string | Msg>> = {
+  0: msg({ context: "effort level gradient stop label" })`Low`,
+  1: msg({ context: "effort level gradient stop label" })`Mid`,
+  2: msg({ context: "effort level gradient stop label" })`High`,
+  3: msg({ context: "effort level gradient stop label" })`Max`,
 };
 
-const PRESET_LABELS: Readonly<Record<Exclude<EffortColorPresetId, "glasscode">, string>> = {
-  ocean: msg("Ocean", { $context: "effort color preset name" }),
-  sunset: msg("Sunset", { $context: "effort color preset name" }),
-  aurora: msg("Aurora", { $context: "effort color preset name" }),
-  ember: msg("Ember", { $context: "effort color preset name" }),
-  mono: msg("Mono", { $context: "effort color preset name" }),
+const PRESET_LABELS: Readonly<Record<Exclude<EffortColorPresetId, "glasscode">, string | Msg>> = {
+  ocean: msg({ context: "effort color preset name" })`Ocean`,
+  sunset: msg({ context: "effort color preset name" })`Sunset`,
+  aurora: msg({ context: "effort color preset name" })`Aurora`,
+  ember: msg({ context: "effort color preset name" })`Ember`,
+  mono: msg({ context: "effort color preset name" })`Mono`,
 };
 
 const DEFAULT_PRESET_LABEL = "GlassCode";
@@ -154,15 +154,13 @@ export function ComposerAppearanceSection() {
     setEffortColors(null);
   };
 
-  const switchLabel = gt("Color the composer by effort");
-  const switchDescription = gt(
-    "Tint the input border and model name, and glow at the top level, Ultracode and Fast mode.",
-  );
+  const switchLabel = gt`Color the composer by effort`;
+  const switchDescription = gt`Tint the input border and model name, and glow at the top level, Ultracode and Fast mode.`;
 
   return (
     <View className="gap-2.5">
       <SectionLabel>
-        {gt("Composer", { $context: "settings section for the message composer" })}
+        {gt({ context: "settings section for the message composer" })`Composer`}
       </SectionLabel>
       <GlassSurface
         tuningGroup="containers"
@@ -191,12 +189,12 @@ export function ComposerAppearanceSection() {
 
         <View className="gap-3">
           <View className="flex-row items-center justify-between gap-2">
-            <Text className="text-sm font-t3-medium text-foreground">{gt("Effort colors")}</Text>
+            <Text className="text-sm font-t3-medium text-foreground">{gt`Effort colors`}</Text>
             {customEffortColors !== null ? (
               <Button
                 tone="secondary"
                 size="compact"
-                label={gt("Reset")}
+                label={gt`Reset`}
                 disabled={!isReady}
                 onPress={handleReset}
               />
@@ -218,10 +216,7 @@ export function ComposerAppearanceSection() {
                 return (
                   <Pressable
                     key={index}
-                    accessibilityLabel={gt("{level} effort color ({hex})", {
-                      level: label,
-                      hex,
-                    })}
+                    accessibilityLabel={gt`${{ level: label }} effort color (${{ hex }})`}
                     accessibilityRole="button"
                     accessibilityState={{ selected, disabled: !isReady }}
                     disabled={!isReady}
@@ -268,13 +263,13 @@ export function ComposerAppearanceSection() {
                 }}
               />
               <TextInput
-                accessibilityLabel={gt("Custom hex color for {level}", {
+                accessibilityLabel={gt`Custom hex color for ${{
                   level: resolve(STOP_LABELS[selectedStopIndex]),
-                })}
+                }}`}
                 value={draftHex}
                 onChangeText={setDraftHex}
                 onSubmitEditing={applySelectedStopHex}
-                placeholder={gt("#38BDF8 (custom hex)")}
+                placeholder={gt`#38BDF8 (custom hex)`}
                 placeholderTextColor={isDark ? "rgba(255, 255, 255, 0.45)" : "rgba(0, 0, 0, 0.45)"}
                 autoCapitalize="characters"
                 autoCorrect={false}
@@ -296,7 +291,7 @@ export function ComposerAppearanceSection() {
               <Button
                 tone="primary"
                 size="compact"
-                label={gt("Apply")}
+                label={gt`Apply`}
                 disabled={!canApplyDraft}
                 onPress={applySelectedStopHex}
               />
@@ -313,7 +308,7 @@ export function ComposerAppearanceSection() {
               return (
                 <Pressable
                   key={preset.id}
-                  accessibilityLabel={gt("{preset} effort color preset", { preset: label })}
+                  accessibilityLabel={gt`${{ preset: label }} effort color preset`}
                   accessibilityRole="button"
                   accessibilityState={{ selected, disabled: !isReady }}
                   disabled={!isReady}

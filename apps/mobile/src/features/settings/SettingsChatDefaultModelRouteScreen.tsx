@@ -47,12 +47,12 @@ export function SettingsChatDefaultModelRouteScreen() {
 
   return (
     <SettingsModelPickerSheet
-      title={gt("Default model")}
-      closeAccessibilityLabel={gt("Close default models")}
+      title={gt`Default model`}
+      closeAccessibilityLabel={gt`Close default models`}
       models={models}
       selected={chosen}
-      defaultOption={{ label: gt("Last used") }}
-      emptyDetail={gt("Connect a provider on this environment first.")}
+      defaultOption={{ label: gt`Last used` }}
+      emptyDetail={gt`Connect a provider on this environment first.`}
       onSelect={choose}
     />
   );

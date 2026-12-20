@@ -1,18 +1,18 @@
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { AgentAwarenessRegistrationStatus } from "../agent-awareness/remoteRegistration";
 
 export function resolveAgentAwarenessPlatformPresentation(
   platform: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly supported: boolean;
   readonly subtitle: string | undefined;
 } {
   return platform === "ios" || platform === "android"
     ? { supported: true, subtitle: undefined }
-    : { supported: false, subtitle: resolve(msg("Unavailable on this platform")) };
+    : { supported: false, subtitle: resolve(msg`Unavailable on this platform`) };
 }
 
 export function shouldAlertIncompleteNotificationRegistration(input: {

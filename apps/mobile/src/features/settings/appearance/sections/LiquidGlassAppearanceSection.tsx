@@ -24,51 +24,47 @@ export function LiquidGlassAppearanceSection() {
   if (Platform.OS !== "android") return null;
 
   const renderTier = capabilities.supportsRefraction
-    ? gt("AGSL Refraction (API {api})", { api: capabilities.apiLevel })
+    ? gt`AGSL Refraction (API ${{ api: capabilities.apiLevel }})`
     : capabilities.supportsBlur
-      ? gt("Backdrop Blur (API {api})", { api: capabilities.apiLevel })
-      : gt("Tinted Fallback");
+      ? gt`Backdrop Blur (API ${{ api: capabilities.apiLevel }})`
+      : gt`Tinted Fallback`;
 
   return (
     <SettingsSection
-      title={gt("Liquid Glass")}
-      footer={gt(
-        "GlassCode runs exclusively on the CodexBar-android Liquid Glass system with real-time edge refraction and Glisse press-and-drag controls.",
-      )}
+      title={gt`Liquid Glass`}
+      footer={gt`GlassCode runs exclusively on the CodexBar-android Liquid Glass system with real-time edge refraction and Glisse press-and-drag controls.`}
     >
       <SettingsSwitchRow
         disabled={!isReady}
         icon="waveform"
-        label={gt("Haptic feedback")}
-        subtitle={gt(
-          "Emit a single Android SegmentTick pulse when glass tabs, switches, or sliders lift.",
-        )}
+        label={gt`Haptic feedback`}
+        subtitle={gt`Emit a single Android SegmentTick pulse when glass tabs, switches, or sliders lift.`}
         value={hapticsEnabled}
         onValueChange={setHapticsEnabled}
       />
       <SliderRow
         disabled={!isReady}
         icon="point.topleft.down.curvedto.point.bottomright.up"
-        label={gt("Header corner radius")}
+        label={gt`Header corner radius`}
         min={HEADER_CORNER_RADIUS.min}
         max={HEADER_CORNER_RADIUS.max}
         step={1}
         value={headerCornerRadius}
-        valueLabel={gt("{radius} dp", { radius: headerCornerRadius })}
+        valueLabel={gt`${{ radius: headerCornerRadius }} dp`}
         onChange={setHeaderCornerRadius}
       />
       <SettingsRow
         icon="slider.horizontal.3"
-        label={gt("Dev glass tuning")}
-        value={gt("Material & animation · {speed}×", {
+        label={gt`Dev glass tuning`}
+        value={gt`Material & animation · ${{
           speed: glassSettings.animationSpeed.toFixed(2).replace(/\.00$/, ""),
-        })}
+        }}×`}
         valuePosition="below"
         target="SettingsDevGlass"
       />
       <SettingsRow
         icon="info.circle"
-        label={gt("Renderer")}
+        label={gt`Renderer`}
         value={renderTier}
         valuePosition="trailing"
         disabled

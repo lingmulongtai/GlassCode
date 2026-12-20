@@ -1,4 +1,4 @@
-import { msg, useMessages } from "gt-react-native";
+import { msg, type Msg, useMessages } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
@@ -24,30 +24,30 @@ import { themeColorWithAlpha } from "../../../../lib/mobileTheme";
 import { NativeScrollView } from "../../../../native/NativeScrollViewMarker";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
-export const SYSTEM_FONT_LABEL = msg("System", {
-  $context: "font choice: the device's own system font",
-});
+export const SYSTEM_FONT_LABEL = msg({
+  context: "font choice: the device's own system font",
+})`System`;
 
-const CATEGORY_TITLES: Readonly<Record<MobileFontCategory, string>> = {
-  sans: msg("Sans-serif", { $context: "font category: sans-serif typefaces" }),
-  rounded: msg("Rounded", { $context: "font category: rounded sans-serif typefaces" }),
-  serif: msg("Serif", { $context: "font category: editorial serif typefaces" }),
-  japanese: msg("Japanese", { $context: "font category: Japanese typefaces" }),
+const CATEGORY_TITLES: Readonly<Record<MobileFontCategory, string | Msg>> = {
+  sans: msg({ context: "font category: sans-serif typefaces" })`Sans-serif`,
+  rounded: msg({ context: "font category: rounded sans-serif typefaces" })`Rounded`,
+  serif: msg({ context: "font category: editorial serif typefaces" })`Serif`,
+  japanese: msg({ context: "font category: Japanese typefaces" })`Japanese`,
 };
 
-const UI_FONT_DETAILS: Readonly<Partial<Record<MobileFontId, string>>> = {
-  inter: msg("Liquid Glass default", {
-    $context: "font choice detail: default font for the Liquid Glass design system",
-  }),
+const UI_FONT_DETAILS: Readonly<Partial<Record<MobileFontId, string | Msg>>> = {
+  inter: msg({
+    context: "font choice detail: default font for the Liquid Glass design system",
+  })`Liquid Glass default`,
 };
 
-const MONO_FONT_DETAILS: Readonly<Partial<Record<MobileMonoFontId, string>>> = {
-  "ibm-plex-mono": msg("Liquid Glass code default", {
-    $context: "font choice detail: default monospace font for Liquid Glass",
-  }),
-  meslo: msg("Includes Nerd Font symbols", {
-    $context: "font choice detail: the font has terminal prompt icons",
-  }),
+const MONO_FONT_DETAILS: Readonly<Partial<Record<MobileMonoFontId, string | Msg>>> = {
+  "ibm-plex-mono": msg({
+    context: "font choice detail: default monospace font for Liquid Glass",
+  })`Liquid Glass code default`,
+  meslo: msg({
+    context: "font choice detail: the font has terminal prompt icons",
+  })`Includes Nerd Font symbols`,
 };
 
 const SYSTEM_UI_DETAIL = Platform.OS === "ios" ? "SF Pro" : "Roboto";

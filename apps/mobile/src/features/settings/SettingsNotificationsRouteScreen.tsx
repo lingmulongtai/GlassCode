@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -14,7 +14,6 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAuth } from "@clerk/expo";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Notifications from "expo-notifications";
-import { useNavigation } from "@react-navigation/native";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,7 +22,6 @@ import { AsyncResult } from "effect/reactivity";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { m as resolveMessage } from "../../i18n/messages";
 
 import {
   createEnvironmentCommand,
@@ -55,6 +53,7 @@ import {
   getAgentAwarenessRegistrationStatus,
   refreshAgentAwarenessRegistration,
   subscribeAgentAwarenessRegistrationStatus,
+  updateAgentAwarenessRegistrationPreferences,
 } from "../agent-awareness/remoteRegistration";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import {
@@ -78,6 +77,7 @@ import {
   resolveDeviceNotificationsSwitchValue,
   shouldAlertIncompleteNotificationRegistration,
 } from "./SettingsRouteScreen.logic";
+import { openAccount } from "../layout/account-presentation";
 
 const updateLiveActivityPreference = createEnvironmentCommand(connectionAtomRuntime, {
   label: "updateLiveActivityPreference",
@@ -102,13 +102,14 @@ const updateEnvironmentPreference = Effect.fn("updateEnvironmentPreference")(fun
   environmentId: EnvironmentId,
   enabled: boolean,
 ) {
+  const resolveMessage = yield* Effect.promise(() => getMessages());
   const exit = yield* Effect.exit(
     updateLiveActivityPreference.run(appAtomRegistry, { environmentId, input: enabled }),
   );
   if (Exit.isSuccess(exit)) return exit.value;
   return yield* toCloudEnvironmentLinkError(
     Cause.squash(exit.cause),
-    resolveMessage(msg("Could not update the environment's Live Activity preference.")),
+    resolveMessage(msg`Could not update the environment's Live Activity preference.`),
   );
 });
 
@@ -119,13 +120,14 @@ const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")
   environmentId: EnvironmentId,
   input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean },
 ) {
+  const resolveMessage = yield* Effect.promise(() => getMessages());
   const exit = yield* Effect.exit(
     linkLiveActivityEnvironment.run(appAtomRegistry, { environmentId, input }),
   );
   if (Exit.isSuccess(exit)) return;
   return yield* toCloudEnvironmentLinkError(
     Cause.squash(exit.cause),
-    resolveMessage(msg("Could not configure environment relay access.")),
+    resolveMessage(msg`Could not configure environment relay access.`),
   );
 });
 
@@ -224,12 +226,9 @@ function SettingsNotificationsContent({
   const agentAwarenessPlatform = resolveAgentAwarenessPlatformPresentation(Platform.OS, m);
   const agentAwarenessSubtitle =
     Platform.OS === "android" && !agentAwarenessPushAvailable
-      ? gt(
-          "This Android build has no Firebase configuration for background push. Alerts use live host connections and scheduled reset timers.",
-        )
+      ? gt`This Android build has no Firebase configuration for background push. Alerts use live host connections and scheduled reset timers.`
       : agentAwarenessPlatform.subtitle;
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
@@ -252,6 +251,10 @@ function SettingsNotificationsContent({
   const liveActivityWriteInFlight = useRef(false);
   const registrationStatus = useDeviceRegistrationStatus();
   const devicePushReady = registrationStatus === "push-ready";
+  const deviceRegistered =
+    Platform.OS === "android"
+      ? devicePushReady
+      : devicePushReady || registrationStatus === "registered";
   const deviceNotificationsEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.deviceNotificationsEnabled !== false
     : true;
@@ -267,6 +270,11 @@ function SettingsNotificationsContent({
   const liveActivitiesPreferenceEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.liveActivitiesEnabled !== false
     : true;
+  const [savingOnlyWhenNeeded, setSavingOnlyWhenNeeded] = useState(false);
+  const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
+  const notificationsOnlyWhenNeeded =
+    AsyncResult.isSuccess(preferencesResult) &&
+    preferencesResult.value.notificationsOnlyWhenNeeded === true;
   const canClearLiveActivitiesPreference =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.liveActivitiesEnabled !== false;
@@ -306,10 +314,10 @@ function SettingsNotificationsContent({
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
-          gt("Notifications unavailable"),
+          gt`Notifications unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
-            : gt("Could not request notification permission."),
+            ? (errorDisplayMessage(error, m) ?? error.message)
+            : gt`Could not request notification permission.`,
         );
       }
       return;
@@ -326,11 +334,8 @@ function SettingsNotificationsContent({
         })
       ) {
         Dialog.alert(
-          gt("Couldn't finish enabling notifications"),
-          gt(
-            "Notification access was granted, but this device could not be registered with {product}. Notifications will start once registration succeeds.",
-            { product: "T3 Connect" },
-          ),
+          gt`Couldn't finish enabling notifications`,
+          gt`Notification access was granted, but this device could not be registered with ${{ product: "T3 Connect" }}. Notifications will start once registration succeeds.`,
         );
       }
       return;
@@ -338,37 +343,52 @@ function SettingsNotificationsContent({
     if (result.value.type === "unsupported") {
       setNotificationStatus("unsupported");
       Dialog.alert(
-        gt("Notifications unavailable"),
-        gt("Agent notifications are unavailable on this platform."),
+        gt`Notifications unavailable`,
+        gt`Agent notifications are unavailable on this platform.`,
       );
       return;
     }
     setNotificationStatus("disabled");
     if (result.value.canAskAgain) {
-      Dialog.alert(gt("Notifications disabled"), gt("Notifications were not enabled."));
+      Dialog.alert(gt`Notifications disabled`, gt`Notifications were not enabled.`);
       return;
     }
     Dialog.alert(
-      gt("Notifications disabled"),
-      gt("Notifications were denied for this app. Open Settings to enable them."),
+      gt`Notifications disabled`,
+      gt`Notifications were denied for this app. Open Settings to enable them.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
-        { text: gt("Open Settings"), onPress: () => void Linking.openSettings() },
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
       ],
     );
   };
 
+  const handleOnlyWhenNeededChange = async (value: boolean) => {
+    setSavingOnlyWhenNeeded(true);
+    const saved = await savePreferences({ notificationsOnlyWhenNeeded: value });
+    if (saved._tag === "Success" && cloud && isSignedIn && agentAwarenessPushAvailable) {
+      const registered = await runtime.runPromiseExit(
+        updateAgentAwarenessRegistrationPreferences({ notificationsOnlyWhenNeeded: value }),
+      );
+      if (Exit.isFailure(registered) && !Cause.hasInterruptsOnly(registered.cause)) {
+        Dialog.alert(
+          gt`Couldn't update notifications`,
+          gt`Your choice is saved, but this device could not reach ${{ product: "T3 Connect" }}. It will apply the next time you open the app.`,
+        );
+      }
+    }
+    setSavingOnlyWhenNeeded(false);
+  };
+
   const promptSignIn = () => {
     Dialog.alert(
-      gt("Sign in to {product}", { product: "T3 Connect" }),
-      gt("Live Activity updates require {product} so relay can deliver updates to this device.", {
-        product: "T3 Connect",
-      }),
+      gt`Sign in to ${{ product: "T3 Connect" }}`,
+      gt`Live Activity updates require ${{ product: "T3 Connect" }} so relay can deliver updates to this device.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Continue"),
-          onPress: () => navigation.navigate("SettingsAuth"),
+          text: gt`Continue`,
+          onPress: openAccount,
         },
       ],
     );
@@ -390,21 +410,21 @@ function SettingsNotificationsContent({
         setLiveActivityStatus("disabled");
         const error = squashAtomCommandFailure(permission);
         Dialog.alert(
-          gt("Ongoing activity unavailable"),
+          gt`Ongoing activity unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
-            : gt("Could not enable agent notifications."),
+            ? (errorDisplayMessage(error, m) ?? error.message)
+            : gt`Could not enable agent notifications.`,
         );
         return;
       }
       if (permission.value.type !== "granted") {
         setLiveActivityStatus("disabled");
         Dialog.alert(
-          gt("Notification permission needed"),
-          gt("Enable notifications in system Settings to show ongoing agent activity."),
+          gt`Notification permission needed`,
+          gt`Enable notifications in system Settings to show ongoing agent activity.`,
           [
-            { text: gt("Cancel"), style: "cancel" },
-            { text: gt("Open Settings"), onPress: () => void Linking.openSettings() },
+            { text: gt`Cancel`, style: "cancel" },
+            { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
           ],
         );
         return;
@@ -417,11 +437,11 @@ function SettingsNotificationsContent({
       const error = squashAtomCommandFailure(tokenResult);
       Dialog.alert(
         Platform.OS === "android"
-          ? gt("Ongoing activity unavailable")
-          : gt("Live Activities unavailable"),
+          ? gt`Ongoing activity unavailable`
+          : gt`Live Activities unavailable`,
         error instanceof Error
-          ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
-          : gt("Could not enable agent activity updates."),
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : gt`Could not enable agent activity updates.`,
       );
       return;
     }
@@ -455,11 +475,11 @@ function SettingsNotificationsContent({
         if (reportPartialEnvironmentUpdate(error)) return;
         Dialog.alert(
           Platform.OS === "android"
-            ? gt("Ongoing activity unavailable")
-            : gt("Live Activities unavailable"),
+            ? gt`Ongoing activity unavailable`
+            : gt`Live Activities unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
-            : gt("Could not enable agent activity updates."),
+            ? (errorDisplayMessage(error, m) ?? error.message)
+            : gt`Could not enable agent activity updates.`,
         );
       }
       return;
@@ -470,27 +490,20 @@ function SettingsNotificationsContent({
     // Environment linking can precede device registration; only registered devices can receive Live Activities.
     if (updateResult.value) {
       Dialog.alert(
-        gt("Some environments need an update"),
-        gt(
-          "The device preference was saved. Update older environment servers to apply the setting there.",
-        ),
+        gt`Some environments need an update`,
+        gt`The device preference was saved. Update older environment servers to apply the setting there.`,
       );
     } else if (getAgentAwarenessRegistrationStatus() === "registered") {
       Dialog.alert(
-        Platform.OS === "android" ? gt("Ongoing activity enabled") : gt("Live Activities enabled"),
+        Platform.OS === "android" ? gt`Ongoing activity enabled` : gt`Live Activities enabled`,
         environmentCount > 0
-          ? gt("Agent activity updates are enabled for eligible environments.")
-          : gt(
-              "Agent activity updates are enabled. Add an environment to start receiving updates.",
-            ),
+          ? gt`Agent activity updates are enabled for eligible environments.`
+          : gt`Agent activity updates are enabled. Add an environment to start receiving updates.`,
       );
     } else {
       Dialog.alert(
-        gt("Couldn't finish enabling activity updates"),
-        gt(
-          "This device could not be registered with {product}, so activity updates won't appear yet. They'll start once registration succeeds.",
-          { product: "T3 Connect" },
-        ),
+        gt`Couldn't finish enabling activity updates`,
+        gt`This device could not be registered with ${{ product: "T3 Connect" }}, so activity updates won't appear yet. They'll start once registration succeeds.`,
       );
     }
   };
@@ -546,21 +559,26 @@ function SettingsNotificationsContent({
     );
     if (updateResult._tag === "Failure") {
       setLiveActivityStatus(isSignedIn ? "enabled" : "signed-out");
-      if (!reportPartialEnvironmentUpdate(squashAtomCommandFailure(updateResult))) {
-        reportAtomCommandResult(updateResult, {
-          label: "live activity disable",
-        });
-      }
+      if (isAtomCommandInterrupted(updateResult)) return;
+      const error = squashAtomCommandFailure(updateResult);
+      if (reportPartialEnvironmentUpdate(error)) return;
+      reportAtomCommandResult(updateResult, { label: "live activity disable" });
+      Dialog.alert(
+        Platform.OS === "android"
+          ? gt`Ongoing activity unavailable`
+          : gt`Live Activities unavailable`,
+        error instanceof Error
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : gt`Could not turn off agent activity updates.`,
+      );
       return;
     }
     refreshManagedRelayEnvironments();
     setLiveActivityStatus("disabled");
     if (updateResult.value) {
       Dialog.alert(
-        gt("Some environments need an update"),
-        gt(
-          "The device preference was saved. Update older environment servers to apply the setting there.",
-        ),
+        gt`Some environments need an update`,
+        gt`The device preference was saved. Update older environment servers to apply the setting there.`,
       );
     }
   }
@@ -569,10 +587,8 @@ function SettingsNotificationsContent({
     if (!isLiveActivityEnvironmentUpdateError(error)) return false;
     refreshManagedRelayEnvironments();
     Dialog.alert(
-      gt("Some environments were updated"),
-      gt("The device setting was not saved. The new setting was applied to: {environments}.", {
-        environments: error.updatedEnvironments.join(", "),
-      }),
+      gt`Some environments were updated`,
+      gt`The device setting was not saved. The new setting was applied to: ${{ environments: error.updatedEnvironments.join(", ") }}.`,
     );
     return true;
   }
@@ -602,35 +618,35 @@ function SettingsNotificationsContent({
     notificationStatus === "unsupported"
       ? agentAwarenessPlatform.subtitle
       : notificationStatus === "disabled"
-        ? gt("System notification permission is off. Turn on to allow alerts.")
+        ? gt`System notification permission is off. Turn on to allow alerts.`
         : deviceNotificationsEnabled
-          ? gt("Show alerts for the notification types enabled below.")
-          : gt("Paused on this device.");
+          ? gt`Show alerts for the notification types enabled below.`
+          : gt`Paused on this device.`;
   const backgroundPushStatus = !agentAwarenessPushAvailable
     ? agentAwarenessSubtitle
     : !cloud
-      ? gt("T3 Connect is unavailable in this build.")
+      ? gt`T3 Connect is unavailable in this build.`
       : !isSignedIn
-        ? gt("Sign in to T3 Connect for background push.")
+        ? gt`Sign in to T3 Connect for background push.`
         : devicePushReady
-          ? gt("Device registered. Enable Publish agent activity on each host.")
-          : gt("This device has not registered for background push.");
+          ? gt`Device registered. Enable Publish agent activity on each host.`
+          : gt`This device has not registered for background push.`;
   const threadAlerts = [
-    ["completion", gt("Thread finished")],
-    ["failure", gt("Thread failed")],
-    ["approval", gt("Agent needs approval")],
-    ["input", gt("Agent needs input")],
+    ["completion", gt`Thread finished`],
+    ["failure", gt`Thread failed`],
+    ["approval", gt`Agent needs approval`],
+    ["input", gt`Agent needs input`],
   ] as const;
   const usageAlerts = [
-    ["limitNear", gt("Usage reaches 90%")],
-    ["limitReached", gt("Usage limit reached")],
-    ["resetReminderHour", gt("1 hour before reset")],
-    ["resetReminder", gt("30 minutes before reset")],
-    ["resetDue", gt("Scheduled limit reset time")],
+    ["limitNear", gt`Usage reaches 90%`],
+    ["limitReached", gt`Usage limit reached`],
+    ["resetReminderHour", gt`1 hour before reset`],
+    ["resetReminder", gt`30 minutes before reset`],
+    ["resetDue", gt`Scheduled limit reset time`],
   ] as const;
 
   return (
-    <SettingsScreen title={gt("Notifications")}>
+    <SettingsScreen title={gt`Notifications`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -640,10 +656,10 @@ function SettingsNotificationsContent({
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
-        <SettingsSection title={gt("Notifications")}>
+        <SettingsSection title={gt`Notifications`}>
           <SettingsSwitchRow
             icon="bell.badge"
-            label={gt("Device Notifications")}
+            label={gt`Device Notifications`}
             disabled={
               !agentAwarenessPlatform.supported ||
               notificationStatus === "checking" ||
@@ -656,23 +672,31 @@ function SettingsNotificationsContent({
             })}
             onValueChange={(enabled) => void handleDeviceNotificationsChange(enabled)}
           />
+          <SettingsSwitchRow
+            icon="person.badge.clock"
+            label={gt`Only when a thread needs you`}
+            subtitle={gt`Approvals, questions and failures. Finished turns stay quiet.`}
+            disabled={!agentAwarenessPlatform.supported || !preferencesReady || savingOnlyWhenNeeded}
+            value={notificationsOnlyWhenNeeded}
+            onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
+          />
           {Platform.OS === "android" ? (
             <SettingsRow
               icon="waveform"
-              label={gt("Notification sound")}
+              label={gt`Notification sound`}
               value={selectedNotificationSoundLabel}
               target="SettingsNotificationSound"
             />
           ) : null}
           <SettingsRow
             icon="gearshape"
-            label={gt("System notification settings")}
+            label={gt`System notification settings`}
             onPress={() => void Linking.openSettings()}
           />
           <SettingsRow
             icon="bell.badge"
-            label={gt("Test notification")}
-            value={gt("Check that this device can show a local notification.")}
+            label={gt`Test notification`}
+            value={gt`Check that this device can show a local notification.`}
             valuePosition="below"
             disabled={!deviceNotificationsEnabled || notificationStatus !== "enabled"}
             onPress={() => {
@@ -680,37 +704,35 @@ function SettingsNotificationsContent({
                 .then((delivered) => {
                   if (!delivered)
                     Dialog.alert(
-                      gt("Notifications disabled"),
-                      gt("Check the Agent alerts channel in system notification settings."),
+                      gt`Notifications disabled`,
+                      gt`Check the Agent alerts channel in system notification settings.`,
                     );
                 })
                 .catch(() =>
                   Dialog.alert(
-                    gt("Notifications unavailable"),
-                    gt("Could not show the test notification."),
+                    gt`Notifications unavailable`,
+                    gt`Could not show the test notification.`,
                   ),
                 );
             }}
           />
           <ListRowLayout
             icon="bolt.circle"
-            label={gt("Background push")}
+            label={gt`Background push`}
             description={backgroundPushStatus}
           />
           {Platform.OS === "android" && !agentAwarenessPushAvailable ? (
             <SettingsSwitchRow
               icon="bolt.circle"
-              label={gt("Keep connection active while agents run")}
-              subtitle={gt(
-                "Shows a quiet status notification while a thread is running so completion and limit alerts arrive even with the screen off.",
-              )}
+              label={gt`Keep connection active while agents run`}
+              subtitle={gt`Shows a quiet status notification while a thread is running so completion and limit alerts arrive even with the screen off.`}
               value={backgroundNotificationMonitorEnabled}
               disabled={!deviceNotificationsEnabled || notificationStatus !== "enabled"}
               onValueChange={(enabled) => void handleBackgroundMonitorChange(enabled)}
             />
           ) : null}
         </SettingsSection>
-        <SettingsSection title={gt("Thread notifications")}>
+        <SettingsSection title={gt`Thread notifications`}>
           {threadAlerts.map(([kind, label]) => (
             <SettingsSwitchRow
               key={kind}
@@ -721,7 +743,7 @@ function SettingsNotificationsContent({
             />
           ))}
         </SettingsSection>
-        <SettingsSection title={gt("Usage limit notifications")}>
+        <SettingsSection title={gt`Usage limit notifications`}>
           {usageAlerts.map(([kind, label]) => (
             <SettingsSwitchRow
               key={kind}
@@ -733,7 +755,7 @@ function SettingsNotificationsContent({
           ))}
         </SettingsSection>
         {cloud ? (
-          <SettingsSection title={gt("Agent activity")}>
+          <SettingsSection title={gt`Agent activity`}>
             <SettingsSwitchRow
               disabled={
                 !agentAwarenessPlatform.supported ||
@@ -746,39 +768,37 @@ function SettingsNotificationsContent({
               label={
                 Platform.OS === "android"
                   ? supportsAndroidLiveUpdateSettings()
-                    ? gt("Agent Live Updates")
-                    : gt("Ongoing Agent Activity")
-                  : gt("Live Activity Updates")
+                    ? gt`Agent Live Updates`
+                    : gt`Ongoing Agent Activity`
+                  : gt`Live Activity Updates`
               }
               subtitle={agentAwarenessSubtitle}
               value={
                 agentAwarenessPushAvailable &&
                 (liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
-                (Platform.OS === "android"
-                  ? devicePushReady
-                  : devicePushReady || registrationStatus === "registered")
+                deviceRegistered
               }
               onValueChange={(enabled) => void handleLiveActivitiesChange(enabled)}
             />
-            {liveActivityStatus === "signed-out" && canClearLiveActivitiesPreference ? (
+            {/* The switch reads off until this device registers, so it cannot turn a saved preference off. */}
+            {canClearLiveActivitiesPreference &&
+            (liveActivityStatus === "signed-out" ||
+              (liveActivityStatus === "enabled" && !deviceRegistered)) ? (
               <SettingsRow
                 icon="bolt.circle"
-                label={gt("Turn off Live Activity preference")}
+                label={gt`Turn off Live Activity preference`}
                 onPress={() => void handleLiveActivitiesChange(false)}
               />
             ) : null}
             {supportsAndroidLiveUpdateSettings() ? (
               <SettingsRow
                 icon="bolt.circle"
-                label={gt("Live Update Settings")}
+                label={gt`Live Update Settings`}
                 onPress={() => {
                   void openAndroidLiveUpdateSettings().catch(() => {
                     Dialog.alert(
-                      gt("Couldn't open Settings"),
-                      gt(
-                        "Open Android Settings, select {product}, then enable Live Updates in Notifications.",
-                        { product: "T3 Code" },
-                      ),
+                      gt`Couldn't open Settings`,
+                      gt`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
                     );
                   });
                 }}
@@ -786,18 +806,15 @@ function SettingsNotificationsContent({
             ) : null}
           </SettingsSection>
         ) : supportsAndroidLiveUpdateSettings() ? (
-          <SettingsSection title={gt("Agent activity")}>
+          <SettingsSection title={gt`Agent activity`}>
             <SettingsRow
               icon="bolt.circle"
-              label={gt("Live Update Settings")}
+              label={gt`Live Update Settings`}
               onPress={() => {
                 void openAndroidLiveUpdateSettings().catch(() => {
                   Dialog.alert(
-                    gt("Couldn't open Settings"),
-                    gt(
-                      "Open Android Settings, select {product}, then enable Live Updates in Notifications.",
-                      { product: "T3 Code" },
-                    ),
+                    gt`Couldn't open Settings`,
+                    gt`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
                   );
                 });
               }}
