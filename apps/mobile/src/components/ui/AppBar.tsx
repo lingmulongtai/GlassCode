@@ -78,13 +78,19 @@ function IosHeaderPillButton(props: {
   readonly icon: AppSymbolName;
   readonly statusDotColor?: string | undefined;
   readonly trailingIcon?: AppSymbolName | null | undefined;
+  readonly updateBadge?: boolean | undefined;
+  readonly updateInProgress?: boolean | undefined;
   readonly disabled?: boolean;
   readonly selected?: boolean;
   readonly onPress: (anchor?: HeaderActionAnchorRect) => void;
 }) {
+  const { colors } = useControlTheme();
   const pillRef = useRef<ViewInstance>(null);
   const trailingIcon =
     props.trailingIcon === undefined ? "arrow.left.arrow.right" : props.trailingIcon;
+  const hasUpdateIndicator = props.updateInProgress === true || props.updateBadge === true;
+  const badgeFill = colors["--color-prominent-action"] ?? "#2F6BFF";
+  const badgeFg = colors["--color-prominent-action-foreground"] ?? "#FFFFFF";
 
   const handlePress = () => {
     const node = pillRef.current;
@@ -109,7 +115,11 @@ function IosHeaderPillButton(props: {
         accessibilityState={{ disabled: props.disabled, selected: props.selected }}
         disabled={props.disabled}
         onPress={handlePress}
-        className="h-9 max-w-[142px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-70 disabled:opacity-40"
+        className={
+          hasUpdateIndicator
+            ? "h-9 max-w-[164px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-70 disabled:opacity-40"
+            : "h-9 max-w-[142px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-70 disabled:opacity-40"
+        }
       >
         {props.statusDotColor ? (
           <View
@@ -132,6 +142,35 @@ function IosHeaderPillButton(props: {
         <Text numberOfLines={1} className="shrink text-xs font-t3-medium text-foreground">
           {props.label}
         </Text>
+        {props.updateInProgress ? (
+          <View
+            pointerEvents="none"
+            style={{
+              width: 16,
+              height: 16,
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            <AppActivityIndicator size="small" />
+          </View>
+        ) : props.updateBadge ? (
+          <View
+            pointerEvents="none"
+            style={{
+              width: 16,
+              height: 16,
+              borderRadius: 8,
+              backgroundColor: badgeFill,
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            <SymbolView name="arrow.up" size={10} tintColor={badgeFg} type="monochrome" />
+          </View>
+        ) : null}
         {trailingIcon !== null ? (
           <SymbolView
             name={trailingIcon}
@@ -226,7 +265,7 @@ export function AppBar(props: AppBarProps) {
           icon: "ellipsis",
           items: [
             ...(props.actions ?? []).map((action) => ({
-              id: action.accessibilityLabel,
+              id: action.id ?? action.accessibilityLabel,
               title: action.accessibilityLabel,
               icon: iosIcon(action.icon),
               subtitle: action.subtitle ?? action.label,
@@ -370,38 +409,51 @@ export function AppBar(props: AppBarProps) {
       props.confirm ||
       closeInspector ? (
         <Toolbar placement="right">
-          {actions.map(({ loading, label, statusDotColor, trailingIcon, onPress, ...action }) =>
-            loading ? (
-              <Toolbar.Custom key={action.accessibilityLabel}>
-                <View
-                  accessibilityLabel={action.accessibilityLabel}
-                  className="size-9 items-center justify-center"
-                >
-                  <AppActivityIndicator color={action.tintColor} />
-                </View>
-              </Toolbar.Custom>
-            ) : label ? (
-              <Toolbar.Custom key={action.accessibilityLabel}>
-                <IosHeaderPillButton
-                  accessibilityLabel={action.accessibilityLabel}
-                  label={label}
-                  icon={action.icon}
-                  statusDotColor={statusDotColor}
-                  trailingIcon={trailingIcon}
-                  disabled={action.disabled}
-                  selected={action.selected}
-                  onPress={onPress}
+          {actions.map(
+            ({
+              id,
+              loading,
+              label,
+              statusDotColor,
+              trailingIcon,
+              updateBadge,
+              updateInProgress,
+              onPress,
+              ...action
+            }) =>
+              loading ? (
+                <Toolbar.Custom key={id ?? action.accessibilityLabel}>
+                  <View
+                    accessibilityLabel={action.accessibilityLabel}
+                    className="size-9 items-center justify-center"
+                  >
+                    <AppActivityIndicator color={action.tintColor} />
+                  </View>
+                </Toolbar.Custom>
+              ) : label ? (
+                <Toolbar.Custom key={id ?? action.accessibilityLabel}>
+                  <IosHeaderPillButton
+                    accessibilityLabel={action.accessibilityLabel}
+                    label={label}
+                    icon={action.icon}
+                    statusDotColor={statusDotColor}
+                    trailingIcon={trailingIcon}
+                    updateBadge={updateBadge}
+                    updateInProgress={updateInProgress}
+                    disabled={action.disabled}
+                    selected={action.selected}
+                    onPress={onPress}
+                  />
+                </Toolbar.Custom>
+              ) : (
+                <ScreenHeaderButton
+                  key={id ?? action.accessibilityLabel}
+                  {...action}
+                  onPress={() => onPress()}
+                  icon={iosIcon(action.icon)}
+                  separateBackground={action.separateBackground ?? true}
                 />
-              </Toolbar.Custom>
-            ) : (
-              <ScreenHeaderButton
-                key={action.accessibilityLabel}
-                {...action}
-                onPress={() => onPress()}
-                icon={iosIcon(action.icon)}
-                separateBackground={action.separateBackground ?? true}
-              />
-            ),
+              ),
           )}
           {visibleMenus.map(createNativeHeaderMenu)}
           {props.trailing}

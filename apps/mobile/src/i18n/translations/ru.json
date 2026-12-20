@@ -1784,47 +1784,6 @@
     ]
   ],
   "ab1555e69ea98628": "Новый тред на ветке",
-  "eb9aaa1c6dc69dd7": [
-    [
-      "label"
-    ],
-    " (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "519725365219151b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "project"
-          ],
-          ", ",
-          [
-            "count"
-          ],
-          " chat"
-        ],
-        "other": [
-          [
-            "project"
-          ],
-          ", ",
-          [
-            "count"
-          ],
-          " chats"
-        ]
-      }
-    ]
-  ],
-  "f1f63c518968f187": "Expands the project folder.",
-  "6810462792c5ac09": "Collapses the project folder.",
-  "9391c14f43d2300f": "Waiting to sync",
   "646a8bc95b317f8c": "Копировать тред",
   "90b4f7b247511d54": "Копировать ID треда",
   "37217296b2d03faf": "Переместить в проект…",
@@ -5701,6 +5660,25 @@
     " is offline."
   ],
   "71e2e1163350184a": "Live stats unavailable on this machine.",
+  "99ed48091faa3b64": [
+    "Update ",
+    [
+      "machine"
+    ],
+    ": ",
+    [
+      "summary"
+    ]
+  ],
+  "6d47864726476566": [
+    "Update ",
+    [
+      "machine"
+    ]
+  ],
+  "444ab41555e49126": "Updates available",
+  "bc180ba81f137d59": "Update available",
+  "d94220eef6f8874d": "Another environment is updating…",
   "46434815a3be9db5": "Move thread to another machine",
   "69838efc4aae4bba": "Watch PC screen",
   "422027d3995e3bdb": "Open System Monitor",
@@ -7698,6 +7676,42 @@
   "a6148e7ab3d5f470": "Return to the draft to start this task.",
   "f2f2576f8d4e9be5": "Attaching pasted content…",
   "1c536540feb64924": "Обновить сообщение в очереди",
+  "3f0b9f55606e16a9": [
+    "Updating ",
+    [
+      "product"
+    ],
+    " briefly restarts the desktop app and will interrupt the active turn."
+  ],
+  "34248dcc35502e51": [
+    "Updating ",
+    [
+      "product"
+    ],
+    " briefly restarts the server and will interrupt the active turn."
+  ],
+  "04a3b4ffe176e02c": [
+    "Updating ",
+    [
+      "product"
+    ],
+    " briefly restarts the desktop app."
+  ],
+  "858dea1da9c330b2": [
+    "Updating ",
+    [
+      "product"
+    ],
+    " briefly restarts the server."
+  ],
+  "d439765b61d3312d": [
+    "Updates available on ",
+    [
+      "machine"
+    ]
+  ],
+  "703a877ab343729b": "Send without updating",
+  "47051793e91a9518": "Update and send",
   "9ee59ea32d0005e8": "Работает",
   "f138564b2bda6c10": "Ожидание",
   "63cba75f47f3e20a": "Простаивает",
@@ -27794,6 +27808,27 @@
       "v": "v"
     }
   ],
+  "4d1ba40ec34e63de": [
+    "Running on ",
+    [
+      "machine"
+    ],
+    ". Updating"
+  ],
+  "60bf2ff32374bb57": [
+    "Running on ",
+    [
+      "machine"
+    ],
+    ". Updates available. View performance and update"
+  ],
+  "58c422e37e690057": [
+    "Running on ",
+    [
+      "machine"
+    ],
+    ". View performance"
+  ],
   "cd33167e7c49cac0": "Для этого действия нужен сохранённый тред.",
   "bd011a70a5d3a000": "Не удалось выполнить pull",
   "4e0710d19dfc2e7e": "Отправить этот отчёт команде T3?",
@@ -28535,10 +28570,26 @@
   ],
   "3f4ff0cbfbaa6f2b": "Возобновить цель",
   "38333eaa6421616f": "Очистить цель",
+  "74f5c8da0f9688df": "Your draft is still in the composer.",
+  "fdeda299c94c14b2": "Update complete",
+  "5192b3d004836eec": [
+    [
+      "machine"
+    ],
+    " did not reconnect in time. Your draft is still in the composer."
+  ],
+  "8b81401ac558c7a6": "Message was not sent because the draft changed during the update.",
   "b502327429c3d723": "Отзыв на подтверждение",
   "95954cda3130bded": "Отправьте отзыв на подтверждение без вложений и добавленного контекста.",
   "3dc87739c7bec663": "Не удалось изменить сообщение",
   "2d70e3b344c65591": "Не удалось отобразить беседу",
+  "52f8eadf2eb3ff72": [
+    "Waiting for ",
+    [
+      "machine"
+    ],
+    " to reconnect…"
+  ],
   "3931dd33281646aa": "Запуск задачи…",
   "6301068464938668": "Open the thread to save your queued message edit.",
   "48596f65334604b7": "Open the thread to respond to the pending request.",

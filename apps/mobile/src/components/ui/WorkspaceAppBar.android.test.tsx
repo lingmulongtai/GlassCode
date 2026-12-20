@@ -109,6 +109,8 @@ vi.mock("./AndroidScreenHeader.android", () => ({
     readonly icon: string;
     readonly statusDotColor?: string | undefined;
     readonly trailingIcon?: unknown;
+    readonly updateBadge?: boolean | undefined;
+    readonly updateInProgress?: boolean | undefined;
     readonly onPress?: (anchor?: {
       readonly x: number;
       readonly y: number;
@@ -121,6 +123,8 @@ vi.mock("./AndroidScreenHeader.android", () => ({
       aria-label={props.accessibilityLabel}
       data-icon={props.icon}
       data-status-dot={props.statusDotColor ?? ""}
+      data-update-badge={props.updateBadge ? "true" : "false"}
+      data-update-in-progress={props.updateInProgress ? "true" : "false"}
       data-trailing-icon={
         props.trailingIcon === null
           ? "none"
@@ -636,6 +640,8 @@ it("forwards pill anchor rect to the latest callback and re-renders when statusD
   function StatusPillScreen(props: {
     readonly statusDotColor?: string;
     readonly trailingIcon?: "chevron.down" | "chevron.up" | null;
+    readonly updateBadge?: boolean;
+    readonly updateInProgress?: boolean;
     readonly onPress: (anchor?: {
       readonly x: number;
       readonly y: number;
@@ -655,6 +661,8 @@ it("forwards pill anchor rect to the latest callback and re-renders when statusD
                 icon: "laptopcomputer",
                 statusDotColor: props.statusDotColor,
                 trailingIcon: props.trailingIcon,
+                updateBadge: props.updateBadge,
+                updateInProgress: props.updateInProgress,
                 onPress: props.onPress,
               },
             ]}
@@ -699,15 +707,37 @@ it("forwards pill anchor rect to the latest callback and re-renders when statusD
   expect(firstPress).not.toHaveBeenCalled();
   expect(secondPress).toHaveBeenCalledWith({ x: 180, y: 42, width: 108, height: 36 });
 
-  // Changing statusDotColor or trailingIcon updates the hosted header.
+  // Changing statusDotColor, trailingIcon, updateBadge, or updateInProgress updates the hosted header.
   act(() =>
     root.render(
-      <StatusPillScreen statusDotColor="#fbbf24" trailingIcon="chevron.up" onPress={secondPress} />,
+      <StatusPillScreen
+        statusDotColor="#fbbf24"
+        trailingIcon="chevron.up"
+        updateBadge
+        onPress={secondPress}
+      />,
     ),
   );
   expect(glassSurfaceRenderSpy.mock.calls.length).toBeGreaterThan(rendersAfterMount);
   expect(button()?.getAttribute("data-status-dot")).toBe("#fbbf24");
   expect(button()?.getAttribute("data-trailing-icon")).toBe("chevron.up");
+  expect(button()?.getAttribute("data-update-badge")).toBe("true");
+  expect(button()?.getAttribute("data-update-in-progress")).toBe("false");
+
+  const rendersBeforeProgress = glassSurfaceRenderSpy.mock.calls.length;
+  act(() =>
+    root.render(
+      <StatusPillScreen
+        statusDotColor="#fbbf24"
+        trailingIcon="chevron.up"
+        updateBadge
+        updateInProgress
+        onPress={secondPress}
+      />,
+    ),
+  );
+  expect(glassSurfaceRenderSpy.mock.calls.length).toBeGreaterThan(rendersBeforeProgress);
+  expect(button()?.getAttribute("data-update-in-progress")).toBe("true");
 });
 
 it("reserves the hosted header top inset from frame 0 before any screen registers its bar", () => {
@@ -895,4 +925,65 @@ it("marks GlassHeaderOverlayHostedContext true from frame 0 while enabled so hos
     ),
   );
   expect(observedHosted[0]).toBe(true);
+});
+
+it("keeps pill actions mounted across accessibilityLabel changes when a stable id is set", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  function PillIdentityHarness(props: {
+    readonly accessibilityLabel: string;
+    readonly updateBadge?: boolean;
+    readonly updateInProgress?: boolean;
+  }) {
+    return (
+      <WorkspaceAppBarScope enabled>
+        <NavigationRouteContext value={{ key: "thread-pill-key", name: "Thread" }}>
+          <WorkspaceAppBar
+            title="Thread"
+            actions={[
+              {
+                id: "machine-switch",
+                accessibilityLabel: props.accessibilityLabel,
+                label: "OMBP",
+                icon: "laptopcomputer",
+                updateBadge: props.updateBadge,
+                updateInProgress: props.updateInProgress,
+                onPress: () => {},
+              },
+            ]}
+          />
+        </NavigationRouteContext>
+      </WorkspaceAppBarScope>
+    );
+  }
+
+  act(() =>
+    root.render(<PillIdentityHarness accessibilityLabel="Running on OMBP. View performance" />),
+  );
+  const initialButton = container.querySelector('[data-testid="workspace-app-bar-host"] button');
+  expect(initialButton).not.toBeNull();
+
+  act(() =>
+    root.render(
+      <PillIdentityHarness accessibilityLabel="Running on OMBP. Updates available" updateBadge />,
+    ),
+  );
+  const badgedButton = container.querySelector('[data-testid="workspace-app-bar-host"] button');
+  expect(badgedButton).toBe(initialButton);
+
+  act(() =>
+    root.render(
+      <PillIdentityHarness
+        accessibilityLabel="Running on OMBP. Updating"
+        updateBadge
+        updateInProgress
+      />,
+    ),
+  );
+  const updatingButton = container.querySelector('[data-testid="workspace-app-bar-host"] button');
+  expect(updatingButton).toBe(initialButton);
 });

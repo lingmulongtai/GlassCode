@@ -80,7 +80,9 @@ vi.mock("../../native/T3LiquidGlass", () => ({
   pulseNativeGlassBackdrop: (durationMs?: number) => pulseBackdropSpy(durationMs),
   triggerGlassSegmentTick: () => {},
 }));
-vi.mock("./AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+vi.mock("./AppActivityIndicator", () => ({
+  AppActivityIndicator: () => <span data-activity-indicator="true" />,
+}));
 vi.mock("./AppSymbol", () => ({
   SymbolView: (props: Record<string, unknown>) => {
     symbolViewSpy(props);
@@ -312,4 +314,32 @@ it("preserves default arrow.left.arrow.right trailing icon on AndroidHeaderPillB
   );
 
   expect(container.querySelector('[data-symbol="arrow.left.arrow.right"]')).not.toBeNull();
+});
+
+it("renders an update badge or progress indicator inside AndroidHeaderPillButton", () => {
+  const badged = renderNode(
+    <AndroidHeaderPillButton
+      accessibilityLabel="UpdatePill"
+      label="OMBP"
+      icon="laptopcomputer"
+      trailingIcon="chevron.down"
+      updateBadge
+    />,
+  );
+  expect(badged.querySelector('[data-symbol="arrow.up"]')).not.toBeNull();
+  expect(badged.querySelector('[data-activity-indicator="true"]')).toBeNull();
+  expect(badged.querySelector('[data-class*="max-w-full shrink"]')).not.toBeNull();
+
+  const updating = renderNode(
+    <AndroidHeaderPillButton
+      accessibilityLabel="UpdatingPill"
+      label="OMBP"
+      icon="laptopcomputer"
+      trailingIcon="chevron.down"
+      updateBadge
+      updateInProgress
+    />,
+  );
+  expect(updating.querySelector('[data-activity-indicator="true"]')).not.toBeNull();
+  expect(updating.querySelector('[data-symbol="arrow.up"]')).toBeNull();
 });

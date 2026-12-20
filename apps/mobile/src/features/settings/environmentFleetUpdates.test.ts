@@ -26,6 +26,7 @@ import {
   resolveTargetServerVersion,
   runFleetUpdate,
   runMachineUpdate,
+  subscribeFleetUpdatesStore,
   type FleetEnvironmentInput,
   type FleetUpdateExecutors,
 } from "./environmentFleetUpdates";
@@ -198,13 +199,18 @@ describe("checkFleetServerReleases", () => {
       [ENV_LINUX]: null,
     });
 
-    // Re-checking within 5 minutes uses the in-memory channel cache with 0 network calls.
+    // Re-checking within 5 minutes uses the in-memory channel cache with 0 network calls
+    // and 0 store broadcasts.
+    const listener = vi.fn();
+    const unsubscribe = subscribeFleetUpdatesStore(listener);
     clock += FLEET_RELEASE_CACHE_TTL_MS - 1_000;
     const cached = await checkFleetServerReleases(
       { [ENV_OMBP]: "0.1.1", [ENV_OAP16]: "0.1.2" },
       { findUpdate, now: () => clock },
     );
+    unsubscribe();
     expect(findUpdate).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
     expect(cached.targetVersionsByEnv).toEqual({
       [ENV_OMBP]: "0.1.3",
       [ENV_OAP16]: "0.1.3",

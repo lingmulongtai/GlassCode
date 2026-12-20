@@ -97,7 +97,11 @@ import {
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  isProviderNativeSubagentThread,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t3tools/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -173,7 +177,10 @@ import {
   setFreshSessionPending,
   insertComposerDraftText,
 } from "../../state/use-composer-drafts";
-import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
+import {
+  assistantCitationDraftWithinLimit,
+  composerContextSendBlockReason,
+} from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -274,6 +281,20 @@ import {
 } from "./pendingUserInputLayout";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { DeferredChatPaneVeil, GlassBackdropScope } from "../../components/ui/ScreenContent";
+import { Toast } from "../../components/ui/Toast";
+import { formatMachineRunStageLabel } from "../settings/environmentFleetUpdates";
+import {
+  environmentUpdateFingerprint,
+  getSkippedPreSendUpdateFingerprint,
+  isNonDispatchDraftText,
+  markPreSendUpdateSkipped,
+  shouldPromptBeforeSend,
+} from "./environmentUpdatePrompt";
+import {
+  executePreSendMachineUpdate,
+  promptPreSendMachineUpdate,
+  useEnvironmentMachineUpdate,
+} from "./useEnvironmentMachineUpdate";
 import {
   COMPOSER_COLLAPSED_CHROME,
   ThreadComposer,
@@ -1481,7 +1502,12 @@ function ThreadDetailBody(
   useAnimatedReaction(
     () => composerRowHeight.get(),
     (height, previous) => {
-      if (Platform.OS !== "android" && !questionInFlow && previous !== null && height !== previous) {
+      if (
+        Platform.OS !== "android" &&
+        !questionInFlow &&
+        previous !== null &&
+        height !== previous
+      ) {
         measureComposerOverlay();
       }
     },
@@ -1831,18 +1857,172 @@ function ThreadDetailBody(
       : [];
   })();
 
+  const machineUpdate = useEnvironmentMachineUpdate(props.environmentId);
+  const preSendUpdateInFlightRef = useRef(false);
+  const [preSendUpdateStage, setPreSendUpdateStage] = useState<"updating" | "reconnecting" | null>(
+    null,
+  );
   const currentPendingApprovals = () =>
     props.selectedThreadDetailRef === null
-      ? []
+      ? props.activePendingApprovals
       : (appAtomRegistry.get(
           environmentThreadDetails.pendingRequestsAtom(props.selectedThreadDetailRef),
         )?.approvals ?? []);
+  const currentHasPendingUserInput = () =>
+    props.selectedThreadDetailRef === null
+      ? props.activePendingUserInput !== null
+      : (appAtomRegistry.get(
+          environmentThreadDetails.pendingRequestsAtom(props.selectedThreadDetailRef),
+        )?.userInputs.length ?? 0) > 0;
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
-  ) => {
+  ): Promise<MessageId | "cancelled" | null> => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
+    const draftForUpdateCheck =
+      props.composerDraftKey !== null ? getComposerDraftSnapshot(props.composerDraftKey) : null;
+    const activeProviderDriver =
+      props.serverConfig?.providers.find(
+        (provider) =>
+          provider.instanceId ===
+          (draftForUpdateCheck?.modelSelection?.instanceId ??
+            props.selectedThread.modelSelection.instanceId),
+      )?.driver ?? null;
+    const canDispatchTurn =
+      props.queuedRunEdit === null &&
+      props.missingWorkspace == null &&
+      (props.canOperateThread || props.connectionStateLabel !== "connected") &&
+      !props.draftMode?.interactionLocked &&
+      props.draftMode?.sendBlockedReason == null &&
+      !(props.creationState?.kind === "preparing" && !props.creationState.serverOwned) &&
+      !(
+        props.activePendingApprovals.length > 0 &&
+        props.activePendingUserInput === null &&
+        props.activePendingApprovals[0]?.supportsFeedback === true
+      ) &&
+      draftForUpdateCheck !== null &&
+      draftForUpdateCheck.attachments.length <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+      composerContextSendBlockReason(draftForUpdateCheck.context, messages) === null &&
+      !isNonDispatchDraftText({
+        text: draftForUpdateCheck.text,
+        hasAttachments: draftForUpdateCheck.attachments.length > 0,
+        hasContext: (draftForUpdateCheck.context?.records.length ?? 0) > 0,
+        hasPendingApprovals:
+          props.activePendingApprovals.length > 0 && props.activePendingUserInput === null,
+        supportsFreshContext: props.serverConfig?.environment.capabilities.freshContext === true,
+        hasLatestRun: props.selectedThread.latestRun !== null,
+        providerDriver: activeProviderDriver,
+        isDraft: Boolean(props.draftMode),
+        offersSideChat: props.offersSideChat,
+      });
+
+    if (canDispatchTurn) {
+      const skipScopeKey = props.draftMode
+        ? (props.composerDraftKey ?? selectedThreadKey)
+        : selectedThreadKey;
+      const skippedFingerprint = getSkippedPreSendUpdateFingerprint(
+        props.environmentId,
+        skipScopeKey,
+      );
+      if (
+        shouldPromptBeforeSend({
+          plan: machineUpdate.plan,
+          skippedFingerprint,
+          isUpdating: machineUpdate.isUpdating || preSendUpdateInFlightRef.current,
+          anotherMachineUpdating: machineUpdate.anotherMachineUpdating,
+        }) &&
+        machineUpdate.plan !== null
+      ) {
+        const updatePlan = machineUpdate.plan;
+        const fingerprint = environmentUpdateFingerprint(updatePlan);
+        const machineLabel =
+          props.environmentLabel ??
+          updatePlan.label ??
+          props.serverConfig?.environment.label ??
+          gt`Environment`;
+        const choice = await promptPreSendMachineUpdate({
+          plan: updatePlan,
+          machineLabel,
+          activeThreadBusy: props.activeThreadBusy,
+          resolve: messages,
+        });
+        if (scope.aborted) {
+          return null;
+        }
+        if (choice === "cancel") {
+          return "cancelled";
+        }
+        if (stillSendable?.() === false) {
+          return null;
+        }
+        if (choice === "skip") {
+          if (fingerprint !== null) {
+            markPreSendUpdateSkipped(props.environmentId, skipScopeKey, fingerprint);
+            if (
+              props.draftMode &&
+              selectedThreadKey.length > 0 &&
+              selectedThreadKey !== skipScopeKey
+            ) {
+              markPreSendUpdateSkipped(props.environmentId, selectedThreadKey, fingerprint);
+            }
+          }
+        } else {
+          if (preSendUpdateInFlightRef.current) {
+            return null;
+          }
+          preSendUpdateInFlightRef.current = true;
+          setPreSendUpdateStage("updating");
+          const settled = await settlePromise(() =>
+            executePreSendMachineUpdate({
+              plan: updatePlan,
+              signal: scope,
+              onStageChange: (stage) => {
+                if (!scope.aborted) {
+                  setPreSendUpdateStage(stage);
+                }
+              },
+            }),
+          );
+          preSendUpdateInFlightRef.current = false;
+          if (!scope.aborted) {
+            setPreSendUpdateStage(null);
+          }
+          if (AsyncResult.isFailure(settled)) {
+            if (!scope.aborted) {
+              const error = squashAtomCommandFailure(settled);
+              Dialog.alert(
+                gt`Update failed`,
+                errorDisplayMessage(error, messages) ?? gt`Your draft is still in the composer.`,
+              );
+            }
+            return null;
+          }
+          const outcome = settled.value;
+          if (outcome.kind === "aborted" || scope.aborted) {
+            return null;
+          }
+          if (outcome.kind === "failed") {
+            Dialog.alert(gt`Update failed`, outcome.failures.join("\n"));
+            return null;
+          }
+          if (outcome.kind === "reconnect-timeout") {
+            Dialog.alert(
+              gt`Update complete`,
+              gt`${{ machine: machineLabel }} did not reconnect in time. Your draft is still in the composer.`,
+            );
+            return null;
+          }
+          if (stillSendable?.() === false) {
+            Dialog.alert(
+              gt`Update complete`,
+              gt`Message was not sent because the draft changed during the update.`,
+            );
+            return null;
+          }
+        }
+      }
+    }
     const hasUserMessage =
       selectedThreadFeed !== undefined
         ? selectedThreadFeed.some(
@@ -1857,9 +2037,9 @@ function ThreadDetailBody(
               .some(({ item }) => item.type === "user_message"));
     // Runs only once the send path has validated the draft and is about to deliver it, so an
     // empty submit, a queued-message edit, or `/feedback` leaves approvals alone.
-    const approvalsToDecline = props.activePendingApprovals;
+    const approvalsToDecline = currentPendingApprovals();
     const declineBeforeDispatch =
-      approvalsToDecline.length > 0 && props.activePendingUserInput === null
+      approvalsToDecline.length > 0 && !currentHasPendingUserInput()
         ? async (text: string, hasAttachmentsOrContext: boolean) => {
             if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
@@ -1972,6 +2152,7 @@ function ThreadDetailBody(
     !composerSlotHidden &&
     !props.isSavingQueuedEdit &&
     !props.draftMode?.interactionLocked &&
+    preSendUpdateStage === null &&
     pendingSendOwnerKey !== props.composerDraftKey;
   const handleCiteAssistantText = (citation: AssistantCitation) => {
     if (!canCiteAssistantText || props.composerDraftKey === null) return;
@@ -2132,8 +2313,7 @@ function ThreadDetailBody(
     jumpToMessageId: jumpMessageLoaded ? jumpMessageId : null,
     onJumpedToMessage: () => finishThreadMessageJump(selectedThreadKey),
     contentInsetEndAdjustment: combinedContentInsetEndAdjustment,
-    androidContentTranslateY:
-      Platform.OS === "android" ? androidFeedFollowTranslateY : undefined,
+    androidContentTranslateY: Platform.OS === "android" ? androidFeedFollowTranslateY : undefined,
     keyboardOffset: composerKeyboardOffset,
     sendingWithKeyboard,
     fitShortFeedToViewport: questionInFlow && !isKeyboardVisible,
@@ -2303,10 +2483,7 @@ function ThreadDetailBody(
                 canOperateThread={props.canOperateThread}
               />
               {props.sideChats?.length ? (
-                <ThreadSideChatsRow
-                  sideChats={props.sideChats}
-                  onClose={props.onCloseSideChats}
-                />
+                <ThreadSideChatsRow sideChats={props.sideChats} onClose={props.onCloseSideChats} />
               ) : null}
               {props.onCloseBackground && backgroundLine ? (
                 <ThreadStatusLine
@@ -2628,7 +2805,9 @@ function ThreadDetailBody(
                           ? gt`Starting the task…`
                           : null
                   }
-                  interactionLocked={props.draftMode?.interactionLocked}
+                  interactionLocked={
+                    Boolean(props.draftMode?.interactionLocked) || preSendUpdateStage !== null
+                  }
                   draftKey={props.composerDraftKey ?? undefined}
                   followUpBehavior={
                     props.activePendingApprovals.length > 0 && props.activePendingUserInput === null
@@ -2733,6 +2912,36 @@ function ThreadDetailBody(
           <View className="flex-1" />
         )}
       </GlassBackdropScope>
+
+      {showContent && preSendUpdateStage !== null ? (
+        <View
+          pointerEvents="box-none"
+          className="absolute inset-x-3 z-[90]"
+          style={{ top: navigationHeaderHeight + 8 }}
+        >
+          <Toast
+            singleLine
+            busy
+            origin="top"
+            message={
+              preSendUpdateStage === "reconnecting"
+                ? gt`Waiting for ${{
+                    machine: props.environmentLabel ?? machineUpdate.plan?.label ?? gt`Environment`,
+                  }} to reconnect…`
+                : machineUpdate.runProgress
+                  ? formatMachineRunStageLabel(
+                      machineUpdate.runProgress,
+                      machineUpdate.liveServerStage,
+                      messages,
+                    )
+                  : gt`Updating ${{
+                      machine:
+                        props.environmentLabel ?? machineUpdate.plan?.label ?? gt`Environment`,
+                    }}…`
+            }
+          />
+        </View>
+      ) : null}
 
       {showContent ? (
         <ThreadBrowserFloat

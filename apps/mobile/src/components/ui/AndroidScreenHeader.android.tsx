@@ -30,6 +30,7 @@ import { useAndroidSplitHeaderEdges, useAndroidSplitHeaderRadii } from "./splitH
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 export interface AndroidHeaderAction {
+  readonly id?: string | undefined;
   readonly accessibilityLabel: string;
   readonly label?: string;
   readonly icon: AppSymbolName;
@@ -39,6 +40,8 @@ export interface AndroidHeaderAction {
   readonly selected?: boolean;
   readonly statusDotColor?: string | undefined;
   readonly trailingIcon?: AppSymbolName | null | undefined;
+  readonly updateBadge?: boolean | undefined;
+  readonly updateInProgress?: boolean | undefined;
   readonly subtitle?: string;
   readonly destructive?: boolean;
   readonly iconScale?: number;
@@ -179,6 +182,8 @@ export function AndroidHeaderPillButton(props: {
   readonly icon: AppSymbolName;
   readonly statusDotColor?: string | undefined;
   readonly trailingIcon?: AppSymbolName | null | undefined;
+  readonly updateBadge?: boolean | undefined;
+  readonly updateInProgress?: boolean | undefined;
   readonly onPress?: (anchor?: HeaderActionAnchorRect) => void;
   readonly disabled?: boolean;
   readonly selected?: boolean;
@@ -205,12 +210,16 @@ export function AndroidHeaderPillButton(props: {
   const disabled = Boolean(props.disabled);
   const pillHeight = Math.round(36 * scale);
   const dotSize = Math.round(6 * scale);
+  const badgeSize = Math.round(16 * scale);
+  const hasUpdateIndicator = props.updateInProgress === true || props.updateBadge === true;
   const fg = props.selected ? selectedFg : isDark ? "#FFFFFF" : "#000000";
   const mutedFg = props.selected
     ? selectedFg
     : isDark
       ? "rgba(255, 255, 255, 0.68)"
       : "rgba(0, 0, 0, 0.56)";
+  const badgeFill = props.selected ? selectedFg : selectedAction;
+  const badgeIconColor = props.selected ? selectedAction : selectedFg;
   const trailingIcon =
     props.trailingIcon === undefined ? "arrow.left.arrow.right" : props.trailingIcon;
 
@@ -289,14 +298,17 @@ export function AndroidHeaderPillButton(props: {
             shaderRimShine={0.14}
             style={{
               height: pillHeight,
-              maxWidth: Math.round(142 * scale),
+              maxWidth: Math.round((hasUpdateIndicator ? 164 : 142) * scale),
               paddingHorizontal: Math.round(10 * scale),
               flexDirection: "row",
               alignItems: "center",
               gap: Math.round(5 * scale),
             }}
           >
-            <View pointerEvents="none" className="min-w-0 flex-row items-center gap-1.5">
+            <View
+              pointerEvents="none"
+              className="min-w-0 max-w-full shrink flex-row items-center gap-1.5"
+            >
               {props.statusDotColor ? (
                 <View
                   style={{
@@ -328,6 +340,40 @@ export function AndroidHeaderPillButton(props: {
               >
                 {props.label}
               </AppText>
+              {props.updateInProgress ? (
+                <View
+                  style={{
+                    width: badgeSize,
+                    height: badgeSize,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <AppActivityIndicator size={Math.round(12 * scale)} color={fg} />
+                </View>
+              ) : props.updateBadge ? (
+                <View
+                  style={{
+                    width: badgeSize,
+                    height: badgeSize,
+                    borderRadius: badgeSize / 2,
+                    backgroundColor: badgeFill,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(255, 255, 255, 0.75)",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <SymbolView
+                    name="arrow.up"
+                    size={Math.round(10 * scale)}
+                    tintColor={badgeIconColor}
+                    type="monochrome"
+                  />
+                </View>
+              ) : null}
               {trailingIcon !== null ? (
                 <SymbolView
                   name={trailingIcon}
@@ -467,7 +513,7 @@ export function AndroidScreenHeader(props: {
             {visibleActions.map((action) =>
               action.loading ? (
                 <View
-                  key={action.accessibilityLabel}
+                  key={action.id ?? action.accessibilityLabel}
                   accessibilityLabel={action.accessibilityLabel}
                   className="size-12 items-center justify-center"
                 >
@@ -475,7 +521,7 @@ export function AndroidScreenHeader(props: {
                 </View>
               ) : action.menu ? (
                 <AndroidAnchoredMenu
-                  key={action.accessibilityLabel}
+                  key={action.id ?? action.accessibilityLabel}
                   actions={action.menu.items}
                   title={action.menu.title}
                   onPressAction={({ nativeEvent }) => action.menu?.onSelect(nativeEvent.event)}
@@ -493,7 +539,7 @@ export function AndroidScreenHeader(props: {
                 </AndroidAnchoredMenu>
               ) : action.label ? (
                 <AndroidHeaderPillButton
-                  key={action.accessibilityLabel}
+                  key={action.id ?? action.accessibilityLabel}
                   accessibilityLabel={action.accessibilityLabel}
                   label={action.label}
                   disabled={action.disabled}
@@ -501,11 +547,13 @@ export function AndroidScreenHeader(props: {
                   icon={action.icon}
                   statusDotColor={action.statusDotColor}
                   trailingIcon={action.trailingIcon}
+                  updateBadge={action.updateBadge}
+                  updateInProgress={action.updateInProgress}
                   onPress={action.onPress}
                 />
               ) : (
                 <AndroidHeaderIconButton
-                  key={action.accessibilityLabel}
+                  key={action.id ?? action.accessibilityLabel}
                   accessibilityLabel={action.accessibilityLabel}
                   disabled={action.disabled}
                   selected={action.selected}

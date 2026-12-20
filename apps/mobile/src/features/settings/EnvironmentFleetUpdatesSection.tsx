@@ -112,7 +112,7 @@ export function createMobileFleetUpdateExecutors(): FleetUpdateExecutors {
   };
 }
 
-async function describeOutdatedEnvironment(environmentId: EnvironmentId) {
+export async function describeOutdatedEnvironment(environmentId: EnvironmentId) {
   const result = await runAtomCommand(appAtomRegistry, describeOutdatedServer, environmentId, {
     reportFailure: false,
   });
@@ -430,11 +430,7 @@ export function EnvironmentFleetUpdatesSection(props: {
         trailing={
           summary.totalUpdateCount > 0 && !isUpdating ? (
             <Button
-              label={
-                isChecking
-                  ? gt`Checking…`
-                  : gt({ context: "verb, check for updates" })`Check`
-              }
+              label={isChecking ? gt`Checking…` : gt({ context: "verb, check for updates" })`Check`}
               tone="text"
               disabled={isChecking || isUpdating}
               onPress={handleCheckAll}

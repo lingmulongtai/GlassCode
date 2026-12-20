@@ -60,6 +60,8 @@ export function ThreadHeader(props: {
     readonly statusDotColor?: string | undefined;
     readonly selected?: boolean;
     readonly trailingIcon?: AppSymbolName | null | undefined;
+    readonly updateBadge?: boolean | undefined;
+    readonly updateInProgress?: boolean | undefined;
     readonly accessibilityLabel?: string;
     readonly onPress: (anchor?: HeaderActionAnchorRect) => void;
   } | null;
@@ -144,10 +146,11 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const collapseWorkspaceControls = props.threadMenu != null;
+  const collapseWorkspaceControls = props.threadMenu != null || props.machineSwitch != null;
   const actions: AppBarAction[] = [];
   if (props.machineSwitch) {
     actions.push({
+      id: "machine-switch",
       accessibilityLabel:
         props.machineSwitch.accessibilityLabel ??
         gt`Running on ${{ machine: props.machineSwitch.label }}. View performance and switch machine`,
@@ -156,6 +159,8 @@ export function ThreadHeader(props: {
       statusDotColor: props.machineSwitch.statusDotColor,
       selected: props.machineSwitch.selected,
       trailingIcon: props.machineSwitch.trailingIcon,
+      updateBadge: props.machineSwitch.updateBadge,
+      updateInProgress: props.machineSwitch.updateInProgress,
       separateBackground: true,
       onPress: props.machineSwitch.onPress,
     });

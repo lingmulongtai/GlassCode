@@ -7,7 +7,7 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { part, plural, useGT } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,6 +23,7 @@ import {
 } from "../../components/ui/AndroidAnchoredMenuMotion.android";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
@@ -40,6 +41,13 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { hostPressureAgentUsage } from "../home/hostPressureAgentUsage";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  clearFleetUpdateFeedback,
+  formatFleetUpdateResultHeadline,
+  formatMachineRunStageLabel,
+  type FleetUpdateRunResult,
+  type MachineRunProgress,
+} from "../settings/environmentFleetUpdates";
 import { formatSystemBytes, type SystemMonitorSample } from "../usage/systemMonitor";
 import {
   SystemMonitorChart,
@@ -55,6 +63,8 @@ import {
 } from "../usage/systemMonitorModel";
 import { AnimatedMeterBar } from "../usage/SystemMonitorPrimitives";
 import { useSystemMonitor } from "../usage/useSystemMonitor";
+import { formatPreSendUpdatePromptMessage } from "./environmentUpdatePrompt";
+import { useEnvironmentMachineUpdate } from "./useEnvironmentMachineUpdate";
 import {
   buildHostResourcesFallbackMetrics,
   buildMachinePerformanceSummary,
@@ -186,6 +196,7 @@ export interface MachinePerformancePopoverProps {
   readonly machineKind: EnvironmentMachineKind;
   readonly connectionState: RemoteClientConnectionState;
   readonly serverConfig: ServerConfig | null;
+  readonly activeThreadBusy?: boolean | undefined;
   readonly canMoveThread: boolean;
   readonly onMoveThread: () => void;
   readonly onWatchDesktopScreen?: () => void;
@@ -276,6 +287,7 @@ export function MachinePerformancePopover(props: MachinePerformancePopoverProps)
         machineKind={props.machineKind}
         connectionState={props.connectionState}
         serverConfig={props.serverConfig}
+        activeThreadBusy={props.activeThreadBusy}
         canMoveThread={props.canMoveThread}
         highlightedKey={state.highlightedKey}
         onMoveThread={() => {
@@ -719,6 +731,7 @@ function MachinePerformancePopoverBody(props: {
   readonly machineKind: EnvironmentMachineKind;
   readonly connectionState: RemoteClientConnectionState;
   readonly serverConfig: ServerConfig | null;
+  readonly activeThreadBusy?: boolean | undefined;
   readonly canMoveThread: boolean;
   readonly highlightedKey: string | null;
   readonly onMoveThread: () => void;
@@ -728,12 +741,94 @@ function MachinePerformancePopoverBody(props: {
   readonly onReconnect: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { colorScheme, colors } = useControlTheme();
   const scheme: SystemMonitorScheme = colorScheme === "light" ? "light" : "dark";
   const isDark = scheme === "dark";
   const palette = useMemo(() => getSystemMonitorPalette(scheme), [scheme]);
   const appActive = useAppActive();
   const reduceMotion = useReduceMotionEnabled();
+  const machineUpdate = useEnvironmentMachineUpdate(props.environmentId);
+  const [dismissedProgress, setDismissedProgress] = useState<MachineRunProgress | null>(null);
+
+  const visibleUpdateFeedback = (() => {
+    const progress = machineUpdate.runProgress;
+    if (
+      machineUpdate.isUpdating ||
+      progress === null ||
+      progress === dismissedProgress ||
+      (progress.stage !== "done" && progress.stage !== "failed")
+    ) {
+      return null;
+    }
+    const hasUpdated = progress.updatedServer || progress.updatedProviders > 0;
+    const machineResult: FleetUpdateRunResult = {
+      updatedServers: progress.updatedServer ? 1 : 0,
+      updatedProviders: progress.updatedProviders,
+      updatedMachines: hasUpdated ? 1 : 0,
+      failures: progress.failures,
+    };
+    if (progress.stage === "failed") {
+      return {
+        kind: "error" as const,
+        headline: formatFleetUpdateResultHeadline(machineResult, messages),
+        detail: progress.failures[0] ?? null,
+      };
+    }
+    if (!hasUpdated) {
+      return null;
+    }
+    return {
+      kind: "success" as const,
+      headline: formatFleetUpdateResultHeadline(machineResult, messages),
+      detail: null,
+    };
+  })();
+
+  const executeMachineUpdate = async () => {
+    if (
+      machineUpdate.isUpdating ||
+      machineUpdate.anotherMachineUpdating ||
+      !machineUpdate.hasUpdates
+    ) {
+      return;
+    }
+    setDismissedProgress(null);
+    const result = await machineUpdate.runUpdate();
+    if (result === null) return;
+    if (result.failures.length > 0) {
+      Dialog.alert(gt`Update failed`, result.failures.join("\n"));
+    }
+  };
+
+  const handleUpdateMachine = () => {
+    if (
+      machineUpdate.isUpdating ||
+      machineUpdate.anotherMachineUpdating ||
+      !machineUpdate.hasUpdates ||
+      machineUpdate.plan === null
+    ) {
+      return;
+    }
+    void Haptics.selectionAsync();
+    if (machineUpdate.plan.canUpdateServer) {
+      const message = formatPreSendUpdatePromptMessage(machineUpdate.plan, {
+        resolve: messages,
+        activeThreadBusy: props.activeThreadBusy === true,
+      });
+      Dialog.alert(gt`Update ${{ environment: props.machineLabel }}?`, message, [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt({ context: "verb, install an update" })`Update`,
+          onPress: () => {
+            void executeMachineUpdate();
+          },
+        },
+      ]);
+      return;
+    }
+    void executeMachineUpdate();
+  };
 
   const health = deriveMachineHealthStatus(props.connectionState, props.serverConfig?.hostPressure);
   const canOperateTerminal = useEnvironmentScope(props.environmentId, AuthTerminalOperateScope);
@@ -871,6 +966,8 @@ function MachinePerformancePopoverBody(props: {
 
   const primaryColor = colors["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
   const primaryTextColor = colors["--color-primary-text"] ?? primaryColor;
+  const prominentActionColor = colors["--color-prominent-action"] ?? primaryColor;
+  const prominentActionFg = colors["--color-prominent-action-foreground"] ?? "#FFFFFF";
   const tileBg = isDark ? "rgba(8, 10, 18, 0.36)" : "rgba(15, 23, 42, 0.045)";
   const tileBorder = isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.09)";
   const trackColor = isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.10)";
@@ -1180,6 +1277,173 @@ function MachinePerformancePopoverBody(props: {
       />
 
       <View className="gap-1.5">
+        {machineUpdate.isUpdating ? (
+          <View
+            className="flex-row items-center gap-2.5 rounded-xl px-2.5 py-2"
+            style={{
+              borderRadius: 13,
+              borderCurve: "continuous",
+              backgroundColor: accentFill,
+              borderWidth: 1,
+              borderColor: accentBorder,
+            }}
+          >
+            <AppActivityIndicator size="small" color={primaryTextColor} />
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text
+                className="text-xs font-t3-semibold"
+                style={{ color: primaryTextColor }}
+                numberOfLines={1}
+              >
+                {machineUpdate.runProgress
+                  ? formatMachineRunStageLabel(
+                      machineUpdate.runProgress,
+                      machineUpdate.liveServerStage,
+                      messages,
+                    )
+                  : gt`Updating ${{ machine: props.machineLabel }}…`}
+              </Text>
+              {machineUpdate.summary ? (
+                <Text className="text-[11px] text-foreground-muted" numberOfLines={1}>
+                  {machineUpdate.summary}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        ) : machineUpdate.hasUpdates && machineUpdate.plan !== null ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              machineUpdate.summary
+                ? gt`Update ${{ machine: props.machineLabel }}: ${{ summary: machineUpdate.summary }}`
+                : gt`Update ${{ machine: props.machineLabel }}`
+            }
+            accessibilityState={
+              machineUpdate.anotherMachineUpdating ? { disabled: true } : undefined
+            }
+            disabled={machineUpdate.anotherMachineUpdating}
+            onPress={handleUpdateMachine}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              borderRadius: 13,
+              borderCurve: "continuous",
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 9,
+              paddingHorizontal: 11,
+              paddingVertical: 8,
+              borderWidth: 1,
+              borderColor: accentBorder,
+              opacity: machineUpdate.anotherMachineUpdating ? 0.55 : 1,
+              backgroundColor: pressed ? pressedFill : accentFill,
+            })}
+          >
+            <SymbolView
+              name="arrow.up.circle"
+              size={16}
+              tintColor={primaryTextColor}
+              type="monochrome"
+            />
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
+                {machineUpdate.updateCount > 1 ? gt`Updates available` : gt`Update available`}
+              </Text>
+              {machineUpdate.summary ? (
+                <Text className="text-[11px] text-foreground-muted" numberOfLines={2}>
+                  {machineUpdate.summary}
+                </Text>
+              ) : null}
+              {machineUpdate.anotherMachineUpdating ? (
+                <Text className="text-[10px] text-foreground-muted" numberOfLines={1}>
+                  {gt`Another environment is updating…`}
+                </Text>
+              ) : null}
+            </View>
+            <View
+              className="shrink-0 rounded-full px-2.5 py-1"
+              style={{ backgroundColor: prominentActionColor }}
+            >
+              <Text
+                className="text-[11px] font-t3-semibold"
+                style={{ color: prominentActionFg }}
+                numberOfLines={1}
+              >
+                {gt({ context: "verb, install an update" })`Update`}
+              </Text>
+            </View>
+          </Pressable>
+        ) : null}
+
+        {!machineUpdate.isUpdating && visibleUpdateFeedback !== null ? (
+          <View
+            className="flex-row items-center gap-2 rounded-xl px-2.5 py-2"
+            style={{
+              borderRadius: 13,
+              borderCurve: "continuous",
+              backgroundColor:
+                visibleUpdateFeedback.kind === "error"
+                  ? isDark
+                    ? "rgba(248, 113, 113, 0.14)"
+                    : "rgba(220, 38, 38, 0.10)"
+                  : isDark
+                    ? "rgba(52, 211, 153, 0.14)"
+                    : "rgba(5, 150, 105, 0.10)",
+              borderWidth: 1,
+              borderColor:
+                visibleUpdateFeedback.kind === "error"
+                  ? isDark
+                    ? "rgba(248, 113, 113, 0.34)"
+                    : "rgba(220, 38, 38, 0.28)"
+                  : isDark
+                    ? "rgba(52, 211, 153, 0.30)"
+                    : "rgba(5, 150, 105, 0.24)",
+            }}
+          >
+            <SymbolView
+              name={
+                visibleUpdateFeedback.kind === "error"
+                  ? "exclamationmark.circle"
+                  : "checkmark.circle"
+              }
+              size={14}
+              tintColor={
+                visibleUpdateFeedback.kind === "error"
+                  ? isDark
+                    ? "#f87171"
+                    : "#dc2626"
+                  : isDark
+                    ? "#34d399"
+                    : "#059669"
+              }
+              type="monochrome"
+            />
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text className="text-[11px] font-t3-semibold text-foreground" numberOfLines={2}>
+                {visibleUpdateFeedback.headline}
+              </Text>
+              {visibleUpdateFeedback.detail ? (
+                <Text className="text-[10px] text-foreground-muted" numberOfLines={2}>
+                  {visibleUpdateFeedback.detail}
+                </Text>
+              ) : null}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Dismiss message`}
+              hitSlop={8}
+              onPress={() => {
+                setDismissedProgress(machineUpdate.runProgress);
+                if (!machineUpdate.anotherMachineUpdating) {
+                  clearFleetUpdateFeedback();
+                }
+              }}
+              className="size-6 items-center justify-center active:opacity-60"
+            >
+              <SymbolView name="xmark" size={12} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          </View>
+        ) : null}
+
         {!health.isConnected ? (
           <Pressable
             accessibilityRole="button"

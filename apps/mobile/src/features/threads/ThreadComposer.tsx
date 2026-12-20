@@ -761,7 +761,7 @@ export interface ThreadComposerProps {
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
-  ) => Promise<MessageId | null>;
+  ) => Promise<MessageId | "cancelled" | null>;
   /** Headless send path for draft threads when voice finishes after navigating away. */
   readonly onSendDetachedDraft?: (input: {
     readonly draft: ComposerDraft;
@@ -1612,6 +1612,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
       return { ok: false, reason: m(msg`Could not send the message.`) };
+    }
+    if (sent.value === "cancelled") {
+      return { ok: true };
     }
     if (sent.value === null) {
       const afterDraft = getComposerDraftSnapshot(composerDraftKey);

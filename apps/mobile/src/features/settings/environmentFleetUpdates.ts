@@ -513,6 +513,12 @@ export async function checkFleetServerReleases(
   for (const version of resolvedVersions.values()) {
     initialChannels.add(cliReleaseChannelOf(version));
   }
+  for (const env of outdatedEnvironments) {
+    const cached = storeState.outdatedDescriptors[env.environmentId];
+    if (!force && cached !== undefined && now() - cached.checkedAt < FLEET_RELEASE_CACHE_TTL_MS) {
+      initialChannels.add(cliReleaseChannelOf(cached.serverVersion));
+    }
+  }
   const hasUncachedInitialChannel = Array.from(initialChannels).some((channel) => {
     const cached = storeState.channelReleases[channel];
     return force || cached === undefined || now() - cached.checkedAt >= FLEET_RELEASE_CACHE_TTL_MS;
@@ -521,7 +527,33 @@ export async function checkFleetServerReleases(
   const willDoNetworkWork =
     needsOutdatedDescribe || hasUncachedInitialChannel || refreshProviders.length > 0;
 
-  if (willDoNetworkWork && storeState.phase !== "updating") {
+  if (!willDoNetworkWork) {
+    for (const env of outdatedEnvironments) {
+      const cached = storeState.outdatedDescriptors[env.environmentId];
+      if (cached !== undefined) {
+        resolvedVersions.set(env.environmentId, cached.serverVersion);
+      }
+    }
+    const latestByChannel: Partial<Record<CliReleaseChannel, string | null>> = {};
+    for (const channel of initialChannels) {
+      latestByChannel[channel] = storeState.channelReleases[channel]?.latestVersion ?? null;
+    }
+    const targetVersionsByEnv: Record<string, string | null> = {};
+    for (const [environmentId, currentVersion] of resolvedVersions.entries()) {
+      const channel = cliReleaseChannelOf(currentVersion);
+      targetVersionsByEnv[environmentId] = resolveTargetServerVersion(
+        currentVersion,
+        latestByChannel[channel],
+      );
+    }
+    return {
+      targetVersionsByEnv,
+      latestByChannel,
+      errors,
+    };
+  }
+
+  if (storeState.phase !== "updating") {
     setStoreState((current) =>
       current.phase === "updating"
         ? current
@@ -784,7 +816,11 @@ async function executeFleetUpdateRun(
             }
             if (AsyncResult.isFailure(result)) {
               const cause = squashAtomCommandFailure(result);
-              const reason = formatThrownError(cause, resolve(msg`Provider update failed.`), resolve);
+              const reason = formatThrownError(
+                cause,
+                resolve(msg`Provider update failed.`),
+                resolve,
+              );
               recordFailure(machine.environmentId, `${itemLabel}: ${reason}`);
               continue;
             }

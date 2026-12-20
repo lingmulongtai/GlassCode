@@ -180,6 +180,7 @@ import {
   MachinePerformancePopover,
   useMachinePerformancePopoverController,
 } from "./MachinePerformancePopover";
+import { useEnvironmentMachineUpdate } from "./useEnvironmentMachineUpdate";
 import { deriveMachineHealthStatus, machineHealthDotColor } from "./machinePerformancePopoverModel";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
@@ -1660,6 +1661,12 @@ function ThreadRouteContent(
               machineKind={resolveEnvironmentMachineKind(serverConfig)}
               connectionState={routeConnectionState}
               serverConfig={serverConfig}
+              activeThreadBusy={
+                composer.activeThreadBusy ||
+                composer.isCompacting ||
+                composer.runlessWorkActive ||
+                creationState?.kind === "preparing"
+              }
               gitControls={threadGitControlProps}
               activityMenu={activityMenu}
               hasThreadCwd={selectedThreadCwd !== null}
@@ -1803,6 +1810,7 @@ function LiveThreadHeader(props: {
   readonly machineKind: EnvironmentMachineKind;
   readonly connectionState: RemoteClientConnectionState;
   readonly serverConfig: ServerConfig | null;
+  readonly activeThreadBusy?: boolean | undefined;
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu: AppBarMenu | null;
   readonly hasThreadCwd: boolean;
@@ -1825,6 +1833,7 @@ function LiveThreadHeader(props: {
     ? resolveProjectDisplayTitle(props.project, projects, projectGroupingSettings)
     : null;
   const popover = useMachinePerformancePopoverController();
+  const machineUpdate = useEnvironmentMachineUpdate(thread.environmentId);
   const operateDenied = useEnvironmentScopeDenied(
     thread.environmentId,
     AuthOrchestrationOperateScope,
@@ -1854,6 +1863,13 @@ function LiveThreadHeader(props: {
         statusDotColor,
         selected: popover.isOpen,
         trailingIcon: popover.isOpen ? ("chevron.up" as const) : ("chevron.down" as const),
+        updateBadge: machineUpdate.hasUpdates,
+        updateInProgress: machineUpdate.isUpdating,
+        accessibilityLabel: machineUpdate.isUpdating
+          ? gt`Running on ${{ machine: props.environmentLabel }}. Updating`
+          : machineUpdate.hasUpdates
+            ? gt`Running on ${{ machine: props.environmentLabel }}. Updates available. View performance and update`
+            : gt`Running on ${{ machine: props.environmentLabel }}. View performance and switch machine`,
         onPress: (anchor?: HeaderActionAnchorRect) => {
           Keyboard.dismiss();
           popover.toggle(anchor);
@@ -2013,6 +2029,7 @@ function LiveThreadHeader(props: {
           machineKind={props.machineKind}
           connectionState={props.connectionState}
           serverConfig={props.serverConfig}
+          activeThreadBusy={props.activeThreadBusy}
           canMoveThread={canShowMoveThread}
           onMoveThread={handleMoveThread}
           onWatchDesktopScreen={handleWatchDesktopScreen}

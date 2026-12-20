@@ -1312,6 +1312,7 @@ export function NewTaskDraftScreen(props: {
             thread={thread}
             project={selectedProject}
             cwd={flow.workspaceCwd}
+            environmentLabel={selectedEnvironmentLabel}
             isScratch={flow.isScratchDraft}
           />
         }

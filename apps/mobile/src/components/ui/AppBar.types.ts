@@ -10,6 +10,7 @@ export interface HeaderActionAnchorRect {
 }
 
 export interface AppBarAction {
+  readonly id?: string | undefined;
   readonly accessibilityLabel: string;
   /** Renders a compact labelled pill chip in the header instead of an icon-only button. */
   readonly label?: string;
@@ -23,6 +24,10 @@ export interface AppBarAction {
   readonly statusDotColor?: string | undefined;
   /** Trailing icon for a labelled pill header action; `null` hides it, `undefined` keeps the default. */
   readonly trailingIcon?: AppSymbolName | null | undefined;
+  /** Shows a compact update badge inside a labelled pill header action when updates are available. */
+  readonly updateBadge?: boolean | undefined;
+  /** Shows a compact progress indicator inside a labelled pill header action while updating. */
+  readonly updateInProgress?: boolean | undefined;
   /** Android overflow menu: the row's second line. */
   readonly subtitle?: string;
   readonly destructive?: boolean;

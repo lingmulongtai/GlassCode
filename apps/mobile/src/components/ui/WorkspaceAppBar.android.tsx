@@ -158,6 +158,7 @@ function areHeaderActionsEqual(
     const a = left[index]!;
     const b = right[index]!;
     if (
+      a.id !== b.id ||
       a.accessibilityLabel !== b.accessibilityLabel ||
       a.label !== b.label ||
       !areHeaderIconsEqual(a.icon, b.icon) ||
@@ -168,6 +169,8 @@ function areHeaderActionsEqual(
       a.selected !== b.selected ||
       a.statusDotColor !== b.statusDotColor ||
       !areOptionalHeaderIconsEqual(a.trailingIcon, b.trailingIcon) ||
+      a.updateBadge !== b.updateBadge ||
+      a.updateInProgress !== b.updateInProgress ||
       a.destructive !== b.destructive ||
       a.subtitle !== b.subtitle ||
       a.overflowOnly !== b.overflowOnly ||
@@ -624,7 +627,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
       {visibleActions.map((action) =>
         action.loading ? (
           <View
-            key={action.accessibilityLabel}
+            key={action.id ?? action.accessibilityLabel}
             accessibilityLabel={action.accessibilityLabel}
             className="size-12 items-center justify-center"
           >
@@ -632,7 +635,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
           </View>
         ) : action.menu ? (
           <AndroidAnchoredMenu
-            key={action.accessibilityLabel}
+            key={action.id ?? action.accessibilityLabel}
             actions={action.menu.items}
             title={action.menu.title}
             onPressAction={({ nativeEvent }) => action.menu?.onSelect(nativeEvent.event)}
@@ -650,7 +653,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
           </AndroidAnchoredMenu>
         ) : action.label ? (
           <AndroidHeaderPillButton
-            key={action.accessibilityLabel}
+            key={action.id ?? action.accessibilityLabel}
             accessibilityLabel={action.accessibilityLabel}
             label={action.label}
             disabled={action.disabled}
@@ -658,11 +661,13 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly transition
             icon={action.icon}
             statusDotColor={action.statusDotColor}
             trailingIcon={action.trailingIcon}
+            updateBadge={action.updateBadge}
+            updateInProgress={action.updateInProgress}
             onPress={action.onPress}
           />
         ) : (
           <AndroidHeaderIconButton
-            key={action.accessibilityLabel}
+            key={action.id ?? action.accessibilityLabel}
             accessibilityLabel={action.accessibilityLabel}
             disabled={action.disabled}
             selected={action.selected}
