@@ -111,11 +111,16 @@ export function useComposerAttachmentActions(props: {
       },
       onAssetPrepared: async (placeholderId, attachment) => {
         streamedCount += 1;
-        activePlaceholderIds.delete(placeholderId);
-        removePreparingComposerAttachment(key, placeholderId);
         const nextInsertion = usedInitialInsertion ? undefined : insertion;
         usedInitialInsertion = true;
-        rejectedCount += await append(key, signal, [attachment], nextInsertion);
+        await append(key, signal, [attachment], nextInsertion)
+          .then((rejected) => {
+            rejectedCount += rejected;
+          })
+          .finally(() => {
+            activePlaceholderIds.delete(placeholderId);
+            removePreparingComposerAttachment(key, placeholderId);
+          });
       },
       onAssetSettled: (placeholderId) => {
         activePlaceholderIds.delete(placeholderId);

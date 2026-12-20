@@ -593,15 +593,6 @@ export async function pickComposerFiles(
   const cleanedCacheUris = new Set<string>();
   try {
     if (input.acceptSelection?.() === false) {
-      for (const asset of result.assets) {
-        if (
-          (!cacheDirUri || !isDocumentPickerCacheFile(asset.uri, cacheDirUri)) &&
-          isTemporaryPickerCacheUri(asset.uri, cacheDirUri)
-        ) {
-          cleanedCacheUris.add(asset.uri);
-          await deleteTemporaryFileQuietly(asset.uri);
-        }
-      }
       return { files: [], error: null };
     }
 
@@ -625,9 +616,10 @@ export async function pickComposerFiles(
       prepare: async (file, placeholder) => {
         const name = placeholder.name;
         const isPickerCacheCopy = isTemporaryPickerCacheUri(file.uri, cacheDirUri);
-        let stagedFromCache = false;
         try {
           const mimeType = imageMimeType({ name, mimeType: file.mimeType ?? "" });
+          // Keep image cache copies readable for the preparing thumbnail until preparation settles.
+          const moveSource = isPickerCacheCopy && mimeType === null;
           const attachment = await createComposerFileAttachment({
             uri: file.uri,
             name,
@@ -635,9 +627,11 @@ export async function pickComposerFiles(
             sizeBytes: file.size ?? null,
             maxBytes:
               mimeType === null ? maxBytes : Math.max(maxBytes, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES),
-            moveSource: isPickerCacheCopy,
+            moveSource,
           });
-          stagedFromCache = isPickerCacheCopy;
+          if (moveSource && (!cacheDirUri || !isDocumentPickerCacheFile(file.uri, cacheDirUri))) {
+            cleanedCacheUris.add(file.uri);
+          }
           if (input.isAssetCancelled?.(placeholder.id)) {
             await removePersistedComposerAttachmentFile(attachment.fileUri);
             return { ok: false, error: null };
@@ -681,14 +675,6 @@ export async function pickComposerFiles(
             attachment: await ownedComposerImageAttachment({ fileUri, name, mimeType }),
           };
         } catch (cause) {
-          if (
-            isPickerCacheCopy &&
-            !stagedFromCache &&
-            (!cacheDirUri || !isDocumentPickerCacheFile(file.uri, cacheDirUri))
-          ) {
-            cleanedCacheUris.add(file.uri);
-            await deleteTemporaryFileQuietly(file.uri);
-          }
           return {
             ok: false,
             error: errorDisplayMessage(cause, m) ?? m(msg`Could not read '${{ name }}'.`),
@@ -704,6 +690,16 @@ export async function pickComposerFiles(
     return { files: prepared.attachments, error };
   } finally {
     await removeDocumentPickerCacheFiles(stagedUris.filter((uri) => !cleanedCacheUris.has(uri)));
+    for (const uri of stagedUris) {
+      if (
+        !cleanedCacheUris.has(uri) &&
+        (!cacheDirUri || !isDocumentPickerCacheFile(uri, cacheDirUri)) &&
+        isTemporaryPickerCacheUri(uri, cacheDirUri)
+      ) {
+        cleanedCacheUris.add(uri);
+        await deleteTemporaryFileQuietly(uri);
+      }
+    }
   }
 }
 

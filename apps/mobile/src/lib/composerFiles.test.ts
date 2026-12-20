@@ -665,6 +665,36 @@ describe("composer file attachments", () => {
       expect(mocks.delete.mock.calls).toEqual([[stagedPdf]]);
     });
 
+    it("keeps cached image picker copies readable during preparation and cleans them up in finally", async () => {
+      const uuidCachedPng = "file:///cache/DocumentPicker/33333333-3333-4333-8333-333333333333.png";
+      const namedCachedPng = "file:///cache/DocumentPicker/photo.png";
+      imageFiles.set(uuidCachedPng, ONE_PIXEL_PNG);
+      imageFiles.set(namedCachedPng, ONE_PIXEL_PNG);
+      mocks.pickFile.mockResolvedValue({
+        canceled: false,
+        assets: [
+          { uri: uuidCachedPng, name: "first.png", mimeType: "image/png", size: 67 },
+          { uri: namedCachedPng, name: "second.png", mimeType: "image/png", size: 67 },
+        ],
+      });
+
+      const deletedDuringPrepared: Array<ReadonlyArray<unknown>> = [];
+      const result = await pickComposerFiles({
+        existingCount: 0,
+        onAssetPrepared: () => {
+          deletedDuringPrepared.push([...mocks.delete.mock.calls]);
+        },
+      });
+
+      expect(result.error).toBeNull();
+      expect(result.files).toHaveLength(2);
+      expect(mocks.move).not.toHaveBeenCalled();
+      expect(mocks.copy).toHaveBeenCalledWith(uuidCachedPng, `${STORED}-first.png`);
+      expect(mocks.copy).toHaveBeenCalledWith(namedCachedPng, `${STORED}-second.png`);
+      expect(deletedDuringPrepared).toEqual([[], []]);
+      expect(mocks.delete.mock.calls).toEqual([[uuidCachedPng], [namedCachedPng]]);
+    });
+
     it.each([false])("fits a large PNG with oversized output: %s", async (oversized) => {
       const header = Buffer.alloc(24);
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);

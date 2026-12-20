@@ -11,6 +11,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Paths } from "expo-file-system";
+import { useEffect, useState } from "react";
 import { Image, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
@@ -189,6 +190,9 @@ export function PreparingAttachmentThumbnail(props: {
   const gt = useGT();
   const { attachment } = props;
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
+  const [failedPreviewUri, setFailedPreviewUri] = useState<string | null>(null);
+  const previewUri = attachment.kind === "image" ? attachment.previewUri : undefined;
+  const showImagePreview = Boolean(previewUri) && failedPreviewUri !== previewUri;
   return (
     <View
       accessible
@@ -197,12 +201,14 @@ export function PreparingAttachmentThumbnail(props: {
       accessibilityState={{ busy: true }}
       style={{ width: props.size, height: props.size }}
     >
-      {attachment.kind === "image" && attachment.previewUri ? (
+      {showImagePreview && previewUri ? (
         <Image
-          source={{ uri: attachment.previewUri }}
+          key={previewUri}
+          source={{ uri: previewUri }}
           style={style}
           className="bg-subtle"
           resizeMode="cover"
+          onError={() => setFailedPreviewUri(previewUri)}
         />
       ) : (
         <View
@@ -213,7 +219,16 @@ export function PreparingAttachmentThumbnail(props: {
           }
           style={style}
         >
-          <PierreEntryIcon path={attachment.name} kind="file" size={props.compact ? 15 : 22} />
+          {attachment.kind === "image" ? (
+            <SymbolView
+              name="photo"
+              size={props.compact ? 15 : 22}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+          ) : (
+            <PierreEntryIcon path={attachment.name} kind="file" size={props.compact ? 15 : 22} />
+          )}
           {!props.compact ? (
             <Text className="w-full text-center text-2xs text-foreground" numberOfLines={1}>
               {attachment.name}
@@ -270,12 +285,36 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
 
 /** Fabric re-parses URLs each layout; large data URLs can stall and abort commits. */
 const INLINE_PREVIEW_FALLBACK_MAX_CHARS = 256_000;
+const IMAGE_RETRY_DELAY_MS = 180;
 
 const noMaterializedPreview = Atom.make(AsyncResult.initial<string | null>()).pipe(
   Atom.withLabel("composer-image-preview:none"),
 );
 
-function useComposerImagePreviewUri(attachment: DraftComposerImageAttachment): string | null {
+function isInlinePreviewUriTooLarge(uri: string): boolean {
+  return uri.startsWith("data:") && uri.length > INLINE_PREVIEW_FALLBACK_MAX_CHARS;
+}
+
+function composerImagePreviewCandidates(
+  attachment: DraftComposerImageAttachment,
+  primaryUri: string | null,
+): ReadonlyArray<string> {
+  const candidates: string[] = [];
+  const push = (uri: string | null | undefined) => {
+    if (!uri || isInlinePreviewUriTooLarge(uri) || candidates.includes(uri)) return;
+    candidates.push(uri);
+  };
+  push(primaryUri);
+  push(attachment.fileUri);
+  push(attachment.previewUri);
+  push(attachment.dataUrl);
+  return candidates;
+}
+
+function useComposerImagePreviewUri(attachment: DraftComposerImageAttachment): {
+  readonly uri: string | null;
+  readonly loading: boolean;
+} {
   const { fileUri, previewUri } = attachment;
   const inlinePreview = fileUri === undefined && previewUri.startsWith("data:");
   const materialized = useAtomValue(
@@ -286,17 +325,37 @@ function useComposerImagePreviewUri(attachment: DraftComposerImageAttachment): s
   if (fileUri !== undefined) {
     // Reinstalls move the app container, so a stored file URI may point at the old one.
     const owned = resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri);
-    if (owned !== null) return owned;
-    return previewUri.startsWith("data:") ? fileUri : previewUri;
+    if (owned !== null) return { uri: owned, loading: false };
+    return { uri: previewUri.startsWith("data:") ? fileUri : previewUri, loading: false };
   }
   if (inlinePreview) {
-    if (!AsyncResult.isSuccess(materialized)) return null;
-    return (
-      materialized.value ??
-      (previewUri.length <= INLINE_PREVIEW_FALLBACK_MAX_CHARS ? previewUri : null)
-    );
+    if (!AsyncResult.isSuccess(materialized)) return { uri: null, loading: true };
+    return {
+      uri:
+        materialized.value ??
+        (previewUri.length <= INLINE_PREVIEW_FALLBACK_MAX_CHARS ? previewUri : null),
+      loading: false,
+    };
   }
-  return previewUri;
+  return { uri: previewUri || null, loading: false };
+}
+
+interface ComposerImageLoadState {
+  readonly key: string;
+  readonly candidateIndex: number;
+  readonly retryAttempt: number;
+  readonly retryPending: boolean;
+  readonly exhausted: boolean;
+}
+
+function initialImageLoadState(key: string): ComposerImageLoadState {
+  return {
+    key,
+    candidateIndex: 0,
+    retryAttempt: 0,
+    retryPending: false,
+    exhausted: false,
+  };
 }
 
 function ComposerImageAttachment(
@@ -306,8 +365,64 @@ function ComposerImageAttachment(
   const { attachment } = props;
   const withGallery = useFilePreviewGallery();
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
-  const previewUri = useComposerImagePreviewUri(attachment);
+  const preview = useComposerImagePreviewUri(attachment);
+  const candidates = preview.loading ? [] : composerImagePreviewCandidates(attachment, preview.uri);
+  const primaryUri = candidates[0] ?? null;
+  const stateKey = `${attachment.id}:${primaryUri ?? ""}`;
+  const [loadState, setLoadState] = useState<ComposerImageLoadState>(() =>
+    initialImageLoadState(stateKey),
+  );
+  const currentLoadState = loadState.key === stateKey ? loadState : initialImageLoadState(stateKey);
+  const retryPending = currentLoadState.retryPending;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries a failed local image decode once after a short delay and clears the timer on change or unmount
+  useEffect(() => {
+    if (!retryPending) return;
+    const timer = setTimeout(() => {
+      setLoadState((previous) => {
+        if (previous.key !== stateKey || !previous.retryPending) return previous;
+        return {
+          key: stateKey,
+          candidateIndex: 0,
+          retryAttempt: 1,
+          retryPending: false,
+          exhausted: false,
+        };
+      });
+    }, IMAGE_RETRY_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [retryPending, stateKey]);
+
+  const activeUri =
+    preview.loading || currentLoadState.retryPending || currentLoadState.exhausted
+      ? null
+      : (candidates[currentLoadState.candidateIndex] ?? null);
+  const showLoading = preview.loading || currentLoadState.retryPending;
   const sourceIdentifier = `draft-image:${attachment.id}`;
+
+  const handleImageError = () => {
+    setLoadState((previous) => {
+      const current = previous.key === stateKey ? previous : initialImageLoadState(stateKey);
+      if (current.retryAttempt === 0 && current.candidateIndex + 1 < candidates.length) {
+        return {
+          ...current,
+          candidateIndex: current.candidateIndex + 1,
+        };
+      }
+      if (current.retryAttempt === 0 && !current.retryPending && primaryUri !== null) {
+        return {
+          ...current,
+          retryPending: true,
+        };
+      }
+      return {
+        ...current,
+        retryPending: false,
+        exhausted: true,
+      };
+    });
+  };
+
   return (
     <PresentationSource identifier={sourceIdentifier}>
       <Pressable
@@ -329,19 +444,47 @@ function ComposerImageAttachment(
           )
         }
       >
-        <Image
-          source={previewUri === null ? undefined : { uri: previewUri }}
-          style={style}
-          className="bg-subtle"
-          resizeMode="cover"
-          onLoad={({ nativeEvent: { source } }) => {
-            if (previewUri !== null)
+        {showLoading ? (
+          <View className="items-center justify-center bg-subtle" style={style}>
+            <AppActivityIndicator size="small" />
+          </View>
+        ) : activeUri !== null ? (
+          <Image
+            key={`${attachment.id}:${activeUri}:${currentLoadState.retryAttempt}`}
+            source={{ uri: activeUri }}
+            style={style}
+            className="bg-subtle"
+            resizeMode="cover"
+            onError={handleImageError}
+            onLoad={({ nativeEvent: { source } }) => {
               rememberDraftImage(attachment.id, {
-                uri: previewUri,
+                uri: activeUri,
                 aspectRatio: source.width / source.height,
               });
-          }}
-        />
+            }}
+          />
+        ) : (
+          <View
+            className={
+              props.compact
+                ? "items-center justify-center bg-subtle"
+                : "items-center justify-center gap-1 bg-subtle px-2"
+            }
+            style={style}
+          >
+            <SymbolView
+              name="photo"
+              size={props.compact ? 15 : 22}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+            {!props.compact ? (
+              <Text className="w-full text-center text-2xs text-foreground" numberOfLines={1}>
+                {attachment.name}
+              </Text>
+            ) : null}
+          </View>
+        )}
       </Pressable>
     </PresentationSource>
   );
@@ -470,6 +613,11 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
     return null;
   }
 
+  const hasStandardTile =
+    props.attachments.some((attachment) => voiceMessageDuration(attachment) === null) ||
+    preparingAttachments.length > 0 ||
+    pendingImageCount > 0;
+
   return (
     <FilePreviewGallery value={gallery}>
       <ScrollView
@@ -477,6 +625,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
         className="grow-0"
+        style={hasStandardTile ? { minHeight: size + removeButtonGutter } : undefined}
       >
         <View className="flex-row gap-2.5">
           {props.attachments.map((attachment) => (

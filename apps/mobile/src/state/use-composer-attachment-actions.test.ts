@@ -87,6 +87,11 @@ vi.mock("../lib/composerImages", () => ({
   removePersistedComposerAttachmentFile: vi.fn(async () => {}),
 }));
 
+import {
+  addPreparingComposerAttachments,
+  removePreparingComposerAttachment,
+} from "./composer-preparing-attachments";
+import { appendComposerDraftAttachments } from "./use-composer-drafts";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -216,5 +221,126 @@ describe("useComposerAttachmentActions directRoute wiring", () => {
     expect(mocks.createPastedTextComposerAttachment).toHaveBeenCalledWith(
       expect.objectContaining({ maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES }),
     );
+  });
+
+  it("appends prepared attachments before removing their preparing placeholder", async () => {
+    const events: string[] = [];
+    const preparingIds = new Set<string>();
+    const draftAttachmentIds: string[] = [];
+    let preparingStillPresentDuringAppend = false;
+    let removeCalledBeforeAppend = false;
+
+    vi.mocked(addPreparingComposerAttachments).mockImplementation((_key, items) => {
+      for (const item of items) preparingIds.add(item.id);
+      events.push("addPreparing");
+    });
+    vi.mocked(removePreparingComposerAttachment).mockImplementation((_key, id) => {
+      preparingIds.delete(id);
+      events.push(`removePreparing:${id}`);
+    });
+    vi.mocked(appendComposerDraftAttachments).mockImplementation((_key, attachments) => {
+      preparingStillPresentDuringAppend = preparingIds.has("prep-1");
+      removeCalledBeforeAppend = vi.mocked(removePreparingComposerAttachment).mock.calls.length > 0;
+      draftAttachmentIds.push(...attachments.map((item) => item.id));
+      events.push("appendCommitted");
+      return 0;
+    });
+
+    const preparedAttachment = {
+      id: "img-1",
+      type: "image" as const,
+      name: "photo.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 1024,
+      fileUri: "file:///doc/photo.jpg",
+      previewUri: "file:///doc/photo.jpg",
+    };
+
+    mocks.pickComposerMedia.mockImplementationOnce((async (input: {
+      readonly onAssetsSelected?: (
+        assets: ReadonlyArray<{
+          readonly id: string;
+          readonly kind: "image";
+          readonly name: string;
+        }>,
+      ) => void;
+      readonly onAssetPrepared?: (
+        placeholderId: string,
+        attachment: typeof preparedAttachment,
+      ) => Promise<void>;
+      readonly onAssetSettled?: (placeholderId: string) => void;
+    }) => {
+      input.onAssetsSelected?.([{ id: "prep-1", kind: "image", name: "photo.jpg" }]);
+      try {
+        await input.onAssetPrepared?.("prep-1", preparedAttachment);
+      } finally {
+        input.onAssetSettled?.("prep-1");
+      }
+      return { attachments: [preparedAttachment], error: null };
+    }) as typeof mocks.pickComposerMedia);
+
+    const actions = useComposerAttachmentActions({
+      draftKey: "draft-1",
+      serverConfig: makeServerConfig(),
+    });
+
+    await actions.onPickDraftMedia();
+
+    expect(preparingStillPresentDuringAppend).toBe(true);
+    expect(removeCalledBeforeAppend).toBe(false);
+    expect(draftAttachmentIds).toEqual(["img-1"]);
+    expect(preparingIds.size).toBe(0);
+    expect(events.slice(0, 3)).toEqual([
+      "addPreparing",
+      "appendCommitted",
+      "removePreparing:prep-1",
+    ]);
+  });
+
+  it("still removes the preparing placeholder if appending a prepared attachment throws", async () => {
+    vi.mocked(appendComposerDraftAttachments).mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+
+    const preparedAttachment = {
+      id: "img-2",
+      type: "image" as const,
+      name: "photo.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 1024,
+      fileUri: "file:///doc/photo.jpg",
+      previewUri: "file:///doc/photo.jpg",
+    };
+
+    mocks.pickComposerMedia.mockImplementationOnce((async (input: {
+      readonly onAssetsSelected?: (
+        assets: ReadonlyArray<{
+          readonly id: string;
+          readonly kind: "image";
+          readonly name: string;
+        }>,
+      ) => void;
+      readonly onAssetPrepared?: (
+        placeholderId: string,
+        attachment: typeof preparedAttachment,
+      ) => Promise<void>;
+      readonly onAssetSettled?: (placeholderId: string) => void;
+    }) => {
+      input.onAssetsSelected?.([{ id: "prep-2", kind: "image", name: "photo.jpg" }]);
+      try {
+        await input.onAssetPrepared?.("prep-2", preparedAttachment);
+      } finally {
+        input.onAssetSettled?.("prep-2");
+      }
+      return { attachments: [preparedAttachment], error: null };
+    }) as typeof mocks.pickComposerMedia);
+
+    const actions = useComposerAttachmentActions({
+      draftKey: "draft-1",
+      serverConfig: makeServerConfig(),
+    });
+
+    await expect(actions.onPickDraftMedia()).rejects.toThrow("disk full");
+    expect(removePreparingComposerAttachment).toHaveBeenCalledWith("draft-1", "prep-2");
   });
 });

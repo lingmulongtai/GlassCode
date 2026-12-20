@@ -46,6 +46,7 @@ export function ComposerQueuedEditAttachments(props: {
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="always"
       className="grow-0"
+      style={{ minHeight: 34 }}
       contentContainerClassName="flex-row items-center gap-2"
     >
       {props.attachments.map((attachment) => (

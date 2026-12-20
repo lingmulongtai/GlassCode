@@ -7,6 +7,8 @@ import { EnvironmentId } from "@t3tools/contracts";
 const mocks = vi.hoisted(() => ({
   retry: vi.fn(),
   imageRenders: 0,
+  imageOnError: new Map<string, () => void>(),
+  previewWriteGate: null as PromiseWithResolvers<void> | null,
 }));
 
 vi.mock("react-native", () => ({
@@ -23,10 +25,30 @@ vi.mock("react-native", () => ({
       {children}
     </div>
   ),
-  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Image: ({ source }: { source?: { uri: string } }) => {
+  ScrollView: ({
+    children,
+    style,
+  }: {
+    children?: ReactNode;
+    style?: { readonly minHeight?: number };
+  }) => (
+    <div
+      data-testid="attachment-scroll"
+      data-min-height={style?.minHeight === undefined ? undefined : String(style.minHeight)}
+    >
+      {children}
+    </div>
+  ),
+  Image: ({ source, onError }: { source?: { uri: string }; onError?: () => void }) => {
     mocks.imageRenders += 1;
-    return source ? <img alt="" src={source.uri} /> : null;
+    if (source && onError) {
+      mocks.imageOnError.set(source.uri, onError);
+    }
+    return source ? (
+      <img alt="" src={source.uri} onError={() => onError?.()} />
+    ) : (
+      <img alt="" data-missing-source="true" />
+    );
   },
   Pressable: ({
     children,
@@ -63,9 +85,42 @@ vi.mock("react-native-svg", () => ({
     strokeDashoffset?: number;
   }) => <circle data-dasharray={strokeDasharray} data-dashoffset={strokeDashoffset} />,
 }));
-vi.mock("expo-file-system", () => ({
-  Paths: { document: { uri: "file:///documents" } },
-}));
+vi.mock("expo-file-system", () => {
+  class Directory {
+    readonly uri: string;
+    constructor(parent: string | { readonly uri: string }, name: string) {
+      const parentUri = typeof parent === "string" ? parent : parent.uri;
+      this.uri = `${parentUri}/${name}`;
+    }
+    create(): void {}
+  }
+  class File {
+    readonly uri: string;
+    constructor(parent: string | Directory, name?: string) {
+      const parentUri = typeof parent === "string" ? parent : parent.uri;
+      this.uri = name ? `${parentUri}/${name}` : parentUri;
+    }
+    get exists(): boolean {
+      return false;
+    }
+    create(): void {}
+    delete(): void {}
+    async write(): Promise<void> {
+      if (mocks.previewWriteGate) {
+        await mocks.previewWriteGate.promise;
+      }
+    }
+    async move(): Promise<void> {}
+  }
+  return {
+    Directory,
+    File,
+    Paths: {
+      cache: { uri: "file:///cache" },
+      document: { uri: "file:///documents" },
+    },
+  };
+});
 vi.mock("./ui/AppSymbol", () => ({
   SymbolView: ({ name }: { name: string }) => <span data-symbol={name} />,
 }));
@@ -138,10 +193,14 @@ describe("ComposerAttachmentStrip upload states", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     mocks.retry.mockReset();
     mocks.imageRenders = 0;
+    mocks.imageOnError.clear();
+    mocks.previewWriteGate = null;
     appAtomRegistry.set(composerAttachmentUploadsAtom, {});
   });
 
   afterEach(() => {
+    vi.useRealTimers();
+    mocks.previewWriteGate = null;
     appAtomRegistry.set(composerAttachmentUploadsAtom, {});
   });
 
@@ -246,6 +305,187 @@ describe("ComposerAttachmentStrip upload states", () => {
 
       // Progress transitions updated only the overlay without re-rendering the thumbnail image.
       expect(mocks.imageRenders).toBe(imageRendersBeforeUploadUpdates);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("defers Image mount while inline previews materialize, falls back through candidates and retry, and renders an icon tile on exhaustion", async () => {
+    vi.useFakeTimers();
+    mocks.previewWriteGate = Promise.withResolvers<void>();
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const onRemove = vi.fn();
+
+    const inlineDataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    const materializedUri = "file:///cache/t3-composer-previews/inline-1.png";
+    const attachment = {
+      id: "inline-1",
+      type: "image" as const,
+      name: "pasted.png",
+      mimeType: "image/png",
+      sizeBytes: 128,
+      previewUri: inlineDataUrl,
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <RegistryContext.Provider value={appAtomRegistry}>
+            <ComposerAttachmentStrip
+              environmentId={environmentId}
+              attachments={[attachment]}
+              onRemove={onRemove}
+            />
+          </RegistryContext.Provider>,
+        );
+      });
+
+      // While materializedPreviewAtom is still loading, mount a spinner instead of <Image source={undefined} />.
+      expect(container.querySelector("img")).toBeNull();
+      expect(mocks.imageRenders).toBe(0);
+      expect(container.querySelector('[data-testid="spinner"]')).not.toBeNull();
+
+      // Once materialization succeeds, mount the cached file URI first.
+      await act(async () => {
+        mocks.previewWriteGate?.resolve();
+        await Promise.resolve();
+      });
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(materializedUri);
+
+      // Primary candidate error immediately advances to the inline data URL fallback candidate.
+      await act(async () => {
+        mocks.imageOnError.get(materializedUri)?.();
+      });
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(inlineDataUrl);
+
+      // Secondary candidate error schedules one 180ms remount retry of the primary URI.
+      await act(async () => {
+        mocks.imageOnError.get(inlineDataUrl)?.();
+      });
+      expect(container.querySelector("img")).toBeNull();
+      expect(container.querySelector('[data-testid="spinner"]')).not.toBeNull();
+
+      await act(async () => {
+        vi.advanceTimersByTime(180);
+      });
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(materializedUri);
+
+      // When the retry also fails, render the photo icon + filename fallback tile.
+      await act(async () => {
+        mocks.imageOnError.get(materializedUri)?.();
+      });
+      expect(container.querySelector("img")).toBeNull();
+      expect(container.querySelector('[data-symbol="photo"]')).not.toBeNull();
+      expect(container.textContent).toContain("pasted.png");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("falls back to the photo icon tile when a preparing image preview fails to decode", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const previewUri = "file:///cache/DocumentPicker/pending.png";
+
+    try {
+      await act(async () => {
+        root.render(
+          <RegistryContext.Provider value={appAtomRegistry}>
+            <ComposerAttachmentStrip
+              environmentId={environmentId}
+              attachments={[]}
+              preparingAttachments={[
+                {
+                  id: "prep-img-1",
+                  draftKey: "env-1:thread-1",
+                  kind: "image",
+                  name: "pending.png",
+                  previewUri,
+                },
+              ]}
+              onRemove={vi.fn()}
+            />
+          </RegistryContext.Provider>,
+        );
+      });
+
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(previewUri);
+
+      await act(async () => {
+        mocks.imageOnError.get(previewUri)?.();
+      });
+
+      expect(container.querySelector("img")).toBeNull();
+      expect(container.querySelector('[data-symbol="photo"]')).not.toBeNull();
+      expect(container.textContent).toContain("pending.png");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("sets a deterministic minHeight on ScrollView for standard tiles and omits it for voice-only strips", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+
+    const imageAttachment = {
+      id: "img-1",
+      type: "image" as const,
+      name: "photo.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 1200,
+      fileUri: "file:///documents/t3-composer-attachments/img-1-photo.jpg",
+      previewUri: "file:///documents/t3-composer-attachments/img-1-photo.jpg",
+    };
+    const voiceAttachment = {
+      id: "voice-1",
+      type: "file" as const,
+      name: "Voice 1.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 32_044,
+      fileUri: "file:///documents/t3-composer-attachments/voice-1.wav",
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <RegistryContext.Provider value={appAtomRegistry}>
+            <ComposerAttachmentStrip
+              environmentId={environmentId}
+              attachments={[imageAttachment]}
+              imageSize={72}
+              removeButtonPlacement="gutter"
+              onRemove={vi.fn()}
+            />
+          </RegistryContext.Provider>,
+        );
+      });
+
+      expect(
+        container
+          .querySelector('[data-testid="attachment-scroll"]')
+          ?.getAttribute("data-min-height"),
+      ).toBe("82");
+
+      await act(async () => {
+        root.render(
+          <RegistryContext.Provider value={appAtomRegistry}>
+            <ComposerAttachmentStrip
+              environmentId={environmentId}
+              attachments={[voiceAttachment]}
+              imageSize={72}
+              removeButtonPlacement="gutter"
+              onRemove={vi.fn()}
+            />
+          </RegistryContext.Provider>,
+        );
+      });
+
+      expect(
+        container
+          .querySelector('[data-testid="attachment-scroll"]')
+          ?.getAttribute("data-min-height"),
+      ).toBeNull();
     } finally {
       await act(async () => root.unmount());
     }
