@@ -79,7 +79,7 @@ function WorkspaceRootTitle(props: {
             <SharedSlotTitle tab={state.selectedTab} />
           ) : (
             <CompactBrandTitle
-              accessibilityLabel={gt`${{ product: "T3 Code" }}, ${{ title: tabTitle }}`}
+              accessibilityLabel={gt`${{ product: "GlassCode" }}, ${{ title: tabTitle }}`}
               fit
             />
           )
@@ -158,7 +158,7 @@ function WorkspaceRootContent() {
     <WorkspaceTabsContext value={context}>
       <View
         className={
-          Platform.OS === "android"
+          Platform.OS === "android" || Platform.OS === "ios"
             ? "flex-1 bg-transparent"
             : sidebarPicker
               ? "flex-1 bg-drawer"

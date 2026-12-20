@@ -2885,7 +2885,7 @@ function ThreadDetailBody(
             onTouchEnd={handleFeedTouchEnd}
             onTouchCancel={handleFeedTouchCancel}
           >
-            {Platform.OS !== "android" ? (
+            {Platform.OS !== "android" && Platform.OS !== "ios" ? (
               <View pointerEvents="none" className="absolute inset-0 bg-screen" />
             ) : null}
             <RenderErrorBoundary

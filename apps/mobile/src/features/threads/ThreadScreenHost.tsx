@@ -173,7 +173,7 @@ export function ThreadScreenHost({ children }: { readonly children: ReactNode })
   return (
     <ThreadScreenContext.Provider value={store}>
       {children}
-      <View className="flex-1 bg-screen android:bg-transparent">
+      <View className="flex-1 bg-transparent">
         <ThreadScreenOutlet />
       </View>
     </ThreadScreenContext.Provider>

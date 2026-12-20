@@ -109,7 +109,7 @@ export function UnsplashWallpaperLabsSection() {
   const [saving, setSaving] = useState(false);
   const [keyError, setKeyError] = useState(false);
 
-  if (Platform.OS !== "android") return null;
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return null;
 
   const busy = saving || wallpaper.status === "updating";
   const statusText =

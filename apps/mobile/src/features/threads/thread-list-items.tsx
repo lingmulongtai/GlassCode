@@ -459,8 +459,16 @@ function wrapAndroidThreadCard(
     readonly multiSelected?: boolean;
   },
 ): ReactNode {
-  if (Platform.OS !== "android") return content;
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return content;
   const highlighted = options.selected || options.multiSelected === true;
+  const iosShade =
+    Platform.OS === "ios"
+      ? options.selected
+        ? "rgba(30, 74, 175, 0.42)"
+        : options.multiSelected
+          ? "rgba(59, 130, 246, 0.28)"
+          : "rgba(10, 14, 24, 0.46)"
+      : undefined;
   return (
     <GlassSurface
       tuningGroup="containers"
@@ -468,6 +476,7 @@ function wrapAndroidThreadCard(
       cornerRadius={20}
       blurRadius={16}
       refraction={0.18}
+      shadeColor={iosShade}
       tintColor={
         options.selected
           ? options.isDark

@@ -52,7 +52,7 @@ export function WorkspaceSettingsList() {
   const list = useSettingsListPlacement();
   return (
     <SettingsSidebarContext value={list.sidebar ? { selected: list.selected } : null}>
-      <View className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-screen"}>
+      <View className="flex-1 bg-transparent">
         <SettingsListContent />
       </View>
     </SettingsSidebarContext>
@@ -88,7 +88,7 @@ export function SettingsListScreen(props: {
   const environmentMenu = useSettingsEnvironmentMenu();
   return (
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
-      <View className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-screen"}>
+      <View className="flex-1 bg-transparent">
         <SettingsScreen
           title={gt`Settings`}
           workspaceRoot={props.workspaceRoot ?? props.sidebar}
@@ -189,7 +189,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   // the sidebar's surface so the bar doesn't darken over content at rest.
   // Grouped cards only lift off the screen surface; the drawer is as dark as they are.
   const listSurface =
-    Platform.OS === "android"
+    Platform.OS === "android" || Platform.OS === "ios"
       ? "bg-transparent"
       : use(SettingsSidebarContext)
         ? "bg-drawer"

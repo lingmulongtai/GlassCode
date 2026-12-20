@@ -132,7 +132,8 @@ function payload(
 /** The ASCII Animals scene, drawn by the unmodified upstream page above the native wallpaper. */
 export function AsciiAnimalsBackdrop() {
   const { isReady, settings } = useAsciiAnimalsSettings();
-  if (Platform.OS !== "android" || !isReady || !settings.enabled) return null;
+  if ((Platform.OS !== "android" && Platform.OS !== "ios") || !isReady || !settings.enabled)
+    return null;
   return <AsciiAnimalsWebView settings={settings} />;
 }
 

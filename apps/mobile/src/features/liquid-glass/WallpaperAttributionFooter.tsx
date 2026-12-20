@@ -21,7 +21,7 @@ export function WallpaperAttributionFooter() {
   const glass = useOptionalLiquidGlass();
   const gt = useGT();
   const [changing, setChanging] = useState(false);
-  if (Platform.OS !== "android" || !glass) return null;
+  if ((Platform.OS !== "android" && Platform.OS !== "ios") || !glass) return null;
   const { wallpaper } = glass;
   if (!wallpaper.enabled || !wallpaper.photo || !wallpaper.fileUri) return null;
   const isDark = themeAppearance === "dark";

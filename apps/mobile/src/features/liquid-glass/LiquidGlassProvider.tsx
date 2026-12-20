@@ -318,7 +318,11 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
     readonly themeOverride?: WallpaperTheme;
     readonly intervalOverride?: WallpaperUpdateInterval;
   }): Promise<void> => {
-    if (Platform.OS !== "android" || !wallpaperEnabledRef.current || refreshInFlightRef.current) {
+    if (
+      (Platform.OS !== "android" && Platform.OS !== "ios") ||
+      !wallpaperEnabledRef.current ||
+      refreshInFlightRef.current
+    ) {
       return;
     }
     const today = localDateKey();
@@ -394,7 +398,8 @@ export function LiquidGlassProvider(props: { readonly children: ReactNode }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers initial Unsplash sync past cold start and re-checks on foreground/interval rollover
   useEffect(() => {
-    if (Platform.OS !== "android" || !isReady || !wallpaperEnabled) return;
+    if ((Platform.OS !== "android" && Platform.OS !== "ios") || !isReady || !wallpaperEnabled)
+      return;
     const initialTimer = setTimeout(() => {
       triggerWallpaperSync();
     }, 1500);

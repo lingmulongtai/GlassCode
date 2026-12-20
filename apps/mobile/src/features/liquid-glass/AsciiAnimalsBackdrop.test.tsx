@@ -151,7 +151,6 @@ afterEach(() => {
 
 describe("AsciiAnimalsBackdrop", () => {
   it("pins both the wrapper View and WebView containerStyle to absoluteFill with a dark loading view", () => {
-    const isAndroid = process.env.T3_MOBILE_TEST_PLATFORM === "android";
     const { container, render } = createMountedRoot();
     render(<AsciiAnimalsWebView settings={{ ...DEFAULT_ASCII_ANIMALS_SETTINGS, enabled: true }} />);
 
@@ -184,7 +183,7 @@ describe("AsciiAnimalsBackdrop", () => {
       </>,
     );
     expect(Boolean(backdropRoot.container.querySelector('[data-testid="ascii-webview"]'))).toBe(
-      isAndroid,
+      true,
     );
   });
 

@@ -274,8 +274,7 @@ function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
     <ScrollViewMarker style={{ flex: 1 }}>
       <ScrollView
         {...props}
-        // UIKit's scroll-edge material needs the scroll view's own surface color.
-        className={cn(props.className, sidebarSurface ? "bg-drawer" : "bg-screen")}
+        className={cn(props.className, sidebarSurface ? "bg-drawer" : "bg-transparent")}
       />
     </ScrollViewMarker>
   );
@@ -298,7 +297,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const [scrollAnchor] = useState(createListScrollAnchor);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
-  const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
+  const contentBackground = sidebarSurface ? "bg-drawer" : "bg-transparent";
   const containerClassName = cn(
     "flex-1",
     Platform.OS === "android" ? "bg-transparent" : contentBackground,
@@ -657,7 +656,12 @@ export function HomeScreen(props: HomeScreenProps) {
       }
     }
     return map;
-  }, [agentFilteredThreads, folderScopeByKey, projectFoldersEnabled, rowPermissionsByEnvironmentId]);
+  }, [
+    agentFilteredThreads,
+    folderScopeByKey,
+    projectFoldersEnabled,
+    rowPermissionsByEnvironmentId,
+  ]);
   const temporaryScopeCount = projectScopes.filter(isTemporaryChatScope).length;
   const formatProjectScopeLabel = (scope: HomeProjectScope) => {
     if (!isTemporaryChatScope(scope)) return scope.title;

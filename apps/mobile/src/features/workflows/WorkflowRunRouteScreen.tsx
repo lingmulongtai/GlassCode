@@ -434,7 +434,7 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
       ? undefined
       : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === runId);
   return (
-    <View className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-screen"}>
+    <View className="flex-1 bg-transparent">
       <AppBar
         title={node?.run.workflow ?? gt({ context: "noun, page title for one workflow run" })`Run`}
         onBack={() => {

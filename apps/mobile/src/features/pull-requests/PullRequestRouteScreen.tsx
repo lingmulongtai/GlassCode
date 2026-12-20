@@ -1348,7 +1348,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   );
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={pr}>
-      <View className="flex-1 android:bg-transparent ios:bg-screen">
+      <View className="flex-1 bg-transparent">
         {Platform.OS === "android" && !hostedOverlay ? (
           <GlassHeaderOverlayHostedContext value>
             <GlassHeaderTopInsetContext value={prHeaderInset}>
@@ -1401,7 +1401,7 @@ export function PullRequestFileRouteScreen(props: PullRequestFileRouteProps) {
   if (ready) return <PullRequestFileRouteContent {...props} />;
   const title = props.route.params.commit ? gt`Commit changes` : gt`Changes`;
   return (
-    <View className="flex-1 android:bg-transparent ios:bg-screen">
+    <View className="flex-1 bg-transparent">
       <AppBar title={title} onBack={() => navigation.goBack()} />
       <ScreenContent surface="canvas">
         <View className="flex-1 items-center justify-center">
@@ -1769,7 +1769,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     ],
   };
   return (
-    <View className="flex-1 android:bg-transparent ios:bg-screen">
+    <View className="flex-1 bg-transparent">
       <AppBar
         title={title}
         subtitle={`${commit ? commit.slice(0, 7) : `#${route.params.number}`} · ${gt`${plural(

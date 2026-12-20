@@ -932,7 +932,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       }}
       changeRequest={detail ? { provider: detail.tracker, url: detail.url } : null}
     >
-      <View className="flex-1 android:bg-transparent ios:bg-screen">
+      <View className="flex-1 bg-transparent">
         {Platform.OS === "android" && !hostedOverlay ? (
           <GlassHeaderOverlayHostedContext value>
             <GlassHeaderTopInsetContext value={issueHeaderInset}>

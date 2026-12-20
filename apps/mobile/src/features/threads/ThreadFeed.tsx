@@ -1383,7 +1383,10 @@ function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animated.Scrol
     <NativeScrollViewMarker style={{ flex: 1 }}>
       <Animated.ScrollView
         {...props}
-        className={cn(props.className, Platform.OS === "android" ? undefined : "bg-screen")}
+        className={cn(
+          props.className,
+          Platform.OS === "android" || Platform.OS === "ios" ? undefined : "bg-screen",
+        )}
         overScrollMode={props.overScrollMode ?? (Platform.OS === "android" ? "never" : undefined)}
       />
     </NativeScrollViewMarker>

@@ -43,7 +43,7 @@ export function AsciiAnimalsLabsSection() {
   const gt = useGT();
   const m = useMessages();
   const { isReady, settings, update } = useAsciiAnimalsSettings();
-  if (Platform.OS !== "android") return null;
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return null;
 
   const off = !isReady || !settings.enabled;
   const tune = settings.tune[settings.animal];

@@ -1,10 +1,13 @@
-import { Platform, StyleSheet } from "react-native";
+import { Image, Platform, StyleSheet, View } from "react-native";
 
 import { T3GlassWallpaperView } from "../../native/T3LiquidGlass";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { AsciiAnimalsWebView } from "./AsciiAnimalsBackdrop";
 import { useLiquidGlass } from "./LiquidGlassProvider";
 import { useAsciiAnimalsSettings } from "./useAsciiAnimalsSettings";
+
+const IOS_WALLPAPER_BASE_COLOR = "#0B1122";
+const IOS_WALLPAPER_DARK_SCRIM = "rgba(8, 12, 22, 0.24)";
 
 /** Android backdrop selector shared by GlassWallpaperBackdrop and unit tests. */
 export function AndroidGlassWallpaperBackdrop() {
@@ -28,13 +31,39 @@ export function AndroidGlassWallpaperBackdrop() {
   );
 }
 
+export function IosGlassWallpaperBackdrop() {
+  const { wallpaper } = useLiquidGlass();
+  const ascii = useAsciiAnimalsSettings();
+
+  if (ascii.isReady && ascii.settings.enabled) {
+    return <AsciiAnimalsWebView settings={ascii.settings} />;
+  }
+
+  return (
+    <View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, { zIndex: 0, backgroundColor: IOS_WALLPAPER_BASE_COLOR }]}
+    >
+      {wallpaper.enabled && wallpaper.fileUri ? (
+        <Image
+          source={{ uri: wallpaper.fileUri }}
+          resizeMode="cover"
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+      <View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { backgroundColor: IOS_WALLPAPER_DARK_SCRIM }]}
+      />
+    </View>
+  );
+}
+
 /**
- * Full-screen root daily Unsplash wallpaper + scrim publishing the WALLPAPER RenderNode.
+ * Full-screen root daily Unsplash wallpaper + scrim behind frosted surfaces.
  * With ASCII Animals on, unmount the static wallpaper so glass cards stay translucent over it.
- * Never publish the WebView into the glass backdrop: lenses would draw its functor inside
- * offscreen blur layers, which aborts Chromium's Vulkan draw on the RenderThread.
  */
 export function GlassWallpaperBackdrop() {
-  if (Platform.OS !== "android") return null;
-  return <AndroidGlassWallpaperBackdrop />;
+  if (Platform.OS === "android") return <AndroidGlassWallpaperBackdrop />;
+  return null;
 }

@@ -358,7 +358,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
     </PullRequestMarkdownRepository>
   );
   return (
-    <View className="flex-1 android:bg-transparent ios:bg-screen">
+    <View className="flex-1 bg-transparent">
       {Platform.OS === "android" && !hostedOverlay ? (
         <GlassHeaderOverlayHostedContext value>
           <GlassHeaderTopInsetContext value={headerInset}>

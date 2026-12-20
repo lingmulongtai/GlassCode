@@ -171,7 +171,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       <KeyboardAvoidingView
         automaticOffset
         behavior="height"
-        className="flex-1 bg-screen android:bg-transparent"
+        className="flex-1 bg-transparent"
         // Any touch, such as replying or loading replies, ends the wait to reposition the link.
         onTouchStart={() => {
           pendingTop.current = null;

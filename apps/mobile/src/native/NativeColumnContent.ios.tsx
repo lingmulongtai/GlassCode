@@ -2,6 +2,7 @@ import { HeaderHeightContext } from "@react-navigation/elements";
 import { use, useState, type ReactNode } from "react";
 import { View, type ColorValue } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { IosGlassWallpaperBackdrop } from "../features/liquid-glass/GlassWallpaperBackdrop";
 import { NativeColumnLayoutMetricsContext } from "./native-layout-metrics";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
@@ -31,11 +32,14 @@ export function NativeColumnContent(props: {
     measured ?? (props.column === undefined ? null : (shared?.byColumn.get(props.column) ?? null));
   return (
     <View
-      className={props.primary ? "flex-1 bg-drawer" : "flex-1 bg-screen"}
+      className={props.primary ? "flex-1 bg-drawer" : "flex-1 bg-transparent"}
       style={
         props.backgroundColor === undefined ? undefined : { backgroundColor: props.backgroundColor }
       }
     >
+      {(!props.backgroundColor || props.backgroundColor === "transparent") && !props.primary ? (
+        <IosGlassWallpaperBackdrop />
+      ) : null}
       <SafeAreaProvider style={{ flex: 1 }}>
         <SafeAreaView
           edges={props.insetHorizontally === false ? [] : ["left", "right"]}

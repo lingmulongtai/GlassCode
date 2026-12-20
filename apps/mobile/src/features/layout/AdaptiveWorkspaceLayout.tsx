@@ -1341,7 +1341,7 @@ function AdaptiveWorkspaceLayoutContent(
         className={
           Platform.OS === "android"
             ? "max-w-full shrink-0 overflow-hidden bg-transparent"
-            : "flex-1 overflow-hidden bg-screen"
+            : "flex-1 overflow-hidden bg-transparent"
         }
         style={Platform.OS === "android" ? androidContentSlotStyle : undefined}
         collapsable={false}

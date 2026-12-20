@@ -400,7 +400,7 @@ export function IssuesScreen(
   const content = (
     <View
       className={
-        Platform.OS === "android"
+        Platform.OS === "android" || Platform.OS === "ios"
           ? "flex-1 bg-transparent"
           : sidebar
             ? "flex-1 bg-drawer"

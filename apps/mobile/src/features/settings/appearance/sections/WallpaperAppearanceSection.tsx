@@ -29,7 +29,7 @@ export function WallpaperAppearanceSection() {
   const [saving, setSaving] = useState(false);
   const [keyError, setKeyError] = useState(false);
 
-  if (Platform.OS !== "android") return null;
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return null;
 
   const statusText =
     wallpaper.status === "updating"

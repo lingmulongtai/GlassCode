@@ -161,7 +161,7 @@ export function V5CardStackView(
     }
   };
   return (
-    <View className="flex-1 bg-screen">
+    <View className="flex-1 bg-transparent">
       <Stack.Host>
         {screens.routes.map((route, index) => {
           const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];

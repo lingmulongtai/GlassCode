@@ -53,7 +53,7 @@ export function SettingsScreen(
   const workspaceRoot = props.workspaceRoot || (workspace !== null && route.name === "Settings");
 
   const surfaceClassName =
-    Platform.OS === "android"
+    Platform.OS === "android" || Platform.OS === "ios"
       ? "bg-transparent"
       : workspaceRoot || cover
         ? "bg-screen"

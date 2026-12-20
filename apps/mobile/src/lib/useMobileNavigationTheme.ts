@@ -16,7 +16,7 @@ export function useMobileNavigationTheme(surface: "screen" | "sidebar" = "screen
         ...base.colors,
         primary: variables["--color-primary-text"],
         background:
-          Platform.OS === "android"
+          Platform.OS === "android" || Platform.OS === "ios"
             ? "transparent"
             : variables[surface === "sidebar" ? "--color-drawer" : "--color-screen"],
         card: variables[surface === "sidebar" ? "--color-drawer" : "--color-sheet-solid"],

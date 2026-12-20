@@ -498,7 +498,7 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
   );
 
   return (
-    <View className="flex-1 android:bg-transparent ios:bg-screen">
+    <View className="flex-1 bg-transparent">
       {Platform.OS === "android" && !hostedOverlay ? (
         <GlassHeaderOverlayHostedContext value>
           <GlassHeaderTopInsetContext value={headerInset}>
