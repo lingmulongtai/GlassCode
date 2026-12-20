@@ -66,7 +66,7 @@ export function SourceControlAppAccessNotice(props: {
     </>
   );
 
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"

@@ -3,10 +3,11 @@ import { readWorkflowQuestion, workflowRunState } from "@t3tools/client-runtime/
 import type { WorkflowRunsAboutInput } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { cn } from "../../lib/cn";
 import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
@@ -31,9 +32,8 @@ export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput
       {rows.map(({ environmentId, node }) => {
         const state = workflowRunState(node, m);
         const question = node.questions[0];
-        return (
+        const row = (
           <Pressable
-            key={`${environmentId}:${node.run.runId}`}
             accessibilityRole="button"
             accessibilityLabel={`${node.run.title}, ${state.word}`}
             onPress={() =>
@@ -44,7 +44,11 @@ export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput
                 }),
               )
             }
-            className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
+            className={
+              Platform.OS === "ios"
+                ? "flex-row items-center gap-2 p-3 active:opacity-70"
+                : "flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
+            }
           >
             <WorkflowChip name={node.run.workflow} />
             <View className="min-w-0 flex-1">
@@ -62,6 +66,20 @@ export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput
             </Text>
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
           </Pressable>
+        );
+        return Platform.OS === "ios" ? (
+          <GlassSurface
+            key={`${environmentId}:${node.run.runId}`}
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={16}
+            blurRadius={16}
+            refraction={0.18}
+          >
+            {row}
+          </GlassSurface>
+        ) : (
+          <View key={`${environmentId}:${node.run.runId}`}>{row}</View>
         );
       })}
     </View>

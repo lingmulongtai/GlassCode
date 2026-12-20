@@ -93,10 +93,7 @@ export function IssueCommentComposer(props: {
     await editorRef.current?.flushPendingInput();
     const pending = beginIssueCommentPost(registry, draftAtom);
     if (pending === null) return false;
-    const sent = await props.onSubmit(
-      pending.body,
-      props.audiences ? pending.audience : undefined,
-    );
+    const sent = await props.onSubmit(pending.body, props.audiences ? pending.audience : undefined);
     finishIssueCommentPost(registry, draftAtom, pending, sent);
     return sent;
   };

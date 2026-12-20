@@ -254,7 +254,7 @@ function PullRequestIdentity(props: {
   const messages = useMessages();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const androidCard = Platform.OS === "android";
+  const androidCard = Platform.OS === "android" || Platform.OS === "ios";
   const pillClassName = androidCard
     ? isDark
       ? "rounded-lg border border-white/15 bg-white/10 px-2 py-0.5"
@@ -404,12 +404,16 @@ function PullRequestLabels(props: {
         return (
           <View
             key={label.name}
-            className="max-w-full flex-row items-center gap-1.5 rounded-2xl border border-transparent bg-grouped-card px-3 py-1 android:border-border-subtle android:bg-subtle"
+            className="max-w-full flex-row items-center gap-1.5 rounded-2xl border border-transparent bg-grouped-card px-3 py-1 android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle"
             style={
               color
                 ? {
-                    backgroundColor: Platform.OS === "android" ? `${color}2E` : `${color}20`,
-                    borderColor: Platform.OS === "android" ? `${color}48` : undefined,
+                    backgroundColor:
+                      Platform.OS === "android" || Platform.OS === "ios"
+                        ? `${color}2E`
+                        : `${color}20`,
+                    borderColor:
+                      Platform.OS === "android" || Platform.OS === "ios" ? `${color}48` : undefined,
                   }
                 : undefined
             }
@@ -1138,7 +1142,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   );
   const prScreenContent = (
     <ScreenContent
-      surface={Platform.OS === "android" ? "sheet" : "canvas"}
+      surface={Platform.OS === "android" || Platform.OS === "ios" ? "sheet" : "canvas"}
       onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
     >
       {(["overview", "artifacts", "guide", "activity"] as const)

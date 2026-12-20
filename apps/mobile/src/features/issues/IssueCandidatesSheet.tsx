@@ -39,7 +39,7 @@ export function IssueCandidatesSheet(props: {
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const isAndroid = Platform.OS === "android";
+  const isAndroid = Platform.OS === "android" || Platform.OS === "ios";
   const labels = props.noun === "labels";
   const searching = props.query.trim().length > 0;
   const emptyContent = props.pending ? (
@@ -123,7 +123,8 @@ export function IssueCandidatesSheet(props: {
                   recycleItems
                   className="flex-1 bg-transparent"
                   contentInsetAdjustmentBehavior="automatic"
-                  keyboardDismissMode="on-drag"
+                  automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+                  keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={false}
                   renderItem={({ item, index }) => (

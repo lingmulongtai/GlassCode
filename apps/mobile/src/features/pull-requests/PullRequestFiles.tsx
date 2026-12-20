@@ -154,7 +154,7 @@ const FileRow = memo(function FileRow(props: {
 }) {
   const { file } = props;
   const gt = useGT();
-  const isAndroid = Platform.OS === "android";
+  const isAndroid = Platform.OS === "android" || Platform.OS === "ios";
   const values = { path: file.path, additions: file.additions, deletions: file.deletions };
   const row = (
     <RowPressable
@@ -242,7 +242,7 @@ const FileRow = memo(function FileRow(props: {
 });
 
 function FileRowSkeleton(props: { readonly index: number }) {
-  const isAndroid = Platform.OS === "android";
+  const isAndroid = Platform.OS === "android" || Platform.OS === "ios";
   const inner = (
     <View
       accessible={false}

@@ -112,10 +112,12 @@ export function ListRowLabel(props: {
         maxWidth: 160,
         ...(color
           ? {
-              backgroundColor: Platform.OS === "android" ? `${color}2E` : `${color}20`,
-              borderColor: Platform.OS === "android" ? `${color}48` : undefined,
+              backgroundColor:
+                Platform.OS === "android" || Platform.OS === "ios" ? `${color}2E` : `${color}20`,
+              borderColor:
+                Platform.OS === "android" || Platform.OS === "ios" ? `${color}48` : undefined,
             }
-          : Platform.OS === "android"
+          : Platform.OS === "android" || Platform.OS === "ios"
             ? {
                 backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
                 borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.08)",
@@ -146,7 +148,7 @@ export const PullRequestListRow = memo(
     const { item } = props;
     const { themeAppearance } = useAppearancePreferences();
     const isDark = themeAppearance === "dark";
-    const androidGlassCard = Platform.OS === "android";
+    const androidGlassCard = Platform.OS === "android" || (Platform.OS === "ios" && !props.sidebar);
     const foreground = props.selected
       ? selectedThreadRowColors.foregroundClassName
       : props.sidebar && !androidGlassCard

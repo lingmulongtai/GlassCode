@@ -134,7 +134,7 @@ export function PullRequestFilterSearchScreen({
       },
     });
   };
-  const isAndroid = Platform.OS === "android";
+  const isAndroid = Platform.OS === "android" || Platform.OS === "ios";
   const placeholder = kind === "labels" ? gt`Search labels` : gt`Search authors`;
   const emptyContent =
     hosted.waiting || !settled ? (
@@ -188,7 +188,8 @@ export function PullRequestFilterSearchScreen({
                   recycleItems
                   className="flex-1 bg-transparent"
                   contentInsetAdjustmentBehavior="automatic"
-                  keyboardDismissMode="on-drag"
+                  automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+                  keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={false}
                   renderItem={({ item, index }) => (

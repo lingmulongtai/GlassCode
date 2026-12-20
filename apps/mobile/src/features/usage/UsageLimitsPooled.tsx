@@ -374,7 +374,7 @@ function PoolWindowRow({
                   </Text>
                 </View>
                 {inlineReset && (resetsIn || credits) ? (
-                  <View className="shrink-0 flex-row items-center gap-1 rounded bg-grouped-card/85 px-1.5 py-0.5 android:border android:border-border-subtle android:bg-subtle-strong">
+                  <View className="shrink-0 flex-row items-center gap-1 rounded bg-grouped-card/85 px-1.5 py-0.5 android:border android:border-border-subtle android:bg-subtle-strong ios:border ios:border-border-subtle ios:bg-subtle-strong">
                     {resetsIn ? (
                       <>
                         <SymbolView
@@ -580,7 +580,7 @@ export function UsageLimitsSection({
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
-        Platform.OS === "android" ? (
+        Platform.OS === "android" || Platform.OS === "ios" ? (
           loading ? (
             <GlassUsageSkeleton />
           ) : (
@@ -894,8 +894,8 @@ function LimitsWarningBanner(props: {
     </>
   );
 
-  if (Platform.OS === "android") {
-    return <AndroidLimitsWarningBanner>{body}</AndroidLimitsWarningBanner>;
+  if (Platform.OS === "android" || Platform.OS === "ios") {
+    return <GlassLimitsWarningBanner>{body}</GlassLimitsWarningBanner>;
   }
 
   return (
@@ -910,7 +910,7 @@ function LimitsWarningBanner(props: {
   );
 }
 
-function AndroidLimitsWarningBanner(props: { readonly children: ReactNode }) {
+function GlassLimitsWarningBanner(props: { readonly children: ReactNode }) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   return (
@@ -933,7 +933,7 @@ function AndroidLimitsWarningBanner(props: { readonly children: ReactNode }) {
 }
 
 function LimitsCard(props: { readonly className: string; readonly children: ReactNode }) {
-  return Platform.OS === "android" ? (
+  return Platform.OS === "android" || Platform.OS === "ios" ? (
     <GlassSurface
       tuningGroup="containers"
       backdropChannel="wallpaper"
@@ -951,9 +951,9 @@ function LimitsCard(props: { readonly className: string; readonly children: Reac
   );
 }
 
-/** Over the wallpaper a bare outline is unreadable, so Android gives the card the same glass. */
+/** Over the wallpaper a bare outline is unreadable, so Android and iOS give the card the same glass. */
 export function ExternalUsageCard(props: { readonly children: ReactNode }) {
-  return Platform.OS === "android" ? (
+  return Platform.OS === "android" || Platform.OS === "ios" ? (
     <GlassSurface
       tuningGroup="containers"
       backdropChannel="wallpaper"

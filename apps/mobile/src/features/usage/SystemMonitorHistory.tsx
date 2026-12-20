@@ -515,9 +515,7 @@ export function SystemMonitorHistory(props: {
             if (timeMs !== null) setCursorTimeMs(timeMs);
           }}
           accessibilityLabel={
-            readoutText
-              ? gt`History chart: ${{ readout: readoutText }}`
-              : gt`System history chart`
+            readoutText ? gt`History chart: ${{ readout: readoutText }}` : gt`System history chart`
           }
         />
 

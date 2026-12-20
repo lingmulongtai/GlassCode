@@ -27,6 +27,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -94,11 +95,16 @@ function RunRow(props: {
   const { run } = props.node;
   const m = useMessages();
   const state = workflowRunState(props.node, m);
-  return (
+  const iosGlassCard = Platform.OS === "ios";
+  const pressable = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${run.title}, ${state.word}`}
-      className="gap-1 border-b border-border-subtle px-5 py-3 active:bg-subtle"
+      className={
+        iosGlassCard
+          ? "gap-1 px-4 py-3 active:opacity-80"
+          : "gap-1 border-b border-border-subtle px-5 py-3 active:bg-subtle"
+      }
       onPress={props.onOpen}
     >
       <View className="flex-row items-center gap-2">
@@ -142,6 +148,21 @@ function RunRow(props: {
       </View>
     </Pressable>
   );
+  if (iosGlassCard) {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={20}
+        blurRadius={16}
+        refraction={0.18}
+        style={{ marginHorizontal: 12, marginVertical: 4 }}
+      >
+        {pressable}
+      </GlassSurface>
+    );
+  }
+  return pressable;
 }
 
 /** One environment's runs in the picked list. */
@@ -395,11 +416,13 @@ export function WorkflowsScreen() {
           )}
           {withRuns.length === 0 ? (
             settled ? (
-              <EmptyState
-                variant="plain"
-                title={gt`No workflow runs yet`}
-                detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
-              />
+              <View className={Platform.OS === "ios" ? "px-5 py-6" : undefined}>
+                <EmptyState
+                  variant="plain"
+                  title={gt`No workflow runs yet`}
+                  detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
+                />
+              </View>
             ) : null
           ) : (
             <>

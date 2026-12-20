@@ -41,7 +41,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const isAndroid = Platform.OS === "android";
+  const isAndroid = Platform.OS === "android" || Platform.OS === "ios";
   const target = pullRequestTarget(route.params);
   const pr = useEnvironmentQuery(composerPullRequests.detail(target)).data;
   const canWrite = useAtomValue(
@@ -182,7 +182,8 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
                   recycleItems
                   className="flex-1 bg-transparent"
                   contentInsetAdjustmentBehavior="automatic"
-                  keyboardDismissMode="on-drag"
+                  automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+                  keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={false}
                   renderItem={({ item, index }) => (

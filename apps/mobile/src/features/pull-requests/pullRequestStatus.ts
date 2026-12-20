@@ -39,7 +39,7 @@ const STATES = {
     icon: PullRequestGlyph.draft,
     tint: "accent-icon-muted",
     text: "text-foreground-muted",
-    background: "bg-grouped-card android:bg-subtle",
+    background: "bg-grouped-card android:bg-subtle ios:bg-subtle",
   },
 } satisfies Record<
   string,

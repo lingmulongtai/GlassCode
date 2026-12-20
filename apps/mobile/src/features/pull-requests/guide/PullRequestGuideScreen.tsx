@@ -196,7 +196,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                 <Text className="text-2xl leading-8 font-t3-semibold">{stop.title}</Text>
                 <PullRequestMarkdown lineBreaks={false} markdown={stop.summary} />
                 {stop.attention ? (
-                  Platform.OS === "android" ? (
+                  Platform.OS === "android" || Platform.OS === "ios" ? (
                     <GlassSurface
                       tuningGroup="containers"
                       backdropChannel="wallpaper"
@@ -256,7 +256,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                     </Text>
                     {notes.map(({ marker, note }) => (
                       <View key={marker} className="flex-row gap-3">
-                        <View className="h-7 w-7 items-center justify-center rounded-lg border border-transparent bg-grouped-card android:border-border-subtle android:bg-subtle">
+                        <View className="h-7 w-7 items-center justify-center rounded-lg border border-transparent bg-grouped-card android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle">
                           <Text className="text-xs font-t3-semibold">{marker}</Text>
                         </View>
                         <View className="min-w-0 flex-1 gap-2">

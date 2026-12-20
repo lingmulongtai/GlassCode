@@ -32,7 +32,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const { item } = props;
-  const androidGlassCard = Platform.OS === "android";
+  const androidGlassCard = Platform.OS === "android" || (Platform.OS === "ios" && !props.sidebar);
   const foreground = props.selected
     ? selectedThreadRowColors.foregroundClassName
     : props.sidebar && !androidGlassCard

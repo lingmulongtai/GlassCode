@@ -84,8 +84,8 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         onSubmitEditing={isTitle ? () => void save() : undefined}
         className={
           isTitle
-            ? "min-h-12 rounded-[20px] border border-transparent bg-grouped-card px-4 text-base text-foreground android:border-border-subtle android:bg-subtle"
-            : "min-h-48 rounded-[20px] border border-transparent bg-grouped-card p-4 text-base text-foreground android:border-border-subtle android:bg-subtle"
+            ? "min-h-12 rounded-[20px] border border-transparent bg-grouped-card px-4 text-base text-foreground android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle"
+            : "min-h-48 rounded-[20px] border border-transparent bg-grouped-card p-4 text-base text-foreground android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle"
         }
         style={isTitle ? undefined : { textAlignVertical: "top" }}
       />

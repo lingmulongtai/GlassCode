@@ -20,7 +20,7 @@ export function MonitorCard(props: {
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const radius = props.cornerRadius ?? 24;
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"

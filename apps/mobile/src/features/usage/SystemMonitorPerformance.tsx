@@ -1114,9 +1114,7 @@ export function SystemMonitorPerformance(props: {
           });
         }
 
-        const memSpecs: SpecRowItem[] = [
-          { label: gt`Total`, value: formatSystemBytes(mem.total) },
-        ];
+        const memSpecs: SpecRowItem[] = [{ label: gt`Total`, value: formatSystemBytes(mem.total) }];
         if (
           latest.static.memSpeed !== null &&
           latest.static.memSpeed !== undefined &&
@@ -1368,9 +1366,7 @@ export function SystemMonitorPerformance(props: {
 
             {volumes.length > 0 ? (
               <View className="gap-2.5 border-t border-separator pt-3">
-                <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {gt`Volumes`}
-                </Text>
+                <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Volumes`}</Text>
                 {volumes.map((volume) => {
                   const usedFraction = volume.size > 0 ? 1 - volume.free / volume.size : 0;
                   return (
@@ -1657,9 +1653,7 @@ export function SystemMonitorPerformance(props: {
 
             {gpu.engines && gpu.engines.length > 0 ? (
               <View className="gap-2 border-t border-separator pt-3">
-                <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {gt`Engines`}
-                </Text>
+                <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Engines`}</Text>
                 {gpu.engines.map((engine) => (
                   <View key={engine.name} className="gap-1">
                     <View className="flex-row items-center justify-between gap-2">

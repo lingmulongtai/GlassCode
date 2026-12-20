@@ -248,9 +248,7 @@ export function SystemMonitorSection(props: {
           selected={isPausedForCurrent}
           glass
           colorScheme={scheme}
-          accessibilityLabel={
-            isPausedForCurrent ? gt`Resume live updates` : gt`Pause live updates`
-          }
+          accessibilityLabel={isPausedForCurrent ? gt`Resume live updates` : gt`Pause live updates`}
           onPress={togglePause}
         />
       </View>

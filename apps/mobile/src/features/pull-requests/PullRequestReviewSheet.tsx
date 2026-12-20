@@ -219,7 +219,7 @@ export function PullRequestReviewSheet({
         value={body}
         maxLength={65536}
         onChangeText={setBody}
-        className="min-h-36 rounded-[20px] border border-transparent bg-grouped-card p-4 text-base text-foreground android:border-border-subtle android:bg-subtle"
+        className="min-h-36 rounded-[20px] border border-transparent bg-grouped-card p-4 text-base text-foreground android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle"
         style={{ textAlignVertical: "top" }}
       />
       {reviewing && store.draft.comments.length ? (
@@ -258,7 +258,7 @@ export function PullRequestReviewSheet({
                     );
                 }}
                 className={
-                  Platform.OS === "android"
+                  Platform.OS === "android" || Platform.OS === "ios"
                     ? "gap-1 p-4 active:opacity-70"
                     : "gap-1 rounded-[20px] bg-grouped-card p-4"
                 }
@@ -276,7 +276,7 @@ export function PullRequestReviewSheet({
                 </Text>
               </Pressable>
             );
-            return Platform.OS === "android" ? (
+            return Platform.OS === "android" || Platform.OS === "ios" ? (
               <GlassSurface key={draft.id} cornerRadius={20}>
                 {card}
               </GlassSurface>

@@ -290,7 +290,7 @@ function LinkedPullRequests(props: {
                 : void tryOpenExternalUrl(link.url)
             }
             className={
-              Platform.OS === "android"
+              Platform.OS === "android" || Platform.OS === "ios"
                 ? "flex-row items-center gap-2 p-3 active:opacity-70"
                 : "flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
             }
@@ -310,7 +310,7 @@ function LinkedPullRequests(props: {
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
           </Pressable>
         );
-        return Platform.OS === "android" ? (
+        return Platform.OS === "android" || Platform.OS === "ios" ? (
           <GlassSurface
             key={`${link.repository}#${link.number}`}
             tuningGroup="containers"
@@ -372,7 +372,7 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
               openThread({ environmentId: props.params.environmentId, threadId: thread.id })
             }
             className={
-              Platform.OS === "android"
+              Platform.OS === "android" || Platform.OS === "ios"
                 ? "flex-row items-center gap-2 p-3 active:opacity-70"
                 : "flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
             }
@@ -391,7 +391,7 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
           </Pressable>
         );
-        return Platform.OS === "android" ? (
+        return Platform.OS === "android" || Platform.OS === "ios" ? (
           <GlassSurface
             key={thread.id}
             tuningGroup="containers"
@@ -447,7 +447,7 @@ function IssueCommentCard(props: {
       ) : null}
     </>
   );
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"

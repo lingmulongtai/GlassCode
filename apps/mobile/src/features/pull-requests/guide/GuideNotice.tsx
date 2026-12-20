@@ -66,7 +66,7 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
       </View>
     </>
   );
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <Animated.View
         layout={PR_ROW_LAYOUT}

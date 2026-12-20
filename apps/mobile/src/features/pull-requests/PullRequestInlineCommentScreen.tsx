@@ -110,7 +110,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         />
       }
     >
-      <View className="gap-2 rounded-[20px] border border-transparent bg-grouped-card p-4 android:border-border-subtle android:bg-subtle">
+      <View className="gap-2 rounded-[20px] border border-transparent bg-grouped-card p-4 android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle">
         <Text className="font-mono text-xs text-foreground-muted">{params.path}</Text>
         <Text selectable className="font-mono text-xs">
           {params.code}
@@ -130,7 +130,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         maxLength={65536}
         value={body}
         onChangeText={setBody}
-        className="min-h-32 rounded-[20px] border border-transparent bg-grouped-card p-4 text-base text-foreground android:border-border-subtle android:bg-subtle"
+        className="min-h-32 rounded-[20px] border border-transparent bg-grouped-card p-4 text-base text-foreground android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle"
         style={{ textAlignVertical: "top" }}
       />
       <Text className="text-xs text-foreground-muted">

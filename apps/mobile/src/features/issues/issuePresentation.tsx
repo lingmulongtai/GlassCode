@@ -82,12 +82,14 @@ export function IssueLabelPill({ label }: { readonly label: IssueLabel }) {
   const color = pullRequestLabelColor(label.color);
   return (
     <View
-      className="max-w-full flex-row items-center gap-1.5 rounded-2xl border border-transparent bg-grouped-card px-3 py-1 android:border-border-subtle android:bg-subtle"
+      className="max-w-full flex-row items-center gap-1.5 rounded-2xl border border-transparent bg-grouped-card px-3 py-1 android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle"
       style={
         color
           ? {
-              backgroundColor: Platform.OS === "android" ? `${color}2E` : `${color}20`,
-              borderColor: Platform.OS === "android" ? `${color}48` : undefined,
+              backgroundColor:
+                Platform.OS === "android" || Platform.OS === "ios" ? `${color}2E` : `${color}20`,
+              borderColor:
+                Platform.OS === "android" || Platform.OS === "ios" ? `${color}48` : undefined,
             }
           : undefined
       }

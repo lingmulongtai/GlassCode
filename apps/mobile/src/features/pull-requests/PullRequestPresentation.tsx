@@ -68,7 +68,7 @@ export function PullRequestAvatar(props: {
     />
   ) : (
     <View
-      className="items-center justify-center rounded-full bg-grouped-card android:bg-subtle-strong"
+      className="items-center justify-center rounded-full bg-grouped-card android:bg-subtle-strong ios:bg-subtle-strong"
       style={{ width: size, height: size }}
     >
       <Text className="font-t3-medium text-foreground-muted" style={{ fontSize: size * 0.45 }}>

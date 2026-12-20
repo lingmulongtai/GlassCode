@@ -378,7 +378,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
                 onChangeText={search}
                 autoCapitalize="none"
                 autoCorrect={false}
-                className="min-h-12 rounded-xl border border-transparent bg-grouped-card px-3 text-base text-foreground android:border-border-subtle android:bg-subtle"
+                className="min-h-12 rounded-xl border border-transparent bg-grouped-card px-3 text-base text-foreground android:border-border-subtle android:bg-subtle ios:border-border-subtle ios:bg-subtle"
               />
               <Button
                 label={gt`Request review`}

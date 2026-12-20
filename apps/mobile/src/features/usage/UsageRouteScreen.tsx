@@ -25,10 +25,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import {
-  formatCacheSavings,
-  formatUsageContractMismatch,
-} from "@t3tools/shared/usageFormatCopy";
+import { formatCacheSavings, formatUsageContractMismatch } from "@t3tools/shared/usageFormatCopy";
 import { usageSourceMessages } from "@t3tools/shared/usageFormat";
 import {
   msg,
@@ -583,7 +580,7 @@ function UsageScreen(props: {
                     </Text>
                   ) : null}
                   {isPending ? (
-                    Platform.OS === "android" ? (
+                    Platform.OS === "android" || Platform.OS === "ios" ? (
                       <GlassUsageSkeleton message={gt`Scanning provider transcripts…`} />
                     ) : (
                       <Text className="py-16 text-center text-base text-foreground-muted">
@@ -591,7 +588,7 @@ function UsageScreen(props: {
                       </Text>
                     )
                   ) : selectedEnvironments.length === 0 ? (
-                    Platform.OS === "android" ? (
+                    Platform.OS === "android" || Platform.OS === "ios" ? (
                       <EmptyState
                         variant="plain"
                         title={gt({ context: "screen title" })`Usage`}
@@ -609,7 +606,7 @@ function UsageScreen(props: {
                       </Text>
                     )
                   ) : !canReadDiagnostics ? (
-                    Platform.OS === "android" ? (
+                    Platform.OS === "android" || Platform.OS === "ios" ? (
                       <GlassSurface
                         tuningGroup="containers"
                         backdropChannel="wallpaper"
@@ -645,7 +642,7 @@ function UsageScreen(props: {
                     merged.providers.length === 0 &&
                     sourceMessages.length === 0 &&
                     progress.label === null ? (
-                    Platform.OS === "android" ? (
+                    Platform.OS === "android" || Platform.OS === "ios" ? (
                       <EmptyState
                         variant="plain"
                         title={gt({ context: "screen title" })`Usage`}
@@ -666,7 +663,7 @@ function UsageScreen(props: {
                       <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
                         {wide ? (
                           <View className="flex-row gap-6">
-                            {Platform.OS === "android" ? (
+                            {Platform.OS === "android" || Platform.OS === "ios" ? (
                               <GlassSurface
                                 tuningGroup="containers"
                                 backdropChannel="wallpaper"
@@ -842,7 +839,7 @@ const ChartCard = memo(function ChartCard(props: {
     </>
   );
 
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"

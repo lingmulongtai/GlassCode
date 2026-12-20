@@ -83,7 +83,7 @@ export function ReactionPills(props: {
             PILL,
             reaction.viewerHasReacted
               ? "border-primary bg-primary/10"
-              : "border-border-subtle bg-grouped-card android:bg-subtle",
+              : "border-border-subtle bg-grouped-card android:bg-subtle ios:bg-subtle",
           )}
         >
           <Text className="text-sm">{pullRequestReactionEmoji(reaction.content)}</Text>
@@ -111,7 +111,7 @@ export function ReactionPills(props: {
             void toggle(content, !reacted);
           }}
         >
-          <View className={cn(PILL, "border-border-subtle android:bg-subtle")}>
+          <View className={cn(PILL, "border-border-subtle android:bg-subtle ios:bg-subtle")}>
             <SymbolView name="face.smiling" size={15} tintColorClassName="accent-icon-muted" />
           </View>
         </Menu>

@@ -64,7 +64,11 @@ export function PullRequestStackCard(props: {
             return (
               <View
                 key={layer.number}
-                className={selected ? "bg-thread-selected android:bg-primary/15" : undefined}
+                className={
+                  selected
+                    ? "bg-thread-selected android:bg-primary/15 ios:bg-primary/15"
+                    : undefined
+                }
               >
                 <PullRequestCardRow
                   title={layer.title ?? layer.headBranch}

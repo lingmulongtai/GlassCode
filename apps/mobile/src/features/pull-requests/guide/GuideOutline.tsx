@@ -67,7 +67,7 @@ export function GuideOutline({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Guide options`}
-            className="h-11 w-11 items-center justify-center rounded-full active:bg-grouped-card android:active:bg-subtle"
+            className="h-11 w-11 items-center justify-center rounded-full active:bg-grouped-card android:active:bg-subtle ios:active:bg-subtle"
           >
             <SymbolView name="ellipsis" size={20} tintColorClassName="accent-icon-muted" />
           </Pressable>
@@ -91,7 +91,7 @@ export function GuideOutline({
             className="flex-row gap-4 active:opacity-60"
           >
             <View className="w-8 items-center">
-              <View className="h-8 w-8 items-center justify-center rounded-full border border-border bg-grouped-card android:bg-subtle">
+              <View className="h-8 w-8 items-center justify-center rounded-full border border-border bg-grouped-card android:bg-subtle ios:bg-subtle">
                 <Text className="text-sm font-t3-medium tabular-nums">{position + 1}</Text>
               </View>
               {position < guide.stops.length - 1 ? (

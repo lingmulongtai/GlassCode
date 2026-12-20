@@ -24,13 +24,15 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { getMessages, T, Var, useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { cn } from "../../lib/cn";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
@@ -46,6 +48,44 @@ export function reportFailure(title: string, result: AtomCommandResult<unknown, 
 export const plain = (text: string) => text.replace(/\*\*|__|`/g, "");
 
 export function Card(props: { readonly tone?: "input" | "failed"; readonly children: ReactNode }) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  if (Platform.OS === "ios") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={16}
+        blurRadius={16}
+        refraction={0.18}
+        tintColor={
+          props.tone === "input"
+            ? isDark
+              ? "rgba(255, 185, 0, 0.16)"
+              : "rgba(187, 77, 0, 0.10)"
+            : props.tone === "failed"
+              ? isDark
+                ? "rgba(239, 68, 68, 0.18)"
+                : "rgba(220, 38, 38, 0.10)"
+              : undefined
+        }
+        rimColor={
+          props.tone === "input"
+            ? isDark
+              ? "rgba(255, 185, 0, 0.34)"
+              : "rgba(187, 77, 0, 0.24)"
+            : props.tone === "failed"
+              ? isDark
+                ? "rgba(248, 113, 113, 0.36)"
+                : "rgba(220, 38, 38, 0.24)"
+              : undefined
+        }
+        className="gap-2 p-4"
+      >
+        {props.children}
+      </GlassSurface>
+    );
+  }
   return (
     <View
       className={cn(

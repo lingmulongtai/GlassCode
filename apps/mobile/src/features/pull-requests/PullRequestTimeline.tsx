@@ -42,12 +42,12 @@ function TimelineEvent(props: {
         <>
           <View
             className={
-              Platform.OS === "android"
+              Platform.OS === "android" || Platform.OS === "ios"
                 ? "absolute top-8 bottom-0 w-px bg-border-subtle"
                 : "absolute top-0 bottom-0 w-px bg-border-subtle"
             }
           />
-          <View className="size-8 items-center justify-center rounded-full border border-border-subtle bg-grouped-card android:bg-subtle">
+          <View className="size-8 items-center justify-center rounded-full border border-border-subtle bg-grouped-card android:bg-subtle ios:bg-subtle">
             {props.icon === "commit" ? (
               <View style={{ transform: [{ rotate: "90deg" }] }}>
                 <IconGitCommit
@@ -100,7 +100,7 @@ function TimelineComment({
   const messages = useMessages();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const isAndroid = Platform.OS === "android";
+  const isAndroid = Platform.OS === "android" || Platform.OS === "ios";
   const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
   const content = useMemo(
     () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
@@ -274,7 +274,7 @@ export function pullRequestTimelineRows(
               </Text>
             ) : null}
           </View>
-          {Platform.OS === "android" ? (
+          {Platform.OS === "android" || Platform.OS === "ios" ? (
             <GlassSurface
               tuningGroup="containers"
               backdropChannel="wallpaper"

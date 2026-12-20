@@ -68,7 +68,7 @@ export type ActionsRunParams = {
 
 function MetadataPill(props: { readonly label: string; readonly mono?: boolean }) {
   return (
-    <View className="rounded-md border border-border-subtle bg-grouped-card px-2 py-0.5 android:bg-subtle">
+    <View className="rounded-md border border-border-subtle bg-grouped-card px-2 py-0.5 android:bg-subtle ios:bg-subtle">
       <Text
         className={cn(
           "text-2xs text-foreground-secondary",

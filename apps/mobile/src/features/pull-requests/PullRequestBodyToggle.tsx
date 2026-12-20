@@ -16,7 +16,7 @@ export function PullRequestBodyToggle(props: {
   const gradientId = useId();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const isAndroid = Platform.OS === "android";
+  const isAndroid = Platform.OS === "android" || Platform.OS === "ios";
   const { expanded, fadeColor } = props;
   const resolvedFadeColor = isAndroid ? (isDark ? "#000000" : "#ffffff") : fadeColor;
   const resolvedFadeOpacity = isAndroid ? (isDark ? 0.32 : 0.42) : 1;
@@ -43,7 +43,7 @@ export function PullRequestBodyToggle(props: {
         style={expanded ? undefined : { position: "absolute", bottom: 0 }}
         className="min-h-[44px] self-center justify-center active:opacity-70"
       >
-        <View className="flex-row items-center gap-1.5 rounded-full border border-foreground/15 bg-grouped-card px-3 py-1 android:border-border android:bg-subtle-strong">
+        <View className="flex-row items-center gap-1.5 rounded-full border border-foreground/15 bg-grouped-card px-3 py-1 android:border-border android:bg-subtle-strong ios:border-border ios:bg-subtle-strong">
           <SymbolView
             name={expanded ? "arrow.up" : "arrow.down"}
             size={12}
