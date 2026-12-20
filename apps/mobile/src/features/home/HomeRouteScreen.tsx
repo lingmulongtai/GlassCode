@@ -265,7 +265,7 @@ export function HomeRouteScreen() {
   return (
     <>
       <WorkspaceListHeader
-        accessibilityLabel={gt`T3 Code, Threads`}
+        accessibilityLabel={gt`${{ product: "GlassCode" }}, ${{ title: gt`Threads` }}`}
         onOpenEnvironments={() => navigation.navigate("SettingsEnvironments")}
         search={{
           value: searchQuery,

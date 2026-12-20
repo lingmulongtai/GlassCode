@@ -11,6 +11,8 @@ import type { EnvironmentRuntimeState } from "../../state/remote-runtime-types";
 export const TAILSCALE_ANDROID_PACKAGE = "com.tailscale.ipn";
 export const TAILSCALE_PLAY_STORE_URL =
   "https://play.google.com/store/apps/details?id=com.tailscale.ipn";
+export const TAILSCALE_IOS_URL_SCHEME = "tailscale://";
+export const TAILSCALE_APP_STORE_URL = "https://apps.apple.com/app/tailscale/id1470499037";
 export const TAILSCALE_CONNECT_VERIFY_MS = 3_000;
 
 const TAILSCALE_CONNECT_MIDPOINT_POLL_MS = 1_200;
@@ -234,7 +236,20 @@ export async function requestTailscaleConnect(): Promise<boolean> {
 }
 
 export async function openTailscaleApp(): Promise<TailscaleAppLaunchResult> {
-  if (!(await isAndroidRuntime())) return "unavailable";
+  if (!(await isAndroidRuntime())) {
+    try {
+      const { Linking, Platform } = await import("react-native");
+      if (Platform.OS !== "ios") return "unavailable";
+      if (await Linking.canOpenURL(TAILSCALE_IOS_URL_SCHEME).catch(() => false)) {
+        await Linking.openURL(TAILSCALE_IOS_URL_SCHEME);
+        return "app";
+      }
+      await Linking.openURL(TAILSCALE_APP_STORE_URL);
+      return "fallback";
+    } catch {
+      return "unavailable";
+    }
+  }
   const native = await resolveNativeTailscaleControls();
   if (typeof native?.openExternalApp === "function") {
     try {

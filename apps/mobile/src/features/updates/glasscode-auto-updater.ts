@@ -232,7 +232,7 @@ function presentAutoWhatsNewNotes(notes: GitHubReleaseNotes): void {
 }
 
 export function checkForGlassCodeWhatsNewOnLaunch(): Promise<void> {
-  if (Platform.OS !== "android") return Promise.resolve();
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return Promise.resolve();
   if (inFlightWhatsNewCheck) return inFlightWhatsNewCheck;
 
   const task = (async () => {
@@ -579,44 +579,49 @@ export function checkForGlassCodeUpdate(options?: { readonly manual?: boolean })
 }
 
 export function installGlassCodeAutoUpdater(): () => void {
-  if (Platform.OS !== "android") return () => undefined;
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return () => undefined;
+  const isAndroid = Platform.OS === "android";
   const isDev = typeof __DEV__ !== "undefined" && __DEV__;
 
-  const unsubProgress = subscribeApkDownloadProgress((event) => {
-    if (state.phase !== "downloading") return;
-    setState({
-      progress: event.progress,
-      bytesDownloaded: event.bytesWritten,
-      totalBytes: event.totalBytes,
-    });
-  });
+  const unsubProgress = isAndroid
+    ? subscribeApkDownloadProgress((event) => {
+        if (state.phase !== "downloading") return;
+        setState({
+          progress: event.progress,
+          bytesDownloaded: event.bytesWritten,
+          totalBytes: event.totalBytes,
+        });
+      })
+    : () => undefined;
 
-  const unsubInstall = subscribeApkInstallStatus((event) => {
-    if (event.status === "pending-user-action" || event.status === "cancelled") {
-      setState({ phase: "ready", errorMessage: null });
-      return;
-    }
-    if (event.status === "installed") {
-      pendingInstallOnActive = false;
-      setState({
-        phase: "up-to-date",
-        availableUpdate: null,
-        downloadedFilePath: null,
-        downloadedVersion: null,
-        downloadMode: null,
-        progress: 0,
-        errorMessage: null,
-        updateSheetVisible: false,
-      });
-      return;
-    }
-    if (event.status === "failed") {
-      setState({
-        phase: "error",
-        errorMessage: event.message ?? m(msg("Android package installer failed.")),
-      });
-    }
-  });
+  const unsubInstall = isAndroid
+    ? subscribeApkInstallStatus((event) => {
+        if (event.status === "pending-user-action" || event.status === "cancelled") {
+          setState({ phase: "ready", errorMessage: null });
+          return;
+        }
+        if (event.status === "installed") {
+          pendingInstallOnActive = false;
+          setState({
+            phase: "up-to-date",
+            availableUpdate: null,
+            downloadedFilePath: null,
+            downloadedVersion: null,
+            downloadMode: null,
+            progress: 0,
+            errorMessage: null,
+            updateSheetVisible: false,
+          });
+          return;
+        }
+        if (event.status === "failed") {
+          setState({
+            phase: "error",
+            errorMessage: event.message ?? m(msg("Android package installer failed.")),
+          });
+        }
+      })
+    : () => undefined;
 
   const whatsNewTimer = isDev
     ? null
@@ -624,16 +629,18 @@ export function installGlassCodeAutoUpdater(): () => void {
         void checkForGlassCodeWhatsNewOnLaunch();
       }, INITIAL_WHATS_NEW_DELAY_MS);
 
-  const launchTimer = isDev
-    ? null
-    : setTimeout(() => {
-        void checkForGlassCodeUpdate({ manual: false });
-      }, INITIAL_LAUNCH_DELAY_MS);
+  const launchTimer =
+    isDev || !isAndroid
+      ? null
+      : setTimeout(() => {
+          void checkForGlassCodeUpdate({ manual: false });
+        }, INITIAL_LAUNCH_DELAY_MS);
 
   const appStateSub = AppState.addEventListener("change", (nextState) => {
     if (nextState !== "active") return;
 
     if (
+      isAndroid &&
       state.phase === "awaiting-permission" &&
       state.downloadedFilePath &&
       canRequestAndroidPackageInstalls()
@@ -642,7 +649,12 @@ export function installGlassCodeAutoUpdater(): () => void {
       return;
     }
 
-    if (state.phase === "ready" && pendingInstallOnActive && state.downloadedFilePath) {
+    if (
+      isAndroid &&
+      state.phase === "ready" &&
+      pendingInstallOnActive &&
+      state.downloadedFilePath
+    ) {
       void installReadyGlassCodeUpdate();
       return;
     }
@@ -651,6 +663,8 @@ export function installGlassCodeAutoUpdater(): () => void {
       presentAutoWhatsNewNotes(pendingWhatsNewNotes);
       return;
     }
+
+    if (!isAndroid) return;
 
     if (
       pendingPromptVersion &&
