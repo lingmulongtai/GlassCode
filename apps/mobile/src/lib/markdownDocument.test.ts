@@ -39,8 +39,89 @@ describe("a leading byte-order mark", () => {
   it("is kept when the rewrite ends in a second table-break pass", () => {
     const markdown = "Intro text\n| a | c |\n|---|---|\n| `./a\\|b.ts` | b |";
     expect(render(markdown)).toBe(
-      "Intro text\n\n| a | c |\n|---|---|\n| [./a|b.ts](<./a|b.ts>) | b |",
+      "Intro text\n\n| a | c |\n|---|---|\n| [./a\\|b.ts](<./a\\|b.ts>) | b |",
     );
     expect(render(`${BOM}${markdown}`)).toBe(`${BOM}${render(markdown)}`);
+  });
+});
+
+describe("bare URLs", () => {
+  it.each([
+    [
+      "参考链接：https://github.com/pingdotgg/t3code",
+      "参考链接：<https://github.com/pingdotgg/t3code>",
+    ],
+    [
+      "详见 https://github.com/pingdotgg/t3code，这里有说明",
+      "详见 <https://github.com/pingdotgg/t3code>，这里有说明",
+    ],
+    [
+      "Preview: https://demo--app.example.xyz/path.",
+      "Preview: <https://demo--app.example.xyz/path>.",
+    ],
+    [
+      "| Link | Status |\n| --- | --- |\n| https://demo--app.example.xyz|live|",
+      "| Link | Status |\n| --- | --- |\n| <https://demo--app.example.xyz>|live|",
+    ],
+    ["Siehe https://de.example.org/wiki/Straße.", "Siehe <https://de.example.org/wiki/Straße>."],
+    [
+      "Log in at https://example.xyz/login?next=/repos/3 now",
+      "Log in at <https://example.xyz/login?next=/repos/3> now",
+    ],
+    ["See **https://example.xyz/glob/*.ts**", "See **<https://example.xyz/glob/*.ts>**"],
+    ["See https://example.xyz/price/$5 now", "See <https://example.xyz/price/$5> now"],
+    ["参考链接：https://example.xyz/price/$5 。", "参考链接：<https://example.xyz/price/$5> 。"],
+    [
+      "Costs $5 to $10, see https://example.xyz/price/$5 now",
+      "Costs $5 to $10, see <https://example.xyz/price/$5> now",
+    ],
+    [
+      'Use URL="https://demo--app.example.xyz/path"',
+      'Use URL="<https://demo--app.example.xyz/path>"',
+    ],
+    ["参照: https://www.日本語.jp/test", "参照: <https://www.日本語.jp/test>"],
+    ["記事: https://ja.wikipedia.org/wiki/東京", "記事: <https://ja.wikipedia.org/wiki/東京>"],
+    [
+      "記事: https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)",
+      "記事: <https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)>",
+    ],
+    ["グロブ: https://example.com/glob/**/東京", "グロブ: <https://example.com/glob/**/東京>"],
+    ["https://example.com/docsを開いて**確認**", "<https://example.com/docs>を開いて**確認**"],
+    [
+      "https://a.comを参照してhttps://b.comも確認",
+      "<https://a.com>を参照して<https://b.com>も確認",
+    ],
+    [
+      "https://a.com/docsを開いてhttps://b.com/apiも確認",
+      "<https://a.com/docs>を開いて<https://b.com/api>も確認",
+    ],
+  ])("are wrapped for the native renderer: %s", (markdown, expected) => {
+    expect(render(markdown)).toBe(expected);
+  });
+
+  it.each([
+    "参考：<https://example.com>",
+    "[demo](https://demo--app.example.xyz) and `https://demo--app.example.xyz`",
+    '<img src="https://example.xyz/a.png?a=',
+    "Between $a$ and https://example.xyz/$b$",
+  ])("are left alone in links, code, HTML attributes and math: %s", (markdown) => {
+    expect(render(markdown)).toBe(markdown);
+  });
+});
+
+describe("ruby annotations", () => {
+  it("keep readings apart from their base text when the markup has no rp", () => {
+    expect(render("お<ruby>茶<rt>ちゃ</rt></ruby>を<ruby>飲<rt>の</rt></ruby>みます")).toBe(
+      "お茶 (ちゃ) を飲 (の) みます",
+    );
+  });
+});
+
+describe("ruby annotations inside emphasis", () => {
+  it.each([
+    ["**<ruby>茶<rt>ちゃ</rt></ruby>**を", "**茶 (ちゃ)​**を"],
+    ["~~<ruby>茶<rt>ちゃ</rt></ruby>~~", "~~茶 (ちゃ)​~~"],
+  ])("keep the closing delimiter able to close: %s", (markdown, expected) => {
+    expect(render(markdown)).toBe(expected);
   });
 });

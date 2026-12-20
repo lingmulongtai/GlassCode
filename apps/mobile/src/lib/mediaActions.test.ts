@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   shareDraft: vi.fn(),
   navigate: vi.fn(),
   copy: vi.fn(),
+  toast: vi.fn(),
 }));
 
 vi.mock("react", () => ({
@@ -26,13 +27,17 @@ vi.mock("react", () => ({
   useSyncExternalStore: <T>(_subscribe: () => () => void, getSnapshot: () => T) => getSnapshot(),
 }));
 vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: vi.fn() },
   Alert: { alert: vi.fn() },
-  Platform: { OS: "ios" },
   AppState: { currentState: "active" },
+  Platform: { OS: "android" },
+  ToastAndroid: { show: state.toast, SHORT: 0 },
 }));
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
-  return { ...gt, useGT: () => gt.mFallback, useMessages: () => gt.mFallback };
+  // The testing entry renders the English source with no provider and no React.
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
 });
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: state.navigate }),
@@ -71,9 +76,10 @@ vi.mock("./attachmentDownload", () => ({
 vi.mock("./saveFileToDownloads", () => ({
   canSaveToDownloads: () => false,
 }));
-vi.mock("./saveImageToLibrary", () => ({
-  canSaveImageToLibrary: (mimeType: string) => mimeType === "image/png",
-  saveImageToLibrary: state.saveImage,
+vi.mock("./saveToMediaLibrary", () => ({
+  mediaLibraryKind: (mimeType: string) =>
+    mimeType === "image/png" ? "image" : mimeType === "video/mp4" ? "video" : null,
+  saveToMediaLibrary: state.saveImage,
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
@@ -127,9 +133,10 @@ beforeEach(() => {
   state.shareDraft.mockReset().mockResolvedValue(undefined);
   state.navigate.mockReset();
   state.copy.mockReset();
+  state.toast.mockReset();
 });
 
-it.each(["workspace-file", "media-file"] as const)(
+it.each(["media-file"] as const)(
   "blocks denied %s sharing and file opening while preserving path copying",
   async (_tag) => {
     const media = useMediaActions(hostSource(_tag));
@@ -142,7 +149,7 @@ it.each(["workspace-file", "media-file"] as const)(
     expect(state.navigate).not.toHaveBeenCalled();
     expect(state.copy).toHaveBeenCalledWith("/repo/image.png");
     expect(media.actions.find(({ id }) => id === "save")?.disabled).toBe(true);
-    expect(media.actions.find(({ id }) => id === "save-image")?.disabled).toBe(true);
+    expect(media.actions.find(({ id }) => id === "save-to-library")?.disabled).toBe(true);
     expect(media.actions.find(({ id }) => id === "open-file")?.disabled).toBe(true);
   },
 );
@@ -224,8 +231,8 @@ it("saves a host image from its downloaded file, then removes the file", async (
     dispose: disposed.resolve,
   });
 
-  useMediaActions(hostSource())
-    .actions.find(({ id }) => id === "save-image")!
+  await useMediaActions(hostSource())
+    .actions.find(({ id }) => id === "save-to-library")!
     .run();
   await disposed.promise;
 
@@ -233,4 +240,31 @@ it("saves a host image from its downloaded file, then removes the file", async (
     expect.objectContaining({ url: "https://host.test/image.png" }),
   );
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/image.png", "image/png", "image.png");
+  expect(state.toast).toHaveBeenCalledWith("Saved to Pictures/GlassCode", 0);
+});
+
+it("saves a host video through the FGS transfer queue and announces Movies/GlassCode", async () => {
+  state.sessions.set(environmentId, granted);
+  const disposed = Promise.withResolvers<void>();
+  state.refresh.mockResolvedValue("https://host.test/clip.mp4");
+  state.downloadPreview.mockResolvedValue({
+    uri: "file:///cache/clip.mp4",
+    dispose: disposed.resolve,
+  });
+
+  const videoSource: MediaActionsSource = {
+    environmentId,
+    threadId,
+    resource: { _tag: "media-file", threadId, path: "/repo/clip.mp4" },
+    reference: { kind: "file", path: "/repo/clip.mp4", relativePath: "clip.mp4" },
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+  };
+  await useMediaActions(videoSource)
+    .actions.find(({ id }) => id === "save-to-library")!
+    .run();
+  await disposed.promise;
+
+  expect(state.saveImage).toHaveBeenCalledWith("file:///cache/clip.mp4", "video/mp4", "clip.mp4");
+  expect(state.toast).toHaveBeenCalledWith("Saved to Movies/GlassCode", 0);
 });

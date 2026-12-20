@@ -404,6 +404,9 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
+const microphonePermission =
+  "Allow GlassCode to use your microphone for voice input and video recording.";
+
 const config: ExpoConfig = {
   name: variant.appName,
   slug: "glasscode",
@@ -445,7 +448,8 @@ const config: ExpoConfig = {
       NSLocalNetworkUsageDescription:
         "Allow GlassCode to connect to coding agent servers on your local network or tailnet.",
       UIViewControllerBasedStatusBarAppearance: true,
-      NSPhotoLibraryAddUsageDescription: "Allow GlassCode to save images to your photo library.",
+      NSPhotoLibraryAddUsageDescription:
+        "Allow GlassCode to save images and videos to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
@@ -598,19 +602,20 @@ const config: ExpoConfig = {
     [
       "expo-audio",
       {
-        microphonePermission: "Allow GlassCode to use your microphone for voice input.",
+        microphonePermission,
         recordAudioAndroid: true,
-        enableBackgroundPlayback: false,
+        enableBackgroundPlayback: true,
         enableBackgroundRecording: false,
       },
     ],
     [
       "expo-camera",
       {
-        cameraPermission: "Allow GlassCode to access your camera so you can scan pairing QR codes.",
-        microphonePermission: false,
+        cameraPermission:
+          "Allow GlassCode to use your camera to scan pairing QR codes and capture photos and videos to attach.",
+        microphonePermission,
         barcodeScannerEnabled: true,
-        recordAudioAndroid: false,
+        recordAudioAndroid: true,
       },
     ],
     [
@@ -618,7 +623,7 @@ const config: ExpoConfig = {
       {
         photosPermission: false,
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
-        microphonePermission: "Allow GlassCode to use your microphone for voice input.",
+        microphonePermission,
       },
     ],
     [
@@ -678,6 +683,7 @@ const config: ExpoConfig = {
     // MainActivity mods run in reverse order; extend the tablet-orientation override.
     "./plugins/withAndroidWindowDisplayMetrics.cjs",
     "./plugins/withAndroidTabletOrientation.cjs",
+    "./plugins/withAndroidFreshLaunchIntent.cjs",
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
   ],
   extra: {

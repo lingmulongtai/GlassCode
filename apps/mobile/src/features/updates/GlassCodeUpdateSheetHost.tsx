@@ -203,17 +203,14 @@ function GlassCodeUpdateSheet(props: {
 
   const bytesLabel =
     state.totalBytes > 0
-      ? gt("{downloaded} of {total}", {
-          downloaded: formatBytes(state.bytesDownloaded),
-          total: formatBytes(state.totalBytes),
-        })
+      ? gt`${{ downloaded: formatBytes(state.bytesDownloaded) }} of ${{ total: formatBytes(state.totalBytes) }}`
       : state.bytesDownloaded > 0
         ? formatBytes(state.bytesDownloaded)
-        : gt("Preparing download…");
+        : gt`Preparing download…`;
 
   return (
     <UpdateSheetFrame
-      title={gt("Update v{version}", { version: update.version })}
+      title={gt`Update v${{ version: update.version }}`}
       isOpen={props.isOpen}
       onRequestClose={hideGlassCodeUpdateSheet}
       onDismissed={props.onDismissed}
@@ -239,14 +236,11 @@ function GlassCodeUpdateSheet(props: {
           >
             <View className="min-w-0 flex-1 gap-0.5">
               <Text textRole="body" className="font-t3-semibold text-foreground">
-                {gt("GlassCode v{from} → v{to}", {
-                  from: currentVersion,
-                  to: update.version,
-                })}
+                {gt`GlassCode v${{ from: currentVersion }} → v${{ to: update.version }}`}
               </Text>
               {update.artifact ? (
                 <Text textRole="caption" className="text-foreground-muted">
-                  {gt("APK size: {size}", { size: formatBytes(update.artifact.size) })}
+                  {gt`APK size: ${{ size: formatBytes(update.artifact.size) }}`}
                 </Text>
               ) : null}
             </View>
@@ -275,7 +269,7 @@ function GlassCodeUpdateSheet(props: {
                 <>
                   <View className="flex-row items-center justify-between gap-2">
                     <Text textRole="footnote" className="font-t3-semibold text-foreground">
-                      {gt("Downloading update…")}
+                      {gt`Downloading update…`}
                     </Text>
                     <Text textRole="footnote" className="font-t3-semibold text-primary-text">
                       {`${percent}%`}
@@ -286,9 +280,7 @@ function GlassCodeUpdateSheet(props: {
                     {bytesLabel}
                   </Text>
                   <Text textRole="caption" className="text-foreground-muted">
-                    {gt(
-                      "Downloads continue in the background if you hide this sheet or leave the app.",
-                    )}
+                    {gt`Downloads continue in the background if you hide this sheet or leave the app.`}
                   </Text>
                 </>
               ) : ready ? (
@@ -300,16 +292,14 @@ function GlassCodeUpdateSheet(props: {
                     type="monochrome"
                   />
                   <Text textRole="footnote" className="min-w-0 flex-1 text-foreground">
-                    {gt("Update v{version} downloaded and verified. Ready to install.", {
-                      version: state.downloadedVersion ?? update.version,
-                    })}
+                    {gt`Update v${{ version: state.downloadedVersion ?? update.version }} downloaded and verified. Ready to install.`}
                   </Text>
                 </View>
               ) : installing ? (
                 <View className="flex-row items-center gap-2.5">
                   <AppActivityIndicator colorClassName="accent-primary-text" />
                   <Text textRole="footnote" className="min-w-0 flex-1 text-foreground">
-                    {gt("Starting Android package installer…")}
+                    {gt`Starting Android package installer…`}
                   </Text>
                 </View>
               ) : awaitingPermission ? (
@@ -321,9 +311,7 @@ function GlassCodeUpdateSheet(props: {
                     type="monochrome"
                   />
                   <Text textRole="footnote" className="min-w-0 flex-1 text-foreground">
-                    {gt(
-                      'Enable "Install unknown apps" for GlassCode; installation will resume automatically.',
-                    )}
+                    {gt`Enable "Install unknown apps" for GlassCode; installation will resume automatically.`}
                   </Text>
                 </View>
               ) : (
@@ -335,7 +323,7 @@ function GlassCodeUpdateSheet(props: {
                     type="monochrome"
                   />
                   <Text textRole="footnote" className="min-w-0 flex-1 text-danger-foreground">
-                    {state.errorMessage ?? gt("Failed to download or verify the update.")}
+                    {state.errorMessage ?? gt`Failed to download or verify the update.`}
                   </Text>
                 </View>
               )}
@@ -347,13 +335,13 @@ function GlassCodeUpdateSheet(props: {
               textRole="caption"
               className="font-t3-semibold uppercase tracking-wide text-foreground-muted"
             >
-              {gt("What's new")}
+              {gt`What's new`}
             </Text>
             {update.releaseNotes ? (
               <ReleaseNotesContent markdown={update.releaseNotes} />
             ) : (
               <Text textRole="body" className="text-foreground-secondary">
-                {gt("Bug fixes and improvements.")}
+                {gt`Bug fixes and improvements.`}
               </Text>
             )}
             <Pressable
@@ -362,7 +350,7 @@ function GlassCodeUpdateSheet(props: {
               onPress={() => void tryOpenExternalUrl(update.releasePageUrl)}
             >
               <Text textRole="footnote" className="font-t3-medium text-primary-text">
-                {gt("View full release on GitHub")}
+                {gt`View full release on GitHub`}
               </Text>
             </Pressable>
           </View>
@@ -376,7 +364,7 @@ function GlassCodeUpdateSheet(props: {
             <Button
               tone="secondary"
               fullWidth
-              label={gt("Hide")}
+              label={gt`Hide`}
               onPress={hideGlassCodeUpdateSheet}
             />
           ) : ready || canRetryInstall ? (
@@ -384,10 +372,10 @@ function GlassCodeUpdateSheet(props: {
               <Button
                 tone="primary"
                 fullWidth
-                label={gt("Install", { $context: "verb, install app update" })}
+                label={gt({ context: "verb, install app update" })`Install`}
                 onPress={() => void installReadyGlassCodeUpdate()}
               />
-              <Button tone="text" fullWidth label={gt("Hide")} onPress={hideGlassCodeUpdateSheet} />
+              <Button tone="text" fullWidth label={gt`Hide`} onPress={hideGlassCodeUpdateSheet} />
             </>
           ) : installing ? (
             <>
@@ -396,39 +384,39 @@ function GlassCodeUpdateSheet(props: {
                 fullWidth
                 loading
                 disabled
-                label={gt("Installing…")}
+                label={gt`Installing…`}
                 onPress={() => undefined}
               />
-              <Button tone="text" fullWidth label={gt("Hide")} onPress={hideGlassCodeUpdateSheet} />
+              <Button tone="text" fullWidth label={gt`Hide`} onPress={hideGlassCodeUpdateSheet} />
             </>
           ) : awaitingPermission ? (
             <>
               <Button
                 tone="primary"
                 fullWidth
-                label={gt("Allow unknown apps")}
+                label={gt`Allow unknown apps`}
                 onPress={() => void installReadyGlassCodeUpdate()}
               />
-              <Button tone="text" fullWidth label={gt("Hide")} onPress={hideGlassCodeUpdateSheet} />
+              <Button tone="text" fullWidth label={gt`Hide`} onPress={hideGlassCodeUpdateSheet} />
             </>
           ) : (
             <>
               <Button
                 tone="primary"
                 fullWidth
-                label={gt("Download and install")}
+                label={gt`Download and install`}
                 onPress={() => void startGlassCodeUpdateDownload(update, "install")}
               />
               <Button
                 tone="secondary"
                 fullWidth
-                label={gt("Download only")}
+                label={gt`Download only`}
                 onPress={() => void startGlassCodeUpdateDownload(update, "download-only")}
               />
               <Button
                 tone="text"
                 fullWidth
-                label={gt("Not now")}
+                label={gt`Not now`}
                 onPress={() => {
                   hideGlassCodeUpdateSheet();
                   void skipGlassCodeUpdateVersion(update.version);
@@ -453,7 +441,7 @@ function GlassCodeWhatsNewSheet(props: {
 
   return (
     <UpdateSheetFrame
-      title={gt("What's new in v{version}", { version: sheet.version })}
+      title={gt`What's new in v${{ version: sheet.version }}`}
       isOpen={props.isOpen}
       onRequestClose={hideGlassCodeWhatsNewSheet}
       onDismissed={props.onDismissed}
@@ -469,7 +457,7 @@ function GlassCodeWhatsNewSheet(props: {
             <View className="items-center gap-3 py-10">
               <AppActivityIndicator colorClassName="accent-primary-text" />
               <Text textRole="footnote" className="text-foreground-muted">
-                {gt("Loading release notes…")}
+                {gt`Loading release notes…`}
               </Text>
             </View>
           ) : sheet.errorMessage ? (
@@ -480,12 +468,12 @@ function GlassCodeWhatsNewSheet(props: {
               <View className="flex-row flex-wrap gap-2">
                 <Button
                   tone="secondary"
-                  label={gt("Try again")}
+                  label={gt`Try again`}
                   onPress={() => void openCurrentVersionWhatsNewSheet({ forceRefresh: true })}
                 />
                 <Button
                   tone="text"
-                  label={gt("Open on GitHub")}
+                  label={gt`Open on GitHub`}
                   onPress={() => void tryOpenExternalUrl(sheet.releasePageUrl)}
                 />
               </View>
@@ -499,20 +487,18 @@ function GlassCodeWhatsNewSheet(props: {
                 onPress={() => void tryOpenExternalUrl(sheet.releasePageUrl)}
               >
                 <Text textRole="footnote" className="font-t3-medium text-primary-text">
-                  {gt("View full release on GitHub")}
+                  {gt`View full release on GitHub`}
                 </Text>
               </Pressable>
             </View>
           ) : (
             <View className="gap-4 py-4">
               <Text textRole="body" className="text-foreground-secondary">
-                {gt("No release notes were published for v{version}.", {
-                  version: sheet.version,
-                })}
+                {gt`No release notes were published for v${{ version: sheet.version }}.`}
               </Text>
               <Button
                 tone="secondary"
-                label={gt("Open on GitHub")}
+                label={gt`Open on GitHub`}
                 onPress={() => void tryOpenExternalUrl(sheet.releasePageUrl)}
               />
             </View>
@@ -526,7 +512,7 @@ function GlassCodeWhatsNewSheet(props: {
           <Button
             tone="primary"
             fullWidth
-            label={gt("Got it")}
+            label={gt`Got it`}
             onPress={hideGlassCodeWhatsNewSheet}
           />
         </View>

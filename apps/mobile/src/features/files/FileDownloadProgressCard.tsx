@@ -40,11 +40,7 @@ export function formatTransferProgress(
     const rawFraction = progress.fraction ?? progress.bytesWritten / progress.totalBytes;
     const percent = Math.max(0, Math.min(100, Math.round(rawFraction * 100)));
     return resolve(
-      msg("{written} / {total} · {percent}%", {
-        written,
-        total,
-        percent: String(percent),
-      }),
+      msg`${{ written }} / ${{ total }} · ${{ percent: String(percent) }}%`,
     );
   }
   return written;
@@ -119,7 +115,7 @@ export function FileDownloadProgressCard(props: FileDownloadProgressCardProps) {
   const isDark = themeAppearance === "dark";
   const isModal = props.surface === "modal";
   const fraction = resolveProgressFraction(props.progress);
-  const progressText = formatTransferProgress(props.progress, messages) ?? gt("Starting download…");
+  const progressText = formatTransferProgress(props.progress, messages) ?? gt`Starting download…`;
   const hasSecondaryActions = Boolean(props.onOpenExternal || props.onSave || props.onShare);
 
   const body = (
@@ -153,7 +149,7 @@ export function FileDownloadProgressCard(props: FileDownloadProgressCardProps) {
             <Button
               tone="secondary"
               size="compact"
-              label={gt("Open in another app")}
+              label={gt`Open in another app`}
               icon="arrow.up.right"
               onPress={props.onOpenExternal}
             />
@@ -162,7 +158,7 @@ export function FileDownloadProgressCard(props: FileDownloadProgressCardProps) {
             <Button
               tone="secondary"
               size="compact"
-              label={gt("Save to Downloads")}
+              label={gt`Save to Downloads`}
               icon="arrow.down.to.line"
               loading={props.saving}
               onPress={props.onSave}
@@ -172,7 +168,7 @@ export function FileDownloadProgressCard(props: FileDownloadProgressCardProps) {
             <Button
               tone="secondary"
               size="compact"
-              label={props.onSave ? gt("Share") : gt("Save or share")}
+              label={props.onSave ? gt`Share` : gt`Save or share`}
               icon="square.and.arrow.up"
               loading={props.sharing}
               onPress={props.onShare}
@@ -183,7 +179,7 @@ export function FileDownloadProgressCard(props: FileDownloadProgressCardProps) {
 
       {props.onCancel ? (
         <View className="items-end">
-          <Button label={gt("Cancel")} tone="text" size="compact" onPress={props.onCancel} />
+          <Button label={gt`Cancel`} tone="text" size="compact" onPress={props.onCancel} />
         </View>
       ) : null}
     </View>
@@ -316,25 +312,25 @@ function FileTransferBannerSurface(props: {
 
   const activeLabel =
     state.kind === "saving"
-      ? gt("Saving to Downloads…")
+      ? gt`Saving to Downloads…`
       : state.kind === "sharing"
-        ? gt("Preparing share…")
+        ? gt`Preparing share…`
         : state.kind === "downloading"
-          ? gt("Downloading…")
-          : gt("Saved to Downloads");
+          ? gt`Downloading…`
+          : gt`Saved to Downloads`;
 
   const activeFraction = state.kind === "saved" ? null : resolveProgressFraction(state.progress);
   const activeProgressText =
     state.kind === "saved"
       ? null
-      : (formatTransferProgress(state.progress, messages) ?? gt("Starting download…"));
+      : (formatTransferProgress(state.progress, messages) ?? gt`Starting download…`);
 
   const content =
     state.kind === "saved" ? (
       <View className="flex-row items-center gap-2.5">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Saved to Downloads")}
+          accessibilityLabel={gt`Saved to Downloads`}
           disabled={!props.onDismiss}
           onPress={props.onDismiss}
           className="min-w-0 flex-1 flex-row items-center gap-2.5 active:opacity-80"
@@ -360,7 +356,7 @@ function FileTransferBannerSurface(props: {
         </Pressable>
         {props.onOpen ? (
           <BannerActionPill
-            label={gt("Open", { $context: "verb, opens a file" })}
+            label={gt({ context: "verb, opens a file" })`Open`}
             tone="primary"
             onPress={() => {
               props.onDismiss?.();
@@ -371,7 +367,7 @@ function FileTransferBannerSurface(props: {
         {props.onDismiss ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Dismiss message")}
+            accessibilityLabel={gt`Dismiss message`}
             hitSlop={6}
             onPress={props.onDismiss}
             className="h-7 w-7 items-center justify-center rounded-full active:opacity-70"
@@ -402,7 +398,7 @@ function FileTransferBannerSurface(props: {
             </Text>
           </View>
           {props.onCancel ? (
-            <BannerActionPill label={gt("Cancel")} onPress={props.onCancel} />
+            <BannerActionPill label={gt`Cancel`} onPress={props.onCancel} />
           ) : null}
         </View>
         <View className="gap-1">

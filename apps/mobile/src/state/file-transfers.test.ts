@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => {
     downloadAttachmentForPreview: vi.fn(),
     saveLocalFileToDownloads: vi.fn(),
     shareLocalAttachment: vi.fn(),
-    saveImageToLibrary: vi.fn(),
+    saveToMediaLibrary: vi.fn(),
     hapticSuccess: vi.fn(async () => {}),
   };
 });
@@ -75,8 +75,8 @@ vi.mock("../lib/saveFileToDownloads", () => ({
   canSaveToDownloads: () => mocks.canSaveToDownloads,
 }));
 
-vi.mock("../lib/saveImageToLibrary", () => ({
-  saveImageToLibrary: mocks.saveImageToLibrary,
+vi.mock("../lib/saveToMediaLibrary", () => ({
+  saveToMediaLibrary: mocks.saveToMediaLibrary,
 }));
 
 import {
@@ -88,6 +88,7 @@ import {
   registerGlobalFileTransferBannerHost,
   resetFileTransfersForTest,
   startSaveImageToLibrary,
+  startSaveMediaToLibrary,
   startSaveWorkspaceOrAttachmentToDownloads,
   startShareFile,
 } from "./file-transfers";
@@ -406,25 +407,35 @@ describe("file-transfers store", () => {
       readonly dispose: () => void;
     } | null>();
     const disposeSpy = vi.fn();
-    mocks.saveImageToLibrary.mockResolvedValueOnce(undefined);
+    const onSaved = vi.fn();
+    mocks.saveToMediaLibrary.mockResolvedValueOnce(undefined);
 
     const task = startSaveImageToLibrary({
       fileKey: "img:photo.png",
       fileName: "photo.png",
       mimeType: "image/png",
       loadLocalFile: () => loadDeferred.promise,
+      onSaved,
     });
 
     expect(hasActiveFileTransfers()).toBe(true);
+    expect(mocks.beginBackgroundTransfer).toHaveBeenCalledWith(
+      ID_1,
+      "photo.png",
+      "File downloads",
+      "Saving image…",
+      "Cancel",
+    );
     loadDeferred.resolve({ uri: "file:///cache/photo.png", dispose: disposeSpy });
     await task;
 
-    expect(mocks.saveImageToLibrary).toHaveBeenCalledWith(
+    expect(mocks.saveToMediaLibrary).toHaveBeenCalledWith(
       "file:///cache/photo.png",
       "image/png",
       "photo.png",
     );
     expect(disposeSpy).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledTimes(1);
     expect(hasActiveFileTransfers()).toBe(false);
     expect(getFileTransfersSnapshot()).toEqual([
       expect.objectContaining({
@@ -433,6 +444,71 @@ describe("file-transfers store", () => {
         savedName: "photo.png",
       }),
     ]);
+    expect(mocks.finishBackgroundTransfer).toHaveBeenCalledWith(
+      ID_1,
+      "completed",
+      "Saved image: photo.png",
+      null,
+    );
+  });
+
+  it("saves videos to library with video-specific FGS labels and failure reporting", async () => {
+    const disposeSpy = vi.fn();
+    const onSaved = vi.fn();
+    mocks.saveToMediaLibrary.mockResolvedValueOnce(undefined);
+
+    await startSaveMediaToLibrary({
+      fileKey: "vid:clip.mp4",
+      fileName: "clip.mp4",
+      mimeType: "video/mp4",
+      mediaKind: "video",
+      loadLocalFile: async () => ({ uri: "file:///cache/clip.mp4", dispose: disposeSpy }),
+      onSaved,
+    });
+
+    expect(mocks.beginBackgroundTransfer).toHaveBeenCalledWith(
+      ID_1,
+      "clip.mp4",
+      "File downloads",
+      "Saving video…",
+      "Cancel",
+    );
+    expect(mocks.saveToMediaLibrary).toHaveBeenCalledWith(
+      "file:///cache/clip.mp4",
+      "video/mp4",
+      "clip.mp4",
+    );
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(getFileTransfersSnapshot()).toEqual([
+      expect.objectContaining({
+        kind: "saving-video",
+        phase: "saved",
+        savedName: "clip.mp4",
+      }),
+    ]);
+    expect(mocks.finishBackgroundTransfer).toHaveBeenCalledWith(
+      ID_1,
+      "completed",
+      "Saved video: clip.mp4",
+      null,
+    );
+
+    mocks.saveToMediaLibrary.mockRejectedValueOnce(new Error("Storage full"));
+    await startSaveMediaToLibrary({
+      fileKey: "vid:clip2.mp4",
+      fileName: "clip2.mp4",
+      mimeType: "video/mp4",
+      mediaKind: "video",
+      loadLocalFile: async () => ({ uri: "file:///cache/clip2.mp4", dispose: vi.fn() }),
+    });
+
+    expect(mocks.finishBackgroundTransfer).toHaveBeenLastCalledWith(
+      ID_2,
+      "failed",
+      "Could not save video",
+      "Storage full",
+    );
   });
 
   it("ref-counts GlobalFileTransferBannerHost registration cleanly", () => {

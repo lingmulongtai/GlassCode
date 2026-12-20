@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseMarkdown } from "react-native-enriched-markdown/src/web/parseMarkdown";
-import type { ASTNode } from "react-native-enriched-markdown/src/web/types";
+import {
+  parseEnrichedMarkdown as parseMarkdown,
+  type EnrichedMarkdownAstNode as ASTNode,
+} from "./parseEnrichedMarkdown.test-support";
 
 import { collectMobileAssistantTextSelectors } from "./assistantCitationSelection";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
@@ -110,6 +112,11 @@ describe("CJK emphasis and strikethrough in native Markdown", () => {
       "bare URL followed directly by Japanese verb and bold",
       "https://example.comを参照して**「設定」**を開く",
       "「設定」",
+    ],
+    [
+      "bare URL path followed directly by Japanese verb and bold",
+      "https://example.com/docsを開いて**「確認」**する",
+      "「確認」",
     ],
     [
       "parenthesized URL followed by bold",

@@ -9,7 +9,8 @@ import {
   useState,
   type Ref,
 } from "react";
-import { decodeOptions, msg, useGT, useMessages } from "gt-react-native";
+import { isMarked, type Marked } from "@t3tools/client-runtime/errors";
+import { mSource, msg, useGT, useMessages } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
 import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
@@ -25,34 +26,29 @@ import {
   type DeviceStreamConfiguration,
 } from "./device-stream-document";
 
-function resolveSafe(message: string, resolve: MessageResolver): string {
+function resolveSafe(message: Marked, resolve: MessageResolver): string {
   try {
     return resolve(message);
   } catch {
-    return message;
+    return typeof message === "string" ? message : mSource(message);
   }
 }
 
-/** Resolves a status detail the WebView left marked (or plain catalog text from `msg()`), including marked variables. */
-export function streamDetailText(detail: string, resolve: MessageResolver): string {
-  const options = decodeOptions(detail);
-  if (typeof options?.$_source !== "string") return resolveSafe(detail, resolve);
-  const { $_source: source, ...variables } = options;
-  try {
-    return resolve(
-      source,
-      Object.fromEntries(
-        Object.entries(variables).map(([key, value]) => [
-          key,
-          typeof value === "string" && !key.startsWith("$")
-            ? streamDetailText(value, resolve)
-            : value,
+/** Resolves a status detail the WebView left marked (or plain catalog text from `msg()`), including marked values inside it. */
+export function streamDetailText(detail: Marked, resolve: MessageResolver): string {
+  if (typeof detail === "string") return resolveSafe(detail, resolve);
+  return resolveSafe(
+    {
+      ...detail,
+      values: Object.fromEntries(
+        Object.entries(detail.values).map(([name, value]) => [
+          name,
+          typeof value === "object" && isMarked(value) ? streamDetailText(value, resolve) : value,
         ]),
       ),
-    );
-  } catch {
-    return detail;
-  }
+    },
+    resolve,
+  );
 }
 
 export interface DeviceStreamRef {
@@ -93,8 +89,8 @@ export function DeviceStreamWebView({
     ...(props.serveSimOnly ? { serveSimOnly: true } : {}),
     colors: props.colors,
     labels: {
-      screen: props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen"),
-      reconnectingControls: gt("Reconnecting device controls..."),
+      screen: props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`,
+      reconnectingControls: gt`Reconnecting device controls...`,
     },
   } satisfies DeviceStreamConfiguration);
   return (
@@ -151,16 +147,16 @@ function DeviceStreamDocumentView({
   readonly onStreaming: () => void;
   readonly onRecoverProcess: () => boolean;
 }) {
+  const m = useMessages();
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
-  const resolveMessages = useMessages();
   const active = useRef(false);
   const failed = useRef(false);
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<DeviceStreamStatus>("connecting");
   const [hasShownFrame, setHasShownFrame] = useState(false);
-  const [rawError, setRawError] = useState<string | null>(null);
-  const error = rawError === null ? null : streamDetailText(rawError, resolveMessages);
+  const [rawError, setRawError] = useState<Marked | null>(null);
+  const error = rawError === null ? null : streamDetailText(rawError, m);
 
   const notifyStateChange = useEffectEvent((snapshot: DeviceStreamStateSnapshot) => {
     onStreamStateChange?.(snapshot);
@@ -175,7 +171,7 @@ function DeviceStreamDocumentView({
     clearTimeout(bootstrapTimer.current);
     bootstrapTimer.current = null;
   };
-  const fail = (message: string) => {
+  const fail = (message: Marked) => {
     if (!active.current || failed.current) return;
     failed.current = true;
     clearBootstrapTimer();
@@ -207,7 +203,7 @@ function DeviceStreamDocumentView({
     html: deviceStreamDocument(
       configuration,
       deviceStreamScript,
-      gt("Device viewer stopped unexpectedly."),
+      gt`Device viewer stopped unexpectedly.`,
     ),
     baseUrl,
   };
@@ -285,11 +281,11 @@ function DeviceStreamDocumentView({
             accessibilityLiveRegion="polite"
             className="text-center text-sm text-foreground-muted"
           >
-            {status === "error" ? error : gt("Connecting to device...")}
+            {status === "error" ? error : gt`Connecting to device...`}
           </AppText>
           {status === "error" ? (
             <View className="items-center">
-              <Button label={gt("Reconnect")} tone="secondary" onPress={onRetry} />
+              <Button label={gt`Reconnect`} tone="secondary" onPress={onRetry} />
             </View>
           ) : null}
         </View>

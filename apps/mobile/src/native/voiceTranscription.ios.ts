@@ -1,13 +1,12 @@
 import * as Schema from "effect/Schema";
 import { requireOptionalNativeModule } from "expo";
-import { msg } from "gt-react-native";
-import { Settings } from "react-native";
+import { getNativeLocales, msg } from "gt-react-native";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import {
   DEFAULT_VOICE_SPEECH_LANGUAGE,
   voiceSpeechLanguageToBcp47,
   type VoiceSpeechLanguage,
 } from "../features/voice-input/voicePreferences";
-import { m } from "../i18n/messages";
 
 import {
   VoiceTranscriptionError,
@@ -16,39 +15,6 @@ import {
   type VoiceTranscriber,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
-
-interface AppleSpeechModule {
-  isAppleSpeechAvailable?: () => boolean;
-  prepareAppleSpeech: (locale: string) => Promise<string | null>;
-  transcribeWithAppleSpeech: (uri: string, locale: string) => Promise<string>;
-}
-
-const native = requireOptionalNativeModule<AppleSpeechModule>("T3VoiceTranscription");
-const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
-
-/** The user's ordered Language & Region list, then the app locale; the app ships in English only. */
-function getPreferredLocales(): string[] {
-  const languages: unknown = Settings.get("AppleLanguages");
-  const preferred = Array.isArray(languages)
-    ? languages.filter(
-        (language): language is string => typeof language === "string" && language.length > 0,
-      )
-    : [];
-  return [...new Set([...preferred, Intl.DateTimeFormat().resolvedOptions().locale])];
-}
-
-function wrapError(
-  code: "preparation-failed" | "transcription-failed",
-  message: string,
-  cause: unknown,
-): VoiceTranscriptionError {
-  if (isVoiceTranscriptionError(cause)) {
-    return cause;
-  }
-
-  return new VoiceTranscriptionError({ code, message, cause });
-}
-
 import type {
   LocalVoiceTranscriberOptions,
   StartVoiceBackgroundSessionOptions,
@@ -67,6 +33,27 @@ export type {
   VoiceNotificationAction,
   VoiceNotificationActionEvent,
 } from "./voiceTranscription";
+
+interface AppleSpeechModule {
+  isAppleSpeechAvailable?: () => boolean;
+  prepareAppleSpeech: (locale: string) => Promise<string | null>;
+  transcribeWithAppleSpeech: (uri: string, locale: string) => Promise<string>;
+}
+
+const native = requireOptionalNativeModule<AppleSpeechModule>("T3VoiceTranscription");
+const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+
+function wrapError(
+  code: "preparation-failed" | "transcription-failed",
+  message: string,
+  cause: unknown,
+): VoiceTranscriptionError {
+  if (isVoiceTranscriptionError(cause)) {
+    return cause;
+  }
+
+  return new VoiceTranscriptionError({ code, ...translatableMessage(message), cause });
+}
 
 export async function getSystemSpeechDiagnostics(
   _speechLanguage?: VoiceSpeechLanguage,
@@ -100,10 +87,12 @@ export async function getLocalVoiceTranscriber(
   speechLanguage: VoiceSpeechLanguage = DEFAULT_VOICE_SPEECH_LANGUAGE,
   _options?: LocalVoiceTranscriberOptions,
 ): Promise<VoiceTranscriber | null> {
-  const requestedLocale = voiceSpeechLanguageToBcp47(speechLanguage);
-  const locales = requestedLocale ? [requestedLocale] : getPreferredLocales();
   // Availability is a device and OS check; which languages have a model only `prepare` knows.
   if (!native?.isAppleSpeechAvailable?.()) return null;
+  const requestedLocale = voiceSpeechLanguageToBcp47(speechLanguage);
+  const locales = requestedLocale
+    ? [requestedLocale]
+    : [...new Set([...getNativeLocales(), Intl.DateTimeFormat().resolvedOptions().locale])];
   return { prepare: (options) => prepareVoiceTranscription(native, locales, options) };
 }
 
@@ -116,10 +105,8 @@ async function prepareVoiceTranscription(
   if (!native?.isAppleSpeechAvailable?.()) {
     throw new VoiceTranscriptionError({
       code: "unavailable",
-      message: m(
-        msg("Voice transcription requires a supported device with {platform} or later.", {
-          platform: "iOS 26",
-        }),
+      ...translatableMessage(
+        msg`Voice transcription requires a supported device with ${{ platform: "iOS 26" }} or later.`,
       ),
     });
   }
@@ -187,7 +174,7 @@ async function prepareLocale(
     throwIfVoiceTranscriptionAborted(signal);
     throw wrapError(
       "preparation-failed",
-      m(msg("Voice transcription could not prepare this language.")),
+      msg("Voice transcription could not prepare this language."),
       error,
     );
   }
@@ -195,7 +182,7 @@ async function prepareLocale(
   if (supportedLocale === null) {
     throw new VoiceTranscriptionError({
       code: "unsupported-locale",
-      message: m(msg("Voice transcription does not support any of your languages.")),
+      ...translatableMessage(msg("Voice transcription does not support any of your languages.")),
     });
   }
   return supportedLocale;
@@ -274,6 +261,6 @@ async function transcribeVoiceRecording(
     );
   } catch (error) {
     throwIfVoiceTranscriptionAborted(signal);
-    throw wrapError("transcription-failed", m(msg("Voice transcription failed.")), error);
+    throw wrapError("transcription-failed", msg("Voice transcription failed."), error);
   }
 }

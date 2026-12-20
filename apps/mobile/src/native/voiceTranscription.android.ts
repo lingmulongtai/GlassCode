@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
-import { msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { Platform } from "react-native";
 import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import type { NativeVoiceRecorder } from "../features/voice-input/lazyVoiceRecorder";
@@ -13,7 +14,6 @@ import {
   voiceSpeechLanguageToBcp47,
   type VoiceSpeechLanguage,
 } from "../features/voice-input/voicePreferences";
-import { m } from "../i18n/messages";
 
 import {
   VoiceTranscriptionError,
@@ -119,16 +119,13 @@ type AndroidVoiceTranscriptionModule = {
 
 const native = requireOptionalNativeModule<AndroidVoiceTranscriptionModule>("T3VoiceTranscription");
 
-const nativeErrorMessages: Readonly<Record<string, string>> = {
+const nativeErrorMessages: Readonly<Record<string, string | Msg>> = {
   unavailable: msg("On-device voice transcription is not available for this device language."),
   storage: msg("Not enough storage for on-device dictation. Free device storage and retry."),
   quota: msg("On-device speech quota reached. Let the device rest or charge it, then retry."),
   "no-speech": msg("No speech was detected. Speak again and retry dictation."),
   busy: msg("On-device speech is busy. Wait for it to finish, then retry dictation."),
-  "needs-update": msg(
-    "Update {platform} and its on-device speech services, then retry dictation.",
-    { platform: "Android" },
-  ),
+  "needs-update": msg`Update ${{ platform: "Android" }} and its on-device speech services, then retry dictation.`,
   "download-failed": msg("Speech model download failed. Check your network connection and retry."),
   "audio-overflow": msg(
     "The speech engine could not process the complete recording. No text was added. Retry dictation.",
@@ -393,22 +390,18 @@ async function runOperation<T>(
           : fallbackCode;
     throw new VoiceTranscriptionError({
       code: mappedCode,
-      message:
+      ...translatableMessage(
         mappedCode === "unsupported-locale"
-          ? m(msg("Voice transcription is not available for this language."))
+          ? msg("Voice transcription is not available for this language.")
           : mappedCode === "unavailable" && options?.isLocalModel
-            ? m(msg("Install the selected on-device model to dictate offline."))
-            : (m(typeof code === "string" ? nativeErrorMessages[code] : undefined) ??
+            ? msg("Install the selected on-device model to dictate offline.")
+            : ((typeof code === "string" ? nativeErrorMessages[code] : undefined) ??
               (fallbackCode === "preparation-failed"
                 ? options?.isLocalModel
-                  ? m(msg("Voice transcription could not prepare the selected on-device model."))
-                  : m(
-                      msg(
-                        "Voice transcription could not prepare this language. Check {service} and try again.",
-                        { service: "Google speech services" },
-                      ),
-                    )
-                : m(msg("Voice transcription failed.")))),
+                  ? msg("Voice transcription could not prepare the selected on-device model.")
+                  : msg`Voice transcription could not prepare this language. Check ${{ service: "Google speech services" }} and try again.`
+                : msg("Voice transcription failed."))),
+      ),
       cause: error,
     });
   } finally {

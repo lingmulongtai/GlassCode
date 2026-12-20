@@ -2,13 +2,12 @@ import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-ru
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
-  Connectivity,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
+import { translatableDetail } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -26,95 +25,25 @@ import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import { classifyPrefetchNetworkState, setPrefetchNetworkClass } from "./network-class";
+import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
 
-function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "online" {
+const recordPrefetchNetworkState = (state: Network.NetworkState): Network.NetworkState => {
   setPrefetchNetworkClass(classifyPrefetchNetworkState(state));
-  if (state.isConnected === false) {
-    return "offline";
-  }
-  if (state.isConnected === true) {
-    return "online";
-  }
-  return "unknown";
-}
+  return state;
+};
 
-const layerConnectivity = Connectivity.layer({
-  status: Effect.tryPromise({
-    try: () => Network.getNetworkStateAsync(),
-    catch: () => undefined,
-  }).pipe(
-    Effect.match({
-      onFailure: () => "unknown" as const,
-      onSuccess: networkStatus,
+const mobileNetworkState = createMobileNetworkState({
+  getNetworkState: () => Network.getNetworkStateAsync().then(recordPrefetchNetworkState),
+  addNetworkStateListener: (listener) =>
+    Network.addNetworkStateListener((state) => {
+      listener(recordPrefetchNetworkState(state));
     }),
-  ),
-  changes: Stream.callback((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        let active = true;
-        const networkSubscription = Network.addNetworkStateListener((state) => {
-          Queue.offerUnsafe(queue, networkStatus(state));
-        });
-        const appStateSubscription = AppState.addEventListener("change", (state) => {
-          if (state !== "active") {
-            return;
-          }
-          void Network.getNetworkStateAsync()
-            .then((current) => {
-              if (active) {
-                Queue.offerUnsafe(queue, networkStatus(current));
-              }
-            })
-            .catch(() => undefined);
-        });
-        return {
-          close: () => {
-            active = false;
-            networkSubscription.remove();
-            appStateSubscription.remove();
-          },
-        };
-      }),
-      ({ close }) => Effect.sync(close),
-    ).pipe(Effect.asVoid),
-  ),
+  addAppStateListener: (listener) => AppState.addEventListener("change", listener),
 });
 
-/** Wake connections on network path changes; online/offline misses Wi-Fi-to-cellular moves. */
-const networkPathChanges = Stream.callback<"network-changed">((queue) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      let active = true;
-      let previous: Network.NetworkStateType | undefined;
-      const record = (state: Network.NetworkState) => {
-        setPrefetchNetworkClass(classifyPrefetchNetworkState(state));
-        const type = state.isConnected === true ? state.type : undefined;
-        if (previous !== undefined && type !== undefined && type !== previous) {
-          Queue.offerUnsafe(queue, "network-changed");
-        }
-        previous = type ?? previous;
-      };
-      // Seed the current type: the listener reports only changes and would miss the first move.
-      void Network.getNetworkStateAsync()
-        .then((state) => {
-          setPrefetchNetworkClass(classifyPrefetchNetworkState(state));
-          if (active && previous === undefined && state.isConnected === true) {
-            previous = state.type;
-          }
-        })
-        .catch(() => undefined);
-      const subscription = Network.addNetworkStateListener(record);
-      return {
-        remove: () => {
-          active = false;
-          subscription.remove();
-        },
-      };
-    }),
-    (subscription) => Effect.sync(() => subscription.remove()),
-  ).pipe(Effect.asVoid),
-);
+const layerConnectivity = mobileNetworkState.layerConnectivity;
+const networkPathChanges = mobileNetworkState.networkPathChanges;
 
 const manualWakeupListeners = new Set<() => void>();
 
@@ -185,8 +114,8 @@ const layerCapabilities = Layer.effectContext(
           if (session === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: m(
-                msg("Sign in to {product} to connect this environment.", { product: "T3 Connect" }),
+              ...translatableDetail(
+                msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`,
               ),
             });
           }
@@ -202,7 +131,7 @@ const layerCapabilities = Layer.effectContext(
           if (token === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: m(msg("The {product} session is unavailable.", { product: "T3 Connect" })),
+              ...translatableDetail(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
             });
           }
           return token;
@@ -226,10 +155,8 @@ const layerCapabilities = Layer.effectContext(
               (cause) =>
                 new ConnectionTransientError({
                   reason: "remote-unavailable",
-                  detail: m(
-                    msg("Could not load the mobile device identity: {cause}", {
-                      cause: String(cause),
-                    }),
+                  ...translatableDetail(
+                    msg`Could not load the mobile device identity: ${{ cause: String(cause) }}`,
                   ),
                 }),
             ),
@@ -250,10 +177,8 @@ const layerCapabilities = Layer.effectContext(
             Effect.fail(
               new ConnectionBlockedError({
                 reason: "unsupported",
-                detail: m(
-                  msg("{feature} environments are only available in the desktop app.", {
-                    feature: "SSH",
-                  }),
+                ...translatableDetail(
+                  msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
                 ),
               }),
             ),
@@ -262,10 +187,8 @@ const layerCapabilities = Layer.effectContext(
             Effect.fail(
               new ConnectionBlockedError({
                 reason: "unsupported",
-                detail: m(
-                  msg("{feature} environments are only available in the desktop app.", {
-                    feature: "SSH",
-                  }),
+                ...translatableDetail(
+                  msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
                 ),
               }),
             ),

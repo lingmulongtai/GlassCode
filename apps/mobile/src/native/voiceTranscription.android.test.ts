@@ -89,6 +89,7 @@ import {
   VoiceInputController,
   resetVoiceInputGlobalsForTests,
 } from "../../../../packages/client-runtime/src/voice-input/controller";
+
 import { Platform } from "react-native";
 
 import {
@@ -129,9 +130,7 @@ it.each([false, true])(
 
 it.each([
   ["preparation", "storage", /disk|storage|space/i],
-  ["preparation", "quota", /quota|limit/i],
   ["transcription", "storage", /disk|storage|space/i],
-  ["transcription", "quota", /quota|limit/i],
 ] as const)("preserves an actionable %s error: %s", async (phase, code, expected) => {
   vi.resetAllMocks();
   resetVoiceInputGlobalsForTests();

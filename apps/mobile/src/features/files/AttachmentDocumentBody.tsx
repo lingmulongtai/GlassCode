@@ -76,20 +76,20 @@ export function AttachmentDocumentBody(props: {
         style={glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset } : undefined}
       >
         <EmptyState
-          title={gt("File unavailable")}
+          title={gt`File unavailable`}
           detail={document.error}
-          actionLabel={gt("Try again")}
+          actionLabel={gt`Try again`}
           onAction={document.retry}
         />
       </View>
     );
   }
   if (props.nativeViewer !== null && props.nativeViewer !== "unavailable") {
-    return <FilePreviewLoading message={gt("Opening in file viewer...")} />;
+    return <FilePreviewLoading message={gt`Opening in file viewer...`} />;
   }
   // ZIP text entries are read into memory and have no file URI.
   if (document.needsText ? !document.content : !document.uri) {
-    return <FilePreviewLoading message={gt("Loading file...")} />;
+    return <FilePreviewLoading message={gt`Loading file...`} />;
   }
   if (document.needsText && document.content) {
     const { content, table } = document;
@@ -99,8 +99,8 @@ export function AttachmentDocumentBody(props: {
         style={{ paddingTop: content.truncated ? topInset : 0 }}
       >
         {content.truncated ? (
-          <FilePreviewNotice title={gt("Partial file")}>
-            {gt("Preview limited to the first 1 MB. Save or share the file to read it in full.")}
+          <FilePreviewNotice title={gt`Partial file`}>
+            {gt`Preview limited to the first 1 MB. Save or share the file to read it in full.`}
           </FilePreviewNotice>
         ) : null}
         {table && document.activeMode === "table" ? (
@@ -163,24 +163,24 @@ export function AttachmentDocumentBody(props: {
       style={glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset } : undefined}
     >
       <EmptyState
-        title={gt("No preview for this file")}
+        title={gt`No preview for this file`}
         detail={
           props.nativeError ??
-          gt("No app on this device can show this format. Save or share it to open it elsewhere.")
+          gt`No app on this device can show this format. Save or share it to open it elsewhere.`
         }
         action={
           <View className="flex-row flex-wrap gap-2.5">
             <Button
               tone="primary"
               size="compact"
-              label={gt("Try again")}
+              label={gt`Try again`}
               onPress={props.onOpenNative}
             />
             {props.onSave ? (
               <Button
                 tone="secondary"
                 size="compact"
-                label={gt("Save to Downloads")}
+                label={gt`Save to Downloads`}
                 icon="arrow.down.to.line"
                 loading={props.saving}
                 onPress={props.onSave}
@@ -190,7 +190,7 @@ export function AttachmentDocumentBody(props: {
               <Button
                 tone="secondary"
                 size="compact"
-                label={props.onSave ? gt("Share") : gt("Save or share")}
+                label={props.onSave ? gt`Share` : gt`Save or share`}
                 icon="square.and.arrow.up"
                 loading={props.sharing}
                 onPress={props.onShare}

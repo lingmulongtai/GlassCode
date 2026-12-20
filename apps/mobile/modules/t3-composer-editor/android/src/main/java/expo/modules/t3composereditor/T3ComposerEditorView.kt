@@ -7,13 +7,17 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.InputFilter
 import android.text.Layout
+import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.method.Touch
@@ -93,6 +97,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private var spellCheck = true
   private var nativeEventCount = 0
   private val emittedSelection = EmittedComposerSelectionTracker()
+  private var dictationId = 0
+  private var lastPasteEventCount = 0
 
   init {
     editor.setBackgroundColor(Color.TRANSPARENT)
@@ -131,9 +137,11 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       val selection = currentSelectionPayload()
       emittedSelection.record(currentText, editor.selectionStart, editor.selectionEnd)
       nativeEventCount += 1
+      lastPasteEventCount = nativeEventCount
       onComposerPasteContext(
         payload + mapOf(
           "value" to currentText,
+          "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "selection" to selection,
         )
@@ -144,6 +152,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
         context,
         object : GestureDetector.SimpleOnGestureListener() {
           override fun onDown(event: MotionEvent) = true
+
           override fun onSingleTapUp(event: MotionEvent): Boolean {
             val offset = editor.getOffsetForPosition(event.x, event.y)
             val token =
@@ -177,9 +186,11 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       val currentText = editor.text.toString()
       emittedSelection.record(currentText, start, end)
       nativeEventCount += 1
+      lastPasteEventCount = nativeEventCount
       onComposerPasteText(
         mapOf(
           "value" to currentText,
+          "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "text" to text,
           "selection" to currentSelectionPayload(start, end),
@@ -208,6 +219,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
             handlingTextChange = true
           }
         }
+
         override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
 
         override fun afterTextChanged(editable: Editable?) {
@@ -220,6 +232,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           onComposerChange(
             mapOf(
               "value" to nextValue,
+              "dictationId" to dictationId,
               "selection" to selection,
               "eventCount" to nativeEventCount,
             ),
@@ -252,6 +265,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val value = document.optString("value")
     if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
 
+    dictationId = document.optInt("dictationId", 0)
     val nextTokensJson = document.optString("tokensJson", "[]")
     val tokensChanged = nextTokensJson != tokensJson
     val nextTokens = if (!tokensChanged) tokens else parseTokens(nextTokensJson)
@@ -310,6 +324,12 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
   fun setPlaceholder(placeholder: String) {
     editor.placeholder = placeholder
+    emitContentSizeIfNeeded()
+  }
+
+  fun setPlaceholderHint(placeholderHint: String) {
+    editor.placeholderHint = placeholderHint
+    emitContentSizeIfNeeded()
   }
 
   fun setClipboardFragment(fragment: String) {
@@ -418,6 +438,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     imm?.hideSoftInputFromWindow(editor.windowToken, 0)
   }
 
+  fun readState(): Map<String, Any> =
+    mapOf(
+      "value" to editor.text.toString(),
+      "dictationId" to dictationId,
+      "selection" to currentSelectionPayload(),
+      "eventCount" to nativeEventCount,
+      "pasteEventCount" to lastPasteEventCount,
+    )
+
   fun setSelection(start: Int, end: Int) {
     applySelection(start, end)
   }
@@ -485,6 +514,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     onComposerSelectionChange(
       mapOf(
         "value" to currentText,
+        "dictationId" to dictationId,
         "selection" to currentSelectionPayload(start, end),
         "eventCount" to nativeEventCount,
       ),
@@ -496,7 +526,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     // JS can tell whether it fits a narrower row than the one it is laid out in; past
     // one line only the height matters. Trailing whitespace hangs past a line without
     // wrapping it, so getLineMax leaves it out.
-    val layout = editor.layout ?: run {
+    val layout = editor.wrappedHintLayout() ?: editor.layout ?: run {
       pendingContentSizeCheck = true
       return
     }
@@ -733,15 +763,25 @@ internal class SelectionAwareEditText(
 
   private var lastPlaceholderWidth = -1
   private var lastPlaceholderText: String? = null
+  private var lastPlaceholderHint: String? = null
   private var lastPlaceholderTextSize = Float.NaN
   private var lastPlaceholderTypeface: Typeface? = null
   private var lastAppliedHint: String? = null
+  private var lastAppliedHintHasPill = false
 
   /**
    * Editable TextView hints do not ellipsize, so long placeholders wrap and grow the composer.
-   * Truncate the hint to the measured width instead.
+   * Truncate the hint to the measured width instead, unless it carries a `placeholderHint`: that
+   * placeholder is an offer the user can take, so it wraps to show whole.
    */
   var placeholder = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      applyPlaceholder()
+    }
+
+  var placeholderHint = ""
     set(value) {
       if (field == value) return
       field = value
@@ -754,6 +794,7 @@ internal class SelectionAwareEditText(
     if (
       availableWidth == lastPlaceholderWidth &&
       placeholder == lastPlaceholderText &&
+      placeholderHint == lastPlaceholderHint &&
       currentTextSize == lastPlaceholderTextSize &&
       currentTypeface == lastPlaceholderTypeface
     ) {
@@ -761,22 +802,49 @@ internal class SelectionAwareEditText(
     }
     lastPlaceholderWidth = availableWidth
     lastPlaceholderText = placeholder
+    lastPlaceholderHint = placeholderHint
     lastPlaceholderTextSize = currentTextSize
     lastPlaceholderTypeface = currentTypeface
 
-    val next =
-      if (availableWidth > 0) {
+    val nextHasPill = placeholderHint.isNotEmpty()
+    val next: CharSequence =
+      if (nextHasPill) {
+        SpannableStringBuilder(placeholder).append("\u2002").append(
+          placeholderHint,
+          HintPillSpan,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+      } else if (availableWidth > 0) {
         TextUtils.ellipsize(placeholder, paint, availableWidth.toFloat(), TextUtils.TruncateAt.END)
       } else {
         placeholder
       }
     val nextString = next.toString()
     val currentHint = hint?.toString().orEmpty()
-    if (lastAppliedHint != nextString && currentHint != nextString) {
-      lastAppliedHint = nextString
+    val currentHintHasPill =
+      (hint as? Spanned)
+        ?.getSpans(0, currentHint.length, HintPillSpan::class.java)
+        ?.isNotEmpty() == true
+    val matchesApplied = lastAppliedHint == nextString && lastAppliedHintHasPill == nextHasPill
+    val matchesCurrent = currentHint == nextString && currentHintHasPill == nextHasPill
+    if (!matchesApplied && !matchesCurrent) {
       hint = next
+    }
+    lastAppliedHint = nextString
+    lastAppliedHintHasPill = nextHasPill
+  }
+
+  /** The wrapped placeholder's layout while it shows; TextView keeps its own hint layout private. */
+  fun wrappedHintLayout(): Layout? {
+    val hint = hint?.takeIf { placeholderHint.isNotEmpty() && text.isNullOrEmpty() }
+    val availableWidth = width - compoundPaddingLeft - compoundPaddingRight
+    return if (hint == null || availableWidth <= 0) {
+      null
     } else {
-      lastAppliedHint = nextString
+      StaticLayout.Builder.obtain(hint, 0, hint.length, paint, availableWidth)
+        .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
+        .setIncludePad(includeFontPadding)
+        .build()
     }
   }
 
@@ -871,11 +939,13 @@ internal class SelectionAwareEditText(
         afterLength: Int
       ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
         super.deleteSurroundingText(beforeLength, afterLength)
+
       override fun deleteSurroundingTextInCodePoints(
         beforeLength: Int,
         afterLength: Int
       ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
         super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+
       override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
         commitUnlessPasted(text) { super.commitText(text, newCursorPosition) }
 
@@ -1122,5 +1192,55 @@ internal class SelectionAwareEditText(
       return onTextContextMenuItem(android.R.id.pasteAsPlainText)
     }
     return super.onKeyShortcut(keyCode, event)
+  }
+}
+
+/** An outlined pill around the hint, like web's keyboard hint; one unbreakable span. */
+private object HintPillSpan : ReplacementSpan() {
+  private fun textPaint(paint: Paint) = TextPaint(paint).apply { textSize = paint.textSize * 0.8f }
+
+  private fun padding(paint: Paint) = paint.textSize * 0.4f
+
+  override fun getSize(
+    paint: Paint,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    fm: Paint.FontMetricsInt?
+  ): Int = ceil(textPaint(paint).measureText(text, start, end) + 2 * padding(paint)).toInt()
+
+  override fun draw(
+    canvas: Canvas,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    x: Float,
+    top: Int,
+    y: Int,
+    bottom: Int,
+    paint: Paint
+  ) {
+    val label = textPaint(paint)
+    val metrics = label.fontMetrics
+    val stroke = paint.textSize / 16f
+    val height = metrics.descent - metrics.ascent + paint.textSize * 0.12f
+    val center = y + (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2
+    val width = label.measureText(text, start, end) + 2 * padding(paint)
+    val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = stroke
+      color = paint.color
+      alpha = paint.alpha * 2 / 5
+    }
+    canvas.drawRoundRect(
+      RectF(x + stroke / 2, center - height / 2, x + width - stroke / 2, center + height / 2),
+      height / 2,
+      height / 2,
+      outline,
+    )
+    if (text != null) {
+      val baseline = center - (metrics.ascent + metrics.descent) / 2
+      canvas.drawText(text, start, end, x + padding(paint), baseline, label)
+    }
   }
 }

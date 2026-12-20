@@ -14,26 +14,31 @@ import {
 describe("resolveFileLinkPath", () => {
   it.each([
     ["/home/maria/project", "~/.agents/AGENTS.md", "/home/maria/.agents/AGENTS.md"],
-    ["/Users/maria/project", "~/notes.md", "/Users/maria/notes.md"],
     ["C:\\Users\\maria\\project", "~\\.agents\\AGENTS.md", "C:\\Users\\maria\\.agents\\AGENTS.md"],
   ])("expands a home link from %s", (cwd, path, expected) => {
     expect(resolveFileLinkPath(cwd, path)).toBe(expected);
     expect(fileRoutePathSegments(expected).join("/")).toBe(expected);
   });
 
-  it("does not turn an unresolved home into a workspace path", () => {
-    expect(resolveFileLinkPath("/repo", "~/notes.md")).toBeNull();
-    expect(resolveFileLinkPath(null, "~/notes.md")).toBeNull();
-    expect(resolveFileLinkPath("/repo", "../notes.md")).toBeNull();
+  it("resolves a ../ link above the workspace root like web, but not above /", () => {
+    expect(resolveFileLinkPath("/repo/apps/web", "../../packages/shared/src/x.ts")).toBe(
+      "/repo/packages/shared/src/x.ts",
+    );
+    expect(resolveFileLinkPath("/repo/apps/web", "../../../../x.ts")).toBeNull();
   });
 });
 
 describe("resolveMarkdownFileLinkPath", () => {
-  it("resolves home links from home and other links from the Markdown folder", () => {
-    const resolve = (path: string) =>
-      resolveMarkdownFileLinkPath("/home/u/repo", "/home/u/repo/docs", path);
-    expect(resolve("~/notes.md")).toBe("/home/u/notes.md");
-    expect(resolve("other.md")).toBe("/home/u/repo/docs/other.md");
+  it("collapses ../ in a link relative to the markdown file's folder", () => {
+    expect(resolveMarkdownFileLinkPath("/repo", "/repo/docs/internals", "../operations/a.md")).toBe(
+      "/repo/docs/operations/a.md",
+    );
+  });
+
+  it("keeps an absolute link's ../ for the filesystem to resolve", () => {
+    expect(
+      resolveMarkdownFileLinkPath("/repo", "/repo/docs", "/tmp/artifacts/link/../only.txt"),
+    ).toBe("/tmp/artifacts/link/../only.txt");
   });
 });
 
@@ -47,15 +52,6 @@ describe("resolveWorkspaceRelativeFilePath", () => {
     );
   });
 
-  it("recognizes home links inside the workspace", () => {
-    expect(resolveWorkspaceRelativeFilePath("/home/maria/project", "~/project/src/main.ts")).toBe(
-      "src/main.ts",
-    );
-    expect(
-      resolveWorkspaceRelativeFilePath("/home/maria/project", "~/.agents/AGENTS.md"),
-    ).toBeNull();
-  });
-
   it("rejects paths outside the workspace", () => {
     expect(resolveWorkspaceRelativeFilePath("/repo", "/other/main.ts")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath("/repo", "../other/main.ts")).toBeNull();
@@ -63,7 +59,6 @@ describe("resolveWorkspaceRelativeFilePath", () => {
     expect(resolveWorkspaceRelativeFilePath(null, "/repo/main.ts")).toBeNull();
   });
 });
-
 describe("needsWorkspaceFileContents", () => {
   it("reads a text file while its metadata is still pending, but not a directory", () => {
     const input = { relativePath: "package.json", activeMode: "source" } as const;

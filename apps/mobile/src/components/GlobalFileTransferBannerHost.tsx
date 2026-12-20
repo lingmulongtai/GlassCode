@@ -93,24 +93,30 @@ function GlobalFileTransferBannerCard(props: { readonly entry: FileTransferEntry
   const title =
     entry.phase === "running"
       ? entry.kind === "saving"
-        ? gt("Saving to Downloads…")
+        ? gt`Saving to Downloads…`
         : entry.kind === "sharing"
-          ? gt("Preparing share…")
-          : gt("Saving image…")
+          ? gt`Preparing share…`
+          : entry.kind === "saving-video"
+            ? gt`Saving video…`
+            : gt`Saving image…`
       : entry.phase === "saved"
-        ? entry.kind === "saving-image"
-          ? gt("Saved image")
-          : gt("Saved to Downloads")
-        : entry.kind === "saving-image"
-          ? gt("Could not save image")
-          : entry.kind === "sharing"
-            ? gt("Could not share file")
-            : gt("Could not save file");
+        ? entry.kind === "saving-video"
+          ? gt`Saved video`
+          : entry.kind === "saving-image"
+            ? gt`Saved image`
+            : gt`Saved to Downloads`
+        : entry.kind === "saving-video"
+          ? gt`Could not save video`
+          : entry.kind === "saving-image"
+            ? gt`Could not save image`
+            : entry.kind === "sharing"
+              ? gt`Could not share file`
+              : gt`Could not save file`;
 
   const fraction = entry.phase === "running" ? resolveProgressFraction(entry.progress) : null;
   const progressText =
     entry.phase === "running"
-      ? (formatTransferProgress(entry.progress, messages) ?? gt("Starting download…"))
+      ? (formatTransferProgress(entry.progress, messages) ?? gt`Starting download…`)
       : null;
 
   const content =
@@ -132,12 +138,12 @@ function GlobalFileTransferBannerCard(props: { readonly entry: FileTransferEntry
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Cancel")}
+            accessibilityLabel={gt`Cancel`}
             onPress={() => cancelFileTransfer(entry.id)}
             className="min-h-[30px] items-center justify-center rounded-full border border-border-subtle bg-subtle px-3 py-1 active:opacity-70"
           >
             <Text textRole="caption" className="font-t3-semibold text-foreground">
-              {gt("Cancel")}
+              {gt`Cancel`}
             </Text>
           </Pressable>
         </View>
@@ -195,7 +201,7 @@ function GlobalFileTransferBannerCard(props: { readonly entry: FileTransferEntry
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Dismiss message")}
+          accessibilityLabel={gt`Dismiss message`}
           hitSlop={6}
           onPress={() => dismissFileTransfer(entry.id)}
           className="h-7 w-7 items-center justify-center rounded-full active:opacity-70"

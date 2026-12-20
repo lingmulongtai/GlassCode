@@ -1,32 +1,54 @@
 import * as Notifications from "expo-notifications";
 import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { Platform } from "react-native";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
+import { loadPreferences } from "../../persistence/imperative";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { syncAndroidAlertSound } from "./androidNotifications";
 import {
   findNotificationSound,
   notificationChannelIdForSound,
   notificationSoundAssetForSound,
+  resolveNotificationSoundId,
   type NotificationSoundId,
 } from "./notificationSounds";
 
 export const AGENT_ALERTS_CHANNEL = "agent-alerts";
 
-export async function ensureAgentAlertsChannel(
-  soundId: NotificationSoundId = "default",
-): Promise<string> {
+async function resolveStoredNotificationSoundId(): Promise<NotificationSoundId | null> {
+  const current = appAtomRegistry.get(mobilePreferencesAtom);
+  if (AsyncResult.isSuccess(current) && !current.waiting) {
+    return resolveNotificationSoundId(current.value.notificationSound);
+  }
+  try {
+    const loaded = await loadPreferences();
+    return resolveNotificationSoundId(loaded.notificationSound);
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureAgentAlertsChannel(soundId?: NotificationSoundId): Promise<string> {
   if (Platform.OS !== "android") return AGENT_ALERTS_CHANNEL;
-  const channelId = notificationChannelIdForSound(soundId);
-  const soundAsset = notificationSoundAssetForSound(soundId);
-  const option = findNotificationSound(soundId);
+  const resolvedFromPrefs = soundId === undefined ? await resolveStoredNotificationSoundId() : null;
+  const effectiveSoundId =
+    soundId !== undefined ? resolveNotificationSoundId(soundId) : (resolvedFromPrefs ?? "default");
+  const m = await getMessages();
+  const channelId = notificationChannelIdForSound(effectiveSoundId);
+  const soundAsset = notificationSoundAssetForSound(effectiveSoundId);
+  const option = findNotificationSound(effectiveSoundId);
   const channelName =
-    soundId === "default"
+    effectiveSoundId === "default"
       ? m(msg("Agent alerts"))
-      : m(msg("Agent alerts ({sound})", { sound: m(option.label) }));
-  syncAndroidAlertSound(soundId);
+      : m(msg`Agent alerts (${{ sound: m(option.label) }})`);
+  if (soundId !== undefined || resolvedFromPrefs !== null) {
+    syncAndroidAlertSound(effectiveSoundId);
+  }
   await Notifications.setNotificationChannelAsync(channelId, {
     name: channelName,
     importance: Notifications.AndroidImportance.HIGH,
@@ -47,7 +69,11 @@ export class NotificationPermissionReadError extends Schema.TaggedError<Notifica
   },
 ) {
   override get message(): string {
-    return m(msg("Failed to read notification permissions."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Failed to read notification permissions.")];
   }
 }
 
@@ -58,7 +84,11 @@ export class NotificationPermissionRequestError extends Schema.TaggedError<Notif
   },
 ) {
   override get message(): string {
-    return m(msg("Failed to request notification permissions."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Failed to request notification permissions.")];
   }
 }
 

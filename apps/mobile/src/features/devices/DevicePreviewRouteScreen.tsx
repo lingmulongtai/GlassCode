@@ -112,7 +112,7 @@ export function DevicePreviewScreen({
     includeHardwareKeysInMenu: embedded,
   });
 
-  const title = preview?.name ?? gt("Devices", { $context: "screen title" });
+  const title = preview?.name ?? gt({ context: "screen title" })`Devices`;
   const streamContent =
     preview && focused && foreground ? (
       <OpenDeviceStream
@@ -130,7 +130,7 @@ export function DevicePreviewScreen({
               {state.error}
             </AppText>
             <View className="items-center">
-              <Button label={gt("Retry")} tone="secondary" onPress={state.refresh} />
+              <Button label={gt`Retry`} tone="secondary" onPress={state.refresh} />
             </View>
           </>
         ) : focused && foreground ? (
@@ -146,18 +146,18 @@ export function DevicePreviewScreen({
           title={title}
           actions={[
             {
-              accessibilityLabel: gt("Home", { $context: "device home button" }),
+              accessibilityLabel: gt({ context: "device home button" })`Home`,
               icon: "house",
               disabled: !inputConnected,
               onPress: () => streamRef.current?.home(),
             },
             {
-              accessibilityLabel: gt("Maximize device"),
+              accessibilityLabel: gt`Maximize device`,
               icon: "arrow.up.left.and.arrow.down.right",
               onPress: () => onMaximize(preview?.key ?? null),
             },
           ]}
-          menus={[{ title: gt("Device options"), icon: "ellipsis", items: menuItems }]}
+          menus={[{ title: gt`Device options`, icon: "ellipsis", items: menuItems }]}
         />
         <View style={{ height: barOverlap }} />
         {streamContent}

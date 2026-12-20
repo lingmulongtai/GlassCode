@@ -1,7 +1,6 @@
 package expo.modules.t3voicetranscription
 
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -9,7 +8,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -20,7 +18,9 @@ private const val LIVE_DRAIN_TIMEOUT_MS = 30_000L
 
 internal interface PcmOutput : AutoCloseable {
   suspend fun write(buffer: ByteArray, count: Int)
+
   fun finish()
+
   fun verifyConsumed()
 }
 
@@ -90,16 +90,16 @@ internal fun livePcmResponses(
   output: PcmOutput,
   responses: () -> Flow<SpeechRecognizerResponse>
 ): Flow<SpeechRecognizerResponse> = flow {
-  val timedOut = AtomicBoolean(false)
   try {
     coroutineScope {
-      val scopeJob = coroutineContext.job
+      // Recordings have no length limit, so only the time after the microphone stops is bounded.
       val watchdog = launch {
-        // Bound only post-capture draining so long recordings never hit a fixed session timeout.
-        runCatching { capture.awaitFinished() }
+        capture.awaitMicrophoneStopped()
         delay(LIVE_DRAIN_TIMEOUT_MS)
-        timedOut.set(true)
-        scopeJob.cancel(CancellationException("Speech recognition drain timed out."))
+        throw VoiceTranscriptionException(
+          "incomplete-audio",
+          "Speech recognition did not finish the complete recording. No transcript was added. Retry dictation."
+        )
       }
       try {
         responses().collect { emit(it) }
@@ -112,15 +112,6 @@ internal fun livePcmResponses(
         watchdog.cancel()
       }
     }
-  } catch (e: CancellationException) {
-    if (timedOut.get()) {
-      throw VoiceTranscriptionException(
-        "incomplete-audio",
-        "Speech recognition did not finish the complete recording. No transcript was added. Retry dictation.",
-        e
-      )
-    }
-    throw e
   } finally {
     capture.cancel()
   }

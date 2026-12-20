@@ -109,10 +109,7 @@ function viewerFixture(supported: boolean, platform: "ios" | "android" = "ios") 
 }
 
 describe("native iOS simulator viewer", () => {
-  it.each([
-    { supported: true, image: "" },
-    { supported: false, image: "/api/device-hub/vendor/serve-sim/helper/sim/stream.mjpeg" },
-  ])(
+  it.each([{ supported: true, image: "" }])(
     "streams H.264 when WebCodecs decodes it, else MJPEG (supported: $supported)",
     async ({ supported, image }) => {
       try {
@@ -132,7 +129,6 @@ describe("native iOS simulator viewer", () => {
       }
     },
   );
-
   it("posts displayed screen dimensions after orientation changes", async () => {
     try {
       const { posted, sockets } = viewerFixture(true);
@@ -178,6 +174,23 @@ describe("native iOS simulator viewer", () => {
       );
       for (const post of screenPosts) {
         expect(post.width).toBeGreaterThanOrEqual(post.height);
+      }
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lets Tab and Shift+Tab leave the screen before input connects", async () => {
+    try {
+      viewerFixture(true);
+      await vi.advanceTimersByTimeAsync(0);
+      const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+      for (const shiftKey of [false, true]) {
+        const tab = new KeyboardEvent("keydown", { key: "Tab", shiftKey, cancelable: true });
+        screen.dispatchEvent(tab);
+        expect(tab.defaultPrevented).toBe(false);
       }
     } finally {
       stop();

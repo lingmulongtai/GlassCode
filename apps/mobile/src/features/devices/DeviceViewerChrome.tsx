@@ -77,7 +77,7 @@ export function useDeviceViewerMenuItems(input: {
       )
       .map((host) => ({
         id: `retry-${host.id}`,
-        title: gt("Retry {host}", { host: host.label }),
+        title: gt`Retry ${{ host: host.label }}`,
         icon: "arrow.clockwise" as const,
         onPress: () => {
           void retryHost({ environmentId, input: { retryHostId: host.id } });
@@ -87,7 +87,7 @@ export function useDeviceViewerMenuItems(input: {
       ? [
           {
             id: "check-device-tools",
-            title: gt("Check device tool versions"),
+            title: gt`Check device tool versions`,
             icon: "arrow.clockwise" as const,
             onPress: () => {
               void retryHost({ environmentId, input: { inspectOnly: true } });
@@ -97,7 +97,7 @@ export function useDeviceViewerMenuItems(input: {
       : []),
     {
       id: "device-tools",
-      title: gt("Device tool versions"),
+      title: gt`Device tool versions`,
       icon: "info.circle",
       onPress: () =>
         Dialog.alert(
@@ -122,7 +122,7 @@ export function useDeviceViewerMenuItems(input: {
     },
     {
       id: "reload",
-      title: gt("Reload stream"),
+      title: gt`Reload stream`,
       icon: "arrow.clockwise" as const,
       disabled: !preview || shuttingDown,
       onPress: input.onReloadStream,
@@ -131,7 +131,7 @@ export function useDeviceViewerMenuItems(input: {
       ? [
           {
             id: "back",
-            title: gt("Back", { $context: "Android back button" }),
+            title: gt({ context: "Android back button" })`Back`,
             icon: "arrow.left" as const,
             disabled: !inputConnected,
             onPress: () => streamRef.current?.back(),
@@ -142,7 +142,7 @@ export function useDeviceViewerMenuItems(input: {
       ? [
           {
             id: "app-switcher",
-            title: gt("App switcher"),
+            title: gt`App switcher`,
             icon: "square.on.square" as const,
             disabled: !inputConnected,
             onPress: () => streamRef.current?.appSwitcher(),
@@ -153,7 +153,7 @@ export function useDeviceViewerMenuItems(input: {
       ? [
           {
             id: "rotate",
-            title: gt("Rotate device"),
+            title: gt`Rotate device`,
             icon: "arrow.clockwise" as const,
             disabled: !inputConnected,
             onPress: () => streamRef.current?.rotate(),
@@ -162,7 +162,7 @@ export function useDeviceViewerMenuItems(input: {
       : []),
     {
       id: "shutdown",
-      title: shuttingDown ? gt("Shutting down…") : gt("Shut down device"),
+      title: shuttingDown ? gt`Shutting down…` : gt`Shut down device`,
       icon: "power",
       disabled: !preview || shuttingDown,
       onPress: () => void shutDownDevice(),
@@ -174,7 +174,7 @@ export function useDeviceViewerMenuItems(input: {
       ? [
           {
             id: "devices",
-            title: gt("Devices", { $context: "device list heading" }),
+            title: gt({ context: "device list heading" })`Devices`,
             inline: true,
             items: previews.map((device) => ({
               id: device.key,
@@ -243,7 +243,7 @@ export function DeviceViewerTopBar(props: {
       <View className="flex-row items-center gap-2">
         <SolidCircleButton
           icon="xmark"
-          accessibilityLabel={gt("Close device preview")}
+          accessibilityLabel={gt`Close device preview`}
           onPress={props.onClose}
         />
         <AppText numberOfLines={1} className="flex-1 text-center font-t3-medium text-base">
@@ -253,14 +253,14 @@ export function DeviceViewerTopBar(props: {
           {props.onMinimizeToPip ? (
             <SolidCircleButton
               icon="arrow.down.right.and.arrow.up.left"
-              accessibilityLabel={gt("Back to small window")}
+              accessibilityLabel={gt`Back to small window`}
               onPress={props.onMinimizeToPip}
             />
           ) : null}
           <Menu
             actions={menuActionsFromAppBarItems(props.menuItems)}
             isAnchoredToRight
-            title={gt("Device options")}
+            title={gt`Device options`}
             onPressAction={({ nativeEvent }) => {
               const action = findAppBarMenuItem(props.menuItems, nativeEvent.event);
               if (action && !action.disabled) action.onPress();
@@ -268,7 +268,7 @@ export function DeviceViewerTopBar(props: {
           >
             <View
               accessibilityRole="button"
-              accessibilityLabel={gt("Device options")}
+              accessibilityLabel={gt`Device options`}
               className="size-11 items-center justify-center rounded-full"
               style={{
                 backgroundColor: DARK_BUTTON_FILL,
@@ -312,19 +312,19 @@ export function DeviceViewerBottomBar(props: {
           {
             id: "back",
             icon: "arrow.left",
-            label: gt("Back", { $context: "Android back button" }),
+            label: gt({ context: "Android back button" })`Back`,
             onPress: props.onBack,
           },
           {
             id: "home",
             icon: "house",
-            label: gt("Home", { $context: "device home button" }),
+            label: gt({ context: "device home button" })`Home`,
             onPress: props.onHome,
           },
           {
             id: "app-switcher",
             icon: "square.on.square",
-            label: gt("App switcher"),
+            label: gt`App switcher`,
             onPress: props.onAppSwitcher,
           },
         ]
@@ -332,19 +332,19 @@ export function DeviceViewerBottomBar(props: {
           {
             id: "home",
             icon: "house",
-            label: gt("Home", { $context: "device home button" }),
+            label: gt({ context: "device home button" })`Home`,
             onPress: props.onHome,
           },
           {
             id: "app-switcher",
             icon: "square.on.square",
-            label: gt("App switcher"),
+            label: gt`App switcher`,
             onPress: props.onAppSwitcher,
           },
           {
             id: "rotate",
             icon: "arrow.clockwise",
-            label: gt("Rotate device"),
+            label: gt`Rotate device`,
             onPress: props.onRotate,
           },
         ];
@@ -427,7 +427,7 @@ export function OpenDeviceStream({
             {error}
           </AppText>
           <View className="items-center">
-            <Button label={gt("Retry")} tone="secondary" onPress={refresh} />
+            <Button label={gt`Retry`} tone="secondary" onPress={refresh} />
           </View>
         </>
       ) : (

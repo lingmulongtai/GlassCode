@@ -1,10 +1,7 @@
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
-import { getReactI18nCache, msg } from "gt-react-native";
+import { getMessages, initializeGT, msg, type M } from "gt-react-native/testing";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { m, setActiveLocale } from "../../i18n/messages";
 import { deviceStreamDocument, deviceStreamMessage } from "./device-stream-document";
 
 vi.mock("@t3tools/mobile-device-stream", () => ({ default: "" }));
@@ -29,7 +26,6 @@ describe("native device stream document", () => {
     const input: unknown = NodeVM.runInNewContext(script!, { window: { addEventListener() {} } });
     expect(input).toEqual({ deviceId, ticket: "<ticket>" });
   });
-
   it("reports a bootstrap exception to the native recovery UI", () => {
     const postMessage = vi.fn();
     const html = deviceStreamDocument(
@@ -82,37 +78,41 @@ describe("native device stream messages", () => {
 
 describe("streamDetailText localization", () => {
   afterEach(() => {
-    setActiveLocale("en");
+    initializeGT({ defaultLocale: "en" });
     vi.restoreAllMocks();
   });
 
-  it("translates both plain and variable-bearing client-runtime msg() texts in Japanese", () => {
-    const enCatalog = JSON.parse(
-      NodeFS.readFileSync(NodePath.resolve(__dirname, "../../i18n/translations/en.json"), "utf8"),
-    ) as Record<string, unknown>;
-    const jaCatalog = JSON.parse(
-      NodeFS.readFileSync(NodePath.resolve(__dirname, "../../i18n/translations/ja.json"), "utf8"),
-    ) as Record<string, unknown>;
-    const jaByEnglish = new Map<string, string>();
-    for (const [hash, english] of Object.entries(enCatalog)) {
-      const japanese = jaCatalog[hash];
-      if (typeof english === "string" && typeof japanese === "string") {
-        jaByEnglish.set(english, japanese);
-      }
-    }
-    vi.spyOn(getReactI18nCache(), "lookupTranslation").mockImplementation((locale, source) => {
-      if (locale !== "ja" || typeof source !== "string") return undefined;
-      return jaByEnglish.get(source) as typeof source | undefined;
+  it("translates both plain and variable-bearing client-runtime msg() texts in Japanese", async () => {
+    initializeGT({
+      defaultLocale: "en",
+      locales: ["en", "ja"],
+      locale: "ja",
+      translations: {
+        ja: {
+          "6c373bba6ca49e44":
+            "デバイスから映像を受信していません。再接続してもう一度お試しください。",
+          "76db937530aeb1a3": ["ビデオデコーダー: ", ["message"]],
+          "e76a38e390ab5ba8": "終了",
+        },
+      },
     });
-    setActiveLocale("ja");
+    const m = await getMessages();
+    const keepMarked: M = ((message) => message) as M;
 
     expect(
       streamDetailText(msg("No video received from the device. Reconnect to try again."), m),
     ).toBe("デバイスから映像を受信していません。再接続してもう一度お試しください。");
 
-    expect(streamDetailText(msg("Video decoder: {message}", { message: "bad frame" }), m)).toBe(
+    expect(streamDetailText(msg`Video decoder: ${{ message: "bad frame" }}`, m)).toBe(
       "ビデオデコーダー: bad frame",
     );
+
+    expect(
+      streamDetailText(
+        msg`Video decoder: ${{ message: keepMarked(msg({ context: "device lease end reason" })`ended`) }}`,
+        m,
+      ),
+    ).toBe("ビデオデコーダー: 終了");
 
     // Non-catalog raw strings with braces fall back cleanly without throwing
     expect(streamDetailText("raw error {unclosed", m)).toBe("raw error {unclosed");

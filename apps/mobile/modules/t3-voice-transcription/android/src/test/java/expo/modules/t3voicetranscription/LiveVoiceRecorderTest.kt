@@ -31,7 +31,9 @@ class LiveVoiceRecorderTest {
     val chunks = Channel<ByteArray>(Channel.UNLIMITED)
     val reading = Channel<Unit>(Channel.UNLIMITED)
     private var remainder = ByteArray(0)
+
     override fun start() = Unit
+
     override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
       reading.send(Unit)
       val chunk = if (remainder.isNotEmpty()) {
@@ -46,9 +48,11 @@ class LiveVoiceRecorderTest {
       if (count < chunk.size) remainder = chunk.copyOfRange(count, chunk.size)
       return count
     }
+
     override fun stop() {
       check(!failStop) { "The microphone could not stop." }
     }
+
     override fun release() = Unit
   }
 

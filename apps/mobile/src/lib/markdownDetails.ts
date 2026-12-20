@@ -4,8 +4,8 @@ import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
-import { msg } from "gt-react-native";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 
 import { markdownHtmlTags, splitLeadingBom } from "./markdownDocument";
 
@@ -29,7 +29,10 @@ const summaryParser = unified()
   .use(remarkCjkFriendlyGfmStrikethrough)
   .freeze();
 const DETAILS_TAG = /^<(\/?)details\b/i;
-const SUMMARY = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
+const ATTRIBUTE =
+  /([^\t\n\f\r <>/][^\t\n\f\r <>/=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g;
+// A quoted attribute value may hold `>`, as in the tags `markdownHtmlTags` finds.
+const SUMMARY = /^\s*<summary\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/summary\s*>/i;
 const SUMMARY_INLINE_PREFIX = "\uE000 ";
 
 function summaryPlainText(node: RootContent | PhrasingContent): string {
@@ -60,7 +63,7 @@ function extractSummaryLabel(rawSummary: string): string {
  */
 export function splitMarkdownDetails(
   markdown: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<MarkdownDetailsSegment> {
   if (!/<details\b/i.test(markdown)) return [{ kind: "markdown", markdown, sourceOffset: 0 }];
 
@@ -85,12 +88,13 @@ export function splitMarkdownDetails(
       const start = nodeStart + tag.index;
       if (details[1] !== "/") {
         if (depth === 0) {
-          // Quoted values are blanked so `title="is open"` does not count as the attribute.
-          const attributes = tag[0].replace(/"[^"]*"|'[^']*'/g, '""');
+          const attributes = tag[0].slice(details[0].length).matchAll(ATTRIBUTE);
           current = {
             start,
             openTagEnd: start + tag[0].length,
-            open: /\sopen\b/i.test(attributes),
+            open: Array.from(attributes).some(
+              (attribute) => attribute[1]!.toLowerCase() === "open",
+            ),
           };
         }
         depth += 1;
@@ -124,7 +128,7 @@ export function splitMarkdownDetails(
     segments.push({
       kind: "details",
       summary:
-        label || resolve(msg("Details", { $context: "fallback summary of a collapsed section" })),
+        label || resolve(msg({ context: "fallback summary of a collapsed section" })`Details`),
       body,
       open: fold.open,
       sourceOffset: fold.start,

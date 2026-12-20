@@ -101,7 +101,7 @@ const usageWindowsAtom = Atom.make((get) => {
 }).pipe(Atom.withEquality(areUsageWindowsSnapshotsEqual));
 
 function usageLabel(window: UsageWindow): string {
-  return m(msg("{provider} · {window}", { provider: window.provider, window: window.window }));
+  return m(msg`${{ provider: window.provider }} · ${{ window: window.window }}`);
 }
 
 async function reconcileResetNotifications(
@@ -246,9 +246,7 @@ export function installUsageNotifications(): () => void {
                       ? m(msg("Limit resets in 1 hour"))
                       : kind === "resetReminder"
                         ? m(
-                            msg("Limit resets in {minutes} minutes", {
-                              minutes: LIMIT_RESET_REMINDER_MINUTES,
-                            }),
+                            msg`Limit resets in ${{ minutes: LIMIT_RESET_REMINDER_MINUTES }} minutes`,
                           )
                         : m(msg("Scheduled limit reset time")),
                   body: usageLabel(window),
@@ -298,10 +296,7 @@ export function installUsageNotifications(): () => void {
                 ? m(msg("Usage limit reached"))
                 : m(msg("Usage limit approaching")),
             body: m(
-              msg("{limit} · {percent}% used", {
-                limit: usageLabel(window),
-                percent: Math.floor(window.usedPercent),
-              }),
+              msg`${{ limit: usageLabel(window) }} · ${{ percent: Math.floor(window.usedPercent) }}% used`,
             ),
             data: USAGE_DATA,
             threadIdentifier: USAGE_THREAD_IDENTIFIER,

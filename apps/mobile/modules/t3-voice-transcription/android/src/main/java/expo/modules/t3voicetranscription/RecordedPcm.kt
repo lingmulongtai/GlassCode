@@ -32,7 +32,7 @@ internal suspend fun <T> withRecordedPcm(
   val pcm = File.createTempFile("dictation-", ".pcm", context.cacheDir)
   try {
     try {
-      withTimeout(120000) { decodeRecording(context, Uri.parse(uri), pcm) }
+      decodeRecording(context, Uri.parse(uri), pcm)
     } catch (_: TimeoutCancellationException) {
       throw VoiceTranscriptionException(
         "incomplete-audio",
@@ -56,7 +56,14 @@ private suspend fun decodeRecording(context: Context, uri: Uri, output: File) {
       extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
     } ?: throw VoiceTranscriptionException("incomplete-audio", "The recording has no audio track.")
     extractor.selectTrack(track)
-    decodeTrack(extractor, extractor.getTrackFormat(track), output)
+    val format = extractor.getTrackFormat(track)
+    // Decoding runs far faster than real time, so a long recording earns its own length on top.
+    val durationMillis = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+      format.getLong(MediaFormat.KEY_DURATION) / 1000
+    } else {
+      0L
+    }
+    withTimeout(30000 + durationMillis) { decodeTrack(extractor, format, output) }
   }
 }
 
@@ -96,7 +103,7 @@ private suspend fun decodeBuffers(
           converter = converter ?: createConverter(next, stream)
         }
         index >= 0 -> {
-          consumeDecodedBuffer(decoder, index, info, requireNotNull(converter))
+          consumeDecodedBuffer(decoder, index, info, converter)
           outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
         }
       }
@@ -166,15 +173,19 @@ private fun consumeDecodedBuffer(
   decoder: MediaCodec,
   index: Int,
   info: MediaCodec.BufferInfo,
-  converter: RecordingPcmConverter
+  converter: RecordingPcmConverter?
 ) {
   try {
     if (info.size <= 0 || info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) return
+    val activeConverter = converter ?: throw VoiceTranscriptionException(
+      "incomplete-audio",
+      "The decoder emitted audio before reporting its output format."
+    )
     val buffer = requireNotNull(decoder.getOutputBuffer(index))
     buffer.position(info.offset)
     buffer.limit(info.offset + info.size)
     buffer.order(ByteOrder.nativeOrder())
-    converter.write(buffer)
+    activeConverter.write(buffer)
   } finally {
     decoder.releaseOutputBuffer(index, false)
   }

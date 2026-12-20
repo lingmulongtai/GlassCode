@@ -1,7 +1,4 @@
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
+// @vitest-environment jsdom
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -9,6 +6,10 @@ import { expect, it, vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   root: "",
   cwd: "",
+  refsByCwd: new Map<
+    string,
+    Array<{ readonly name: string; readonly current: boolean; readonly isRemote: boolean }>
+  >(),
   branchTargets: [] as Array<{ environmentId: string | null; cwd: string | null }>,
   discoveryCalls: 0,
 }));
@@ -42,21 +43,7 @@ vi.mock("./queries", () => ({
     }
     return {
       data: {
-        refs: NodeChildProcess.execFileSync(
-          "git",
-          ["for-each-ref", "--format=%(refname:short) %(HEAD)", "refs/heads"],
-          {
-            cwd,
-            encoding: "utf8",
-          },
-        )
-          .trim()
-          .split("\n")
-          .map((line) => ({
-            name: line.split(" ")[0],
-            current: line.endsWith("*"),
-            isRemote: false,
-          })),
+        refs: harness.refsByCwd.get(cwd) ?? [],
       },
       isPending: false,
     };
@@ -66,13 +53,19 @@ vi.mock("./queries", () => ({
 import { useSelectedThreadGitState } from "./use-selected-thread-git-state";
 
 it("marks the selected checkout's branch current when switching threads in one project", () => {
-  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-branches-"));
-  const git = (...args: string[]) =>
-    NodeChildProcess.execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
-      cwd: directory,
-      encoding: "utf8",
-      stdio: "pipe",
-    });
+  const directory = "/workspace/repo";
+  const worktree = "/workspace/repo/linked";
+  harness.refsByCwd.clear();
+  harness.refsByCwd.set(directory, [
+    { name: "main", current: true, isRemote: false },
+    { name: "feature/mobile", current: false, isRemote: false },
+    { name: "origin/main", current: false, isRemote: true },
+  ]);
+  harness.refsByCwd.set(worktree, [
+    { name: "main", current: false, isRemote: false },
+    { name: "feature/mobile", current: true, isRemote: false },
+    { name: "origin/feature/mobile", current: false, isRemote: true },
+  ]);
   const root = createRoot(document.createElement("div"));
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   let currentBranches: string[] = [];
@@ -89,19 +82,6 @@ it("marks the selected checkout's branch current when switching threads in one p
   }
 
   try {
-    git("init", "--initial-branch=main");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "initial",
-    );
-    const worktree = NodePath.join(directory, "linked");
-    git("worktree", "add", "-b", "feature/mobile", worktree);
     harness.root = directory;
     harness.cwd = directory;
     act(() => root.render(<Consumer />));
@@ -116,7 +96,6 @@ it("marks the selected checkout's branch current when switching threads in one p
     expect(currentBranches).toEqual(["main"]);
   } finally {
     act(() => root.unmount());
-    NodeFS.rmSync(directory, { recursive: true, force: true });
   }
 });
 

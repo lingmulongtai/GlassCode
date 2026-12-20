@@ -4,7 +4,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Notifications from "expo-notifications";
-import { msg } from "gt-react-native";
+import { msg, part, plural } from "gt-react-native";
 import { Platform } from "react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
@@ -156,16 +156,20 @@ export function installLocalThreadNotifications(): () => void {
     updateAndroidLocalBackgroundMonitor({
       activeCount: runningThreads.length,
       title: m(
-        msg("{count, plural, one {{count} active agent} other {{count} active agents}}", {
-          count: runningThreads.length,
-        }),
+        msg`${plural(
+          { count: runningThreads.length },
+          {
+            one: part`${{ count: runningThreads.length }} active agent`,
+            other: part`${{ count: runningThreads.length }} active agents`,
+          },
+        )}`,
       ),
       body: runningThreads
         .slice(0, 3)
         .map((thread) => thread.title)
         .join(", "),
       path: `/threads/${encodeURIComponent(primary.environmentId)}/${encodeURIComponent(primary.id)}`,
-      dismissLabel: m(msg("Dismiss", { $context: "notification action" })),
+      dismissLabel: m(msg({ context: "notification action" })`Dismiss`),
     });
   };
 

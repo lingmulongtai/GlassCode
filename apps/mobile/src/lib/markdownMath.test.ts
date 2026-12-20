@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseMarkdown } from "react-native-enriched-markdown/src/web/parseMarkdown";
-import type { ASTNode } from "react-native-enriched-markdown/src/web/types";
+import {
+  parseEnrichedMarkdown as parseMarkdown,
+  type EnrichedMarkdownAstNode as ASTNode,
+} from "./parseEnrichedMarkdown.test-support";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { markdownForNativeRendering, markdownWithTextDirection } from "./markdownDocument";

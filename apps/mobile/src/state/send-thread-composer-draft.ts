@@ -174,9 +174,7 @@ export async function sendThreadComposerDraft(input: {
     return {
       ok: false,
       reason: resolve(
-        msg("Remove attachments until there are at most {max}.", {
-          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-        }),
+        msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
       ),
     };
   }

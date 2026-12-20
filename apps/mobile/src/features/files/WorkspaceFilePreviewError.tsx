@@ -33,7 +33,7 @@ export function WorkspaceFilePreviewError(props: {
         <EnvironmentConnectionNotice
           environmentLabel={
             environment.presentation?.entry.target.label ??
-            gt("Environment", { $context: "fallback environment name" })
+            gt({ context: "fallback environment name" })`Environment`
           }
           connection={
             environment.presentation?.connection ?? {
@@ -55,9 +55,9 @@ export function WorkspaceFilePreviewError(props: {
       style={glassHeaderTopInset > 0 ? { paddingTop: glassHeaderTopInset } : undefined}
     >
       <EmptyState
-        title={gt("Preview unavailable")}
-        detail={gt("This file may be missing, unsupported, or unavailable on this environment.")}
-        actionLabel={gt("Try again")}
+        title={gt`Preview unavailable`}
+        detail={gt`This file may be missing, unsupported, or unavailable on this environment.`}
+        actionLabel={gt`Try again`}
         onAction={props.onRetry}
       />
     </View>

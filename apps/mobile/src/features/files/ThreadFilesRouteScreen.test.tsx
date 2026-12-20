@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -43,6 +44,9 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
 vi.mock("react-native-svg", () => ({
   default: stub,
   Defs: stub,
@@ -80,6 +84,7 @@ vi.mock("../../state/query", () => ({
   },
 }));
 vi.mock("../../state/presentation", () => ({
+  useEnvironmentConnection: () => ({ isReady: true, connection: null }),
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));
 vi.mock("../../state/projects", () => ({
@@ -98,10 +103,12 @@ vi.mock("../../state/assets", () => ({
   refreshAssetUrl: vi.fn(async () => null),
   useFreshAssetUrl: () => ({ _tag: "Initial" }),
 }));
-vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
+vi.mock("../../state/mediaActions", () => ({
+  useMediaActions: () => ({ actions: [], saved: false }),
+}));
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   Inspector: stub,
-  useAdaptiveWorkspaceLayout: () => ({ toggleAuxiliaryPane: () => {} }),
+  useAdaptiveWorkspaceLayout: () => ({ toggleAuxiliaryPane: () => {}, showInspector: () => {} }),
   useWorkspacePaneState: () => ({
     fileInspector: { supported: false },
     panes: { auxiliaryPaneVisible: false },
@@ -137,7 +144,26 @@ vi.mock("../../components/ui/AppBar", () => ({
     return null;
   },
 }));
-vi.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 }));
+vi.mock("../../components/ui/GlassHeaderOverlayContext", () => ({
+  useGlassHeaderTopInset: () => 0,
+}));
+vi.mock("../../components/ui/Toast", () => ({ Toast: stub }));
+vi.mock("../../components/ui/useBarInset", () => ({
+  useContentTopInset: () => 0,
+  useUnadjustedBottomInset: () => 0,
+}));
+vi.mock("../../lib/useUniwindTheme", () => ({
+  useUniwindTheme: () => ({ "--color-sheet": "#000000" }),
+}));
+vi.mock("../review/ReviewSheet", () => ({ ReviewSelectionActionBar: stub }));
+vi.mock("../review/useReviewCommentSelectionController", () => ({
+  useReviewCommentSelectionController: () => ({
+    selectedRowIds: [],
+    selectionAction: null,
+    clearSelection: () => {},
+    pressLine: () => {},
+  }),
+}));
 vi.mock("../../components/ui/Button", () => ({ Button: stub }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/EmptyState", () => ({

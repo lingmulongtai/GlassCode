@@ -21,6 +21,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 
+private const val MAX_DETACHED_CAPTURES = 2
+
 @RequiresApi(31)
 internal class LiveVoiceRecorder(
   private val context: Context,
@@ -34,7 +36,7 @@ internal class LiveVoiceRecorder(
   private var audio: AudioRecord? = null
   private var pipe: PcmPipe? = null
   private var capture: LivePcmCapture? = null
-  private val detachedCaptures = ConcurrentHashMap<String, Pair<LivePcmCapture, PcmPipe>>()
+  private val detachedCaptures = LinkedHashMap<String, Pair<LivePcmCapture, PcmPipe>>()
   private val startedInferences = ConcurrentHashMap.newKeySet<String>()
   private val completedInferences = ConcurrentHashMap.newKeySet<String>()
   private var inputSelection: Job? = null
@@ -59,33 +61,11 @@ internal class LiveVoiceRecorder(
 
   @Suppress("TooGenericExceptionCaught") // Release native handles for every setup failure.
   fun prepare() {
-    val toAbort: Pair<LivePcmCapture?, PcmPipe?> = synchronized(this) {
-      check(capture?.isRecording != true) { "Another voice recording is active." }
-      val previousCapture = capture
-      val previousPipe = pipe
-      val previousUri = uri
-      capture = null
-      pipe = null
-      audio = null
-      inputCanceled = false
-      val completed = previousUri != null && completedInferences.remove(previousUri)
-      if (
-        previousCapture != null &&
-        previousPipe != null &&
-        previousUri != null &&
-        previousCapture.hasStarted &&
-        !previousCapture.isPreviewOnly &&
-        !previousCapture.isOutputDiscarded &&
-        !completed
-      ) {
-        detachedCaptures.putIfAbsent(previousUri, previousCapture to previousPipe)
-        null to null
-      } else {
-        previousCapture to previousPipe
-      }
+    val toAbort = synchronized(this) { detachOrAbortPreviousLocked() }
+    for ((staleCapture, stalePipe) in toAbort) {
+      staleCapture?.abort()
+      stalePipe?.close()
     }
-    toAbort.first?.abort()
-    toAbort.second?.close()
     val capacity = maxOf(
       32000,
       AudioRecord.getMinBufferSize(
@@ -112,21 +92,25 @@ internal class LiveVoiceRecorder(
           capture = LivePcmCapture(
             object : PcmCaptureSource {
               override val capacityBytes = capacity
+
               override fun start() {
                 recorder.startRecording()
                 check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                   "The microphone could not start."
                 }
               }
+
               override suspend fun read(buffer: ByteArray, blocking: Boolean) = recorder.read(
                 buffer,
                 0,
                 buffer.size,
                 if (blocking) AudioRecord.READ_BLOCKING else AudioRecord.READ_NON_BLOCKING
               )
+
               override fun stop() {
                 if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
               }
+
               override fun release() {
                 try {
                   recorder.release()
@@ -151,7 +135,7 @@ internal class LiveVoiceRecorder(
     }
   }
 
-  fun record(seconds: Double, previewOnly: Boolean = false) {
+  fun record(seconds: Double = Double.POSITIVE_INFINITY, previewOnly: Boolean = false) {
     val recording = requireNotNull(capture) { "The microphone is not prepared." }
     recording.start(scope, seconds, previewOnly) { error ->
       emit(
@@ -168,16 +152,91 @@ internal class LiveVoiceRecorder(
   }
 
   suspend fun stop() {
-    val recording = capture
-    val output = pipe
+    val (recording, output, recordingUri) = synchronized(this) {
+      Triple(capture, pipe, uri)
+    }
+    var stopSucceeded = false
     try {
       val selection = synchronized(this) { inputSelection }
       selection?.cancel()
       selection?.join()
       recording?.stop()
+      stopSucceeded = true
     } finally {
       // Recognition can start after Stop and still needs the captured PCM pipe.
-      if (recording?.hasStarted != true) output?.close()
+      if (shouldClosePipeOnStop(recording, recordingUri, stopSucceeded)) {
+        recording?.discardOutput()
+        if (!stopSucceeded || recording?.hasStarted != true) {
+          recording?.abort()
+        }
+        output?.close()
+      }
+    }
+  }
+
+  private fun detachOrAbortPreviousLocked(): List<Pair<LivePcmCapture?, PcmPipe?>> {
+    check(capture?.isRecording != true) { "Another voice recording is active." }
+    val previousCapture = capture
+    val previousPipe = pipe
+    val previousUri = uri
+    capture = null
+    pipe = null
+    audio = null
+    inputCanceled = false
+    val toAbort = mutableListOf<Pair<LivePcmCapture?, PcmPipe?>>()
+    val completed = previousUri != null && completedInferences.remove(previousUri)
+    if (
+      previousCapture != null &&
+      previousPipe != null &&
+      previousUri != null &&
+      previousCapture.hasStarted &&
+      !previousCapture.isPreviewOnly &&
+      !previousCapture.isOutputDiscarded &&
+      !completed
+    ) {
+      if (detachedCaptures.containsKey(previousUri)) {
+        toAbort.add(previousCapture to previousPipe)
+      } else {
+        detachedCaptures[previousUri] = previousCapture to previousPipe
+      }
+    } else if (previousCapture != null || previousPipe != null) {
+      toAbort.add(previousCapture to previousPipe)
+    }
+    pruneDetachedCapturesLocked(toAbort)
+    return toAbort
+  }
+
+  private fun pruneDetachedCapturesLocked(toAbort: MutableList<Pair<LivePcmCapture?, PcmPipe?>>) {
+    val iterator = detachedCaptures.entries.iterator()
+    while (iterator.hasNext()) {
+      val (entryUri, pair) = iterator.next()
+      if (pair.first.isOutputDiscarded && !startedInferences.contains(entryUri)) {
+        iterator.remove()
+        completedInferences.remove(entryUri)
+        toAbort.add(pair)
+      }
+    }
+    while (detachedCaptures.size > MAX_DETACHED_CAPTURES) {
+      val victimUri = detachedCaptures.keys.firstOrNull { !startedInferences.contains(it) }
+        ?: detachedCaptures.keys.first()
+      val evicted = detachedCaptures.remove(victimUri) ?: break
+      completedInferences.remove(victimUri)
+      toAbort.add(evicted)
+    }
+  }
+
+  private fun shouldClosePipeOnStop(
+    recording: LivePcmCapture?,
+    recordingUri: String?,
+    stopSucceeded: Boolean
+  ): Boolean = synchronized(this) {
+    when {
+      recording == null || !recording.hasStarted -> true
+      !stopSucceeded -> true
+      recording.isOutputDiscarded -> true
+      recordingUri != null && completedInferences.contains(recordingUri) -> true
+      recording.isPreviewOnly && (recordingUri == null || !startedInferences.contains(recordingUri)) -> true
+      else -> false
     }
   }
 

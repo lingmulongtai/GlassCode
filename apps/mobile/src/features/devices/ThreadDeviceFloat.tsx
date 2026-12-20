@@ -486,16 +486,16 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
             <Animated.View
               accessible={mode === "pip"}
               accessibilityLabel={
-                mode === "pip" ? gt("{device}, small window", { device: preview.name }) : undefined
+                mode === "pip" ? gt`${{ device: preview.name }}, small window` : undefined
               }
               accessibilityActions={
                 mode === "pip"
                   ? [
-                      { name: "maximize", label: gt("Show device full screen") },
-                      { name: "minimize", label: gt("Minimize to edge") },
-                      { name: "close", label: gt("Close small window") },
-                      { name: "larger", label: gt("Make small window larger") },
-                      { name: "smaller", label: gt("Make small window smaller") },
+                      { name: "maximize", label: gt`Show device full screen` },
+                      { name: "minimize", label: gt`Minimize to edge` },
+                      { name: "close", label: gt`Close small window` },
+                      { name: "larger", label: gt`Make small window larger` },
+                      { name: "smaller", label: gt`Make small window smaller` },
                     ]
                   : undefined
               }

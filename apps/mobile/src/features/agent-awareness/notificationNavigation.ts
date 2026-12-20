@@ -1,9 +1,8 @@
 import { AsyncResult } from "effect/reactivity";
 import * as Notifications from "expo-notifications";
 
-import { appAtomRegistry } from "../../state/atom-registry";
-import { mobilePreferencesAtom } from "../../state/preferences";
-
+import { whenRootNavigationReady } from "../../lib/rootNavigation";
+import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { setAndroidThreadOnScreen } from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import { routeAgentNotificationResponseOnce, threadDeepLinkOnScreen } from "./notificationPayload";
@@ -42,16 +41,24 @@ export function setAgentNotificationPathname(pathname: string): void {
  * notification's deep link through `navigate`.
  */
 export function installAgentNotificationNavigation(navigate: (href: string) => void): () => void {
+  let disposed = false;
   const handledResponseIds = new Set<string>();
   Notifications.setNotificationHandler({
-    handleNotification: (notification) => {
-      const prefs = appAtomRegistry.get(mobilePreferencesAtom);
-      const enabled = AsyncResult.isSuccess(prefs)
-        ? prefs.value.deviceNotificationsEnabled !== false
-        : true;
-      return Promise.resolve(
-        foregroundNotificationBehavior(notification, deepLinkOnScreen, enabled),
-      );
+    handleNotification: async (notification) => {
+      let enabled = true;
+      try {
+        const [{ appAtomRegistry }, { mobilePreferencesAtom }] = await Promise.all([
+          import("../../state/atom-registry"),
+          import("../../state/preferences"),
+        ]);
+        const prefs = appAtomRegistry.get(mobilePreferencesAtom);
+        if (AsyncResult.isSuccess(prefs)) {
+          enabled = prefs.value.deviceNotificationsEnabled !== false;
+        }
+      } catch {
+        // Fall back to enabled when the mobile preferences runtime is unavailable.
+      }
+      return foregroundNotificationBehavior(notification, deepLinkOnScreen, enabled);
     },
   });
 
@@ -61,11 +68,22 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
   const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
   void consumeLastAgentNotificationResponse({
     getLastResponse: () => Notifications.getLastNotificationResponseAsync(),
-    clearLastResponse: () => Notifications.clearLastNotificationResponseAsync(),
+    clearLastResponse: async () => {
+      await Notifications.clearLastNotificationResponseAsync();
+      if (disposed) return;
+      // Wait for root navigation readiness so Android's ReactContext has an attached currentActivity.
+      whenRootNavigationReady(() => {
+        if (disposed) return;
+        void consumeAndroidLaunchIntent("notification").catch((error: unknown) => {
+          console.warn("[notifications] failed to consume launch notification intent", error);
+        });
+      });
+    },
     handleResponse,
   });
 
   return () => {
+    disposed = true;
     subscription.remove();
     Notifications.setNotificationHandler(null);
   };

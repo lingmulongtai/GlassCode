@@ -71,7 +71,12 @@ describe("mobileThemeRuntime", () => {
 
     expect(operations[0]).toMatchObject({
       kind: "update-text-variables",
-      variables: { "--font-sans": "System", "--font-medium": "System", "--font-bold": "System" },
+      variables: {
+        "--font-sans": "System",
+        "--font-medium": "System",
+        "--t3-font-semibold": "System",
+        "--font-bold": "System",
+      },
     });
   });
 
@@ -97,6 +102,7 @@ describe("mobileThemeRuntime", () => {
       variables: {
         "--font-sans": "NewsreaderRoman-Regular",
         "--font-medium": "NewsreaderRoman-Medium",
+        "--t3-font-semibold": "NewsreaderRoman-Bold",
         "--font-bold": "NewsreaderRoman-Bold",
       },
     });
@@ -110,6 +116,7 @@ describe("mobileThemeRuntime", () => {
       variables: {
         "--font-sans": "ZenMaruGothic-Regular",
         "--font-medium": "ZenMaruGothic-Regular",
+        "--t3-font-semibold": "ZenMaruGothic-Bold",
         "--font-bold": "ZenMaruGothic-Bold",
       },
     });

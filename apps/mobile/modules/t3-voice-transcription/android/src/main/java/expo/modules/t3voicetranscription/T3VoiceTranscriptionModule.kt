@@ -21,6 +21,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,21 +38,27 @@ class T3VoiceTranscriptionModule : Module() {
   private val activeModelFilenames = ConcurrentHashMap<String, String>()
   private var modelStore: OnDeviceModelStore? = null
   private var onDeviceEngine: OnDeviceSpeechEngine? = null
+  @Volatile private var destroyed = false
 
   private val onVoiceNotificationAction: (String) -> Unit = { action ->
-    runCatching {
-      sendEvent("onVoiceNotificationAction", mapOf("action" to action))
+    if (!destroyed) {
+      runCatching {
+        sendEvent("onVoiceNotificationAction", mapOf("action" to action))
+      }
     }
   }
 
   private val onCancelModelDownloadFromNotification: (String?) -> Unit = { modelId ->
-    scope.launch {
-      if (modelId != null) {
-        getModelStore().cancelDownloadAndDeletePartial(modelId, activeModelFilenames[modelId])
-      } else {
-        val snapshot = activeModelFilenames.entries.toList()
-        for ((id, filename) in snapshot) {
-          getModelStore().cancelDownloadAndDeletePartial(id, filename)
+    if (!destroyed) {
+      scope.launch {
+        if (destroyed) return@launch
+        if (modelId != null) {
+          getModelStore().cancelDownloadAndDeletePartial(modelId, activeModelFilenames[modelId])
+        } else {
+          val snapshot = activeModelFilenames.entries.toList()
+          for ((id, filename) in snapshot) {
+            getModelStore().cancelDownloadAndDeletePartial(id, filename)
+          }
         }
       }
     }
@@ -200,6 +207,7 @@ class T3VoiceTranscriptionModule : Module() {
         sha256: String,
         promise: Promise
       ->
+      if (destroyed) return@AsyncFunction
       val context = requireContext().applicationContext
       val modelName = displayNameForModel(modelId)
       if (activeModelFilenames.putIfAbsent(modelId, filename) != null) {
@@ -212,91 +220,33 @@ class T3VoiceTranscriptionModule : Module() {
           subtitle = "0%",
         )
         scope.launch {
+          if (destroyed) {
+            activeModelFilenames.remove(modelId, filename)
+            return@launch
+          }
+          val spec = LocalModelSpec(
+            id = modelId,
+            url = url,
+            filename = filename,
+            size = size.toLong(),
+            sha256 = sha256
+          )
           val outcome = runCatching {
-            val spec = LocalModelSpec(
-              id = modelId,
-              url = url,
-              filename = filename,
-              size = size.toLong(),
-              sha256 = sha256
-            )
             getModelStore().download(spec, scope) { state, downloaded, total ->
-              sendEvent(
-                "onLocalModelDownloadProgress",
-                mapOf(
-                  "modelId" to modelId,
-                  "state" to state,
-                  "downloaded" to downloaded.toDouble(),
-                  "total" to total.toDouble()
-                )
-              )
-              when (state) {
-                LocalModelState.DOWNLOADING.wire -> {
-                  val percent = if (total > 0L) {
-                    ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                  } else {
-                    0
-                  }
-                  VoiceDictationForegroundService.updateModelDownload(
-                    context = context,
-                    modelId = modelId,
-                    progressPercent = percent,
-                    indeterminate = total <= 0L,
-                    subtitle = "$percent%",
-                  )
-                }
-                LocalModelState.VERIFYING.wire -> {
-                  VoiceDictationForegroundService.updateModelDownload(
-                    context = context,
-                    modelId = modelId,
-                    progressPercent = 100,
-                    indeterminate = true,
-                    subtitle = "Verifying…",
-                    force = true,
-                  )
-                }
-              }
+              handleModelDownloadProgress(context, modelId, state, downloaded, total)
             }
-            null
+            Unit
           }
           activeModelFilenames.remove(modelId, filename)
-          outcome.fold(
-            onSuccess = {
-              VoiceDictationForegroundService.finishModelDownload(
-                context = context,
-                modelId = modelId,
-                postCompletionWhenBackgrounded = true,
-                completionTitle = "Speech model ready",
-                completionBody = "$modelName is ready for offline dictation.",
-              )
-              promise.resolve(null)
-            },
-            onFailure = { error ->
-              val code = voiceTranscriptionErrorCode(error, "download-failed")
-              val cancelled = code == "cancelled"
-              if (cancelled) {
-                runCatching {
-                  sendEvent(
-                    "onLocalModelDownloadProgress",
-                    mapOf(
-                      "modelId" to modelId,
-                      "state" to LocalModelState.DOWNLOADABLE.wire,
-                      "downloaded" to 0.0,
-                      "total" to size
-                    )
-                  )
-                }
-              }
-              VoiceDictationForegroundService.finishModelDownload(
-                context = context,
-                modelId = modelId,
-                postCompletionWhenBackgrounded = !cancelled,
-                completionTitle = "Speech model download failed",
-                completionBody = "Open GlassCode to retry downloading $modelName.",
-              )
-              promise.reject(code, error.message, error)
-            }
-          )
+          val failure = outcome.exceptionOrNull()
+          if (destroyed) {
+            if (failure is CancellationException) throw failure
+            return@launch
+          }
+          if (failure is CancellationException && !isActive) {
+            throw failure
+          }
+          finishLocalModelDownload(context, spec, outcome, promise)
         }
       }
     }
@@ -503,6 +453,7 @@ class T3VoiceTranscriptionModule : Module() {
     }
 
     OnDestroy {
+      destroyed = true
       VoiceDictationForegroundService.clearListeners(
         onVoiceAction = onVoiceNotificationAction,
         onCancelModelDownload = onCancelModelDownloadFromNotification,
@@ -529,17 +480,104 @@ class T3VoiceTranscriptionModule : Module() {
     }
   }
 
+  private fun handleModelDownloadProgress(
+    context: Context,
+    modelId: String,
+    state: String,
+    downloaded: Long,
+    total: Long
+  ) {
+    if (destroyed) return
+    sendEvent(
+      "onLocalModelDownloadProgress",
+      mapOf(
+        "modelId" to modelId,
+        "state" to state,
+        "downloaded" to downloaded.toDouble(),
+        "total" to total.toDouble()
+      )
+    )
+    when (state) {
+      LocalModelState.DOWNLOADING.wire -> {
+        val percent = if (total > 0L) {
+          ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+        } else {
+          0
+        }
+        VoiceDictationForegroundService.updateModelDownload(
+          context = context,
+          modelId = modelId,
+          progressPercent = percent,
+          indeterminate = total <= 0L,
+          subtitle = "$percent%",
+        )
+      }
+      LocalModelState.VERIFYING.wire -> {
+        VoiceDictationForegroundService.updateModelDownload(
+          context = context,
+          modelId = modelId,
+          progressPercent = 100,
+          indeterminate = true,
+          subtitle = "Verifying…",
+          force = true,
+        )
+      }
+    }
+  }
+
+  private fun finishLocalModelDownload(
+    context: Context,
+    spec: LocalModelSpec,
+    outcome: Result<Unit>,
+    promise: Promise
+  ) {
+    if (destroyed) return
+    val modelName = displayNameForModel(spec.id)
+    outcome.fold(
+      onSuccess = {
+        VoiceDictationForegroundService.finishModelDownload(
+          context = context,
+          modelId = spec.id,
+          postCompletionWhenBackgrounded = true,
+          completionTitle = "Speech model ready",
+          completionBody = "$modelName is ready for offline dictation.",
+        )
+        promise.resolve(null)
+      },
+      onFailure = { error ->
+        val code = voiceTranscriptionErrorCode(error, "download-failed")
+        val cancelled = code == "cancelled"
+        if (cancelled) {
+          runCatching {
+            sendEvent(
+              "onLocalModelDownloadProgress",
+              mapOf(
+                "modelId" to spec.id,
+                "state" to LocalModelState.DOWNLOADABLE.wire,
+                "downloaded" to 0.0,
+                "total" to spec.size.toDouble()
+              )
+            )
+          }
+        }
+        VoiceDictationForegroundService.finishModelDownload(
+          context = context,
+          modelId = spec.id,
+          postCompletionWhenBackgrounded = !cancelled,
+          completionTitle = "Speech model download failed",
+          completionBody = "Open GlassCode to retry downloading $modelName.",
+        )
+        promise.reject(code, error.message, error)
+      }
+    )
+  }
+
   private fun ModuleDefinitionBuilder.defineDecodeRecording() {
     AsyncFunction("decodeRecording").Coroutine { uri: String ->
       val context = requireNotNull(appContext.reactContext)
       withContext(Dispatchers.IO) {
         require(android.net.Uri.parse(uri).scheme == "file") { "Expected a local recording." }
-        withRecordedPcm(context, uri) { pcm ->
-          requireCompleteAudio(pcm.length() <= 16000L * 2 * 3601) {
-            "Recording exceeds sixty minutes."
-          }
-          pcm.readBytes()
-        }
+        withRecordedPcm(context, uri) { pcm -> pcm.readBytes() }
       }
     }
   }
@@ -556,8 +594,16 @@ class T3VoiceTranscriptionModule : Module() {
       AsyncFunction("prepareToRecordAsync") Coroutine { recorder: LiveVoiceRecorder ->
         withContext(Dispatchers.IO) { recorder.prepare() }
       }
-      Function("record") { recorder: LiveVoiceRecorder, options: Map<String, Double> ->
-        recorder.record(options["forDuration"] ?: 300.0, (options["previewOnly"] ?: 0.0) > 0.0)
+      Function("record") { recorder: LiveVoiceRecorder, options: Map<String, Any?>? ->
+        val duration = (options?.get("forDuration") as? Number)?.toDouble()
+          ?.takeIf { it.isFinite() && it > 0.0 }
+          ?: Double.POSITIVE_INFINITY
+        val previewOnly = when (val raw = options?.get("previewOnly")) {
+          is Boolean -> raw
+          is Number -> raw.toDouble() > 0.0
+          else -> false
+        }
+        recorder.record(duration, previewOnly)
       }
       AsyncFunction("stop") Coroutine { recorder: LiveVoiceRecorder -> recorder.stop() }
       Function("getStatus") { recorder: LiveVoiceRecorder -> recorder.status() }

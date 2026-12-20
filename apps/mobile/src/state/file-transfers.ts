@@ -29,7 +29,7 @@ function notifySuccessHaptic(): void {
     .catch(() => {});
 }
 
-export type FileTransferKind = "saving" | "sharing" | "saving-image";
+export type FileTransferKind = "saving" | "sharing" | "saving-image" | "saving-video";
 export type FileTransferPhase = "running" | "saved" | "failed";
 
 export interface FileTransferEntry {
@@ -547,7 +547,7 @@ export function startSaveWorkspaceOrAttachmentToDownloads(
     finishNativeBackgroundLease(
       transferId,
       "saved",
-      m(msg("Saved to Downloads: {name}", { name: finalName })),
+      m(msg`Saved to Downloads: ${{ name: finalName }}`),
       null,
     );
   })().finally(() => {
@@ -714,7 +714,7 @@ export function startShareFile(input: StartShareFileInput): Promise<void> {
       finishNativeBackgroundLease(
         transferId,
         "saved",
-        m(msg("Saved to Downloads: {name}", { name: finalName })),
+        m(msg`Saved to Downloads: ${{ name: finalName }}`),
         null,
       );
       return;
@@ -741,19 +741,27 @@ export function startShareFile(input: StartShareFileInput): Promise<void> {
   return task;
 }
 
-export interface StartSaveImageToLibraryInput {
+export interface StartSaveMediaToLibraryInput {
   readonly fileKey: string;
   readonly fileName: string;
   readonly mimeType: string;
+  readonly mediaKind?: "image" | "video";
   readonly loadLocalFile: (
     signal: AbortSignal,
     transferId: string,
     onProgress: (progress: FileDownloadProgress) => void,
   ) => Promise<{ readonly uri: string; readonly dispose: () => void } | null>;
+  readonly onSaved?: () => void;
 }
 
-export function startSaveImageToLibrary(input: StartSaveImageToLibraryInput): Promise<void> {
-  const existing = runningTransferForKey(input.fileKey, "saving-image");
+export type StartSaveImageToLibraryInput = StartSaveMediaToLibraryInput;
+
+export function startSaveMediaToLibrary(input: StartSaveMediaToLibraryInput): Promise<void> {
+  const mediaKind =
+    input.mediaKind ??
+    (input.mimeType.trim().toLowerCase().startsWith("video/") ? "video" : "image");
+  const transferKind: FileTransferKind = mediaKind === "video" ? "saving-video" : "saving-image";
+  const existing = runningTransferForKey(input.fileKey, transferKind);
   if (existing) {
     return inFlightTasks.get(existing.id) ?? Promise.resolve();
   }
@@ -768,13 +776,17 @@ export function startSaveImageToLibrary(input: StartSaveImageToLibraryInput): Pr
     fileKey: input.fileKey,
     fileName: input.fileName,
     mimeType: input.mimeType,
-    kind: "saving-image",
+    kind: transferKind,
     phase: "running",
     progress: null,
     startedAt: Date.now(),
   });
 
-  beginNativeBackgroundLease(transferId, input.fileName, m(msg("Saving image…")));
+  beginNativeBackgroundLease(
+    transferId,
+    input.fileName,
+    mediaKind === "video" ? m(msg("Saving video…")) : m(msg("Saving image…")),
+  );
 
   const task = (async () => {
     const result = await settlePromise(async (): Promise<boolean> => {
@@ -786,8 +798,8 @@ export function startSaveImageToLibrary(input: StartSaveImageToLibraryInput): Pr
       if (!file) return false;
       try {
         if (controller.signal.aborted) return false;
-        const { saveImageToLibrary } = await import("../lib/saveImageToLibrary");
-        await saveImageToLibrary(file.uri, input.mimeType, input.fileName);
+        const { saveToMediaLibrary } = await import("../lib/saveToMediaLibrary");
+        await saveToMediaLibrary(file.uri, input.mimeType, input.fileName);
         return !controller.signal.aborted;
       } finally {
         file.dispose();
@@ -807,7 +819,12 @@ export function startSaveImageToLibrary(input: StartSaveImageToLibraryInput): Pr
         progress: null,
         error: errorMsg,
       });
-      finishNativeBackgroundLease(transferId, "failed", m(msg("Could not save image")), errorMsg);
+      finishNativeBackgroundLease(
+        transferId,
+        "failed",
+        mediaKind === "video" ? m(msg("Could not save video")) : m(msg("Could not save image")),
+        errorMsg,
+      );
       return;
     }
 
@@ -827,9 +844,12 @@ export function startSaveImageToLibrary(input: StartSaveImageToLibraryInput): Pr
     finishNativeBackgroundLease(
       transferId,
       "completed",
-      m(msg("Saved image: {name}", { name: input.fileName })),
+      mediaKind === "video"
+        ? m(msg`Saved video: ${{ name: input.fileName }}`)
+        : m(msg`Saved image: ${{ name: input.fileName }}`),
       null,
     );
+    input.onSaved?.();
   })().finally(() => {
     inFlightTasks.delete(transferId);
   });
@@ -837,6 +857,8 @@ export function startSaveImageToLibrary(input: StartSaveImageToLibraryInput): Pr
   inFlightTasks.set(transferId, task);
   return task;
 }
+
+export const startSaveImageToLibrary = startSaveMediaToLibrary;
 
 export function resetFileTransfersForTest(): void {
   for (const controller of controllers.values()) {

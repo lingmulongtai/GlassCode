@@ -257,11 +257,11 @@ export function DeviceFloatPipControls(props: DeviceFloatPipControlsProps) {
   const isError = props.streamState.status === "error";
   const showNextButton = props.deviceCount > 1 && props.onNextDevice !== undefined;
 
-  const closeLabel = props.closeLabel ?? gt("Close small window");
-  const maximizeLabel = props.maximizeLabel ?? gt("Show device full screen");
-  const stashLabel = props.stashLabel ?? gt("Minimize to edge");
-  const nextLabel = props.nextLabel ?? gt("Next device");
-  const retryLabel = props.retryLabel ?? gt("Reconnect");
+  const closeLabel = props.closeLabel ?? gt`Close small window`;
+  const maximizeLabel = props.maximizeLabel ?? gt`Show device full screen`;
+  const stashLabel = props.stashLabel ?? gt`Minimize to edge`;
+  const nextLabel = props.nextLabel ?? gt`Next device`;
+  const retryLabel = props.retryLabel ?? gt`Reconnect`;
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -298,7 +298,7 @@ export function DeviceFloatPipControls(props: DeviceFloatPipControlsProps) {
             numberOfLines={2}
             className="text-center font-t3-medium text-3xs text-foreground-muted"
           >
-            {props.streamState.error ?? gt("Stream unavailable")}
+            {props.streamState.error ?? gt`Stream unavailable`}
           </AppText>
           <PipActionButton
             icon="arrow.clockwise"
@@ -517,7 +517,7 @@ export function DeviceFloatStashTab(props: DeviceFloatStashTabProps) {
           accessibilityRole="button"
           accessibilityLabel={
             props.accessibilityLabel ??
-            gt("Show {device} small window", { device: props.deviceName })
+            gt`Show ${{ device: props.deviceName }} small window`
           }
           onPress={props.onUnstash}
           style={{

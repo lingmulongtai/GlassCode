@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
 
 export const NOTIFICATION_SOUND_IDS = [
   "default",
@@ -21,7 +21,7 @@ export type NotificationSoundId = (typeof NOTIFICATION_SOUND_IDS)[number];
 
 export type NotificationSoundCategory = "cool" | "cute" | "fun" | "standard";
 
-type MessageDescriptor = string;
+type MessageDescriptor = string | Msg;
 
 export interface NotificationSoundOption {
   readonly id: NotificationSoundId;
@@ -43,7 +43,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: null,
     soundFileName: null,
     durationMs: null,
-    label: msg("System default", { $context: "notification sound setting" }),
+    label: msg({ context: "notification sound setting" })`System default`,
     description: msg("Follows Android's default notification chime."),
   },
   {
@@ -52,7 +52,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_glass_prism",
     soundFileName: "gc_notif_glass_prism.ogg",
     durationMs: 570,
-    label: msg("Glass Prism", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Glass Prism`,
     description: msg("Crystalline FM shimmer inspired by Liquid Glass."),
   },
   {
@@ -61,7 +61,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_obsidian_sonar",
     soundFileName: "gc_notif_obsidian_sonar.ogg",
     durationMs: 880,
-    label: msg("Obsidian Sonar", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Obsidian Sonar`,
     description: msg("Deep metallic ping with a subtle harmonic echo."),
   },
   {
@@ -70,7 +70,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_neon_pulse",
     soundFileName: "gc_notif_neon_pulse.ogg",
     durationMs: 620,
-    label: msg("Neon Pulse", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Neon Pulse`,
     description: msg("Crisp cyberpunk synth pluck arpeggio."),
   },
   {
@@ -79,7 +79,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_aurora_chord",
     soundFileName: "gc_notif_aurora_chord.ogg",
     durationMs: 1360,
-    label: msg("Aurora Chord", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Aurora Chord`,
     description: msg("Lush rising Maj9 glass harp chord progression."),
   },
   {
@@ -88,7 +88,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_cyber_lock",
     soundFileName: "gc_notif_cyber_lock.ogg",
     durationMs: 480,
-    label: msg("Cyber Lock", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Cyber Lock`,
     description: msg("Tight tactical HUD lock click with a bright confirm tone."),
   },
   {
@@ -97,7 +97,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_velvet_horizon",
     soundFileName: "gc_notif_velvet_horizon.ogg",
     durationMs: 1200,
-    label: msg("Velvet Horizon", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Velvet Horizon`,
     description: msg("Smooth electric piano cadence with a glass overtone."),
   },
   {
@@ -106,7 +106,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_pastel_pop",
     soundFileName: "gc_notif_pastel_pop.ogg",
     durationMs: 460,
-    label: msg("Pastel Pop", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Pastel Pop`,
     description: msg("Bouncy marimba bubble double-hop."),
   },
   {
@@ -115,7 +115,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_kirakira_box",
     soundFileName: "gc_notif_kirakira_box.ogg",
     durationMs: 1240,
-    label: msg("Sparkle Music Box", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Sparkle Music Box`,
     description: msg("Playful sparkling celesta music-box phrase."),
   },
   {
@@ -124,7 +124,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_pixel_levelup",
     soundFileName: "gc_notif_pixel_levelup.ogg",
     durationMs: 1080,
-    label: msg("Pixel Level Up", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Pixel Level Up`,
     description: msg("Retro 8-bit chiptune fanfare for finished runs."),
   },
   {
@@ -133,7 +133,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_warp_beam",
     soundFileName: "gc_notif_warp_beam.ogg",
     durationMs: 780,
-    label: msg("Warp Beam", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Warp Beam`,
     description: msg("Quirky sci-fi teleport sweep and landing chime."),
   },
   {
@@ -142,7 +142,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_spring_coin",
     soundFileName: "gc_notif_spring_coin.ogg",
     durationMs: 540,
-    label: msg("Arcade Coin", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Arcade Coin`,
     description: msg("Snappy retro arcade double ping."),
   },
   {
@@ -151,7 +151,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_clean_chime",
     soundFileName: "gc_notif_clean_chime.ogg",
     durationMs: 520,
-    label: msg("Clean Chime", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Clean Chime`,
     description: msg("Minimalist, distraction-free two-note alert."),
   },
   {
@@ -160,7 +160,7 @@ export const NOTIFICATION_SOUNDS: ReadonlyArray<NotificationSoundOption> = [
     rawResourceName: "gc_notif_soft_bell",
     soundFileName: "gc_notif_soft_bell.ogg",
     durationMs: 960,
-    label: msg("Soft Bell", { $context: "notification sound name" }),
+    label: msg({ context: "notification sound name" })`Soft Bell`,
     description: msg("Warm classic desk bell with gentle decay."),
   },
 ];

@@ -2,7 +2,7 @@ import { isZipError } from "@t3tools/client-runtime/zip/error";
 import { officePreviewUrl, type OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { fetch } from "expo/fetch";
 import { Directory, File, Paths } from "expo-file-system";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { WebView } from "react-native-webview";
@@ -280,16 +280,13 @@ function PptxSlideCard(props: {
         <View className="flex-row items-center justify-between gap-2">
           <View className="rounded-full bg-subtle px-2.5 py-0.5">
             <Text className="text-[11px] font-t3-semibold tabular-nums text-foreground-muted">
-              {gt("Slide {number} of {total}", {
-                number: String(slide.number),
-                total: String(props.totalSlides),
-              })}
+              {gt`Slide ${{ number: String(slide.number) }} of ${{ total: String(props.totalSlides) }}`}
             </Text>
           </View>
           {slide.hidden ? (
             <View className="rounded-full bg-subtle px-2 py-0.5">
               <Text className="text-[11px] font-t3-medium text-foreground-muted">
-                {gt("Hidden")}
+                {gt`Hidden`}
               </Text>
             </View>
           ) : null}
@@ -362,7 +359,7 @@ function PptxSlideCard(props: {
 
         {!hasBody ? (
           <View className="flex-1 items-center justify-center py-6">
-            <Text className="text-xs text-foreground-muted">{gt("No text on this slide")}</Text>
+            <Text className="text-xs text-foreground-muted">{gt`No text on this slide`}</Text>
           </View>
         ) : null}
       </View>
@@ -383,7 +380,7 @@ function PptxSlideCard(props: {
                 type="monochrome"
               />
               <Text className="text-xs font-t3-medium text-foreground-muted">
-                {gt("Speaker notes")}
+                {gt`Speaker notes`}
               </Text>
             </View>
             <SymbolView
@@ -602,7 +599,7 @@ function PptxDeckLoader(props: {
         style={topInset > 0 ? { paddingTop: topInset } : undefined}
       >
         <FileDownloadProgressCard
-          title={gt("Downloading presentation…")}
+          title={gt`Downloading presentation…`}
           fileName={props.name}
           progress={state.progress}
           onCancel={handleCancelDownload}
@@ -622,7 +619,7 @@ function PptxDeckLoader(props: {
         className="flex-1 bg-sheet android:bg-transparent"
         style={topInset > 0 ? { paddingTop: topInset } : undefined}
       >
-        <FilePreviewLoading message={gt("Reading slides…")} />
+        <FilePreviewLoading message={gt`Reading slides…`} />
       </View>
     );
   }
@@ -630,16 +627,12 @@ function PptxDeckLoader(props: {
   if (state.status === "error") {
     const detail =
       state.code === "encrypted"
-        ? gt("Password-protected presentations must be opened in another app.")
+        ? gt`Password-protected presentations must be opened in another app.`
         : state.code === "too-large"
-          ? gt(
-              "This presentation is too large for in-app preview. Open it in another app or save it to Downloads.",
-            )
+          ? gt`This presentation is too large for in-app preview. Open it in another app or save it to Downloads.`
           : state.code === "cancelled"
-            ? gt("Download cancelled.")
-            : gt(
-                "This presentation could not be rendered here. Open it in another app or save it.",
-              );
+            ? gt`Download cancelled.`
+            : gt`This presentation could not be rendered here. Open it in another app or save it.`;
     return (
       <View
         className="flex-1 items-center justify-center bg-sheet px-6 android:bg-transparent"
@@ -654,7 +647,7 @@ function PptxDeckLoader(props: {
                 <Button
                   tone="primary"
                   size="compact"
-                  label={gt("Open in another app")}
+                  label={gt`Open in another app`}
                   icon="arrow.up.right"
                   onPress={props.onOpenExternal}
                 />
@@ -663,7 +656,7 @@ function PptxDeckLoader(props: {
                 <Button
                   tone={props.onOpenExternal ? "secondary" : "primary"}
                   size="compact"
-                  label={gt("Save to Downloads")}
+                  label={gt`Save to Downloads`}
                   icon="arrow.down.to.line"
                   loading={props.saving}
                   onPress={props.onSave}
@@ -673,7 +666,7 @@ function PptxDeckLoader(props: {
                 <Button
                   tone={props.onOpenExternal || props.onSave ? "secondary" : "primary"}
                   size="compact"
-                  label={props.onSave ? gt("Share") : gt("Save or share")}
+                  label={props.onSave ? gt`Share` : gt`Save or share`}
                   icon="square.and.arrow.up"
                   loading={props.sharing}
                   onPress={props.onShare}
@@ -683,7 +676,7 @@ function PptxDeckLoader(props: {
                 <Button
                   tone="secondary"
                   size="compact"
-                  label={gt("Try again")}
+                  label={gt`Try again`}
                   onPress={props.onRetry}
                 />
               ) : null}
@@ -711,13 +704,17 @@ function PptxDeckLoader(props: {
         />
         <View className="min-w-0">
           <Text className="text-xs font-t3-semibold tabular-nums text-foreground">
-            {gt("{count, plural, one {{count} slide} other {{count} slides}}", {
-              count: deck.totalSlideCount,
-            })}
+            {gt`${plural(
+              { count: deck.totalSlideCount },
+              {
+                one: part`${{ count: deck.totalSlideCount }} slide`,
+                other: part`${{ count: deck.totalSlideCount }} slides`,
+              },
+            )}`}
           </Text>
           {deck.truncatedSlides ? (
             <Text className="text-[11px] text-foreground-muted">
-              {gt("Showing first {count}", { count: String(deck.slides.length) })}
+              {gt`Showing first ${{ count: String(deck.slides.length) }}`}
             </Text>
           ) : null}
         </View>
@@ -729,8 +726,8 @@ function PptxDeckLoader(props: {
             accessibilityRole="button"
             accessibilityLabel={
               browseMode === "vertical"
-                ? gt("Switch to horizontal slide carousel")
-                : gt("Switch to vertical slide list")
+                ? gt`Switch to horizontal slide carousel`
+                : gt`Switch to vertical slide list`
             }
             onPress={() =>
               setBrowseMode((current) => (current === "vertical" ? "horizontal" : "vertical"))
@@ -747,14 +744,14 @@ function PptxDeckLoader(props: {
         ) : null}
         {props.onOpenExternal ? (
           <CompactActionPill
-            label={gt("Open")}
+            label={gt`Open`}
             icon="arrow.up.right"
             onPress={props.onOpenExternal}
           />
         ) : null}
         {props.onSave ? (
           <CompactActionPill
-            label={gt("Save", { $context: "verb, saves file to Downloads" })}
+            label={gt({ context: "verb, saves file to Downloads" })`Save`}
             icon="arrow.down.to.line"
             disabled={props.saving}
             onPress={props.onSave}
@@ -762,7 +759,7 @@ function PptxDeckLoader(props: {
         ) : null}
         {props.onShare ? (
           <CompactActionPill
-            label={gt("Share")}
+            label={gt`Share`}
             icon="square.and.arrow.up"
             disabled={props.sharing}
             onPress={props.onShare}
@@ -878,12 +875,7 @@ function OfficeUnavailableFallback(props: {
         textRole="footnote"
         className="font-sans leading-relaxed text-foreground-muted android:text-foreground-secondary"
       >
-        {gt(
-          "In-app preview for {format} is unavailable on this server. Open it in another app or save it.",
-          {
-            format: formatLabel,
-          },
-        )}
+        {gt`In-app preview for ${{ format: formatLabel }} is unavailable on this server. Open it in another app or save it.`}
       </Text>
       {props.onOpenExternal || props.onSave || props.onShare || props.onRetry ? (
         <View className="mt-1 flex-row flex-wrap gap-2.5">
@@ -891,7 +883,7 @@ function OfficeUnavailableFallback(props: {
             <Button
               tone="primary"
               size="compact"
-              label={gt("Open in another app")}
+              label={gt`Open in another app`}
               icon="arrow.up.right"
               onPress={props.onOpenExternal}
             />
@@ -900,7 +892,7 @@ function OfficeUnavailableFallback(props: {
             <Button
               tone={props.onOpenExternal ? "secondary" : "primary"}
               size="compact"
-              label={gt("Save to Downloads")}
+              label={gt`Save to Downloads`}
               icon="arrow.down.to.line"
               loading={props.saving}
               onPress={props.onSave}
@@ -910,7 +902,7 @@ function OfficeUnavailableFallback(props: {
             <Button
               tone={props.onOpenExternal || props.onSave ? "secondary" : "primary"}
               size="compact"
-              label={props.onSave ? gt("Share") : gt("Save or share")}
+              label={props.onSave ? gt`Share` : gt`Save or share`}
               icon="square.and.arrow.up"
               loading={props.sharing}
               onPress={props.onShare}
@@ -920,7 +912,7 @@ function OfficeUnavailableFallback(props: {
             <Button
               tone="secondary"
               size="compact"
-              label={gt("Try again")}
+              label={gt`Try again`}
               onPress={props.onRetry}
             />
           ) : null}
@@ -972,7 +964,7 @@ export function OfficeFilePreview(props: OfficeFilePreviewProps) {
         className="flex-1 bg-sheet android:bg-transparent"
         style={topInset > 0 ? { paddingTop: topInset } : undefined}
       >
-        <FilePreviewLoading message={gt("Loading file...")} />
+        <FilePreviewLoading message={gt`Loading file...`} />
       </View>
     );
   }
@@ -1066,7 +1058,7 @@ export function OfficeFilePreview(props: OfficeFilePreviewProps) {
           }
         }}
         startInLoadingState
-        renderLoading={() => <FilePreviewLoading message={gt("Loading file...")} />}
+        renderLoading={() => <FilePreviewLoading message={gt`Loading file...`} />}
         style={{ flex: 1, backgroundColor: "transparent" }}
       />
     </View>

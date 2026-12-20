@@ -5,14 +5,15 @@ import {
   clampFileAttachmentUploadBytes,
   formatAttachmentSize,
 } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { m } from "../../i18n/messages";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { nativeViewerErrorMessage } from "../../lib/attachmentDownload";
 import { isFileBackedComposerAttachment } from "../../lib/composerImages";
@@ -44,6 +45,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
   const environmentId = params.environmentId?.trim()
@@ -79,7 +81,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   };
   const { uri, resource } = document;
   // A file only the native viewer can show opens it as soon as the file resolves.
-  if (nativeViewer === "pending" && uri) {
+  if (nativeKind && (nativeViewer === "pending" || nativeViewer === null) && uri) {
     setNativeViewer("open");
     setNativeOpen(true);
   }
@@ -93,14 +95,14 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     return uri ? { ...base, uri } : null;
   })();
   const handleNativeOpenError = (error: unknown) => {
-    pendingNativeError.current = nativeViewerErrorMessage(error);
+    pendingNativeError.current = nativeViewerErrorMessage(error, messages);
   };
   const handleNativeClose = () => {
     setNativeOpen(false);
     const message = pendingNativeError.current;
     pendingNativeError.current = null;
     if (nativeViewer === null) {
-      if (message) Dialog.alert(m(msg("Could not open document")), message);
+      if (message) Dialog.alert(messages(msg("Could not open document")), message);
       return;
     }
     if (message) {
@@ -148,8 +150,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           id: "preview",
           title:
             renderedMode === "table"
-              ? gt("Table", { $context: "file view mode" })
-              : gt("Preview", { $context: "file view mode" }),
+              ? gt({ context: "file view mode" })`Table`
+              : gt({ context: "file view mode" })`Preview`,
           icon: renderedMode === "table" ? "tablecells" : "eye",
           inline: true,
           onPress: () => setRendered(true),
@@ -158,7 +160,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     renderedMode
       ? ({
           id: "source",
-          title: gt("Source", { $context: "file view mode, raw source text" }),
+          title: gt({ context: "file view mode, raw source text" })`Source`,
           icon: "doc.text",
           inline: true,
           onPress: () => setRendered(false),
@@ -167,7 +169,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     content && activeMode === "source"
       ? ({
           id: "word-wrap",
-          title: appearance.codeWordBreak ? gt("Disable word wrap") : gt("Enable word wrap"),
+          title: appearance.codeWordBreak ? gt`Disable word wrap` : gt`Enable word wrap`,
           icon: "text.alignleft",
           inline: false,
           onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
@@ -176,7 +178,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     content
       ? ({
           id: "copy",
-          title: content.truncated ? gt("Copy preview") : gt("Copy contents"),
+          title: content.truncated ? gt`Copy preview` : gt`Copy contents`,
           icon: "doc.on.doc",
           inline: false,
           onPress: () => copyTextWithHaptic(content.text),
@@ -185,7 +187,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     uri && directDownloadSupported
       ? ({
           id: "save-downloads",
-          title: saving ? gt("Saving to Downloads…") : gt("Save to Downloads"),
+          title: saving ? gt`Saving to Downloads…` : gt`Save to Downloads`,
           icon: "arrow.down.to.line",
           inline: false,
           onPress: () => void saveToDownloads(),
@@ -196,11 +198,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           id: "share",
           title: sharing
             ? directDownloadSupported
-              ? gt("Preparing share…")
-              : gt("Opening share sheet…")
+              ? gt`Preparing share…`
+              : gt`Opening share sheet…`
             : directDownloadSupported
-              ? gt("Share")
-              : gt("Save or share"),
+              ? gt`Share`
+              : gt`Save or share`,
           icon: "square.and.arrow.up",
           inline: false,
           onPress: () => void share(),
@@ -209,7 +211,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     uri
       ? ({
           id: "open-viewer",
-          title: gt("Open in file viewer"),
+          title: gt`Open in file viewer`,
           icon: "arrow.up.left.and.arrow.down.right",
           inline: false,
           onPress: openNativeViewer,
@@ -218,7 +220,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     draftKey
       ? ({
           id: "remove",
-          title: gt("Remove from draft"),
+          title: gt`Remove from draft`,
           icon: "trash",
           inline: false,
           destructive: true,
@@ -228,7 +230,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   ].filter((action) => action !== null);
   const selectedAction = activeMode === "source" ? "source" : "preview";
   const fileMenu: AppBarMenu = {
-    title: gt("File actions"),
+    title: gt`File actions`,
     icon: "ellipsis",
     items: [
       ...(renderedMode
@@ -262,11 +264,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const subtitle =
     sizeBytes > 0
       ? draftKey
-        ? gt("Draft attachment · {size}", { size: formatAttachmentSize(sizeBytes, messages) })
-        : gt("Attachment · {size}", { size: formatAttachmentSize(sizeBytes, messages) })
+        ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
+        : gt`Attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
       : draftKey
-        ? gt("Draft attachment")
-        : gt("Attachment");
+        ? gt`Draft attachment`
+        : gt`Attachment`;
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
 
@@ -306,7 +308,12 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
 
   return (
     <View className="flex-1 bg-sheet android:bg-transparent">
-      <AppBar title={params.name} subtitle={subtitle} onBack={handleBack} menus={[fileMenu]} />
+      <AppBar
+        title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
+        subtitle={subtitle}
+        onBack={handleBack}
+        menus={[fileMenu]}
+      />
       <ScreenContent>
         <AttachmentDocumentBody
           document={document}
