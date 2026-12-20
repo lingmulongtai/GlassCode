@@ -45,6 +45,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type RefObject,
@@ -1637,12 +1638,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
     return { ok: true, messageId: sent.value };
   };
-  // oxlint-disable-next-line react/refs -- async voice send callbacks read the latest composer send state when dictation finishes
-  voiceSendContextRef.current = {
-    isPastePending: nativePasteSubmit.isPending,
-    sendBlockedReason,
-    dispatchMountedSend,
-  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- async voice send callbacks read the latest composer send state when dictation finishes
+  useLayoutEffect(() => {
+    voiceSendContextRef.current = {
+      isPastePending: nativePasteSubmit.isPending,
+      sendBlockedReason,
+      dispatchMountedSend,
+    };
+  });
 
   // A pending sheet presentation or focus restore has no composer left to act on.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount

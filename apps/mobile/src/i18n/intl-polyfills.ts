@@ -29,6 +29,45 @@ try {
   // Native module unavailable in tests or early startup; English fallback stays loaded.
 }
 
+// Load CLDR plural data lazily on first Intl.PluralRules use so cold boot skips unused tables
+// while any direct Intl.PluralRules(locale) call still resolves non-English plural categories.
+const PolyfilledPluralRules = Intl.PluralRules;
+const ensurePluralRulesLocales = (locales?: Intl.LocalesArgument) => {
+  if (typeof locales === "string") {
+    ensurePluralRulesLocaleData(locales);
+  } else if (locales && typeof locales === "object") {
+    if (Symbol.iterator in locales) {
+      for (const locale of locales) ensurePluralRulesLocaleData(String(locale));
+    } else {
+      ensurePluralRulesLocaleData(String(locales));
+    }
+  }
+};
+Object.defineProperty(Intl, "PluralRules", {
+  value: new Proxy(PolyfilledPluralRules, {
+    construct(target, args: [Intl.LocalesArgument?, Intl.PluralRulesOptions?], newTarget) {
+      ensurePluralRulesLocales(args[0]);
+      return Reflect.construct(target, args, newTarget);
+    },
+    apply(target, thisArg, args: [Intl.LocalesArgument?, Intl.PluralRulesOptions?]) {
+      ensurePluralRulesLocales(args[0]);
+      return Reflect.apply(target, thisArg, args);
+    },
+    get(target, prop, receiver) {
+      if (prop === "supportedLocalesOf") {
+        return (locales: Intl.LocalesArgument, options?: Intl.PluralRulesOptions) => {
+          ensurePluralRulesLocales(locales);
+          return target.supportedLocalesOf(locales, options);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  }),
+  writable: true,
+  enumerable: false,
+  configurable: true,
+});
+
 // The plural polyfill runs decimal arithmetic on every select: the markdown view asks for 101
 // counts per message it mounts (~100 ms opening a long thread) and plural messages ask per render.
 // A category depends only on the rules' resolved options and the number.

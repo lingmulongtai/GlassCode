@@ -55,10 +55,6 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 24, bottom: 0, left: 0, right: 0 }),
 }));
 
-vi.mock("gt-react-native", () => ({
-  useGT: () => (text: string) => text,
-}));
-
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
   useWorkspacePaneState: () => ({

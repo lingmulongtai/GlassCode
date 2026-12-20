@@ -144,6 +144,15 @@ vi.mock("../../native/native-layout-metrics", () => ({ useNativeColumnLayoutMetr
 vi.mock("../../components/ui/useBarInset", () => ({
   useContentTopInset: () => 0,
   useContentBottomInset: () => 0,
+  useUnadjustedBottomInset: () => 0,
+}));
+vi.mock("../../components/ui/GlassHeaderOverlayContext", () => ({
+  useGlassHeaderTopInset: () => 0,
+}));
+vi.mock("../../components/ui/GlassSkeleton", () => ({ GlassListSkeleton: Nothing }));
+vi.mock("../../components/ui/GlassSurface", () => ({ GlassSurface: Children }));
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "dark" }),
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: <T,>(props: {

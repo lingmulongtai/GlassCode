@@ -85,7 +85,14 @@ describe("buildThreadTerminalMenu", () => {
 
     expect(menu).not.toBeNull();
     expect(menu!.items.map((section) => section.id)).toEqual(["terminals", "scripts"]);
-    expect(menuActionsFromAppBarItems(menu!.items).map((action) => action.id)).toEqual([
+    const actions = menuActionsFromAppBarItems(menu!.items);
+    expect(actions.map((action) => action.id)).toEqual(["terminals", "scripts"]);
+    expect(actions.every((action) => action.displayInline === true)).toBe(true);
+    expect(
+      actions.flatMap(
+        (action) => action.subactions?.map((subaction) => subaction.id) ?? [action.id],
+      ),
+    ).toEqual([
       `terminal-${DEFAULT_TERMINAL_ID}`,
       "terminal-new",
       "script-setup",
@@ -105,9 +112,13 @@ describe("buildThreadTerminalMenu", () => {
     });
 
     expect(menu).not.toBeNull();
-    expect(menuActionsFromAppBarItems(menu!.items).map((action) => action.id)).toEqual([
-      "terminal-new",
-      "script-none",
-    ]);
+    const actions = menuActionsFromAppBarItems(menu!.items);
+    expect(actions.map((action) => action.id)).toEqual(["terminals", "scripts"]);
+    expect(actions.every((action) => action.displayInline === true)).toBe(true);
+    expect(
+      actions.flatMap(
+        (action) => action.subactions?.map((subaction) => subaction.id) ?? [action.id],
+      ),
+    ).toEqual(["terminal-new", "script-none"]);
   });
 });

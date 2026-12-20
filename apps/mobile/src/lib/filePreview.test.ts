@@ -99,6 +99,7 @@ vi.mock("react-native", () => ({
   },
   View: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
   ScrollView: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+  RefreshControl: () => null,
   Pressable: (props: {
     children?: ReactNode;
     onPress: () => void;
@@ -263,6 +264,7 @@ vi.mock("react-native-reanimated", () => {
   const transition = { delay: () => transition, duration: () => transition };
   return {
     default: { View: ({ children }: { children?: ReactNode }) => children },
+    Easing: { out: (fn: unknown) => fn, cubic: (value: number) => value },
     FadeIn: transition,
     FadeInDown: transition,
     FadeInUp: transition,
@@ -272,6 +274,7 @@ vi.mock("react-native-reanimated", () => {
     useReducedMotion: () => false,
     useSharedValue: <T>(value: T) => ({ value, get: () => value, set: () => {} }),
     withSpring: <T>(value: T) => value,
+    withTiming: <T>(value: T) => value,
   };
 });
 vi.mock("react-native-safe-area-context", () => ({
@@ -291,6 +294,12 @@ vi.mock("../components/ui/Sheet", () => ({
 vi.mock("../components/ui/ListActionRow", () => ({
   ListActionRow: ({ label, onPress }: { label: string; onPress(): void }) =>
     createElement("button", { onClick: onPress }, label),
+}));
+vi.mock("../components/ui/ListSection", () => ({
+  ListSection: ({ children }: { children?: ReactNode }) => children,
+}));
+vi.mock("../components/ui/GlassSurface", () => ({
+  GlassSurface: ({ children }: { children?: ReactNode }) => children,
 }));
 vi.mock("../components/ui/NativePresentation", () => ({
   PresentationSource: ({ children }: { children?: ReactNode }) => children,
@@ -356,8 +365,17 @@ vi.mock("../features/threads/thread-handoff-row", () => ({ ThreadModelSwitchDivi
 vi.mock("../features/threads/ThreadGuestShareBar", () => ({ useThreadGuestShare: () => null }));
 vi.mock("../features/threads/SecretRequestCard", () => ({}));
 vi.mock("../features/threads/LinkRequestCard", () => ({ LinkRequestCard: () => null }));
+vi.mock("../features/threads/HomeWidgetCard", () => ({ HomeWidgetCard: () => null }));
+vi.mock("../components/ui/GlassSkeleton", () => ({ GlassChatFeedSkeleton: () => null }));
+vi.mock("../native/T3LiquidGlass", () => ({ pulseNativeGlassBackdrop: () => {} }));
+vi.mock("../components/ui/GlassHeaderOverlayContext", () => ({
+  useGlassHeaderTopInset: () => 0,
+}));
 vi.mock("../features/threads/worktree-setup-card", () => ({}));
-vi.mock("../features/threads/CopyTextButton", () => ({ CopyTextButton: () => null }));
+vi.mock("../features/threads/CopyTextButton", () => ({
+  CopyTextButton: () => null,
+  useFeedIconButtonStyle: () => undefined,
+}));
 vi.mock("../features/threads/thread-work-log", () => ({ THREAD_DISCLOSURE_TRANSITION_MS: 100 }));
 vi.mock("../features/threads/thread-subagent-group", () => ({ ThreadSubagentGroup: () => null }));
 vi.mock("../features/threads/CollapsibleUserMessageBody", () => ({

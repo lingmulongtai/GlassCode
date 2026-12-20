@@ -54,6 +54,15 @@ vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => 
 vi.mock("./components/SourceControlProvidersSection", () => ({
   SourceControlProvidersSection: () => null,
 }));
+vi.mock("../liquid-glass/WallpaperAttributionFooter", () => ({
+  WallpaperAttributionFooter: () => null,
+}));
+vi.mock("./AsciiAnimalsLabsSection", () => ({
+  AsciiAnimalsLabsSection: () => null,
+}));
+vi.mock("./UnsplashWallpaperLabsSection", () => ({
+  UnsplashWallpaperLabsSection: () => null,
+}));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 vi.mock("../../state/session", () => ({
