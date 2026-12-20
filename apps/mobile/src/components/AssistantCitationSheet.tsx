@@ -70,7 +70,7 @@ export function AssistantCitationSheet(props: {
           paddingBottom: Math.max(20, insets.bottom),
         }}
       >
-        {Platform.OS === "android" ? (
+        {Platform.OS === "android" || Platform.OS === "ios" ? (
           <GlassSurface
             tuningGroup="containers"
             backdropChannel="wallpaper"

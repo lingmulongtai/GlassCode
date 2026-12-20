@@ -167,9 +167,9 @@ function ProviderHeader(props: {
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const isAndroid = Platform.OS === "android";
+  const isGlass = Platform.OS === "android" || Platform.OS === "ios";
   const wallpaperShadow = androidWallpaperTextShadow(isDark);
-  const headingClassName = isAndroid
+  const headingClassName = isGlass
     ? "text-sm font-t3-bold text-foreground"
     : "text-sm font-t3-medium text-foreground-muted";
   const content = (
@@ -180,7 +180,7 @@ function ProviderHeader(props: {
             {props.label}
           </Text>
           <Text
-            className={isAndroid ? "text-xs text-foreground" : "text-xs text-foreground-muted"}
+            className={isGlass ? "text-xs text-foreground" : "text-xs text-foreground-muted"}
             style={wallpaperShadow}
           >
             {props.detail}
@@ -197,7 +197,7 @@ function ProviderHeader(props: {
           {props.collapsed ? (
             <Text
               className={
-                isAndroid
+                isGlass
                   ? "text-2xs font-t3-bold text-foreground"
                   : "text-2xs font-t3-medium text-foreground-muted"
               }
@@ -209,7 +209,7 @@ function ProviderHeader(props: {
           <SymbolView
             name={props.collapsed ? "chevron.down" : "chevron.up"}
             size={12}
-            tintColorClassName={isAndroid ? "accent-icon" : "accent-icon-subtle"}
+            tintColorClassName={isGlass ? "accent-icon" : "accent-icon-subtle"}
             type="monochrome"
           />
         </>
@@ -864,6 +864,7 @@ function ThreadSettingsOptionsItem(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const isAndroid = Platform.OS === "android";
+  const isGlass = Platform.OS === "android" || Platform.OS === "ios";
   const wallpaperShadow = androidWallpaperTextShadow(isDark);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const selectedProvider = session.environmentId
@@ -974,7 +975,7 @@ function ThreadSettingsOptionsItem(props: {
       <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
         <Text
           className={
-            isAndroid
+            isGlass
               ? "text-xs font-t3-bold text-foreground"
               : "text-xs font-t3-semibold text-foreground-muted"
           }
@@ -985,7 +986,7 @@ function ThreadSettingsOptionsItem(props: {
         {props.showModel && session.currentModelLabel ? (
           <Text
             className={
-              isAndroid ? "shrink text-xs text-foreground" : "shrink text-xs text-foreground-muted"
+              isGlass ? "shrink text-xs text-foreground" : "shrink text-xs text-foreground-muted"
             }
             style={wallpaperShadow}
             numberOfLines={1}
@@ -1001,7 +1002,7 @@ function ThreadSettingsOptionsItem(props: {
 
 function ModelRail() {
   const gt = useGT();
-  const isAndroid = Platform.OS === "android";
+  const isGlass = Platform.OS === "android" || Platform.OS === "ios";
   const session = useThreadSettingsSession();
   const choices = [
     {
@@ -1036,7 +1037,7 @@ function ModelRail() {
               className={cn(
                 "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
                 selected &&
-                  (isAndroid ? "border border-border-subtle bg-subtle-strong" : "bg-grouped-card"),
+                  (isGlass ? "border border-border-subtle bg-subtle-strong" : "bg-grouped-card"),
               )}
               onPress={() => session.selectRail(key)}
             >
@@ -1051,7 +1052,7 @@ function ModelRail() {
                       badgeText={model.providerBadge.initials}
                       showBadge
                       surfaceClassName={
-                        isAndroid
+                        isGlass
                           ? "border-transparent"
                           : selected
                             ? "border-grouped-card"
@@ -1113,6 +1114,7 @@ function ThreadSettingsMainContent(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const isAndroid = Platform.OS === "android";
+  const isGlass = Platform.OS === "android" || Platform.OS === "ios";
   const wallpaperShadow = androidWallpaperTextShadow(isDark);
   const session = useThreadSettingsSession();
   const refreshProvidersCommand = useAtomCommand(serverEnvironment.refreshProviders, {
@@ -1234,7 +1236,7 @@ function ThreadSettingsMainContent(props: {
       return (
         <Text
           className={
-            isAndroid
+            isGlass
               ? "mx-5 mt-2 text-xs text-foreground"
               : "mx-8 mt-2 text-xs text-foreground-muted"
           }
@@ -1254,7 +1256,7 @@ function ThreadSettingsMainContent(props: {
               : gt`No available models`}
         </Text>
       );
-      return isAndroid ? (
+      return isGlass ? (
         <PickerGlassCard className="mx-3 my-3 items-center px-4 py-6">
           {emptyMessage}
         </PickerGlassCard>
@@ -1267,7 +1269,7 @@ function ThreadSettingsMainContent(props: {
 
   return (
     <View
-      className={isAndroid ? "flex-1 flex-row bg-transparent" : "flex-1 flex-row bg-screen"}
+      className={isGlass ? "flex-1 flex-row bg-transparent" : "flex-1 flex-row bg-screen"}
       style={[
         READABLE_WIDTH_STYLE,
         {
@@ -1318,10 +1320,10 @@ function ThreadSettingsMainContent(props: {
               showsVerticalScrollIndicator={false}
             />
           }
-          {!isAndroid && props.topInset > 0 ? (
+          {!isGlass && props.topInset > 0 ? (
             <PickerFade edge="top" colorClassName="accent-screen" />
           ) : null}
-          {!isAndroid && pinsOptions ? (
+          {!isGlass && pinsOptions ? (
             <PickerFade edge="bottom" colorClassName="accent-screen" />
           ) : null}
         </View>
@@ -1350,6 +1352,32 @@ function ThreadSettingsGlassFrame(props: {
       pulseNativeGlassBackdrop(420);
     }
   }, []);
+
+  if (Platform.OS === "ios") {
+    return (
+      <>
+        {props.header}
+        <View collapsable={false} className="flex-1 bg-transparent">
+          <GlassSurface
+            pointerEvents="none"
+            chrome="none"
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            forceNested={false}
+            cornerRadius={0}
+            blurRadius={28}
+            refraction={0.04}
+            tintColor={isDark ? "rgba(6, 10, 18, 0.72)" : "rgba(248, 250, 255, 0.78)"}
+            rimColor="rgba(255, 255, 255, 0)"
+            style={StyleSheet.absoluteFill}
+          >
+            {null}
+          </GlassSurface>
+          {props.children}
+        </View>
+      </>
+    );
+  }
 
   if (Platform.OS !== "android") {
     return (
@@ -1437,7 +1465,11 @@ function ThreadSettingsModelsScreen() {
 }
 
 export function ThreadSettingsPickerScreen(props: ThreadSettingsSessionProps) {
-  const screenOptions = useSheetStackOptions();
+  const baseScreenOptions = useSheetStackOptions();
+  const screenOptions =
+    Platform.OS === "ios"
+      ? { ...baseScreenOptions, contentStyle: { backgroundColor: "transparent" } }
+      : baseScreenOptions;
   return (
     <ThreadSettingsSessionProvider {...props}>
       <ThreadSettingsPickerStack.Navigator
@@ -1477,7 +1509,13 @@ export function ExistingThreadSettingsRouteScreen({
   if (!selectedThread) {
     return (
       <ScreenContent>
-        <View className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-sheet"} />
+        <View
+          className={
+            Platform.OS === "android" || Platform.OS === "ios"
+              ? "flex-1 bg-transparent"
+              : "flex-1 bg-sheet"
+          }
+        />
       </ScreenContent>
     );
   }

@@ -41,7 +41,7 @@ export function ModelRowContent(
     },
 ) {
   const gt = useGT();
-  const isAndroid = Platform.OS === "android";
+  const usesGlassSurface = Platform.OS === "android" || Platform.OS === "ios";
   const badge = props.option.providerBadge;
   const disabled =
     props.option.isUnavailable === true || (props.option.isHidden === true && !props.selected);
@@ -52,7 +52,7 @@ export function ModelRowContent(
       style={props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight }}
       className={cn(
         "mx-[8px] mb-[2px] flex-row items-center rounded-xl pl-[12px] pr-[3px]",
-        props.selected && (isAndroid ? "bg-subtle" : "bg-grouped-card"),
+        props.selected && (usesGlassSurface ? "bg-subtle" : "bg-grouped-card"),
       )}
     >
       <Pressable
@@ -83,7 +83,7 @@ export function ModelRowContent(
                 badgeText={badge.initials}
                 showBadge
                 surfaceClassName={
-                  isAndroid
+                  usesGlassSurface
                     ? "border-transparent"
                     : props.selected
                       ? "border-grouped-card"

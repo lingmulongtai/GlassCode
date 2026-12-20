@@ -70,7 +70,7 @@ function AdoptMovedThread(props: {
       ) : null}
     </>
   );
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"
@@ -264,7 +264,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
       ) : null}
     </>
   );
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"

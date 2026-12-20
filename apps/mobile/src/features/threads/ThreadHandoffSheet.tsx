@@ -401,9 +401,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     if (threadHasQueuedMessages(threadKey)) {
       inFlightRef.current = false;
       setProgress(null);
-      setError(
-        gt`A message is still waiting to send from this device. Send or discard it first.`,
-      );
+      setError(gt`A message is still waiting to send from this device. Send or discard it first.`);
       return;
     }
     inFlightRef.current = false;

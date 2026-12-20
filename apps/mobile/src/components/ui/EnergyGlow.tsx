@@ -152,8 +152,14 @@ function FallbackStillEnergyGlow(props: EnergyGlowProps) {
   const drawsRing = props.variant === "ring" || props.variant === "ring-fill";
   const drawsFill = props.variant === "fill" || props.variant === "ring-fill";
   const isSmallEnoughForSvg =
-    size.width > 0 && size.height > 0 && size.width * size.height <= MAX_FALLBACK_SVG_AREA;
-  const useSvg = isSmallEnoughForSvg && (props.variant === "fill" || props.variant === "ring-fill");
+    size.width > 0 &&
+    size.height > 0 &&
+    (Platform.OS === "ios" || size.width * size.height <= MAX_FALLBACK_SVG_AREA);
+  const useSvg =
+    isSmallEnoughForSvg &&
+    (Platform.OS === "ios"
+      ? drawsRing || drawsFill
+      : props.variant === "fill" || props.variant === "ring-fill");
 
   if (useSvg) {
     const stops =
@@ -214,7 +220,7 @@ function FallbackStillEnergyGlow(props: EnergyGlowProps) {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       onLayout={
-        props.variant === "fill" || props.variant === "ring-fill"
+        Platform.OS === "ios" || props.variant === "fill" || props.variant === "ring-fill"
           ? (event) => {
               const { width, height } = event.nativeEvent.layout;
               if (width !== size.width || height !== size.height) {

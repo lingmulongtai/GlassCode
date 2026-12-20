@@ -464,10 +464,10 @@ function wrapAndroidThreadCard(
   const iosShade =
     Platform.OS === "ios"
       ? options.selected
-        ? "rgba(30, 74, 175, 0.42)"
+        ? "rgba(30, 74, 175, 0.34)"
         : options.multiSelected
-          ? "rgba(59, 130, 246, 0.28)"
-          : "rgba(10, 14, 24, 0.46)"
+          ? "rgba(59, 130, 246, 0.22)"
+          : undefined
       : undefined;
   return (
     <GlassSurface
@@ -507,7 +507,7 @@ function ThreadListSection(props: {
   readonly pane?: "screen" | "sidebar";
 }) {
   const sidebarPane = props.pane === "sidebar";
-  const isAndroid = Platform.OS === "android";
+  const isGlassSurface = Platform.OS === "android" || Platform.OS === "ios";
   const isDark = useControlTheme().colorScheme === "dark";
   return (
     <View
@@ -518,11 +518,11 @@ function ThreadListSection(props: {
           "text-xs",
           sidebarPane
             ? "font-t3-medium text-drawer-foreground-muted"
-            : isAndroid
+            : isGlassSurface
               ? "font-t3-bold text-foreground"
               : "font-t3-medium text-foreground-tertiary",
         )}
-        style={isAndroid && !sidebarPane ? androidWallpaperTextShadow(isDark) : undefined}
+        style={isGlassSurface && !sidebarPane ? androidWallpaperTextShadow(isDark) : undefined}
       >
         {props.label}
       </Text>
@@ -596,10 +596,10 @@ function ThreadListShelfHeader(
   const m = useMessages();
   const copy = SHELF_COPY[props.kind];
   const sidebarPane = props.pane === "sidebar";
-  const isAndroid = Platform.OS === "android";
+  const isGlassSurface = Platform.OS === "android" || Platform.OS === "ios";
   const isDark = useControlTheme().colorScheme === "dark";
   const textShadowStyle =
-    isAndroid && !sidebarPane ? androidWallpaperTextShadow(isDark) : undefined;
+    isGlassSurface && !sidebarPane ? androidWallpaperTextShadow(isDark) : undefined;
   const textToneClassName = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   return (
     <Pressable
@@ -618,7 +618,7 @@ function ThreadListShelfHeader(
       <Text
         className={cn(
           "min-w-0 flex-1 text-xs",
-          isAndroid && !sidebarPane
+          isGlassSurface && !sidebarPane
             ? "font-t3-bold text-foreground"
             : cn("font-t3-medium", textToneClassName),
         )}
@@ -630,7 +630,7 @@ function ThreadListShelfHeader(
       <Text
         className={cn(
           "shrink-0 text-xs tabular-nums",
-          isAndroid && !sidebarPane
+          isGlassSurface && !sidebarPane
             ? "font-t3-medium text-foreground-secondary"
             : textToneClassName,
         )}
@@ -644,7 +644,7 @@ function ThreadListShelfHeader(
         tintColorClassName={
           sidebarPane
             ? "accent-drawer-foreground-muted"
-            : isAndroid
+            : isGlassSurface
               ? "accent-icon"
               : "accent-foreground-muted"
         }
@@ -701,14 +701,14 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
     ? (props.folderTitleOverride ?? gt`Temporary Chats`)
     : scope.title;
   const sidebarPane = props.pane === "sidebar";
-  const isAndroid = Platform.OS === "android";
+  const isGlassSurface = Platform.OS === "android" || Platform.OS === "ios";
   const isDark = useControlTheme().colorScheme === "dark";
   const textShadowStyle =
-    isAndroid && !sidebarPane ? androidWallpaperTextShadow(isDark) : undefined;
+    isGlassSurface && !sidebarPane ? androidWallpaperTextShadow(isDark) : undefined;
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane
     ? "accent-drawer-foreground-muted"
-    : isAndroid
+    : isGlassSurface
       ? "accent-icon"
       : "accent-foreground-muted";
   const folderLabel =
@@ -762,7 +762,7 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
             "min-w-0 flex-1 text-base",
             sidebarPane
               ? "font-t3-medium text-drawer-foreground"
-              : isAndroid
+              : isGlassSurface
                 ? "font-t3-bold text-foreground"
                 : "font-t3-medium text-foreground",
           )}
@@ -778,7 +778,9 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           <Text
             className={cn(
               "shrink-0 text-xs tabular-nums",
-              isAndroid && !sidebarPane ? "font-t3-medium text-foreground-secondary" : mutedText,
+              isGlassSurface && !sidebarPane
+                ? "font-t3-medium text-foreground-secondary"
+                : mutedText,
             )}
             style={textShadowStyle}
           >
@@ -1104,7 +1106,7 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
 }) {
   const gt = useGT();
   const sidebarPane = props.pane === "sidebar";
-  const isAndroid = Platform.OS === "android";
+  const isGlassCard = (Platform.OS === "android" || Platform.OS === "ios") && !sidebarPane;
   const count = props.hiddenCount;
   const label =
     count > 0
@@ -1116,10 +1118,10 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
       accessibilityRole="button"
       onPress={() => props.onPress(props.folderKey)}
       className={cn(
-        isAndroid
+        isGlassCard
           ? "min-h-10 flex-row items-center justify-center gap-2 px-4 py-2"
           : "min-h-9 flex-row items-center gap-2",
-        !isAndroid && (sidebarPane ? "pl-[38px] pr-3" : "pl-[45px] pr-5"),
+        !isGlassCard && (sidebarPane ? "pl-[38px] pr-3" : "pl-[45px] pr-5"),
       )}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
@@ -1129,7 +1131,7 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
         tintColorClassName={
           sidebarPane
             ? "accent-drawer-foreground-muted"
-            : isAndroid
+            : isGlassCard
               ? "accent-icon"
               : "accent-foreground-muted"
         }
@@ -1138,10 +1140,10 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
       />
       <Text
         className={cn(
-          isAndroid ? "text-xs font-t3-medium" : "text-sm",
+          isGlassCard ? "text-xs font-t3-medium" : "text-sm",
           sidebarPane
             ? "text-drawer-foreground-muted"
-            : isAndroid
+            : isGlassCard
               ? "text-foreground-secondary"
               : "text-foreground-muted",
         )}
@@ -1150,7 +1152,7 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
       </Text>
     </Pressable>
   );
-  if (!isAndroid) return button;
+  if (!isGlassCard) return button;
   return (
     <GlassSurface
       tuningGroup="containers"
@@ -1216,7 +1218,7 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
   const gt = useGT();
   const messages = useMessages();
   const sidebarPane = props.pane === "sidebar";
-  const isAndroid = Platform.OS === "android";
+  const isGlassCard = (Platform.OS === "android" || Platform.OS === "ios") && !sidebarPane;
   const nextPageCount = Math.min(props.hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT);
   const label =
     props.state === "loading"
@@ -1241,10 +1243,10 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
       disabled={props.state === "loading"}
       onPress={props.onPress}
       className={cn(
-        isAndroid
+        isGlassCard
           ? "min-h-10 flex-row items-center justify-center gap-2 px-4 py-2.5"
           : "min-h-9 flex-row items-center gap-2.5",
-        !isAndroid && (sidebarPane ? "px-3" : "px-5"),
+        !isGlassCard && (sidebarPane ? "px-3" : "px-5"),
       )}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
@@ -1254,7 +1256,7 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
         tintColorClassName={
           sidebarPane
             ? "accent-drawer-foreground-muted"
-            : isAndroid
+            : isGlassCard
               ? "accent-icon"
               : "accent-foreground-muted"
         }
@@ -1262,10 +1264,10 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
       />
       <Text
         className={cn(
-          isAndroid ? "text-xs font-t3-medium" : "min-w-0 flex-1 text-sm",
+          isGlassCard ? "text-xs font-t3-medium" : "min-w-0 flex-1 text-sm",
           sidebarPane
             ? "text-drawer-foreground-muted"
-            : isAndroid
+            : isGlassCard
               ? "text-foreground-secondary"
               : "text-foreground-muted",
         )}
@@ -1274,7 +1276,7 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
       </Text>
     </Pressable>
   );
-  if (!isAndroid) return button;
+  if (!isGlassCard) return button;
   return (
     <GlassSurface
       tuningGroup="containers"
@@ -1409,18 +1411,18 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     tone: {
       text: selected
         ? selectedThreadRowColors.mutedForegroundClassName
-        : Platform.OS === "android"
+        : Platform.OS === "android" || Platform.OS === "ios"
           ? rowAppearance.mutedForegroundClassName
           : rowAppearance.tertiaryForegroundClassName,
       icon: selected
         ? selectedThreadRowColors.mutedIconTintClassName
-        : Platform.OS === "android"
+        : Platform.OS === "android" || Platform.OS === "ios"
           ? rowAppearance.mutedIconTintClassName
           : rowAppearance.tertiaryIconTintClassName,
       mutedIcon: rowAppearance.mutedIconTintClassName,
       time: selected
         ? selectedThreadRowColors.foregroundClassName
-        : Platform.OS === "android"
+        : Platform.OS === "android" || Platform.OS === "ios"
           ? rowAppearance.mutedForegroundClassName
           : rowAppearance.tertiaryForegroundClassName,
       providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
@@ -2456,18 +2458,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     tone: {
       text: selected
         ? selectedThreadRowColors.mutedForegroundClassName
-        : Platform.OS === "android"
+        : Platform.OS === "android" || Platform.OS === "ios"
           ? rowAppearance.mutedForegroundClassName
           : rowAppearance.tertiaryForegroundClassName,
       icon: selected
         ? selectedThreadRowColors.mutedIconTintClassName
-        : Platform.OS === "android"
+        : Platform.OS === "android" || Platform.OS === "ios"
           ? rowAppearance.mutedIconTintClassName
           : rowAppearance.tertiaryIconTintClassName,
       mutedIcon: rowAppearance.mutedIconTintClassName,
       time: selected
         ? selectedThreadRowColors.foregroundClassName
-        : Platform.OS === "android"
+        : Platform.OS === "android" || Platform.OS === "ios"
           ? rowAppearance.mutedForegroundClassName
           : rowAppearance.tertiaryForegroundClassName,
       providerSurfaceColor: rowAppearance.providerIconSurfaceColor,

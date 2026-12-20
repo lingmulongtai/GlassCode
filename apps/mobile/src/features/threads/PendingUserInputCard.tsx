@@ -401,7 +401,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
     </>
   );
   const card =
-    Platform.OS === "android" ? (
+    Platform.OS === "android" || Platform.OS === "ios" ? (
       <Animated.View
         onLayout={handleCardLayout}
         pointerEvents={props.collapsed ? "none" : "auto"}

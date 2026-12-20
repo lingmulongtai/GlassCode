@@ -1,5 +1,12 @@
 import { memo, useEffect, useEffectEvent, useState, type ReactNode } from "react";
-import { I18nManager, Platform, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
+import {
+  I18nManager,
+  Platform,
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+  type ViewStyle,
+} from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -700,81 +707,119 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
   }));
   const layoutTransition = shouldAnimate ? COMPOSER_LAYOUT_TRANSITION : undefined;
   const energyFade = useComposerEnergyFade(props.energy, Boolean(reducedMotion));
+  const auraColor = energyFade.glow?.colors[0];
 
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
-    <Animated.View
-      className="shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
-      layout={layoutTransition}
-      style={[
-        animatedShapeStyle,
-        {
-          overflow: "hidden",
-        },
-      ]}
-    >
-      <AnimatedGlassSurface
-        chrome="none"
-        tuningGroup="controls"
-        backdropChannel="content"
-        forceNested={false}
-        sampleSiblingScopes
-        cornerRadius={targetBorderRadius || 27}
-        blurRadius={4}
-        refraction={0.45}
-        dispersion={0.4}
-        bendReachScale={3.5}
-        shaderRimShine={0.34}
-        tintColor="transparent"
-        fallbackColor={colors["--color-composer-surface"]}
-        rimColor={isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
-        fallbackClassName="border border-composer-border"
-        glassEffectStyle="regular"
-        pointerEvents="none"
-        layout={layoutTransition}
-        style={[{ position: "absolute", inset: 0 }, animatedShapeStyle]}
-      >
-        {null}
-      </AnimatedGlassSurface>
-      {energyFade.glow ? (
-        <Animated.View
-          pointerEvents="none"
-          layout={layoutTransition}
-          style={[ANDROID_GLASS_FILL_STYLE, animatedShapeStyle, energyFade.glowStyle]}
-        >
-          <EnergyGlow
-            colors={energyFade.glow.colors}
-            variant={energyFade.glow.variant}
-            cornerRadius={targetBorderRadius || 27}
-            strokeWidth={energyFade.glow.stroke}
-            glowWidth={energyFade.glow.glow}
-            fillAlpha={energyFade.glow.fillAlpha}
-            periodMs={energyFade.glow.periodMs}
-            running={false}
-          />
-        </Animated.View>
-      ) : null}
-      {energyFade.borderColor ? (
+    <View collapsable={false} style={ANDROID_AURA_HOST_STYLE}>
+      {energyFade.glow && auraColor ? (
         <Animated.View
           pointerEvents="none"
           layout={layoutTransition}
           style={[
-            ANDROID_GLASS_FILL_STYLE,
+            StyleSheet.absoluteFill,
             animatedShapeStyle,
-            { borderWidth: 1.25, borderColor: energyFade.borderColor },
-            energyFade.borderStyle,
+            energyFade.glowStyle,
+            {
+              shadowColor: auraColor,
+              shadowOpacity: isDark ? 0.72 : 0.45,
+              shadowRadius: 18,
+              shadowOffset: { width: 0, height: 0 },
+              backgroundColor: isDark ? "rgba(0, 0, 0, 0.01)" : "rgba(255, 255, 255, 0.01)",
+            },
           ]}
         />
       ) : null}
       <Animated.View
-        collapsable={false}
-        className={props.tone === "warning" ? "bg-warning" : undefined}
+        className="shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
         layout={layoutTransition}
-        style={[props.style, animatedShapeStyle]}
+        style={[
+          animatedShapeStyle,
+          {
+            overflow: "hidden",
+          },
+        ]}
       >
-        {props.children}
+        <AnimatedGlassSurface
+          chrome="none"
+          tuningGroup="controls"
+          backdropChannel="content"
+          forceNested={false}
+          sampleSiblingScopes
+          cornerRadius={targetBorderRadius || 27}
+          blurRadius={4}
+          refraction={0.45}
+          dispersion={0.4}
+          bendReachScale={3.5}
+          shaderRimShine={0.34}
+          tintColor={isDark ? "rgba(14, 20, 34, 0.36)" : "rgba(255, 255, 255, 0.56)"}
+          fallbackColor={colors["--color-composer-surface"]}
+          rimColor={isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
+          fallbackClassName="border border-composer-border"
+          glassEffectStyle="clear"
+          pointerEvents="none"
+          layout={layoutTransition}
+          style={[
+            {
+              position: "absolute",
+              inset: 0,
+              borderWidth: 1,
+              borderColor: isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(17, 17, 20, 0.14)",
+            },
+            animatedShapeStyle,
+          ]}
+        >
+          {null}
+        </AnimatedGlassSurface>
+        {energyFade.glow ? (
+          <Animated.View
+            pointerEvents="none"
+            layout={layoutTransition}
+            style={[ANDROID_GLASS_FILL_STYLE, animatedShapeStyle, energyFade.glowStyle]}
+          >
+            <EnergyGlow
+              colors={energyFade.glow.colors}
+              variant={energyFade.glow.variant}
+              cornerRadius={targetBorderRadius || 27}
+              strokeWidth={Math.max(energyFade.glow.stroke, 2)}
+              glowWidth={energyFade.glow.glow}
+              fillAlpha={energyFade.glow.fillAlpha}
+              periodMs={energyFade.glow.periodMs}
+              running={energyFade.glow.running && energyFade.glowActive}
+            />
+          </Animated.View>
+        ) : null}
+        {props.voiceRecording ? (
+          <EnergyGlow
+            colors={VOICE_LIQUID_GLOW_COLORS}
+            variant="voice-glow"
+            cornerRadius={targetBorderRadius || 27}
+            periodMs={3600}
+            running={!reducedMotion}
+          />
+        ) : null}
+        {energyFade.borderColor ? (
+          <Animated.View
+            pointerEvents="none"
+            layout={layoutTransition}
+            style={[
+              ANDROID_GLASS_FILL_STYLE,
+              animatedShapeStyle,
+              { borderWidth: 1.5, borderColor: energyFade.borderColor },
+              energyFade.borderStyle,
+            ]}
+          />
+        ) : null}
+        <Animated.View
+          collapsable={false}
+          className={props.tone === "warning" ? "bg-warning" : undefined}
+          layout={layoutTransition}
+          style={[props.style, animatedShapeStyle]}
+        >
+          {props.children}
+        </Animated.View>
       </Animated.View>
-    </Animated.View>
+    </View>
   );
 }
 

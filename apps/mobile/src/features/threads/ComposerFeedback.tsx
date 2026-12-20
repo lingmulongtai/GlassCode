@@ -63,7 +63,7 @@ export function ComposerFeedback({
   );
   return (
     <View className="px-4 pb-3">
-      {Platform.OS === "android" ? (
+      {Platform.OS === "android" || Platform.OS === "ios" ? (
         <GlassSurface
           tuningGroup="containers"
           backdropChannel="wallpaper"

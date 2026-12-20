@@ -385,6 +385,9 @@ export function MachinePerformancePopover(props: MachinePerformancePopoverProps)
               <AndroidAnchoredMenuGlass
                 animateCornerRadius={false}
                 cornerRadius={POPOVER_CORNER_RADIUS}
+                tintColor={isDark ? "rgba(18, 22, 34, 0.62)" : "rgba(255, 255, 255, 0.80)"}
+                shadeColor={isDark ? "rgba(10, 13, 22, 0.78)" : "rgba(255, 255, 255, 0.72)"}
+                rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
                 fallbackClassName="bg-popover"
               >
                 {body}

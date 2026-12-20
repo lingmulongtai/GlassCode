@@ -203,7 +203,7 @@ function PendingLinkRequest(props: {
       ) : null}
     </>
   );
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"
@@ -351,7 +351,9 @@ function LinkRequestSheet(props: {
     >
       <ScrollView
         nestedScrollEnabled
-        className={Platform.OS === "android" ? "flex-1" : "flex-1 bg-sheet-solid"}
+        className={
+          Platform.OS === "android" || Platform.OS === "ios" ? "flex-1" : "flex-1 bg-sheet-solid"
+        }
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 p-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}

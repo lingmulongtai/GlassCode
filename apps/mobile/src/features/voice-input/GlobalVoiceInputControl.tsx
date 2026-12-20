@@ -766,6 +766,8 @@ function AutoStopWarningPrompt(props: {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const isAndroid = Platform.OS === "android";
+  const isIos = Platform.OS === "ios";
+  const isGlass = isAndroid || isIos;
   const content = (
     <>
       <SymbolView
@@ -807,7 +809,7 @@ function AutoStopWarningPrompt(props: {
       }}
       className={cn(
         "absolute rounded-full",
-        !isAndroid && "border border-border bg-card shadow-md shadow-black/10",
+        !isGlass && "border border-border bg-card shadow-md shadow-black/10",
       )}
     >
       {isAndroid ? (
@@ -818,6 +820,16 @@ function AutoStopWarningPrompt(props: {
         >
           {content}
         </AndroidEdgeGlassSurface>
+      ) : isIos ? (
+        <GlassSurface
+          tuningGroup="controls"
+          backdropChannel="content"
+          cornerRadius={22}
+          tintColor={props.isDark ? "rgba(22, 26, 38, 0.62)" : "rgba(255, 255, 255, 0.82)"}
+          className="flex-row items-center gap-2 py-1.5 pl-3 pr-1.5"
+        >
+          {content}
+        </GlassSurface>
       ) : (
         <View className="flex-row items-center gap-2 overflow-hidden rounded-full py-1.5 pl-3 pr-1.5">
           {content}
@@ -838,6 +850,8 @@ function AutoStopNoticeBanner(props: {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const isAndroid = Platform.OS === "android";
+  const isIos = Platform.OS === "ios";
+  const isGlass = isAndroid || isIos;
   const content = (
     <>
       <SymbolView name="mic" size={16} tintColorClassName="accent-icon" type="monochrome" />
@@ -891,7 +905,7 @@ function AutoStopNoticeBanner(props: {
         style={{ maxWidth: RESULT_MAX_WIDTH }}
         className={cn(
           "w-full rounded-2xl",
-          !isAndroid && "border border-border bg-card shadow-md shadow-black/10",
+          !isGlass && "border border-border bg-card shadow-md shadow-black/10",
         )}
       >
         {isAndroid ? (
@@ -902,6 +916,16 @@ function AutoStopNoticeBanner(props: {
           >
             {content}
           </AndroidEdgeGlassSurface>
+        ) : isIos ? (
+          <GlassSurface
+            tuningGroup="controls"
+            backdropChannel="content"
+            cornerRadius={16}
+            tintColor={props.isDark ? "rgba(22, 26, 38, 0.66)" : "rgba(255, 255, 255, 0.84)"}
+            className="flex-row items-center gap-2 py-1.5 pl-3 pr-1"
+          >
+            {content}
+          </GlassSurface>
         ) : (
           <View className="flex-row items-center gap-2 overflow-hidden rounded-2xl py-1.5 pl-3 pr-1">
             {content}
@@ -926,6 +950,8 @@ function BackgroundVoiceJobChip(props: {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const isAndroid = Platform.OS === "android";
+  const isIos = Platform.OS === "ios";
+  const isGlass = isAndroid || isIos;
   const { job } = props;
   const isError = job.phase === "error";
   const isCleaningUp = job.phase === "post-processing";
@@ -1068,7 +1094,7 @@ function BackgroundVoiceJobChip(props: {
         style={{ maxWidth: RESULT_MAX_WIDTH, minHeight: JOB_CHIP_HEIGHT }}
         className={cn(
           "rounded-full",
-          !isAndroid && "border border-border bg-card shadow-md shadow-black/10",
+          !isGlass && "border border-border bg-card shadow-md shadow-black/10",
         )}
       >
         {isAndroid ? (
@@ -1080,6 +1106,17 @@ function BackgroundVoiceJobChip(props: {
           >
             {content}
           </AndroidEdgeGlassSurface>
+        ) : isIos ? (
+          <GlassSurface
+            tuningGroup="controls"
+            backdropChannel="content"
+            cornerRadius={22}
+            tintColor={props.isDark ? "rgba(22, 26, 38, 0.66)" : "rgba(255, 255, 255, 0.84)"}
+            style={{ minHeight: JOB_CHIP_HEIGHT }}
+            className="flex-row items-center gap-2 py-1 pl-3 pr-1.5"
+          >
+            {content}
+          </GlassSurface>
         ) : (
           <View
             style={{ minHeight: JOB_CHIP_HEIGHT }}
@@ -1108,6 +1145,8 @@ function VoiceResultPill(props: {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const isAndroid = Platform.OS === "android";
+  const isIos = Platform.OS === "ios";
+  const isGlass = isAndroid || isIos;
   const { result } = props;
   const fallbackLabel =
     result.label ?? gt({ context: "noun, the draft being dictated into" })`Draft`;
@@ -1224,7 +1263,7 @@ function VoiceResultPill(props: {
         }}
         className={cn(
           "w-full",
-          !isAndroid && "border border-border bg-card shadow-md shadow-black/10",
+          !isGlass && "border border-border bg-card shadow-md shadow-black/10",
         )}
       >
         {isAndroid ? (
@@ -1236,6 +1275,17 @@ function VoiceResultPill(props: {
           >
             {content}
           </AndroidEdgeGlassSurface>
+        ) : isIos ? (
+          <GlassSurface
+            tuningGroup="controls"
+            backdropChannel="content"
+            cornerRadius={cornerRadius}
+            tintColor={props.isDark ? "rgba(22, 26, 38, 0.68)" : "rgba(255, 255, 255, 0.86)"}
+            style={{ minHeight: RESULT_PILL_MIN_HEIGHT }}
+            className="flex-row items-center px-1 py-1"
+          >
+            {content}
+          </GlassSurface>
         ) : (
           <View
             style={{ borderRadius: cornerRadius, minHeight: RESULT_PILL_MIN_HEIGHT }}
@@ -2471,7 +2521,7 @@ function EdgeDictationPill(props: {
     </View>
   );
 
-  if (isAndroid) {
+  if (isAndroid || Platform.OS === "ios") {
     return (
       <Animated.View
         pointerEvents={isExiting ? "none" : "auto"}
@@ -2490,11 +2540,21 @@ function EdgeDictationPill(props: {
           bottomLeftRadius={side === "right" ? PILL_RADIUS : 0}
           topRightRadius={side === "left" ? PILL_RADIUS : 0}
           bottomRightRadius={side === "left" ? PILL_RADIUS : 0}
-          animatedProps={androidGlassAnimatedProps}
+          animatedProps={isAndroid ? androidGlassAnimatedProps : undefined}
           blurRadius={16}
           refraction={0.22}
           tintColor={isDark ? "rgba(22, 26, 38, 0.62)" : "rgba(255, 255, 255, 0.82)"}
-          style={[StyleSheet.absoluteFill, androidGlassRadiusStyle]}
+          style={[
+            StyleSheet.absoluteFill,
+            androidGlassRadiusStyle,
+            Platform.OS === "ios"
+              ? {
+                  borderWidth: 1,
+                  borderColor: isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(17, 17, 20, 0.14)",
+                  ...(side === "right" ? { borderRightWidth: 0 } : { borderLeftWidth: 0 }),
+                }
+              : undefined,
+          ]}
         >
           <View />
         </AnimatedGlassSurface>

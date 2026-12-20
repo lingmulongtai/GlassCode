@@ -8,8 +8,14 @@ import type { OrchestrationV2TurnItem, ProviderInteractionMode, RunId } from "@t
 import { classifyToolActivity } from "@t3tools/shared/toolActivity";
 import { mSource, msg } from "gt-react-native";
 
-import type { ThreadStructureTurnItem, ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
-import type { ThreadFeedActivity, ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
+import type {
+  ThreadStructureTurnItem,
+  ThreadStructureVisibleTurnItem,
+} from "@t3tools/client-runtime/state/models";
+import type {
+  ThreadFeedActivity,
+  ThreadFeedEntry,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -623,7 +629,10 @@ export function deriveFloatingWorkingPhase(
       }
       if (item.type === "assistant_message") {
         sawActiveRunWork = true;
-        if (latestCompletedPhase === null && (isTurnItemInProgress(item.status) || item.status === "completed")) {
+        if (
+          latestCompletedPhase === null &&
+          (isTurnItemInProgress(item.status) || item.status === "completed")
+        ) {
           sawLatestAssistantReply = true;
         }
         sawAssistantMessageAfterActivity = true;

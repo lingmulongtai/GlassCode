@@ -8,7 +8,7 @@ import { GlassSurface } from "../../components/ui/GlassSurface";
  * the thread is and how it is doing, then any actions.
  */
 export function ReadOnlyComposerBar(props: { readonly children: ReactNode }) {
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"

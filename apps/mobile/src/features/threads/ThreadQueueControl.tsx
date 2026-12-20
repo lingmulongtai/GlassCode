@@ -342,9 +342,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <View
             key={run.id}
             className={
-              Platform.OS === "android"
-                ? "flex-row items-center"
-                : "flex-row items-center bg-sheet"
+              Platform.OS === "android" ? "flex-row items-center" : "flex-row items-center bg-sheet"
             }
           >
             <QueueRowSwipeable

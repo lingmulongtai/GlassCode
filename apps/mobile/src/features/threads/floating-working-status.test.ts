@@ -12,7 +12,10 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ThreadFeedActivity, ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
+import type {
+  ThreadFeedActivity,
+  ThreadFeedEntry,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   ACTIVITY_PILL_CAT_HEIGHT,
   ACTIVITY_PILL_CAT_WIDTH,

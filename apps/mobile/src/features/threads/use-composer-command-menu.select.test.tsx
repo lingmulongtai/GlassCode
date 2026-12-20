@@ -148,8 +148,7 @@ it.each([":", "$", ":range", ":timeout"])(
     if (variant === ":range" || variant === ":timeout")
       expect(onChangeDraftMessage).not.toHaveBeenCalled();
     else {
-      const expectedText =
-        prefix === ":" ? "Please check Run checks.\n" : "Please check $verify ";
+      const expectedText = prefix === ":" ? "Please check Run checks.\n" : "Please check $verify ";
       expect(onChangeDraftMessage).toHaveBeenCalledWith(expectedText);
       if (prefix === ":") {
         expect(rememberComposerDraftSelection).toHaveBeenCalledWith("draft", expectedText, {

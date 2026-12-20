@@ -167,7 +167,24 @@ export function ScreenContent({
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
   const inSheet = use(BottomSheetContext) || use(RoutedFormSheetContext);
 
+  const isDark = themeAppearance === "dark";
+  const canvasVeilColor = isDark
+    ? asciiEnabled
+      ? "rgba(8, 13, 24, 0.48)"
+      : "rgba(8, 13, 24, 0.76)"
+    : asciiEnabled
+      ? "rgba(244, 247, 252, 0.82)"
+      : "rgba(244, 247, 252, 0.86)";
+
   if (Platform.OS !== "android") {
+    if (Platform.OS === "ios" && surface === "canvas" && !inSheet) {
+      return (
+        <View className="flex-1" onLayout={onLayout}>
+          <ChatPaneVeil veil={canvasVeilColor} isolatedSurface={false} />
+          {children}
+        </View>
+      );
+    }
     return onLayout ? (
       <View className="flex-1" onLayout={onLayout}>
         {children}
@@ -177,7 +194,6 @@ export function ScreenContent({
     );
   }
 
-  const isDark = themeAppearance === "dark";
   const androidSurfaceBackground =
     surface === "canvas"
       ? isDark

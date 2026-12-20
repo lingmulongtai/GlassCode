@@ -1395,6 +1395,9 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                   <AndroidAnchoredMenuGlass
                     animateCornerRadius={false}
                     cornerRadius={POPOVER_CORNER_RADIUS}
+                    tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
+                    shadeColor={isDark ? "rgba(10, 13, 22, 0.78)" : "rgba(255, 255, 255, 0.72)"}
+                    rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
                     fallbackClassName="bg-popover"
                   >
                     {energyWashOverlay}
