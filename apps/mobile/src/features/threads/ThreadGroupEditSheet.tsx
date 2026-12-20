@@ -35,14 +35,15 @@ export function ThreadGroupTint(props: {
     mobilePreferencesAtom,
     (prefs) => AsyncResult.isSuccess(prefs) && prefs.value.sidebarThreadGroupTint === true,
   );
+  const outerInset = Math.max(8, THREAD_LIST_GROUP_INSETS.marginLeft);
   return enabled ? (
     <View
       pointerEvents="none"
       className="absolute inset-y-0"
       style={{
         opacity: colorScheme === "dark" ? 0.1 : 0.08,
-        left: 8 - THREAD_LIST_GROUP_INSETS.marginLeft,
-        right: props.heading ? 8 : 8 - THREAD_LIST_GROUP_INSETS.marginLeft,
+        left: outerInset - THREAD_LIST_GROUP_INSETS.marginLeft,
+        right: props.heading ? outerInset : outerInset - THREAD_LIST_GROUP_INSETS.marginLeft,
         backgroundColor: PROJECT_ICON_COLORS[props.color],
         borderTopLeftRadius: props.heading ? 10 : 0,
         borderTopRightRadius: props.heading ? 10 : 0,

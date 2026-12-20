@@ -5,8 +5,8 @@ import type { MessageResolver } from "../../i18n/messages";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
 
 export const THREAD_LIST_ROW_CONTENT_CLASS_NAME = "px-3 py-2.5";
-export const THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[37px] pr-3";
-export const THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[30px] pr-3";
+export const THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[35px] pr-3";
+export const THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[28px] pr-3";
 export const THREAD_LIST_ROW_DIVIDERS = false;
 export const THREAD_LIST_SIDEBAR_ROW_STYLE = {
   borderRadius: 20,
@@ -16,8 +16,8 @@ export const THREAD_LIST_SIDEBAR_ROW_STYLE = {
 export const THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE = {
   borderRadius: 20,
   overflow: "hidden",
-  marginHorizontal: 8,
-  marginVertical: 2,
+  marginHorizontal: 10,
+  marginVertical: 3,
 } satisfies ViewStyle;
 
 export const THREAD_LIST_GROUP_INSETS = {
@@ -49,15 +49,28 @@ export function getThreadListRowAppearance(
   sidebarPane: boolean,
   selected: boolean,
 ) {
-  const selectedBackgroundColor = theme["--color-thread-selected"];
-  const backgroundColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
+  const screenColor = theme["--color-screen"];
+  const isDark = screenColor.startsWith("#0") || screenColor.startsWith("#1");
   const style: ViewStyle = {
-    backgroundColor: selected ? selectedBackgroundColor : backgroundColor,
+    backgroundColor: "transparent",
     borderRadius: THREAD_LIST_SIDEBAR_ROW_STYLE.borderRadius,
+    borderWidth: 0,
   };
   const swipeContainerStyle = THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE;
+  const providerIconSurfaceColor = selected
+    ? isDark
+      ? "#1e3a6e"
+      : "#dce7fd"
+    : sidebarPane
+      ? isDark
+        ? "#111b32"
+        : "#edf2fa"
+      : isDark
+        ? "#101b33"
+        : "#f2f5fb";
 
   return {
+    isDark,
     className: undefined,
     interactionClassName: sidebarPane ? "bg-thread-hover" : "bg-row-hover",
     interactionOpacity: selected ? 0 : 1,
@@ -77,7 +90,7 @@ export function getThreadListRowAppearance(
     style,
     cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_SIDEBAR_ROW_STYLE } : style,
     swipeContainerStyle,
-    swipeBackgroundColor: backgroundColor,
-    providerIconSurfaceColor: selected ? selectedBackgroundColor : backgroundColor,
+    swipeBackgroundColor: "transparent",
+    providerIconSurfaceColor,
   };
 }

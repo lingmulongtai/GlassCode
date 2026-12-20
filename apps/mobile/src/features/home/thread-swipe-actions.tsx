@@ -877,10 +877,21 @@ function SwipeActionButton(props: {
         ]}
       >
         <Text
-          className="text-3xs font-t3-medium text-foreground-muted"
+          className={
+            isAndroid
+              ? "text-3xs font-t3-medium text-foreground"
+              : "text-3xs font-t3-medium text-foreground-muted"
+          }
           maxFontSizeMultiplier={ACTION_LABEL_MAX_FONT_SCALE}
           numberOfLines={1}
-          style={labelTextStyle}
+          style={[
+            labelTextStyle,
+            isAndroid && {
+              textShadowColor: "rgba(0, 0, 0, 0.55)",
+              textShadowOffset: { width: 0, height: 1 },
+              textShadowRadius: 3,
+            },
+          ]}
         >
           {props.label}
         </Text>

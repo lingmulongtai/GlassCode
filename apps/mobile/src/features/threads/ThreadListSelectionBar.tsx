@@ -25,7 +25,7 @@ import { Platform, Pressable, View } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { GlassSurface } from "../../components/ui/GlassSurface";
+import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "../../components/ui/GlassSurface";
 import { Menu } from "../../components/ui/Menu";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useHardwareBack } from "../../lib/backHandler";
@@ -325,7 +325,8 @@ function ThreadListSelectionBar(props: {
   const { colorScheme } = useControlTheme();
   const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
   const { plan, selectedCount, busy } = props;
-  const borderRadius = Platform.OS === "ios" ? 24 : MOBILE_SHAPE.toast;
+  const isAndroid = Platform.OS === "android";
+  const borderRadius = Platform.OS === "ios" || isAndroid ? 24 : MOBILE_SHAPE.toast;
 
   const isSubset = (targetCount: number) =>
     selectedCount > 0 && targetCount > 0 && targetCount < selectedCount;
@@ -497,7 +498,9 @@ function ThreadListSelectionBar(props: {
     <View
       className={cn(
         "min-h-[44px] flex-row items-center justify-center gap-1.5 rounded-full px-3.5",
-        enabled ? "border border-secondary-border bg-secondary" : "bg-subtle-strong",
+        enabled
+          ? "border border-secondary-border bg-secondary android:border-border android:bg-subtle-strong"
+          : "bg-subtle-strong android:bg-subtle",
       )}
     >
       <SymbolView
@@ -524,7 +527,9 @@ function ThreadListSelectionBar(props: {
     <View
       className={cn(
         "h-[44px] w-[44px] items-center justify-center rounded-full",
-        enabled ? "border border-secondary-border bg-secondary" : "bg-subtle-strong",
+        enabled
+          ? "border border-secondary-border bg-secondary android:border-border android:bg-subtle-strong"
+          : "bg-subtle-strong android:bg-subtle",
       )}
     >
       <SymbolView
@@ -539,8 +544,23 @@ function ThreadListSelectionBar(props: {
 
   const surface = (
     <GlassSurface
+      tuningGroup={isAndroid ? "containers" : undefined}
+      backdropChannel={isAndroid ? "content" : undefined}
+      forceNested={isAndroid ? false : undefined}
+      cornerRadius={isAndroid ? borderRadius : undefined}
+      blurRadius={isAndroid ? 20 : undefined}
+      refraction={isAndroid ? 0.22 : undefined}
+      shadeColor={
+        isAndroid && colorScheme === "dark" ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined
+      }
       chrome={Platform.OS === "ios" && colorScheme === "dark" ? "none" : undefined}
-      tintColor={Platform.OS === "ios" ? null : undefined}
+      tintColor={
+        Platform.OS === "ios"
+          ? null
+          : isAndroid && colorScheme !== "dark"
+            ? "rgba(248, 250, 255, 0.78)"
+            : undefined
+      }
       className={Platform.OS === "ios" ? "bg-transparent" : undefined}
       style={{ borderRadius }}
     >
@@ -602,7 +622,7 @@ function ThreadListSelectionBar(props: {
             onPress={primaryMeta.onPress}
             className={cn(
               "min-h-[44px] flex-1 flex-row items-center justify-center gap-1.5 rounded-full px-3.5 active:opacity-75",
-              primaryMeta.disabled ? "bg-subtle-strong" : "bg-primary",
+              primaryMeta.disabled ? "bg-subtle-strong android:bg-subtle" : "bg-primary",
             )}
           >
             <SymbolView

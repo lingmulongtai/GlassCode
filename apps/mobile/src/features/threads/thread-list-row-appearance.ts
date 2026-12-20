@@ -46,6 +46,8 @@ export function getThreadListRowAppearance(
   sidebarPane: boolean,
   selected: boolean,
 ) {
+  const screenColor = theme["--color-screen"];
+  const isDark = screenColor.startsWith("#0") || screenColor.startsWith("#1");
   const selectedBackgroundColor = theme["--color-thread-selected"];
   const style: ViewStyle | undefined = sidebarPane
     ? {
@@ -58,6 +60,7 @@ export function getThreadListRowAppearance(
     : undefined;
 
   return {
+    isDark,
     className: sidebarPane ? undefined : "bg-screen",
     interactionClassName: sidebarPane ? "bg-thread-hover" : "bg-row-hover",
     interactionOpacity: selected ? 0 : 1,
