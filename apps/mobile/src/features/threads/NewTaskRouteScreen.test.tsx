@@ -116,6 +116,10 @@ vi.mock("../sharing/IncomingShareProvider", () => ({
 vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
   useSelectWorkspaceDetail: () => harness.selectDetail,
 }));
+vi.mock("./temporaryChatProvisioning", () => ({
+  ensureTemporaryChatProject: vi.fn(),
+  seedTemporaryChatProjectInstructions: vi.fn(async () => true),
+}));
 vi.mock("./new-task-flow-provider", () => ({
   useNewTaskFlow: () => ({
     projectScopes: [

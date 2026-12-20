@@ -77,6 +77,10 @@ vi.mock("../../state/project-grouping", () => ({
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
 vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
+vi.mock("./temporaryChatProvisioning", () => ({
+  ensureTemporaryChatProject: vi.fn(),
+  seedTemporaryChatProjectInstructions: vi.fn(async () => true),
+}));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
   useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),

@@ -39,6 +39,7 @@ import { useCanShareWithGuest } from "./useCanShareWithGuest";
 export interface UseThreadActionMenuOptions {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject | null;
+  readonly isTemporaryChat?: boolean;
   readonly layout: MobileThreadActionMenuState["layout"];
   readonly isSettled: boolean;
   readonly isSnoozed: boolean;
@@ -103,7 +104,8 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
     !operateDenied &&
     linksStatus.supported &&
     (linksStatus.enabled || hasMultipleEnvironments);
-  const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const isTemporaryChat = options.isTemporaryChat === true;
+  const canTurnIntoProject = !isTemporaryChat && canTurnThreadIntoProject(thread);
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
 
   const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
@@ -116,7 +118,7 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
   }
 
   const copyPath = thread.worktreePath ?? project?.workspaceRoot ?? null;
-  const canOpenProjectSettings = project !== null && !project.isScratch;
+  const canOpenProjectSettings = !isTemporaryChat && project !== null && !project.isScratch;
   const isRunning = !threadCanArchive(thread.runtime);
   const isRegeneratingTitle = thread.titleRegeneration != null;
 
@@ -125,6 +127,7 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
       buildMobileThreadActionMenu(
         {
           layout: options.layout,
+          isTemporaryChat,
           canOperate: canOperateThread,
           canTriage: canTriageThread,
           branch: thread.branch,
@@ -160,6 +163,7 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
       copyPath,
       isRegeneratingTitle,
       isRunning,
+      isTemporaryChat,
       m,
       options.canSnoozeNow,
       options.isSettled,
@@ -241,7 +245,7 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
           onRegenerateThreadTitle(thread);
           return;
         case "turn-into-project":
-          void turnThreadIntoProject(thread);
+          if (!isTemporaryChat) void turnThreadIntoProject(thread);
           return;
         case "mark-unread":
           void markThreadUnread({
@@ -274,7 +278,7 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
           copyTextWithHaptic(thread.id, { target: "thread-id" });
           return;
         case "project-settings":
-          if (project && !project.isScratch) {
+          if (project && !project.isScratch && !isTemporaryChat) {
             openProjectSettings(project);
             openSettings(navigation, "SettingsProjectOverview");
           }
@@ -321,6 +325,7 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
     [
       copyPath,
       gt,
+      isTemporaryChat,
       m,
       markThreadUnread,
       navigation,

@@ -18,6 +18,7 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isTemporaryChatProject } from "./temporaryChat";
 import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
@@ -721,14 +722,20 @@ function ThreadDetailBody(
     environmentId: props.environmentId,
     projectId: props.selectedThread.projectId,
   });
-  const isScratchThread =
+  const isTemporaryThread =
     threadProject !== null
+      ? isTemporaryChatProject(threadProject)
+      : props.projectWorkspaceRoot !== null &&
+        isTemporaryChatProject({ workspaceRoot: props.projectWorkspaceRoot });
+  const isScratchThread =
+    isTemporaryThread ||
+    (threadProject !== null
       ? isScratchProject(threadProject, props.serverConfig?.scratchWorkspaceRoot)
       : props.projectWorkspaceRoot !== null &&
         isScratchProject(
           { workspaceRoot: props.projectWorkspaceRoot },
           props.serverConfig?.scratchWorkspaceRoot,
-        );
+        ));
   const toolCallVisibility = resolveThreadToolCallVisibility({
     preference: AsyncResult.isSuccess(preferences)
       ? preferences.value.toolCallVisibility

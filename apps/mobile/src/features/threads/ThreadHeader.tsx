@@ -1,3 +1,4 @@
+import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -69,6 +70,8 @@ export function ThreadHeader(props: {
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
+  readonly isTemporaryChat?: boolean;
+  readonly onDeleteTemporaryChat?: (() => void) | undefined;
   readonly hasThreadCwd: boolean;
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
@@ -76,6 +79,7 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -143,6 +147,25 @@ export function ThreadHeader(props: {
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
+  const galleryEnvironmentId = props.thread
+    ? String(props.thread.environmentId)
+    : String(props.gitControls.environmentId);
+  const galleryThreadId = props.thread
+    ? String(props.thread.id)
+    : String(props.gitControls.threadId);
+  if (!props.draft && galleryEnvironmentId.length > 0 && galleryThreadId.length > 0) {
+    titleMenu.push({
+      id: "media-links-docs",
+      title: gt`Media, links & docs`,
+      icon: "photo",
+      onPress: () => {
+        navigation.navigate("ThreadMediaGallery", {
+          environmentId: galleryEnvironmentId,
+          threadId: galleryThreadId,
+        });
+      },
+    });
+  }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
@@ -163,6 +186,15 @@ export function ThreadHeader(props: {
       updateInProgress: props.machineSwitch.updateInProgress,
       separateBackground: true,
       onPress: props.machineSwitch.onPress,
+    });
+  }
+  if (props.isTemporaryChat && props.onDeleteTemporaryChat) {
+    actions.push({
+      id: "delete-temporary-chat",
+      accessibilityLabel: gt`Delete temporary chat`,
+      icon: "trash",
+      separateBackground: true,
+      onPress: props.onDeleteTemporaryChat,
     });
   }
   if (props.hasThreadCwd) {
@@ -196,15 +228,23 @@ export function ThreadHeader(props: {
       },
     });
   }
+  const hideTemporaryGitAndTerminalMenus =
+    props.isTemporaryChat === true &&
+    props.gitControls.currentBranch === null &&
+    !props.gitControls.tracksRepositories;
+  const visibleGitMenu = hideTemporaryGitAndTerminalMenus ? null : gitMenu;
+  const visibleTerminalMenu = hideTemporaryGitAndTerminalMenus ? null : terminalMenu;
   const mergedGitMenu =
-    gitMenu && props.activityMenu
-      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-      : (gitMenu ?? props.activityMenu ?? null);
+    visibleGitMenu && props.activityMenu
+      ? { ...visibleGitMenu, items: [...props.activityMenu.items, ...visibleGitMenu.items] }
+      : (visibleGitMenu ?? props.activityMenu ?? null);
   const menus = [
     mergedGitMenu && collapseWorkspaceControls
       ? { ...mergedGitMenu, wideOnly: true }
       : mergedGitMenu,
-    terminalMenu && collapseWorkspaceControls ? { ...terminalMenu, wideOnly: true } : terminalMenu,
+    visibleTerminalMenu && collapseWorkspaceControls
+      ? { ...visibleTerminalMenu, wideOnly: true }
+      : visibleTerminalMenu,
     props.threadMenu ?? null,
   ].filter((menu): menu is AppBarMenu => menu != null);
 

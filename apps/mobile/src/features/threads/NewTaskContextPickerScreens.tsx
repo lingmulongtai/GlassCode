@@ -218,7 +218,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           environmentId={environment.environmentId}
           pinned={environment.isPinned}
           isLast={index === environments.length - 1}
-          disabled={flow.switchingToEnvironmentId !== null}
+          disabled={flow.switchingToEnvironmentId !== null || flow.togglingTemporaryChat}
           onPress={() => {
             void Haptics.selectionAsync();
             void flow.switchEnvironment(environment.environmentId).then((switched) => {

@@ -125,6 +125,7 @@ import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
+import { isTemporaryChatProject, isTemporaryChatScope } from "./temporaryChat";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
@@ -672,6 +673,7 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
 
 const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
+  readonly folderTitleOverride?: string | undefined;
   readonly collapsed: boolean;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
@@ -680,10 +682,15 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   readonly onToggle: (folderKey: string) => void;
   readonly targetProject?: EnvironmentProject | undefined;
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
+  readonly onDeleteAllInFolder?: ((scope: HomeProjectScope) => void) | undefined;
 }) {
   const gt = useGT();
-  const { scope, targetProject, onNewThreadInProject } = props;
+  const { scope, targetProject, onNewThreadInProject, onDeleteAllInFolder } = props;
   const project = scope.representative;
+  const isTemporaryFolder = isTemporaryChatScope(scope);
+  const folderTitle = isTemporaryFolder
+    ? (props.folderTitleOverride ?? gt`Temporary Chats`)
+    : scope.title;
   const sidebarPane = props.pane === "sidebar";
   const isAndroid = Platform.OS === "android";
   const isDark = useControlTheme().colorScheme === "dark";
@@ -697,14 +704,14 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
       : "accent-foreground-muted";
   const folderLabel =
     props.dot === "attention"
-      ? gt`${{ project: scope.title }}, needs you`
+      ? gt`${{ project: folderTitle }}, needs you`
       : props.dot === "failed"
-        ? gt`${{ project: scope.title }}, failed`
+        ? gt`${{ project: folderTitle }}, failed`
         : props.dot === "unread"
-          ? gt`${{ project: scope.title }}, done`
+          ? gt`${{ project: folderTitle }}, done`
           : props.dot === "working"
-            ? gt`${{ project: scope.title }}, working`
-            : scope.title;
+            ? gt`${{ project: folderTitle }}, working`
+            : folderTitle;
   return (
     <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
       <Pressable
@@ -716,15 +723,31 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
         onPress={() => props.onToggle(scope.key)}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
-        <ProjectFavicon
-          environmentId={project.environmentId}
-          faviconPath={project.faviconPath}
-          projectIcon={project.projectIcon}
-          size={20}
-          projectTitle={project.title}
-          workspaceRoot={project.workspaceRoot}
-          fallbackProjects={groupIconFallbacks(scope.projects, project)}
-        />
+        {isTemporaryFolder ? (
+          <View
+            className={cn(
+              "h-5 w-5 items-center justify-center rounded-md border border-dashed",
+              sidebarPane ? "border-drawer-foreground-muted/50" : "border-foreground-muted/50",
+            )}
+          >
+            <SymbolView
+              name="eye.slash"
+              size={14}
+              tintColorClassName={mutedTint}
+              type="monochrome"
+            />
+          </View>
+        ) : (
+          <ProjectFavicon
+            environmentId={project.environmentId}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            size={20}
+            projectTitle={project.title}
+            workspaceRoot={project.workspaceRoot}
+            fallbackProjects={groupIconFallbacks(scope.projects, project)}
+          />
+        )}
         <Text
           className={cn(
             "min-w-0 flex-1 text-base",
@@ -737,7 +760,7 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           style={textShadowStyle}
           numberOfLines={1}
         >
-          {scope.title}
+          {folderTitle}
         </Text>
         {props.dot ? (
           <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
@@ -754,9 +777,24 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           </Text>
         ) : null}
       </Pressable>
+      {isTemporaryFolder && onDeleteAllInFolder ? (
+        <Pressable
+          accessibilityLabel={gt`Delete all temporary chats`}
+          accessibilityRole="button"
+          className="h-10 w-8 items-center justify-center"
+          onPress={() => onDeleteAllInFolder(scope)}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+        >
+          <SymbolView name="trash" size={14} tintColorClassName={mutedTint} type="monochrome" />
+        </Pressable>
+      ) : null}
       {targetProject && onNewThreadInProject ? (
         <Pressable
-          accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
+          accessibilityLabel={
+            isTemporaryFolder
+              ? gt`New temporary chat`
+              : gt`New thread in ${{ project: scope.title }}`
+          }
           accessibilityRole="button"
           className="h-10 w-8 items-center justify-center"
           onPress={() => onNewThreadInProject(targetProject)}
@@ -1121,8 +1159,10 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
 export function renderThreadListProjectFolderRow(input: {
   readonly item: ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem;
   readonly scopeByKey: ReadonlyMap<string, HomeProjectScope>;
+  readonly folderTitleOverride?: string | undefined;
   readonly resolveNewThreadProject: (scope: HomeProjectScope) => EnvironmentProject | undefined;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
+  readonly onDeleteAllInFolder?: ((scope: HomeProjectScope) => void) | undefined;
   readonly onToggle: (folderKey: string) => void;
   readonly onToggleShowAll: (folderKey: string) => void;
   readonly pane: "screen" | "sidebar";
@@ -1143,6 +1183,7 @@ export function renderThreadListProjectFolderRow(input: {
   return (
     <ThreadListProjectFolderHeader
       scope={scope}
+      folderTitleOverride={input.folderTitleOverride}
       collapsed={input.item.collapsed}
       hiddenCount={input.item.hiddenCount}
       dot={input.item.dot}
@@ -1150,6 +1191,7 @@ export function renderThreadListProjectFolderRow(input: {
       onToggle={input.onToggle}
       targetProject={targetProject}
       onNewThreadInProject={input.onNewThreadInProject}
+      onDeleteAllInFolder={input.onDeleteAllInFolder}
       pane={input.pane}
     />
   );
@@ -1907,7 +1949,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : [],
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
-  const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const canTurnIntoProject =
+    !isTemporaryChatProject(props.project) && canTurnThreadIntoProject(thread);
   const groupMenuItems = useMemo<MenuAction[]>(() => {
     if (props.canGroupThreads !== true) return [];
     const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);

@@ -29,6 +29,10 @@ import {
   threadListLayoutTime,
   type ThreadListItem,
 } from "./threadList";
+import {
+  orderProjectFolderScopesWithTemporaryLast,
+  resolveEffectiveCollapsedProjectFolderKeys,
+} from "./temporaryChat";
 import { computeThreadMoveAvailability } from "./threadOrder";
 
 /**
@@ -431,6 +435,7 @@ export function useThreadList(input: {
 }
 
 const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();
+const EMPTY_FOLDER_KEYS: ReadonlySet<string> = new Set();
 
 export function useThreadListProjectFolders(input: {
   readonly enabled: boolean;
@@ -438,9 +443,18 @@ export function useThreadListProjectFolders(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly filterScope: HomeProjectScope | null;
   readonly collapsedKeys: ReadonlySet<string>;
+  readonly expandedTemporaryFolderKeys?: ReadonlySet<string>;
   readonly selectedThreadKey: string | null;
 }) {
-  const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
+  const {
+    enabled,
+    projectScopes,
+    threads,
+    filterScope,
+    collapsedKeys,
+    expandedTemporaryFolderKeys,
+    selectedThreadKey,
+  } = input;
   const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
   const scopeByKey = useMemo(() => {
     if (!enabled) return EMPTY_PROJECT_SCOPES;
@@ -449,13 +463,29 @@ export function useThreadListProjectFolders(input: {
   }, [enabled, projectScopes, filterScope]);
   const projectFolders = useMemo((): ThreadListProjectFolders | null => {
     if (!enabled) return null;
-    const scopes = buildBoringProjectFolderScopes({ projectScopes, threads, filterScope });
+    const scopes = orderProjectFolderScopesWithTemporaryLast(
+      buildBoringProjectFolderScopes({ projectScopes, threads, filterScope }),
+    );
+    const effectiveCollapsedKeys = resolveEffectiveCollapsedProjectFolderKeys({
+      scopes,
+      collapsedFolderKeys: collapsedKeys,
+      expandedTemporaryFolderKeys: expandedTemporaryFolderKeys ?? EMPTY_FOLDER_KEYS,
+      filterScopeKey: filterScope?.key ?? null,
+    });
     return {
       groups: toProjectFolderGroups(scopes, filterScope !== null),
-      collapsedKeys,
+      collapsedKeys: effectiveCollapsedKeys,
       showAllKeys,
     };
-  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
+  }, [
+    enabled,
+    projectScopes,
+    threads,
+    filterScope,
+    collapsedKeys,
+    expandedTemporaryFolderKeys,
+    showAllKeys,
+  ]);
   const selectedThread =
     selectedThreadKey === null
       ? undefined

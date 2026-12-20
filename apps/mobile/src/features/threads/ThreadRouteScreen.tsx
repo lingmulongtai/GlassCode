@@ -168,6 +168,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { isTemporaryChatProject } from "./temporaryChat";
 import type { ThreadGitControlsProps } from "./ThreadGitControls";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadActionMenu } from "./useThreadActionMenu";
@@ -1272,6 +1273,7 @@ function ThreadRouteContent(
       terminalId: targetTerminalId,
     });
   };
+  const isTemporaryChat = isTemporaryChatProject(selectedThreadProject);
   const threadGitControlProps = {
     environmentId: environmentIdRaw ?? "",
     threadId: threadId ?? "",
@@ -1281,8 +1283,10 @@ function ThreadRouteContent(
       mergeBackTargetThreadId !== null && mergeBackRun !== null
         ? () => void handleMergeBack()
         : undefined,
-    currentBranch: selectedThread?.branch ?? null,
-    tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
+    currentBranch: isTemporaryChat ? null : (selectedThread?.branch ?? null),
+    tracksRepositories: isTemporaryChat
+      ? false
+      : (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
     gitStatus: gitStatus.data,
     gitOperationLabel: gitState.gitOperationLabel,
     canOpenTerminal:
@@ -1829,6 +1833,7 @@ function LiveThreadHeader(props: {
   const projectGroupingSettings = useMobileProjectGroupingSettings();
   const { themeAppearance } = useAppearancePreferences();
   const { thread } = props;
+  const isTemporaryChat = isTemporaryChatProject(props.project);
   const projectTitle = props.project
     ? resolveProjectDisplayTitle(props.project, projects, projectGroupingSettings)
     : null;
@@ -1838,6 +1843,7 @@ function LiveThreadHeader(props: {
     thread.environmentId,
     AuthOrchestrationOperateScope,
   );
+  const canDeleteTemporary = isTemporaryChat && !operateDenied;
   const environmentCount = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) => presentations.size,
@@ -1960,6 +1966,7 @@ function LiveThreadHeader(props: {
     useThreadActionMenu({
       thread,
       project: props.project,
+      isTemporaryChat,
       layout: "grouped",
       isSettled,
       isSnoozed,
@@ -1997,9 +2004,11 @@ function LiveThreadHeader(props: {
   };
   const subtitle =
     props.statusLabel ??
-    (machinePill
-      ? [projectTitle, props.originLabel]
-      : [projectTitle, props.environmentLabel, props.originLabel]
+    (isTemporaryChat
+      ? [gt`Temporary chat`, props.originLabel]
+      : machinePill
+        ? [projectTitle, props.originLabel]
+        : [projectTitle, props.environmentLabel, props.originLabel]
     )
       .filter(Boolean)
       .join(" · ");
@@ -2011,6 +2020,8 @@ function LiveThreadHeader(props: {
         title={props.title}
         subtitle={subtitle}
         subtitleAccent={props.statusLabel !== null && props.statusAccent}
+        isTemporaryChat={isTemporaryChat}
+        onDeleteTemporaryChat={canDeleteTemporary ? () => confirmDeleteThread(thread) : undefined}
         gitControls={props.gitControls}
         machineSwitch={machinePill}
         threadMenu={threadMenu}

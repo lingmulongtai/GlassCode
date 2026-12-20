@@ -45,6 +45,8 @@ import {
   useThreadListOnScreen,
 } from "../../state/threads";
 import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
+import { isTemporaryChatProject, isTemporaryChatScope } from "./temporaryChat";
+import { ensureTemporaryChatProject } from "./temporaryChatProvisioning";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -88,6 +90,7 @@ import {
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
+  type HomeProjectScope,
 } from "../home/homeThreadList";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
@@ -280,6 +283,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
   );
+  const temporaryScopeCount = projectScopes.filter(isTemporaryChatScope).length;
+  const formatProjectScopeLabel = (scope: HomeProjectScope) => {
+    if (!isTemporaryChatScope(scope)) return scope.title;
+    const base = gt`Temporary Chats`;
+    if (temporaryScopeCount <= 1) return base;
+    const environmentLabel = environmentLabelsById.get(scope.representative.environmentId);
+    return environmentLabel ? `${base} · ${environmentLabel}` : base;
+  };
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
@@ -289,7 +300,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     }),
   ).map((scope) => ({
     key: scope.key,
-    label: scope.title,
+    label: formatProjectScopeLabel(scope),
   }));
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -379,6 +390,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     projectFoldersEnabled,
     collapsedProjectFolderKeys,
+    expandedTemporaryFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
@@ -386,6 +398,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleWorkingShelf,
     toggleProjectFolders,
     toggleProjectFolder,
+    toggleTemporaryProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(launchingThreads);
@@ -427,8 +440,43 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: filteredLaunchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
+    expandedTemporaryFolderKeys,
     selectedThreadKey,
   });
+  const handleToggleProjectFolder = (folderKey: string) => {
+    const scope = folderScopeByKey.get(folderKey);
+    if (isTemporaryChatScope(scope)) {
+      if (selectedProjectScope?.key === folderKey) return;
+      toggleTemporaryProjectFolder(folderKey);
+    } else {
+      toggleProjectFolder(folderKey);
+    }
+  };
+  const deletableTemporaryThreadsByFolderKey = useMemo(() => {
+    const map = new Map<string, ReadonlyArray<EnvironmentThreadShell>>();
+    if (!projectFoldersEnabled) return map;
+    for (const [folderKey, scope] of folderScopeByKey) {
+      if (!isTemporaryChatScope(scope)) continue;
+      const projectKeys = new Set(
+        scope.projectRefs.map((ref) => scopedProjectKey(ref.environmentId, ref.projectId)),
+      );
+      const matching = filteredLaunchingThreads.filter(
+        (thread) =>
+          thread.archivedAt === null &&
+          projectKeys.has(scopedProjectKey(thread.environmentId, thread.projectId)) &&
+          rowPermissionsByEnvironmentId.get(thread.environmentId)?.canOperateThread === true,
+      );
+      if (matching.length > 0) {
+        map.set(folderKey, matching);
+      }
+    }
+    return map;
+  }, [
+    filteredLaunchingThreads,
+    folderScopeByKey,
+    projectFoldersEnabled,
+    rowPermissionsByEnvironmentId,
+  ]);
   const now = useThreadListNow(threads);
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
@@ -545,6 +593,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   // Destructure callback props; capturing all props would invalidate these row-closing handlers on unrelated changes.
   const { onSelectThread, onOpenThreadPullRequests, onNewThreadInProject, searchQuery } = props;
+  const handleNewThreadInProject = (project: EnvironmentProject) => {
+    if (isTemporaryChatProject(project)) {
+      void ensureTemporaryChatProject(project.environmentId).catch(() => undefined);
+    }
+    onNewThreadInProject(project);
+  };
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
@@ -629,6 +683,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     selectedThreadKeys,
     preferredFolderProjectKey,
     folderScopeByKey,
+    temporaryScopeCount,
+    deletableTemporaryThreadsByFolderKey,
     projectByKey,
     projectIconFallbacksByKey,
     projectTitleByProjectKey,
@@ -810,20 +866,36 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           />
         );
       case "list-project-folder":
-      case "list-project-folder-more":
+      case "list-project-folder-more": {
+        const folderScope =
+          item.type === "list-project-folder" ? folderScopeByKey.get(item.folderKey) : undefined;
+        const folderTitleOverride =
+          folderScope && isTemporaryChatScope(folderScope)
+            ? formatProjectScopeLabel(folderScope)
+            : undefined;
+        const temporaryThreads =
+          item.type === "list-project-folder"
+            ? deletableTemporaryThreadsByFolderKey.get(item.folderKey)
+            : undefined;
         return renderThreadListProjectFolderRow({
           item,
           scopeByKey: folderScopeByKey,
+          folderTitleOverride,
           resolveNewThreadProject: (scope) =>
             resolveNewThreadProject(
               scope,
               (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread ?? false,
             ),
-          onNewThreadInProject,
-          onToggle: toggleProjectFolder,
+          onNewThreadInProject: handleNewThreadInProject,
+          onDeleteAllInFolder:
+            temporaryThreads && temporaryThreads.length > 0
+              ? () => threadListActions.confirmDeleteThreads(temporaryThreads)
+              : undefined,
+          onToggle: handleToggleProjectFolder,
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",
         });
+      }
       case "list-working-shelf":
         return (
           <ThreadListWorkingShelfHeader
@@ -937,7 +1009,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               : selectedAgentLabel !== null
                 ? gt`No threads for ${{ agent: selectedAgentLabel }}`
                 : selectedProjectScope !== null
-                  ? gt`No threads in ${{ project: selectedProjectScope.title }}`
+                  ? gt`No threads in ${{
+                      project: formatProjectScopeLabel(selectedProjectScope),
+                    }}`
                   : gt`No threads yet`}
       </Text>
       {showAddEnvironment ? (

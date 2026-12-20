@@ -94,6 +94,7 @@ import {
 } from "../keyboard/hardwareKeyboardCommands";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
 import { resolveDraftProjectSelection } from "./new-task-project-selection";
+import { isTemporaryChatScope } from "./temporaryChat";
 import { pickNewChatGreeting } from "./newChatGreeting";
 import {
   resolveNewTaskBranchLabel,
@@ -216,7 +217,9 @@ export function NewTaskDraftScreen(props: {
   const hasExplicitProject =
     selectedProject !== null &&
     selectedProjectKey === scopedProjectKey(selectedProject.environmentId, selectedProject.id);
-  useRememberThreadProject(hasExplicitProject ? selectedProject : null);
+  useRememberThreadProject(
+    hasExplicitProject && !flow.isTemporaryChatDraft ? selectedProject : null,
+  );
   const selectedProjectLabel = (() => {
     if (!selectedProject) return null;
     const scope = projectScopes.find((candidate) =>
@@ -431,7 +434,11 @@ export function NewTaskDraftScreen(props: {
   const contextImports = useAtomValue(composerContextImportsAtom);
   const isImportingContext = flow.draftKey ? contextImports[flow.draftKey] === true : false;
   const isComposerInteractionLocked =
-    isIncomingShareTransferPending || flow.submitting || isImportingContext;
+    isIncomingShareTransferPending ||
+    flow.submitting ||
+    isImportingContext ||
+    flow.togglingTemporaryChat ||
+    flow.switchingToEnvironmentId !== null;
   const { environments, selectedEnvironmentId, switchEnvironment, switchingToEnvironmentId } = flow;
   const cycleEnvironment = () => {
     if (isComposerInteractionLocked) return true;
@@ -545,7 +552,7 @@ export function NewTaskDraftScreen(props: {
     const selection = resolveDraftProjectSelection(
       selectedProjectKey,
       projects,
-      pickableProjectGroups(projectScopes),
+      pickableProjectGroups(projectScopes).filter((scope) => !isTemporaryChatScope(scope)),
       {
         incomingShareId: props.incomingShareId,
         pickerClosed: initialPickerRef.current === "open" && isFocused,
@@ -792,6 +799,17 @@ export function NewTaskDraftScreen(props: {
       return { ok: false, reason: gt`Could not send the message.` };
     }
     if (
+      input.draft.project?.environmentId !== selectedProject.environmentId ||
+      input.draft.project?.projectId !== selectedProject.id ||
+      flow.switchingToEnvironmentId !== null ||
+      flow.togglingTemporaryChat
+    ) {
+      return {
+        ok: false,
+        reason: gt`The target chat changed while transcribing. Review and send manually.`,
+      };
+    }
+    if (
       cloneBlocksStart ||
       !isIncomingShareReady ||
       isImportingShare ||
@@ -924,7 +942,11 @@ export function NewTaskDraftScreen(props: {
     }
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: selectedProject.environmentId,
-      threadTitle: flow.isScratchDraft ? gt`New chat` : selectedProject.title,
+      threadTitle: flow.isTemporaryChatDraft
+        ? gt`Temporary chat`
+        : flow.isScratchDraft
+          ? gt`New chat`
+          : selectedProject.title,
       projectTitle: selectedEnvironmentLabel,
     });
     const liveDraft = getComposerDraftSnapshot(draftKey);
@@ -966,10 +988,12 @@ export function NewTaskDraftScreen(props: {
         ? gt`Wait for the project clone to finish.`
         : flow.submitting
           ? gt`Starting the thread…`
-          : flow.workspaceMode === "worktree" &&
-              (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
-            ? gt`Choose a base branch before creating a worktree.`
-            : null
+          : flow.togglingTemporaryChat
+            ? gt`Setting up temporary chat…`
+            : flow.workspaceMode === "worktree" &&
+                (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
+              ? gt`Choose a base branch before creating a worktree.`
+              : null
       : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
     if (isComposerInteractionLocked) {
@@ -1012,7 +1036,47 @@ export function NewTaskDraftScreen(props: {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
-  const hero = flow.isScratchDraft ? (
+  const hero = flow.isTemporaryChatDraft ? (
+    <View className="items-center gap-3 px-6" testID="new-task-hero">
+      <View
+        className={
+          Platform.OS === "android"
+            ? "size-14 items-center justify-center rounded-full border border-white/15 bg-black/35"
+            : "size-14 items-center justify-center rounded-full bg-subtle"
+        }
+      >
+        <SymbolView
+          name="eye.slash"
+          size={24}
+          tintColorClassName="accent-foreground"
+          type="monochrome"
+        />
+      </View>
+      <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+        {gt`Temporary chat`}
+      </Text>
+      <Text className="max-w-[300px] text-center text-sm leading-snug text-foreground-muted">
+        {gt`Not saved to memory or synced externally. Keeps your usual reply style.`}
+      </Text>
+      {flow.isTemporaryChatDraft && flow.temporaryChatInstructionsWarning ? (
+        <Text textRole="footnote" className="max-w-[300px] text-center text-warning-foreground">
+          {gt`Isolation rules could not be written on this machine yet. Connect with file write access to enforce no-memory rules.`}
+        </Text>
+      ) : null}
+      <View className="flex-row flex-wrap items-center justify-center gap-x-1 gap-y-1">
+        {environmentControl}
+        <ComposerInlineControl
+          accessibilityLabel={gt`Exit temporary chat`}
+          disabled={isComposerInteractionLocked}
+          icon="xmark"
+          label={gt`Regular chat`}
+          onPress={() => void flow.toggleTemporaryChat()}
+          showChevron={false}
+        />
+      </View>
+      {shareUnavailableNotice}
+    </View>
+  ) : flow.isScratchDraft ? (
     <View className="items-center gap-2 px-6" testID="new-task-hero">
       <Text
         className="text-center text-2xl font-t3-medium tracking-tight text-foreground"
@@ -1020,7 +1084,7 @@ export function NewTaskDraftScreen(props: {
       >
         {greetingState ? m(greetingState.line) : ""}
       </Text>
-      <View className="flex-row flex-wrap items-center justify-center gap-x-1 opacity-75">
+      <View className="flex-row flex-wrap items-center justify-center gap-x-1 gap-y-1 opacity-75">
         <ComposerInlineControl
           accessibilityHint={gt`Opens the project picker`}
           accessibilityLabel={gt`No project`}
@@ -1031,6 +1095,14 @@ export function NewTaskDraftScreen(props: {
           onPress={chooseProject}
         />
         {environmentControl}
+        <ComposerInlineControl
+          accessibilityLabel={gt`Temporary chat`}
+          disabled={isComposerInteractionLocked}
+          icon="eye.slash"
+          label={flow.togglingTemporaryChat ? gt`Setting up…` : gt`Temporary chat`}
+          onPress={() => void flow.toggleTemporaryChat()}
+          showChevron={false}
+        />
       </View>
       {shareUnavailableNotice}
     </View>
@@ -1065,7 +1137,17 @@ export function NewTaskDraftScreen(props: {
         </View>
       </View>
 
-      {environmentControl}
+      <View className="flex-row flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+        {environmentControl}
+        <ComposerInlineControl
+          accessibilityLabel={gt`Temporary chat`}
+          disabled={isComposerInteractionLocked}
+          icon="eye.slash"
+          label={flow.togglingTemporaryChat ? gt`Setting up…` : gt`Temporary chat`}
+          onPress={() => void flow.toggleTemporaryChat()}
+          showChevron={false}
+        />
+      </View>
       {shareUnavailableNotice}
     </View>
   );
@@ -1111,18 +1193,33 @@ export function NewTaskDraftScreen(props: {
     : (selectedProjectLabel ?? selectedProject.title);
   const contextControls = (
     <View className="flex-row items-center gap-1 px-2">
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityHint={gt`Opens the project picker`}
-          accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          icon="folder"
-          label={contextProjectLabel}
-          maxWidth="100%"
-          onPress={chooseProject}
-        />
-      </View>
+      {flow.isTemporaryChatDraft ? (
+        <View className="min-w-0 shrink">
+          <ComposerInlineControl
+            accessibilityLabel={gt`Exit temporary chat`}
+            disabled={isComposerInteractionLocked}
+            icon="eye.slash"
+            label={gt`Temporary chat`}
+            maxWidth="100%"
+            onPress={() => void flow.toggleTemporaryChat()}
+            selected
+            showChevron={false}
+          />
+        </View>
+      ) : (
+        <View className="min-w-0 shrink">
+          <ComposerInlineControl
+            accessibilityHint={gt`Opens the project picker`}
+            accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
+            chevronDirection="right"
+            disabled={isComposerInteractionLocked}
+            icon="folder"
+            label={contextProjectLabel}
+            maxWidth="100%"
+            onPress={chooseProject}
+          />
+        </View>
+      )}
       <View className="min-w-0 shrink">
         <ComposerInlineControl
           accessibilityLabel={
@@ -1149,6 +1246,18 @@ export function NewTaskDraftScreen(props: {
           }
         />
       </View>
+      {flow.isTemporaryChatDraft ? null : (
+        <View className="shrink-0">
+          <ComposerInlineControl
+            accessibilityLabel={gt`Temporary chat`}
+            disabled={isComposerInteractionLocked}
+            icon="eye.slash"
+            label={flow.togglingTemporaryChat ? gt`Setting up…` : gt`Temporary`}
+            onPress={() => void flow.toggleTemporaryChat()}
+            showChevron={false}
+          />
+        </View>
+      )}
     </View>
   );
 
@@ -1257,7 +1366,16 @@ export function NewTaskDraftScreen(props: {
     return (
       <ThreadScreenFallback
         header={
-          <AppBar title={flow.isScratchDraft ? gt`New chat` : gt`New thread`} onBack={goBack} />
+          <AppBar
+            title={
+              flow.isTemporaryChatDraft
+                ? gt`Temporary chat`
+                : flow.isScratchDraft
+                  ? gt`New chat`
+                  : gt`New thread`
+            }
+            onBack={goBack}
+          />
         }
       >
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
@@ -1314,6 +1432,9 @@ export function NewTaskDraftScreen(props: {
             cwd={flow.workspaceCwd}
             environmentLabel={selectedEnvironmentLabel}
             isScratch={flow.isScratchDraft}
+            isTemporaryChat={flow.isTemporaryChatDraft}
+            togglingTemporaryChat={flow.togglingTemporaryChat}
+            onToggleTemporaryChat={() => void flow.toggleTemporaryChat()}
           />
         }
         draftMode={{

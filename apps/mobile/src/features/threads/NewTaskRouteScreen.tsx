@@ -51,6 +51,12 @@ import {
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import {
+  availableTemporaryChatWorkspaceRoot,
+  findTemporaryChatProject,
+  isTemporaryChatProject,
+} from "./temporaryChat";
+import { ensureTemporaryChatProject } from "./temporaryChatProvisioning";
 
 type NewTaskRouteParams = {
   readonly incomingShareId?: string | string[];
@@ -215,8 +221,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const serverConfigs = useServerConfigs();
   const listScopes = pickableProjectGroups(projectScopes).filter(
     (scope) =>
-      !scope.projects.every((project) =>
-        isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
+      !scope.projects.every(
+        (project) =>
+          isScratchProject(
+            project,
+            serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot,
+          ) || isTemporaryChatProject(project),
       ),
   );
   const visibleScopes = filterProjectScopes(listScopes, searchText);
@@ -246,12 +256,55 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;
+  const temporaryChatReadyEnvironments = connectedEnvironments.filter(
+    (environment) =>
+      findTemporaryChatProject(projects, environment.environmentId) !== null ||
+      availableTemporaryChatWorkspaceRoot(
+        environment.connectionState,
+        serverConfigs.get(environment.environmentId),
+      ) !== null,
+  );
+  const firstConnectedEnvId =
+    connectedEnvironments.find((environment) => environment.connectionState === "connected")
+      ?.environmentId ??
+    connectedEnvironments[0]?.environmentId ??
+    null;
+  const temporaryChatEnvironmentId =
+    reservedDestinationProject !== null
+      ? null
+      : (temporaryChatReadyEnvironments.find(
+          (environment) => environment.environmentId === selectedEnvironmentId,
+        )?.environmentId ??
+        (scratchOption !== null &&
+        temporaryChatReadyEnvironments.some(
+          (environment) => environment.environmentId === scratchOption.environmentId,
+        )
+          ? scratchOption.environmentId
+          : undefined) ??
+        temporaryChatReadyEnvironments[0]?.environmentId ??
+        (scratchOption !== null
+          ? (selectedEnvironmentId ?? scratchOption.environmentId ?? firstConnectedEnvId)
+          : null));
+  const canStartTemporaryChat =
+    temporaryChatEnvironmentId !== null && temporaryChatReadyEnvironments.length > 0;
+  const showTemporaryChatOption =
+    reservedDestinationProject === null &&
+    (scratchOption !== null || temporaryChatReadyEnvironments.length > 0);
   const pendingScratchRef = useRef<AbortController | null>(null);
+  const pendingTemporaryChatRef = useRef<AbortController | null>(null);
   const cancelPendingScratch = useCallback(() => {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
   }, []);
-  useFocusEffect(useCallback(() => cancelPendingScratch, [cancelPendingScratch]));
+  const cancelPendingTemporaryChat = useCallback(() => {
+    pendingTemporaryChatRef.current?.abort();
+    pendingTemporaryChatRef.current = null;
+  }, []);
+  const cancelPendingActions = useCallback(() => {
+    cancelPendingScratch();
+    cancelPendingTemporaryChat();
+  }, [cancelPendingScratch, cancelPendingTemporaryChat]);
+  useFocusEffect(useCallback(() => cancelPendingActions, [cancelPendingActions]));
 
   async function selectProject(project: EnvironmentProject, signal?: AbortSignal): Promise<void> {
     if (incomingShare?.destination && !reservedDestinationProject) {
@@ -309,12 +362,13 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   }
 
   function chooseProject(project: EnvironmentProject): void {
-    cancelPendingScratch();
+    cancelPendingActions();
     void selectProject(project);
   }
 
   async function startScratch(): Promise<void> {
     if (!canStartScratch || !scratchOption || pendingScratchRef.current) return;
+    cancelPendingTemporaryChat();
     const environmentId = scratchOption.environmentId;
     const request = new AbortController();
     pendingScratchRef.current = request;
@@ -334,6 +388,47 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     }
     await selectProject(result.value, request.signal);
     if (pendingScratchRef.current === request) pendingScratchRef.current = null;
+  }
+
+  async function startTemporaryChat(): Promise<void> {
+    if (
+      !canStartTemporaryChat ||
+      temporaryChatEnvironmentId === null ||
+      pendingTemporaryChatRef.current
+    ) {
+      return;
+    }
+    cancelPendingScratch();
+    const request = new AbortController();
+    pendingTemporaryChatRef.current = request;
+    let result: Awaited<ReturnType<typeof ensureTemporaryChatProject>>;
+    try {
+      result = await ensureTemporaryChatProject(temporaryChatEnvironmentId);
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if (pendingTemporaryChatRef.current === request) pendingTemporaryChatRef.current = null;
+      Dialog.alert(
+        gt`Could not start temporary chat`,
+        errorDisplayMessage(error, m) ?? gt`The Temporary Chats folder could not be created.`,
+      );
+      return;
+    }
+    if (request.signal.aborted) return;
+    if (!result.ok) {
+      if (pendingTemporaryChatRef.current === request) pendingTemporaryChatRef.current = null;
+      const detail =
+        result.reason === "offline"
+          ? gt`Connect to this machine once to set up Temporary Chats.`
+          : result.reason === "permission-denied"
+            ? gt`This connection cannot create Temporary Chats.`
+            : result.reason === "unsupported-path"
+              ? gt`This machine does not expose a local workspace folder for Temporary Chats.`
+              : (result.message ?? gt`The Temporary Chats folder could not be created.`);
+      Dialog.alert(gt`Could not start temporary chat`, detail);
+      return;
+    }
+    await selectProject(result.project, request.signal);
+    if (pendingTemporaryChatRef.current === request) pendingTemporaryChatRef.current = null;
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates to the incoming share's reserved destination draft once its project loads and the screen is focused
@@ -396,60 +491,127 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               : {}),
           }}
         >
-          {scratchOption !== null && listScopes.length > 0 ? (
+          {(scratchOption !== null || showTemporaryChatOption) && listScopes.length > 0 ? (
             Platform.OS === "android" ? (
               <PickerGlassCard>
-                <NavigationRow
-                  className="bg-transparent active:bg-subtle"
-                  title={gt`No project`}
-                  subtitle={gt`Start a task without a project`}
-                  disabled={!canStartScratch}
-                  onPress={() => void startScratch()}
-                  leading={
-                    <SymbolView
-                      name="text.bubble"
-                      size={22}
-                      tintColorClassName="accent-icon-muted"
-                      type="monochrome"
-                    />
-                  }
-                />
+                {scratchOption !== null ? (
+                  <NavigationRow
+                    className="bg-transparent active:bg-subtle"
+                    title={gt`No project`}
+                    subtitle={gt`Start a task without a project`}
+                    disabled={!canStartScratch}
+                    onPress={() => void startScratch()}
+                    leading={
+                      <SymbolView
+                        name="text.bubble"
+                        size={22}
+                        tintColorClassName="accent-icon-muted"
+                        type="monochrome"
+                      />
+                    }
+                  />
+                ) : null}
+                {showTemporaryChatOption ? (
+                  <NavigationRow
+                    className={cn(
+                      "bg-transparent active:bg-subtle",
+                      scratchOption !== null && "border-t border-border-subtle",
+                    )}
+                    title={gt`Temporary chat`}
+                    subtitle={gt`No memory sync or external uploads`}
+                    disabled={!canStartTemporaryChat}
+                    onPress={() => void startTemporaryChat()}
+                    leading={
+                      <SymbolView
+                        name="eye.slash"
+                        size={22}
+                        tintColorClassName="accent-icon-muted"
+                        type="monochrome"
+                      />
+                    }
+                  />
+                ) : null}
               </PickerGlassCard>
             ) : (
               <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`No project`}
-                  disabled={!canStartScratch}
-                  onPress={() => void startScratch()}
-                  className={cn(
-                    "flex-row items-center gap-3 bg-grouped-card px-4 py-3.5",
-                    !canStartScratch && "opacity-45",
-                  )}
-                >
-                  <View className="h-7 w-7 items-center justify-center">
+                {scratchOption !== null ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`No project`}
+                    disabled={!canStartScratch}
+                    onPress={() => void startScratch()}
+                    className={cn(
+                      "flex-row items-center gap-3 bg-grouped-card px-4 py-3.5",
+                      !canStartScratch && "opacity-45",
+                    )}
+                  >
+                    <View className="h-7 w-7 items-center justify-center">
+                      <SymbolView
+                        name="text.bubble"
+                        size={18}
+                        tintColorClassName="accent-icon-muted"
+                        type="monochrome"
+                      />
+                    </View>
+                    <View className="min-w-0 flex-1">
+                      <Text className="text-base font-t3-bold leading-snug">
+                        <T>No project</T>
+                      </Text>
+                      <Text
+                        className="text-xs leading-snug text-foreground-muted"
+                        numberOfLines={1}
+                      >
+                        <T>Start a task without a project</T>
+                      </Text>
+                    </View>
                     <SymbolView
-                      name="text.bubble"
-                      size={18}
-                      tintColorClassName="accent-icon-muted"
+                      name="chevron.right"
+                      size={14}
+                      tintColorClassName="accent-chevron"
                       type="monochrome"
                     />
+                  </Pressable>
+                ) : null}
+                {showTemporaryChatOption ? (
+                  <View className={cn(scratchOption !== null && "border-t border-border-subtle")}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Temporary chat`}
+                      disabled={!canStartTemporaryChat}
+                      onPress={() => void startTemporaryChat()}
+                      className={cn(
+                        "flex-row items-center gap-3 bg-grouped-card px-4 py-3.5",
+                        !canStartTemporaryChat && "opacity-45",
+                      )}
+                    >
+                      <View className="h-7 w-7 items-center justify-center">
+                        <SymbolView
+                          name="eye.slash"
+                          size={18}
+                          tintColorClassName="accent-icon-muted"
+                          type="monochrome"
+                        />
+                      </View>
+                      <View className="min-w-0 flex-1">
+                        <Text className="text-base font-t3-bold leading-snug">
+                          <T>Temporary chat</T>
+                        </Text>
+                        <Text
+                          className="text-xs leading-snug text-foreground-muted"
+                          numberOfLines={1}
+                        >
+                          <T>No memory sync or external uploads</T>
+                        </Text>
+                      </View>
+                      <SymbolView
+                        name="chevron.right"
+                        size={14}
+                        tintColorClassName="accent-chevron"
+                        type="monochrome"
+                      />
+                    </Pressable>
                   </View>
-                  <View className="min-w-0 flex-1">
-                    <Text className="text-base font-t3-bold leading-snug">
-                      <T>No project</T>
-                    </Text>
-                    <Text className="text-xs leading-snug text-foreground-muted" numberOfLines={1}>
-                      <T>Start a task without a project</T>
-                    </Text>
-                  </View>
-                  <SymbolView
-                    name="chevron.right"
-                    size={14}
-                    tintColorClassName="accent-chevron"
-                    type="monochrome"
-                  />
-                </Pressable>
+                ) : null}
               </View>
             )
           ) : null}
@@ -488,6 +650,15 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       />
                     </View>
                   ) : null}
+                  {canStartTemporaryChat ? (
+                    <View>
+                      <Button
+                        label={gt`Start temporary chat`}
+                        tone="secondary"
+                        onPress={() => void startTemporaryChat()}
+                      />
+                    </View>
+                  ) : null}
                 </>
               ) : !catalogState.hasReadyEnvironment ? (
                 <View className="mt-1">
@@ -512,6 +683,15 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                         label={gt`Start without a project`}
                         tone="secondary"
                         onPress={() => void startScratch()}
+                      />
+                    </View>
+                  ) : null}
+                  {canStartTemporaryChat ? (
+                    <View>
+                      <Button
+                        label={gt`Start temporary chat`}
+                        tone="secondary"
+                        onPress={() => void startTemporaryChat()}
                       />
                     </View>
                   ) : null}

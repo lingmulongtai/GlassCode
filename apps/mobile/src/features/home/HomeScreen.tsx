@@ -115,6 +115,7 @@ import {
   type ThreadListShelfSpacerItem,
 } from "../threads/thread-list-shelf-anchor";
 import { useThreadListScrollAnchor } from "../threads/thread-list-scroll-anchor";
+import { isTemporaryChatScope } from "../threads/temporaryChat";
 import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
 import type {
   HomeListFilterMenuAgent,
@@ -130,6 +131,7 @@ import {
   buildHomeProjectScopes,
   homeProjectIconFallbacksByKey,
   findHomeProjectScope,
+  type HomeProjectScope,
   type HomeProjectSortOrder,
   sortHomeProjectScopes,
 } from "./homeThreadList";
@@ -232,7 +234,10 @@ const ANDROID_LIST_TOP_SPACER_HEIGHT = 16;
 function createListScrollAnchor() {
   let anchor: { readonly key: string; readonly viewOffset: number } | null = null;
   return {
-    record: (state: LegendListState | undefined, topSpacerHeight = ANDROID_LIST_TOP_SPACER_HEIGHT) => {
+    record: (
+      state: LegendListState | undefined,
+      topSpacerHeight = ANDROID_LIST_TOP_SPACER_HEIGHT,
+    ) => {
       const row = state?.data[state.start] as { readonly key: string } | undefined;
       if (!state || !row) return;
       // Row positions exclude the list header (the spacer below); the scroll offset includes it.
@@ -565,6 +570,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     projectFoldersEnabled,
     collapsedProjectFolderKeys,
+    expandedTemporaryFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
@@ -572,6 +578,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleWorkingShelf,
     toggleProjectFolders,
     toggleProjectFolder,
+    toggleTemporaryProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
@@ -587,8 +594,18 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     filterScope: scopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
+    expandedTemporaryFolderKeys,
     selectedThreadKey,
   });
+  const handleToggleProjectFolder = (folderKey: string) => {
+    const scope = folderScopeByKey.get(folderKey);
+    if (isTemporaryChatScope(scope)) {
+      if (scopedProjectGroup?.key === folderKey) return;
+      toggleTemporaryProjectFolder(folderKey);
+    } else {
+      toggleProjectFolder(folderKey);
+    }
+  };
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
@@ -621,6 +638,34 @@ export function HomeScreen(props: HomeScreenProps) {
           ),
     [props.threads, providersByEnvironmentId, selectedAgentKey],
   );
+  const deletableTemporaryThreadsByFolderKey = useMemo(() => {
+    const map = new Map<string, ReadonlyArray<EnvironmentThreadShell>>();
+    if (!projectFoldersEnabled) return map;
+    for (const [folderKey, scope] of folderScopeByKey) {
+      if (!isTemporaryChatScope(scope)) continue;
+      const projectKeys = new Set(
+        scope.projectRefs.map((ref) => scopedProjectKey(ref.environmentId, ref.projectId)),
+      );
+      const matching = agentFilteredThreads.filter(
+        (thread) =>
+          thread.archivedAt === null &&
+          projectKeys.has(scopedProjectKey(thread.environmentId, thread.projectId)) &&
+          rowPermissionsByEnvironmentId.get(thread.environmentId)?.canOperateThread === true,
+      );
+      if (matching.length > 0) {
+        map.set(folderKey, matching);
+      }
+    }
+    return map;
+  }, [agentFilteredThreads, folderScopeByKey, projectFoldersEnabled, rowPermissionsByEnvironmentId]);
+  const temporaryScopeCount = projectScopes.filter(isTemporaryChatScope).length;
+  const formatProjectScopeLabel = (scope: HomeProjectScope) => {
+    if (!isTemporaryChatScope(scope)) return scope.title;
+    const base = gt`Temporary Chats`;
+    if (temporaryScopeCount <= 1) return base;
+    const environmentLabel = environmentLabelsById.get(scope.representative.environmentId);
+    return environmentLabel ? `${base} · ${environmentLabel}` : base;
+  };
   const agentFilteredPendingTasks = useMemo(
     () =>
       selectedAgentKey === null
@@ -671,6 +716,7 @@ export function HomeScreen(props: HomeScreenProps) {
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread, onNewThreadInProject } = props;
+  const confirmDeleteThreads = props.bulkActions.confirmDeleteThreads;
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const selectThread = (thread: EnvironmentThreadShell) => {
@@ -838,16 +884,31 @@ export function HomeScreen(props: HomeScreenProps) {
       );
     }
     if (item.type === "list-project-folder" || item.type === "list-project-folder-more") {
+      const folderScope =
+        item.type === "list-project-folder" ? folderScopeByKey.get(item.folderKey) : undefined;
+      const folderTitleOverride =
+        folderScope && isTemporaryChatScope(folderScope)
+          ? formatProjectScopeLabel(folderScope)
+          : undefined;
+      const temporaryThreads =
+        item.type === "list-project-folder"
+          ? deletableTemporaryThreadsByFolderKey.get(item.folderKey)
+          : undefined;
       return renderThreadListProjectFolderRow({
         item,
         scopeByKey: folderScopeByKey,
+        folderTitleOverride,
         resolveNewThreadProject: (scope) =>
           resolveNewThreadProject(
             scope,
             (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread ?? false,
           ),
         onNewThreadInProject,
-        onToggle: toggleProjectFolder,
+        onDeleteAllInFolder:
+          temporaryThreads && temporaryThreads.length > 0
+            ? () => confirmDeleteThreads(temporaryThreads)
+            : undefined,
+        onToggle: handleToggleProjectFolder,
         onToggleShowAll: toggleProjectFolderShowAll,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
@@ -1004,6 +1065,8 @@ export function HomeScreen(props: HomeScreenProps) {
     selectedThreadKeys,
     preferredFolderProjectKey,
     folderScopeByKey,
+    temporaryScopeCount,
+    deletableTemporaryThreadsByFolderKey,
     threadSearchMatchByKey,
     rowLayout,
     threadSwipes,
@@ -1137,7 +1200,7 @@ export function HomeScreen(props: HomeScreenProps) {
             }),
           ).map((scope) => ({
             key: scope.key,
-            label: scope.title,
+            label: formatProjectScopeLabel(scope),
           }))}
           agents={props.agentFilterOptions}
           selectedEnvironmentId={props.selectedEnvironmentId}
@@ -1185,7 +1248,9 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : scopedProjectGroup !== null ? (
       <EmptyState
-        title={gt`No threads in ${{ name: scopedProjectGroup.title }}`}
+        title={gt`No threads in ${{
+          name: formatProjectScopeLabel(scopedProjectGroup),
+        }}`}
         detail={gt`Choose another project or create a new task.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />

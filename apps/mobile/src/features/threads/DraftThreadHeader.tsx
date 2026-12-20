@@ -18,7 +18,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { Keyboard } from "react-native";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
-import type { HeaderActionAnchorRect } from "../../components/ui/AppBar.types";
+import type { AppBarAction, HeaderActionAnchorRect } from "../../components/ui/AppBar.types";
 import { AppBar } from "../../components/ui/AppBar";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -133,12 +133,18 @@ export function DraftThreadHeader(props: {
   readonly cwd: string | null;
   readonly environmentLabel?: string | null;
   readonly isScratch?: boolean;
+  readonly isTemporaryChat?: boolean;
+  readonly togglingTemporaryChat?: boolean;
+  readonly onToggleTemporaryChat?: () => void;
 }) {
-  if (props.isScratch) {
+  if (props.isScratch || props.isTemporaryChat) {
     return (
       <ScratchDraftThreadHeader
         environmentId={props.thread.environmentId}
         environmentLabel={props.environmentLabel}
+        isTemporaryChat={props.isTemporaryChat}
+        togglingTemporaryChat={props.togglingTemporaryChat}
+        onToggleTemporaryChat={props.onToggleTemporaryChat}
       />
     );
   }
@@ -155,35 +161,50 @@ export function DraftThreadHeader(props: {
 function ScratchDraftThreadHeader(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel?: string | null;
+  readonly isTemporaryChat?: boolean;
+  readonly togglingTemporaryChat?: boolean;
+  readonly onToggleTemporaryChat?: () => void;
 }) {
   const gt = useGT();
   const goBack = useWorkspaceBackNavigation();
   const { machineSwitch, popoverNode } = useDraftMachineUpdatePill(props);
+  const actions: Array<AppBarAction> = [];
+  if (machineSwitch) {
+    actions.push({
+      id: "machine-switch",
+      accessibilityLabel: machineSwitch.accessibilityLabel,
+      label: machineSwitch.label,
+      icon: ENVIRONMENT_MACHINE_SYMBOLS[machineSwitch.machineKind],
+      statusDotColor: machineSwitch.statusDotColor,
+      selected: machineSwitch.selected,
+      trailingIcon: machineSwitch.trailingIcon,
+      updateBadge: machineSwitch.updateBadge,
+      updateInProgress: machineSwitch.updateInProgress,
+      separateBackground: true,
+      onPress: machineSwitch.onPress,
+    });
+  }
+  if (props.onToggleTemporaryChat) {
+    actions.push({
+      id: "temporary-chat-toggle",
+      accessibilityLabel: props.isTemporaryChat ? gt`Exit temporary chat` : gt`Temporary chat`,
+      icon: "eye.slash",
+      selected: props.isTemporaryChat === true,
+      disabled: props.togglingTemporaryChat === true,
+      separateBackground: true,
+      onPress: () => {
+        Keyboard.dismiss();
+        props.onToggleTemporaryChat?.();
+      },
+    });
+  }
   return (
     <>
       <AppBar
-        title={gt`New chat`}
+        title={props.isTemporaryChat ? gt`Temporary chat` : gt`New chat`}
         subtitle=""
         onBackToList={goBack}
-        actions={
-          machineSwitch
-            ? [
-                {
-                  id: "machine-switch",
-                  accessibilityLabel: machineSwitch.accessibilityLabel,
-                  label: machineSwitch.label,
-                  icon: ENVIRONMENT_MACHINE_SYMBOLS[machineSwitch.machineKind],
-                  statusDotColor: machineSwitch.statusDotColor,
-                  selected: machineSwitch.selected,
-                  trailingIcon: machineSwitch.trailingIcon,
-                  updateBadge: machineSwitch.updateBadge,
-                  updateInProgress: machineSwitch.updateInProgress,
-                  separateBackground: true,
-                  onPress: machineSwitch.onPress,
-                },
-              ]
-            : undefined
-        }
+        actions={actions.length > 0 ? actions : undefined}
         hideBottomBorder
       />
       {popoverNode}

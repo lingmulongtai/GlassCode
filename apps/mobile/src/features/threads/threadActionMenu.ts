@@ -40,6 +40,7 @@ export type MobileThreadActionMenuId =
 
 export interface MobileThreadActionMenuState {
   readonly layout: "grouped" | "ios-row";
+  readonly isTemporaryChat?: boolean;
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage: boolean;
@@ -391,7 +392,9 @@ export function buildMobileThreadActionMenu(
 
   const deleteAction: MenuAction = {
     id: "delete",
-    title: resolve(msg({ context: "verb, thread action" })`Delete`),
+    title: state.isTemporaryChat
+      ? resolve(msg("Delete temporary chat"))
+      : resolve(msg({ context: "verb, thread action" })`Delete`),
     image: "trash",
     attributes: { destructive: true },
   };

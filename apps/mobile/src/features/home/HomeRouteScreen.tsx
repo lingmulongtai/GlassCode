@@ -31,7 +31,10 @@ import {
   usePrewarmVisibleThreads,
 } from "../../state/use-prewarm-visible-threads";
 import { useWorkspaceState } from "../../state/workspace";
-import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import {
+  useRemoteConnections,
+  useSavedEnvironmentLabels,
+} from "../../state/use-remote-environment-registry";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -60,6 +63,8 @@ import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmpty
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 import { buildHomeAgentFilterOptions } from "./homeAgentFilter";
+import { isTemporaryChatProject, isTemporaryChatScope } from "../threads/temporaryChat";
+import { ensureTemporaryChatProject } from "../threads/temporaryChatProvisioning";
 import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
 
 export function HomeRouteScreen() {
@@ -95,6 +100,7 @@ export function HomeRouteScreen() {
   usePrewarmVisibleThreads(threads, visible, { viewport: prefetchViewport });
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { onReconnectEnvironment } = useRemoteConnections();
+  const environmentLabelsById = useSavedEnvironmentLabels();
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabControls();
@@ -177,6 +183,10 @@ export function HomeRouteScreen() {
       ),
     [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
   );
+  const temporaryScopeCount = useMemo(
+    () => projectScopes.filter(isTemporaryChatScope).length,
+    [projectScopes],
+  );
   const projectFilterOptions = useMemo(
     () =>
       pickableProjectGroups(
@@ -186,11 +196,21 @@ export function HomeRouteScreen() {
           pendingTasks: [],
           projectSortOrder: "updated_at",
         }),
-      ).map((scope) => ({
-        key: scope.key,
-        label: scope.title,
-      })),
-    [projectScopes, threads],
+      ).map((scope) => {
+        if (!isTemporaryChatScope(scope)) {
+          return { key: scope.key, label: scope.title };
+        }
+        const base = gt`Temporary Chats`;
+        const environmentLabel =
+          temporaryScopeCount > 1
+            ? environmentLabelsById.get(scope.representative.environmentId)
+            : undefined;
+        return {
+          key: scope.key,
+          label: environmentLabel ? `${base} · ${environmentLabel}` : base,
+        };
+      }),
+    [environmentLabelsById, gt, projectScopes, temporaryScopeCount, threads],
   );
   const selectedProjectScope = useMemo(
     () => resolveHomeProjectFilterScope(projectScopes, projects, listOptions),
@@ -311,6 +331,9 @@ export function HomeRouteScreen() {
         onDeletePendingTask={confirmDeletePendingTask}
         onNewThreadOnBranch={handleNewThreadOnBranch}
         onNewThreadInProject={(project) => {
+          if (isTemporaryChatProject(project)) {
+            void ensureTemporaryChatProject(project.environmentId).catch(() => undefined);
+          }
           selectThreadRoute({
             draft: {
               requestId: uuidv4(),

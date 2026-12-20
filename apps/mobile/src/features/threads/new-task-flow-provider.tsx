@@ -83,6 +83,7 @@ import {
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -127,8 +128,57 @@ import {
   type WorktreeRepositorySelection,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
+import {
+  availableTemporaryChatWorkspaceRoot,
+  findTemporaryChatProject,
+  isTemporaryChatProject,
+} from "./temporaryChat";
+import {
+  ensureTemporaryChatProject,
+  seedTemporaryChatProjectInstructions,
+} from "./temporaryChatProvisioning";
 
 type WorkspaceMode = "local" | "worktree";
+
+type TemporaryChatProvisionFailure = Extract<
+  Awaited<ReturnType<typeof ensureTemporaryChatProject>>,
+  { readonly ok: false }
+>;
+
+function temporaryChatFailureDetail(
+  result: TemporaryChatProvisionFailure,
+  resolve: MessageResolver,
+): string {
+  switch (result.reason) {
+    case "offline":
+      return resolve(msg("Connect to this machine once to set up Temporary Chats."));
+    case "permission-denied":
+      return resolve(msg("This connection cannot create Temporary Chats."));
+    case "unsupported-path":
+      return resolve(
+        msg("This machine does not expose a local workspace folder for Temporary Chats."),
+      );
+    default:
+      return result.message ?? resolve(msg("The Temporary Chats folder could not be created."));
+  }
+}
+
+async function ensureTemporaryChatProjectSafe(
+  environmentId: EnvironmentId,
+  resolve: MessageResolver,
+): Promise<Awaited<ReturnType<typeof ensureTemporaryChatProject>>> {
+  try {
+    return await ensureTemporaryChatProject(environmentId);
+  } catch (error) {
+    return {
+      ok: false,
+      reason: "failed",
+      message:
+        errorDisplayMessage(error, resolve) ??
+        resolve(msg("The Temporary Chats folder could not be created.")),
+    };
+  }
+}
 
 export function branchBadgeLabel(
   input: {
@@ -196,6 +246,10 @@ type NewTaskFlowContextValue = {
   /** The machines the selected project's environment links to, whose threads it can read. */
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly isScratchDraft: boolean;
+  readonly isTemporaryChatDraft: boolean;
+  readonly temporaryChatInstructionsWarning: boolean;
+  readonly togglingTemporaryChat: boolean;
+  readonly toggleTemporaryChat: () => Promise<boolean>;
   readonly modelOptions: ReadonlyArray<ModelOption>;
   readonly selectedModel: ModelSelection | null;
   readonly selectedModelOption: ModelOption | null;
@@ -372,7 +426,7 @@ export function NewTaskFlowProvider(
       projectsForEnvironment.find(
         (project) => scopedProjectKey(project.environmentId, project.id) === selectedProjectKey,
       ) ??
-      projectsForEnvironment[0] ??
+      projectsForEnvironment.find((project) => !isTemporaryChatProject(project)) ??
       null);
 
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
@@ -425,12 +479,15 @@ export function NewTaskFlowProvider(
     refresh: refreshWorktreeRepositoryChoices,
   } = useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
   const projectSettings = projectDefaults.projectSettings;
-  const canChooseWorkspace = !isScratchDraft;
-  const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
   const branchState = usePaginatedBranches({
     environmentId: selectedProject?.environmentId ?? null,
     cwd: selectedProject?.workspaceRoot || null,
   });
+  const isTemporaryChatDraft = isTemporaryChatProject(selectedProject);
+  const canChooseWorkspace = !isScratchDraft && !isTemporaryChatDraft;
+  const defaultWorkspaceMode: WorkspaceMode = isTemporaryChatDraft
+    ? "local"
+    : projectDefaults.defaultWorkspaceMode;
   const branchesLoading = branchState.isPending && branchState.data === null;
   const allBranchRefs = branchState.refs;
   const availableBranches = pipe(
@@ -506,7 +563,8 @@ export function NewTaskFlowProvider(
     storedStickyModelSelection,
     selectedProject?.id ?? null,
   );
-  const fallbackModelSelection = isScratchDraft
+  const isScratchOrTemporaryDraft = isScratchDraft || isTemporaryChatDraft;
+  const fallbackModelSelection = isScratchOrTemporaryDraft
     ? (draftModelSelection ??
       newThreadDefaultModelSelection ??
       projectDefaultModelSelection ??
@@ -527,7 +585,7 @@ export function NewTaskFlowProvider(
     newThreadDefaultSelection: newThreadDefaultModelSelection,
     projectDefaultSelection: projectDefaultModelSelection,
     stickySelection: stickyModelSelection,
-    isScratchDraft,
+    isScratchDraft: isScratchOrTemporaryDraft,
     modelOptions,
   });
   const selectedModel = resolveNewThreadModelSelection({
@@ -649,7 +707,14 @@ export function NewTaskFlowProvider(
     return createNewTaskDraft(target);
   };
 
+  const previousRegularProjectRef = useRef<EnvironmentProject | null>(null);
+  const [temporaryChatInstructionsWarning, setTemporaryChatInstructionsWarning] = useState(false);
+
   const setProject = (project: EnvironmentProject) => {
+    if (!isTemporaryChatProject(project)) {
+      previousRegularProjectRef.current = project;
+      setTemporaryChatInstructionsWarning(false);
+    }
     updateFlow({
       draftKey: carryDraftContentTo(project),
       environmentId: project.environmentId,
@@ -659,9 +724,15 @@ export function NewTaskFlowProvider(
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
     const match = resolveEnvironmentProjectMatch(
-      projects.filter((project) => project.environmentId === environmentId),
+      projects.filter(
+        (project) => project.environmentId === environmentId && !isTemporaryChatProject(project),
+      ),
       selectedProject,
     );
+    if (match && !isTemporaryChatProject(match)) {
+      previousRegularProjectRef.current = match;
+      setTemporaryChatInstructionsWarning(false);
+    }
     const draftKey = match
       ? carryDraftContentTo(match, {
           // A name or title match may be another repository, which must not receive the PR checkout.
@@ -706,11 +777,166 @@ export function NewTaskFlowProvider(
     null,
   );
   const latestSwitchRef = useRef<object | null>(null);
+  const [togglingTemporaryChat, setTogglingTemporaryChat] = useState(false);
+  const latestTempToggleRef = useRef<object | null>(null);
+
+  const toggleTemporaryChat = async (): Promise<boolean> => {
+    if (
+      routeDraftAwaitsProject ||
+      submitting ||
+      togglingTemporaryChat ||
+      latestTempToggleRef.current !== null ||
+      switchingToEnvironmentId !== null
+    ) {
+      return false;
+    }
+
+    if (!isTemporaryChatDraft) {
+      if (selectedProject !== null && !isTemporaryChatProject(selectedProject)) {
+        previousRegularProjectRef.current = selectedProject;
+      }
+      const targetEnvironmentId =
+        selectedEnvironmentId ??
+        connectedEnvironments.find((environment) => environment.connectionState === "connected")
+          ?.environmentId ??
+        connectedEnvironments[0]?.environmentId ??
+        null;
+      if (targetEnvironmentId === null) {
+        Dialog.alert(
+          messages(msg("Could not start temporary chat")),
+          messages(msg("Connect to this machine once to set up Temporary Chats.")),
+        );
+        return false;
+      }
+      const request = {};
+      latestTempToggleRef.current = request;
+      setTogglingTemporaryChat(true);
+      const { projectKey } = readFlow();
+      const result = await ensureTemporaryChatProjectSafe(targetEnvironmentId, messages);
+      if (latestTempToggleRef.current !== request) return false;
+      latestTempToggleRef.current = null;
+      setTogglingTemporaryChat(false);
+      if (readFlow().projectKey !== projectKey) return false;
+      if (result.ok) {
+        setTemporaryChatInstructionsWarning(!result.instructionsSeeded);
+        setProject(result.project);
+        return true;
+      }
+      Dialog.alert(
+        messages(msg("Could not start temporary chat")),
+        temporaryChatFailureDetail(result, messages),
+      );
+      return false;
+    }
+
+    const isRegularAvailableProject = (project: EnvironmentProject) =>
+      project.archivedAt == null && !isTemporaryChatProject(project);
+
+    const previous = previousRegularProjectRef.current;
+    if (previous !== null && previous.environmentId === selectedEnvironmentId) {
+      const livePrevious = projects.find(
+        (project) =>
+          project.environmentId === previous.environmentId &&
+          project.id === previous.id &&
+          isRegularAvailableProject(project),
+      );
+      if (livePrevious) {
+        setProject(livePrevious);
+        return true;
+      }
+    }
+
+    const existingScratch =
+      selectedEnvironmentId !== null
+        ? projects.find(
+            (project) =>
+              project.environmentId === selectedEnvironmentId &&
+              isRegularAvailableProject(project) &&
+              isScratchProject(
+                project,
+                serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot,
+              ),
+          )
+        : undefined;
+    if (existingScratch) {
+      setProject(existingScratch);
+      return true;
+    }
+
+    if (selectedEnvironmentId !== null) {
+      const selectedConnectionState =
+        connectedEnvironments.find(
+          (environment) => environment.environmentId === selectedEnvironmentId,
+        )?.connectionState ?? "offline";
+      if (
+        availableScratchWorkspaceRoot(
+          selectedConnectionState,
+          serverConfigs.get(selectedEnvironmentId),
+        ) !== null
+      ) {
+        const request = {};
+        latestTempToggleRef.current = request;
+        setTogglingTemporaryChat(true);
+        const { projectKey } = readFlow();
+        const result = await openScratch({ environmentId: selectedEnvironmentId, input: {} });
+        if (latestTempToggleRef.current !== request) return false;
+        latestTempToggleRef.current = null;
+        setTogglingTemporaryChat(false);
+        if (readFlow().projectKey !== projectKey) return false;
+        if (result._tag === "Success") {
+          setProject(result.value);
+          return true;
+        }
+        if (!isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          Dialog.alert(
+            messages(msg("Could not exit temporary chat")),
+            errorDisplayMessage(error, messages) ??
+              messages(msg("The folder for threads without a project could not be created.")),
+          );
+        }
+        return false;
+      }
+    }
+
+    Dialog.alert(
+      messages(msg("Could not exit temporary chat")),
+      messages(msg("Connect to this machine or choose a project to leave temporary chat.")),
+    );
+    return false;
+  };
+
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
+    if (togglingTemporaryChat || latestTempToggleRef.current !== null) {
+      return false;
+    }
+    latestTempToggleRef.current = null;
+    setTogglingTemporaryChat(false);
     if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
       return true;
+    }
+    if (isTemporaryChatDraft) {
+      const request = {};
+      latestSwitchRef.current = request;
+      setSwitchingToEnvironmentId(environmentId);
+      const { projectKey } = readFlow();
+      const result = await ensureTemporaryChatProjectSafe(environmentId, messages);
+      if (latestSwitchRef.current !== request) return false;
+      latestSwitchRef.current = null;
+      setSwitchingToEnvironmentId(null);
+      if (readFlow().projectKey !== projectKey) return false;
+      if (result.ok) {
+        setTemporaryChatInstructionsWarning(!result.instructionsSeeded);
+        setProject(result.project);
+        return true;
+      }
+      Dialog.alert(
+        messages(msg("Could not switch machine")),
+        temporaryChatFailureDetail(result, messages),
+      );
+      return false;
     }
     if (!isScratchDraft) {
       selectEnvironment(environmentId);
@@ -933,6 +1159,24 @@ export function NewTaskFlowProvider(
     };
   };
 
+  const temporaryChatEnvironments = orderPinnedEnvironmentsFirst(
+    connectedEnvironments
+      .filter(
+        (environment) =>
+          findTemporaryChatProject(projects, environment.environmentId) !== null ||
+          availableTemporaryChatWorkspaceRoot(
+            environment.connectionState,
+            serverConfigs.get(environment.environmentId),
+          ) !== null,
+      )
+      .map((environment) => ({
+        environmentId: environment.environmentId,
+        environmentLabel: environment.environmentLabel,
+        isPinned: environment.isPinned,
+      })),
+    (environment) => environment.isPinned,
+  );
+
   const scratchEnvironments = connectedEnvironments.filter(
     (environment) =>
       availableScratchWorkspaceRoot(
@@ -949,6 +1193,9 @@ export function NewTaskFlowProvider(
     : null;
   const selectedProjectTitle = selectedProject?.title ?? null;
   const environments = (() => {
+    if (isTemporaryChatDraft) {
+      return temporaryChatEnvironments;
+    }
     if (isScratchDraft) {
       return scratchEnvironments.map((environment) => ({
         environmentId: environment.environmentId,
@@ -982,6 +1229,9 @@ export function NewTaskFlowProvider(
       );
     };
     for (const project of projects) {
+      if (isTemporaryChatProject(project)) {
+        continue;
+      }
       if (!hostsSelectedRepository(project)) {
         continue;
       }
@@ -1020,6 +1270,44 @@ export function NewTaskFlowProvider(
     return subscribeAppActive(() => refreshRepositoryChoices());
   }, [awaitsRepositoryChoice]);
 
+  const selectedEnvironmentConnected =
+    selectedProject !== null &&
+    connectedEnvironments.some(
+      (environment) =>
+        environment.environmentId === selectedProject.environmentId &&
+        environment.connectionState === "connected",
+    );
+  const temporaryChatSeedEnvironmentId =
+    props.active !== false &&
+    isTemporaryChatDraft &&
+    selectedProject !== null &&
+    selectedEnvironmentConnected
+      ? selectedProject.environmentId
+      : null;
+  const temporaryChatSeedWorkspaceRoot =
+    temporaryChatSeedEnvironmentId !== null ? (selectedProject?.workspaceRoot ?? null) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures AGENTS.md/CLAUDE.md/GEMINI.md isolation files exist on the host when a temporary draft opens or reconnects
+  useEffect(() => {
+    if (temporaryChatSeedEnvironmentId === null || temporaryChatSeedWorkspaceRoot === null) {
+      return;
+    }
+    let cancelled = false;
+    void seedTemporaryChatProjectInstructions(
+      temporaryChatSeedEnvironmentId,
+      temporaryChatSeedWorkspaceRoot,
+    ).then(
+      (seeded) => {
+        if (!cancelled) setTemporaryChatInstructionsWarning(!seeded);
+      },
+      () => {
+        if (!cancelled) setTemporaryChatInstructionsWarning(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [temporaryChatSeedEnvironmentId, temporaryChatSeedWorkspaceRoot]);
+
   const value = {
     activeNewTask,
     projectScopes,
@@ -1054,6 +1342,10 @@ export function NewTaskFlowProvider(
     selectedProject,
     linkedEnvironments,
     isScratchDraft,
+    isTemporaryChatDraft,
+    temporaryChatInstructionsWarning: isTemporaryChatDraft && temporaryChatInstructionsWarning,
+    togglingTemporaryChat,
+    toggleTemporaryChat,
     modelOptions,
     selectedModel,
     selectedModelOption,
@@ -1080,10 +1372,12 @@ export function NewTaskFlowProvider(
     removeAttachment,
     clearAttachments,
     setSubmitting: (value: boolean) => {
-      // A send takes the draft as it is, so a machine switch still waiting is dropped.
+      // A send takes the draft as it is, so a machine switch or mode toggle still waiting is dropped.
       if (value) {
         latestSwitchRef.current = null;
         setSwitchingToEnvironmentId(null);
+        latestTempToggleRef.current = null;
+        setTogglingTemporaryChat(false);
       }
       updateFlow({ submitting: value });
     },
