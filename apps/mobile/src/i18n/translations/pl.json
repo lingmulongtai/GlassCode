@@ -91,6 +91,7 @@
   "29cb117ca4c1aba0": "Przeglądarka",
   "c1eeb699016d4654": "Urządzenia",
   "e80ac53c256085a3": "Pliki",
+  "7e97dac30a114a3d": "Media, links & docs",
   "034d9f50add4b39b": "Plik",
   "3166aac59e03e6b1": "Zacommituj zmiany",
   "7ff599ce2f4147af": "Gałęzie i worktree",
@@ -1825,6 +1826,7 @@
     ],
     ". View performance and switch machine"
   ],
+  "e6a98b2cb5f21f11": "Delete temporary chat",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -2163,6 +2165,8 @@
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "zdalna",
   "547a3a91cd5fb1ea": "domyślna",
+  "082618ec4d45a20f": "Could not exit temporary chat",
+  "28e747a99a5c4e30": "Connect to this machine or choose a project to leave temporary chat.",
   "ffc88aef160ace4a": "Nie udało się przełączyć gałęzi",
   "1492ec5f1b946150": "Nie udało się wykonać checkout gałęzi.",
   "53bd5713144c647c": "Gałąź bazowa",
@@ -2179,8 +2183,10 @@
   "985e9f1dac7c604e": "Wyszukaj projekty",
   "6a34c0d17c259cc9": "Brak projektu",
   "b9a1a613925b45ad": "Rozpocznij zadanie bez projektu",
+  "4d0e0bd47ef48c87": "No memory sync or external uploads",
   "331454758e2521c6": "Dodaj nowy projekt",
   "63c57b7d07576ea9": "Rozpocznij bez projektu",
+  "8891ae6aecae9dd6": "Start temporary chat",
   "57068f635a61dfa4": [
     [
       "count",
@@ -2220,6 +2226,7 @@
   "9dd213c5175c8eca": "Wybierz wszystkie",
   "7a06c344a44a1337": "Nie wybieraj żadnej",
   "92be104537cb5f65": "Uruchamianie wątku…",
+  "18aa032c5f5fbe27": "Setting up temporary chat…",
   "7787148f1b8bc2dd": "Poczekaj na zakończenie klonowania projektu.",
   "90f531e74be9f1ea": [
     "Co mamy zbudować w ",
@@ -2228,6 +2235,9 @@
     ],
     "?"
   ],
+  "a20d367c688ba36d": "Not saved to memory or synced externally. Keeps your usual reply style.",
+  "93fc9d3f2421b3c2": "Isolation rules could not be written on this machine yet. Connect with file write access to enforce no-memory rules.",
+  "74f670415f3f0c1c": "Regular chat",
   "4cea84cc88f5c326": [
     [
       "term",
@@ -26379,6 +26389,7 @@
   "9f048d1d6e7be317": "Loaded public GitHub profile fallback.",
   "b81b4adea5504c75": "This server does not support the GitHub dashboard API yet.",
   "86e48c8e2c7a077a": "Enter a GitHub personal access token.",
+  "5318e6d48cf72007": "Temporary Chats",
   "fc09b2c29743bc12": "Wyczyść zaznaczenie wierszy",
   "dcb66ca96253d444": "Zacytuj zaznaczenie w kompozytorze",
   "d1e9fedec3944e77": "Skomentuj zaznaczenie",
@@ -27884,6 +27895,8 @@
     ],
     ". View performance"
   ],
+  "a33cdd0cfd1464ab": "Exit temporary chat",
+  "81d02e262477f3b3": "Temporary chat",
   "cd33167e7c49cac0": "To działanie wymaga zapisanego wątku.",
   "bd011a70a5d3a000": "Nie udało się wykonać pull",
   "4e0710d19dfc2e7e": "Wysłać ten raport do zespołu T3?",
@@ -28247,17 +28260,20 @@
   ],
   "355c1fda8a1cc178": "Nie udało się dodać zadania do kolejki",
   "5ed58f4bd714f5b2": "Nie udało się zapisać zadania do skrzynki nadawczej.",
+  "cf44528e990e0390": "The target chat changed while transcribing. Review and send manually.",
   "3edcb0460844f6b2": "Wait a moment before sending.",
   "79240bd6ec36c173": "The selected model is unavailable.",
   "e5a6480346fec1d3": "Wybierz gałąź bazową przed utworzeniem worktree.",
   "b36dbdd5a03a16ad": "Poczekaj, aż zakończy się importowanie udostępnionej treści.",
   "e6c73e602ae27cbf": "Otwiera selektor projektów",
+  "06093982f3e55398": "Setting up…",
   "55c1f1fbda09abfe": [
     "Projekt: ",
     [
       "project"
     ]
   ],
+  "3baceb3b0d400472": "Temporary",
   "38b8880647a409b9": "Przełącza na nowy worktree",
   "7c5f3c52380bc996": "Przełącza na bieżący checkout",
   "53d01f19a9e8e793": "Wybiera repozytoria zawarte w nowym worktree",
@@ -28329,8 +28345,15 @@
   "c8167d85aa7c6334": "Nie udało się zmienić projektu",
   "37f13f7bf80e0cb6": "Nie udało się zaktualizować rezerwacji udostępnionej treści.",
   "65981672e5826f72": "Nie udało się załadować zapisanych szkiców. Spróbuj ponownie.",
+  "d2c07836adb6e82d": "Could not start temporary chat",
+  "e361d47d500f302e": "The Temporary Chats folder could not be created.",
+  "a925043fedddbce2": "Connect to this machine once to set up Temporary Chats.",
+  "9c4b9cd084348b46": "This connection cannot create Temporary Chats.",
+  "4b83f6cbd4de833d": "This machine does not expose a local workspace folder for Temporary Chats.",
   "cf13d3cec58613fb": "Brak projektu",
   "f2114d3e53c54952": "Rozpocznij zadanie bez projektu",
+  "526dd4575be5cf87": "Temporary chat",
+  "b9895920e04f5b38": "No memory sync or external uploads",
   "7299e21472c048ce": "Brak pasujących projektów",
   "d99c1065f27bc4be": "Spróbuj innej nazwy projektu lub ścieżki obszaru roboczego.",
   "3554fbab5a8480ce": "Wymagane zatwierdzenie",
@@ -28732,6 +28755,80 @@
   "470e06009bb38fb8": "Niedostępne · dotknij odtwórz, aby ponowić",
   "b3aaece85b792759": "Obraz Markdown",
   "280c97ea2a4db41e": "Ładowanie obrazu…",
+  "561bc45095355cf1": "Jump to message",
+  "39301c00302c95d8": "Only web links can be opened from the gallery.",
+  "d71223083ea4529c": "The link could not be opened on this device.",
+  "289caae37869ca63": "Could not load earlier messages.",
+  "7008cbf8ad5f0df0": "Could not load earlier messages",
+  "734c5b51f8f62d6b": "You",
+  "574bb2c67ef105f5": "Final",
+  "2762c50783335fd4": "Steps",
+  "fa6c24d92cc77610": "Thinking",
+  "7a1baef657cfe3f8": "You",
+  "b77af9a9a2d0790d": "Final",
+  "1a851feadbfa29f5": "Step",
+  "6ee06b80d617504f": "Think",
+  "24429d6db2b4b63a": [
+    "Media ",
+    [
+      "count"
+    ]
+  ],
+  "c7b5e059dd60016c": "Media",
+  "7f6ab9135dfd8cf4": [
+    "Media, ",
+    [
+      "count"
+    ]
+  ],
+  "eef5bd02c427a498": [
+    "Docs ",
+    [
+      "count"
+    ]
+  ],
+  "9b299dc39f9bdf14": "Docs",
+  "ddaa6180eae2017d": [
+    "Docs, ",
+    [
+      "count"
+    ]
+  ],
+  "feeb0352b7721384": [
+    "Links ",
+    [
+      "count"
+    ]
+  ],
+  "44d6c7fd923ab7d1": "Links",
+  "098e12d5d9c3cefe": [
+    "Links, ",
+    [
+      "count"
+    ]
+  ],
+  "adb5ece9f90ee85b": "Could not load thread",
+  "c3c9ca190d5f9f3b": "Thread unavailable offline",
+  "d74db32ec4e754db": "Reconnect to this environment to load media, documents, and links from this thread.",
+  "ff65eee4d12f88e6": "Loading thread items…",
+  "23c6a4d5beed4a86": "No matching items",
+  "88ee4bddd1ffef96": "None of the selected sources appear in this tab.",
+  "ecc1970b375732ad": "Show all sources",
+  "2359ef5a78f90ee0": "No media yet",
+  "d6ef6a5e749754ff": "No documents yet",
+  "e667b9e23ce790ad": "No links yet",
+  "a1af9f1109d0ddbe": "Photos and videos shared in this thread appear here. Load earlier messages to scan older history.",
+  "72f7c293dfa15fee": "Photos and videos shared in this thread appear here.",
+  "3f5fadaf799f32e2": "Files and documents attached or referenced in this thread appear here. Load earlier messages to scan older history.",
+  "ac090667af6f046b": "Files and documents attached or referenced in this thread appear here.",
+  "5763f995c86ba15a": "Links shared or referenced in this thread appear here. Load earlier messages to scan older history.",
+  "acedf7f1b3d2bd5e": "Links shared or referenced in this thread appear here.",
+  "f532a02cbe66c5d4": "All",
+  "c505637f45050dc1": "Open preview",
+  "c50c6fb354af4a1a": "Copy filename",
+  "40109cf9bf8fdf8f": "Open",
+  "7e74202c4b84a7a3": "Load earlier messages",
+  "a5cc60147112048d": "Loading earlier messages…",
   "ed052a9db03205a9": [
     [
       "appName"
@@ -29438,6 +29535,9 @@
   ],
   "c28d4acb59f3bc45": "wiadomości w kolejce do wysłania",
   "c222cb94d9e147e5": "ponowne generowanie tytułu",
+  "76a3fb340ca892b8": "Recent",
+  "05ef26ef53c39e68": "Last week",
+  "d2425cbb54f08263": "Last month",
   "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
   "8354df41546ca2a0": [
     [
@@ -31066,6 +31166,8 @@
     ],
     ", pracuje"
   ],
+  "b7bfa703a1644cf6": "Delete all temporary chats",
+  "b99c74d865c57b2f": "New temporary chat",
   "58781dc210c29b9b": "Przypnij",
   "7e5ae6b7615b70f6": "Przypięte środowiska są pierwsze w selektorach środowisk.",
   "5ad6230195833b32": [
