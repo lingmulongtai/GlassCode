@@ -448,7 +448,7 @@ function OutputTail({ lines, failed }: { lines: ReadonlyArray<string>; failed: b
       className={
         failed
           ? "mb-2 ml-8 rounded-md border border-danger-border bg-danger px-3 py-2"
-          : "mb-2 ml-8 rounded-md border border-border bg-card-alt px-3 py-2"
+          : "mb-2 ml-8 rounded-md border border-border bg-card-alt android:bg-subtle px-3 py-2"
       }
     >
       {OUTPUT_TAIL_SLOTS.map((slot) => (

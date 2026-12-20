@@ -78,7 +78,7 @@ const FileTreeRow = function FileTreeRow(props: {
         isAndroid
           ? "min-h-[48px] flex-row items-center gap-2.5 pr-3 active:bg-subtle"
           : "mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle",
-        props.selected && "bg-thread-selected",
+        props.selected && (isAndroid ? "bg-primary/15" : "bg-thread-selected"),
       )}
       style={{ paddingLeft: (isAndroid ? 12 : 8) + depth * 18 }}
     >

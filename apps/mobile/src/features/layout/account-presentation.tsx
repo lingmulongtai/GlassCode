@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { FormSheet } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
 import { Atom } from "effect/reactivity";
@@ -45,7 +45,9 @@ export function AccountSheetHost() {
   function onDismiss() {
     appAtomRegistry.set(accountSheetAtom, "closed");
   }
-  const containerStyle = useResolveClassNames("bg-sheet");
+  const containerStyle = useResolveClassNames(
+    Platform.OS === "android" ? "bg-transparent" : "bg-sheet",
+  );
   if (!ownsSheet || presentation === "closed" || !hasCloudPublicConfig()) return null;
   return (
     <FormSheet

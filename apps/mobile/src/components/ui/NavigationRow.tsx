@@ -36,7 +36,8 @@ export function NavigationRow({
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
       {...props}
       className={cn(
-        "flex-row items-center gap-4 overflow-hidden bg-card px-4 py-3",
+        "flex-row items-center gap-4 overflow-hidden px-4 py-3",
+        Platform.OS === "android" ? "bg-transparent" : "bg-card",
         subtitle ? "min-h-18" : "min-h-14",
         props.disabled && "opacity-45",
         className,

@@ -59,7 +59,10 @@ export function SettingsRow(props: {
         accessibilityState={{ disabled: Boolean(props.disabled), selected }}
         disabled={props.disabled}
         onPress={onPress}
-        className={cn("rounded-2xl", selected && "bg-thread-selected")}
+        className={cn(
+          "rounded-2xl",
+          selected && (Platform.OS === "android" ? "bg-primary/15" : "bg-thread-selected"),
+        )}
       >
         <ListRowLayout {...content} />
       </RowPressable>

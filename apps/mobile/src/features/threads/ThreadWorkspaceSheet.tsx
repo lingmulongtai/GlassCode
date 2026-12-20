@@ -15,6 +15,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
@@ -214,9 +215,9 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
       {content}
     </View>
   ) : (
-    <View collapsable={false} className="flex-1 bg-header">
+    <SheetGlassRoot>
       <AppBar sheet title={title} hideBottomBorder onBack={close} />
       <ScreenContent>{content}</ScreenContent>
-    </View>
+    </SheetGlassRoot>
   );
 }

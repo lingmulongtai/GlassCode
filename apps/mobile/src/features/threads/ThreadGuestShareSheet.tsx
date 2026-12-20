@@ -146,7 +146,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       {createdLink !== null ? (
         <>
           <View className="gap-2">
-            <View className="rounded-2xl border border-input-border bg-input px-3.5 py-3">
+            <View className="rounded-2xl border border-input-border bg-input android:bg-subtle px-3.5 py-3">
               <Text selectable numberOfLines={3} className="text-sm text-foreground">
                 {createdLink.url}
               </Text>
@@ -178,7 +178,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       ) : (
         <>
           <View className="flex-row gap-3">
-            <View className="size-10 items-center justify-center rounded-full border border-border bg-card">
+            <View className="size-10 items-center justify-center rounded-full border border-border bg-card android:bg-subtle">
               <SymbolView
                 name="person.badge.plus"
                 size={18}

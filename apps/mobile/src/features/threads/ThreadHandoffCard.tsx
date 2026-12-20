@@ -9,11 +9,12 @@ import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
@@ -51,8 +52,8 @@ function AdoptMovedThread(props: {
       failure instanceof Error ? failure.message : gt`Try again.`,
     );
   };
-  return (
-    <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+  const content = (
+    <>
       <Text className="text-sm font-t3-bold text-foreground">
         {gt`This thread was moved here over a limited link`}
       </Text>
@@ -67,6 +68,25 @@ function AdoptMovedThread(props: {
           onPress={() => void makeNormal()}
         />
       ) : null}
+    </>
+  );
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={12}
+        blurRadius={16}
+        refraction={0.18}
+        className="mx-3 mb-2 gap-2 border border-border-subtle p-3"
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+  return (
+    <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+      {content}
     </View>
   );
 }
@@ -187,8 +207,8 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           ? handoff.lastError
           : null;
 
-  return (
-    <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+  const content = (
+    <>
       <Text
         className={cn(
           "text-sm font-t3-bold",
@@ -242,6 +262,25 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           />
         </View>
       ) : null}
+    </>
+  );
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={12}
+        blurRadius={16}
+        refraction={0.18}
+        className="mx-3 mb-2 gap-2 border border-border-subtle p-3"
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+  return (
+    <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+      {content}
     </View>
   );
 }

@@ -36,6 +36,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
@@ -705,33 +706,7 @@ export function UsageLimitsSection({
         </ExternalUsageCard>
       ))}
       {notices.length > 0 || failedLabels.length > 0 ? (
-        <View
-          accessible
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          className="flex-row items-start gap-2 rounded-xl border border-warning-border bg-warning px-3.5 py-3"
-        >
-          <SymbolView
-            name="exclamationmark.triangle"
-            size={16}
-            tintColorClassName="accent-warning-foreground"
-          />
-          <View className="min-w-0 flex-1 gap-0.5">
-            {notices.map((notice) => (
-              <Text key={notice} className="text-sm font-t3-medium text-warning-foreground">
-                {notice}
-              </Text>
-            ))}
-            {failedLabels.length > 0 ? (
-              <Text className="text-sm font-t3-medium text-warning-foreground">
-                <T>
-                  <Var>{failedLabels.join(", ")}</Var> could not refresh limits. Showing the last
-                  known values.
-                </T>
-              </Text>
-            ) : null}
-          </View>
-        </View>
+        <LimitsWarningBanner notices={notices} failedLabels={failedLabels} />
       ) : null}
     </View>
   );
@@ -887,6 +862,73 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
         )}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function LimitsWarningBanner(props: {
+  readonly notices: readonly string[];
+  readonly failedLabels: readonly string[];
+}) {
+  const body = (
+    <>
+      <SymbolView
+        name="exclamationmark.triangle"
+        size={16}
+        tintColorClassName="accent-warning-foreground"
+      />
+      <View className="min-w-0 flex-1 gap-0.5">
+        {props.notices.map((notice) => (
+          <Text key={notice} className="text-sm font-t3-medium text-warning-foreground">
+            {notice}
+          </Text>
+        ))}
+        {props.failedLabels.length > 0 ? (
+          <Text className="text-sm font-t3-medium text-warning-foreground">
+            <T>
+              <Var>{props.failedLabels.join(", ")}</Var> could not refresh limits. Showing the last
+              known values.
+            </T>
+          </Text>
+        ) : null}
+      </View>
+    </>
+  );
+
+  if (Platform.OS === "android") {
+    return <AndroidLimitsWarningBanner>{body}</AndroidLimitsWarningBanner>;
+  }
+
+  return (
+    <View
+      accessible
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
+      className="flex-row items-start gap-2 rounded-xl border border-warning-border bg-warning px-3.5 py-3"
+    >
+      {body}
+    </View>
+  );
+}
+
+function AndroidLimitsWarningBanner(props: { readonly children: ReactNode }) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  return (
+    <GlassSurface
+      accessible
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
+      tuningGroup="containers"
+      backdropChannel="wallpaper"
+      cornerRadius={16}
+      blurRadius={16}
+      refraction={0.18}
+      tintColor={isDark ? "rgba(255, 185, 0, 0.16)" : "rgba(187, 77, 0, 0.10)"}
+      rimColor={isDark ? "rgba(255, 185, 0, 0.34)" : "rgba(187, 77, 0, 0.24)"}
+      className="flex-row items-start gap-2 px-3.5 py-3"
+    >
+      {props.children}
+    </GlassSurface>
   );
 }
 

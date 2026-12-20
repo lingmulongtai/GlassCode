@@ -29,7 +29,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -450,16 +450,25 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
             </View>
           );
         }
+        const isAndroid = Platform.OS === "android";
         return (
           <View
-            className="overflow-hidden border-continuous border-border bg-grouped-card"
+            className="overflow-hidden border-continuous border-border bg-grouped-card android:bg-subtle"
             style={{
               marginTop: item.gapBefore ? 16 : 0,
               borderTopLeftRadius: item.firstInCard ? CARD_RADIUS : 0,
               borderTopRightRadius: item.firstInCard ? CARD_RADIUS : 0,
               borderBottomLeftRadius: item.lastInCard ? CARD_RADIUS : 0,
               borderBottomRightRadius: item.lastInCard ? CARD_RADIUS : 0,
-              borderTopWidth: item.topDivider ? StyleSheet.hairlineWidth : 0,
+              borderTopWidth:
+                item.topDivider || (isAndroid && item.firstInCard) ? StyleSheet.hairlineWidth : 0,
+              ...(isAndroid
+                ? {
+                    borderLeftWidth: StyleSheet.hairlineWidth,
+                    borderRightWidth: StyleSheet.hairlineWidth,
+                    borderBottomWidth: item.lastInCard ? StyleSheet.hairlineWidth : 0,
+                  }
+                : {}),
             }}
           >
             <AgentRow

@@ -1000,6 +1000,7 @@ function ThreadSettingsOptionsItem(props: {
 
 function ModelRail() {
   const gt = useGT();
+  const isAndroid = Platform.OS === "android";
   const session = useThreadSettingsSession();
   const choices = [
     {
@@ -1033,7 +1034,7 @@ function ModelRail() {
               accessibilityState={{ selected }}
               className={cn(
                 "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
-                selected && "bg-grouped-card",
+                selected && (isAndroid ? "bg-subtle" : "bg-grouped-card"),
               )}
               onPress={() => session.selectRail(key)}
             >
@@ -1047,7 +1048,13 @@ function ModelRail() {
                       accentColor={model.providerBadge?.accentColor}
                       badgeText={model.providerBadge.initials}
                       showBadge
-                      surfaceClassName={selected ? "border-grouped-card" : "border-screen"}
+                      surfaceClassName={
+                        isAndroid
+                          ? "border-transparent"
+                          : selected
+                            ? "border-grouped-card"
+                            : "border-screen"
+                      }
                       size={24}
                     />
                   ) : (
@@ -1286,7 +1293,9 @@ function ThreadSettingsMainContent(props: {
               getItemType={(item) =>
                 item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
               }
-              itemLayoutAnimation={isAndroid ? undefined : THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
+              itemLayoutAnimation={
+                isAndroid ? undefined : THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION
+              }
               keyExtractor={(item) => item.key}
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled"

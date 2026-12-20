@@ -74,7 +74,7 @@ export function TerminalContextSheet(props: {
         <Text className="pb-4 text-sm text-foreground-muted">
           <T>Tap the first and last line to select a range.</T>
         </Text>
-        <View className="overflow-hidden rounded-xl bg-card-alt">
+        <View className="overflow-hidden rounded-xl bg-card-alt android:border android:border-border-subtle android:bg-subtle">
           {lines.map(
             (line, index) => (
               /* oxlint-disable react/no-array-index-key -- Selection is addressed by line number in this captured terminal snapshot. */ <Pressable

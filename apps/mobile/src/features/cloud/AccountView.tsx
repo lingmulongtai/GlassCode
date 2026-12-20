@@ -53,7 +53,7 @@ export function AccountView(props: { readonly onClose: () => void }) {
   }, [isLoaded, isSignedIn, onClose, shownSignedIn]);
 
   return (
-    <View collapsable={false} className="flex-1 overflow-hidden bg-sheet">
+    <View collapsable={false} className="flex-1 overflow-hidden bg-sheet android:bg-transparent">
       {shownSignedIn === null ? null : shownSignedIn ? (
         <UserProfileView
           customPages={USER_PROFILE_CUSTOM_PAGES}

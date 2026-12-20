@@ -1,23 +1,36 @@
 import { View } from "react-native";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText as Text } from "./AppText";
+import { GlassSurface } from "./GlassSurface";
 import type { ContentBandProps, ContentStatusProps } from "./ContentBand.types";
 export type { ContentBandProps, ContentStatusProps } from "./ContentBand.types";
 
 /** A rounded card floating in the content's margin. */
 export function ContentBand(props: ContentBandProps) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const warning = props.tone === "warning";
+
   return (
-    <View
-      className={cn(
-        "m-2 rounded-[20px] px-4",
-        props.spacing === "roomy" ? "gap-3 py-4" : "py-3",
-        props.tone === "warning" ? "bg-warning" : "bg-card",
-      )}
+    <GlassSurface
+      tuningGroup="containers"
+      backdropChannel="wallpaper"
+      cornerRadius={20}
+      blurRadius={16}
+      refraction={0.18}
+      tintColor={
+        warning ? (isDark ? "rgba(255, 185, 0, 0.16)" : "rgba(187, 77, 0, 0.10)") : undefined
+      }
+      rimColor={
+        warning ? (isDark ? "rgba(255, 185, 0, 0.34)" : "rgba(187, 77, 0, 0.24)") : undefined
+      }
+      className={cn("m-2 px-4", props.spacing === "roomy" ? "gap-3 py-4" : "py-3")}
     >
       {props.children}
-    </View>
+    </GlassSurface>
   );
 }
 

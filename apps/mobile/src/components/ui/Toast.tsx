@@ -266,7 +266,7 @@ function Disclosure(props: {
       hitSlop={4}
       onPress={() => props.onExpandedChange(!expanded)}
       className={cn(
-        "items-center justify-center rounded-full bg-secondary active:opacity-70",
+        "items-center justify-center rounded-full bg-secondary android:bg-subtle-strong active:opacity-70",
         Platform.OS === "ios" ? "size-10" : "size-12",
       )}
     >

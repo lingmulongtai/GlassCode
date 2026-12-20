@@ -98,6 +98,7 @@ import { sourceControlEnvironment } from "../../state/sourceControl";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { SourceControlIcon } from "./SourceControlIcon";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
@@ -218,17 +219,21 @@ function AddProjectShell(props: { readonly children: ReactNode; readonly title: 
 }
 
 function ListSection(props: { readonly children: ReactNode }) {
-  return (
-    <View
-      className={
-        Platform.OS === "android"
-          ? "overflow-hidden rounded-[28px] bg-grouped-card"
-          : "overflow-hidden rounded-[24px] bg-grouped-card"
-      }
-    >
-      {props.children}
-    </View>
-  );
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={26}
+        blurRadius={18}
+        refraction={0.18}
+        className="overflow-hidden"
+      >
+        {props.children}
+      </GlassSurface>
+    );
+  }
+  return <View className="overflow-hidden rounded-[24px] bg-grouped-card">{props.children}</View>;
 }
 
 function EnvironmentOptionRow(
@@ -273,7 +278,10 @@ function ListRow(props: {
   if (Platform.OS === "android") {
     return (
       <NavigationRow
-        className="bg-grouped-card"
+        className={cn(
+          "bg-transparent active:bg-subtle",
+          !props.isFirst && "border-t border-border-subtle",
+        )}
         title={props.title}
         subtitle={props.subtitle}
         leading={props.icon}
@@ -337,6 +345,23 @@ function PrimaryActionButton(props: {
   return <Button {...props} tone="primary" fullWidth />;
 }
 
+function ProjectFieldFrame(props: { readonly children: ReactNode }) {
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="controls"
+        backdropChannel="wallpaper"
+        cornerRadius={24}
+        blurRadius={18}
+        refraction={0.2}
+      >
+        {props.children}
+      </GlassSurface>
+    );
+  }
+  return props.children;
+}
+
 function ProjectPathInput(props: {
   readonly value: string;
   readonly onChangeText: (value: string) => void;
@@ -344,17 +369,22 @@ function ProjectPathInput(props: {
 }) {
   const gt = useGT();
   return (
-    <TextInput
-      accessibilityLabel={gt`Folder path`}
-      className="rounded-[24px] px-4 py-0 text-base leading-snug"
-      value={props.value}
-      onChangeText={(text) => props.onChangeText(resolvePastedPath(props.value, text))}
-      autoCapitalize="none"
-      autoCorrect={false}
-      placeholder="~/projects/my-app"
-      returnKeyType="done"
-      onSubmitEditing={props.onSubmit}
-    />
+    <ProjectFieldFrame>
+      <TextInput
+        accessibilityLabel={gt`Folder path`}
+        className={cn(
+          "rounded-[24px] px-4 py-0 text-base leading-snug",
+          Platform.OS === "android" && "border-0 bg-transparent",
+        )}
+        value={props.value}
+        onChangeText={(text) => props.onChangeText(resolvePastedPath(props.value, text))}
+        autoCapitalize="none"
+        autoCorrect={false}
+        placeholder="~/projects/my-app"
+        returnKeyType="done"
+        onSubmitEditing={props.onSubmit}
+      />
+    </ProjectFieldFrame>
   );
 }
 
@@ -546,9 +576,8 @@ function useSelectedEnvironment(requestedEnvironmentId: EnvironmentId | null): {
 function EmptyEnvironmentState() {
   const navigation = useNavigation();
   const gt = useGT();
-
-  return (
-    <View className="items-center gap-3 rounded-2xl bg-grouped-card px-5 py-8">
+  const body = (
+    <>
       <Text className="text-center text-lg font-t3-bold">{gt`Environment unavailable`}</Text>
       <Text className="text-center text-sm leading-normal text-foreground-muted">
         {gt`Start or reconnect an environment before adding a project.`}
@@ -560,8 +589,25 @@ function EmptyEnvironmentState() {
           onPress={() => navigation.dispatch(StackActions.replace("ConnectionsNew"))}
         />
       </View>
-    </View>
+    </>
   );
+
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={24}
+        blurRadius={16}
+        refraction={0.18}
+        className="items-center gap-3 px-5 py-8"
+      >
+        {body}
+      </GlassSurface>
+    );
+  }
+
+  return <View className="items-center gap-3 rounded-2xl bg-grouped-card px-5 py-8">{body}</View>;
 }
 
 function SourceControlRow(props: {
@@ -1081,20 +1127,25 @@ export function AddProjectRepositoryScreen(props: {
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
-          <TextInput
-            className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
-            value={repositoryInput}
-            onChangeText={changeRepositoryInput}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder={
-              source === "url"
-                ? (defaultHostCloneUrl("org/repo") ?? "https://example.com/org/repo.git")
-                : addProjectRemoteSourcePathHint(source, messages)
-            }
-            returnKeyType="next"
-            onSubmitEditing={() => void lookupRepository()}
-          />
+          <ProjectFieldFrame>
+            <TextInput
+              className={cn(
+                "h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug",
+                Platform.OS === "android" && "border-0 bg-transparent",
+              )}
+              value={repositoryInput}
+              onChangeText={changeRepositoryInput}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={
+                source === "url"
+                  ? (defaultHostCloneUrl("org/repo") ?? "https://example.com/org/repo.git")
+                  : addProjectRemoteSourcePathHint(source, messages)
+              }
+              returnKeyType="next"
+              onSubmitEditing={() => void lookupRepository()}
+            />
+          </ProjectFieldFrame>
           <PrimaryActionButton
             label={source === "url" ? gt`Continue` : gt`Lookup repository`}
             disabled={isSubmitting || repositoryInput.trim().length === 0}
@@ -1391,16 +1442,21 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
-          <TextInput
-            className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
-            value={name}
-            onChangeText={setName}
-            autoCorrect={false}
-            autoFocus
-            placeholder={gt`Project name`}
-            returnKeyType="done"
-            onSubmitEditing={() => void submit()}
-          />
+          <ProjectFieldFrame>
+            <TextInput
+              className={cn(
+                "h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug",
+                Platform.OS === "android" && "border-0 bg-transparent",
+              )}
+              value={name}
+              onChangeText={setName}
+              autoCorrect={false}
+              autoFocus
+              placeholder={gt`Project name`}
+              returnKeyType="done"
+              onSubmitEditing={() => void submit()}
+            />
+          </ProjectFieldFrame>
           {pathPreview !== null ? (
             <Text className="px-1 text-sm leading-snug text-foreground-muted" numberOfLines={2}>
               {trimmedName.length > 0
@@ -1812,12 +1868,28 @@ export function AddProjectDestinationScreen(props: {
     <AddProjectShell title={gt`Clone destination`}>
       {error ? <ErrorBanner message={error} /> : null}
       {repositoryTitle ? (
-        <View className="rounded-[24px] bg-grouped-card px-4 py-3">
-          <Text className="text-base font-t3-bold">{repositoryTitle}</Text>
-          <Text className="mt-0.5 text-xs text-foreground-muted" numberOfLines={2}>
-            {remoteUrl}
-          </Text>
-        </View>
+        Platform.OS === "android" ? (
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={24}
+            blurRadius={16}
+            refraction={0.18}
+            className="px-4 py-3"
+          >
+            <Text className="text-base font-t3-bold">{repositoryTitle}</Text>
+            <Text className="mt-0.5 text-xs text-foreground-muted" numberOfLines={2}>
+              {remoteUrl}
+            </Text>
+          </GlassSurface>
+        ) : (
+          <View className="rounded-[24px] bg-grouped-card px-4 py-3">
+            <Text className="text-base font-t3-bold">{repositoryTitle}</Text>
+            <Text className="mt-0.5 text-xs text-foreground-muted" numberOfLines={2}>
+              {remoteUrl}
+            </Text>
+          </View>
+        )
       ) : null}
       {environment ? (
         <>

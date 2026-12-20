@@ -50,7 +50,7 @@ export function SettingsLegalDocumentRouteScreen({
   };
   if (loadError) {
     return (
-      <View className="flex-1 bg-sheet">
+      <View className="flex-1 bg-sheet android:bg-transparent">
         {headerOptions}
         <View className="flex-1 items-center justify-center gap-4 px-8">
           <SymbolView
@@ -94,7 +94,7 @@ export function SettingsLegalDocumentRouteScreen({
   }
 
   return (
-    <View className="relative flex-1 bg-sheet">
+    <View className="relative flex-1 bg-sheet android:bg-transparent">
       {headerOptions}
       {loadProgress > 0 && loadProgress < 1 ? <LoadingStrip progress={loadProgress} /> : null}
       <WebView
@@ -142,7 +142,7 @@ export function SettingsLegalDocumentRouteScreen({
           setLoadError(gt`The server returned status ${{ status: event.nativeEvent.statusCode }}.`);
         }}
         renderLoading={() => (
-          <View className="absolute inset-0 items-center justify-center bg-sheet">
+          <View className="absolute inset-0 items-center justify-center bg-sheet android:bg-transparent">
             <AppActivityIndicator />
           </View>
         )}

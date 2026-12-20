@@ -16,7 +16,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, View } from "react-native";
+import { Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -25,6 +25,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -303,32 +304,69 @@ function PairingForm({
             <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
               {gt`Or enter the address and code`}
             </Text>
-            <View
-              collapsable={false}
-              className={cn(
-                "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
-                pairingConnectionError ? "border-danger-foreground" : "border-transparent",
-              )}
-            >
-              <PairingInputRow
-                label={gt`Address`}
-                keyboardType="url"
-                placeholder="192.168.1.100:3773"
-                value={hostInput}
-                onChangeText={handleHostChange}
-              />
-              <View className="ml-4 border-t border-border-subtle" />
-              <PairingInputRow
-                label={gt({ context: "pairing code field" })`Code`}
-                placeholder={gt`Pairing code`}
-                returnKeyType="go"
-                value={codeInput}
-                onChangeText={handleCodeChange}
-                onSubmitEditing={() => {
-                  if (!connectDisabled) void handleSubmit();
-                }}
-              />
-            </View>
+            {Platform.OS === "android" ? (
+              <GlassSurface
+                tuningGroup="containers"
+                backdropChannel="wallpaper"
+                cornerRadius={26}
+                blurRadius={18}
+                refraction={0.18}
+                className="overflow-hidden"
+              >
+                <PairingInputRow
+                  label={gt`Address`}
+                  keyboardType="url"
+                  placeholder="192.168.1.100:3773"
+                  value={hostInput}
+                  onChangeText={handleHostChange}
+                />
+                <View className="ml-4 border-t border-border-subtle" />
+                <PairingInputRow
+                  label={gt({ context: "pairing code field" })`Code`}
+                  placeholder={gt`Pairing code`}
+                  returnKeyType="go"
+                  value={codeInput}
+                  onChangeText={handleCodeChange}
+                  onSubmitEditing={() => {
+                    if (!connectDisabled) void handleSubmit();
+                  }}
+                />
+                {pairingConnectionError ? (
+                  <View
+                    pointerEvents="none"
+                    className="rounded-[26px] border border-danger-foreground"
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : null}
+              </GlassSurface>
+            ) : (
+              <View
+                collapsable={false}
+                className={cn(
+                  "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
+                  pairingConnectionError ? "border-danger-foreground" : "border-transparent",
+                )}
+              >
+                <PairingInputRow
+                  label={gt`Address`}
+                  keyboardType="url"
+                  placeholder="192.168.1.100:3773"
+                  value={hostInput}
+                  onChangeText={handleHostChange}
+                />
+                <View className="ml-4 border-t border-border-subtle" />
+                <PairingInputRow
+                  label={gt({ context: "pairing code field" })`Code`}
+                  placeholder={gt`Pairing code`}
+                  returnKeyType="go"
+                  value={codeInput}
+                  onChangeText={handleCodeChange}
+                  onSubmitEditing={() => {
+                    if (!connectDisabled) void handleSubmit();
+                  }}
+                />
+              </View>
+            )}
             <Text
               accessibilityLiveRegion="polite"
               className={cn(
@@ -382,6 +420,25 @@ function PairingScanCard(props: {
   const light = useAppearancePreferences().themeAppearance === "light";
   const hint = gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
   if (props.compact && !props.cameraActive) {
+    if (Platform.OS === "android") {
+      return (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={26}
+          blurRadius={18}
+          refraction={0.18}
+          className="overflow-hidden"
+        >
+          <ListRow
+            icon="qrcode.viewfinder"
+            label={gt`Scan QR code`}
+            description={hint}
+            onPress={props.onScanPress}
+          />
+        </GlassSurface>
+      );
+    }
     return (
       <View className="overflow-hidden rounded-[26px] border-continuous">
         <ListRow

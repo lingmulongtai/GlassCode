@@ -25,6 +25,7 @@ const { Children, harness } = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
   ActivityIndicator: () => null,
+  Platform: { OS: "ios" },
   View: Children,
   Pressable: Children,
   Linking: { openSettings: vi.fn() },
@@ -92,6 +93,7 @@ vi.mock("../../components/ui/AppText", () => ({
   ),
 }));
 vi.mock("../../components/ui/FrostedCutout", () => ({ FrostedCutout: () => null }));
+vi.mock("../../components/ui/GlassSurface", () => ({ GlassSurface: Children }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({

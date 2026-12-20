@@ -1,11 +1,39 @@
 import { useGT } from "gt-react-native";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { GlassSurface } from "./GlassSurface";
+
+function AndroidGlassNotice(props: {
+  readonly danger: boolean;
+  readonly floating?: boolean;
+  readonly children: ReactNode;
+}) {
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  return (
+    <GlassSurface
+      tuningGroup="containers"
+      backdropChannel="wallpaper"
+      cornerRadius={20}
+      blurRadius={18}
+      refraction={0.18}
+      tintColor={
+        props.danger ? (isDark ? "rgba(255, 100, 103, 0.16)" : "rgba(193, 0, 7, 0.10)") : undefined
+      }
+      rimColor={
+        props.danger ? (isDark ? "rgba(255, 100, 103, 0.32)" : "rgba(193, 0, 7, 0.24)") : undefined
+      }
+      className={cn("px-3.5 py-3", props.floating && "p-4")}
+    >
+      {props.children}
+    </GlassSurface>
+  );
+}
 
 export function Notice(props: {
   readonly message: string;
@@ -68,6 +96,13 @@ export function Notice(props: {
       ) : null}
     </View>
   );
+  if (Platform.OS === "android") {
+    return (
+      <AndroidGlassNotice danger={danger} floating={props.floating}>
+        {content}
+      </AndroidGlassNotice>
+    );
+  }
   if (props.floating && Platform.OS === "ios")
     return (
       <GlassSurface className="p-4" style={{ borderRadius: 20 }}>

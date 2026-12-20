@@ -177,7 +177,7 @@ function GlassCodeEditionSection() {
           />
         </View>
         {downloading ? (
-          <View className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
+          <View className="h-1.5 w-full overflow-hidden rounded-full bg-subtle">
             <View className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
           </View>
         ) : null}

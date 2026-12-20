@@ -8,11 +8,12 @@ import { useHoverGesture } from "../../lib/useHoverGesture";
 // iPhones do not emit pointer hover events; skipping Gesture.Hover() avoids mounting a native
 // gesture recognizer and overlay View on every touch list row.
 const SUPPORTS_POINTER_HOVER = Platform.OS !== "ios" || Platform.isPad;
+const DEFAULT_INTERACTION_CLASS_NAME = Platform.OS === "android" ? "bg-subtle" : "bg-row-hover";
 
 function HoverableRowPressable({
   children,
   className,
-  interactionClassName = "bg-row-hover",
+  interactionClassName = DEFAULT_INTERACTION_CLASS_NAME,
   interactionOpacity = 1,
   ...props
 }: Omit<ComponentProps<typeof Pressable>, "children"> & {
@@ -42,7 +43,7 @@ function HoverableRowPressable({
 export function RowPressable({
   children,
   className,
-  interactionClassName = "bg-row-hover",
+  interactionClassName = DEFAULT_INTERACTION_CLASS_NAME,
   interactionOpacity = 1,
   ...props
 }: Omit<ComponentProps<typeof Pressable>, "children"> & {

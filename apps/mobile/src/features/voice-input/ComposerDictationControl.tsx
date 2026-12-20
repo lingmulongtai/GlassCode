@@ -42,9 +42,11 @@ import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { ComposerCommandPopoverHostedGlassContext } from "../threads/ComposerCommandPopover";
 import { LiveTranscriptTicker } from "./LiveTranscriptTicker";
 import { useVoicePartialTranscript, voiceInputAtom } from "./VoiceInputProvider";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -769,6 +771,7 @@ export function ComposerDictationError(props: {
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
+  const hostedGlass = use(ComposerCommandPopoverHostedGlassContext);
   const heardNothing = props.error !== null && props.code === "no-speech";
   const { session } = useAtomValue(voiceInputAtom);
   const note = heardNothing ? props.error : null;
@@ -779,13 +782,8 @@ export function ComposerDictationError(props: {
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(note);
   }, [note, session]);
   if (!props.error) return null;
-  return (
-    <View
-      className={cn(
-        "min-w-0 flex-row items-center gap-2 px-4 py-3",
-        props.floating && "rounded-3xl border border-border bg-card",
-      )}
-    >
+  const content = (
+    <>
       <Text
         accessibilityLiveRegion="polite"
         accessibilityRole={heardNothing ? undefined : "alert"}
@@ -812,6 +810,34 @@ export function ComposerDictationError(props: {
           />
         </Pressable>
       )}
+    </>
+  );
+  if (props.floating && Platform.OS === "android") {
+    if (hostedGlass) {
+      return <View className="min-w-0 flex-row items-center gap-2 px-4 py-3">{content}</View>;
+    }
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="content"
+        forceNested={false}
+        cornerRadius={24}
+        blurRadius={16}
+        refraction={0.2}
+        className="min-w-0 flex-row items-center gap-2 border border-border px-4 py-3"
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+  return (
+    <View
+      className={cn(
+        "min-w-0 flex-row items-center gap-2 px-4 py-3",
+        props.floating && "rounded-3xl border border-border bg-card",
+      )}
+    >
+      {content}
     </View>
   );
 }

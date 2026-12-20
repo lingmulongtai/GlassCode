@@ -9,7 +9,7 @@ import { Toolbar } from "../../../components/ui/Toolbar";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { use } from "react";
-import { View, useWindowDimensions } from "react-native";
+import { Platform, View, useWindowDimensions } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -157,7 +157,13 @@ function WorkspaceRootContent() {
   return (
     <WorkspaceTabsContext value={context}>
       <View
-        className={sidebarPicker ? "flex-1 bg-drawer" : "flex-1 bg-screen"}
+        className={
+          Platform.OS === "android"
+            ? "flex-1 bg-transparent"
+            : sidebarPicker
+              ? "flex-1 bg-drawer"
+              : "flex-1 bg-screen"
+        }
         onLayout={releaseLaunchSplash}
       >
         <NativeStackScreenOptions

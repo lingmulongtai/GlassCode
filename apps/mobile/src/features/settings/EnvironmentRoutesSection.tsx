@@ -312,7 +312,11 @@ function RouteRow(props: {
     <Reanimated.View
       style={style}
       onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
-      className={cn("flex-row items-center gap-4 pl-4", lifted && "bg-grouped-card shadow-md")}
+      className={cn(
+        "flex-row items-center gap-4 pl-4",
+        lifted &&
+          (Platform.OS === "android" ? "bg-subtle-strong shadow-md" : "bg-grouped-card shadow-md"),
+      )}
     >
       {props.editing && props.onRemove ? (
         <Pressable

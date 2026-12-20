@@ -86,7 +86,7 @@ function QueuedEditAttachmentChip(props: {
       className={
         duration !== null
           ? "flex-row items-center gap-2 pr-2"
-          : "max-w-[180px] flex-row items-center gap-2 rounded-xl border border-border bg-card py-1 pl-1 pr-2"
+          : "max-w-[180px] flex-row items-center gap-2 rounded-xl border border-border bg-card android:bg-subtle py-1 pl-1 pr-2"
       }
     >
       {duration !== null ? (

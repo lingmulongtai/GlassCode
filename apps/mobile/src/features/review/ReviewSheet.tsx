@@ -34,6 +34,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "../../components/ui/GlassSurface";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
   ContentBand,
@@ -228,6 +229,8 @@ export function ReviewSelectionActionBar(props: {
   readonly onClear: () => void;
 }) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const action = props.action;
   if (!action) {
     return null;
@@ -273,6 +276,76 @@ export function ReviewSelectionActionBar(props: {
     );
   }
 
+  const cardContent = (
+    <>
+      <View className="flex-row items-center gap-2 pl-1">
+        <View className="min-w-0 flex-1 flex-row items-center gap-2">
+          <Text className="font-mono text-xs font-t3-bold text-foreground" numberOfLines={1}>
+            {action.title}
+          </Text>
+          {action.subtitle ? (
+            <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
+              {action.subtitle}
+            </Text>
+          ) : null}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Clear line selection`}
+          hitSlop={8}
+          className="h-7 w-7 items-center justify-center rounded-full bg-subtle-strong"
+          onPress={props.onClear}
+        >
+          <SymbolView
+            name="xmark"
+            size={12}
+            tintColorClassName="accent-foreground-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      </View>
+
+      <View className="flex-row gap-2">
+        {action.onQuote ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Quote selection in composer`}
+            className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full bg-primary px-4"
+            onPress={action.onQuote}
+          >
+            <SymbolView
+              name="quote.bubble"
+              size={15}
+              tintColorClassName="accent-primary-foreground"
+              type="monochrome"
+            />
+            <Text className="text-sm font-t3-bold text-primary-foreground">
+              {gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
+            </Text>
+          </Pressable>
+        ) : null}
+        {action.onOpenComment ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Comment on selection`}
+            className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full border border-border bg-sheet android:bg-subtle px-4"
+            onPress={action.onOpenComment}
+          >
+            <SymbolView
+              name="text.bubble"
+              size={15}
+              tintColorClassName="accent-foreground"
+              type="monochrome"
+            />
+            <Text className="text-sm font-t3-bold text-foreground">
+              {gt({ context: "verb, adds a comment on selected code" })`Comment`}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </>
+  );
+
   return (
     <View
       pointerEvents="box-none"
@@ -283,73 +356,24 @@ export function ReviewSelectionActionBar(props: {
         bottom: Math.max(props.bottomInset, 10) + 14,
       }}
     >
-      <View className="gap-2.5 rounded-[22px] border border-border bg-card p-3">
-        <View className="flex-row items-center gap-2 pl-1">
-          <View className="min-w-0 flex-1 flex-row items-center gap-2">
-            <Text className="font-mono text-xs font-t3-bold text-foreground" numberOfLines={1}>
-              {action.title}
-            </Text>
-            {action.subtitle ? (
-              <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-                {action.subtitle}
-              </Text>
-            ) : null}
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Clear line selection`}
-            hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full bg-subtle-strong"
-            onPress={props.onClear}
-          >
-            <SymbolView
-              name="xmark"
-              size={12}
-              tintColorClassName="accent-foreground-muted"
-              type="monochrome"
-            />
-          </Pressable>
+      {Platform.OS === "android" ? (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="content"
+          forceNested={false}
+          cornerRadius={22}
+          blurRadius={18}
+          refraction={0.22}
+          shadeColor={isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined}
+          className="gap-2.5 border border-border p-3"
+        >
+          {cardContent}
+        </GlassSurface>
+      ) : (
+        <View className="gap-2.5 rounded-[22px] border border-border bg-card p-3">
+          {cardContent}
         </View>
-
-        <View className="flex-row gap-2">
-          {action.onQuote ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Quote selection in composer`}
-              className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full bg-primary px-4"
-              onPress={action.onQuote}
-            >
-              <SymbolView
-                name="quote.bubble"
-                size={15}
-                tintColorClassName="accent-primary-foreground"
-                type="monochrome"
-              />
-              <Text className="text-sm font-t3-bold text-primary-foreground">
-                {gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
-              </Text>
-            </Pressable>
-          ) : null}
-          {action.onOpenComment ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Comment on selection`}
-              className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full border border-border bg-sheet px-4"
-              onPress={action.onOpenComment}
-            >
-              <SymbolView
-                name="text.bubble"
-                size={15}
-                tintColorClassName="accent-foreground"
-                type="monochrome"
-              />
-              <Text className="text-sm font-t3-bold text-foreground">
-                {gt({ context: "verb, adds a comment on selected code" })`Comment`}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
+      )}
     </View>
   );
 }

@@ -25,7 +25,7 @@ export function KeyboardSheetBody(props: KeyboardSheetBodyProps) {
       </View>
       {props.toolbar ? (
         <View
-          className="flex-row items-center gap-3 bg-sheet px-5 pt-2"
+          className="flex-row items-center gap-3 bg-sheet android:bg-transparent px-5 pt-2"
           style={{ paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 10) }}
         >
           {props.toolbar}

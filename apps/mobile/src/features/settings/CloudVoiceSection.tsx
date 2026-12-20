@@ -437,7 +437,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                 onSubmitEditing={submit}
                 value={draft}
                 onChangeText={setDraft}
-                className="rounded-lg bg-background px-3 py-2 text-foreground"
+                className="rounded-lg bg-background px-3 py-2 text-foreground android:border android:border-input-border android:bg-subtle"
               />
             </View>
           </ListSection>

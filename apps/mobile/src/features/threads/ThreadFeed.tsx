@@ -1017,7 +1017,7 @@ function MessageAttachmentFile(props: {
       className="my-1"
       style={{ width: 280, maxWidth: "100%" }}
     >
-      <View className="min-w-0 flex-row items-center overflow-hidden rounded-xl border border-border bg-card">
+      <View className="min-w-0 flex-row items-center overflow-hidden rounded-xl border border-border bg-card android:bg-subtle">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
@@ -1468,7 +1468,7 @@ function ArtifactTemplateCard(props: {
   const direction = textDirection(props.template.displayName);
   return (
     <View
-      className="my-2 min-w-0 flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3 py-3"
+      className="my-2 min-w-0 flex-row items-center gap-3 rounded-2xl border border-border bg-card android:bg-subtle px-3 py-3"
       style={direction ? { direction } : undefined}
     >
       <View className="h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-subtle">

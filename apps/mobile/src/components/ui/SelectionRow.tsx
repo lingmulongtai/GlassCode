@@ -4,6 +4,7 @@ import { Platform, Pressable, View } from "react-native";
 import { cn } from "../../lib/cn";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
+import { GlassSurface } from "./GlassSurface";
 import { NavigationRow } from "./NavigationRow";
 
 /** A picker row in a grouped list; the first and last rows round the group's corners. */
@@ -28,14 +29,10 @@ export function SelectionRow(props: {
   const row =
     Platform.OS === "android" ? (
       <NavigationRow
-        className={
-          isTransparentAndroid
-            ? cn(
-                "bg-transparent active:bg-subtle",
-                !props.isLast && "border-b border-border-subtle",
-              )
-            : "bg-grouped-card"
-        }
+        className={cn(
+          "bg-transparent active:bg-subtle",
+          !props.isLast && "border-b border-border-subtle",
+        )}
         title={props.title}
         subtitle={props.subtitle}
         leading={
@@ -99,13 +96,33 @@ export function SelectionRow(props: {
         ) : null}
       </Pressable>
     );
-  if (isTransparentAndroid || (!props.isFirst && !props.isLast)) return row;
+  if (Platform.OS === "android") {
+    if (isTransparentAndroid) return row;
+    const topRadius = props.isFirst ? 24 : 0;
+    const bottomRadius = props.isLast ? 24 : 0;
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        allowAsymmetricCorners
+        topLeftRadius={topRadius}
+        topRightRadius={topRadius}
+        bottomLeftRadius={bottomRadius}
+        bottomRightRadius={bottomRadius}
+        blurRadius={16}
+        refraction={0.18}
+      >
+        {row}
+      </GlassSurface>
+    );
+  }
+  if (!props.isFirst && !props.isLast) return row;
   return (
     <View
       className={cn(
         "overflow-hidden",
-        props.isFirst && (Platform.OS === "android" ? "rounded-t-[28px]" : "rounded-t-2xl"),
-        props.isLast && (Platform.OS === "android" ? "rounded-b-[28px]" : "rounded-b-2xl"),
+        props.isFirst && "rounded-t-2xl",
+        props.isLast && "rounded-b-2xl",
       )}
     >
       {row}

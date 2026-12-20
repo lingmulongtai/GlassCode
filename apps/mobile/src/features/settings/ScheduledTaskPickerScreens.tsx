@@ -8,11 +8,12 @@ import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { refSearchMatches } from "@t3tools/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
-import { Platform } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
+import { PickerGlassCard } from "../../components/ui/PickerGlassCard";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
@@ -219,54 +220,107 @@ export function ScheduledTaskThreadPickerRouteScreen() {
     untitledTitle: gt`Untitled thread`,
   });
 
+  const paddingBottom = searchToolbarInset
+    ? searchToolbarInset + 16
+    : Math.max(insets.bottom, 16) + 16;
+  const androidTopInset =
+    (Platform.OS === "android" && glassHeaderTopInset > 0 ? glassHeaderTopInset : 0) + 16;
+
   return (
     <SettingsScreen title={gt`Destination`} search={search}>
-      <LegendList
-        renderScrollComponent={NativeScrollView}
-        data={rows}
-        keyExtractor={(row) => row.id}
-        extraData={threadId}
-        estimatedItemSize={56}
-        recycleItems
-        className="flex-1"
-        contentInsetAdjustmentBehavior="automatic"
-        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingTop:
-            (Platform.OS === "android" && glassHeaderTopInset > 0 ? glassHeaderTopInset : 0) + 16,
-          paddingBottom: searchToolbarInset
-            ? searchToolbarInset + 16
-            : Math.max(insets.bottom, 16) + 16,
-        }}
-        ListEmptyComponent={
-          <Text className="p-5 text-center text-sm text-foreground-muted">
-            <T>No matching threads</T>
-          </Text>
-        }
-        renderItem={({ item, index }) => (
-          <SelectionRow
-            title={item.title}
-            selected={item.id === threadId}
-            isFirst={index === 0}
-            isLast={index === rows.length - 1}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              if (item.id !== threadId) {
-                setEditor((current) =>
-                  current
-                    ? { ...current, draft: { ...current.draft, threadId: item.id } }
-                    : current,
-                );
-              }
-              navigation.goBack();
-            }}
-          />
-        )}
-      />
+      {Platform.OS === "android" ? (
+        <View className="flex-1 px-4" style={{ paddingTop: androidTopInset, paddingBottom }}>
+          {rows.length === 0 ? (
+            <View className="flex-1 items-center justify-center">
+              <PickerGlassCard className="w-full items-center px-6 py-8">
+                <Text className="text-center text-sm text-foreground-muted">
+                  <T>No matching threads</T>
+                </Text>
+              </PickerGlassCard>
+            </View>
+          ) : (
+            <PickerGlassCard className="flex-1">
+              <LegendList
+                renderScrollComponent={NativeScrollView}
+                data={rows}
+                keyExtractor={(row) => row.id}
+                extraData={threadId}
+                estimatedItemSize={56}
+                recycleItems
+                className="flex-1 bg-transparent"
+                contentInsetAdjustmentBehavior="automatic"
+                keyboardDismissMode="on-drag"
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                renderItem={({ item, index }) => (
+                  <SelectionRow
+                    title={item.title}
+                    transparentOnAndroid
+                    selected={item.id === threadId}
+                    isFirst={index === 0}
+                    isLast={index === rows.length - 1}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      if (item.id !== threadId) {
+                        setEditor((current) =>
+                          current
+                            ? { ...current, draft: { ...current.draft, threadId: item.id } }
+                            : current,
+                        );
+                      }
+                      navigation.goBack();
+                    }}
+                  />
+                )}
+              />
+            </PickerGlassCard>
+          )}
+        </View>
+      ) : (
+        <LegendList
+          renderScrollComponent={NativeScrollView}
+          data={rows}
+          keyExtractor={(row) => row.id}
+          extraData={threadId}
+          estimatedItemSize={56}
+          recycleItems
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingTop: 16,
+            paddingBottom,
+          }}
+          ListEmptyComponent={
+            <Text className="p-5 text-center text-sm text-foreground-muted">
+              <T>No matching threads</T>
+            </Text>
+          }
+          renderItem={({ item, index }) => (
+            <SelectionRow
+              title={item.title}
+              selected={item.id === threadId}
+              isFirst={index === 0}
+              isLast={index === rows.length - 1}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                if (item.id !== threadId) {
+                  setEditor((current) =>
+                    current
+                      ? { ...current, draft: { ...current.draft, threadId: item.id } }
+                      : current,
+                  );
+                }
+                navigation.goBack();
+              }}
+            />
+          )}
+        />
+      )}
     </SettingsScreen>
   );
 }

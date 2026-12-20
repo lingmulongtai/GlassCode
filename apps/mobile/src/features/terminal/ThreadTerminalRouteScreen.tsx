@@ -360,7 +360,7 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
     }
 
     return (
-      <View className="flex-1 bg-screen">
+      <View className="flex-1 bg-screen android:bg-transparent">
         <EmptyState
           title={gt`Thread unavailable`}
           detail={gt`This terminal route needs an active thread and workspace.`}
@@ -866,7 +866,7 @@ function ThreadTerminal(props: {
 
   if (!selectedThreadProject?.workspaceRoot) {
     return (
-      <View className="flex-1 bg-screen">
+      <View className="flex-1 bg-screen android:bg-transparent">
         <EmptyState
           title={gt`Terminal unavailable`}
           detail={gt`This thread does not have a workspace root yet, so there is nowhere to open a shell.`}

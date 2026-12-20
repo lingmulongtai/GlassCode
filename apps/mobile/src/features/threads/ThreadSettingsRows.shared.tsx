@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -41,6 +41,7 @@ export function ModelRowContent(
     },
 ) {
   const gt = useGT();
+  const isAndroid = Platform.OS === "android";
   const badge = props.option.providerBadge;
   const disabled =
     props.option.isUnavailable === true || (props.option.isHidden === true && !props.selected);
@@ -51,7 +52,7 @@ export function ModelRowContent(
       style={props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight }}
       className={cn(
         "mx-[8px] mb-[2px] flex-row items-center rounded-xl pl-[12px] pr-[3px]",
-        props.selected && "bg-grouped-card",
+        props.selected && (isAndroid ? "bg-subtle" : "bg-grouped-card"),
       )}
     >
       <Pressable
@@ -81,7 +82,13 @@ export function ModelRowContent(
                 accentColor={badge.accentColor}
                 badgeText={badge.initials}
                 showBadge
-                surfaceClassName={props.selected ? "border-grouped-card" : "border-screen"}
+                surfaceClassName={
+                  isAndroid
+                    ? "border-transparent"
+                    : props.selected
+                      ? "border-grouped-card"
+                      : "border-screen"
+                }
                 size={20}
               />
             ) : (

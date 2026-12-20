@@ -367,7 +367,11 @@ function ProjectOverviewContent(props: {
           <View className="flex-row items-center gap-3">
             <AppTextInput
               accessibilityLabel={gt`Project name`}
-              className="min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
+              className={
+                Platform.OS === "android"
+                  ? "min-h-11 min-w-0 flex-1 rounded-xl border border-input-border border-continuous bg-subtle px-3 text-base text-foreground"
+                  : "min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
+              }
               value={draftName ?? displayName}
               onChangeText={setDraftName}
               onSubmitEditing={saveName}
@@ -513,7 +517,7 @@ function RemoveCheckoutAction(props: {
       accessibilityLabel={gt`Remove checkout ${{ path: props.member.workspaceRoot }}`}
       disabled={props.disabled || !canRemove}
       onPress={props.onPress}
-      className="self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
+      className="self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40 android:bg-subtle"
     >
       <Text className="font-t3-medium text-xs text-danger-foreground">
         <T>Remove checkout</T>

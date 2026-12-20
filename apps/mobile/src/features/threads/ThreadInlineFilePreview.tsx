@@ -420,7 +420,7 @@ export function ThreadInlineFilePreview(props: PreviewProps) {
   }
   return (
     <View
-      className="my-1 overflow-hidden rounded-xl border border-border bg-card"
+      className="my-1 overflow-hidden rounded-xl border border-border bg-card android:bg-subtle"
       style={{ width: 280, maxWidth: "100%" }}
     >
       {player ?? (

@@ -60,9 +60,11 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
     };
   }, [waiting, catalogLocale, formattingLocale]);
 
-  if (displayedFormat === undefined) return <View className="flex-1 bg-screen" />;
+  if (displayedFormat === undefined) {
+    return <View className="flex-1 bg-screen android:bg-transparent" />;
+  }
   return (
-    <GTProvider fallback={<View className="flex-1 bg-screen" />}>
+    <GTProvider fallback={<View className="flex-1 bg-screen android:bg-transparent" />}>
       <FormattingLocaleContext value={displayedFormat}>{props.children}</FormattingLocaleContext>
     </GTProvider>
   );
