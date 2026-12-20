@@ -31,14 +31,15 @@ export function Chip(props: {
   const isDark = (props.colorScheme ?? themeAppearance) === "dark";
   const accentPrimary = themeVariables?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
   const small = props.size === "small";
+  const isGlassPlatform = Platform.OS === "android" || Platform.OS === "ios";
   const layout = cn(
     "flex-row items-center gap-1.5",
-    Platform.OS === "android" ? "rounded-full px-3.5" : "rounded-2xl px-3",
-    small ? "py-1" : Platform.OS === "android" ? "min-h-9 py-1.5" : "min-h-8 py-1.5",
+    isGlassPlatform ? "rounded-full px-3.5" : "rounded-2xl px-3",
+    small ? "py-1" : isGlassPlatform ? "min-h-9 py-1.5" : "min-h-8 py-1.5",
   );
   const iconColor = props.selected
     ? "accent-primary-foreground"
-    : Platform.OS === "android"
+    : isGlassPlatform
       ? "accent-icon"
       : "accent-icon-muted";
   const content = (
@@ -55,7 +56,7 @@ export function Chip(props: {
           !small && "font-t3-medium",
           props.selected
             ? "text-primary-foreground"
-            : Platform.OS === "android"
+            : isGlassPlatform
               ? "text-foreground"
               : "text-foreground-muted",
         )}
@@ -77,7 +78,7 @@ export function Chip(props: {
       >
         {content}
       </ChipGlass>
-    ) : Platform.OS === "android" ? (
+    ) : isGlassPlatform ? (
       <GlassSurface
         tuningGroup="controls"
         backdropChannel="content"

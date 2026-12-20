@@ -35,7 +35,7 @@ export function EmptyState(props: {
       </>
     );
 
-    if (Platform.OS === "android") {
+    if (Platform.OS === "android" || Platform.OS === "ios") {
       return (
         <GlassSurface
           tuningGroup="containers"
@@ -53,7 +53,7 @@ export function EmptyState(props: {
     return <View className="items-center px-8 py-8">{content}</View>;
   }
 
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"
@@ -66,7 +66,10 @@ export function EmptyState(props: {
         <Text textRole="headline" className="font-t3-bold text-foreground">
           {props.title}
         </Text>
-        <Text textRole="footnote" className="mt-2 font-sans leading-relaxed text-foreground-secondary">
+        <Text
+          textRole="footnote"
+          className="mt-2 font-sans leading-relaxed text-foreground-secondary"
+        >
           {props.detail}
         </Text>
         {props.action ? (

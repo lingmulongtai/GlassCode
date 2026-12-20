@@ -30,7 +30,7 @@ export function ListChoiceRow(props: {
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
       // Like UIKit lists, only the checkmark marks the selected row.
       className={cn(
-        Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
+        Platform.OS === "android" || Platform.OS === "ios" ? "bg-transparent" : "bg-grouped-card",
         props.separated && "border-t border-border-subtle",
       )}
     >

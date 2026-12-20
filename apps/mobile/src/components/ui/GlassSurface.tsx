@@ -240,13 +240,60 @@ export function GlassSurface({
 
   const supportsGlass = Platform.OS === "ios" && isGlassEffectAPIAvailable();
   const hasShadow = chrome !== "none";
+  const iosResolvedRadius = cornerRadius ?? MOBILE_SHAPE.glass;
+  const iosHasPerCorner =
+    topLeftRadius !== undefined ||
+    topRightRadius !== undefined ||
+    bottomRightRadius !== undefined ||
+    bottomLeftRadius !== undefined;
+  const iosRadiusStyle: ViewStyle = iosHasPerCorner
+    ? {
+        borderTopLeftRadius: topLeftRadius ?? iosResolvedRadius,
+        borderTopRightRadius: topRightRadius ?? iosResolvedRadius,
+        borderBottomRightRadius: bottomRightRadius ?? iosResolvedRadius,
+        borderBottomLeftRadius: bottomLeftRadius ?? iosResolvedRadius,
+        overflow: "hidden",
+      }
+    : {
+        borderRadius: iosResolvedRadius,
+        overflow: "hidden",
+      };
+  const iosRimColor =
+    typeof rimColor === "string"
+      ? rimColor
+      : isDarkMode
+        ? "rgba(255, 255, 255, 0.20)"
+        : "rgba(255, 255, 255, 0.68)";
+  const iosDefaultTint = isDarkMode ? "rgba(16, 22, 38, 0.34)" : "rgba(255, 255, 255, 0.56)";
+  const iosResolvedTint =
+    tintColor === null
+      ? undefined
+      : tintColor !== undefined
+        ? String(tintColor)
+        : tintColorClassName
+          ? undefined
+          : iosDefaultTint;
+  const iosEffectStyle =
+    glassEffectStyle === "none"
+      ? "none"
+      : shadeColor
+        ? "regular"
+        : glassEffectStyle === "regular"
+          ? "clear"
+          : glassEffectStyle;
+  const iosResolvedShade =
+    shadeColor ?? (chrome !== "none" && isDarkMode ? "rgba(8, 12, 24, 0.22)" : undefined);
   const glassSurfaceStyle: ViewStyle = {
-    borderRadius: cornerRadius ?? MOBILE_SHAPE.glass,
-    overflow: "hidden",
+    ...iosRadiusStyle,
+    ...(chrome === "none"
+      ? undefined
+      : {
+          borderWidth: 1,
+          borderColor: iosRimColor,
+        }),
   };
   const fallbackSurfaceStyle: ViewStyle = {
-    borderRadius: cornerRadius ?? MOBILE_SHAPE.glass,
-    overflow: "hidden",
+    ...iosRadiusStyle,
     shadowColor: hasShadow ? "#000000" : "transparent",
     shadowOpacity: hasShadow ? (isDarkMode ? 0.22 : 0.08) : 0,
     shadowRadius: hasShadow ? 28 : 0,
@@ -260,23 +307,19 @@ export function GlassSurface({
         {...props}
         ref={ref}
         className={cn(
-          chrome === "none"
-            ? "border-0 border-transparent bg-transparent"
-            : "border border-border bg-glass-surface",
+          chrome === "none" ? "border-0 border-transparent bg-transparent" : "bg-transparent",
           className,
         )}
-        glassEffectStyle={glassEffectStyle}
-        tintColor={tintColor == null ? undefined : String(tintColor)}
-        tintColorClassName={
-          tintColorClassName ?? (tintColor === undefined ? "accent-glass-tint" : undefined)
-        }
+        glassEffectStyle={iosEffectStyle}
+        tintColor={iosResolvedTint}
+        tintColorClassName={tintColorClassName}
         colorScheme={isDarkMode ? "dark" : "light"}
         style={[glassSurfaceStyle, style]}
       >
-        {shadeColor ? (
+        {iosResolvedShade ? (
           <View
             pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { backgroundColor: shadeColor }]}
+            style={[StyleSheet.absoluteFill, { backgroundColor: iosResolvedShade }]}
           />
         ) : null}
         {children}

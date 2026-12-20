@@ -186,11 +186,7 @@ export function useDeviceVoiceModels() {
   };
 
   const startDownload = (model: OnDeviceSpeechModel) => {
-    startDownloadInBackground(
-      model,
-      gt`Couldn’t download speech model`,
-      bumpDeviceModelsRevision,
-    );
+    startDownloadInBackground(model, gt`Couldn’t download speech model`, bumpDeviceModelsRevision);
   };
 
   const cancelDownload = (model: OnDeviceSpeechModel) => {
@@ -288,10 +284,7 @@ function ModelStats(props: { readonly model: OnDeviceSpeechModel; readonly langu
       : []),
     ...(typeof speedSeconds === "number" && Number.isFinite(speedSeconds)
       ? ([
-          [
-            "speed",
-            gt`~${{ seconds: Math.max(0.1, speedSeconds).toFixed(1) }}s / 30s audio`,
-          ],
+          ["speed", gt`~${{ seconds: Math.max(0.1, speedSeconds).toFixed(1) }}s / 30s audio`],
         ] as const)
       : []),
     [
@@ -337,11 +330,7 @@ export function DeviceVoiceModelRow(props: {
   const isInstalled = status.state === "installed";
   const percent = speechModelDownloadPercent(status.downloaded, model.size);
 
-  const detail = isVerifying
-    ? gt`Verifying...`
-    : isDownloading
-      ? gt`${{ percent }}%`
-      : undefined;
+  const detail = isVerifying ? gt`Verifying...` : isDownloading ? gt`${{ percent }}%` : undefined;
 
   const leading = isInstalled ? (
     <SymbolView

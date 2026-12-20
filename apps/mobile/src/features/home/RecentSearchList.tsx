@@ -31,11 +31,13 @@ export function RecentSearchList(props: {
   const { queries, clear } = useThreadSearchHistory();
   if (!props.active || queries.length === 0) return null;
 
-  const isAndroid = Platform.OS === "android";
+  const isGlassPlatform = Platform.OS === "android" || Platform.OS === "ios";
   const horizontalPadding = Platform.OS === "ios" && props.surface !== "drawer" ? 30 : 20;
   // Android paints the drawer with the screen color, so only other drawers need thread-hover.
   const pressedClassName =
-    props.surface === "drawer" && !isAndroid ? "active:bg-thread-hover" : "active:bg-row-hover";
+    props.surface === "drawer" && !isGlassPlatform
+      ? "active:bg-thread-hover"
+      : "active:bg-row-hover";
 
   const rows = (
     <>
@@ -47,21 +49,21 @@ export function RecentSearchList(props: {
           onPress={() => props.onSelect(query)}
           className={cn(
             pressedClassName,
-            isAndroid && index > 0 && "border-t border-border-subtle",
+            isGlassPlatform && index > 0 && "border-t border-border-subtle",
           )}
           style={{
             flexDirection: "row",
             alignItems: "center",
             gap: 12,
-            minHeight: isAndroid ? 44 : 38,
-            paddingHorizontal: isAndroid ? 16 : horizontalPadding,
+            minHeight: isGlassPlatform ? 44 : 38,
+            paddingHorizontal: isGlassPlatform ? 16 : horizontalPadding,
           }}
         >
           <AppText
             numberOfLines={1}
             className={cn(
               "flex-1 text-base",
-              isAndroid
+              isGlassPlatform
                 ? "text-foreground"
                 : props.surface === "drawer"
                   ? "text-drawer-foreground-muted"
@@ -85,9 +87,9 @@ export function RecentSearchList(props: {
         </Pressable>
       ))}
       <View
-        className={isAndroid ? "border-t border-border-subtle" : undefined}
+        className={isGlassPlatform ? "border-t border-border-subtle" : undefined}
         style={
-          isAndroid
+          isGlassPlatform
             ? { paddingHorizontal: 16, paddingVertical: 6 }
             : { marginTop: 8, paddingHorizontal: horizontalPadding }
         }
@@ -100,7 +102,7 @@ export function RecentSearchList(props: {
         >
           <AppText
             className={cn(
-              props.surface === "drawer" && !isAndroid
+              props.surface === "drawer" && !isGlassPlatform
                 ? "text-drawer-foreground-muted"
                 : "text-foreground-muted",
             )}
@@ -118,7 +120,7 @@ export function RecentSearchList(props: {
       accessibilityViewIsModal
       className={cn(
         "absolute inset-0 z-10",
-        isAndroid ? "bg-transparent" : props.surface === "drawer" ? "bg-drawer" : "bg-screen",
+        isGlassPlatform ? "bg-transparent" : props.surface === "drawer" ? "bg-drawer" : "bg-screen",
       )}
     >
       <NativeScrollView
@@ -131,7 +133,7 @@ export function RecentSearchList(props: {
         contentInset={props.contentInset}
         contentContainerStyle={props.contentContainerStyle}
       >
-        {isAndroid ? (
+        {isGlassPlatform ? (
           <GlassSurface
             tuningGroup="containers"
             backdropChannel="content"

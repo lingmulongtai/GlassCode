@@ -10,7 +10,7 @@ const ANDROID_DARK_PICKER_SHADE = "rgba(10, 13, 22, 0.5)";
 const ANDROID_DARK_PICKER_RIM = "rgba(255, 255, 255, 0.12)";
 
 export function androidWallpaperTextShadow(isDark: boolean): TextStyle | undefined {
-  if (Platform.OS !== "android") return undefined;
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return undefined;
   return {
     textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
     textShadowOffset: { width: 0, height: 1 },
@@ -27,7 +27,7 @@ export function PickerGlassCard(props: {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
 
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"
@@ -36,7 +36,7 @@ export function PickerGlassCard(props: {
         blurRadius={16}
         refraction={0.18}
         rimColor={isDark ? ANDROID_DARK_PICKER_RIM : undefined}
-        shadeColor={isDark ? ANDROID_DARK_PICKER_SHADE : undefined}
+        shadeColor={Platform.OS === "android" && isDark ? ANDROID_DARK_PICKER_SHADE : undefined}
         className={cn("overflow-hidden", props.className)}
         style={props.style}
       >

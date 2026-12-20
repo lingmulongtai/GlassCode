@@ -172,7 +172,7 @@ function PictureChoice(props: {
     </>
   );
 
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <Pressable
         accessibilityRole="radio"
@@ -236,12 +236,13 @@ const SKETCH_LINE_WIDTHS = [40, 80, 60] as const;
 function HeightSketch(props: { readonly sameHeight: boolean }) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const isGlassPlatform = Platform.OS === "android" || Platform.OS === "ios";
   // Fit each thread drops a thread's empty lines; Same height keeps them as blank space.
   return (
     <View
-      className={cn("gap-1 rounded-xl p-2", Platform.OS !== "android" && "bg-screen")}
+      className={cn("gap-1 rounded-xl p-2", !isGlassPlatform && "bg-screen")}
       style={
-        Platform.OS === "android"
+        isGlassPlatform
           ? {
               backgroundColor: isDark ? "rgba(8, 12, 22, 0.38)" : "rgba(255, 255, 255, 0.48)",
               borderWidth: StyleSheet.hairlineWidth,
@@ -253,9 +254,9 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
       {SKETCH_ROWS.map(({ key, lines }) => (
         <View
           key={key}
-          className={cn("gap-1 rounded-md px-2 py-[7px]", Platform.OS !== "android" && "bg-subtle")}
+          className={cn("gap-1 rounded-md px-2 py-[7px]", !isGlassPlatform && "bg-subtle")}
           style={
-            Platform.OS === "android"
+            isGlassPlatform
               ? {
                   backgroundColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)",
                 }
@@ -406,7 +407,7 @@ export function SettingsThreadRowsRouteScreen() {
             {([false, true] as const).map((value) => {
               const active = showsEnvironments === value;
               const label = value ? gt`Multiple environments` : gt`One environment`;
-              if (Platform.OS === "android") {
+              if (Platform.OS === "android" || Platform.OS === "ios") {
                 return (
                   <Pressable
                     key={String(value)}
@@ -620,7 +621,7 @@ export function SettingsThreadRowsRouteScreen() {
             />
           </View>
         </View>
-        {Platform.OS === "android" ? (
+        {Platform.OS === "android" || Platform.OS === "ios" ? (
           <GlassSurface
             tuningGroup="controls"
             backdropChannel="wallpaper"
@@ -783,10 +784,10 @@ function ItemFormSheet(props: {
                 <View
                   className={cn(
                     "h-16 items-center justify-center overflow-hidden rounded-xl px-3",
-                    Platform.OS !== "android" && "bg-screen",
+                    Platform.OS !== "android" && Platform.OS !== "ios" && "bg-screen",
                   )}
                   style={
-                    Platform.OS === "android"
+                    Platform.OS === "android" || Platform.OS === "ios"
                       ? {
                           backgroundColor: isDark
                             ? "rgba(8, 12, 22, 0.38)"
@@ -822,7 +823,7 @@ function ItemFormSheet(props: {
           ))}
         </View>
         {props.onHide ? (
-          Platform.OS === "android" ? (
+          Platform.OS === "android" || Platform.OS === "ios" ? (
             <GlassSurface
               tuningGroup="controls"
               backdropChannel="wallpaper"

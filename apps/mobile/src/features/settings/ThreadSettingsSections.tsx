@@ -153,9 +153,11 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
-        {Platform.OS === "android" ? <UnsplashWallpaperLabsSection /> : null}
-        {Platform.OS === "android" ? <AsciiAnimalsLabsSection /> : null}
-        {Platform.OS === "android" ? <WallpaperAttributionFooter /> : null}
+        {Platform.OS === "android" || Platform.OS === "ios" ? (
+          <UnsplashWallpaperLabsSection />
+        ) : null}
+        {Platform.OS === "android" || Platform.OS === "ios" ? <AsciiAnimalsLabsSection /> : null}
+        {Platform.OS === "android" || Platform.OS === "ios" ? <WallpaperAttributionFooter /> : null}
       </ScrollView>
     </SettingsScreen>
   );

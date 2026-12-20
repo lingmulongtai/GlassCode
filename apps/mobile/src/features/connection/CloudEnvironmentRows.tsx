@@ -183,7 +183,7 @@ function CloudEnvironmentRowsContent(
 
 /** A grouped card: Liquid Glass over the wallpaper on Android, a solid card elsewhere. */
 function CloudCard(props: { readonly className: string; readonly children: ReactNode }) {
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"
@@ -385,7 +385,7 @@ function CloudEnvironmentRowShell(props: {
       collapsable={false}
       className={cn(
         "flex-row items-center gap-3 px-4 py-3.5",
-        Platform.OS !== "android" && "bg-grouped-card",
+        Platform.OS !== "android" && Platform.OS !== "ios" && "bg-grouped-card",
       )}
     >
       <ContentContainer

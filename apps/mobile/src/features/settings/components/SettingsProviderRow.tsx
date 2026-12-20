@@ -63,7 +63,7 @@ export function SettingsProviderRow(props: {
     <View
       className={cn(
         "flex-row items-center gap-3 px-4 py-3.5",
-        Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
+        Platform.OS === "android" || Platform.OS === "ios" ? "bg-transparent" : "bg-grouped-card",
         props.separated && "border-t border-border-subtle",
       )}
     >

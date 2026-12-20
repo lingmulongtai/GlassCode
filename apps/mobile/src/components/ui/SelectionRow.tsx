@@ -25,7 +25,8 @@ export function SelectionRow(props: {
   readonly transparentOnAndroid?: boolean;
 }) {
   const role = props.role ?? "radio";
-  const isTransparentAndroid = Platform.OS === "android" && props.transparentOnAndroid === true;
+  const isGlassPlatform = Platform.OS === "android" || Platform.OS === "ios";
+  const isTransparentGlass = isGlassPlatform && props.transparentOnAndroid === true;
   const row =
     Platform.OS === "android" ? (
       <NavigationRow
@@ -58,7 +59,8 @@ export function SelectionRow(props: {
         accessibilityRole={role}
         accessibilityState={{ checked: props.selected }}
         className={cn(
-          "min-h-14 flex-row items-center gap-3 bg-grouped-card px-4 py-3 active:bg-subtle",
+          "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
+          isGlassPlatform ? "bg-transparent" : "bg-grouped-card",
           !props.isLast && "border-b border-border-subtle",
         )}
         disabled={props.disabled}
@@ -96,8 +98,8 @@ export function SelectionRow(props: {
         ) : null}
       </Pressable>
     );
-  if (Platform.OS === "android") {
-    if (isTransparentAndroid) return row;
+  if (isGlassPlatform) {
+    if (isTransparentGlass) return row;
     const topRadius = props.isFirst ? 24 : 0;
     const bottomRadius = props.isLast ? 24 : 0;
     return (

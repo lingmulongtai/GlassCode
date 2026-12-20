@@ -96,19 +96,13 @@ export function Notice(props: {
       ) : null}
     </View>
   );
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <AndroidGlassNotice danger={danger} floating={props.floating}>
         {content}
       </AndroidGlassNotice>
     );
   }
-  if (props.floating && Platform.OS === "ios")
-    return (
-      <GlassSurface className="p-4" style={{ borderRadius: 20 }}>
-        {content}
-      </GlassSurface>
-    );
   return (
     <View
       className={cn(

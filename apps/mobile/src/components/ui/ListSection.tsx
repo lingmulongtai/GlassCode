@@ -18,14 +18,14 @@ export function ListSection(props: {
 }) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
-  const androidWallpaperTextShadow =
-    Platform.OS === "android"
-      ? {
-          textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
-          textShadowOffset: { width: 0, height: 1 },
-          textShadowRadius: 4,
-        }
-      : undefined;
+  const usesGlassCards = Platform.OS === "android" || Platform.OS === "ios";
+  const wallpaperTextShadow = usesGlassCards
+    ? {
+        textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 4,
+      }
+    : undefined;
 
   return (
     <View className="gap-2">
@@ -33,7 +33,7 @@ export function ListSection(props: {
         <View className="flex-row items-center justify-between gap-3">
           <View
             className={
-              Platform.OS === "android"
+              usesGlassCards
                 ? "min-w-0 flex-1 flex-row items-center gap-2 px-4"
                 : "min-w-0 flex-1 flex-row items-center gap-2 px-2"
             }
@@ -42,11 +42,11 @@ export function ListSection(props: {
             <Text
               textRole="footnote"
               className={
-                Platform.OS === "android"
+                usesGlassCards
                   ? "shrink font-t3-bold text-foreground"
                   : "shrink font-t3-medium text-foreground-muted"
               }
-              style={androidWallpaperTextShadow}
+              style={wallpaperTextShadow}
             >
               {props.title}
             </Text>
@@ -54,7 +54,7 @@ export function ListSection(props: {
           {props.trailing}
         </View>
       ) : null}
-      {Platform.OS === "android" ? (
+      {usesGlassCards ? (
         <GlassSurface
           tuningGroup="containers"
           backdropChannel="wallpaper"
@@ -74,15 +74,15 @@ export function ListSection(props: {
         </View>
       )}
       {props.footer ? (
-        Platform.OS === "android" ? (
+        usesGlassCards ? (
           <GlassSurface
             tuningGroup="containers"
             backdropChannel="wallpaper"
             cornerRadius={18}
             blurRadius={18}
             refraction={0.16}
-            tintColor={isDark ? "rgba(16, 20, 32, 0.48)" : "rgba(255, 255, 255, 0.68)"}
-            rimColor={isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.55)"}
+            tintColor={isDark ? "rgba(16, 20, 32, 0.44)" : "rgba(255, 255, 255, 0.68)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(255, 255, 255, 0.55)"}
             className="px-4 py-2.5"
           >
             <Text textRole="caption" className="leading-relaxed text-foreground-secondary">

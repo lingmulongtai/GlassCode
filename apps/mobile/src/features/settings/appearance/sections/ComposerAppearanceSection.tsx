@@ -40,15 +40,16 @@ const DEFAULT_PRESET_LABEL = "GlassCode";
 function SectionLabel({ children }: { readonly children: string }) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const usesGlassLabels = Platform.OS === "android" || Platform.OS === "ios";
   return (
     <Text
       className={
-        Platform.OS === "android"
+        usesGlassLabels
           ? "px-4 text-sm font-t3-bold text-foreground"
           : "px-2 text-sm font-t3-medium text-foreground-muted"
       }
       style={
-        Platform.OS === "android"
+        usesGlassLabels
           ? {
               textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
               textShadowOffset: { width: 0, height: 1 },

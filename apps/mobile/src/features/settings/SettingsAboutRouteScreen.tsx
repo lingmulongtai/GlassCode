@@ -127,7 +127,7 @@ function GlassCodeEditionSection() {
   return (
     <SettingsSection
       title={gt`GlassCode`}
-      footer={gt`GlassCode is an unofficial Android Liquid Glass edition derived from the MIT-licensed pingdotgg/t3code source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.`}
+      footer={gt`GlassCode is an unofficial Liquid Glass mobile edition derived from the MIT-licensed pingdotgg/t3code source code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.`}
     >
       <View className="gap-4 p-4">
         <BrandMark />

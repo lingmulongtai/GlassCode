@@ -21,27 +21,36 @@ export function LiquidGlassAppearanceSection() {
     setHeaderCornerRadius,
   } = useLiquidGlass();
 
-  if (Platform.OS !== "android") return null;
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return null;
 
-  const renderTier = capabilities.supportsRefraction
-    ? gt`AGSL Refraction (API ${{ api: capabilities.apiLevel }})`
-    : capabilities.supportsBlur
-      ? gt`Backdrop Blur (API ${{ api: capabilities.apiLevel }})`
-      : gt`Tinted Fallback`;
+  const isIos = Platform.OS === "ios";
+  const renderTier = isIos
+    ? gt`iOS Liquid Glass`
+    : capabilities.supportsRefraction
+      ? gt`AGSL Refraction (API ${{ api: capabilities.apiLevel }})`
+      : capabilities.supportsBlur
+        ? gt`Backdrop Blur (API ${{ api: capabilities.apiLevel }})`
+        : gt`Tinted Fallback`;
 
   return (
     <SettingsSection
       title={gt`Liquid Glass`}
-      footer={gt`GlassCode runs exclusively on the CodexBar-android Liquid Glass system with real-time edge refraction and Glisse press-and-drag controls.`}
+      footer={
+        isIos
+          ? gt`GlassCode uses Apple native Liquid Glass materials with concentric display-corner headers.`
+          : gt`GlassCode runs exclusively on the CodexBar-android Liquid Glass system with real-time edge refraction and Glisse press-and-drag controls.`
+      }
     >
-      <SettingsSwitchRow
-        disabled={!isReady}
-        icon="waveform"
-        label={gt`Haptic feedback`}
-        subtitle={gt`Emit a single Android SegmentTick pulse when glass tabs, switches, or sliders lift.`}
-        value={hapticsEnabled}
-        onValueChange={setHapticsEnabled}
-      />
+      {!isIos ? (
+        <SettingsSwitchRow
+          disabled={!isReady}
+          icon="waveform"
+          label={gt`Haptic feedback`}
+          subtitle={gt`Emit a single Android SegmentTick pulse when glass tabs, switches, or sliders lift.`}
+          value={hapticsEnabled}
+          onValueChange={setHapticsEnabled}
+        />
+      ) : null}
       <SliderRow
         disabled={!isReady}
         icon="point.topleft.down.curvedto.point.bottomright.up"
@@ -50,18 +59,24 @@ export function LiquidGlassAppearanceSection() {
         max={HEADER_CORNER_RADIUS.max}
         step={1}
         value={headerCornerRadius}
-        valueLabel={gt`${{ radius: headerCornerRadius }} dp`}
+        valueLabel={
+          isIos
+            ? gt`${{ radius: headerCornerRadius }} pt`
+            : gt`${{ radius: headerCornerRadius }} dp`
+        }
         onChange={setHeaderCornerRadius}
       />
-      <SettingsRow
-        icon="slider.horizontal.3"
-        label={gt`Dev glass tuning`}
-        value={gt`Material & animation · ${{
-          speed: glassSettings.animationSpeed.toFixed(2).replace(/\.00$/, ""),
-        }}×`}
-        valuePosition="below"
-        target="SettingsDevGlass"
-      />
+      {!isIos ? (
+        <SettingsRow
+          icon="slider.horizontal.3"
+          label={gt`Dev glass tuning`}
+          value={gt`Material & animation · ${{
+            speed: glassSettings.animationSpeed.toFixed(2).replace(/\.00$/, ""),
+          }}×`}
+          valuePosition="below"
+          target="SettingsDevGlass"
+        />
+      ) : null}
       <SettingsRow
         icon="info.circle"
         label={gt`Renderer`}

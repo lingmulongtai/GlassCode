@@ -40,7 +40,9 @@ export function SettingsAppearanceRouteScreen() {
       >
         <ThemeAppearanceSection />
         <ComposerAppearanceSection />
-        {Platform.OS === "android" ? <LiquidGlassAppearanceSection /> : null}
+        {Platform.OS === "android" || Platform.OS === "ios" ? (
+          <LiquidGlassAppearanceSection />
+        ) : null}
         <WallpaperAppearanceSection />
         {Platform.OS === "android" ? <WorkspaceNavigationSettingsSection /> : null}
         <TextAppearanceSection />

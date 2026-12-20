@@ -184,7 +184,7 @@ export function SettingsOpenSourceLicenseRouteScreen({ route }: LicenseDetailPro
           ) : null}
         </View>
 
-        {Platform.OS === "android" ? (
+        {Platform.OS === "android" || Platform.OS === "ios" ? (
           <GlassSurface
             tuningGroup="containers"
             backdropChannel="wallpaper"

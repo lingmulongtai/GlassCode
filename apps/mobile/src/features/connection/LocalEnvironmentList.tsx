@@ -52,7 +52,7 @@ export function LocalEnvironmentList({
       </>
     );
 
-    if (Platform.OS === "android") {
+    if (Platform.OS === "android" || Platform.OS === "ios") {
       return (
         <GlassSurface
           tuningGroup="containers"
@@ -89,7 +89,7 @@ export function LocalEnvironmentList({
     </View>
   ));
 
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"

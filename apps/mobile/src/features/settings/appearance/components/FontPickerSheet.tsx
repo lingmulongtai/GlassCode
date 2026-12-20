@@ -98,7 +98,7 @@ function FontOptionRow(props: {
       android_ripple={{ color: rippleStyle.backgroundColor }}
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
       className={cn(
-        Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
+        Platform.OS === "android" || Platform.OS === "ios" ? "bg-transparent" : "bg-grouped-card",
         props.separated && "border-t border-border-subtle",
       )}
       style={props.selected ? { backgroundColor: props.selectedBackgroundColor } : undefined}

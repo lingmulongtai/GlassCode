@@ -816,7 +816,7 @@ function MicrophoneRow(props: {
     <View
       className={cn(
         "flex-row items-center",
-        Platform.OS === "android" ? "bg-transparent" : "bg-grouped-card",
+        Platform.OS === "android" || Platform.OS === "ios" ? "bg-transparent" : "bg-grouped-card",
       )}
     >
       <View
@@ -857,7 +857,10 @@ function MicrophoneRow(props: {
       onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
       className={cn(
         props.position > 1 && !lifted && "border-t border-border-subtle",
-        lifted && (Platform.OS === "android" ? "shadow-md" : "bg-grouped-card shadow-md"),
+        lifted &&
+          (Platform.OS === "android" || Platform.OS === "ios"
+            ? "shadow-md"
+            : "bg-grouped-card shadow-md"),
       )}
     >
       {onForget ? (

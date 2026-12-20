@@ -125,15 +125,15 @@ function ThemeCard(props: {
   readonly themeId: MobileThemeId;
 }) {
   const gt = useGT();
-  return (
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const selectedRim = themeVariables?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
+  const cardBody = (
     <Pressable
       accessibilityLabel={gt`${{ theme: props.label }} theme`}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled, selected: props.selected }}
-      className={cn(
-        "min-w-36 flex-1 basis-[47%] items-center gap-3 rounded-[24px] border bg-grouped-card px-2 py-4 active:bg-subtle",
-        props.selected ? "border-2 border-primary" : "border-border",
-      )}
+      className="items-center gap-3 px-2 py-4 active:opacity-75"
       disabled={props.disabled}
       onPress={props.onSelect}
     >
@@ -156,20 +156,37 @@ function ThemeCard(props: {
       </Text>
     </Pressable>
   );
+  return (
+    <GlassSurface
+      tuningGroup="containers"
+      backdropChannel="wallpaper"
+      cornerRadius={24}
+      blurRadius={20}
+      refraction={0.2}
+      rimColor={props.selected ? selectedRim : undefined}
+      className={cn(
+        "min-w-36 flex-1 basis-[47%] overflow-hidden",
+        props.selected && "border-2 border-primary",
+      )}
+    >
+      {cardBody}
+    </GlassSurface>
+  );
 }
 
 function SectionLabel({ children }: { readonly children: string }) {
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
+  const usesGlassLabels = Platform.OS === "android" || Platform.OS === "ios";
   return (
     <Text
       className={
-        Platform.OS === "android"
+        usesGlassLabels
           ? "px-4 text-sm font-t3-bold text-foreground"
           : "px-2 text-sm font-t3-medium text-foreground-muted"
       }
       style={
-        Platform.OS === "android"
+        usesGlassLabels
           ? {
               textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.85)",
               textShadowOffset: { width: 0, height: 1 },

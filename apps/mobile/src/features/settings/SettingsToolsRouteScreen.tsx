@@ -879,7 +879,7 @@ function GlassStatusBanner({
     </View>
   );
 
-  if (Platform.OS === "android") {
+  if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
         tuningGroup="containers"
@@ -1258,13 +1258,17 @@ function McpGatewaySignInSheet({
   return (
     <Sheet title={gt`Sign in to ${{ server }}`} onClose={close}>
       <ScrollView
-        className={Platform.OS === "android" ? "flex-1 bg-transparent" : "flex-1 bg-sheet-solid"}
+        className={
+          Platform.OS === "android" || Platform.OS === "ios"
+            ? "flex-1 bg-transparent"
+            : "flex-1 bg-sheet-solid"
+        }
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 p-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
         keyboardShouldPersistTaps="handled"
       >
-        {Platform.OS === "android" ? (
+        {Platform.OS === "android" || Platform.OS === "ios" ? (
           <GlassSurface
             tuningGroup="containers"
             backdropChannel="content"
