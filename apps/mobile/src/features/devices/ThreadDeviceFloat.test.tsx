@@ -107,7 +107,11 @@ vi.mock("expo-haptics", () => ({
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },
-  StyleSheet: { absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
+  StyleSheet: {
+    absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 },
+    create: <T,>(styles: T) => styles,
+    hairlineWidth: 0.5,
+  },
   useWindowDimensions: () => harness.windowDims,
   View: (props: {
     readonly children?: ReactNode;
@@ -328,6 +332,7 @@ vi.mock("./DeviceStreamWebView", () => ({
 }));
 
 import { DeviceFloatPipControls, DeviceFloatStashTab } from "./DeviceFloatPipControls";
+import { DeviceMockupFrame } from "./DeviceMockupFrame";
 import { deviceFloatStore, deviceFloatThreadKey } from "./deviceFloatState";
 import { ThreadDeviceFloat } from "./ThreadDeviceFloat";
 
@@ -872,5 +877,86 @@ describe("ThreadDeviceFloat", () => {
     expect(harness.savePreferences).toHaveBeenLastCalledWith({
       deviceFloat: { corner: "top-right", portraitScale: 0.52 },
     });
+  });
+
+  it("toggles DeviceMockupFrame ON and OFF in full screen without remounting DeviceStreamWebView and renders Android/iOS bezels", () => {
+    act(() =>
+      root.render(
+        <ThreadDeviceFloat
+          environmentId={environmentId}
+          threadId={threadId}
+          topInset={92}
+          bottomInset={96}
+        />,
+      ),
+    );
+    // Unframed in PiP mode
+    expect(container.querySelector('[data-testid="device-mockup-chassis"]')).toBeNull();
+    expect(harness.webViewMounts).toBe(1);
+    expect(harness.webViewUnmounts).toBe(0);
+
+    // Maximizing enables the hardware frame by default without remounting the WebView
+    act(() => {
+      deviceFloatStore.dispatch(threadKey, { type: "maximize" });
+    });
+    expect(container.querySelector('[data-testid="device-mockup-chassis"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="device-mockup-cutout-punch-hole"]'),
+    ).not.toBeNull();
+    expect(container.querySelector('[data-testid="device-mockup-button-power"]')).not.toBeNull();
+    expect(harness.webViewMounts).toBe(1);
+    expect(harness.webViewUnmounts).toBe(0);
+
+    // Top bar toggle turns the hardware frame OFF without remounting and persists preference
+    const hideButton = container.querySelector('button[aria-label="Hide device frame"]');
+    expect(hideButton).not.toBeNull();
+    act(() => {
+      hideButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="device-mockup-chassis"]')).toBeNull();
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({ deviceFrameEnabled: false });
+    expect(harness.webViewMounts).toBe(1);
+    expect(harness.webViewUnmounts).toBe(0);
+
+    // Toggling back ON restores the bezel without remounting
+    const showButton = container.querySelector('button[aria-label="Show device frame"]');
+    expect(showButton).not.toBeNull();
+    act(() => {
+      showButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="device-mockup-chassis"]')).not.toBeNull();
+    expect(harness.savePreferences).toHaveBeenLastCalledWith({ deviceFrameEnabled: true });
+    expect(harness.webViewMounts).toBe(1);
+    expect(harness.webViewUnmounts).toBe(0);
+
+    // Verify iOS Dynamic Island and positive host-space button coordinates on DeviceMockupFrame directly
+    act(() =>
+      root.render(
+        <DeviceMockupFrame
+          enabled
+          finish="natural-titanium"
+          platform="ios"
+          deviceName="iPhone 18 Pro"
+          aspect={1206 / 2622}
+          containerWidth={386}
+          containerHeight={680}
+        >
+          <div data-testid="ios-child" />
+        </DeviceMockupFrame>,
+      ),
+    );
+    expect(
+      container.querySelector('[data-testid="device-mockup-cutout-dynamic-island"]'),
+    ).not.toBeNull();
+    const actionBtn = container.querySelector('[data-testid="device-mockup-button-action"]');
+    const powerBtn = container.querySelector('[data-testid="device-mockup-button-power"]');
+    expect(actionBtn).not.toBeNull();
+    expect(powerBtn).not.toBeNull();
+    const actionStyle = JSON.parse(actionBtn!.getAttribute("data-style") ?? "{}") as {
+      left?: number;
+      top?: number;
+    };
+    expect(actionStyle.left).toBeGreaterThanOrEqual(0);
+    expect(actionStyle.top).toBeGreaterThanOrEqual(0);
   });
 });

@@ -413,4 +413,36 @@ describe("mobile voice preferences persistence", () => {
       expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
     }),
   );
+
+  it.effect("persists and sanitizes deviceFrameEnabled and deviceFrameFinish", () =>
+    Effect.gen(function* () {
+      const store = yield* makeStore();
+      yield* store.savePatch({
+        deviceFrameEnabled: false,
+        deviceFrameFinish: "natural-titanium",
+      });
+      expect(yield* store.load).toEqual({
+        deviceFrameEnabled: false,
+        deviceFrameFinish: "natural-titanium",
+      });
+
+      yield* store.savePatch({
+        deviceFrameEnabled: true,
+        deviceFrameFinish: "silver",
+      });
+      expect(yield* store.load).toEqual({
+        deviceFrameEnabled: true,
+        deviceFrameFinish: "silver",
+      });
+
+      const invalidStore = yield* makeStore(
+        JSON.stringify({
+          deviceFrameEnabled: "yes",
+          deviceFrameFinish: "gold",
+          baseFontSize: 16,
+        }),
+      );
+      expect(yield* invalidStore.load).toEqual({ baseFontSize: 16 });
+    }),
+  );
 });

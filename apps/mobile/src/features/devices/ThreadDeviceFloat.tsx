@@ -27,11 +27,13 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { DeviceFloatPipControls, DeviceFloatStashTab } from "./DeviceFloatPipControls";
+import { DeviceMockupFrame } from "./DeviceMockupFrame";
 import type { DeviceStreamRef, DeviceStreamStateSnapshot } from "./DeviceStreamWebView";
 import {
   DeviceViewerBottomBar,
   DeviceViewerTopBar,
   OpenDeviceStream,
+  useDeviceFramePreference,
   useDeviceViewerMenuItems,
 } from "./DeviceViewerChrome";
 import {
@@ -93,6 +95,7 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savedFloat = AsyncResult.isSuccess(preferences) ? preferences.value.deviceFloat : undefined;
   const persistPreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const deviceFrame = useDeviceFramePreference();
 
   const state = useEnvironmentQuery(
     deviceEnvironment.state({ environmentId: props.environmentId, input: {} }),
@@ -428,6 +431,7 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
       setStreamAttempt((attempt) => attempt + 1);
     },
     includeHardwareKeysInMenu: false,
+    deviceFrame,
   });
 
   if (!focused || embeddedActive || !preview) return null;
@@ -468,6 +472,8 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
             menuItems={menuItems}
             onClose={handleClose}
             onMinimizeToPip={handleMinimizeToPip}
+            deviceFrameEnabled={deviceFrame.enabled}
+            onToggleDeviceFrame={deviceFrame.onToggle}
           />
           <View className="flex-1" pointerEvents="none" />
           <DeviceViewerBottomBar
@@ -506,12 +512,16 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
                   position: "absolute",
                   left: 0,
                   top: 0,
-                  backgroundColor: themeVariables["--color-sheet-solid"],
+                  backgroundColor:
+                    isFull && deviceFrame.enabled
+                      ? "transparent"
+                      : themeVariables["--color-sheet-solid"],
+                  overflow: isFull && deviceFrame.enabled ? "visible" : undefined,
                   shadowColor: "#000000",
                   shadowOffset: { width: 0, height: 6 },
-                  shadowOpacity: 0.4,
+                  shadowOpacity: isFull && deviceFrame.enabled ? 0 : 0.4,
                   shadowRadius: 14,
-                  elevation: 10,
+                  elevation: isFull && deviceFrame.enabled ? 0 : 10,
                 },
                 motion.frameStyle,
               ]}
@@ -520,8 +530,11 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
                 style={[
                   {
                     flex: 1,
-                    overflow: "hidden",
-                    backgroundColor: themeVariables["--color-sheet-solid"],
+                    overflow: isFull && deviceFrame.enabled ? "visible" : "hidden",
+                    backgroundColor:
+                      isFull && deviceFrame.enabled
+                        ? "transparent"
+                        : themeVariables["--color-sheet-solid"],
                   },
                   motion.innerFrameStyle,
                 ]}
@@ -540,17 +553,27 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
                   ]}
                 >
                   {shouldMountStream ? (
-                    <OpenDeviceStream
-                      key={`${preview.key}:${streamAttempt}`}
-                      environmentId={props.environmentId}
-                      preview={preview}
-                      streamRef={streamRef}
-                      interactive={isFull}
-                      hideOverlay={!isFull}
-                      onInputConnected={async (connected) => setInputConnected(connected)}
-                      onScreen={handleScreen}
-                      onStreamStateChange={setStreamState}
-                    />
+                    <DeviceMockupFrame
+                      enabled={isFull && deviceFrame.enabled}
+                      finish={deviceFrame.finish}
+                      platform={preview.session.platform}
+                      deviceName={preview.name}
+                      aspect={aspect}
+                      containerWidth={fullVideoRect.width}
+                      containerHeight={fullVideoRect.height}
+                    >
+                      <OpenDeviceStream
+                        key={`${preview.key}:${streamAttempt}`}
+                        environmentId={props.environmentId}
+                        preview={preview}
+                        streamRef={streamRef}
+                        interactive={isFull}
+                        hideOverlay={!isFull}
+                        onInputConnected={async (connected) => setInputConnected(connected)}
+                        onScreen={handleScreen}
+                        onStreamStateChange={setStreamState}
+                      />
+                    </DeviceMockupFrame>
                   ) : null}
                 </Animated.View>
 
@@ -581,17 +604,19 @@ export function ThreadDeviceFloat(props: ThreadDeviceFloatProps) {
                   </>
                 ) : null}
               </Animated.View>
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  StyleSheet.absoluteFill,
-                  {
-                    borderWidth: 1,
-                    borderColor: PIP_BORDER_COLOR,
-                  },
-                  motion.borderStyle,
-                ]}
-              />
+              {!(isFull && deviceFrame.enabled) ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      borderWidth: 1,
+                      borderColor: PIP_BORDER_COLOR,
+                    },
+                    motion.borderStyle,
+                  ]}
+                />
+              ) : null}
             </Animated.View>
           </GestureDetector>
         ) : null}

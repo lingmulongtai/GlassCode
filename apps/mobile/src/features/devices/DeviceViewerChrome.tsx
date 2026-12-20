@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import {
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
@@ -23,8 +25,10 @@ import {
 import { m } from "../../i18n/messages";
 import { uuidv4 } from "../../lib/uuid";
 import { deviceEnvironment, useDeviceHubAccess } from "../../state/device";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { DEFAULT_DEVICE_FRAME_FINISH, type DeviceFrameFinish } from "./deviceFrameGeometry";
 import {
   DeviceStreamWebView,
   type DeviceStreamRef,
@@ -36,6 +40,45 @@ import type { ThreadDevicePreview } from "./threadDevicePreviews";
 const DARK_BUTTON_FILL = "rgba(255, 255, 255, 0.08)";
 const DARK_BUTTON_BORDER = "rgba(255, 255, 255, 0.10)";
 
+export interface DeviceFrameControl {
+  readonly enabled: boolean;
+  readonly finish: DeviceFrameFinish;
+  readonly onToggle: () => void;
+  readonly onSelectFinish: (finish: DeviceFrameFinish) => void;
+}
+
+/** Shared persisted on/off + metallic finish state for the Framable-style device bezel. */
+export function useDeviceFramePreference(): DeviceFrameControl {
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const savedEnabled = AsyncResult.isSuccess(preferences)
+    ? preferences.value.deviceFrameEnabled !== false
+    : true;
+  const savedFinish = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.deviceFrameFinish ?? DEFAULT_DEVICE_FRAME_FINISH)
+    : DEFAULT_DEVICE_FRAME_FINISH;
+
+  const [optimisticEnabled, setOptimisticEnabled] = useState<boolean | null>(null);
+  const [optimisticFinish, setOptimisticFinish] = useState<DeviceFrameFinish | null>(null);
+
+  const enabled = optimisticEnabled ?? savedEnabled;
+  const finish = optimisticFinish ?? savedFinish;
+
+  const onToggle = () => {
+    const next = !enabled;
+    setOptimisticEnabled(next);
+    void savePreferences({ deviceFrameEnabled: next });
+  };
+
+  const onSelectFinish = (next: DeviceFrameFinish) => {
+    setOptimisticFinish(next);
+    void savePreferences({ deviceFrameFinish: next, deviceFrameEnabled: true });
+    setOptimisticEnabled(true);
+  };
+
+  return { enabled, finish, onToggle, onSelectFinish };
+}
+
 export function useDeviceViewerMenuItems(input: {
   readonly environmentId: EnvironmentId;
   readonly stateData: DeviceServiceState | null;
@@ -46,6 +89,7 @@ export function useDeviceViewerMenuItems(input: {
   readonly onSelectKey: (key: string) => void;
   readonly onReloadStream: () => void;
   readonly includeHardwareKeysInMenu: boolean;
+  readonly deviceFrame?: DeviceFrameControl;
 }): ReadonlyArray<AppBarMenuItem> {
   const gt = useGT();
   const [shuttingDown, setShuttingDown] = useState(false);
@@ -120,6 +164,42 @@ export function useDeviceViewerMenuItems(input: {
               ""),
         ),
     },
+    ...(input.deviceFrame
+      ? [
+          {
+            id: "device-frame-toggle",
+            title: gt`Device frame`,
+            icon: "iphone" as const,
+            selected: input.deviceFrame.enabled,
+            onPress: input.deviceFrame.onToggle,
+          },
+          {
+            id: "device-frame-finish",
+            title: gt`Frame finish`,
+            icon: "paintbrush" as const,
+            items: [
+              {
+                id: "device-frame-finish:black-titanium",
+                title: gt`Black Titanium`,
+                selected: input.deviceFrame.finish === "black-titanium",
+                onPress: () => input.deviceFrame?.onSelectFinish("black-titanium"),
+              },
+              {
+                id: "device-frame-finish:natural-titanium",
+                title: gt`Natural Titanium`,
+                selected: input.deviceFrame.finish === "natural-titanium",
+                onPress: () => input.deviceFrame?.onSelectFinish("natural-titanium"),
+              },
+              {
+                id: "device-frame-finish:silver",
+                title: gt`Silver`,
+                selected: input.deviceFrame.finish === "silver",
+                onPress: () => input.deviceFrame?.onSelectFinish("silver"),
+              },
+            ],
+          },
+        ]
+      : []),
     {
       id: "reload",
       title: gt`Reload stream`,
@@ -194,28 +274,33 @@ function SolidCircleButton(props: {
   readonly icon: AppSymbolName;
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
+  readonly active?: boolean;
   readonly onPress?: () => void;
 }) {
   const { themeVariables } = useAppearancePreferences();
+  const primary = themeVariables["--color-primary"] ?? "#6E9BFF";
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel}
-      accessibilityState={props.disabled ? { disabled: true } : undefined}
+      accessibilityState={{
+        ...(props.disabled ? { disabled: true } : {}),
+        ...(props.active !== undefined ? { selected: props.active } : {}),
+      }}
       disabled={props.disabled}
       onPress={props.onPress}
       className="size-11 items-center justify-center rounded-full active:opacity-70"
       style={{
-        backgroundColor: DARK_BUTTON_FILL,
+        backgroundColor: props.active ? "rgba(110, 155, 255, 0.22)" : DARK_BUTTON_FILL,
         borderWidth: 1,
-        borderColor: DARK_BUTTON_BORDER,
+        borderColor: props.active ? primary : DARK_BUTTON_BORDER,
         opacity: props.disabled ? 0.4 : 1,
       }}
     >
       <SymbolView
         name={props.icon}
         size={18}
-        tintColor={themeVariables["--color-foreground"]}
+        tintColor={props.active ? primary : themeVariables["--color-foreground"]}
         type="monochrome"
       />
     </Pressable>
@@ -228,6 +313,8 @@ export function DeviceViewerTopBar(props: {
   readonly menuItems: ReadonlyArray<AppBarMenuItem>;
   readonly onClose: () => void;
   readonly onMinimizeToPip?: () => void;
+  readonly deviceFrameEnabled?: boolean;
+  readonly onToggleDeviceFrame?: () => void;
 }) {
   const gt = useGT();
   const { themeVariables } = useAppearancePreferences();
@@ -250,6 +337,16 @@ export function DeviceViewerTopBar(props: {
           {props.title}
         </AppText>
         <View className="flex-row items-center gap-2">
+          {props.onToggleDeviceFrame ? (
+            <SolidCircleButton
+              icon="iphone"
+              active={props.deviceFrameEnabled}
+              accessibilityLabel={
+                props.deviceFrameEnabled ? gt`Hide device frame` : gt`Show device frame`
+              }
+              onPress={props.onToggleDeviceFrame}
+            />
+          ) : null}
           {props.onMinimizeToPip ? (
             <SolidCircleButton
               icon="arrow.down.right.and.arrow.up.left"

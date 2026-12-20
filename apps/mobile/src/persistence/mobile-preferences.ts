@@ -81,6 +81,10 @@ import {
   type VoiceFloatPreference,
   type VoiceFloatSide,
 } from "../features/voice-input/voiceFloatGeometry";
+import {
+  isDeviceFrameFinish,
+  type DeviceFrameFinish,
+} from "../features/devices/deviceFrameGeometry";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
@@ -363,6 +367,10 @@ export interface Preferences {
   readonly lastSeenGlassCodeVersion?: string | null;
   /** Saved corner and width for the floating device preview window. */
   readonly deviceFloat?: DeviceFloatPreference;
+  /** Unset means on: wrap full-screen device previews in a realistic hardware bezel frame. */
+  readonly deviceFrameEnabled?: boolean;
+  /** Metallic chassis finish for the device preview hardware bezel. */
+  readonly deviceFrameFinish?: DeviceFrameFinish;
   /** Saved dock side, width, and vertical offset for the floating voice dictation window. */
   readonly voiceFloat?: VoiceFloatPreference;
   /** Android Tailscale VPN auto-prompt behavior; unset defaults to `"prompt"`. */
@@ -519,6 +527,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     skippedGlassCodeUpdateVersion?: string | null;
     lastSeenGlassCodeVersion?: string | null;
     deviceFloat?: DeviceFloatPreference;
+    deviceFrameEnabled?: boolean;
+    deviceFrameFinish?: DeviceFrameFinish;
     voiceFloat?: VoiceFloatPreference;
     tailscalePromptMode?: TailscalePromptMode;
   } = {};
@@ -1038,6 +1048,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         ...(landscapeScale !== undefined ? { landscapeScale } : {}),
       };
     }
+  }
+  if (typeof parsed.deviceFrameEnabled === "boolean") {
+    preferences.deviceFrameEnabled = parsed.deviceFrameEnabled;
+  }
+  if (isDeviceFrameFinish(parsed.deviceFrameFinish)) {
+    preferences.deviceFrameFinish = parsed.deviceFrameFinish;
   }
   const voiceFloat = sanitizeVoiceFloatPreference(parsed.voiceFloat);
   if (voiceFloat !== undefined) {
