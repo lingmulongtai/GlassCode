@@ -335,6 +335,7 @@ export interface Preferences {
   /** Unset means on: group active chats into collapsible project folders. */
   readonly threadListGroupByProject?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
+  readonly threadListExpandedTemporaryFolders?: readonly string[];
   /** Thread groups collapsed or expanded away from how their section starts. */
   readonly threadListToggledGroups?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
@@ -492,6 +493,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListWorkingShelfExpanded?: boolean;
     threadListGroupByProject?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
+    threadListExpandedTemporaryFolders?: readonly string[];
     threadListToggledGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
@@ -903,6 +905,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.threadListCollapsedProjectFolders)) {
     preferences.threadListCollapsedProjectFolders = uniqueKeys(
       parsed.threadListCollapsedProjectFolders,
+    );
+  }
+  if (Array.isArray(parsed.threadListExpandedTemporaryFolders)) {
+    preferences.threadListExpandedTemporaryFolders = uniqueKeys(
+      parsed.threadListExpandedTemporaryFolders,
     );
   }
   if (Array.isArray(parsed.threadListToggledGroups)) {

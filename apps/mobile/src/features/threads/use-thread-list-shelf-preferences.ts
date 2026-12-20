@@ -34,6 +34,13 @@ export function useThreadListShelfPreferences() {
     () => new Set(collapsedFolders ?? []),
     [collapsedFolders],
   );
+  const expandedTemporaryFolders = loaded
+    ? preferencesResult.value.threadListExpandedTemporaryFolders
+    : null;
+  const expandedTemporaryFolderKeys = useMemo(
+    () => new Set(expandedTemporaryFolders ?? []),
+    [expandedTemporaryFolders],
+  );
   const toggledGroups = loaded ? preferencesResult.value.threadListToggledGroups : null;
   const toggledGroupKeys = useMemo(() => new Set(toggledGroups ?? []), [toggledGroups]);
 
@@ -78,6 +85,16 @@ export function useThreadListShelfPreferences() {
       },
     });
   };
+  const toggleTemporaryProjectFolder = (folderKey: string) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => {
+        const next = new Set(current.threadListExpandedTemporaryFolders ?? []);
+        if (!next.delete(folderKey)) next.add(folderKey);
+        return { threadListExpandedTemporaryFolders: [...next] };
+      },
+    });
+  };
 
   const toggleThreadGroup = ({ section, group }: ThreadListGroupHeading) => {
     if (!loaded) return;
@@ -100,6 +117,7 @@ export function useThreadListShelfPreferences() {
     workingShelfExpanded,
     projectFoldersEnabled,
     collapsedProjectFolderKeys,
+    expandedTemporaryFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
@@ -107,5 +125,6 @@ export function useThreadListShelfPreferences() {
     toggleWorkingShelf,
     toggleProjectFolders,
     toggleProjectFolder,
+    toggleTemporaryProjectFolder,
   } as const;
 }

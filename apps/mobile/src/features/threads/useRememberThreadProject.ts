@@ -8,6 +8,7 @@ import { useCallback } from "react";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { isTemporaryChatProject } from "./temporaryChat";
 
 export function useRememberThreadProject(project: EnvironmentProject | null) {
   const serverConfig = useEnvironmentServerConfig(project?.environmentId ?? null);
@@ -16,7 +17,8 @@ export function useRememberThreadProject(project: EnvironmentProject | null) {
   const remember =
     project !== null &&
     serverConfig !== null &&
-    !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    !isScratchProject(project, serverConfig.scratchWorkspaceRoot) &&
+    !isTemporaryChatProject(project);
 
   useFocusEffect(
     useCallback(() => {
