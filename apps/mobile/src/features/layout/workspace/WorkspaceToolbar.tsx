@@ -22,6 +22,7 @@ import { shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
+import { useHomeHeaderFilter } from "./HomeFilterHeaderContext";
 import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
 
@@ -56,6 +57,7 @@ export function WorkspaceToolbar(props: {
   const searchRef = useRef<SearchBarCommands>(null);
   const openPullRequestReference = useOpenPullRequestReference();
   const settingsMenu = useSettingsEnvironmentMenu();
+  const homeFilter = useHomeHeaderFilter();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
@@ -94,9 +96,17 @@ export function WorkspaceToolbar(props: {
     lastNativeQueryRef.current = tab.query;
     searchRef.current?.setText(tab.query);
   }, [selectedTab, tab.query]);
+  const usesHomeSplitHeaderButtons =
+    !workspace.settingsOpen &&
+    selectedTab === "threads" &&
+    !foldedSearch &&
+    homeFilter !== null &&
+    homeFilter.items.length > 0;
+  const usesSettingsSplitHeaderButtons = workspace.settingsOpen && !foldedSearch;
+  const usesSplitHeaderButtons = usesHomeSplitHeaderButtons || usesSettingsSplitHeaderButtons;
   const focusSearch = () => {
     if (!isTabActive(selectedTab)) return false;
-    if (duoSearch || !NATIVE_LIQUID_GLASS_SUPPORTED) enterSearch();
+    if (duoSearch || !NATIVE_LIQUID_GLASS_SUPPORTED || usesSplitHeaderButtons) enterSearch();
     searchRef.current?.focus();
     return true;
   };
@@ -192,9 +202,9 @@ export function WorkspaceToolbar(props: {
           // Without Liquid Glass, Settings keeps its search field out instead of a search button,
           // which would take the header's trailing items from the scope filter.
           headerSearchBarOptions:
-            (NATIVE_LIQUID_GLASS_SUPPORTED ||
+            ((!usesSplitHeaderButtons && NATIVE_LIQUID_GLASS_SUPPORTED) ||
               tab.searchMode !== "resting" ||
-              workspace.settingsOpen) &&
+              (workspace.settingsOpen && !usesSettingsSplitHeaderButtons)) &&
             searchVisible
               ? {
                   ref: searchRef,
@@ -206,7 +216,9 @@ export function WorkspaceToolbar(props: {
                   placement: NATIVE_LIQUID_GLASS_SUPPORTED
                     ? bottomSearch
                       ? "integrated"
-                      : "integratedButton"
+                      : usesSplitHeaderButtons
+                        ? "stacked"
+                        : "integratedButton"
                     : "stacked",
                   allowToolbarIntegration:
                     NATIVE_LIQUID_GLASS_SUPPORTED &&
@@ -240,19 +252,49 @@ export function WorkspaceToolbar(props: {
       {/* UIKit lays trailing items out from the edge inward. */}
       {workspace.settingsOpen ? (
         <Toolbar placement="right">
+          {createNativeHeaderMenu(settingsMenu)}
+          {usesSettingsSplitHeaderButtons ? <Toolbar.Spacer width={8} /> : null}
+          {usesSettingsSplitHeaderButtons ? (
+            <Toolbar.Button
+              identifier="workspace-settings-search"
+              accessibilityLabel={searchLabel}
+              icon="magnifyingglass"
+              onPress={focusSearch}
+              separateBackground
+            />
+          ) : null}
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
-          {createNativeHeaderMenu(settingsMenu)}
           {nativeToolbarCompose ? composeButton : null}
           {headerComposeButton}
         </Toolbar>
       ) : (
         <Toolbar placement="right">
+          {usesHomeSplitHeaderButtons && homeFilter
+            ? createNativeHeaderMenu({
+                title: gt`Filter threads`,
+                icon: homeFilter.customized
+                  ? "line.3.horizontal.decrease.circle.fill"
+                  : "line.3.horizontal.decrease",
+                separateBackground: true,
+                items: homeFilter.items,
+              })
+            : null}
+          {usesHomeSplitHeaderButtons ? <Toolbar.Spacer width={8} /> : null}
+          {usesHomeSplitHeaderButtons ? (
+            <Toolbar.Button
+              identifier="workspace-home-search"
+              accessibilityLabel={searchLabel}
+              icon="magnifyingglass"
+              onPress={focusSearch}
+              separateBackground
+            />
+          ) : null}
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {nativeToolbarCompose ? composeButton : null}
           {headerComposeButton}
-          {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
+          {NATIVE_LIQUID_GLASS_SUPPORTED || usesHomeSplitHeaderButtons ? null : (
             <Toolbar.Button
               accessibilityLabel={searchLabel}
               icon="magnifyingglass"

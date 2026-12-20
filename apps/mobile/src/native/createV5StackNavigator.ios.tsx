@@ -264,6 +264,7 @@ export function V5CardStackView(
                   />
                   <NativeColumnContent
                     backgroundColor={StyleSheet.flatten(options.contentStyle)?.backgroundColor}
+                    showHeaderBackdrop={options.headerShown !== false}
                     insetHorizontally={
                       (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
                     }

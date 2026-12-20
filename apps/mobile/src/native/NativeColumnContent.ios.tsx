@@ -2,6 +2,7 @@ import { HeaderHeightContext } from "@react-navigation/elements";
 import { use, useState, type ReactNode } from "react";
 import { View, type ColorValue } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { IosGlassHeaderBackdrop } from "../features/liquid-glass/IosGlassHeaderBackdrop";
 import { IosGlassWallpaperBackdrop } from "../features/liquid-glass/GlassWallpaperBackdrop";
 import { NativeColumnLayoutMetricsContext } from "./native-layout-metrics";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
@@ -16,6 +17,7 @@ export function NativeColumnContent(props: {
   readonly primary?: boolean;
   readonly insetHorizontally?: boolean;
   readonly backgroundColor?: ColorValue;
+  readonly showHeaderBackdrop?: boolean;
   /** Shares this column's metrics across workspace tabs; see `WorkspaceColumnMetricsContext`. */
   readonly column?: string;
 }) {
@@ -30,6 +32,8 @@ export function NativeColumnContent(props: {
   };
   const metrics =
     measured ?? (props.column === undefined ? null : (shared?.byColumn.get(props.column) ?? null));
+  const usesGlassBackdrop =
+    (!props.backgroundColor || props.backgroundColor === "transparent") && !props.primary;
   return (
     <View
       className={props.primary ? "flex-1 bg-drawer" : "flex-1 bg-transparent"}
@@ -37,9 +41,7 @@ export function NativeColumnContent(props: {
         props.backgroundColor === undefined ? undefined : { backgroundColor: props.backgroundColor }
       }
     >
-      {(!props.backgroundColor || props.backgroundColor === "transparent") && !props.primary ? (
-        <IosGlassWallpaperBackdrop />
-      ) : null}
+      {usesGlassBackdrop ? <IosGlassWallpaperBackdrop /> : null}
       <SafeAreaProvider style={{ flex: 1 }}>
         <SafeAreaView
           edges={props.insetHorizontally === false ? [] : ["left", "right"]}
@@ -56,6 +58,9 @@ export function NativeColumnContent(props: {
           </View>
         </SafeAreaView>
       </SafeAreaProvider>
+      {usesGlassBackdrop && props.showHeaderBackdrop !== false ? (
+        <IosGlassHeaderBackdrop headerTopInset={metrics?.safeArea.top} />
+      ) : null}
     </View>
   );
 }

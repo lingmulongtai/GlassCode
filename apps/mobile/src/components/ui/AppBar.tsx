@@ -9,7 +9,15 @@ import type {
   StackHeaderMenuIOS,
 } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
-import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import {
+  Fragment,
+  use,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Pressable, View, type ViewInstance } from "react-native";
 import { AppText as Text } from "./AppText";
 import { SymbolView } from "./AppSymbol";
@@ -117,17 +125,17 @@ function IosHeaderPillButton(props: {
         onPress={handlePress}
         className={
           hasUpdateIndicator
-            ? "h-9 max-w-[164px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-70 disabled:opacity-40"
-            : "h-9 max-w-[142px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-70 disabled:opacity-40"
+            ? "h-9 max-w-[168px] flex-row items-center gap-1.5 rounded-full px-3 active:opacity-70 disabled:opacity-40"
+            : "h-9 max-w-[148px] flex-row items-center gap-1.5 rounded-full px-3 active:opacity-70 disabled:opacity-40"
         }
       >
         {props.statusDotColor ? (
           <View
             pointerEvents="none"
             style={{
-              width: 6,
-              height: 6,
-              borderRadius: 3,
+              width: 7,
+              height: 7,
+              borderRadius: 3.5,
               backgroundColor: props.statusDotColor,
               flexShrink: 0,
             }}
@@ -135,11 +143,15 @@ function IosHeaderPillButton(props: {
         ) : null}
         <SymbolView
           name={props.icon}
-          size={13}
+          size={14}
           tintColorClassName="accent-foreground"
           type="monochrome"
         />
-        <Text numberOfLines={1} className="shrink text-xs font-t3-medium text-foreground">
+        <Text
+          numberOfLines={1}
+          className="shrink font-t3-medium text-foreground"
+          style={{ fontSize: 13, lineHeight: 16 }}
+        >
           {props.label}
         </Text>
         {props.updateInProgress ? (
@@ -431,13 +443,12 @@ export function AppBar(props: AppBarProps) {
           ) : null}
         </Toolbar>
       ) : null}
-      {actions.length ||
-      visibleMenus.length ||
-      props.trailing ||
-      props.confirm ||
-      closeInspector ? (
-        <Toolbar placement="right">
-          {actions.map(
+      {(() => {
+        // Build trailing items in visual left-to-right order, then reverse for UIKit's
+        // right-to-left trailingItems layout and insert fixed spacers so iOS 26+ renders
+        // separate Liquid Glass pills instead of fusing them into one capsule.
+        const visualRightEntries: Array<{ readonly key: string; readonly node: ReactNode }> = [
+          ...actions.map(
             ({
               id,
               loading,
@@ -448,75 +459,111 @@ export function AppBar(props: AppBarProps) {
               updateInProgress,
               onPress,
               ...action
-            }) =>
-              loading ? (
-                <Toolbar.Custom key={id ?? action.accessibilityLabel}>
-                  <View
-                    accessibilityLabel={action.accessibilityLabel}
-                    className="size-9 items-center justify-center"
-                  >
-                    <AppActivityIndicator color={action.tintColor} />
-                  </View>
-                </Toolbar.Custom>
-              ) : label ? (
-                <Toolbar.Custom key={id ?? action.accessibilityLabel}>
-                  <IosHeaderPillButton
-                    accessibilityLabel={action.accessibilityLabel}
-                    label={label}
-                    icon={action.icon}
-                    statusDotColor={statusDotColor}
-                    trailingIcon={trailingIcon}
-                    updateBadge={updateBadge}
-                    updateInProgress={updateInProgress}
-                    disabled={action.disabled}
-                    selected={action.selected}
-                    onPress={onPress}
+            }) => {
+              const key = `action:${id ?? action.accessibilityLabel}`;
+              return {
+                key,
+                node: loading ? (
+                  <Toolbar.Custom key={key}>
+                    <View
+                      accessibilityLabel={action.accessibilityLabel}
+                      className="size-9 items-center justify-center"
+                    >
+                      <AppActivityIndicator color={action.tintColor} />
+                    </View>
+                  </Toolbar.Custom>
+                ) : label ? (
+                  <Toolbar.Custom key={key}>
+                    <IosHeaderPillButton
+                      accessibilityLabel={action.accessibilityLabel}
+                      label={label}
+                      icon={action.icon}
+                      statusDotColor={statusDotColor}
+                      trailingIcon={trailingIcon}
+                      updateBadge={updateBadge}
+                      updateInProgress={updateInProgress}
+                      disabled={action.disabled}
+                      selected={action.selected}
+                      onPress={onPress}
+                    />
+                  </Toolbar.Custom>
+                ) : (
+                  <ScreenHeaderButton
+                    key={key}
+                    {...action}
+                    onPress={() => onPress()}
+                    icon={iosIcon(action.icon)}
+                    separateBackground={action.separateBackground ?? true}
                   />
-                </Toolbar.Custom>
-              ) : (
-                <ScreenHeaderButton
-                  key={id ?? action.accessibilityLabel}
-                  {...action}
-                  onPress={() => onPress()}
-                  icon={iosIcon(action.icon)}
-                  separateBackground={action.separateBackground ?? true}
-                />
-              ),
-          )}
-          {visibleMenus.map(createNativeHeaderMenu)}
-          {props.trailing}
-          {props.confirm?.loading ? (
-            <Toolbar.Custom>
-              <View
-                className="size-11 items-center justify-center"
-                accessible
-                accessibilityLabel={props.confirm.label}
-                accessibilityState={{ busy: true }}
-              >
-                <AppActivityIndicator colorClassName="accent-prominent-action" />
-              </View>
-            </Toolbar.Custom>
-          ) : props.confirm ? (
-            <Toolbar.Button
-              icon="checkmark"
-              variant="prominent"
-              visibilityPriority="high"
-              tintColor={colors["--color-prominent-action"]}
-              accessibilityLabel={props.confirm.label}
-              disabled={props.confirm.disabled}
-              onPress={props.confirm.onPress}
-            />
-          ) : null}
-          {closeInspector ? (
-            <ScreenHeaderButton
-              accessibilityLabel={gt`Close inspector`}
-              icon="xmark"
-              onPress={closeInspector}
-              separateBackground
-            />
-          ) : null}
-        </Toolbar>
-      ) : null}
+                ),
+              };
+            },
+          ),
+          ...visibleMenus.map((visibleMenu, index) => ({
+            key: `menu:${visibleMenu.title}:${index}`,
+            node: createNativeHeaderMenu(visibleMenu),
+          })),
+          ...(props.trailing ? [{ key: "trailing", node: props.trailing }] : []),
+          ...(props.confirm
+            ? [
+                {
+                  key: "confirm",
+                  node: props.confirm.loading ? (
+                    <Toolbar.Custom key="confirm">
+                      <View
+                        className="size-11 items-center justify-center"
+                        accessible
+                        accessibilityLabel={props.confirm.label}
+                        accessibilityState={{ busy: true }}
+                      >
+                        <AppActivityIndicator colorClassName="accent-prominent-action" />
+                      </View>
+                    </Toolbar.Custom>
+                  ) : (
+                    <Toolbar.Button
+                      key="confirm"
+                      icon="checkmark"
+                      variant="prominent"
+                      visibilityPriority="high"
+                      tintColor={colors["--color-prominent-action"]}
+                      accessibilityLabel={props.confirm.label}
+                      disabled={props.confirm.disabled}
+                      onPress={props.confirm.onPress}
+                    />
+                  ),
+                },
+              ]
+            : []),
+          ...(closeInspector
+            ? [
+                {
+                  key: "close-inspector",
+                  node: (
+                    <ScreenHeaderButton
+                      key="close-inspector"
+                      accessibilityLabel={gt`Close inspector`}
+                      icon="xmark"
+                      onPress={closeInspector}
+                      separateBackground
+                    />
+                  ),
+                },
+              ]
+            : []),
+        ];
+        if (visualRightEntries.length === 0) return null;
+        const uikitRightEntries = [...visualRightEntries].reverse();
+        return (
+          <Toolbar placement="right">
+            {uikitRightEntries.map((entry, index) => (
+              <Fragment key={entry.key}>
+                {index > 0 ? <Toolbar.Spacer width={8} /> : null}
+                {entry.node}
+              </Fragment>
+            ))}
+          </Toolbar>
+        );
+      })()}
       {duoBottomSearch ? (
         <Toolbar placement="bottom">
           <Toolbar.SearchBarSlot />

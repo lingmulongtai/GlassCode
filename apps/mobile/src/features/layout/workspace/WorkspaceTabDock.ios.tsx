@@ -63,7 +63,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         position: "absolute",
         left: 0,
         bottom: 0,
-        height: 128,
+        height: 204,
         ...(width === undefined ? { right: 0 } : { width }),
       }}
     >
@@ -86,14 +86,14 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
           const tab = tabs.find((candidate) => candidate === nativeEvent.tab);
           if (tab) selectTab(tab);
         }}
-        // Keep the host stable while UIKit updates the bars' intrinsic size and safe area together.
+        // Keep the full-width tab bar stable while the floating compose button sits above it.
         style={{
           position: "absolute",
           bottom: 0,
           left: compact ? 8 : 0,
           maxWidth: layout.variant === "medium" && !sidebarCompose ? 280 : undefined,
-          right: compact ? 12 + (onCompose ? 0 : 64) : sidebarCompose && !onCompose ? 74 : 0,
-          height: 128,
+          right: compact ? 8 : 0,
+          height: 204,
         }}
       />
     </View>

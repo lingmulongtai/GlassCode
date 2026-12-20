@@ -59,6 +59,14 @@ public final class T3NativeControlsModule: Module {
       ViewName("ScrollEdgeBleed")
     }
 
+    View(T3GlassHeaderBackdropView.self) {
+      ViewName("GlassHeaderBackdrop")
+      Prop("isDark") { (view: T3GlassHeaderBackdropView, value: Bool) in view.isDark = value }
+      Prop("bottomCornerRadius") { (view: T3GlassHeaderBackdropView, value: Double) in
+        view.bottomCornerRadius = value
+      }
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in

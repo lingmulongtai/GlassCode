@@ -1,10 +1,11 @@
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { SearchBarCommands } from "react-native-screens";
 
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
+import { usePublishHomeHeaderFilter } from "./HomeFilterHeaderContext";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
 import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import {
@@ -13,7 +14,23 @@ import {
 } from "./WorkspaceListHeader.types";
 
 export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
-  return props.sidebar ? <SidebarColumnHeader {...props} sidebar={props.sidebar} /> : null;
+  return props.sidebar ? (
+    <SidebarColumnHeader {...props} sidebar={props.sidebar} />
+  ) : (
+    <CompactHomeHeaderFilterPublisher filter={props.filter} />
+  );
+}
+
+function CompactHomeHeaderFilterPublisher(props: {
+  readonly filter: WorkspaceListHeaderProps["filter"];
+}) {
+  const publishFilter = usePublishHomeHeaderFilter();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the active Home filter menu into WorkspaceToolbar so iOS renders the filter button in the top bar
+  useLayoutEffect(() => {
+    publishFilter(props.filter);
+    return () => publishFilter(null);
+  }, [props.filter, publishFilter]);
+  return null;
 }
 
 function SidebarColumnHeader(

@@ -1,3 +1,4 @@
+import { HomeFilterHeaderProvider } from "./HomeFilterHeaderContext";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { isSharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
@@ -155,84 +156,86 @@ function WorkspaceRootContent() {
   const context = { ...controls, bottomClearance };
 
   return (
-    <WorkspaceTabsContext value={context}>
-      <View
-        className={
-          Platform.OS === "android" || Platform.OS === "ios"
-            ? "flex-1 bg-transparent"
-            : sidebarPicker
-              ? "flex-1 bg-drawer"
-              : "flex-1 bg-screen"
-        }
-        onLayout={releaseLaunchSplash}
-      >
-        <NativeStackScreenOptions
-          optionsVersion={[
-            settingsOpen,
-            state.selectedTab,
-            width,
-            sidebarNavigation,
-            enabled.length,
-          ]}
-          options={{
-            title: settingsOpen
-              ? gt`Settings`
-              : enabled.length
-                ? m(TAB_TITLES[state.selectedTab])
-                : gt({ context: "screen title when every navigation tab is hidden" })`Navigation`,
-            headerShown: true,
-            headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
-            headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED
-              ? { backgroundColor: "transparent" }
-              : undefined,
-            contentStyle: undefined,
-            ...(enabled.length === 0
-              ? { headerSearchBarOptions: undefined, unstable_headerRightItems: () => [] }
-              : {}),
-            unstable_headerLeftItems: () => [],
-            // Beside a detail column the tab bar names the tab and the detail header the page,
-            // so the sidebar keeps the brand.
-            headerTitle:
-              sidebarNavigation ||
-              (!settingsOpen &&
-                (workspaceUsesColumns(state.selectedTab) || state.selectedTab === "github"))
-                ? renderHeaderTitle
+    <HomeFilterHeaderProvider>
+      <WorkspaceTabsContext value={context}>
+        <View
+          className={
+            Platform.OS === "android" || Platform.OS === "ios"
+              ? "flex-1 bg-transparent"
+              : sidebarPicker
+                ? "flex-1 bg-drawer"
+                : "flex-1 bg-screen"
+          }
+          onLayout={releaseLaunchSplash}
+        >
+          <NativeStackScreenOptions
+            optionsVersion={[
+              settingsOpen,
+              state.selectedTab,
+              width,
+              sidebarNavigation,
+              enabled.length,
+            ]}
+            options={{
+              title: settingsOpen
+                ? gt`Settings`
+                : enabled.length
+                  ? m(TAB_TITLES[state.selectedTab])
+                  : gt({ context: "screen title when every navigation tab is hidden" })`Navigation`,
+              headerShown: true,
+              headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
+              headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED
+                ? { backgroundColor: "transparent" }
                 : undefined,
-          }}
-        />
-        <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
-          {/* Usage and GitHub draw their own headers and skip their bodies themselves. */}
-          {headerOnly &&
-          (settingsOpen ||
-            (state.selectedTab !== "usage" &&
-              state.selectedTab !== "github")) ? null : settingsOpen ? (
-            <WorkspaceSettingsList />
-          ) : enabled.length === 0 ? (
-            <WorkspaceNoTabs />
-          ) : state.selectedTab === "threads" ? (
-            <HomeRouteScreen />
-          ) : state.selectedTab === "pullRequests" ? (
-            <PullRequestsScreen />
-          ) : state.selectedTab === "issues" ? (
-            <IssuesScreen />
+              contentStyle: undefined,
+              ...(enabled.length === 0
+                ? { headerSearchBarOptions: undefined, unstable_headerRightItems: () => [] }
+                : {}),
+              unstable_headerLeftItems: () => [],
+              // Beside a detail column the tab bar names the tab and the detail header the page,
+              // so the sidebar keeps the brand.
+              headerTitle:
+                sidebarNavigation ||
+                (!settingsOpen &&
+                  (workspaceUsesColumns(state.selectedTab) || state.selectedTab === "github"))
+                  ? renderHeaderTitle
+                  : undefined,
+            }}
+          />
+          <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
+            {/* Usage and GitHub draw their own headers and skip their bodies themselves. */}
+            {headerOnly &&
+            (settingsOpen ||
+              (state.selectedTab !== "usage" &&
+                state.selectedTab !== "github")) ? null : settingsOpen ? (
+              <WorkspaceSettingsList />
+            ) : enabled.length === 0 ? (
+              <WorkspaceNoTabs />
+            ) : state.selectedTab === "threads" ? (
+              <HomeRouteScreen />
+            ) : state.selectedTab === "pullRequests" ? (
+              <PullRequestsScreen />
+            ) : state.selectedTab === "issues" ? (
+              <IssuesScreen />
+            ) : (
+              <WorkspaceExtraTab
+                tab={state.selectedTab}
+                headerTrailing={state.selectedTab === "usage" ? usageComposeButton : undefined}
+              />
+            )}
+          </SafeAreaInsetsContext>
+          {deviceType !== "pad" && deviceType !== "phone" && sidebarPicker ? (
+            <WorkspaceTabDock placement="column" />
+          ) : null}
+          {enabled.length === 0 && !settingsOpen ? null : settingsOpen ||
+            workspaceUsesColumns(state.selectedTab) ? (
+            <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
           ) : (
-            <WorkspaceExtraTab
-              tab={state.selectedTab}
-              headerTrailing={state.selectedTab === "usage" ? usageComposeButton : undefined}
-            />
+            <WorkspaceSectionToolbar showCompose={state.selectedTab !== "usage"} />
           )}
-        </SafeAreaInsetsContext>
-        {deviceType !== "pad" && deviceType !== "phone" && sidebarPicker ? (
-          <WorkspaceTabDock placement="column" />
-        ) : null}
-        {enabled.length === 0 && !settingsOpen ? null : settingsOpen ||
-          workspaceUsesColumns(state.selectedTab) ? (
-          <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
-        ) : (
-          <WorkspaceSectionToolbar showCompose={state.selectedTab !== "usage"} />
-        )}
-      </View>
-    </WorkspaceTabsContext>
+        </View>
+      </WorkspaceTabsContext>
+    </HomeFilterHeaderProvider>
   );
 }
 

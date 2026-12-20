@@ -30,6 +30,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
   const hidden = AsyncResult.isSuccess(preferences)
     ? (preferences.value.hiddenNavigationTabs ?? [])
     : [];
+  const isGlassHeader = Platform.OS === "android" || Platform.OS === "ios";
   const title = (
     <Text
       allowFontScaling={Platform.OS === "ios"}
@@ -37,11 +38,11 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
       numberOfLines={1}
       className="font-t3-bold text-foreground"
       style={
-        Platform.OS === "android"
+        isGlassHeader
           ? {
               color: ink,
-              fontSize: Math.round(28 * scale),
-              lineHeight: Math.round(34 * scale),
+              fontSize: Math.round((Platform.OS === "android" ? 28 : 24) * scale),
+              lineHeight: Math.round((Platform.OS === "android" ? 34 : 30) * scale),
               letterSpacing: -0.5,
             }
           : { fontSize: 20 * scale, letterSpacing: -0.4 * scale }
@@ -75,9 +76,9 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
         {title}
         <SymbolView
           name="chevron.down"
-          size={Math.round((Platform.OS === "android" ? 14 : 12) * scale)}
-          tintColor={Platform.OS === "android" ? ink : undefined}
-          tintColorClassName={Platform.OS === "android" ? undefined : "accent-icon-muted"}
+          size={Math.round((isGlassHeader ? 14 : 12) * scale)}
+          tintColor={isGlassHeader ? ink : undefined}
+          tintColorClassName={isGlassHeader ? undefined : "accent-icon-muted"}
           type="monochrome"
           weight="semibold"
         />

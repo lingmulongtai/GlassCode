@@ -1186,12 +1186,16 @@ export function HomeScreen(props: HomeScreenProps) {
   }
 
   const topSpacer =
-    Platform.OS === "ios" ? undefined : <HomeTopContentSpacer extraTop={glassHeaderTopInset} />;
+    Platform.OS === "ios" ? (
+      <View style={{ height: 12 }} />
+    ) : (
+      <HomeTopContentSpacer extraTop={glassHeaderTopInset} />
+    );
 
   const listHeader = (
     <>
       {topSpacer}
-      {Platform.OS === "ios" && workspace ? (
+      {Platform.OS === "ios" && workspace && sidebarSurface ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}

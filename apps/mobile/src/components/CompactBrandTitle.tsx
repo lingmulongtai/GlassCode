@@ -42,7 +42,7 @@ export function CompactBrandTitle(
     stageLabel !== null &&
     (!props.fit || availableWidth === null || fullWidth === null || fullWidth <= availableWidth);
 
-  const isAndroid = Platform.OS === "android";
+  const useGlassBrandStyle = Platform.OS === "android" || Platform.OS === "ios";
 
   const title = (
     <View
@@ -56,25 +56,25 @@ export function CompactBrandTitle(
       className="flex-row items-center gap-1.5"
       style={[
         { marginLeft: titleOffset },
-        isAndroid && { gap: 6 * scale },
+        useGlassBrandStyle && { gap: 6 * scale },
         props.fit && { flexShrink: 0 },
       ]}
     >
       <GlassCodeMark
-        color={isAndroid ? ink : undefined}
-        colorClassName={isAndroid ? undefined : "accent-icon"}
-        height={Math.round((isAndroid ? 23 : 18) * scale)}
+        color={useGlassBrandStyle ? ink : undefined}
+        colorClassName={useGlassBrandStyle ? undefined : "accent-icon"}
+        height={Math.round((useGlassBrandStyle ? 23 : 18) * scale)}
       />
       <View className="flex-row items-baseline">
         <Text
           allowFontScaling={props.allowFontScaling}
           maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-          className={isAndroid ? "font-t3-bold" : "font-t3-bold text-foreground"}
+          className={useGlassBrandStyle ? "font-t3-bold" : "font-t3-bold text-foreground"}
           style={{
-            fontSize: (isAndroid ? 25 : 19) * scale,
-            lineHeight: isAndroid ? Math.round(31 * scale) : undefined,
-            letterSpacing: (isAndroid ? -0.55 : -0.45) * scale,
-            ...(isAndroid ? { color: ink } : null),
+            fontSize: (useGlassBrandStyle ? 24 : 19) * scale,
+            lineHeight: useGlassBrandStyle ? Math.round(30 * scale) : undefined,
+            letterSpacing: (useGlassBrandStyle ? -0.55 : -0.45) * scale,
+            ...(useGlassBrandStyle ? { color: ink } : null),
           }}
         >
           {WORDMARK_PREFIX}
@@ -82,12 +82,12 @@ export function CompactBrandTitle(
         <Text
           allowFontScaling={props.allowFontScaling}
           maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-          className={isAndroid ? "font-t3-bold" : "font-t3-medium text-foreground-muted"}
+          className={useGlassBrandStyle ? "font-t3-bold" : "font-t3-medium text-foreground-muted"}
           style={{
-            fontSize: (isAndroid ? 25 : 19) * scale,
-            lineHeight: isAndroid ? Math.round(31 * scale) : undefined,
-            letterSpacing: (isAndroid ? -0.55 : -0.45) * scale,
-            ...(isAndroid ? { color: ink } : null),
+            fontSize: (useGlassBrandStyle ? 24 : 19) * scale,
+            lineHeight: useGlassBrandStyle ? Math.round(30 * scale) : undefined,
+            letterSpacing: (useGlassBrandStyle ? -0.55 : -0.45) * scale,
+            ...(useGlassBrandStyle ? { color: ink } : null),
           }}
         >
           {WORDMARK_SUFFIX}
@@ -96,10 +96,12 @@ export function CompactBrandTitle(
       {showStage ? (
         <View
           className={
-            isAndroid ? "rounded-full px-1.5 py-0.5" : "rounded-full bg-subtle px-1.5 py-0.5"
+            useGlassBrandStyle
+              ? "rounded-full px-1.5 py-0.5"
+              : "rounded-full bg-subtle px-1.5 py-0.5"
           }
           style={
-            isAndroid
+            useGlassBrandStyle
               ? {
                   backgroundColor: isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.08)",
                   borderWidth: 0.75,
@@ -114,12 +116,14 @@ export function CompactBrandTitle(
             allowFontScaling={props.allowFontScaling}
             maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
             className={
-              isAndroid ? "font-t3-bold uppercase" : "font-t3-bold text-foreground-muted uppercase"
+              useGlassBrandStyle
+                ? "font-t3-bold uppercase"
+                : "font-t3-bold text-foreground-muted uppercase"
             }
             style={{
               fontSize: 9 * scale,
               letterSpacing: 0.9 * scale,
-              ...(isAndroid ? { color: ink } : null),
+              ...(useGlassBrandStyle ? { color: ink } : null),
             }}
           >
             {stageLabel}

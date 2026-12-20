@@ -4,8 +4,9 @@ import type {
 } from "@react-navigation/native-stack";
 import { useGT } from "gt-react-native";
 import { isValidElement, useEffect, useRef } from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 import { KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
+import { AppText } from "../components/ui/AppText";
 import { isDuoDevice } from "../lib/device-type";
 import { useMobileNavigationTheme } from "../lib/useMobileNavigationTheme";
 import { useDeviceType, useNativeLayoutMetrics } from "./native-layout-metrics";
@@ -162,6 +163,7 @@ export function V5StackHeader(props: {
   const { options } = props;
   const gt = useGT();
   const theme = useMobileNavigationTheme();
+  const { width: windowWidth } = useWindowDimensions();
   const nativeMetrics = useNativeLayoutMetrics();
   const deviceType = useDeviceType();
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
@@ -306,17 +308,74 @@ export function V5StackHeader(props: {
     );
   const titleStyle = StyleSheet.flatten(options.headerTitleStyle);
   const headerStyle = StyleSheet.flatten(options.headerStyle);
+  const resolvedSubtitle = options.unstable_headerSubtitle ?? options.headerSubtitle;
+  const titleMaxWidth = Math.max(88, (nativeMetrics?.width ?? windowWidth) - itemsWidth - 16);
+  const usesGlassTitleItem =
+    !isValidElement(titleElement) &&
+    !options.headerTitleMenu &&
+    !options.headerLargeTitle &&
+    Boolean(title?.trim());
+  const resolvedTitleItem = isValidElement(titleElement)
+    ? { id: "title", render: () => titleElement }
+    : usesGlassTitleItem
+      ? {
+          id: "glass-title",
+          render: () => (
+            <View style={{ width: titleMaxWidth, minHeight: 34, justifyContent: "center" }}>
+              <AppText
+                numberOfLines={1}
+                className="font-t3-bold text-foreground"
+                style={{
+                  fontSize: resolvedSubtitle
+                    ? props.canGoBack
+                      ? 19
+                      : 22
+                    : props.canGoBack
+                      ? 22
+                      : 25,
+                  lineHeight: resolvedSubtitle
+                    ? props.canGoBack
+                      ? 23
+                      : 26
+                    : props.canGoBack
+                      ? 27
+                      : 30,
+                  letterSpacing: -0.5,
+                  ...(titleStyle?.color ? { color: titleStyle.color } : undefined),
+                }}
+              >
+                {title}
+              </AppText>
+              {resolvedSubtitle ? (
+                <AppText
+                  numberOfLines={1}
+                  className="text-foreground-muted"
+                  style={{
+                    fontSize: options.headerSubtitleStyle?.fontSize ?? 12,
+                    lineHeight: 15,
+                    ...(options.headerSubtitleStyle?.color
+                      ? { color: options.headerSubtitleStyle.color }
+                      : undefined),
+                  }}
+                >
+                  {resolvedSubtitle}
+                </AppText>
+              ) : null}
+            </View>
+          ),
+        }
+      : undefined;
   const appearance = {
     // Clear colors remove UIKit material; let translucent bars supply their own blur background.
     backgroundColor: options.headerTransparent
       ? undefined
       : (headerStyle?.backgroundColor ?? theme.colors.card),
     shadowColor: options.headerShadowVisible === false ? "transparent" : undefined,
-    titleFontSize: titleStyle?.fontSize,
+    titleFontSize: titleStyle?.fontSize ?? 19,
     titleFontFamily: titleStyle?.fontFamily,
-    titleFontWeight: titleStyle?.fontWeight,
+    titleFontWeight: titleStyle?.fontWeight ?? "700",
     titleFontColor: titleStyle?.color,
-    subtitleFontSize: options.headerSubtitleStyle?.fontSize,
+    subtitleFontSize: options.headerSubtitleStyle?.fontSize ?? 12,
     subtitleFontColor: options.headerSubtitleStyle?.color,
   };
   return (
@@ -325,7 +384,7 @@ export function V5StackHeader(props: {
         hidden={options.headerShown === false}
         transparent={options.headerTransparent}
         title={title}
-        subtitle={options.unstable_headerSubtitle ?? options.headerSubtitle}
+        subtitle={resolvedSubtitle}
         backButtonHidden={options.headerBackVisible === false}
         ios={{
           titleMenu: options.headerTitleMenu,
@@ -367,9 +426,7 @@ export function V5StackHeader(props: {
           toolbarItems: bottom,
           leadingItems: leading,
           trailingItems: trailing,
-          titleItem: isValidElement(titleElement)
-            ? { id: "title", render: () => titleElement }
-            : undefined,
+          titleItem: resolvedTitleItem,
           largeTitleEnabled: options.headerLargeTitle,
           backButtonDisplayMode: options.headerBackButtonDisplayMode ?? "minimal",
           backButtonMenuEnabled: options.headerBackButtonMenuEnabled ?? true,
