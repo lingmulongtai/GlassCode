@@ -240,7 +240,11 @@ export function GlassSurface({
 
   const supportsGlass = Platform.OS === "ios" && isGlassEffectAPIAvailable();
   const hasShadow = chrome !== "none";
-  const surfaceStyle: ViewStyle = {
+  const glassSurfaceStyle: ViewStyle = {
+    borderRadius: cornerRadius ?? MOBILE_SHAPE.glass,
+    overflow: "hidden",
+  };
+  const fallbackSurfaceStyle: ViewStyle = {
     borderRadius: cornerRadius ?? MOBILE_SHAPE.glass,
     overflow: "hidden",
     shadowColor: hasShadow ? "#000000" : "transparent",
@@ -267,8 +271,14 @@ export function GlassSurface({
           tintColorClassName ?? (tintColor === undefined ? "accent-glass-tint" : undefined)
         }
         colorScheme={isDarkMode ? "dark" : "light"}
-        style={[surfaceStyle, style]}
+        style={[glassSurfaceStyle, style]}
       >
+        {shadeColor ? (
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: shadeColor }]}
+          />
+        ) : null}
         {children}
       </ThemedGlassView>
     );
@@ -283,9 +293,15 @@ export function GlassSurface({
         fallbackClassName,
         className,
       )}
-      style={[surfaceStyle, style]}
+      style={[fallbackSurfaceStyle, style]}
     >
       <GlassBackdrop fallbackColor={fallbackColor} />
+      {shadeColor ? (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: shadeColor }]}
+        />
+      ) : null}
       {children}
     </View>
   );

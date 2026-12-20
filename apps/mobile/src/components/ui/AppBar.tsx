@@ -257,33 +257,61 @@ export function AppBar(props: AppBarProps) {
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
     (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const actions = groupTrailing ? [] : (props.actions ?? []);
-  const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
-    ? [
-        {
-          title: gt`More actions`,
-          icon: "ellipsis",
-          items: [
-            ...(props.actions ?? []).map((action) => ({
-              id: action.id ?? action.accessibilityLabel,
-              title: action.accessibilityLabel,
-              icon: iosIcon(action.icon),
-              subtitle: action.subtitle ?? action.label,
-              disabled: action.disabled || action.loading,
-              selected: action.selected,
-              destructive: action.destructive,
-              onPress: () => action.onPress(),
-            })),
-            ...trailingMenus.map((menu) => ({
-              id: menu.title,
-              title: menu.title,
-              icon: iosIcon(menu.icon),
-              items: menu.items,
-            })),
+  const wideHeader = layout.usesSplitView;
+  const rawActions = props.actions ?? [];
+  const inlineActions = groupTrailing
+    ? []
+    : rawActions.filter((action) => !action.overflowOnly && (wideHeader || !action.wideOnly));
+  const overflowActions = groupTrailing
+    ? rawActions
+    : rawActions.filter((action) => !inlineActions.includes(action));
+  const inlineMenus = groupTrailing
+    ? []
+    : trailingMenus.filter(
+        (candidate) => !candidate.overflowOnly && (wideHeader || !candidate.wideOnly),
+      );
+  const overflowMenus = groupTrailing
+    ? trailingMenus
+    : trailingMenus.filter((candidate) => !inlineMenus.includes(candidate));
+  const overflowMenuItems: AppBarMenuItem[] = [
+    ...overflowActions.map((action) => ({
+      id: action.id ?? action.accessibilityLabel,
+      title: action.accessibilityLabel,
+      icon: iosIcon(action.icon),
+      subtitle: action.subtitle ?? action.label,
+      disabled: action.disabled || action.loading,
+      selected: action.selected,
+      destructive: action.destructive,
+      onPress: () => action.onPress(),
+    })),
+    ...overflowMenus.flatMap((candidate, index): ReadonlyArray<AppBarMenuItem> =>
+      candidate.inlineInOverflow
+        ? candidate.items.length > 0
+          ? [{ id: `inline:${candidate.title}:${index}`, inline: true, items: candidate.items }]
+          : []
+        : [
+            {
+              id: `submenu:${candidate.title}:${index}`,
+              title: candidate.title,
+              icon: iosIcon(candidate.icon),
+              items: candidate.items,
+            },
           ],
-        },
-      ]
-    : trailingMenus;
+    ),
+  ];
+  const actions = inlineActions;
+  const visibleMenus: ReadonlyArray<AppBarMenu> =
+    overflowMenuItems.length > 0
+      ? [
+          ...inlineMenus,
+          {
+            title: gt`More actions`,
+            icon: "ellipsis",
+            separateBackground: true,
+            items: overflowMenuItems,
+          },
+        ]
+      : inlineMenus;
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =

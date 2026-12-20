@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Platform,
   ScrollView,
   StyleSheet,
   type LayoutChangeEvent,
@@ -167,7 +168,9 @@ export function AndroidAnchoredMenuGlass({
       {...glassProps}
       cornerRadius={resolvedCornerRadius}
       shadeColor={shadeColor ?? (isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined)}
-      animatedProps={animateCornerRadius ? glassAnimatedProps : undefined}
+      animatedProps={
+        Platform.OS === "android" && animateCornerRadius ? glassAnimatedProps : undefined
+      }
       style={[StyleSheet.absoluteFill, styles.glassFill, glassRadiusStyle, style]}
     >
       <Animated.View

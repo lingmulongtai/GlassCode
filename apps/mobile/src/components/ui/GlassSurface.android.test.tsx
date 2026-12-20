@@ -220,27 +220,45 @@ it("renders shadeColor on Android as a pointerEvents-none absolute-fill View bef
   expect(markup.indexOf('data-outer-view="true"')).toBeLessThan(markup.indexOf("panel content"));
 });
 
-it("ignores shadeColor on iOS for both native GlassView and fallback View", () => {
+it("renders shadeColor on iOS as a pointerEvents-none absolute-fill View inside GlassView and fallback View", () => {
   testState.os = "ios";
   testState.glassApiAvailable = true;
-  renderToStaticMarkup(
+  const glassMarkup = renderToStaticMarkup(
     <GlassSurface shadeColor={ANDROID_DARK_FLOATING_GLASS_SHADE}>
       <span>ios glass</span>
     </GlassSurface>,
   );
   expect(iosGlassViewSpy).toHaveBeenCalledTimes(1);
   expect(iosGlassViewSpy.mock.calls[0]?.[0]).not.toHaveProperty("shadeColor");
-  expect(outerViewSpy).not.toHaveBeenCalled();
+  expect(outerViewSpy).toHaveBeenCalledTimes(1);
+  expect(outerViewSpy.mock.calls[0]?.[0]).toMatchObject({
+    pointerEvents: "none",
+    style: [
+      { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+      { backgroundColor: ANDROID_DARK_FLOATING_GLASS_SHADE },
+    ],
+  });
+  expect(glassMarkup.indexOf('data-outer-view="true"')).toBeLessThan(
+    glassMarkup.indexOf("ios glass"),
+  );
 
   iosGlassViewSpy.mockClear();
+  outerViewSpy.mockClear();
   testState.glassApiAvailable = false;
   renderToStaticMarkup(
     <GlassSurface shadeColor={ANDROID_DARK_FLOATING_GLASS_SHADE}>
       <span>ios fallback</span>
     </GlassSurface>,
   );
-  expect(outerViewSpy).toHaveBeenCalledTimes(1);
+  expect(outerViewSpy).toHaveBeenCalledTimes(2);
   expect(outerViewSpy.mock.calls[0]?.[0]).not.toHaveProperty("shadeColor");
+  expect(outerViewSpy.mock.calls[1]?.[0]).toMatchObject({
+    pointerEvents: "none",
+    style: [
+      { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+      { backgroundColor: ANDROID_DARK_FLOATING_GLASS_SHADE },
+    ],
+  });
 });
 
 it("shades PickerGlassCard via GlassSurface in dark mode and omits the shade in light mode", () => {
