@@ -4,10 +4,11 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import { T, Var } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -44,8 +45,8 @@ export function SourceControlAppAccessNotice(props: {
   if (appSignIn === undefined || access.data?.status !== "not-covered") return null;
   const owner = props.repository.split("/")[0] ?? props.repository;
 
-  return (
-    <View className="mb-4 gap-1 rounded-2xl bg-grouped-card px-4 py-3">
+  const content = (
+    <>
       <Text className="text-sm text-foreground-muted">
         <T>
           <Var>{appSignIn.appName}</Var> isn't installed on <Var>{owner}</Var>, so requests here use
@@ -62,6 +63,23 @@ export function SourceControlAppAccessNotice(props: {
           </T>
         </Text>
       </Pressable>
-    </View>
+    </>
   );
+
+  if (Platform.OS === "android") {
+    return (
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={16}
+        blurRadius={16}
+        refraction={0.18}
+        className="mb-4 gap-1 px-4 py-3"
+      >
+        {content}
+      </GlassSurface>
+    );
+  }
+
+  return <View className="mb-4 gap-1 rounded-2xl bg-grouped-card px-4 py-3">{content}</View>;
 }

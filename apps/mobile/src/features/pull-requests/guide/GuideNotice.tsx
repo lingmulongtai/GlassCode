@@ -1,6 +1,7 @@
 import { Button } from "../../../components/ui/Button";
+import { GlassSurface } from "../../../components/ui/GlassSurface";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -18,17 +19,8 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
   const compact = state.data?.guide != null;
   const failed = notice.kind === "failed" || notice.kind === "unavailable";
   const busy = notice.kind === "loading" || notice.kind === "writing";
-  return (
-    <Animated.View
-      layout={PR_ROW_LAYOUT}
-      entering={compact ? NOTICE_ENTER : undefined}
-      exiting={PR_ROW_EXIT}
-      className={
-        compact ? "mb-5 rounded-2xl bg-grouped-card p-4" : "rounded-2xl bg-grouped-card p-5"
-      }
-      accessibilityLiveRegion="polite"
-      accessibilityState={{ busy }}
-    >
+  const body = (
+    <>
       <View className="flex-row items-center gap-3">
         <SymbolView
           name={failed ? "exclamationmark.circle" : busy ? "clock" : "list.number"}
@@ -36,7 +28,7 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
           tintColorClassName={failed ? "accent-danger-foreground" : "accent-icon-muted"}
         />
         <Text className="text-base font-t3-semibold">
-          {compact ? notice.title : gt("Review guide")}
+          {compact ? notice.title : gt`Review guide`}
         </Text>
       </View>
       <View style={compact ? undefined : { minHeight: 100 }} className="pt-3 pb-4">
@@ -54,8 +46,8 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
         ) : (
           <Text className="text-xs text-foreground-muted">
             {notice.kind === "failed"
-              ? gt("Reconnect or ask someone with write access to retry.")
-              : gt("Writing a guide requires a connection and write access.")}
+              ? gt`Reconnect or ask someone with write access to retry.`
+              : gt`Writing a guide requires a connection and write access.`}
           </Text>
         )}
         {notice.kind === "writing" && state.data?.run?._tag === "Running" ? (
@@ -72,6 +64,41 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
           </Text>
         ) : null}
       </View>
+    </>
+  );
+  if (Platform.OS === "android") {
+    return (
+      <Animated.View
+        layout={PR_ROW_LAYOUT}
+        className={compact ? "mb-5" : undefined}
+        accessibilityLiveRegion="polite"
+        accessibilityState={{ busy }}
+      >
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={16}
+          blurRadius={16}
+          refraction={0.18}
+          className={compact ? "p-4" : "p-5"}
+        >
+          {body}
+        </GlassSurface>
+      </Animated.View>
+    );
+  }
+  return (
+    <Animated.View
+      layout={PR_ROW_LAYOUT}
+      entering={compact ? NOTICE_ENTER : undefined}
+      exiting={PR_ROW_EXIT}
+      className={
+        compact ? "mb-5 rounded-2xl bg-grouped-card p-4" : "rounded-2xl bg-grouped-card p-5"
+      }
+      accessibilityLiveRegion="polite"
+      accessibilityState={{ busy }}
+    >
+      {body}
     </Animated.View>
   );
 }

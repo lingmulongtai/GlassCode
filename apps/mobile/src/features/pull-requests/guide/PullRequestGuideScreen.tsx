@@ -6,6 +6,7 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { AppBar } from "../../../components/ui/AppBar";
+import { GlassSurface } from "../../../components/ui/GlassSurface";
 import {
   GlassHeaderOverlayHostedContext,
   GlassHeaderTopInsetContext,
@@ -15,6 +16,7 @@ import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   letterStopNotes,
+  reviewGuideState,
   stepTourPosition,
   stopFilePaths,
 } from "@t3tools/client-runtime/review-guide-tour";
@@ -27,7 +29,6 @@ import { PullRequestCardGroup, PullRequestCardRow } from "../PullRequestControls
 import { PullRequestMarkdown, PullRequestMarkdownRepository } from "../PullRequestMarkdown";
 import { usePullRequestDiff, type PullRequestParams } from "../usePullRequestDiff";
 import { ReviewGuideExcerpt } from "./ReviewGuideExcerpt";
-import { reviewGuideState } from "./reviewGuideState";
 import { GuideNotice } from "./GuideNotice";
 import Animated from "react-native-reanimated";
 import { PR_ROW_ENTER, PR_ROW_EXIT, PR_ROW_LAYOUT } from "../pullRequestAnimations";
@@ -147,19 +148,16 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
   const notes = stop ? letterStopNotes(stop).lettered : [];
   const appBar = (
     <AppBar
-      title={gt("Stop {position} of {total}", {
-        position: route.params.position + 1,
-        total: guide?.stops.length ?? "…",
-      })}
+      title={gt`Stop ${{ position: route.params.position + 1 }} of ${{ total: guide?.stops.length ?? "…" }}`}
       onBack={() => navigation.goBack()}
       menus={[
         {
-          title: gt("Guide options"),
+          title: gt`Guide options`,
           icon: "ellipsis",
           items: [
             {
               id: "word-wrap",
-              title: gt("Word wrap"),
+              title: gt`Word wrap`,
               icon: "text.alignleft",
               selected: appearance.codeWordBreak,
               onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
@@ -191,22 +189,41 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                 <T>This guide was rewritten. Go back to start the new tour.</T>
               </Text>
             ) : !stop ? (
-              <Text>{state.error ?? gt("Loading stop…")}</Text>
+              <Text>{state.error ?? gt`Loading stop…`}</Text>
             ) : (
               <>
                 <GuideNotice state={state} />
                 <Text className="text-2xl leading-8 font-t3-semibold">{stop.title}</Text>
                 <PullRequestMarkdown lineBreaks={false} markdown={stop.summary} />
                 {stop.attention ? (
-                  <View className="gap-3 rounded-xl border border-border bg-grouped-card p-4">
-                    <View className="flex-row items-center gap-2">
-                      <SymbolView name="eye" size={17} tintColorClassName="accent-icon-muted" />
-                      <Text className="text-sm font-t3-semibold">
-                        {m(attentionLabels[stop.attention.kind])}
-                      </Text>
+                  Platform.OS === "android" ? (
+                    <GlassSurface
+                      tuningGroup="containers"
+                      backdropChannel="wallpaper"
+                      cornerRadius={16}
+                      blurRadius={16}
+                      refraction={0.18}
+                      className="gap-3 p-4"
+                    >
+                      <View className="flex-row items-center gap-2">
+                        <SymbolView name="eye" size={17} tintColorClassName="accent-icon-muted" />
+                        <Text className="text-sm font-t3-semibold">
+                          {m(attentionLabels[stop.attention.kind])}
+                        </Text>
+                      </View>
+                      <PullRequestMarkdown lineBreaks={false} markdown={stop.attention.note} />
+                    </GlassSurface>
+                  ) : (
+                    <View className="gap-3 rounded-xl border border-border bg-grouped-card p-4">
+                      <View className="flex-row items-center gap-2">
+                        <SymbolView name="eye" size={17} tintColorClassName="accent-icon-muted" />
+                        <Text className="text-sm font-t3-semibold">
+                          {m(attentionLabels[stop.attention.kind])}
+                        </Text>
+                      </View>
+                      <PullRequestMarkdown lineBreaks={false} markdown={stop.attention.note} />
                     </View>
-                    <PullRequestMarkdown lineBreaks={false} markdown={stop.attention.note} />
-                  </View>
+                  )
                 ) : null}
                 {stale ? (
                   <Text className="text-sm text-foreground-muted">
@@ -239,7 +256,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                     </Text>
                     {notes.map(({ marker, note }) => (
                       <View key={marker} className="flex-row gap-3">
-                        <View className="h-7 w-7 items-center justify-center rounded-lg bg-grouped-card">
+                        <View className="h-7 w-7 items-center justify-center rounded-lg border border-transparent bg-grouped-card android:border-border-subtle android:bg-subtle">
                           <Text className="text-xs font-t3-semibold">{marker}</Text>
                         </View>
                         <View className="min-w-0 flex-1 gap-2">
@@ -286,10 +303,10 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                   accessibilityRole="button"
                   accessibilityLabel={
                     guide && position < guide.stops.length - 1
-                      ? gt("Next stop")
+                      ? gt`Next stop`
                       : canReview
-                        ? gt("Finish review")
-                        : gt("Finish tour")
+                        ? gt`Finish review`
+                        : gt`Finish tour`
                   }
                   className="mt-2 flex-row items-center gap-4 border-t border-border-subtle pt-5 pb-2 active:opacity-60"
                   onPress={() =>
@@ -312,18 +329,15 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                   <View className="min-w-0 flex-1 gap-1">
                     <Text className="text-xs text-foreground-muted">
                       {guide && position < guide.stops.length - 1
-                        ? gt("Next · {position} of {total}", {
-                            position: position + 2,
-                            total: guide.stops.length,
-                          })
-                        : gt("End of guide")}
+                        ? gt`Next · ${{ position: position + 2 }} of ${{ total: guide.stops.length }}`
+                        : gt`End of guide`}
                     </Text>
                     <Text className="text-base font-t3-semibold">
                       {guide && position < guide.stops.length - 1
                         ? guide.stops[position + 1]?.title
                         : canReview
-                          ? gt("Finish review")
-                          : gt("Finish tour")}
+                          ? gt`Finish review`
+                          : gt`Finish tour`}
                     </Text>
                   </View>
                   <View className="h-11 w-11 items-center justify-center rounded-full bg-foreground">

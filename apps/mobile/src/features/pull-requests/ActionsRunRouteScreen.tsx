@@ -10,7 +10,7 @@ import {
   type GitHubActionsJob,
   type GitHubActionsRun,
 } from "@t3tools/contracts";
-import { T, Var, useGT, useMessages } from "gt-react-native";
+import { T, Var, part, plural, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -68,7 +68,7 @@ export type ActionsRunParams = {
 
 function MetadataPill(props: { readonly label: string; readonly mono?: boolean }) {
   return (
-    <View className="rounded-md border border-border-subtle bg-grouped-card px-2 py-0.5">
+    <View className="rounded-md border border-border-subtle bg-grouped-card px-2 py-0.5 android:bg-subtle">
       <Text
         className={cn(
           "text-2xs text-foreground-secondary",
@@ -101,9 +101,13 @@ function JobRow(props: {
   const value = duration ? `${status.label} · ${duration}` : status.label;
   const detail =
     job.steps.length > 0
-      ? gt("{count, plural, one {{count} step} other {{count} steps}}", {
-          count: job.steps.length,
-        })
+      ? gt`${plural(
+          { count: job.steps.length },
+          {
+            one: part`${{ count: job.steps.length }} step`,
+            other: part`${{ count: job.steps.length }} steps`,
+          },
+        )}`
       : undefined;
 
   return (
@@ -116,7 +120,7 @@ function JobRow(props: {
         detail={detail}
         last={props.last && !props.expanded}
         expanded={props.expanded}
-        accessibilityLabel={gt("{name}, {status}", { name: job.name, status: value })}
+        accessibilityLabel={gt`${{ name: job.name }}, ${{ status: value }}`}
         onPress={props.onToggle}
       />
       {props.expanded ? (
@@ -192,11 +196,7 @@ function ActionsRunHeaderCard(props: { readonly run: GitHubActionsRun; readonly 
           <View className="flex-row items-center gap-2">
             <Text className="min-w-0 flex-1 text-xs font-t3-medium text-foreground-muted">
               {run.runAttempt > 1
-                ? gt("{workflow} #{number} · Attempt {attempt}", {
-                    workflow: run.name,
-                    number: run.runNumber,
-                    attempt: run.runAttempt,
-                  })
+                ? gt`${{ workflow: run.name }} #${{ number: run.runNumber }} · Attempt ${{ attempt: run.runAttempt }}`
                 : `${run.name} #${run.runNumber}`}
             </Text>
             <View className="shrink-0 flex-row items-center gap-1">
@@ -317,10 +317,10 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
 
   const externalUrl = run?.htmlUrl ?? params.url;
   const openOnGitHub = () => void tryOpenExternalUrl(externalUrl, "pull-request");
-  const title = run ? `${run.name} #${run.runNumber}` : gt("Actions run");
+  const title = run ? `${run.name} #${run.runNumber}` : gt`Actions run`;
   const subtitle = connected
     ? `${params.owner}/${params.repo}`
-    : gt("{repository} · Offline", { repository: `${params.owner}/${params.repo}` });
+    : gt`${{ repository: `${params.owner}/${params.repo}` }} · Offline`;
 
   const resolvedExpanded = (() => {
     if (expandedJobs !== null) return expandedJobs;
@@ -357,8 +357,8 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
       const detail =
         error instanceof Error && error.message.trim().length > 0
           ? error.message
-          : gt("GitHub refused the re-run request.");
-      Dialog.alert(gt("Couldn't re-run failed jobs"), detail);
+          : gt`GitHub refused the re-run request.`;
+      Dialog.alert(gt`Couldn't re-run failed jobs`, detail);
     } else if (outcome._tag === "Success") {
       setNowMs(Date.now());
     }
@@ -373,13 +373,13 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
       }}
       actions={[
         {
-          accessibilityLabel: gt("Open on GitHub"),
+          accessibilityLabel: gt`Open on GitHub`,
           icon: "arrow.up.right",
           onPress: openOnGitHub,
         },
       ]}
       refresh={{
-        accessibilityLabel: gt("Refresh"),
+        accessibilityLabel: gt`Refresh`,
         disabled: !connected,
         onPress: () => {
           setNowMs(Date.now());
@@ -418,17 +418,17 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
           <View className="gap-3">
             <EmptyState
               variant="plain"
-              title={gt("Couldn't load this workflow run")}
+              title={gt`Couldn't load this workflow run`}
               detail={result.error ?? subtitle}
             />
             <View className="flex-row justify-center gap-2">
               <Button
-                label={gt("Try again")}
+                label={gt`Try again`}
                 tone="secondary"
                 disabled={!connected}
                 onPress={() => void pullRefresh.onRefresh()}
               />
-              <Button label={gt("Open on GitHub")} tone="primary" onPress={openOnGitHub} />
+              <Button label={gt`Open on GitHub`} tone="primary" onPress={openOnGitHub} />
             </View>
           </View>
         ) : null}
@@ -443,7 +443,7 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
 
             {showRerunButton ? (
               <Button
-                label={gt("Re-run failed jobs")}
+                label={gt`Re-run failed jobs`}
                 tone="secondary"
                 fullWidth
                 disabled={!connected || rerunning}
@@ -455,9 +455,13 @@ export function ActionsRunRouteScreen({ route }: StaticScreenProps<ActionsRunPar
             <View className="gap-2">
               <View className="flex-row items-center justify-between px-1">
                 <Text className="text-xs font-t3-medium uppercase tracking-wide text-foreground-muted">
-                  {gt("{count, plural, one {{count} job} other {{count} jobs}}", {
-                    count: run.jobs.length,
-                  })}
+                  {gt`${plural(
+                    { count: run.jobs.length },
+                    {
+                      one: part`${{ count: run.jobs.length }} job`,
+                      other: part`${{ count: run.jobs.length }} jobs`,
+                    },
+                  )}`}
                 </Text>
                 {liveActive ? (
                   <Text className="text-2xs text-foreground-muted">

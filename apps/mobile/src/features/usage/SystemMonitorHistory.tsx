@@ -53,12 +53,12 @@ export function SystemMonitorHistory(props: {
   const [cursorTimeMs, setCursorTimeMs] = useState<number | null>(null);
 
   const rangeOptions = [
-    { value: 1 as const, label: gt("1 h") },
-    { value: 6 as const, label: gt("6 h") },
-    { value: 24 as const, label: gt("24 h") },
-    { value: 168 as const, label: gt("7 d") },
-    { value: 720 as const, label: gt("30 d") },
-    { value: 4416 as const, label: gt("6 mo") },
+    { value: 1 as const, label: gt`1 h` },
+    { value: 6 as const, label: gt`6 h` },
+    { value: 24 as const, label: gt`24 h` },
+    { value: 168 as const, label: gt`7 d` },
+    { value: 720 as const, label: gt`30 d` },
+    { value: 4416 as const, label: gt`6 mo` },
   ];
 
   const historyNewestMs = props.history.at(-1)?.t ?? 0;
@@ -266,19 +266,19 @@ export function SystemMonitorHistory(props: {
   }[] = [
     {
       key: "cpu",
-      label: gt("CPU"),
+      label: gt`CPU`,
       valueText: latestPoint ? `${Math.round(latestPoint.cpu)}%` : null,
       available: true,
     },
     {
       key: "mem",
-      label: gt("Memory"),
+      label: gt`Memory`,
       valueText: latestPoint ? `${Math.round(latestPoint.mem)}%` : null,
       available: true,
     },
     {
       key: "gpu",
-      label: gt("GPU"),
+      label: gt`GPU`,
       valueText:
         latestPoint?.gpu !== null && latestPoint?.gpu !== undefined
           ? `${Math.round(latestPoint.gpu)}%`
@@ -287,7 +287,7 @@ export function SystemMonitorHistory(props: {
     },
     {
       key: "temp",
-      label: gt("Temperature"),
+      label: gt`Temperature`,
       valueText:
         latestPoint && (latestPoint.cpuTemp ?? latestPoint.gpuTemp) !== null
           ? `${Math.round((latestPoint.cpuTemp ?? latestPoint.gpuTemp)!)} °C`
@@ -296,13 +296,13 @@ export function SystemMonitorHistory(props: {
     },
     {
       key: "disk",
-      label: gt("Disk"),
+      label: gt`Disk`,
       valueText: latestPoint ? formatCompactRate(latestPoint.read + latestPoint.write) : null,
       available: true,
     },
     {
       key: "net",
-      label: gt("Network"),
+      label: gt`Network`,
       valueText: latestPoint ? formatCompactRate(latestPoint.down + latestPoint.up) : null,
       available: true,
     },
@@ -313,26 +313,17 @@ export function SystemMonitorHistory(props: {
     const clockText = formatHistoryTimestamp(focusedPoint.t, deferredRangeHours, locale, "readout");
     switch (activeMetric) {
       case "cpu": {
-        const base = gt("{time} · CPU {percent}%", {
-          time: clockText,
-          percent: Math.round(focusedPoint.cpu),
-        });
+        const base = gt`${{ time: clockText }} · CPU ${{ percent: Math.round(focusedPoint.cpu) }}%`;
         return showTempOverlay && focusedPoint.cpuTemp !== null
           ? `${base} · ${Math.round(focusedPoint.cpuTemp)} °C`
           : base;
       }
       case "mem":
-        return gt("{time} · Memory {percent}%", {
-          time: clockText,
-          percent: Math.round(focusedPoint.mem),
-        });
+        return gt`${{ time: clockText }} · Memory ${{ percent: Math.round(focusedPoint.mem) }}%`;
       case "gpu": {
         const base =
           focusedPoint.gpu !== null
-            ? gt("{time} · GPU {percent}%", {
-                time: clockText,
-                percent: Math.round(focusedPoint.gpu),
-              })
+            ? gt`${{ time: clockText }} · GPU ${{ percent: Math.round(focusedPoint.gpu) }}%`
             : clockText;
         return showTempOverlay && focusedPoint.gpuTemp !== null
           ? `${base} · ${Math.round(focusedPoint.gpuTemp)} °C`
@@ -341,42 +332,32 @@ export function SystemMonitorHistory(props: {
       case "temp": {
         const parts = [
           focusedPoint.cpuTemp !== null
-            ? gt("CPU {temp}°C", { temp: Math.round(focusedPoint.cpuTemp) })
+            ? gt`CPU ${{ temp: Math.round(focusedPoint.cpuTemp) }}°C`
             : null,
           focusedPoint.gpuTemp !== null
-            ? gt("GPU {temp}°C", { temp: Math.round(focusedPoint.gpuTemp) })
+            ? gt`GPU ${{ temp: Math.round(focusedPoint.gpuTemp) }}°C`
             : null,
         ].filter(Boolean);
         return parts.length > 0 ? `${clockText} · ${parts.join(" · ")}` : clockText;
       }
       case "disk":
-        return gt("{time} · Read {read} · Write {write}", {
-          time: clockText,
-          read: formatCompactRate(focusedPoint.read),
-          write: formatCompactRate(focusedPoint.write),
-        });
+        return gt`${{ time: clockText }} · Read ${{ read: formatCompactRate(focusedPoint.read) }} · Write ${{ write: formatCompactRate(focusedPoint.write) }}`;
       case "net":
-        return gt("{time} · Down {down} · Up {up}", {
-          time: clockText,
-          down: formatCompactRate(focusedPoint.down),
-          up: formatCompactRate(focusedPoint.up),
-        });
+        return gt`${{ time: clockText }} · Down ${{ down: formatCompactRate(focusedPoint.down) }} · Up ${{ up: formatCompactRate(focusedPoint.up) }}`;
     }
   })();
 
   if (props.history.length === 0) {
     return (
       <MonitorCard className="items-start gap-2.5 py-5">
-        <Text className="text-base font-t3-medium text-foreground">{gt("Recording history")}</Text>
+        <Text className="text-base font-t3-medium text-foreground">{gt`Recording history`}</Text>
         <Text className="text-sm text-foreground-muted">
-          {gt(
-            "History recording starts now and fills in over time as the computer stays monitored.",
-          )}
+          {gt`History recording starts now and fills in over time as the computer stays monitored.`}
         </Text>
         <Text className="text-xs tabular-nums text-foreground-muted">
           {recordedSpanSec > 0
-            ? gt("Recorded so far: {duration}", { duration: formatDurationShort(recordedSpanSec) })
-            : gt("Recorded so far: collecting first bucket…")}
+            ? gt`Recorded so far: ${{ duration: formatDurationShort(recordedSpanSec) }}`
+            : gt`Recorded so far: collecting first bucket…`}
         </Text>
       </MonitorCard>
     );
@@ -488,7 +469,7 @@ export function SystemMonitorHistory(props: {
                   }}
                 />
                 <Text className="text-xs text-foreground">
-                  {activeMetric === "gpu" ? gt("GPU temp") : gt("CPU temp")}
+                  {activeMetric === "gpu" ? gt`GPU temp` : gt`CPU temp`}
                 </Text>
               </Pressable>
             ) : null}
@@ -498,7 +479,7 @@ export function SystemMonitorHistory(props: {
                 onPress={() => setCursorTimeMs(null)}
                 className="min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-subtle/60 px-3 py-2"
               >
-                <Text className="text-xs text-foreground-muted">{gt("Latest")}</Text>
+                <Text className="text-xs text-foreground-muted">{gt`Latest`}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -535,8 +516,8 @@ export function SystemMonitorHistory(props: {
           }}
           accessibilityLabel={
             readoutText
-              ? gt("History chart: {readout}", { readout: readoutText })
-              : gt("System history chart")
+              ? gt`History chart: ${{ readout: readoutText }}`
+              : gt`System history chart`
           }
         />
 
@@ -557,7 +538,7 @@ export function SystemMonitorHistory(props: {
               className="text-[11px] tabular-nums"
               style={{ color: props.palette.devices.temp.text }}
             >
-              {gt("Right axis: {min}–{max} °C", { min: tempRange.min, max: tempRange.max })}
+              {gt`Right axis: ${{ min: tempRange.min }}–${{ max: tempRange.max }} °C`}
             </Text>
           </View>
         ) : null}
@@ -567,22 +548,22 @@ export function SystemMonitorHistory(props: {
         <MonitorCard className="gap-2">
           <Text className="text-sm font-t3-medium text-foreground">
             {deferredRangeHours > 24
-              ? gt("Busiest around {time}", {
+              ? gt`Busiest around ${{
                   time: formatHistoryTimestamp(
                     focusedPoint.t,
                     deferredRangeHours,
                     locale,
                     "readout",
                   ),
-                })
-              : gt("Busiest at {time}", {
+                }}`
+              : gt`Busiest at ${{
                   time: formatHistoryTimestamp(
                     focusedPoint.t,
                     deferredRangeHours,
                     locale,
                     "readout",
                   ),
-                })}
+                }}`}
           </Text>
           {focusedPoint.top.map((proc, index) => (
             <View

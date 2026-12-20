@@ -113,7 +113,7 @@ export function GitHubProfileCard({
               className="font-t3-medium"
               style={{ color: accentBlue }}
             >
-              {gt("GitHub Developer Program")}
+              {gt`GitHub Developer Program`}
             </Text>
           ) : null}
         </View>
@@ -121,7 +121,7 @@ export function GitHubProfileCard({
         <View className="flex-row items-center gap-2">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Repositories")}
+            accessibilityLabel={gt`Repositories`}
             onPress={onOpenRepositories}
             hitSlop={6}
             className="active:opacity-70"
@@ -132,7 +132,7 @@ export function GitHubProfileCard({
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Starred")}
+            accessibilityLabel={gt`Starred`}
             onPress={onOpenStarred}
             hitSlop={6}
             className="active:opacity-70"
@@ -155,13 +155,13 @@ export function GitHubProfileCard({
           <Text textRole="body" className="font-t3-semibold text-foreground">
             {profile.followers.toLocaleString()}
           </Text>{" "}
-          {gt("followers")}
+          {gt`followers`}
         </Text>
         <Text textRole="body" className="text-foreground">
           <Text textRole="body" className="font-t3-semibold text-foreground">
             {profile.following.toLocaleString()}
           </Text>{" "}
-          {gt("following")}
+          {gt`following`}
         </Text>
       </View>
 
@@ -187,13 +187,13 @@ export function GitHubProfileCard({
           className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5 active:opacity-70"
         >
           <Text textRole="footnote" className="font-t3-medium text-foreground">
-            {gt("{count} public repositories", {
+            {gt`${{
               count: `${profile.publicRepos.toLocaleString()}${repositoriesComplete || repoCount === 0 ? "" : "+"}`,
-            })}
+            }} public repositories`}
           </Text>
           {sharedPrivateCount > 0 ? (
             <Text textRole="footnote" className="text-foreground" style={{ opacity: 0.9 }}>
-              · {gt("Shared private: {count}", { count: sharedPrivateCount.toLocaleString() })}
+              · {gt`Shared private: ${{ count: sharedPrivateCount.toLocaleString() }}`}
             </Text>
           ) : null}
         </Pressable>
@@ -205,9 +205,9 @@ export function GitHubProfileCard({
             className="active:opacity-70"
           >
             <Text textRole="footnote" className="font-t3-medium text-foreground">
-              {gt("Publicly starred: {count}", {
+              {gt`Publicly starred: ${{
                 count: `${starredCount.toLocaleString()}${starredComplete ? "" : "+"}`,
-              })}
+              }}`}
             </Text>
           </Pressable>
         ) : null}

@@ -1,8 +1,8 @@
 import type { GitHubActionsJob, GitHubActionsRun } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface ActionsStatusPresentation {
   readonly label: string;
@@ -20,13 +20,13 @@ const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
  */
 export function actionsItemStatus(
   item: { readonly status: string; readonly conclusion: string | null },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ActionsStatusPresentation {
   if (item.status !== "completed") {
     switch (item.status) {
       case "in_progress":
         return {
-          label: resolve(msg("In progress", { $context: "GitHub Actions status" })),
+          label: resolve(msg({ context: "GitHub Actions status" })`In progress`),
           icon: "clock",
           tint: "accent-warning-foreground",
           text: "text-warning-foreground",
@@ -34,7 +34,7 @@ export function actionsItemStatus(
         };
       case "waiting":
         return {
-          label: resolve(msg("Waiting", { $context: "GitHub Actions status" })),
+          label: resolve(msg({ context: "GitHub Actions status" })`Waiting`),
           icon: "clock",
           tint: "accent-warning-foreground",
           text: "text-warning-foreground",
@@ -45,7 +45,7 @@ export function actionsItemStatus(
       case "pending":
       default:
         return {
-          label: resolve(msg("Queued", { $context: "GitHub Actions status" })),
+          label: resolve(msg({ context: "GitHub Actions status" })`Queued`),
           icon: "clock",
           tint: "accent-warning-foreground",
           text: "text-warning-foreground",
@@ -57,7 +57,7 @@ export function actionsItemStatus(
   switch (item.conclusion) {
     case "success":
       return {
-        label: resolve(msg("Success", { $context: "GitHub Actions conclusion" })),
+        label: resolve(msg({ context: "GitHub Actions conclusion" })`Success`),
         icon: "checkmark.circle",
         tint: "accent-adaptive-emerald-600-400",
         text: "text-adaptive-emerald-600-400",
@@ -66,7 +66,7 @@ export function actionsItemStatus(
     case "failure":
     case "startup_failure":
       return {
-        label: resolve(msg("Failure", { $context: "GitHub Actions conclusion" })),
+        label: resolve(msg({ context: "GitHub Actions conclusion" })`Failure`),
         icon: "exclamationmark.circle",
         tint: "accent-danger-foreground",
         text: "text-danger-foreground",
@@ -74,7 +74,7 @@ export function actionsItemStatus(
       };
     case "timed_out":
       return {
-        label: resolve(msg("Timed out", { $context: "GitHub Actions conclusion" })),
+        label: resolve(msg({ context: "GitHub Actions conclusion" })`Timed out`),
         icon: "exclamationmark.circle",
         tint: "accent-danger-foreground",
         text: "text-danger-foreground",
@@ -82,7 +82,7 @@ export function actionsItemStatus(
       };
     case "action_required":
       return {
-        label: resolve(msg("Action required", { $context: "GitHub Actions conclusion" })),
+        label: resolve(msg({ context: "GitHub Actions conclusion" })`Action required`),
         icon: "exclamationmark.circle",
         tint: "accent-warning-foreground",
         text: "text-warning-foreground",
@@ -90,7 +90,7 @@ export function actionsItemStatus(
       };
     case "cancelled":
       return {
-        label: resolve(msg("Cancelled", { $context: "GitHub Actions conclusion" })),
+        label: resolve(msg({ context: "GitHub Actions conclusion" })`Cancelled`),
         icon: "minus",
         tint: "accent-icon-muted",
         text: "text-foreground-muted",
@@ -98,7 +98,7 @@ export function actionsItemStatus(
       };
     case "skipped":
       return {
-        label: resolve(msg("Skipped", { $context: "GitHub Actions conclusion" })),
+        label: resolve(msg({ context: "GitHub Actions conclusion" })`Skipped`),
         icon: "slash.circle",
         tint: "accent-icon-muted",
         text: "text-foreground-muted",
@@ -108,7 +108,7 @@ export function actionsItemStatus(
     case "stale":
     default:
       return {
-        label: resolve(msg("Neutral", { $context: "GitHub Actions conclusion" })),
+        label: resolve(msg({ context: "GitHub Actions conclusion" })`Neutral`),
         icon: "minus",
         tint: "accent-icon-muted",
         text: "text-foreground-muted",

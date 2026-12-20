@@ -142,54 +142,54 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const compactCommits = containerWidth > 0 && containerWidth < 330;
 
   const widgetLabels: Readonly<Record<Exclude<GitHubWidgetKind, "REPOSITORY">, string>> = {
-    PROFILE: gt("Profile"),
-    COMMITS: gt("Commits"),
-    CALENDAR: gt("Contribution calendar"),
-    PINNED_REPOSITORIES: gt("Pinned repositories"),
-    ACTIVITY: gt("Activity breakdown"),
-    STATS: gt("Year in review"),
-    ACHIEVEMENTS: gt("Achievements"),
-    STACK: gt("Tech stack"),
-    PORTRAIT: gt("Developer portrait"),
+    PROFILE: gt`Profile`,
+    COMMITS: gt`Commits`,
+    CALENDAR: gt`Contribution calendar`,
+    PINNED_REPOSITORIES: gt`Pinned repositories`,
+    ACTIVITY: gt`Activity breakdown`,
+    STATS: gt`Year in review`,
+    ACHIEVEMENTS: gt`Achievements`,
+    STACK: gt`Tech stack`,
+    PORTRAIT: gt`Developer portrait`,
   };
 
   const widgetDescriptions: Readonly<Record<Exclude<GitHubWidgetKind, "REPOSITORY">, string>> = {
-    PROFILE: gt("Avatar, bio, followers, repositories, and starred links"),
-    COMMITS: gt("Today, this week, this month, and year-to-date commits"),
-    CALENDAR: gt("365-day contribution heatmap with tap-to-inspect days"),
-    PINNED_REPOSITORIES: gt("Two-column grid of pinned repositories"),
-    ACTIVITY: gt("Commits, pull requests, issues, and review split"),
-    STATS: gt("Streaks, active days, best day, and monthly trend"),
-    ACHIEVEMENTS: gt("Public achievement badges and coding milestones"),
-    STACK: gt("Profile README skills and top repository languages"),
-    PORTRAIT: gt("Compact monospace summary card"),
+    PROFILE: gt`Avatar, bio, followers, repositories, and starred links`,
+    COMMITS: gt`Today, this week, this month, and year-to-date commits`,
+    CALENDAR: gt`365-day contribution heatmap with tap-to-inspect days`,
+    PINNED_REPOSITORIES: gt`Two-column grid of pinned repositories`,
+    ACTIVITY: gt`Commits, pull requests, issues, and review split`,
+    STATS: gt`Streaks, active days, best day, and monthly trend`,
+    ACHIEVEMENTS: gt`Public achievement badges and coding milestones`,
+    STACK: gt`Profile README skills and top repository languages`,
+    PORTRAIT: gt`Compact monospace summary card`,
   };
 
   const headerTitle =
     subpage === "repositories"
-      ? gt("Repositories")
+      ? gt`Repositories`
       : subpage === "starred"
-        ? gt("Starred")
+        ? gt`Starred`
         : subpage === "widgets"
-          ? gt("Widgets")
+          ? gt`Widgets`
           : subpage === "pins"
-            ? gt("Pinned repositories")
+            ? gt`Pinned repositories`
             : usesSidebarSections
               ? authenticated && data?.profile?.login
                 ? `@${data.profile.login}`
-                : gt("Overview")
-              : gt("GitHub");
+                : gt`Overview`
+              : gt`GitHub`;
 
   const headerActions: ReadonlyArray<AppBarAction> = (() => {
     if (subpage === "widgets") {
       return [
         {
-          accessibilityLabel: gt("Reset"),
+          accessibilityLabel: gt`Reset`,
           icon: "arrow.uturn.backward",
           onPress: () => dashboard.resetLayout(),
         },
         {
-          accessibilityLabel: gt("Done"),
+          accessibilityLabel: gt`Done`,
           icon: "checkmark",
           selected: true,
           onPress: () => setSubpage("profile"),
@@ -199,7 +199,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     if (subpage === "pins") {
       return [
         {
-          accessibilityLabel: gt("Done"),
+          accessibilityLabel: gt`Done`,
           icon: "checkmark",
           selected: true,
           onPress: () => setSubpage("profile"),
@@ -212,26 +212,26 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     if (authenticated) {
       if (editingWidgets) {
         actions.push({
-          accessibilityLabel: gt("Add widgets"),
+          accessibilityLabel: gt`Add widgets`,
           icon: "plus",
           onPress: () => setSubpage("widgets"),
         });
         actions.push({
-          accessibilityLabel: gt("Done"),
+          accessibilityLabel: gt`Done`,
           icon: "checkmark",
           selected: true,
           onPress: () => setEditingWidgets(false),
         });
       } else {
         actions.push({
-          accessibilityLabel: gt("Edit"),
+          accessibilityLabel: gt`Edit`,
           icon: "pencil",
           onPress: () => setEditingWidgets(true),
         });
       }
       if (dashboard.source === "public-fallback") {
         actions.push({
-          accessibilityLabel: gt("Sign in to GitHub"),
+          accessibilityLabel: gt`Sign in to GitHub`,
           icon: "person.badge.plus",
           overflowOnly: true,
           onPress: () => {
@@ -241,7 +241,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
         });
       } else if (dashboard.mobileAuthenticated) {
         actions.push({
-          accessibilityLabel: gt("Sign out of GitHub"),
+          accessibilityLabel: gt`Sign out of GitHub`,
           icon: "person.fill.xmark",
           destructive: true,
           overflowOnly: true,
@@ -251,7 +251,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     }
     if (props.onOpenSettings) {
       actions.push({
-        accessibilityLabel: gt("Settings"),
+        accessibilityLabel: gt`Settings`,
         icon: "gearshape",
         onPress: props.onOpenSettings,
       });
@@ -371,27 +371,27 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     "github",
     usesSidebarSections
       ? {
-          title: gt("GitHub"),
+          title: gt`GitHub`,
           subtitle: authenticated && data?.profile?.login ? `@${data.profile.login}` : undefined,
           groups: [
             {
               id: "github-sections",
-              title: gt("Dashboard"),
+              title: gt`Dashboard`,
               items: [
                 {
                   id: "profile",
-                  label: gt("Overview"),
+                  label: gt`Overview`,
                   subtitle:
                     authenticated && data?.profile
                       ? (data.profile.name ?? `@${data.profile.login}`)
-                      : gt("Profile & activity"),
+                      : gt`Profile & activity`,
                   icon: "person.crop.circle",
                   selected: subpage === "profile",
                   onPress: () => selectSubpage("profile"),
                 },
                 {
                   id: "repositories",
-                  label: gt("Repositories"),
+                  label: gt`Repositories`,
                   badge: authenticated && data ? String(data.repositories.length) : null,
                   icon: "folder",
                   selected: subpage === "repositories",
@@ -399,7 +399,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                 },
                 {
                   id: "starred",
-                  label: gt("Starred"),
+                  label: gt`Starred`,
                   badge: authenticated && data?.starred ? String(data.starred.length) : null,
                   icon: "star",
                   selected: subpage === "starred",
@@ -407,7 +407,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                 },
                 {
                   id: "pins",
-                  label: gt("Pinned repositories"),
+                  label: gt`Pinned repositories`,
                   badge: authenticated && pinnedIds.length > 0 ? String(pinnedIds.length) : null,
                   icon: "pin",
                   selected: subpage === "pins",
@@ -415,7 +415,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                 },
                 {
                   id: "widgets",
-                  label: gt("Widgets"),
+                  label: gt`Widgets`,
                   badge: String(layout.widgets.length),
                   icon: "square.grid.2x2",
                   selected: subpage === "widgets",
@@ -427,7 +427,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               ? [
                   {
                     id: "github-quick-repos",
-                    title: gt("Quick repositories"),
+                    title: gt`Quick repositories`,
                     items: quickSidebarRepos.map((repo) => {
                       const shortName = repo.fullName.includes("/")
                         ? repo.fullName.split("/").slice(1).join("/") || repo.fullName
@@ -461,7 +461,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
       refresh={
         subpage === "profile"
           ? {
-              accessibilityLabel: gt("Refresh"),
+              accessibilityLabel: gt`Refresh`,
               disabled: dashboard.loading || dashboard.refreshing,
               onPress: () => void dashboard.refresh(),
             }
@@ -489,14 +489,14 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
 
   const sortOptions: ReadonlyArray<{ readonly id: GitHubRepositorySort; readonly label: string }> =
     [
-      { id: "updated", label: gt("Updated") },
-      { id: "pushed", label: gt("Pushed") },
-      { id: "stars", label: gt("Stars") },
-      { id: "name", label: gt("Name") },
+      { id: "updated", label: gt`Updated` },
+      { id: "pushed", label: gt`Pushed` },
+      { id: "stars", label: gt`Stars` },
+      { id: "name", label: gt`Name` },
       ...(subpage === "repositories" && data?.repositoryActivity
         ? ([
-            { id: "commits", label: gt("Commits") },
-            { id: "contributions", label: gt("Contributions") },
+            { id: "commits", label: gt`Commits` },
+            { id: "contributions", label: gt`Contributions` },
           ] as const)
         : []),
     ];
@@ -601,15 +601,13 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     if (dashboard.connectedCount === 0 && !dashboard.mobileAuthenticated) {
       return (
         <EmptyState
-          title={gt("Connect an environment")}
-          detail={gt(
-            "Add an environment in Settings with GitHub connected to view your profile, commit activity, and repositories.",
-          )}
+          title={gt`Connect an environment`}
+          detail={gt`Add an environment in Settings with GitHub connected to view your profile, commit activity, and repositories.`}
           action={
             <Button
               tone="secondary"
               icon="person.badge.plus"
-              label={gt("Sign in to GitHub")}
+              label={gt`Sign in to GitHub`}
               onPress={openTokenSignInModal}
             />
           }
@@ -618,7 +616,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
     }
 
     if (dashboard.loading && (!authenticated || !data?.profile)) {
-      return <GlassGitHubDashboardSkeleton message={gt("Loading GitHub dashboard...")} />;
+      return <GlassGitHubDashboardSkeleton message={gt`Loading GitHub dashboard...`} />;
     }
 
     if (!authenticated || !data?.profile) {
@@ -627,22 +625,20 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           <View className="gap-1.5">
             <Text textRole="headline" className="font-t3-semibold text-foreground">
               {data?.status === "unavailable"
-                ? gt("GitHub dashboard unavailable")
-                : gt("Connect GitHub")}
+                ? gt`GitHub dashboard unavailable`
+                : gt`Connect GitHub`}
             </Text>
             <Text textRole="body" className="text-foreground">
               {dashboard.error ??
                 data?.detail ??
-                gt(
-                  "Sign in to GitHub on your connected T3 Code server in Settings -> Connections, or authorize via the GitHub app below.",
-                )}
+                gt`Sign in to GitHub on your connected GlassCode server in Settings -> Connections, or authorize via the GitHub app below.`}
             </Text>
           </View>
 
           {dashboard.signingInCode ? (
             <GlassSurface cornerRadius={16} className="gap-1.5 p-3.5">
               <Text textRole="caption" className="font-t3-medium text-foreground">
-                {gt("One-time GitHub code (copied to clipboard):")}
+                {gt`One-time GitHub code (copied to clipboard):`}
               </Text>
               <Text textRole="headline" className="font-t3-semibold text-foreground">
                 {dashboard.signingInCode}
@@ -655,21 +651,16 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               <Button
                 tone="secondary"
                 icon="chevron.left.forwardslash.chevron.right"
-                label={
-                  dashboard.signingIn ? gt("Waiting for GitHub...") : gt("Sign in with GitHub")
-                }
+                label={dashboard.signingIn ? gt`Waiting for GitHub...` : gt`Sign in with GitHub`}
                 loading={dashboard.signingIn}
                 onPress={() =>
                   void dashboard.startServerSignIn({
                     codeMessage: (appName) =>
-                      gt(
-                        "Enter this code on GitHub, then approve {app}. It has been copied to your clipboard.",
-                        { app: appName },
-                      ),
-                    cancel: gt("Cancel"),
-                    openGitHub: gt("Open GitHub"),
-                    failedStartTitle: gt("Could not start sign-in"),
-                    failedFinishTitle: gt("Sign-in did not finish"),
+                      gt`Enter this code on GitHub, then approve ${{ app: appName }}. It has been copied to your clipboard.`,
+                    cancel: gt`Cancel`,
+                    openGitHub: gt`Open GitHub`,
+                    failedStartTitle: gt`Could not start sign-in`,
+                    failedFinishTitle: gt`Sign-in did not finish`,
                   })
                 }
               />
@@ -678,9 +669,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               tone={dashboard.canServerSignIn ? "secondary" : "contrast"}
               size="compact"
               icon="person.badge.plus"
-              label={
-                dashboard.canServerSignIn ? gt("Sign in with token") : gt("Sign in with GitHub")
-              }
+              label={dashboard.canServerSignIn ? gt`Sign in with token` : gt`Sign in with GitHub`}
               onPress={openTokenSignInModal}
             />
             {dashboard.discoveredLogin ? (
@@ -688,7 +677,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                 tone="secondary"
                 size="compact"
                 icon="person.crop.circle"
-                label={gt("Public profile (@{login})", { login: dashboard.discoveredLogin })}
+                label={gt`Public profile (@${{ login: dashboard.discoveredLogin }})`}
                 onPress={() => void dashboard.loadPublicFallback()}
               />
             ) : null}
@@ -696,7 +685,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               <Button
                 tone="secondary"
                 size="compact"
-                label={gt("Cancel")}
+                label={gt`Cancel`}
                 onPress={dashboard.cancelServerSignIn}
               />
             ) : null}
@@ -704,7 +693,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               tone="secondary"
               size="compact"
               icon="arrow.clockwise"
-              label={gt("Retry")}
+              label={gt`Retry`}
               onPress={() => void dashboard.refresh()}
             />
             {props.onOpenSettings ? (
@@ -712,7 +701,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                 tone="secondary"
                 size="compact"
                 icon="gearshape"
-                label={gt("Settings")}
+                label={gt`Settings`}
                 onPress={props.onOpenSettings}
               />
             ) : null}
@@ -729,7 +718,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             <TextInput
               value={repoSearch}
               onChangeText={setRepoSearch}
-              placeholder={gt("Search repositories")}
+              placeholder={gt`Search repositories`}
               placeholderTextColor={isDark ? "rgba(255,255,255,0.65)" : "rgba(0,0,0,0.6)"}
               style={{ color: ink, flex: 1, fontSize: 15, paddingVertical: 6 }}
               autoCapitalize="none"
@@ -758,9 +747,9 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           {listSourceRepos.length === 0 ? (
             <EmptyState
               variant="plain"
-              title={subpage === "starred" ? gt("No starred repositories") : gt("No repositories")}
+              title={subpage === "starred" ? gt`No starred repositories` : gt`No repositories`}
               detail={
-                repoSearch.trim() ? gt("Try a different search query.") : gt("Nothing matches yet.")
+                repoSearch.trim() ? gt`Try a different search query.` : gt`Nothing matches yet.`
               }
             />
           ) : (
@@ -790,7 +779,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                           {repo.fullName}
                         </Text>
                         <Text textRole="caption" className="font-t3-medium text-foreground">
-                          {repo.isPrivate ? gt("Private") : gt("Public")}
+                          {repo.isPrivate ? gt`Private` : gt`Public`}
                         </Text>
                       </View>
                       {repo.description?.trim() ? (
@@ -816,7 +805,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                         counts?.commits !== undefined &&
                         counts.commits > 0 ? (
                           <Text textRole="caption" className="font-t3-medium text-foreground">
-                            {gt("{count} commits", { count: counts.commits.toLocaleString() })}
+                            {gt`${{ count: counts.commits.toLocaleString() }} commits`}
                           </Text>
                         ) : null}
                       </View>
@@ -852,7 +841,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                   </View>
                   <GlassSurface cornerRadius={16} className="px-3 py-1.5">
                     <Text textRole="footnote" className="font-t3-semibold text-foreground">
-                      {active ? gt("Added") : gt("Add")}
+                      {active ? gt`Added` : gt`Add`}
                     </Text>
                   </GlassSurface>
                 </GlassSurface>
@@ -863,7 +852,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             <Button
               tone="secondary"
               fullWidth
-              label={gt("Reset default widgets")}
+              label={gt`Reset default widgets`}
               onPress={() => dashboard.resetLayout()}
             />
           </View>
@@ -885,7 +874,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
         <View className="gap-3">
           <View className="flex-row items-center justify-between gap-2 px-1">
             <Text textRole="footnote" className="font-t3-medium text-foreground">
-              {gt("Select repositories to pin on your dashboard.")}
+              {gt`Select repositories to pin on your dashboard.`}
             </Text>
             <Text textRole="footnote" className="font-t3-semibold text-foreground">
               {pinnedIds.length} / 40
@@ -897,7 +886,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             <TextInput
               value={repoSearch}
               onChangeText={setRepoSearch}
-              placeholder={gt("Filter repositories")}
+              placeholder={gt`Filter repositories`}
               placeholderTextColor={isDark ? "rgba(255,255,255,0.65)" : "rgba(0,0,0,0.6)"}
               style={{ color: ink, flex: 1, fontSize: 15, paddingVertical: 6 }}
               autoCapitalize="none"
@@ -951,12 +940,12 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             className="flex-row items-center justify-between gap-3 px-4 py-2.5"
           >
             <Text textRole="footnote" className="min-w-0 flex-1 text-foreground">
-              {gt("Showing public GitHub profile data.")}
+              {gt`Showing public GitHub profile data.`}
             </Text>
             <Button
               tone="contrast"
               size="compact"
-              label={gt("Sign in")}
+              label={gt`Sign in`}
               onPress={openTokenSignInModal}
             />
           </GlassSurface>
@@ -968,20 +957,20 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             className="flex-row flex-wrap items-center justify-between gap-2 p-3.5"
           >
             <Text textRole="footnote" className="font-t3-semibold text-foreground">
-              {gt("Editing widgets")}
+              {gt`Editing widgets`}
             </Text>
             <View className="flex-row flex-wrap items-center gap-2">
               <Pressable onPress={() => setSubpage("widgets")} className="active:opacity-70">
                 <GlassSurface cornerRadius={14} className="px-3 py-1.5">
                   <Text textRole="footnote" className="font-t3-semibold text-foreground">
-                    {gt("Add / Remove")}
+                    {gt`Add / Remove`}
                   </Text>
                 </GlassSurface>
               </Pressable>
               <Pressable onPress={() => dashboard.resetLayout()} className="active:opacity-70">
                 <GlassSurface cornerRadius={14} className="px-3 py-1.5">
                   <Text textRole="footnote" className="font-t3-semibold text-foreground">
-                    {gt("Reset")}
+                    {gt`Reset`}
                   </Text>
                 </GlassSurface>
               </Pressable>
@@ -989,7 +978,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                 tone="contrast"
                 size="compact"
                 icon="checkmark"
-                label={gt("Done")}
+                label={gt`Done`}
                 onPress={() => setEditingWidgets(false)}
               />
             </View>
@@ -1004,8 +993,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           {layout.widgets.map((widget, index) => {
             const content = renderWidget(widget);
             if (!content) return null;
-            const label =
-              widget.kind !== "REPOSITORY" ? widgetLabels[widget.kind] : gt("Repository");
+            const label = widget.kind !== "REPOSITORY" ? widgetLabels[widget.kind] : gt`Repository`;
             const fullWidthWidget =
               editingWidgets ||
               !twoColumnDashboard ||
@@ -1136,12 +1124,10 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           >
             <View className="gap-1.5">
               <Text textRole="headline" className="font-t3-semibold text-foreground">
-                {gt("Sign in to GitHub")}
+                {gt`Sign in to GitHub`}
               </Text>
               <Text textRole="footnote" className="text-foreground">
-                {gt(
-                  "Create a GitHub personal access token with repo & read:user scopes to include private commits and repositories.",
-                )}
+                {gt`Create a GitHub personal access token with repo & read:user scopes to include private commits and repositories.`}
               </Text>
             </View>
 
@@ -1149,12 +1135,12 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               tone="secondary"
               size="compact"
               icon="safari"
-              label={gt("Open GitHub token page")}
+              label={gt`Open GitHub token page`}
               onPress={() => void tryOpenExternalUrl(GITHUB_NEW_TOKEN_URL, "provider-auth")}
             />
 
             <View className="gap-2">
-              <View className="flex-row items-center gap-2 rounded-2xl border border-input-border bg-input px-3.5 py-2">
+              <View className="flex-row items-center gap-2 rounded-2xl border border-input-border bg-input px-3.5 py-2 android:bg-subtle">
                 <TextInput
                   value={tokenInput}
                   onChangeText={setTokenInput}
@@ -1167,7 +1153,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                 />
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={gt("Paste")}
+                  accessibilityLabel={gt`Paste`}
                   onPress={() => {
                     void Clipboard.getStringAsync().then((clipped) => {
                       if (clipped) setTokenInput(clipped.trim());
@@ -1176,7 +1162,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                   className="rounded-xl px-2.5 py-1 active:opacity-70"
                 >
                   <Text textRole="caption" className="font-t3-semibold text-primary-text">
-                    {gt("Paste")}
+                    {gt`Paste`}
                   </Text>
                 </Pressable>
               </View>
@@ -1191,14 +1177,14 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
               <Button
                 tone="secondary"
                 size="compact"
-                label={gt("Cancel")}
+                label={gt`Cancel`}
                 disabled={dashboard.signingInMobileToken}
                 onPress={() => setTokenModalOpen(false)}
               />
               <Button
                 tone="contrast"
                 size="compact"
-                label={gt("Sign in")}
+                label={gt`Sign in`}
                 loading={dashboard.signingInMobileToken}
                 disabled={dashboard.signingInMobileToken || !tokenInput.trim()}
                 onPress={() => void handleSubmitMobileToken()}

@@ -31,9 +31,12 @@ export function PullRequestSearchSheet(props: {
   // The compact search toolbar floats over the end of the list.
   const searchToolbarInset = useSearchToolbarInset(search);
   const bottomInset = useUnadjustedBottomInset();
+  const glassBackdrop = props.glassBackdrop ?? Platform.OS === "android";
   return (
     <View
-      className={Platform.OS === "android" && props.glassBackdrop ? "flex-1" : "flex-1 bg-sheet"}
+      className={
+        Platform.OS === "android" && glassBackdrop ? "flex-1 bg-transparent" : "flex-1 bg-sheet"
+      }
       collapsable={false}
     >
       <AppBar

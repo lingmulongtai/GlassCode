@@ -44,12 +44,12 @@ function ConnectingCard(props: {
   const installPercent = Math.round((props.progress ?? 0) * 100);
   const phaseLabel =
     props.phase === "opening"
-      ? gt("Opening a terminal on {computer}…", { computer: props.computer })
+      ? gt`Opening a terminal on ${{ computer: props.computer }}…`
       : props.phase === "installing"
-        ? gt("Installing the system monitor… {percent}%", { percent: installPercent })
+        ? gt`Installing the system monitor… ${{ percent: installPercent }}%`
         : props.phase === "reconnecting"
-          ? gt("Reconnecting…")
-          : gt("Loading history…");
+          ? gt`Reconnecting…`
+          : gt`Loading history…`;
 
   return (
     <MonitorCard className="items-center gap-4 py-6">
@@ -62,7 +62,7 @@ function ConnectingCard(props: {
       )}
       {elapsedSeconds >= 10 ? (
         <Text className="text-xs tabular-nums text-foreground-muted">
-          {gt("Still connecting · {seconds} s", { seconds: elapsedSeconds })}
+          {gt`Still connecting · ${{ seconds: elapsedSeconds }} s`}
         </Text>
       ) : null}
     </MonitorCard>
@@ -178,10 +178,10 @@ export function SystemMonitorSection(props: {
     if (environmentId === null || status === "unsupported" || status === "error") {
       const message =
         environmentId === null
-          ? gt("Connect to a computer to see its live system stats.")
+          ? gt`Connect to a computer to see its live system stats.`
           : status === "unsupported"
-            ? gt("The system monitor supports Windows and Mac computers.")
-            : gt("Could not open a terminal on this computer.");
+            ? gt`The system monitor supports Windows and Mac computers.`
+            : gt`Could not open a terminal on this computer.`;
       return (
         <View className="gap-4">
           {picker}
@@ -195,7 +195,7 @@ export function SystemMonitorSection(props: {
       <View className="gap-4">
         {picker}
         <ConnectingCard
-          computer={selectedEnvironment?.label ?? gt("this computer")}
+          computer={selectedEnvironment?.label ?? gt`this computer`}
           phase={phase}
           progress={progress}
         />
@@ -204,16 +204,16 @@ export function SystemMonitorSection(props: {
   }
 
   const subTabOptions = [
-    { value: "performance" as const, label: gt("Performance") },
-    { value: "processes" as const, label: gt("Processes") },
-    { value: "history" as const, label: gt("History") },
+    { value: "performance" as const, label: gt`Performance` },
+    { value: "processes" as const, label: gt`Processes` },
+    { value: "history" as const, label: gt`History` },
   ];
 
   const statusLabel = isPausedForCurrent
-    ? gt("Paused")
+    ? gt`Paused`
     : phase === "reconnecting"
-      ? gt("Reconnecting…")
-      : gt("Live");
+      ? gt`Reconnecting…`
+      : gt`Live`;
   const statusDotColor = isPausedForCurrent
     ? palette.pausedDot
     : phase === "reconnecting"
@@ -243,13 +243,13 @@ export function SystemMonitorSection(props: {
         </View>
 
         <Chip
-          label={isPausedForCurrent ? gt("Resume") : gt("Pause")}
+          label={isPausedForCurrent ? gt`Resume` : gt`Pause`}
           icon={isPausedForCurrent ? "play" : "pause"}
           selected={isPausedForCurrent}
           glass
           colorScheme={scheme}
           accessibilityLabel={
-            isPausedForCurrent ? gt("Resume live updates") : gt("Pause live updates")
+            isPausedForCurrent ? gt`Resume live updates` : gt`Pause live updates`
           }
           onPress={togglePause}
         />

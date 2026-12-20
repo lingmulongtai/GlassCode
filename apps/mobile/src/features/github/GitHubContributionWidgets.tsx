@@ -98,29 +98,29 @@ export function GitHubCommitsCard({
   const metrics = [
     {
       key: "today",
-      label: gt("Today"),
+      label: gt`Today`,
       value: contributions?.todayCommits,
     },
     {
       key: "week",
-      label: gt("This week"),
+      label: gt`This week`,
       value: contributions?.weekCommits,
     },
     {
       key: "month",
-      label: gt("This month"),
+      label: gt`This month`,
       value: contributions?.monthCommits,
     },
     {
       key: "year",
-      label: gt("This year"),
+      label: gt`This year`,
       value: contributions?.yearCommits,
     },
   ] as const;
 
   const title = contributions?.includesPrivateContributions
-    ? gt("All commits")
-    : gt("Public commits");
+    ? gt`All commits`
+    : gt`Public commits`;
 
   return (
     <GlassSurface
@@ -277,13 +277,11 @@ export function GitHubCalendarCard({
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 gap-0.5">
           <Text textRole="headline" className="font-t3-semibold text-foreground">
-            {gt("Contribution calendar")}
+            {gt`Contribution calendar`}
           </Text>
           {calendar ? (
             <Text textRole="footnote" className="font-t3-medium text-foreground">
-              {gt("{count} in the last year", {
-                count: calendar.totalContributions.toLocaleString(),
-              })}
+              {gt`${{ count: calendar.totalContributions.toLocaleString() }} in the last year`}
             </Text>
           ) : null}
         </View>
@@ -291,7 +289,7 @@ export function GitHubCalendarCard({
           <View className="flex-row items-center gap-1.5">
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Decrease calendar size")}
+              accessibilityLabel={gt`Decrease calendar size`}
               onPress={() => onChangeScale(Math.max(0.42, Number((scale - 0.14).toFixed(2))))}
               className="active:opacity-70"
             >
@@ -303,7 +301,7 @@ export function GitHubCalendarCard({
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Increase calendar size")}
+              accessibilityLabel={gt`Increase calendar size`}
               onPress={() => onChangeScale(Math.min(1.6, Number((scale + 0.14).toFixed(2))))}
               className="active:opacity-70"
             >
@@ -384,10 +382,9 @@ export function GitHubCalendarCard({
             {selectedDay ? (
               <Pressable onPress={() => setSelectedDay(null)} className="min-w-0 flex-1">
                 <Text textRole="micro" numberOfLines={1} className="font-t3-medium text-foreground">
-                  {gt("{date}: {count} contributions", {
-                    date: selectedDay.date,
+                  {gt`${{ date: selectedDay.date }}: ${{
                     count: selectedDay.contributionCount.toLocaleString(),
-                  })}
+                  }} contributions`}
                 </Text>
               </Pressable>
             ) : (
@@ -395,7 +392,7 @@ export function GitHubCalendarCard({
             )}
             <View className="flex-row items-center gap-1.5">
               <Text textRole="micro" className="font-t3-medium text-foreground">
-                {gt("Less")}
+                {gt`Less`}
               </Text>
               {legendLevels.map((level) => (
                 <View
@@ -409,14 +406,14 @@ export function GitHubCalendarCard({
                 />
               ))}
               <Text textRole="micro" className="font-t3-medium text-foreground">
-                {gt("More")}
+                {gt`More`}
               </Text>
             </View>
           </View>
         </>
       ) : (
         <Text textRole="footnote" className="text-foreground">
-          {gt("Contribution calendar unavailable.")}
+          {gt`Contribution calendar unavailable.`}
         </Text>
       )}
     </GlassSurface>
@@ -442,25 +439,25 @@ export function GitHubActivityCard({
     }> = [
       {
         key: "commits",
-        label: gt("Commits"),
+        label: gt`Commits`,
         count: contributions.yearCommits,
         color: isDark ? "#60A5FA" : "#2563EB",
       },
       {
         key: "prs",
-        label: gt("Pull requests"),
+        label: gt`Pull requests`,
         count: contributions.yearPullRequests,
         color: isDark ? "#34D399" : "#059669",
       },
       {
         key: "issues",
-        label: gt("Issues"),
+        label: gt`Issues`,
         count: contributions.yearIssues,
         color: isDark ? "#FBBF24" : "#D97706",
       },
       {
         key: "reviews",
-        label: gt("Code reviews"),
+        label: gt`Code reviews`,
         count: contributions.yearReviews,
         color: isDark ? "#C084FC" : "#7C3AED",
       },
@@ -468,7 +465,7 @@ export function GitHubActivityCard({
         ? [
             {
               key: "restricted",
-              label: gt("Private contributions"),
+              label: gt`Private contributions`,
               count: contributions.restrictedContributionsCount,
               color: isDark ? "#F472B6" : "#DB2777",
             },
@@ -489,10 +486,10 @@ export function GitHubActivityCard({
     >
       <View className="flex-row items-baseline justify-between gap-2">
         <Text textRole="headline" className="font-t3-semibold text-foreground">
-          {gt("Activity")}
+          {gt`Activity`}
         </Text>
         <Text textRole="footnote" className="font-t3-medium text-foreground">
-          {gt("Last 12 months")}
+          {gt`Last 12 months`}
         </Text>
       </View>
 

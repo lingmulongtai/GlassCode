@@ -1,5 +1,5 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
-import { useGT } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Platform, Pressable, View } from "react-native";
 
@@ -17,9 +17,9 @@ import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   selectedThreadRowColors,
-  THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
-  THREAD_LIST_V2_SIDEBAR_ROW_STYLE,
-} from "../threads/thread-list-v2-row-appearance";
+  THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
+  THREAD_LIST_SIDEBAR_ROW_STYLE,
+} from "../threads/thread-list-row-appearance";
 import { issueStatus } from "./issuePresentation";
 
 export const IssueListRow = memo(function IssueListRow(props: {
@@ -49,15 +49,19 @@ export const IssueListRow = memo(function IssueListRow(props: {
       accessibilityRole="button"
       accessibilityState={{ selected: props.selected }}
       accessibilityLabel={[
-        gt("Issue {key}", { key: item.displayKey }),
+        gt`Issue ${{ key: item.displayKey }}`,
         item.title,
         status.label,
-        gt("by {author}", { author: item.author?.login ?? gt("unknown author") }),
+        gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
         item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
         item.commentCount
-          ? gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-              count: item.commentCount,
-            })
+          ? gt`${plural(
+              { count: item.commentCount },
+              {
+                one: part`${{ count: item.commentCount }} comment`,
+                other: part`${{ count: item.commentCount }} comments`,
+              },
+            )}`
           : null,
       ]
         .filter(Boolean)
@@ -69,7 +73,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
             ? ANDROID_SIDEBAR_LIST_CARD_PRESSABLE_STYLE
             : ANDROID_LIST_CARD_PRESSABLE_STYLE
           : props.sidebar
-            ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE
+            ? THREAD_LIST_SIDEBAR_ROW_STYLE
             : undefined
       }
       className={cn(
@@ -138,7 +142,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
     );
   }
   return (
-    <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
+    <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
       {pressable}
     </View>
   );

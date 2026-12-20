@@ -32,13 +32,13 @@ const BADGE_LABELS: Readonly<Record<string, string>> = {
 function tierBadgeLabel(tier: number, gt: ReturnType<typeof useGT>): string {
   switch (tier) {
     case 4:
-      return gt("Gold");
+      return gt`Gold`;
     case 3:
-      return gt("Silver");
+      return gt`Silver`;
     case 2:
-      return gt("Bronze");
+      return gt`Bronze`;
     default:
-      return gt("Earned");
+      return gt`Earned`;
   }
 }
 
@@ -64,11 +64,11 @@ export function GitHubStatsCard({
     >
       <View className="flex-row items-baseline justify-between gap-2">
         <Text textRole="headline" className="font-t3-semibold text-foreground">
-          {gt("Year in review")}
+          {gt`Year in review`}
         </Text>
         {contributions?.yearCommits !== null && contributions?.yearCommits !== undefined ? (
           <Text textRole="footnote" className="font-t3-medium text-foreground">
-            {gt("{count} commits YTD", { count: contributions.yearCommits.toLocaleString() })}
+            {gt`${{ count: contributions.yearCommits.toLocaleString() }} commits YTD`}
           </Text>
         ) : null}
       </View>
@@ -86,7 +86,7 @@ export function GitHubStatsCard({
                   {stats.total.toLocaleString()}
                 </Text>
                 <Text textRole="caption" className="font-t3-medium text-foreground">
-                  {gt("365-day total")}
+                  {gt`365-day total`}
                 </Text>
               </GlassSurface>
             </View>
@@ -100,7 +100,7 @@ export function GitHubStatsCard({
                   {stats.activeDays.toLocaleString()} / {stats.days.toLocaleString()}
                 </Text>
                 <Text textRole="caption" className="font-t3-medium text-foreground">
-                  {gt("Active days")}
+                  {gt`Active days`}
                 </Text>
               </GlassSurface>
             </View>
@@ -111,12 +111,10 @@ export function GitHubStatsCard({
                   className="font-t3-semibold text-foreground"
                   style={{ fontVariant: ["tabular-nums"] }}
                 >
-                  {gt("{days}d", { days: stats.currentStreak.toLocaleString() })}
+                  {gt`${{ days: stats.currentStreak.toLocaleString() }}d`}
                 </Text>
                 <Text textRole="caption" className="font-t3-medium text-foreground">
-                  {gt("Current streak (best {best}d)", {
-                    best: stats.longestStreak.toLocaleString(),
-                  })}
+                  {gt`Current streak (best ${{ best: stats.longestStreak.toLocaleString() }}d)`}
                 </Text>
               </GlassSurface>
             </View>
@@ -135,8 +133,8 @@ export function GitHubStatsCard({
                   className="font-t3-medium text-foreground"
                 >
                   {stats.bestDay
-                    ? gt("Best day ({date})", { date: stats.bestDay.date })
-                    : gt("Best day")}
+                    ? gt`Best day (${{ date: stats.bestDay.date }})`
+                    : gt`Best day`}
                 </Text>
               </GlassSurface>
             </View>
@@ -144,10 +142,9 @@ export function GitHubStatsCard({
 
           {stats.busiestWeekday !== null && stats.busiestWeekdayAverage !== null ? (
             <Text textRole="footnote" className="font-t3-medium text-foreground">
-              {gt("Most active weekday: {day} ({avg}/day avg)", {
-                day: WEEKDAY_NAMES[stats.busiestWeekday] ?? "",
+              {gt`Most active weekday: ${{ day: WEEKDAY_NAMES[stats.busiestWeekday] ?? "" }} (${{
                 avg: stats.busiestWeekdayAverage.toFixed(1),
-              })}
+              }}/day avg)`}
             </Text>
           ) : null}
 
@@ -183,7 +180,7 @@ export function GitHubStatsCard({
         </>
       ) : (
         <Text textRole="footnote" className="text-foreground">
-          {gt("Calendar statistics unavailable.")}
+          {gt`Calendar statistics unavailable.`}
         </Text>
       )}
     </GlassSurface>
@@ -214,25 +211,25 @@ export function GitHubAchievementsCard({
   const milestones = [
     {
       key: "streak-7",
-      label: gt("7-day streak"),
+      label: gt`7-day streak`,
       achieved: (calendarStats?.longestStreak ?? 0) >= 7,
       detail: `${calendarStats?.longestStreak ?? 0}d`,
     },
     {
       key: "active-30",
-      label: gt("30 active days"),
+      label: gt`30 active days`,
       achieved: (calendarStats?.activeDays ?? 0) >= 30,
       detail: `${calendarStats?.activeDays ?? 0}d`,
     },
     {
       key: "year-1k",
-      label: gt("1,000+ year commits"),
+      label: gt`1,000+ year commits`,
       achieved: (calendarStats?.total ?? 0) >= 1000,
-      detail: `${(calendarStats?.total ?? 0).toLocaleString()}`,
+      detail: (calendarStats?.total ?? 0).toLocaleString(),
     },
     {
       key: "stars-25",
-      label: gt("25+ repo stars"),
+      label: gt`25+ repo stars`,
       achieved: totalStars >= 25,
       detail: `★ ${totalStars.toLocaleString()}`,
     },
@@ -251,12 +248,12 @@ export function GitHubAchievementsCard({
     >
       <View className="flex-row items-baseline justify-between gap-2">
         <Text textRole="headline" className="font-t3-semibold text-foreground">
-          {gt("Achievements")}
+          {gt`Achievements`}
         </Text>
         <Text textRole="footnote" className="font-t3-medium text-foreground">
           {extras?.mergedPullRequests !== null && extras?.mergedPullRequests !== undefined
-            ? gt("{count} merged PRs", { count: extras.mergedPullRequests.toLocaleString() })
-            : gt("★ {count} stars", { count: totalStars.toLocaleString() })}
+            ? gt`${{ count: extras.mergedPullRequests.toLocaleString() }} merged PRs`
+            : gt`★ ${{ count: totalStars.toLocaleString() }} stars`}
         </Text>
       </View>
 
@@ -291,8 +288,8 @@ export function GitHubAchievementsCard({
       ) : (
         <Text textRole="footnote" className="text-foreground">
           {extras?.badgesAvailable === false
-            ? gt("Public GitHub achievement badges unavailable.")
-            : gt("No public GitHub achievement badges listed.")}
+            ? gt`Public GitHub achievement badges unavailable.`
+            : gt`No public GitHub achievement badges listed.`}
         </Text>
       )}
 
@@ -323,10 +320,9 @@ export function GitHubAchievementsCard({
       </View>
 
       <Text textRole="micro" className="font-t3-medium text-foreground">
-        {gt("{repos} public repos · {followers} followers", {
-          repos: profile.publicRepos.toLocaleString(),
+        {gt`${{ repos: profile.publicRepos.toLocaleString() }} public repos · ${{
           followers: profile.followers.toLocaleString(),
-        })}
+        }} followers`}
       </Text>
     </GlassSurface>
   );
@@ -446,7 +442,7 @@ export function GitHubStackCard({
             <SymbolView name="cube" size={15} tintColor={readableTechAccent("#38BDF8", isDark)} />
           </View>
           <Text textRole="headline" className="font-t3-semibold text-foreground">
-            {gt("Tech stack")}
+            {gt`Tech stack`}
           </Text>
         </View>
         {totalBadgeCount > 0 ? (
@@ -498,7 +494,7 @@ export function GitHubStackCard({
         <View className="gap-2">
           {topLanguages.length > 0 ? (
             <Text textRole="caption" className="font-t3-semibold text-foreground-secondary">
-              {gt("Tools & frameworks")}
+              {gt`Tools & frameworks`}
             </Text>
           ) : null}
           <View className="flex-row flex-wrap gap-2">
@@ -510,7 +506,7 @@ export function GitHubStackCard({
       {learning.length > 0 ? (
         <View className="gap-2">
           <Text textRole="caption" className="font-t3-semibold text-foreground-secondary">
-            {gt("Exploring")}
+            {gt`Exploring`}
           </Text>
           <View className="flex-row flex-wrap gap-2">
             {learning.map((token) => renderTechBadge(token, undefined, "star"))}
@@ -520,7 +516,7 @@ export function GitHubStackCard({
 
       {readmeStack.length === 0 && topLanguages.length === 0 ? (
         <Text textRole="footnote" className="text-foreground">
-          {gt("No languages or README stack detected yet.")}
+          {gt`No languages or README stack detected yet.`}
         </Text>
       ) : null}
     </GlassSurface>
@@ -554,21 +550,19 @@ export function GitHubPortraitCard({
     { id: "login", text: `@${profile.login}` },
     {
       id: "repos",
-      text: gt("repos {repos} | followers {followers}", {
-        repos: profile.publicRepos.toLocaleString(),
+      text: gt`repos ${{ repos: profile.publicRepos.toLocaleString() }} | followers ${{
         followers: profile.followers.toLocaleString(),
-      }),
+      }}`,
     },
     {
       id: "ytd",
-      text: gt("ytd {commits} commits | streak {streak}d", {
-        commits: (contributions?.yearCommits ?? 0).toLocaleString(),
+      text: gt`ytd ${{ commits: (contributions?.yearCommits ?? 0).toLocaleString() }} commits | streak ${{
         streak: (calendarStats?.currentStreak ?? 0).toLocaleString(),
-      }),
+      }}d`,
     },
     {
       id: "stack",
-      text: gt("stack {language}", { language: primaryLanguage }),
+      text: gt`stack ${{ language: primaryLanguage }}`,
     },
   ] as const;
 
@@ -580,7 +574,7 @@ export function GitHubPortraitCard({
       className="gap-2.5 p-4"
     >
       <Text textRole="headline" className="font-t3-semibold text-foreground">
-        {gt("Portrait")}
+        {gt`Portrait`}
       </Text>
       <GlassSurface cornerRadius={16} className="gap-1 p-3.5">
         {lines.map((line) => (

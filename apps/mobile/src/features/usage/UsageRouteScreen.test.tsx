@@ -35,13 +35,14 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
-vi.mock("gt-react-native", () => ({
-  msg: (text: string) => text,
-  T: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  Var: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  useGT: () => (text: string) => text,
-  useLocale: () => "en",
-  useMessages: () => (text: string) => text,
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useLocale: () => "en", useMessages: () => gt.mSource };
+});
+
+vi.mock("../../components/ProviderIcon", () => ({
+  ProviderIcon: () => null,
 }));
 
 vi.mock("../../components/ui/ScreenScrollView", () => ({
@@ -142,6 +143,7 @@ vi.mock("./SystemMonitorSection", () => ({
 }));
 vi.mock("./usageProviders", () => ({
   PROVIDER_LABEL: {},
+  PROVIDER_ORDER: [],
   useProviderColors: () => ({}),
   useUsageMixColors: () => ({}),
 }));

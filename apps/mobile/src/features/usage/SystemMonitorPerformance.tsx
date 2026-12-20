@@ -166,9 +166,9 @@ function batteryStateLabel(
   battery: NonNullable<SystemMonitorSample["battery"]>,
   gt: ReturnType<typeof useGT>,
 ): string {
-  if (!battery.charging) return gt("On battery");
+  if (!battery.charging) return gt`On battery`;
   // `charging` means external power; a charge limit holds the pack at 0 W.
-  return battery.watts === 0 ? gt("Plugged in") : gt("Charging");
+  return battery.watts === 0 ? gt`Plugged in` : gt`Charging`;
 }
 
 function diskKindLabel(disk: SystemMonitorDisk): string | null {
@@ -183,13 +183,13 @@ function adapterKindLabel(
 ): string {
   switch (kind) {
     case "wifi":
-      return gt("Wi-Fi");
+      return gt`Wi-Fi`;
     case "ethernet":
-      return gt("Ethernet");
+      return gt`Ethernet`;
     case "virtual":
-      return gt("Virtual");
+      return gt`Virtual`;
     case "other":
-      return gt("Other");
+      return gt`Other`;
   }
 }
 
@@ -208,7 +208,7 @@ function deviceSummaryCopy(
       const pct = `${Math.round(latest.cpu.total)}%`;
       const ghz = latest.cpu.mhz > 0 ? `${(latest.cpu.mhz / 1000).toFixed(2)} GHz` : null;
       const summary = ghz ? `${pct} ${ghz}` : pct;
-      const title = gt("CPU");
+      const title = gt`CPU`;
       return {
         title,
         primary: pct,
@@ -220,28 +220,20 @@ function deviceSummaryCopy(
       const pct = latest.mem.total > 0 ? Math.round((100 * latest.mem.used) / latest.mem.total) : 0;
       const usedGb = formatGigabytesCompact(latest.mem.used);
       const totalGb = formatGigabytesCompact(latest.mem.total);
-      const title = gt("Memory");
+      const title = gt`Memory`;
       const summary = `${usedGb} / ${totalGb} GB`;
       return {
         title,
         primary: `${pct}%`,
         summary,
-        accessibilityLabel: gt("{title}: {used} / {total} GB ({percent}%)", {
-          title,
-          used: usedGb,
-          total: totalGb,
-          percent: pct,
-        }),
+        accessibilityLabel: gt`${{ title }}: ${{ used: usedGb }} / ${{ total: totalGb }} GB (${{ percent: pct }}%)`,
       };
     }
     case "disk": {
       if (device.disk) {
         const volSuffix =
           device.disk.volumes.length > 0 ? ` (${device.disk.volumes.join(" ")})` : "";
-        const title = gt("Disk {index}{volumes}", {
-          index: device.diskIndex ?? 0,
-          volumes: volSuffix,
-        });
+        const title = gt`Disk ${{ index: device.diskIndex ?? 0 }}${{ volumes: volSuffix }}`;
         const kind = diskKindLabel(device.disk);
         const pct = `${Math.round(device.disk.active)}%`;
         return {
@@ -251,9 +243,9 @@ function deviceSummaryCopy(
           accessibilityLabel: kind ? `${title}: ${kind} ${pct}` : `${title}: ${pct}`,
         };
       }
-      const title = gt("Disk");
+      const title = gt`Disk`;
       const pct = `${Math.round(latest.disk.active)}%`;
-      const rw = `${formatCompactRate(latest.disk.read + latest.disk.write)}`;
+      const rw = formatCompactRate(latest.disk.read + latest.disk.write);
       return {
         title,
         primary: pct,
@@ -264,7 +256,7 @@ function deviceSummaryCopy(
     case "net": {
       const down = device.adapter ? device.adapter.down : latest.net.down;
       const up = device.adapter ? device.adapter.up : latest.net.up;
-      const title = device.adapter ? device.adapter.name : gt("Network");
+      const title = device.adapter ? device.adapter.name : gt`Network`;
       const downText = `↓ ${formatCompactRate(down)}`;
       const upText = `↑ ${formatCompactRate(up)}`;
       return {
@@ -276,7 +268,7 @@ function deviceSummaryCopy(
     }
     case "gpu": {
       const title =
-        (latest.gpus?.length ?? 0) > 1 ? gt("GPU {index}", { index: device.gpuIndex }) : gt("GPU");
+        (latest.gpus?.length ?? 0) > 1 ? gt`GPU ${{ index: device.gpuIndex }}` : gt`GPU`;
       const pct = device.gpu.util !== null ? `${Math.round(device.gpu.util)}%` : "";
       const extras = [
         device.gpu.temp !== null ? `${Math.round(device.gpu.temp)} °C` : null,
@@ -295,7 +287,7 @@ function deviceSummaryCopy(
     }
     case "battery": {
       const bat = latest.battery!;
-      const title = gt("Battery");
+      const title = gt`Battery`;
       const pct = `${Math.round(bat.percent)}%`;
       const detail =
         bat.remainingSec !== null && bat.remainingSec !== undefined && bat.remainingSec > 0
@@ -598,10 +590,7 @@ const LogicalProcessorGrid = memo(function LogicalProcessorGrid(props: {
                 key={`core-${String(coreIndex)}`}
                 className="flex-1 gap-0.5"
                 accessible
-                accessibilityLabel={gt("Logical processor {index}: {percent}%", {
-                  index: coreIndex,
-                  percent: Math.round(load),
-                })}
+                accessibilityLabel={gt`Logical processor ${{ index: coreIndex }}: ${{ percent: Math.round(load) }}%`}
               >
                 <View className="flex-row items-center justify-between px-0.5">
                   <Text className="text-[10px] tabular-nums text-foreground-muted">
@@ -756,13 +745,13 @@ export function SystemMonitorPerformance(props: {
     const windowToggle = (
       <View className="flex-row items-center gap-1 rounded-xl bg-subtle/50 p-0.5">
         <InlineToggleButton
-          label={gt("60 s")}
+          label={gt`60 s`}
           selected={windowSec === 60}
           accentColor={deviceColors.line}
           onPress={() => setWindowSec(60)}
         />
         <InlineToggleButton
-          label={gt("3 min")}
+          label={gt`3 min`}
           selected={windowSec === 180}
           accentColor={deviceColors.line}
           onPress={() => setWindowSec(180)}
@@ -773,7 +762,7 @@ export function SystemMonitorPerformance(props: {
     const timeAxisRow = (
       <View className="flex-row items-center justify-between" style={{ direction: "ltr" }}>
         <Text className="text-[11px] text-foreground-muted">
-          {windowSec === 60 ? gt("60 seconds") : gt("3 minutes")}
+          {windowSec === 60 ? gt`60 seconds` : gt`3 minutes`}
         </Text>
         <Text className="text-[11px] tabular-nums text-foreground-muted">0</Text>
       </View>
@@ -846,40 +835,40 @@ export function SystemMonitorPerformance(props: {
         }
 
         const cpuMetrics: { label: string; value: string; unit?: string }[] = [
-          { label: gt("Utilization"), value: String(Math.round(latest.cpu.total)), unit: "%" },
+          { label: gt`Utilization`, value: String(Math.round(latest.cpu.total)), unit: "%" },
         ];
         if (latest.cpu.mhz > 0) {
           cpuMetrics.push({
-            label: gt("Speed"),
+            label: gt`Speed`,
             value: (latest.cpu.mhz / 1000).toFixed(2),
             unit: "GHz",
           });
         }
         if (latest.cpu.temp !== null && latest.cpu.temp !== undefined) {
           cpuMetrics.push({
-            label: gt("Temperature"),
+            label: gt`Temperature`,
             value: String(Math.round(latest.cpu.temp)),
             unit: "°C",
           });
         }
         cpuMetrics.push({
-          label: gt("Processes"),
+          label: gt`Processes`,
           value: latest.processes.toLocaleString(),
         });
         if (latest.threads !== null && latest.threads !== undefined) {
           cpuMetrics.push({
-            label: gt("Threads"),
+            label: gt`Threads`,
             value: latest.threads.toLocaleString(),
           });
         }
         if (latest.handles !== null && latest.handles !== undefined) {
           cpuMetrics.push({
-            label: gt("Handles"),
+            label: gt`Handles`,
             value: latest.handles.toLocaleString(),
           });
         }
         cpuMetrics.push({
-          label: gt("Up time"),
+          label: gt`Up time`,
           value: formatSystemUptime(latest.uptime),
         });
 
@@ -890,49 +879,42 @@ export function SystemMonitorPerformance(props: {
           latest.static.baseMhz > 0
         ) {
           cpuSpecs.push({
-            label: gt("Base speed"),
+            label: gt`Base speed`,
             value: `${(latest.static.baseMhz / 1000).toFixed(2)} GHz`,
           });
         }
         if (latest.static.sockets !== null && latest.static.sockets !== undefined) {
-          cpuSpecs.push({ label: gt("Sockets"), value: String(latest.static.sockets) });
+          cpuSpecs.push({ label: gt`Sockets`, value: String(latest.static.sockets) });
         }
-        cpuSpecs.push({ label: gt("Cores"), value: String(latest.static.cores) });
-        cpuSpecs.push({ label: gt("Logical processors"), value: String(latest.static.threads) });
+        cpuSpecs.push({ label: gt`Cores`, value: String(latest.static.cores) });
+        cpuSpecs.push({ label: gt`Logical processors`, value: String(latest.static.threads) });
         if (latest.static.virtualization !== null && latest.static.virtualization !== undefined) {
           cpuSpecs.push({
-            label: gt("Virtualization"),
-            value: latest.static.virtualization ? gt("Enabled") : gt("Disabled"),
+            label: gt`Virtualization`,
+            value: latest.static.virtualization ? gt`Enabled` : gt`Disabled`,
           });
         }
         if (latest.static.l1 !== null && latest.static.l1 !== undefined && latest.static.l1 > 0) {
-          cpuSpecs.push({ label: gt("L1 cache"), value: formatCacheSize(latest.static.l1) });
+          cpuSpecs.push({ label: gt`L1 cache`, value: formatCacheSize(latest.static.l1) });
         }
         if (latest.static.l2 !== null && latest.static.l2 !== undefined && latest.static.l2 > 0) {
-          cpuSpecs.push({ label: gt("L2 cache"), value: formatCacheSize(latest.static.l2) });
+          cpuSpecs.push({ label: gt`L2 cache`, value: formatCacheSize(latest.static.l2) });
         }
         if (latest.static.l3 !== null && latest.static.l3 !== undefined && latest.static.l3 > 0) {
-          cpuSpecs.push({ label: gt("L3 cache"), value: formatCacheSize(latest.static.l3) });
+          cpuSpecs.push({ label: gt`L3 cache`, value: formatCacheSize(latest.static.l3) });
         }
 
         const scrubText =
           scrubbedSample && scrubAgoSeconds !== null
             ? scrubbedSample.cpu.kernel !== null && scrubbedSample.cpu.kernel !== undefined
-              ? gt("{seconds} s ago · Total {total}% · Kernel {kernel}%", {
-                  seconds: scrubAgoSeconds,
-                  total: Math.round(scrubbedSample.cpu.total),
-                  kernel: Math.round(scrubbedSample.cpu.kernel),
-                })
-              : gt("{seconds} s ago · Total {total}%", {
-                  seconds: scrubAgoSeconds,
-                  total: Math.round(scrubbedSample.cpu.total),
-                })
+              ? gt`${{ seconds: scrubAgoSeconds }} s ago · Total ${{ total: Math.round(scrubbedSample.cpu.total) }}% · Kernel ${{ kernel: Math.round(scrubbedSample.cpu.kernel) }}%`
+              : gt`${{ seconds: scrubAgoSeconds }} s ago · Total ${{ total: Math.round(scrubbedSample.cpu.total) }}%`
             : null;
 
         return (
           <View className="gap-3">
             <View className="flex-row flex-wrap items-baseline justify-between gap-2">
-              <Text className="text-xl font-t3-semibold text-foreground">{gt("CPU")}</Text>
+              <Text className="text-xl font-t3-semibold text-foreground">{gt`CPU`}</Text>
               <Text
                 className="min-w-0 shrink text-right text-xs text-foreground-muted"
                 numberOfLines={2}
@@ -944,13 +926,13 @@ export function SystemMonitorPerformance(props: {
               {latest.cpu.cores.length > 1 ? (
                 <View className="flex-row items-center gap-1 rounded-xl bg-subtle/50 p-0.5">
                   <InlineToggleButton
-                    label={gt("Overview")}
+                    label={gt`Overview`}
                     selected={cpuView === "overview"}
                     accentColor={deviceColors.line}
                     onPress={() => setCpuView("overview")}
                   />
                   <InlineToggleButton
-                    label={gt("Logical ({count})", { count: latest.cpu.cores.length })}
+                    label={gt`Logical (${{ count: latest.cpu.cores.length }})`}
                     selected={cpuView === "cores"}
                     accentColor={deviceColors.line}
                     onPress={() => setCpuView("cores")}
@@ -973,7 +955,7 @@ export function SystemMonitorPerformance(props: {
             ) : (
               <View className="gap-1.5">
                 <View className="flex-row items-center justify-between">
-                  {chartCaption(gt("% Utilization"), scrubText)}
+                  {chartCaption(gt`% Utilization`, scrubText)}
                   <Text className="text-xs tabular-nums text-foreground-muted">100%</Text>
                 </View>
                 <SystemMonitorChart
@@ -989,16 +971,14 @@ export function SystemMonitorPerformance(props: {
                   cursorTimeMs={scrubTimeMs}
                   cursorColor={palette.cursorLine}
                   onScrubTimeChange={handleScrubChange}
-                  accessibilityLabel={gt("CPU utilization chart, currently {percent}%", {
-                    percent: Math.round(latest.cpu.total),
-                  })}
+                  accessibilityLabel={gt`CPU utilization chart, currently ${{ percent: Math.round(latest.cpu.total) }}%`}
                 />
                 {timeAxisRow}
                 {hasKernel ? (
                   <ChartLegend
                     items={[
-                      { label: gt("Total"), color: deviceColors.line },
-                      { label: gt("Kernel time"), color: deviceColors.secondaryLine, dashed: true },
+                      { label: gt`Total`, color: deviceColors.line },
+                      { label: gt`Kernel time`, color: deviceColors.secondaryLine, dashed: true },
                     ]}
                   />
                 ) : null}
@@ -1044,7 +1024,7 @@ export function SystemMonitorPerformance(props: {
         const compositionSegments: CompositionSegment[] = [
           {
             id: "in-use",
-            label: gt("In use"),
+            label: gt`In use`,
             valueText: formatSystemBytes(inUseRaw),
             fraction: inUseRaw / compTotal,
             color: palette.memoryComposition.inUse,
@@ -1053,7 +1033,7 @@ export function SystemMonitorPerformance(props: {
         if (mem.compressed !== null && mem.compressed !== undefined && mem.compressed > 0) {
           compositionSegments.push({
             id: "compressed",
-            label: gt("Compressed"),
+            label: gt`Compressed`,
             valueText: formatSystemBytes(mem.compressed),
             fraction: mem.compressed / compTotal,
             color: palette.memoryComposition.compressed,
@@ -1062,7 +1042,7 @@ export function SystemMonitorPerformance(props: {
         if (cached > 0) {
           compositionSegments.push({
             id: "cached",
-            label: gt("Standby"),
+            label: gt`Standby`,
             valueText: formatSystemBytes(cached),
             fraction: cached / compTotal,
             color: palette.memoryComposition.cached,
@@ -1071,7 +1051,7 @@ export function SystemMonitorPerformance(props: {
         if (freeVal > 0) {
           compositionSegments.push({
             id: "free",
-            label: gt("Free"),
+            label: gt`Free`,
             valueText: formatSystemBytes(freeVal),
             fraction: freeVal / compTotal,
             color: palette.memoryComposition.free,
@@ -1080,7 +1060,7 @@ export function SystemMonitorPerformance(props: {
 
         const memMetrics: { label: string; value: string; unit?: string; secondary?: string }[] = [
           {
-            label: gt("In use"),
+            label: gt`In use`,
             value: formatGigabytesCompact(mem.used),
             unit: "GB",
             secondary: `${pct}%`,
@@ -1088,14 +1068,14 @@ export function SystemMonitorPerformance(props: {
         ];
         if (mem.available !== null && mem.available !== undefined) {
           memMetrics.push({
-            label: gt("Available"),
+            label: gt`Available`,
             value: formatGigabytesCompact(mem.available),
             unit: "GB",
           });
         }
         if (mem.committed !== null && mem.committed !== undefined) {
           memMetrics.push({
-            label: gt("Committed"),
+            label: gt`Committed`,
             value: formatGigabytesCompact(mem.committed),
             unit: "GB",
             ...(mem.commitLimit != null
@@ -1105,37 +1085,37 @@ export function SystemMonitorPerformance(props: {
         }
         if (mem.cached !== null && mem.cached !== undefined) {
           memMetrics.push({
-            label: gt("Cached"),
+            label: gt`Cached`,
             value: formatSystemBytes(mem.cached),
           });
         }
         if (mem.pagedPool !== null && mem.pagedPool !== undefined) {
           memMetrics.push({
-            label: gt("Paged pool"),
+            label: gt`Paged pool`,
             value: formatSystemBytes(mem.pagedPool),
           });
         }
         if (mem.nonPagedPool !== null && mem.nonPagedPool !== undefined) {
           memMetrics.push({
-            label: gt("Non-paged pool"),
+            label: gt`Non-paged pool`,
             value: formatSystemBytes(mem.nonPagedPool),
           });
         }
         if (mem.wired !== null && mem.wired !== undefined) {
           memMetrics.push({
-            label: gt("Wired"),
+            label: gt`Wired`,
             value: formatSystemBytes(mem.wired),
           });
         }
         if (mem.swapUsed !== null && mem.swapUsed !== undefined) {
           memMetrics.push({
-            label: gt("Swap used"),
+            label: gt`Swap used`,
             value: formatSystemBytes(mem.swapUsed),
           });
         }
 
         const memSpecs: SpecRowItem[] = [
-          { label: gt("Total"), value: formatSystemBytes(mem.total) },
+          { label: gt`Total`, value: formatSystemBytes(mem.total) },
         ];
         if (
           latest.static.memSpeed !== null &&
@@ -1143,7 +1123,7 @@ export function SystemMonitorPerformance(props: {
           latest.static.memSpeed > 0
         ) {
           memSpecs.push({
-            label: gt("Speed"),
+            label: gt`Speed`,
             value: `${latest.static.memSpeed} MT/s`,
           });
         }
@@ -1154,24 +1134,20 @@ export function SystemMonitorPerformance(props: {
           latest.static.memSlots !== undefined
         ) {
           memSpecs.push({
-            label: gt("Slots used"),
+            label: gt`Slots used`,
             value: `${latest.static.memSlotsUsed} / ${latest.static.memSlots}`,
           });
         }
 
         const scrubText =
           scrubbedSample && scrubAgoSeconds !== null
-            ? gt("{seconds} s ago · {used} / {total}", {
-                seconds: scrubAgoSeconds,
-                used: formatSystemBytes(scrubbedSample.mem.used),
-                total: formatSystemBytes(scrubbedSample.mem.total),
-              })
+            ? gt`${{ seconds: scrubAgoSeconds }} s ago · ${{ used: formatSystemBytes(scrubbedSample.mem.used) }} / ${{ total: formatSystemBytes(scrubbedSample.mem.total) }}`
             : null;
 
         return (
           <View className="gap-3">
             <View className="flex-row flex-wrap items-baseline justify-between gap-2">
-              <Text className="text-xl font-t3-semibold text-foreground">{gt("Memory")}</Text>
+              <Text className="text-xl font-t3-semibold text-foreground">{gt`Memory`}</Text>
               <Text className="text-xs tabular-nums text-foreground-muted">
                 {`${formatGigabytesCompact(mem.total)} GB`}
               </Text>
@@ -1180,7 +1156,7 @@ export function SystemMonitorPerformance(props: {
 
             <View className="gap-1.5">
               <View className="flex-row items-center justify-between">
-                {chartCaption(gt("Memory usage"), scrubText)}
+                {chartCaption(gt`Memory usage`, scrubText)}
                 <Text className="text-xs tabular-nums text-foreground-muted">
                   {`${formatGigabytesCompact(mem.total)} GB`}
                 </Text>
@@ -1198,22 +1174,18 @@ export function SystemMonitorPerformance(props: {
                 cursorTimeMs={scrubTimeMs}
                 cursorColor={palette.cursorLine}
                 onScrubTimeChange={handleScrubChange}
-                accessibilityLabel={gt("Memory usage chart, currently {percent}%", {
-                  percent: pct,
-                })}
+                accessibilityLabel={gt`Memory usage chart, currently ${{ percent: pct }}%`}
               />
               {timeAxisRow}
             </View>
 
             <View className="gap-1.5">
               <Text className="text-xs font-t3-medium text-foreground-muted">
-                {gt("Memory composition")}
+                {gt`Memory composition`}
               </Text>
               <AnimatedCompositionBar
                 segments={compositionSegments}
-                accessibilityLabel={gt("Memory composition bar, {percent}% in use", {
-                  percent: pct,
-                })}
+                accessibilityLabel={gt`Memory composition bar, ${{ percent: pct }}% in use`}
               />
             </View>
 
@@ -1272,13 +1244,13 @@ export function SystemMonitorPerformance(props: {
         const writeVal = disk ? disk.write : latest.disk.write;
 
         const diskMetrics: { label: string; value: string; unit?: string }[] = [
-          { label: gt("Active time"), value: String(Math.round(activeVal)), unit: "%" },
-          { label: gt("Read speed"), value: formatSystemRate(readVal) },
-          { label: gt("Write speed"), value: formatSystemRate(writeVal) },
+          { label: gt`Active time`, value: String(Math.round(activeVal)), unit: "%" },
+          { label: gt`Read speed`, value: formatSystemRate(readVal) },
+          { label: gt`Write speed`, value: formatSystemRate(writeVal) },
         ];
         if (disk && disk.latencyMs !== null) {
           diskMetrics.push({
-            label: gt("Response time"),
+            label: gt`Response time`,
             value: disk.latencyMs.toFixed(1),
             unit: "ms",
           });
@@ -1286,22 +1258,22 @@ export function SystemMonitorPerformance(props: {
 
         const diskSpecs: SpecRowItem[] = [];
         if (disk?.size !== null && disk?.size !== undefined && disk.size > 0) {
-          diskSpecs.push({ label: gt("Capacity"), value: formatSystemBytes(disk.size) });
+          diskSpecs.push({ label: gt`Capacity`, value: formatSystemBytes(disk.size) });
         }
         if (disk?.kind) {
-          diskSpecs.push({ label: gt("Type"), value: disk.kind.toUpperCase() });
+          diskSpecs.push({ label: gt`Type`, value: disk.kind.toUpperCase() });
         }
         if (disk?.bus) {
-          diskSpecs.push({ label: gt("Bus"), value: disk.bus });
+          diskSpecs.push({ label: gt`Bus`, value: disk.bus });
         }
         if (disk?.health) {
           const healthLabel =
             disk.health === "good"
-              ? gt("Healthy")
+              ? gt`Healthy`
               : disk.health === "warning"
-                ? gt("Warning")
-                : gt("Degraded");
-          diskSpecs.push({ label: gt("Health"), value: healthLabel });
+                ? gt`Warning`
+                : gt`Degraded`;
+          diskSpecs.push({ label: gt`Health`, value: healthLabel });
         }
 
         const volumes = disk
@@ -1309,11 +1281,8 @@ export function SystemMonitorPerformance(props: {
           : latest.disk.volumes;
 
         const title = disk
-          ? gt("Disk {index}{volumes}", {
-              index: selectedDevice.diskIndex ?? 0,
-              volumes: disk.volumes.length > 0 ? ` (${disk.volumes.join(" ")})` : "",
-            })
-          : gt("Disk");
+          ? gt`Disk ${{ index: selectedDevice.diskIndex ?? 0 }}${{ volumes: disk.volumes.length > 0 ? ` (${disk.volumes.join(" ")})` : "" }}`
+          : gt`Disk`;
 
         const scrubText =
           scrubbedSample && scrubAgoSeconds !== null
@@ -1322,12 +1291,7 @@ export function SystemMonitorPerformance(props: {
                 const a = sd ? sd.active : scrubbedSample.disk.active;
                 const r = sd ? sd.read : scrubbedSample.disk.read;
                 const w = sd ? sd.write : scrubbedSample.disk.write;
-                return gt("{seconds} s ago · Active {active}% · Read {read} · Write {write}", {
-                  seconds: scrubAgoSeconds,
-                  active: Math.round(a),
-                  read: formatCompactRate(r),
-                  write: formatCompactRate(w),
-                });
+                return gt`${{ seconds: scrubAgoSeconds }} s ago · Active ${{ active: Math.round(a) }}% · Read ${{ read: formatCompactRate(r) }} · Write ${{ write: formatCompactRate(w) }}`;
               })()
             : null;
 
@@ -1348,7 +1312,7 @@ export function SystemMonitorPerformance(props: {
 
             <View className="gap-1.5">
               <View className="flex-row items-center justify-between">
-                {chartCaption(gt("Active time"), scrubText)}
+                {chartCaption(gt`Active time`, scrubText)}
                 <Text className="text-xs tabular-nums text-foreground-muted">100%</Text>
               </View>
               <SystemMonitorChart
@@ -1364,15 +1328,13 @@ export function SystemMonitorPerformance(props: {
                 cursorTimeMs={scrubTimeMs}
                 cursorColor={palette.cursorLine}
                 onScrubTimeChange={handleScrubChange}
-                accessibilityLabel={gt("Disk active time chart, currently {percent}%", {
-                  percent: Math.round(activeVal),
-                })}
+                accessibilityLabel={gt`Disk active time chart, currently ${{ percent: Math.round(activeVal) }}%`}
               />
             </View>
 
             <View className="gap-1.5">
               <View className="flex-row items-center justify-between">
-                <Text className="text-xs text-foreground-muted">{gt("Disk transfer rate")}</Text>
+                <Text className="text-xs text-foreground-muted">{gt`Disk transfer rate`}</Text>
                 <Text className="text-xs tabular-nums text-foreground-muted">
                   {formatSystemRate(throughputScale)}
                 </Text>
@@ -1391,16 +1353,13 @@ export function SystemMonitorPerformance(props: {
                 cursorTimeMs={scrubTimeMs}
                 cursorColor={palette.cursorLine}
                 onScrubTimeChange={handleScrubChange}
-                accessibilityLabel={gt("Disk throughput chart, read {read}, write {write}", {
-                  read: formatCompactRate(readVal),
-                  write: formatCompactRate(writeVal),
-                })}
+                accessibilityLabel={gt`Disk throughput chart, read ${{ read: formatCompactRate(readVal) }}, write ${{ write: formatCompactRate(writeVal) }}`}
               />
               {timeAxisRow}
               <ChartLegend
                 items={[
-                  { label: gt("Read"), color: deviceColors.line },
-                  { label: gt("Write"), color: deviceColors.secondaryLine, dashed: true },
+                  { label: gt`Read`, color: deviceColors.line },
+                  { label: gt`Write`, color: deviceColors.secondaryLine, dashed: true },
                 ]}
               />
             </View>
@@ -1410,7 +1369,7 @@ export function SystemMonitorPerformance(props: {
             {volumes.length > 0 ? (
               <View className="gap-2.5 border-t border-separator pt-3">
                 <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {gt("Volumes")}
+                  {gt`Volumes`}
                 </Text>
                 {volumes.map((volume) => {
                   const usedFraction = volume.size > 0 ? 1 - volume.free / volume.size : 0;
@@ -1424,19 +1383,13 @@ export function SystemMonitorPerformance(props: {
                           {volume.label ? `${volume.name} ${volume.label}` : volume.name}
                         </Text>
                         <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
-                          {gt("{free} free of {size}", {
-                            free: formatSystemBytes(volume.free),
-                            size: formatSystemBytes(volume.size),
-                          })}
+                          {gt`${{ free: formatSystemBytes(volume.free) }} free of ${{ size: formatSystemBytes(volume.size) }}`}
                         </Text>
                       </View>
                       <AnimatedMeterBar
                         fraction={usedFraction}
                         color={deviceColors.line}
-                        accessibilityLabel={gt("{volume}: {percent}% used", {
-                          volume: volume.name,
-                          percent: Math.round(usedFraction * 100),
-                        })}
+                        accessibilityLabel={gt`${{ volume: volume.name }}: ${{ percent: Math.round(usedFraction * 100) }}% used`}
                       />
                     </View>
                   );
@@ -1482,16 +1435,16 @@ export function SystemMonitorPerformance(props: {
         const downVal = adapter ? adapter.down : latest.net.down;
         const upVal = adapter ? adapter.up : latest.net.up;
         const netMetrics = [
-          { label: gt("Receive"), value: formatSystemRate(downVal) },
-          { label: gt("Send"), value: formatSystemRate(upVal) },
+          { label: gt`Receive`, value: formatSystemRate(downVal) },
+          { label: gt`Send`, value: formatSystemRate(upVal) },
         ];
 
         const netSpecs: SpecRowItem[] = [];
         if (adapter) {
-          netSpecs.push({ label: gt("Adapter type"), value: adapterKindLabel(adapter.kind, gt) });
+          netSpecs.push({ label: gt`Adapter type`, value: adapterKindLabel(adapter.kind, gt) });
           if (adapter.linkMbps !== null && adapter.linkMbps > 0) {
             netSpecs.push({
-              label: gt("Link speed"),
+              label: gt`Link speed`,
               value:
                 adapter.linkMbps >= 1000
                   ? `${(adapter.linkMbps / 1000).toFixed(1)} Gbps`
@@ -1499,7 +1452,7 @@ export function SystemMonitorPerformance(props: {
             });
           }
           if (adapter.ipv4) {
-            netSpecs.push({ label: gt("IPv4 address"), value: adapter.ipv4 });
+            netSpecs.push({ label: gt`IPv4 address`, value: adapter.ipv4 });
           }
         }
 
@@ -1511,11 +1464,7 @@ export function SystemMonitorPerformance(props: {
                   : null;
                 const d = sa ? sa.down : scrubbedSample.net.down;
                 const u = sa ? sa.up : scrubbedSample.net.up;
-                return gt("{seconds} s ago · Down {down} · Up {up}", {
-                  seconds: scrubAgoSeconds,
-                  down: formatCompactRate(d),
-                  up: formatCompactRate(u),
-                });
+                return gt`${{ seconds: scrubAgoSeconds }} s ago · Down ${{ down: formatCompactRate(d) }} · Up ${{ up: formatCompactRate(u) }}`;
               })()
             : null;
 
@@ -1523,14 +1472,14 @@ export function SystemMonitorPerformance(props: {
           <View className="gap-3">
             <View className="flex-row flex-wrap items-baseline justify-between gap-2">
               <Text className="text-xl font-t3-semibold text-foreground">
-                {adapter ? adapter.name : gt("Network")}
+                {adapter ? adapter.name : gt`Network`}
               </Text>
               {windowToggle}
             </View>
 
             <View className="gap-1.5">
               <View className="flex-row items-center justify-between">
-                {chartCaption(gt("Throughput"), scrubText)}
+                {chartCaption(gt`Throughput`, scrubText)}
                 <Text className="text-xs tabular-nums text-foreground-muted">
                   {formatSystemRate(netScale)}
                 </Text>
@@ -1549,16 +1498,13 @@ export function SystemMonitorPerformance(props: {
                 cursorTimeMs={scrubTimeMs}
                 cursorColor={palette.cursorLine}
                 onScrubTimeChange={handleScrubChange}
-                accessibilityLabel={gt("Network throughput chart, receive {down}, send {up}", {
-                  down: formatCompactRate(downVal),
-                  up: formatCompactRate(upVal),
-                })}
+                accessibilityLabel={gt`Network throughput chart, receive ${{ down: formatCompactRate(downVal) }}, send ${{ up: formatCompactRate(upVal) }}`}
               />
               {timeAxisRow}
               <ChartLegend
                 items={[
-                  { label: gt("Receive"), color: deviceColors.line },
-                  { label: gt("Send"), color: deviceColors.secondaryLine, dashed: true },
+                  { label: gt`Receive`, color: deviceColors.line },
+                  { label: gt`Send`, color: deviceColors.secondaryLine, dashed: true },
                 ]}
               />
             </View>
@@ -1587,21 +1533,21 @@ export function SystemMonitorPerformance(props: {
           [];
         if (gpu.util !== null) {
           gpuMetrics.push({
-            label: gt("Utilization"),
+            label: gt`Utilization`,
             value: String(Math.round(gpu.util)),
             unit: "%",
           });
         }
         if (gpu.temp !== null) {
           gpuMetrics.push({
-            label: gt("Temperature"),
+            label: gt`Temperature`,
             value: String(Math.round(gpu.temp)),
             unit: "°C",
           });
         }
         if (gpu.power !== null) {
           gpuMetrics.push({
-            label: gt("Power"),
+            label: gt`Power`,
             value: gpu.power.toFixed(1),
             unit:
               gpu.powerLimit !== null && gpu.powerLimit !== undefined && gpu.powerLimit > 0
@@ -1611,14 +1557,14 @@ export function SystemMonitorPerformance(props: {
         }
         if (gpu.clockMhz !== null && gpu.clockMhz > 0) {
           gpuMetrics.push({
-            label: gt("Clock"),
+            label: gt`Clock`,
             value: String(Math.round(gpu.clockMhz)),
             unit: "MHz",
           });
         }
         if (gpu.memUtil !== null) {
           gpuMetrics.push({
-            label: gt("Memory utilization"),
+            label: gt`Memory utilization`,
             value: String(Math.round(gpu.memUtil)),
             unit: "%",
           });
@@ -1626,13 +1572,13 @@ export function SystemMonitorPerformance(props: {
 
         const gpuSpecs: SpecRowItem[] = [];
         if (gpu.driver) {
-          gpuSpecs.push({ label: gt("Driver version"), value: gpu.driver });
+          gpuSpecs.push({ label: gt`Driver version`, value: gpu.driver });
         }
         if (gpu.powerLimit !== null && gpu.powerLimit !== undefined && gpu.powerLimit > 0) {
-          gpuSpecs.push({ label: gt("Power limit"), value: `${Math.round(gpu.powerLimit)} W` });
+          gpuSpecs.push({ label: gt`Power limit`, value: `${Math.round(gpu.powerLimit)} W` });
         }
         if (gpu.memTotal !== null && gpu.memTotal > 0) {
-          gpuSpecs.push({ label: gt("Dedicated VRAM"), value: formatSystemBytes(gpu.memTotal) });
+          gpuSpecs.push({ label: gt`Dedicated VRAM`, value: formatSystemBytes(gpu.memTotal) });
         }
 
         const hasVramBar = gpu.memUsed !== null && gpu.memTotal !== null && gpu.memTotal > 0;
@@ -1645,10 +1591,7 @@ export function SystemMonitorPerformance(props: {
                   scrubbedSample.gpus?.[selectedDevice.gpuIndex] ??
                   (selectedDevice.gpuIndex === 0 ? scrubbedSample.gpu : null);
                 if (!sg || sg.util === null) return null;
-                return gt("{seconds} s ago · GPU {percent}%", {
-                  seconds: scrubAgoSeconds,
-                  percent: Math.round(sg.util),
-                });
+                return gt`${{ seconds: scrubAgoSeconds }} s ago · GPU ${{ percent: Math.round(sg.util) }}%`;
               })()
             : null;
 
@@ -1657,8 +1600,8 @@ export function SystemMonitorPerformance(props: {
             <View className="flex-row flex-wrap items-baseline justify-between gap-2">
               <Text className="text-xl font-t3-semibold text-foreground">
                 {(latest.gpus?.length ?? 0) > 1
-                  ? gt("GPU {index}", { index: selectedDevice.gpuIndex })
-                  : gt("GPU")}
+                  ? gt`GPU ${{ index: selectedDevice.gpuIndex }}`
+                  : gt`GPU`}
               </Text>
               <Text
                 className="min-w-0 shrink text-right text-xs text-foreground-muted"
@@ -1672,7 +1615,7 @@ export function SystemMonitorPerformance(props: {
             {gpu.util !== null ? (
               <View className="gap-1.5">
                 <View className="flex-row items-center justify-between">
-                  {chartCaption(gt("% Utilization"), scrubText)}
+                  {chartCaption(gt`% Utilization`, scrubText)}
                   <Text className="text-xs tabular-nums text-foreground-muted">100%</Text>
                 </View>
                 <SystemMonitorChart
@@ -1688,9 +1631,7 @@ export function SystemMonitorPerformance(props: {
                   cursorTimeMs={scrubTimeMs}
                   cursorColor={palette.cursorLine}
                   onScrubTimeChange={handleScrubChange}
-                  accessibilityLabel={gt("GPU utilization chart, currently {percent}%", {
-                    percent: Math.round(gpu.util),
-                  })}
+                  accessibilityLabel={gt`GPU utilization chart, currently ${{ percent: Math.round(gpu.util) }}%`}
                 />
                 {timeAxisRow}
               </View>
@@ -1699,7 +1640,7 @@ export function SystemMonitorPerformance(props: {
             {hasVramBar ? (
               <View className="gap-1.5">
                 <View className="flex-row items-center justify-between gap-3">
-                  <Text className="text-xs font-t3-medium text-foreground-muted">{gt("VRAM")}</Text>
+                  <Text className="text-xs font-t3-medium text-foreground-muted">{gt`VRAM`}</Text>
                   <Text className="text-xs tabular-nums text-foreground">
                     {`${formatSystemBytes(gpu.memUsed!)} / ${formatSystemBytes(gpu.memTotal!)}`}
                   </Text>
@@ -1707,9 +1648,7 @@ export function SystemMonitorPerformance(props: {
                 <AnimatedMeterBar
                   fraction={vramFraction}
                   color={deviceColors.line}
-                  accessibilityLabel={gt("VRAM usage {percent}%", {
-                    percent: Math.round(vramFraction * 100),
-                  })}
+                  accessibilityLabel={gt`VRAM usage ${{ percent: Math.round(vramFraction * 100) }}%`}
                 />
               </View>
             ) : null}
@@ -1719,7 +1658,7 @@ export function SystemMonitorPerformance(props: {
             {gpu.engines && gpu.engines.length > 0 ? (
               <View className="gap-2 border-t border-separator pt-3">
                 <Text className="text-xs font-t3-medium text-foreground-muted">
-                  {gt("Engines")}
+                  {gt`Engines`}
                 </Text>
                 {gpu.engines.map((engine) => (
                   <View key={engine.name} className="gap-1">
@@ -1735,10 +1674,7 @@ export function SystemMonitorPerformance(props: {
                       fraction={engine.util / 100}
                       color={deviceColors.line}
                       height={5}
-                      accessibilityLabel={gt("{engine}: {percent}%", {
-                        engine: engine.name,
-                        percent: Math.round(engine.util),
-                      })}
+                      accessibilityLabel={gt`${{ engine: engine.name }}: ${{ percent: Math.round(engine.util) }}%`}
                     />
                   </View>
                 ))}
@@ -1761,47 +1697,47 @@ export function SystemMonitorPerformance(props: {
         ];
 
         const batMetrics: { label: string; value: string; unit?: string }[] = [
-          { label: gt("Charge"), value: String(Math.round(bat.percent)), unit: "%" },
+          { label: gt`Charge`, value: String(Math.round(bat.percent)), unit: "%" },
           {
-            label: gt("State"),
+            label: gt`State`,
             value: batteryStateLabel(bat, gt),
           },
         ];
         if (bat.watts !== null && bat.watts !== undefined) {
           batMetrics.push({
-            label: bat.watts >= 0 ? gt("Charge rate") : gt("Discharge rate"),
+            label: bat.watts >= 0 ? gt`Charge rate` : gt`Discharge rate`,
             value: `${bat.watts >= 0 ? "+" : ""}${bat.watts.toFixed(1)}`,
             unit: "W",
           });
         }
         if (bat.remainingSec !== null && bat.remainingSec !== undefined && bat.remainingSec > 0) {
           batMetrics.push({
-            label: gt("Time remaining"),
+            label: gt`Time remaining`,
             value: formatDurationShort(bat.remainingSec),
           });
         }
 
         const batSpecs: SpecRowItem[] = [];
         if (bat.health !== null && bat.health !== undefined) {
-          batSpecs.push({ label: gt("Battery health"), value: `${Math.round(bat.health)}%` });
+          batSpecs.push({ label: gt`Battery health`, value: `${Math.round(bat.health)}%` });
         }
         if (bat.cycles !== null && bat.cycles !== undefined) {
-          batSpecs.push({ label: gt("Cycle count"), value: bat.cycles.toLocaleString() });
+          batSpecs.push({ label: gt`Cycle count`, value: bat.cycles.toLocaleString() });
         }
 
         return (
           <View className="gap-3">
             <View className="flex-row items-baseline justify-between gap-2">
-              <Text className="text-xl font-t3-semibold text-foreground">{gt("Battery")}</Text>
+              <Text className="text-xl font-t3-semibold text-foreground">{gt`Battery`}</Text>
               <Text className="text-xs text-foreground-muted">
-                {bat.charging ? gt("Plugged in") : gt("On battery")}
+                {bat.charging ? gt`Plugged in` : gt`On battery`}
               </Text>
             </View>
             <View className="flex-row items-center justify-end">{windowToggle}</View>
 
             <View className="gap-1.5">
               <View className="flex-row items-center justify-between">
-                <Text className="text-xs text-foreground-muted">{gt("Charge level")}</Text>
+                <Text className="text-xs text-foreground-muted">{gt`Charge level`}</Text>
                 <Text className="text-xs tabular-nums text-foreground-muted">100%</Text>
               </View>
               <SystemMonitorChart
@@ -1817,9 +1753,7 @@ export function SystemMonitorPerformance(props: {
                 cursorTimeMs={scrubTimeMs}
                 cursorColor={palette.cursorLine}
                 onScrubTimeChange={handleScrubChange}
-                accessibilityLabel={gt("Battery charge chart, currently {percent}%", {
-                  percent: Math.round(bat.percent),
-                })}
+                accessibilityLabel={gt`Battery charge chart, currently ${{ percent: Math.round(bat.percent) }}%`}
               />
               {timeAxisRow}
             </View>

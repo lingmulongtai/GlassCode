@@ -1,7 +1,7 @@
 import { READ_ALOUD_SPEEDS, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useSyncExternalStore } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import Animated, {
   Easing,
   FadeInDown,
@@ -17,10 +17,14 @@ import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { ANDROID_DARK_FLOATING_GLASS_SHADE, GlassSurface } from "../../components/ui/GlassSurface";
 import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { AndroidGlassDockReveal } from "../threads/AndroidGlassDockReveal";
 import { alertReadAloudError } from "./ReadAloudButton";
 import { useReadAloudSettings } from "./useReadAloudSettings";
 import { readAloudController } from "./playback";
@@ -34,6 +38,12 @@ const WAVEFORM_TIMING = { duration: 100, easing: Easing.out(Easing.quad) };
 const WAVEFORM_BAR_IDS = Array.from({ length: WAVEFORM_BAR_COUNT }, (_, index) => String(index));
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(WAVEFORM_BAR_COUNT).fill(0);
 const BAR_SHAPE = { borderRadius: 22, borderCurve: "circular", overflow: "hidden" } as const;
+const ANDROID_FLOATING_DARK_TINT = "rgba(22, 26, 38, 0.62)";
+const ANDROID_FLOATING_LIGHT_TINT = "rgba(248, 250, 255, 0.82)";
+const ANDROID_FLOATING_DARK_FALLBACK = "rgba(18, 22, 34, 0.94)";
+const ANDROID_FLOATING_LIGHT_FALLBACK = "rgba(255, 255, 255, 0.96)";
+const ANDROID_FLOATING_DARK_RIM = "rgba(255, 255, 255, 0.22)";
+const ANDROID_FLOATING_LIGHT_RIM = "rgba(0, 0, 0, 0.10)";
 
 /**
  * Controls for the reply read aloud in this thread, above its composer while it is read: its
@@ -48,11 +58,24 @@ export function ReadAloudBar(props: {
     readAloudController.getSnapshot,
   );
   const id = state.id;
-  if (
-    !id?.startsWith(`${props.environmentId}:${props.threadId}:`) ||
-    (state.status !== "loading" && state.status !== "playing" && state.status !== "paused")
-  )
+  const visible =
+    Boolean(id?.startsWith(`${props.environmentId}:${props.threadId}:`)) &&
+    (state.status === "loading" || state.status === "playing" || state.status === "paused");
+  if (Platform.OS === "android") {
+    return (
+      <AndroidGlassDockReveal visible={visible} className="shrink-0 px-3 pb-2">
+        {visible &&
+        id &&
+        (state.status === "loading" || state.status === "playing" || state.status === "paused") ? (
+          <ReadAloudBarControls id={id} status={state.status} />
+        ) : null}
+      </AndroidGlassDockReveal>
+    );
+  }
+  if (!visible || !id) return null;
+  if (state.status !== "loading" && state.status !== "playing" && state.status !== "paused") {
     return null;
+  }
   return (
     <Animated.View
       className="shrink-0 px-3 pb-2"
@@ -70,11 +93,20 @@ function ReadAloudBarControls(props: {
 }) {
   const { id, status } = props;
   const gt = useGT();
+  const isAndroid = Platform.OS === "android";
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
   const away = useSyncExternalStore(subscribeReadAloudAway, getReadAloudAway);
   const levels = useSharedValue(SILENT_LEVELS);
   const silent = useSharedValue(SILENT_LEVELS);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes Android live glass sampling when the floating read-aloud bar mounts or transitions playback state
+  useEffect(() => {
+    if (isAndroid) {
+      pulseNativeGlassBackdrop(status === "loading" ? 420 : 360);
+    }
+  }, [isAndroid, status]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the playback's loudness to the waveform's shared value, which moves the bars without re-rendering
   useEffect(() => {
     let history = SILENT_LEVELS;
@@ -93,95 +125,121 @@ function ReadAloudBarControls(props: {
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const speedLabel = gt`${{ speed: speedFormat.format(settings.speed) }}×`;
 
-  return (
-    <ComposerSurface animateLayout={false} style={BAR_SHAPE}>
-      <View
-        accessibilityRole="toolbar"
-        accessibilityLabel={gt`Read aloud`}
-        className="h-11 flex-row items-center"
-      >
-        {status === "loading" ? (
-          <View
-            accessible
-            accessibilityLabel={gt`Preparing speech`}
-            accessibilityState={{ busy: true }}
-            className="h-11 w-11 items-center justify-center"
+  const toolbar = (
+    <View
+      accessibilityRole="toolbar"
+      accessibilityLabel={gt`Read aloud`}
+      className="h-11 flex-row items-center"
+    >
+      {status === "loading" ? (
+        <View
+          accessible
+          accessibilityLabel={gt`Preparing speech`}
+          accessibilityState={{ busy: true }}
+          className="h-11 w-11 items-center justify-center"
+        >
+          <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+        </View>
+      ) : (
+        <BarButton
+          label={status === "playing" ? gt`Pause reading` : gt`Resume reading`}
+          icon={status === "playing" ? "pause.fill" : "play.fill"}
+          onPress={() => {
+            if (status === "playing") return readAloudController.pause();
+            void readAloudController.resume().then(reportError);
+          }}
+        />
+      )}
+      {/* What it is doing; the way back to the word read takes its place once scrolled away. */}
+      <View className="min-w-0 flex-1 flex-row items-center">
+        {away?.id === id ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Jump to current`}
+            className="h-11 min-w-0 shrink flex-row items-center gap-1 active:opacity-70"
+            onPress={scrollToReadAloud}
           >
-            <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-          </View>
-        ) : (
-          <BarButton
-            label={status === "playing" ? gt`Pause reading` : gt`Resume reading`}
-            icon={status === "playing" ? "pause.fill" : "play.fill"}
-            onPress={() => {
-              if (status === "playing") return readAloudController.pause();
-              void readAloudController.resume().then(reportError);
-            }}
-          />
-        )}
-        {/* What it is doing; the way back to the word read takes its place once scrolled away. */}
-        <View className="min-w-0 flex-1 flex-row items-center">
-          {away?.id === id ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Jump to current`}
-              className="h-11 min-w-0 shrink flex-row items-center gap-1 active:opacity-70"
-              onPress={scrollToReadAloud}
-            >
-              <SymbolView
-                name={away.side === "above" ? "arrow.up" : "arrow.down"}
-                size={12}
-                tintColorClassName="accent-icon"
-                type="monochrome"
-              />
-              <Text
-                className="min-w-0 shrink font-t3-medium text-sm text-foreground"
-                numberOfLines={1}
-              >
-                {gt`Jump to current`}
-              </Text>
-            </Pressable>
-          ) : (
+            <SymbolView
+              name={away.side === "above" ? "arrow.up" : "arrow.down"}
+              size={12}
+              tintColorClassName="accent-icon"
+              type="monochrome"
+            />
             <Text
               className="min-w-0 shrink font-t3-medium text-sm text-foreground"
               numberOfLines={1}
             >
-              {status === "loading"
-                ? gt`Preparing to read`
-                : status === "paused"
-                  ? gt`Paused`
-                  : gt`Reading aloud`}
+              {gt`Jump to current`}
             </Text>
-          )}
-        </View>
-        <ReadAloudWaveform levels={status === "playing" ? levels : silent} />
-        <Menu
-          accessible
-          accessibilityRole="button"
-          accessibilityLabel={gt`Playback speed: ${{ speed: speedFormat.format(settings.speed) }}×`}
-          title={gt`Playback speed`}
-          actions={READ_ALOUD_SPEEDS.map((speed) => ({
-            id: String(speed),
-            title: gt`${{ speed: speedFormat.format(speed) }}×`,
-            state: speed === settings.speed ? ("on" as const) : ("off" as const),
-          }))}
-          onPressAction={({ nativeEvent }) => changeSpeed(Number(nativeEvent.event))}
-        >
-          {/* As wide as the widest speed, so picking one never moves the waveform. */}
-          <View className="h-11 w-17 flex-row items-center justify-end gap-1">
-            <Text className="font-t3-medium text-sm tabular-nums text-foreground-secondary">
-              {speedLabel}
-            </Text>
-            <SymbolView
-              name="chevron.down"
-              size={10}
-              tintColorClassName="accent-icon-muted"
-              type="monochrome"
-            />
-          </View>
-        </Menu>
-        <BarButton label={gt`Stop reading`} icon="stop.fill" onPress={readAloudController.stop} />
+          </Pressable>
+        ) : (
+          <Text
+            className="min-w-0 shrink font-t3-medium text-sm text-foreground"
+            numberOfLines={1}
+          >
+            {status === "loading"
+              ? gt`Preparing to read`
+              : status === "paused"
+                ? gt`Paused`
+                : gt`Reading aloud`}
+          </Text>
+        )}
       </View>
+      <ReadAloudWaveform levels={status === "playing" ? levels : silent} />
+      <Menu
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={gt`Playback speed: ${{ speed: speedFormat.format(settings.speed) }}×`}
+        title={gt`Playback speed`}
+        actions={READ_ALOUD_SPEEDS.map((speed) => ({
+          id: String(speed),
+          title: gt`${{ speed: speedFormat.format(speed) }}×`,
+          state: speed === settings.speed ? ("on" as const) : ("off" as const),
+        }))}
+        onPressAction={({ nativeEvent }) => changeSpeed(Number(nativeEvent.event))}
+      >
+        {/* As wide as the widest speed, so picking one never moves the waveform. */}
+        <View className="h-11 w-17 flex-row items-center justify-end gap-1">
+          <Text className="font-t3-medium text-sm tabular-nums text-foreground-secondary">
+            {speedLabel}
+          </Text>
+          <SymbolView
+            name="chevron.down"
+            size={10}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </View>
+      </Menu>
+      <BarButton label={gt`Stop reading`} icon="stop.fill" onPress={readAloudController.stop} />
+    </View>
+  );
+
+  if (isAndroid) {
+    return (
+      <GlassSurface
+        tuningGroup="controls"
+        backdropChannel="content"
+        forceNested={false}
+        sampleSiblingScopes
+        cornerRadius={22}
+        blurRadius={18}
+        refraction={0.22}
+        tintColor={isDark ? ANDROID_FLOATING_DARK_TINT : ANDROID_FLOATING_LIGHT_TINT}
+        fallbackColor={isDark ? ANDROID_FLOATING_DARK_FALLBACK : ANDROID_FLOATING_LIGHT_FALLBACK}
+        rimColor={isDark ? ANDROID_FLOATING_DARK_RIM : ANDROID_FLOATING_LIGHT_RIM}
+        shadeColor={isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined}
+        className="bg-transparent"
+        style={BAR_SHAPE}
+      >
+        {toolbar}
+      </GlassSurface>
+    );
+  }
+
+  return (
+    <ComposerSurface animateLayout={false} style={BAR_SHAPE}>
+      {toolbar}
     </ComposerSurface>
   );
 }

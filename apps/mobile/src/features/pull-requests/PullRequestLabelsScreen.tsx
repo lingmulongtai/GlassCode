@@ -8,33 +8,40 @@ import {
   emptySelection,
   isSelected,
   changeBatches,
+  matchingPullRequestLabels,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 import type { PullRequestLabelCandidate } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useMessages, T, useGT } from "gt-react-native";
+import { useEffectEvent, useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { androidWallpaperTextShadow, PickerGlassCard } from "../../components/ui/PickerGlassCard";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { PullRequestLabelDot } from "./PullRequestLabelDot";
 import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestSearchSheet } from "./PullRequestSearchSheet";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
-import { m } from "../../i18n/messages";
 
 export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequestParams>) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const navigation = useNavigation();
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const isAndroid = Platform.OS === "android";
   const target = pullRequestTarget(route.params);
   const pr = useEnvironmentQuery(composerPullRequests.detail(target)).data;
   const canWrite = useAtomValue(
@@ -51,21 +58,19 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
     !pr || allowed
       ? null
       : !connected
-        ? gt("Reconnect to change labels.")
+        ? gt`Reconnect to change labels.`
         : !canWrite
-          ? gt("This device isn't allowed to change source control on this environment.")
+          ? gt`This device isn't allowed to change source control on this environment.`
           : pr.capabilities.labels !== true
-            ? gt("This provider doesn't support changing labels.")
-            : gt("Changing labels needs triage access on this repository.");
+            ? gt`This provider doesn't support changing labels.`
+            : gt`Changing labels needs triage access on this repository.`;
   const result = useEnvironmentQuery(composerPullRequests.labelCandidates(target));
   const setLabels = useAtomCommand(composerPullRequests.setLabels, { reportFailure: false });
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
-  const needle = query.trim().toLowerCase();
+  const searching = query.trim().length > 0;
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = (result.data?.candidates ?? []).filter((candidate) =>
-    `${candidate.name} ${candidate.description ?? ""}`.toLowerCase().includes(needle),
-  );
+  const candidates = matchingPullRequestLabels(result.data?.candidates ?? [], query);
   const latest = result.data?.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
@@ -89,11 +94,11 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           const cause = squashAtomCommandFailure(response);
           Dialog.alert(
             applied
-              ? gt("Couldn't add {labels}", { labels: names.join(", ") })
-              : gt("Couldn't remove {labels}", { labels: names.join(", ") }),
+              ? gt`Couldn't add ${{ labels: names.join(", ") }}`
+              : gt`Couldn't remove ${{ labels: names.join(", ") }}`,
             cause instanceof Error
-              ? (errorDisplayMessage(cause, m) ?? cause.message)
-              : gt("The provider refused the change."),
+              ? (errorDisplayMessage(cause, readMessages()) ?? cause.message)
+              : gt`The provider refused the change.`,
           );
         };
         const send = async (labels: ReadonlyArray<PullRequestLabelCandidate>, applied: boolean) => {
@@ -104,90 +109,149 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
       }),
     [navigation, draft, latest, setLabels, target, gt],
   );
+  const emptyContent =
+    result.isPending && !result.data ? (
+      <AppActivityIndicator className="my-8" />
+    ) : (
+      <View className="items-center gap-3">
+        <EmptyState
+          title={
+            result.error
+              ? gt`Couldn't load labels`
+              : searching
+                ? gt`No matching labels`
+                : gt`This repository has no labels`
+          }
+          detail={
+            result.error ??
+            (searching
+              ? gt`Try another name.`
+              : gt`Create labels on the provider to use them here.`)
+          }
+          variant="plain"
+        />
+        {result.error ? <Button label={gt`Retry`} onPress={result.refresh} /> : null}
+      </View>
+    );
+  const footerContent = result.data?.truncated ? (
+    <Text
+      className={
+        isAndroid ? "px-4 py-4 text-xs text-foreground-muted" : "py-4 text-xs text-foreground-muted"
+      }
+    >
+      <T>This repository has more labels than are listed here. Apply the rest on the provider.</T>
+    </Text>
+  ) : undefined;
   return (
     <PullRequestSearchSheet
-      title={gt("Labels", { $context: "pull request labels sheet title" })}
-      placeholder={gt("Search labels")}
-      closeAccessibilityLabel={gt("Close labels")}
-      clearAccessibilityLabel={gt("Clear label search")}
+      title={gt({ context: "pull request labels sheet title" })`Labels`}
+      placeholder={gt`Search labels`}
+      closeAccessibilityLabel={gt`Close labels`}
+      clearAccessibilityLabel={gt`Clear label search`}
       query={query}
       onQueryChange={setQuery}
+      glassBackdrop
     >
-      {({ paddingBottom }) => (
-        <LegendList
-          renderScrollComponent={NativeScrollView}
-          data={candidates}
-          keyExtractor={(candidate) => candidate.name}
-          extraData={{ draft, allowed, count: candidates.length }}
-          estimatedItemSize={72}
-          recycleItems
-          className="flex-1"
-          contentInsetAdjustmentBehavior="automatic"
-          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
-          ListHeaderComponent={
-            readOnlyReason ? (
+      {({ paddingBottom }) =>
+        isAndroid ? (
+          <View className="flex-1 px-4 pt-4" style={{ paddingBottom }}>
+            {readOnlyReason ? (
               <View className="pb-3">
-                <Text className="text-xs text-foreground-muted">{readOnlyReason}</Text>
+                <Text
+                  className="text-xs text-foreground-muted"
+                  style={androidWallpaperTextShadow(isDark)}
+                >
+                  {readOnlyReason}
+                </Text>
               </View>
-            ) : undefined
-          }
-          renderItem={({ item, index }) => (
-            <SelectionRow
-              title={item.name}
-              {...(item.description ? { subtitle: item.description } : {})}
-              role="checkbox"
-              // Sent when the sheet closes; a failure puts the host's answer back.
-              selected={isSelected(draft, item.name, item.isApplied)}
-              disabled={!allowed}
-              isFirst={index === 0}
-              isLast={index === candidates.length - 1}
-              leading={<PullRequestLabelDot color={pullRequestLabelColor(item.color)} />}
-              onPress={() =>
-                setDraft((current) => toggleSelection(current, item.name, item, item.isApplied))
-              }
-            />
-          )}
-          ListEmptyComponent={
-            result.isPending && !result.data ? (
-              <AppActivityIndicator className="my-8" />
+            ) : null}
+            {candidates.length === 0 ? (
+              <View className="flex-1 items-center justify-center">
+                <PickerGlassCard className="w-full items-center gap-3 px-6 py-8">
+                  {emptyContent}
+                </PickerGlassCard>
+              </View>
             ) : (
-              <View>
-                <EmptyState
-                  title={
-                    result.error
-                      ? gt("Couldn't load labels")
-                      : needle
-                        ? gt("No matching labels")
-                        : gt("This repository has no labels")
-                  }
-                  detail={
-                    result.error ??
-                    (needle
-                      ? gt("Try another name.")
-                      : gt("Create labels on the provider to use them here."))
-                  }
-                  variant="plain"
+              <PickerGlassCard className="flex-1">
+                <LegendList
+                  renderScrollComponent={NativeScrollView}
+                  data={candidates}
+                  keyExtractor={(candidate) => candidate.name}
+                  extraData={{ draft, allowed, count: candidates.length }}
+                  estimatedItemSize={72}
+                  recycleItems
+                  className="flex-1 bg-transparent"
+                  contentInsetAdjustmentBehavior="automatic"
+                  keyboardDismissMode="on-drag"
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                  renderItem={({ item, index }) => (
+                    <SelectionRow
+                      title={item.name}
+                      {...(item.description ? { subtitle: item.description } : {})}
+                      role="checkbox"
+                      transparentOnAndroid
+                      // Sent when the sheet closes; a failure puts the host's answer back.
+                      selected={isSelected(draft, item.name, item.isApplied)}
+                      disabled={!allowed}
+                      isFirst={index === 0}
+                      isLast={index === candidates.length - 1}
+                      leading={<PullRequestLabelDot color={pullRequestLabelColor(item.color)} />}
+                      onPress={() =>
+                        setDraft((current) =>
+                          toggleSelection(current, item.name, item, item.isApplied),
+                        )
+                      }
+                    />
+                  )}
+                  ListFooterComponent={footerContent}
                 />
-                {result.error ? <Button label={gt("Retry")} onPress={result.refresh} /> : null}
-              </View>
-            )
-          }
-          ListFooterComponent={
-            result.data?.truncated ? (
-              <Text className="py-4 text-xs text-foreground-muted">
-                <T>
-                  This repository has more labels than are listed here. Apply the rest on the
-                  provider.
-                </T>
-              </Text>
-            ) : undefined
-          }
-        />
-      )}
+              </PickerGlassCard>
+            )}
+          </View>
+        ) : (
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            data={candidates}
+            keyExtractor={(candidate) => candidate.name}
+            extraData={{ draft, allowed, count: candidates.length }}
+            estimatedItemSize={72}
+            recycleItems
+            className="flex-1"
+            contentInsetAdjustmentBehavior="automatic"
+            automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
+            ListHeaderComponent={
+              readOnlyReason ? (
+                <View className="pb-3">
+                  <Text className="text-xs text-foreground-muted">{readOnlyReason}</Text>
+                </View>
+              ) : undefined
+            }
+            renderItem={({ item, index }) => (
+              <SelectionRow
+                title={item.name}
+                {...(item.description ? { subtitle: item.description } : {})}
+                role="checkbox"
+                // Sent when the sheet closes; a failure puts the host's answer back.
+                selected={isSelected(draft, item.name, item.isApplied)}
+                disabled={!allowed}
+                isFirst={index === 0}
+                isLast={index === candidates.length - 1}
+                leading={<PullRequestLabelDot color={pullRequestLabelColor(item.color)} />}
+                onPress={() =>
+                  setDraft((current) => toggleSelection(current, item.name, item, item.isApplied))
+                }
+              />
+            )}
+            ListEmptyComponent={emptyContent}
+            ListFooterComponent={footerContent}
+          />
+        )
+      }
     </PullRequestSearchSheet>
   );
 }

@@ -3,6 +3,11 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  applyPullRequestFilterChange,
+  parsePullRequestQuery,
+  pullRequestMenuFilters,
+} from "@t3tools/client-runtime/pull-request-query";
+import {
   EnvironmentId,
   ProjectId,
   type PullRequestFilterOptionKind,
@@ -12,13 +17,15 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Platform } from "react-native";
+import { Platform, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { PickerGlassCard } from "../../components/ui/PickerGlassCard";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useDebouncedValue } from "../../state/queries";
+import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
   pullRequestFilterChoices,
   pullRequestLabelColors,
@@ -63,6 +70,11 @@ export function PullRequestFilterSearchScreen({
   const { kind, environmentId, environmentIds, suggestions, labelColors } = route.params;
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
+  const workspace = useWorkspaceTabs();
+  const tab = workspace?.state.tabs.pullRequests;
+  const typedQuery = !tab || tab.searchMode === "resting" ? "" : tab.query;
+  const typedFilters = parsePullRequestQuery(typedQuery).filters;
+  const menuFilters = pullRequestMenuFilters(typedFilters, controls.filters);
   const [query, setQuery] = useState("");
   const typed = query.trim().slice(0, 100);
   const sent = useDebouncedValue(typed, 250);
@@ -80,7 +92,7 @@ export function PullRequestFilterSearchScreen({
   );
   const hosted = useAtomValue(optionsFamily(key));
   const selectedLabels = controls.filters.labels?.flat() ?? [];
-  const author = controls.filters.author;
+  const author = menuFilters.author;
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
   const rows = pullRequestFilterChoices({
     selected,
@@ -103,10 +115,13 @@ export function PullRequestFilterSearchScreen({
     selected.some((held) => held.toLowerCase() === value.toLowerCase());
   const choose = (value: string) => {
     if (kind === "authors") {
-      listControls.setControls(environmentId, {
-        ...controls,
-        filters: { ...controls.filters, author: isSelected(value) ? undefined : value },
+      const update = applyPullRequestFilterChange(typedQuery, controls.filters, {
+        ...menuFilters,
+        author: isSelected(value) ? undefined : value,
       });
+      listControls.setControls(environmentId, { ...controls, filters: update.filters });
+      if (update.query !== typedQuery)
+        workspace?.dispatch({ type: "query", tab: "pullRequests", query: update.query });
       navigation.goBack();
       return;
     }
@@ -119,75 +134,129 @@ export function PullRequestFilterSearchScreen({
       },
     });
   };
-  const placeholder = kind === "labels" ? gt("Search labels") : gt("Search authors");
+  const isAndroid = Platform.OS === "android";
+  const placeholder = kind === "labels" ? gt`Search labels` : gt`Search authors`;
+  const emptyContent =
+    hosted.waiting || !settled ? (
+      <AppActivityIndicator className="my-8" />
+    ) : (
+      <EmptyState
+        title={
+          hosted.failed
+            ? gt`Couldn't search the host`
+            : kind === "labels"
+              ? gt`No matching labels`
+              : gt`No matching authors`
+        }
+        detail={
+          hosted.failed
+            ? gt`The host didn't answer. Try again in a moment.`
+            : kind === "labels"
+              ? gt`Search the labels of the repositories this list covers.`
+              : gt`Search people by name or handle on the repositories' hosts.`
+        }
+        variant="plain"
+      />
+    );
   return (
     <PullRequestSearchSheet
-      title={kind === "labels" ? gt("Filter by label") : gt("Filter by author")}
+      title={kind === "labels" ? gt`Filter by label` : gt`Filter by author`}
       placeholder={placeholder}
-      closeAccessibilityLabel={
-        kind === "labels" ? gt("Close label filter") : gt("Close author filter")
-      }
-      clearAccessibilityLabel={
-        kind === "labels" ? gt("Clear label search") : gt("Clear author search")
-      }
+      closeAccessibilityLabel={kind === "labels" ? gt`Close label filter` : gt`Close author filter`}
+      clearAccessibilityLabel={kind === "labels" ? gt`Clear label search` : gt`Clear author search`}
       query={query}
       onQueryChange={setQuery}
+      glassBackdrop
     >
-      {({ paddingBottom }) => (
-        <LegendList
-          renderScrollComponent={NativeScrollView}
-          data={rows}
-          keyExtractor={(value) => value.toLowerCase()}
-          extraData={{ selected, colors, count: rows.length }}
-          estimatedItemSize={56}
-          recycleItems
-          className="flex-1"
-          contentInsetAdjustmentBehavior="automatic"
-          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
-          renderItem={({ item, index }) => (
-            <SelectionRow
-              title={item}
-              role={kind === "labels" ? "checkbox" : "radio"}
-              selected={isSelected(item)}
-              isFirst={index === 0}
-              isLast={index === rows.length - 1}
-              leading={
-                kind === "labels" ? (
-                  <PullRequestLabelDot color={colors[item.toLowerCase()] ?? null} />
-                ) : undefined
-              }
-              onPress={() => choose(item)}
-            />
-          )}
-          ListEmptyComponent={
-            hosted.waiting || !settled ? (
-              <AppActivityIndicator className="my-8" />
+      {({ paddingBottom }) =>
+        isAndroid ? (
+          <View className="flex-1 px-4 pt-4" style={{ paddingBottom }}>
+            {rows.length === 0 ? (
+              <View className="flex-1 items-center justify-center">
+                <PickerGlassCard className="w-full items-center gap-3 px-6 py-8">
+                  {emptyContent}
+                </PickerGlassCard>
+              </View>
             ) : (
-              <EmptyState
-                title={
-                  hosted.failed
-                    ? gt("Couldn't search the host")
-                    : kind === "labels"
-                      ? gt("No matching labels")
-                      : gt("No matching authors")
+              <PickerGlassCard className="flex-1">
+                <LegendList
+                  renderScrollComponent={NativeScrollView}
+                  data={rows}
+                  keyExtractor={(value) => value.toLowerCase()}
+                  extraData={{ selected, colors, count: rows.length }}
+                  estimatedItemSize={56}
+                  recycleItems
+                  className="flex-1 bg-transparent"
+                  contentInsetAdjustmentBehavior="automatic"
+                  keyboardDismissMode="on-drag"
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                  renderItem={({ item, index }) => (
+                    <SelectionRow
+                      title={item}
+                      role={kind === "labels" ? "checkbox" : "radio"}
+                      transparentOnAndroid
+                      selected={isSelected(item)}
+                      isFirst={index === 0}
+                      isLast={index === rows.length - 1}
+                      leading={
+                        kind === "labels" ? (
+                          <PullRequestLabelDot
+                            color={
+                              Object.hasOwn(colors, item.toLowerCase())
+                                ? (colors[item.toLowerCase()] ?? null)
+                                : null
+                            }
+                          />
+                        ) : undefined
+                      }
+                      onPress={() => choose(item)}
+                    />
+                  )}
+                />
+              </PickerGlassCard>
+            )}
+          </View>
+        ) : (
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            data={rows}
+            keyExtractor={(value) => value.toLowerCase()}
+            extraData={{ selected, colors, count: rows.length }}
+            estimatedItemSize={56}
+            recycleItems
+            className="flex-1"
+            contentInsetAdjustmentBehavior="automatic"
+            automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
+            renderItem={({ item, index }) => (
+              <SelectionRow
+                title={item}
+                role={kind === "labels" ? "checkbox" : "radio"}
+                selected={isSelected(item)}
+                isFirst={index === 0}
+                isLast={index === rows.length - 1}
+                leading={
+                  kind === "labels" ? (
+                    <PullRequestLabelDot
+                      color={
+                        Object.hasOwn(colors, item.toLowerCase())
+                          ? (colors[item.toLowerCase()] ?? null)
+                          : null
+                      }
+                    />
+                  ) : undefined
                 }
-                detail={
-                  hosted.failed
-                    ? gt("The host didn't answer. Try again in a moment.")
-                    : kind === "labels"
-                      ? gt("Search the labels of the repositories this list covers.")
-                      : gt("Search people by name or handle on the repositories' hosts.")
-                }
-                variant="plain"
+                onPress={() => choose(item)}
               />
-            )
-          }
-        />
-      )}
+            )}
+            ListEmptyComponent={emptyContent}
+          />
+        )
+      }
     </PullRequestSearchSheet>
   );
 }

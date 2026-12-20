@@ -78,17 +78,17 @@ export function GitHubPinnedGroupCard({
     >
       <View className="flex-row items-center justify-between gap-2">
         <Text textRole="headline" className="font-t3-semibold text-foreground">
-          {gt("Pinned")}
+          {gt`Pinned`}
         </Text>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Edit pinned repositories")}
+          accessibilityLabel={gt`Edit pinned repositories`}
           onPress={onEditPins}
           className="active:opacity-70"
         >
           <GlassSurface cornerRadius={18} className="px-3.5 py-1.5">
             <Text textRole="footnote" className="font-t3-semibold text-foreground">
-              {gt("Edit")}
+              {gt`Edit`}
             </Text>
           </GlassSurface>
         </Pressable>
@@ -97,12 +97,12 @@ export function GitHubPinnedGroupCard({
       {pinned.length === 0 ? (
         <View className="items-start gap-2.5 py-1">
           <Text textRole="body" className="text-foreground">
-            {gt("Pin repositories to keep quick stats and links on your GitHub dashboard.")}
+            {gt`Pin repositories to keep quick stats and links on your GitHub dashboard.`}
           </Text>
           <Pressable onPress={onEditPins} className="active:opacity-70">
             <GlassSurface cornerRadius={18} className="px-4 py-2">
               <Text textRole="body" className="font-t3-semibold text-foreground">
-                {gt("Choose pinned repositories")}
+                {gt`Choose pinned repositories`}
               </Text>
             </GlassSurface>
           </Pressable>
@@ -137,7 +137,7 @@ export function GitHubPinnedGroupCard({
                         {shortRepoTitle(repo.fullName, ownerLogin)}
                       </Text>
                       <Text textRole="caption" className="font-t3-medium text-foreground">
-                        {repo.isPrivate ? gt("Private") : gt("Public")}
+                        {repo.isPrivate ? gt`Private` : gt`Public`}
                       </Text>
                       {repo.description?.trim() ? (
                         <Text
@@ -185,7 +185,7 @@ export function GitHubPinnedGroupCard({
                           className="font-t3-medium text-foreground"
                           style={{ fontVariant: ["tabular-nums"] }}
                         >
-                          {gt("{count} commits", { count: counts.commits.toLocaleString() })}
+                          {gt`${{ count: counts.commits.toLocaleString() }} commits`}
                         </Text>
                       ) : null}
                     </View>

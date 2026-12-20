@@ -6,12 +6,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { IssueDetail, IssueLabel, IssueState } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg, useMessages } from "gt-react-native";
-import { View } from "react-native";
+import { mSource, msg, useMessages } from "gt-react-native";
+import { Platform, View } from "react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { issueEnvironment } from "../../state/issues";
 import { ENVIRONMENT_REQUEST_INTERRUPTED } from "../../state/query";
 import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
@@ -70,7 +70,7 @@ export function useIssueAccess(params: IssueParams, detail: IssueDetail | null |
 
 export function issueCommandError(
   result: AsyncResult.AsyncResult<unknown, unknown>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (!AsyncResult.isFailure(result)) return null;
   if (isAtomCommandInterrupted(result)) return resolve(ENVIRONMENT_REQUEST_INTERRUPTED);
@@ -82,8 +82,15 @@ export function IssueLabelPill({ label }: { readonly label: IssueLabel }) {
   const color = pullRequestLabelColor(label.color);
   return (
     <View
-      className="max-w-full flex-row items-center gap-1.5 rounded-2xl bg-grouped-card px-3 py-1"
-      style={color ? { backgroundColor: `${color}20` } : undefined}
+      className="max-w-full flex-row items-center gap-1.5 rounded-2xl border border-transparent bg-grouped-card px-3 py-1 android:border-border-subtle android:bg-subtle"
+      style={
+        color
+          ? {
+              backgroundColor: Platform.OS === "android" ? `${color}2E` : `${color}20`,
+              borderColor: Platform.OS === "android" ? `${color}48` : undefined,
+            }
+          : undefined
+      }
     >
       {color ? (
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />

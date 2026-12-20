@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View, type TextInputInstance } from "react-native";
 
@@ -52,9 +52,9 @@ function ColumnHeader(props: ColumnHeaderProps) {
   const arrow = active ? (props.direction === "asc" ? " ↑" : " ↓") : "";
   const sortDescription = active
     ? props.direction === "asc"
-      ? gt("{column}, sorted ascending", { column: props.label })
-      : gt("{column}, sorted descending", { column: props.label })
-    : gt("Sort by {column}", { column: props.label });
+      ? gt`${{ column: props.label }}, sorted ascending`
+      : gt`${{ column: props.label }}, sorted descending`
+    : gt`Sort by ${{ column: props.label }}`;
 
   return (
     <Pressable
@@ -175,26 +175,26 @@ const ExpandedProcessDetail = memo(function ExpandedProcessDetail(props: {
   }, [trend]);
 
   const details: { readonly label: string; readonly value: string }[] = [
-    { label: gt("CPU"), value: formatProcCpu(props.cpu) },
-    { label: gt("Memory"), value: formatSystemBytes(props.mem) },
+    { label: gt`CPU`, value: formatProcCpu(props.cpu) },
+    { label: gt`Memory`, value: formatSystemBytes(props.mem) },
   ];
   if (props.count > 1) {
-    details.push({ label: gt("Instances"), value: String(props.count) });
+    details.push({ label: gt`Instances`, value: String(props.count) });
   }
   if (props.pid !== null) {
-    details.push({ label: gt("PID"), value: String(props.pid) });
+    details.push({ label: gt`PID`, value: String(props.pid) });
   }
   if (props.threads !== null) {
-    details.push({ label: gt("Threads"), value: props.threads.toLocaleString() });
+    details.push({ label: gt`Threads`, value: props.threads.toLocaleString() });
   }
   if (props.handles !== null) {
-    details.push({ label: gt("Handles"), value: props.handles.toLocaleString() });
+    details.push({ label: gt`Handles`, value: props.handles.toLocaleString() });
   }
   if (props.read !== null) {
-    details.push({ label: gt("I/O read"), value: formatSystemRate(props.read) });
+    details.push({ label: gt`I/O read`, value: formatSystemRate(props.read) });
   }
   if (props.write !== null) {
-    details.push({ label: gt("I/O write"), value: formatSystemRate(props.write) });
+    details.push({ label: gt`I/O write`, value: formatSystemRate(props.write) });
   }
 
   return (
@@ -214,7 +214,7 @@ const ExpandedProcessDetail = memo(function ExpandedProcessDetail(props: {
         <View className="flex-row gap-3">
           <View className="min-w-0 flex-1 gap-1">
             <View className="flex-row items-center justify-between">
-              <Text className="text-[11px] text-foreground-muted">{gt("CPU trend")}</Text>
+              <Text className="text-[11px] text-foreground-muted">{gt`CPU trend`}</Text>
               <Text className="text-[10px] tabular-nums text-foreground-muted">{`${cpuMax}%`}</Text>
             </View>
             <SystemMonitorChart
@@ -238,7 +238,7 @@ const ExpandedProcessDetail = memo(function ExpandedProcessDetail(props: {
           </View>
           <View className="min-w-0 flex-1 gap-1">
             <View className="flex-row items-center justify-between">
-              <Text className="text-[11px] text-foreground-muted">{gt("Memory trend")}</Text>
+              <Text className="text-[11px] text-foreground-muted">{gt`Memory trend`}</Text>
               <Text className="text-[10px] tabular-nums text-foreground-muted">
                 {formatSystemBytes(memMax)}
               </Text>
@@ -306,12 +306,16 @@ export const ProcessRow = memo(function ProcessRow(props: ProcessRowProps) {
     alpha > 0 ? { backgroundColor: `rgba(${rgb}, ${alpha})` } : undefined;
 
   const metaParts: string[] = [];
-  if (props.pid !== null) metaParts.push(gt("PID {pid}", { pid: props.pid }));
+  if (props.pid !== null) metaParts.push(gt`PID ${{ pid: props.pid }}`);
   if (props.threads !== null) {
     metaParts.push(
-      gt("{count, plural, one {{count} thread} other {{count} threads}}", {
-        count: props.threads,
-      }),
+      gt`${plural(
+        { count: props.threads },
+        {
+          one: part`${{ count: props.threads }} thread`,
+          other: part`${{ count: props.threads }} threads`,
+        },
+      )}`,
     );
   }
   const phoneMeta = metaParts.join(" · ");
@@ -321,11 +325,7 @@ export const ProcessRow = memo(function ProcessRow(props: ProcessRowProps) {
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: props.expanded }}
-        accessibilityLabel={gt("{name}, CPU {cpu}, Memory {mem}", {
-          name: props.name,
-          cpu: formatProcCpu(props.cpu),
-          mem: formatSystemBytes(props.mem),
-        })}
+        accessibilityLabel={gt`${{ name: props.name }}, CPU ${{ cpu: formatProcCpu(props.cpu) }}, Memory ${{ mem: formatSystemBytes(props.mem) }}`}
         onPress={() => props.onToggle(props.name)}
         className={cn(
           "min-h-[46px] flex-row items-center py-1.5 active:bg-subtle/60",
@@ -580,13 +580,14 @@ export function SystemMonitorProcesses(props: {
 
   const countLabel =
     query.trim().length > 0
-      ? gt("{shown} of {total} processes", {
-          shown: sortedRows.length,
-          total: props.latest.processes,
-        })
-      : gt("{count, plural, one {{count} process} other {{count} processes}}", {
-          count: props.latest.processes,
-        });
+      ? gt`${{ shown: sortedRows.length }} of ${{ total: props.latest.processes }} processes`
+      : gt`${plural(
+          { count: props.latest.processes },
+          {
+            one: part`${{ count: props.latest.processes }} process`,
+            other: part`${{ count: props.latest.processes }} processes`,
+          },
+        )}`;
 
   const visibleRows = showAllRows ? sortedRows : sortedRows.slice(0, INITIAL_PROCESS_ROWS);
 
@@ -598,9 +599,9 @@ export function SystemMonitorProcesses(props: {
           autoFocus={false}
           value={query}
           onChangeText={setQuery}
-          placeholder={gt("Search processes or PID")}
-          accessibilityLabel={gt("Search processes")}
-          clearAccessibilityLabel={gt("Clear process search")}
+          placeholder={gt`Search processes or PID`}
+          accessibilityLabel={gt`Search processes`}
+          clearAccessibilityLabel={gt`Clear process search`}
         />
       </View>
 
@@ -616,7 +617,7 @@ export function SystemMonitorProcesses(props: {
         >
           <View className="flex-row items-end pb-1">
             <ColumnHeader
-              label={gt("Name")}
+              label={gt`Name`}
               sortKey="name"
               activeSortKey={sortKey}
               direction={direction}
@@ -626,7 +627,7 @@ export function SystemMonitorProcesses(props: {
             />
             {props.wide && availability.pid ? (
               <ColumnHeader
-                label={gt("PID")}
+                label={gt`PID`}
                 sortKey="pid"
                 activeSortKey={sortKey}
                 direction={direction}
@@ -637,7 +638,7 @@ export function SystemMonitorProcesses(props: {
             ) : null}
             {props.wide && availability.threads ? (
               <ColumnHeader
-                label={gt("Threads")}
+                label={gt`Threads`}
                 sortKey="threads"
                 activeSortKey={sortKey}
                 direction={direction}
@@ -648,7 +649,7 @@ export function SystemMonitorProcesses(props: {
             ) : null}
             {props.wide && availability.handles ? (
               <ColumnHeader
-                label={gt("Handles")}
+                label={gt`Handles`}
                 sortKey="handles"
                 activeSortKey={sortKey}
                 direction={direction}
@@ -663,12 +664,12 @@ export function SystemMonitorProcesses(props: {
                   className="text-[11px] font-t3-medium text-foreground-muted"
                   numberOfLines={1}
                 >
-                  {gt("Trend")}
+                  {gt`Trend`}
                 </Text>
               </View>
             ) : null}
             <ColumnHeader
-              label={gt("CPU")}
+              label={gt`CPU`}
               total={`${Math.round(props.latest.cpu.total)}%`}
               sortKey="cpu"
               activeSortKey={sortKey}
@@ -678,7 +679,7 @@ export function SystemMonitorProcesses(props: {
               onPress={handleSort}
             />
             <ColumnHeader
-              label={gt("Memory")}
+              label={gt`Memory`}
               total={`${memPct}%`}
               sortKey="mem"
               activeSortKey={sortKey}
@@ -689,7 +690,7 @@ export function SystemMonitorProcesses(props: {
             />
             {!props.wide && availability.disk ? (
               <ColumnHeader
-                label={gt("I/O")}
+                label={gt`I/O`}
                 sortKey="disk"
                 activeSortKey={sortKey}
                 direction={direction}
@@ -700,7 +701,7 @@ export function SystemMonitorProcesses(props: {
             ) : null}
             {props.wide && availability.read ? (
               <ColumnHeader
-                label={gt("I/O read")}
+                label={gt`I/O read`}
                 sortKey="read"
                 activeSortKey={sortKey}
                 direction={direction}
@@ -711,7 +712,7 @@ export function SystemMonitorProcesses(props: {
             ) : null}
             {props.wide && availability.write ? (
               <ColumnHeader
-                label={gt("I/O write")}
+                label={gt`I/O write`}
                 sortKey="write"
                 activeSortKey={sortKey}
                 direction={direction}
@@ -725,7 +726,7 @@ export function SystemMonitorProcesses(props: {
           {sortedRows.length === 0 ? (
             <View className="border-t border-separator py-8">
               <Text className="text-center text-sm text-foreground-muted">
-                {gt("No matching processes.")}
+                {gt`No matching processes.`}
               </Text>
             </View>
           ) : (

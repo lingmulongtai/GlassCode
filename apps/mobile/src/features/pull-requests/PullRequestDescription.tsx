@@ -8,14 +8,12 @@ import {
 import { PullRequestSectionHeading } from "./PullRequestSectionHeading";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { Platform, ScrollView, View } from "react-native";
+import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
 import { pullRequestImageSource } from "./pullRequestMediaSource";
 import { markdownReferenceDefinitions, parseMarkdownDocument } from "../../lib/markdownDocument";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { cn } from "../../lib/cn";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal";
 import { isBotBadgeImage } from "./botBadgeImages";
@@ -39,13 +37,11 @@ export function PullRequestDescription(props: {
   const expanded = collapse?.expanded ?? true;
   const gt = useGT();
   const messages = useMessages();
-  const [bodyHeight, setBodyHeight] = useState(0);
+  const [bodyHeight, setBodyHeight] = useState<number>();
   const mediaContext = useContext(PullRequestMediaContext);
-  const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
-  const isDark = themeAppearance === "dark";
+  const { themeVariables: colors } = useAppearancePreferences();
   const isAndroid = Platform.OS === "android";
-  const androidCardSurface = isDark ? "#141826" : "#f6f8fc";
-  const fadeColor = isAndroid ? androidCardSurface : colors["--color-screen"];
+  const fadeColor = isAndroid ? undefined : colors["--color-screen"];
   const content = useMemo(() => {
     const document = parseMarkdownDocument(props.markdown);
     const content = pullRequestDescriptionContent(
@@ -63,21 +59,22 @@ export function PullRequestDescription(props: {
     .map((attachment) => {
       return {
         ...pullRequestImageSource(attachment.uri, mediaContext),
-        name: mediaReferenceFileName({ kind: "url", url: attachment.uri }) || gt("Image"),
+        name: mediaReferenceFileName({ kind: "url", url: attachment.uri }) || gt`Image`,
       };
     });
-  const canCollapse = collapse !== undefined && bodyHeight > COLLAPSED_HEIGHT;
-  const collapsed = canCollapse && !expanded;
+  const hasBody = props.markdown.trim() !== "";
+  const canCollapse = bodyHeight !== undefined && bodyHeight > COLLAPSED_HEIGHT;
+  const showReactions = expanded || !hasBody || (bodyHeight !== undefined && !canCollapse);
   const descriptionInner = (
     <>
       <PullRequestSectionHeading>
         <T>Description</T>
       </PullRequestSectionHeading>
-      {props.markdown.trim() ? (
+      {hasBody ? (
         <View className="overflow-hidden">
           <View
             style={{
-              height: expanded ? bodyHeight : Math.min(bodyHeight, COLLAPSED_HEIGHT),
+              height: !expanded && canCollapse ? COLLAPSED_HEIGHT : (bodyHeight ?? 0),
               overflow: "hidden",
             }}
           >
@@ -91,94 +88,24 @@ export function PullRequestDescription(props: {
               />
             </View>
           </View>
-          {collapsed ? (
-            <View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { top: undefined, height: 80, zIndex: 1 }]}
-            >
-              <Svg width="100%" height={80}>
-                <Defs>
-                  <LinearGradient
-                    id="description-fade"
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2="80"
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop offset="0" stopColor={fadeColor} stopOpacity={0} />
-                    <Stop
-                      offset={isAndroid ? "0.55" : "0.5"}
-                      stopColor={fadeColor}
-                      stopOpacity={isAndroid ? 0.72 : 0.94}
-                    />
-                    <Stop
-                      offset={isAndroid ? "0.82" : "0.72"}
-                      stopColor={fadeColor}
-                      stopOpacity={isAndroid ? 0.9 : 1}
-                    />
-                    <Stop offset="1" stopColor={fadeColor} stopOpacity={isAndroid ? 0.94 : 1} />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill="url(#description-fade)" />
-              </Svg>
-              {!isAndroid ? (
-                <View
-                  style={{
-                    position: "absolute",
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: 44,
-                    backgroundColor: fadeColor,
-                  }}
-                />
-              ) : null}
-            </View>
-          ) : null}
-          {collapse !== undefined && canCollapse ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded }}
-              accessibilityLabel={expanded ? gt("Collapse description") : gt("Expand description")}
-              onPress={() => {
-                if (expanded) collapse.onCollapse();
-                collapse.onExpandedChange(!expanded);
-              }}
-              style={
-                collapsed
-                  ? { position: "absolute", bottom: 2, left: 0, right: 0, height: 44, zIndex: 2 }
-                  : undefined
-              }
-              className="min-h-11 flex-row items-center justify-center py-2 active:opacity-70"
-            >
-              <View
-                className={cn(
-                  "flex-row items-center gap-1 rounded-full px-3.5 py-1.5",
-                  isAndroid &&
-                    (isDark
-                      ? "border border-white/15 bg-white/10"
-                      : "border border-black/10 bg-black/5"),
-                )}
-              >
-                <Text className="text-xs font-t3-medium text-foreground">
-                  {expanded ? gt("Show less") : gt("Show more")}
-                </Text>
-                <SymbolView
-                  name={expanded ? "chevron.up" : "chevron.down"}
-                  size={10}
-                  tintColorClassName="accent-foreground"
-                />
-              </View>
-            </Pressable>
-          ) : null}
         </View>
       ) : (
         <Text className="text-sm text-foreground-muted">
           <T>No description provided.</T>
         </Text>
       )}
-      {props.footer}
+      {showReactions ? props.footer : null}
+      {hasBody && collapse && canCollapse ? (
+        <PullRequestBodyToggle
+          expanded={expanded}
+          fadeColor={fadeColor}
+          accessibilityLabel={expanded ? gt`Collapse description` : gt`Expand description`}
+          onPress={() => {
+            if (expanded) collapse.onCollapse();
+            collapse.onExpandedChange(!expanded);
+          }}
+        />
+      ) : null}
     </>
   );
   return (
