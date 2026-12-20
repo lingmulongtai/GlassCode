@@ -21,6 +21,7 @@ import {
   type AuthMcpClientAccess,
   type EnvironmentId,
   type ProjectId,
+  type ServerSettingsPatch,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
@@ -75,8 +76,12 @@ import {
 } from "./stopAndMoveThread";
 import { useHandoffProject } from "./useHandoffProject";
 
-const TITLE = msg("Continue on another machine");
-const ENABLE_LINKED_ENVIRONMENTS_INPUT = { patch: { linkedEnvironmentsEnabled: true } } as const;
+const TITLE = msg`Continue on another machine`;
+// Legacy Labs-era servers still gate peer links behind linkedEnvironmentsEnabled; newer servers
+// enable linked environments unconditionally and ignore the retired field.
+const ENABLE_LINKED_ENVIRONMENTS_INPUT = {
+  patch: { linkedEnvironmentsEnabled: true } as unknown as ServerSettingsPatch,
+} as const;
 
 type HandoffTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type HandoffProgressStage = "linking" | StopAndMoveStage;
@@ -157,19 +162,17 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     outcome: Exclude<StopAndMoveOutcome<unknown>, { readonly kind: "moved" | "cancelled" }>,
   ): string => {
     if (outcome.kind === "timeout") {
-      return gt(
-        "The turn is still stopping. Wait a moment or stop it in the thread, then try again.",
-      );
+      return gt`The turn is still stopping. Wait a moment or stop it in the thread, then try again.`;
     }
     if (outcome.kind === "outbox_waiting") {
-      return gt("A message is still waiting to send from this device. Send or discard it first.");
+      return gt`A message is still waiting to send from this device. Send or discard it first.`;
     }
     if (outcome.error instanceof Error && outcome.error.message.trim().length > 0) {
       return outcome.error.message;
     }
     return outcome.stage === "stopping"
-      ? gt("Could not stop the current turn.")
-      : gt("Could not move the thread.");
+      ? gt`Could not stop the current turn.`
+      : gt`Could not move the thread.`;
   };
 
   const enableLinks = async () => {
@@ -189,15 +192,14 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       if (isAtomCommandInterrupted(result)) return;
       const failure = squashAtomCommandFailure(result);
       setError(
-        failure instanceof Error ? failure.message : gt("Could not enable Linked environments."),
+        failure instanceof Error ? failure.message : gt`Could not enable Linked environments.`,
       );
       return;
     }
-    if (result.value.linkedEnvironmentsEnabled !== true) {
+    const updated = result.value as { readonly linkedEnvironmentsEnabled?: boolean };
+    if (updated.linkedEnvironmentsEnabled === false) {
       setError(
-        gt(
-          "Could not enable Linked environments on this machine. Update T3 Code on that machine or turn it on in Settings → Labs.",
-        ),
+        gt`Could not enable Linked environments on this machine. Update T3 Code on that machine or turn it on in Settings → Labs.`,
       );
       return;
     }
@@ -329,7 +331,10 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const toLink = mayLinkPicked ? pickedLinkable : undefined;
   const chosen = pickedLinkable === undefined ? pickedOption : undefined;
   const selectedId = (toLink ?? chosen)?.environmentId;
-  const needsProject = toLink !== undefined || chosen?.projectSelectionRequired === true;
+  const needsProject =
+    toLink !== undefined
+      ? targets.data?.scratch !== true
+      : chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     { environmentId, threadId },
     selectedId,
@@ -397,7 +402,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       inFlightRef.current = false;
       setProgress(null);
       setError(
-        gt("A message is still waiting to send from this device. Send or discard it first."),
+        gt`A message is still waiting to send from this device. Send or discard it first.`,
       );
       return;
     }
@@ -432,26 +437,26 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     (needsProject && !project.projectId && !project.clone);
   const primaryActionLabel =
     progress?.stage === "linking"
-      ? gt("Linking…")
+      ? gt`Linking…`
       : progress?.stage === "stopping"
-        ? gt("Stopping current turn…")
+        ? gt`Stopping current turn…`
         : progress?.stage === "moving"
           ? activeMachineLabel
-            ? gt("Moving to {machine}…", { machine: activeMachineLabel })
-            : gt("Moving…")
+            ? gt`Moving to ${{ machine: activeMachineLabel }}…`
+            : gt`Moving…`
           : isRunning
             ? project.clone
-              ? gt("Stop, add project, and move")
+              ? gt`Stop, add project, and move`
               : toLink !== undefined
-                ? gt("Stop, link, and move")
+                ? gt`Stop, link, and move`
                 : chosen !== undefined
-                  ? gt("Stop and move to {machine}", { machine: chosen.label })
-                  : gt("Stop and move")
+                  ? gt`Stop and move to ${{ machine: chosen.label }}`
+                  : gt`Stop and move`
             : project.clone
-              ? gt("Add project and move")
+              ? gt`Add project and move`
               : toLink !== undefined
-                ? gt("Link and move")
-                : gt("Move");
+                ? gt`Link and move`
+                : gt`Move`;
 
   const handleAndroidSheetScroll =
     Platform.OS === "android" && sheetScroll !== null
@@ -481,10 +486,8 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         <View className="mt-1 mb-2 rounded-xl border border-border-subtle bg-subtle px-3.5 py-2.5">
           <Text className="text-sm text-foreground">
             {canOperateThread
-              ? gt("A turn is currently running. Stop it first to move this thread.")
-              : gt(
-                  "A turn is currently running, and this connection does not have permission to stop it.",
-                )}
+              ? gt`A turn is currently running. Stop it first to move this thread.`
+              : gt`A turn is currently running, and this connection does not have permission to stop it.`}
           </Text>
         </View>
       ) : null}
@@ -497,16 +500,12 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         <View className="gap-3 pt-4">
           <Text className="text-sm leading-normal text-foreground-muted">
             {canEnableLinks
-              ? gt(
-                  "Linked environments is turned off on this machine. Turn it on to move this thread.",
-                )
-              : gt(
-                  "Linked environments is turned off on this machine. Turn it on in Settings → Labs to move threads.",
-                )}
+              ? gt`Linked environments is turned off on this machine. Turn it on to move this thread.`
+              : gt`Linked environments is turned off on this machine. Turn it on in Settings → Labs to move threads.`}
           </Text>
           {canEnableLinks ? (
             <Button
-              label={gt("Enable Linked environments")}
+              label={gt`Enable Linked environments`}
               tone="primary"
               fullWidth
               loading={enablingLinks}
@@ -518,12 +517,12 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       ) : !linksStatus.enabled ? (
         <Text className="pt-4 text-sm text-foreground-muted">
           {!linksStatus.loaded
-            ? gt("Asking linked machines…")
-            : gt("This machine has no linked machines.")}
+            ? gt`Asking linked machines…`
+            : gt`This machine has no linked machines.`}
         </Text>
       ) : targets.data === null ? (
         <Text className="pt-4 text-sm text-foreground-muted">
-          {targets.error ?? gt("Asking linked machines…")}
+          {targets.error ?? gt`Asking linked machines…`}
         </Text>
       ) : options.length === 0 && linkable.length === 0 ? (
         <View className="gap-3 pt-4">
@@ -543,7 +542,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
           </Text>
           {canLinkFromMobile ? (
             <Button
-              label={gt("Open Environments")}
+              label={gt`Open Environments`}
               tone="secondary"
               onPress={() => {
                 close();
@@ -593,8 +592,8 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
                   <Text className="text-base font-t3-bold text-foreground" numberOfLines={1}>
                     {rowActive
                       ? progress.stage === "stopping"
-                        ? gt("Stopping current turn…")
-                        : gt("Moving to {machine}…", { machine: option.label })
+                        ? gt`Stopping current turn…`
+                        : gt`Moving to ${{ machine: option.label }}…`
                       : option.label}
                   </Text>
                   {option.reason === null ? null : (
@@ -642,13 +641,13 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
                   <Text className="text-base font-t3-bold text-foreground" numberOfLines={1}>
                     {rowActive
                       ? progress.stage === "linking"
-                        ? gt("Linking…")
+                        ? gt`Linking…`
                         : progress.stage === "stopping"
-                          ? gt("Stopping current turn…")
-                          : gt("Moving to {machine}…", { machine: machine.label })
+                          ? gt`Stopping current turn…`
+                          : gt`Moving to ${{ machine: machine.label }}…`
                       : machine.label}
                   </Text>
-                  <Text className="text-xs text-foreground-muted">{gt("Not linked yet")}</Text>
+                  <Text className="text-xs text-foreground-muted">{gt`Not linked yet`}</Text>
                 </View>
                 {selected ? (
                   <SymbolView
@@ -666,21 +665,15 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       )}
       {pickedLinkable !== undefined && !mayLinkPicked ? (
         <Text className="pt-3 text-xs text-foreground-muted">
-          {gt(
-            "This device may not create a link on {machine}. Link it from Settings on a device that can.",
-            { machine: pickedLinkable.label },
-          )}
+          {gt`This device may not create a link on ${{ machine: pickedLinkable.label }}. Link it from Settings on a device that can.`}
         </Text>
       ) : null}
       {toLink !== undefined ? (
         <View className="gap-3 pt-4">
           <Text className="text-xs text-foreground-muted">
-            {gt(
-              "This machine is not linked to {machine} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.",
-              { machine: toLink.label },
-            )}
+            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`}
           </Text>
-          <SettingsSection title={gt("What agents here may do there")}>
+          <SettingsSection title={gt`What agents here may do there`}>
             {/* A thread cannot be moved over a read-only link. */}
             {LINK_ACCESS_CHOICES.filter((choice) => choice.access !== "read-only").map(
               (choice, index) => (
@@ -704,7 +697,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       project.clone === undefined &&
       selectedId !== undefined ? (
         <Text className="pt-3 text-xs text-foreground-muted">
-          {chosen?.reason ?? gt("No project is available on this machine.")}
+          {chosen?.reason ?? gt`No project is available on this machine.`}
         </Text>
       ) : null}
       {showPrimaryAction ? (

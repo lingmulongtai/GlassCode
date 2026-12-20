@@ -1,7 +1,8 @@
-import { VOICE_RECORDING_LIMIT_SECONDS } from "@t3tools/client-runtime/voice-input";
+import type { SpeechPcm } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
-import { MAX_VOICE_RECORDING_SECONDS } from "./voicePreferences";
+
+const CHUNK_SECONDS = 300;
 
 it("never uploads a recording whose grant changed while the phone decoded it", async () => {
   let grant = 1;
@@ -27,9 +28,9 @@ it("never uploads a recording whose grant changed while the phone decoded it", a
   expect(upload).not.toHaveBeenCalled();
 });
 
-it("uploads normalized mono samples only after the recording is finished", async () => {
-  const upload = vi.fn(async (bytes: Uint8Array) => {
-    expect(Array.from(new Float32Array(Uint8Array.from(bytes).buffer))).toEqual([-1, 0.5]);
+it("uploads the decoded 16-bit samples only after the recording is finished", async () => {
+  const upload = vi.fn(async (pcm: SpeechPcm) => {
+    expect(pcm).toEqual({ s16le: new Uint8Array([0, 128, 0, 64]) });
     return "hello";
   });
   const ready = Promise.withResolvers<string>();
@@ -54,15 +55,16 @@ it.each([
   { locale: "en", parts: ["First part.", "Second part."], expected: "First part. Second part." },
   { locale: "ja", parts: ["最初の文。", "次の文。"], expected: "最初の文。次の文。" },
 ])(
-  "chunks recordings longer than five minutes into balanced uploads ($locale)",
+  "chunks recordings longer than five minutes into balanced PCM16 uploads ($locale)",
   async ({ locale, parts, expected }) => {
-    const chunkSamples = 16_000 * VOICE_RECORDING_LIMIT_SECONDS;
+    const chunkSamples = 16_000 * CHUNK_SECONDS;
     const totalSamples = chunkSamples + 16_000 * 60;
     const bytes = new Uint8Array(totalSamples * 2);
     const uploadedSizes: number[] = [];
     let call = 0;
-    const upload = vi.fn(async (body: Uint8Array) => {
-      uploadedSizes.push(body.byteLength);
+    const upload = vi.fn(async (pcm: SpeechPcm) => {
+      expect("s16le" in pcm).toBe(true);
+      uploadedSizes.push("s16le" in pcm ? pcm.s16le.byteLength : pcm.byteLength);
       return parts[call++]!;
     });
     const options = { signal: new AbortController().signal };
@@ -75,24 +77,27 @@ it.each([
 
     await expect(recording.transcribe("file:///long.m4a", options)).resolves.toBe(expected);
     expect(upload).toHaveBeenCalledTimes(2);
-    expect(uploadedSizes.every((size) => size <= chunkSamples * 4)).toBe(true);
-    expect(uploadedSizes.reduce((sum, size) => sum + size, 0)).toBe(totalSamples * 4);
+    expect(uploadedSizes.every((size) => size <= chunkSamples * 2 && size % 2 === 0)).toBe(true);
+    expect(uploadedSizes.reduce((sum, size) => sum + size, 0)).toBe(totalSamples * 2);
   },
 );
 
-it("rejects recordings longer than the maximum ceiling plus padding", async () => {
-  const maxSamples = 16_000 * MAX_VOICE_RECORDING_SECONDS;
-  const oversized = new Uint8Array((maxSamples + 16_000 + 1) * 2);
+it("rejects empty or odd-byte decoded PCM recordings", async () => {
   const upload = vi.fn(async () => "hello");
   const options = { signal: new AbortController().signal };
+  let bytes = new Uint8Array(0);
   const recording = await createEnvironmentTranscriber({
     canSend: () => true,
     prepare: async () => "en",
-    decode: async () => oversized,
+    decode: async () => bytes,
     upload,
   }).prepare(options);
 
-  await expect(recording.transcribe("file:///too-long.m4a", options)).rejects.toThrow(
+  await expect(recording.transcribe("file:///empty.m4a", options)).rejects.toThrow(
+    "This recording couldn’t be read. Try recording again.",
+  );
+  bytes = new Uint8Array([0, 1, 2]);
+  await expect(recording.transcribe("file:///odd.m4a", options)).rejects.toThrow(
     "This recording couldn’t be read. Try recording again.",
   );
   expect(upload).not.toHaveBeenCalled();

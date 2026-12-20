@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-import type { PendingUserInput } from "../../lib/threadActivity";
+import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 
 const harness = vi.hoisted(() => ({
   navigate: [] as Array<[string, object | undefined]>,
@@ -36,10 +36,23 @@ vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: Children) => <span>{children}</span>,
 }));
+vi.mock("../../components/ui/Chip", () => ({ Chip: () => null }));
+vi.mock("../../components/ui/useControlTheme", () => ({
+  useControlTheme: () => ({ colorScheme: "dark" }),
+}));
 vi.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
 vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
 vi.mock("../../components/ui/GlassSurface", () => ({
   GlassSurface: ({ children }: Children) => <div>{children}</div>,
+}));
+vi.mock("../../components/ui/ListSection", () => ({
+  ListSection: ({ children }: Children) => <div>{children}</div>,
+}));
+vi.mock("../../state/atom-registry", () => ({
+  appAtomRegistry: { get: () => null },
+}));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: { configValueAtom: () => null },
 }));
 vi.mock("./QuestionAttachments", () => ({ QuestionAttachments: () => null }));
 vi.mock("../files/FileMarkdownPreview", () => ({

@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   MessageId,
   OrchestrationDispatchCommandError,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -463,6 +464,23 @@ describe("thread outbox", () => {
         serverConfig: { maxFileUploadBytes: 1024 * 1024 },
       }),
     ).toEqual({ step: "send" });
+    expect(
+      resolveThreadOutboxDispatchStep({
+        deliveryAction: "send",
+        fileAttachments: [{ name: "dataset.zip", sizeBytes: 100 * 1024 * 1024 }],
+        serverConfig: { maxFileUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES },
+        directRoute: true,
+      }),
+    ).toEqual({ step: "send" });
+    const relayedOversized = resolveThreadOutboxDispatchStep({
+      deliveryAction: "send",
+      fileAttachments: [{ name: "dataset.zip", sizeBytes: 100 * 1024 * 1024 }],
+      serverConfig: { maxFileUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES },
+      directRoute: false,
+    });
+    expect(relayedOversized.step === "restore" && relayedOversized.reason(mSource)).toBe(
+      "'dataset.zip' exceeds the 50 MB attachment limit.",
+    );
   });
 
   it("only removes a missing-thread message after shell synchronization is live", () => {

@@ -1,3 +1,4 @@
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -31,6 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { type M, getMessages, msg, select } from "gt-react-native";
@@ -674,7 +676,9 @@ const preserveUploadedAttachmentsForEditor = Effect.fn(
 
 const deliveryInputsAtom = Atom.make((get) => {
   const connectedEnvironments = get(workspaceConnections.environmentsAtom);
+  const serverConfigs = get(environmentServerConfigsAtom);
   const operableEnvironments = new Set<EnvironmentId>();
+  const directUploadEnvironments = new Set<EnvironmentId>();
   for (const { environmentId } of connectedEnvironments) {
     if (
       sessionHasScope(
@@ -684,6 +688,17 @@ const deliveryInputsAtom = Atom.make((get) => {
     ) {
       operableEnvironments.add(environmentId);
     }
+    const preparedConnection = Option.getOrNull(
+      get(environmentSession.preparedConnectionValueAtom(environmentId)),
+    );
+    if (
+      isDirectUploadConnection(
+        preparedConnection,
+        serverConfigs.get(environmentId)?.environment.capabilities.fileAttachments?.tailscalePeer,
+      )
+    ) {
+      directUploadEnvironments.add(environmentId);
+    }
   }
   return {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
@@ -691,9 +706,10 @@ const deliveryInputsAtom = Atom.make((get) => {
     shellStatuses: get(threadOutboxShellStatusesAtom),
     threads: get(environmentThreadShells.threadShellsAtom),
     projects: get(environmentProjects.projectsAtom),
-    serverConfigs: get(environmentServerConfigsAtom),
+    serverConfigs,
     connectedEnvironments,
     operableEnvironments,
+    directUploadEnvironments,
   };
 }).pipe(Atom.withLabel("mobile:thread-outbox:delivery-inputs"));
 
@@ -1294,6 +1310,7 @@ export function createThreadOutboxDelivery(): {
       serverConfigs,
       connectedEnvironments,
       operableEnvironments,
+      directUploadEnvironments,
     } = inputs;
     const nextQueuedMessage = queuedMessages[0];
     if (!nextQueuedMessage) {
@@ -1413,6 +1430,7 @@ export function createThreadOutboxDelivery(): {
               serverConfig.environment.capabilities.fileAttachments?.maxUploadBytes,
           }
         : null,
+      directRoute: directUploadEnvironments.has(nextQueuedMessage.environmentId),
     });
     if (dispatchStep.step === "wait") {
       return { _tag: "Wait" };

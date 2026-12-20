@@ -34,7 +34,7 @@ export function DraftThreadHeader(props: {
 function ScratchDraftThreadHeader() {
   const gt = useGT();
   const goBack = useWorkspaceBackNavigation();
-  return <AppBar title={gt("New chat")} subtitle="" onBackToList={goBack} hideBottomBorder />;
+  return <AppBar title={gt`New chat`} subtitle="" onBackToList={goBack} hideBottomBorder />;
 }
 
 function ProjectDraftThreadHeader(props: {
@@ -66,13 +66,14 @@ function ProjectDraftThreadHeader(props: {
     });
   };
   const requiresThread = () =>
-    Dialog.alert(gt("Available after the first message"), gt("This action needs a saved thread."));
+    Dialog.alert(gt`Available after the first message`, gt`This action needs a saved thread.`);
   return (
     <ThreadHeader
       draft
-      title={gt("New thread")}
+      title={gt`New thread`}
       subtitle=""
       hasThreadCwd={props.cwd !== null}
+      cwd={props.cwd}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}
       gitControls={{
@@ -99,7 +100,7 @@ function ProjectDraftThreadHeader(props: {
           if (!canWriteGit || !props.cwd) return;
           const result = await pull({ environmentId, input: { cwd: props.cwd } });
           if (AsyncResult.isFailure(result))
-            Dialog.alert(gt("Could not pull"), String(Cause.squash(result.cause)));
+            Dialog.alert(gt`Could not pull`, String(Cause.squash(result.cause)));
         },
         onRunAction: async (input) => {
           if (!canWriteGit || !props.cwd) return null;
@@ -109,7 +110,7 @@ function ProjectDraftThreadHeader(props: {
             actionId: uuidv4(),
           });
           if (AsyncResult.isFailure(result)) {
-            Dialog.alert(gt("Git action failed"), String(Cause.squash(result.cause)));
+            Dialog.alert(gt`Git action failed`, String(Cause.squash(result.cause)));
             return null;
           }
           return result.value;

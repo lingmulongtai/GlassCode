@@ -1,4 +1,4 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -14,9 +14,28 @@ export type VoiceComposerPresentation = {
 
 export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
+  resolve?: MessageResolver,
+  rawAudio?: boolean,
+): VoiceComposerPresentation;
+export function resolveVoiceComposerPresentation(
+  state: VoiceInputState,
   elapsedSeconds: number,
-  resolve: MessageResolver = m,
+  resolve?: MessageResolver,
+): VoiceComposerPresentation;
+export function resolveVoiceComposerPresentation(
+  state: VoiceInputState,
+  elapsedOrResolve?: number | MessageResolver,
+  resolveOrRawAudio?: MessageResolver | boolean,
 ): VoiceComposerPresentation {
+  const hasElapsed = typeof elapsedOrResolve === "number";
+  const elapsedSeconds = hasElapsed ? elapsedOrResolve : undefined;
+  const resolve: MessageResolver = hasElapsed
+    ? typeof resolveOrRawAudio === "function"
+      ? resolveOrRawAudio
+      : m
+    : (elapsedOrResolve ?? m);
+  const rawAudio = !hasElapsed && resolveOrRawAudio === true;
+
   switch (state.phase) {
     case "idle":
       return {
@@ -42,21 +61,24 @@ export function resolveVoiceComposerPresentation(
         trailingAction: "confirm",
         showsSend: false,
         statusKind: "active",
-        statusLabel: resolve(msg("Preparing", { $context: "voice input status" })),
+        statusLabel: resolve(msg({ context: "voice input status" })`Preparing`),
         confirmationEnabled: false,
       };
     case "recording": {
-      const seconds = Math.max(0, Math.floor(elapsedSeconds));
+      const statusLabel =
+        elapsedSeconds !== undefined
+          ? (() => {
+              const seconds = Math.max(0, Math.floor(elapsedSeconds));
+              const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+              return resolve(msg`Recording ${{ time }}`);
+            })()
+          : resolve(msg({ context: "voice input status" })`Recording`);
       return {
         leadingAction: "cancel",
         trailingAction: "confirm",
         showsSend: false,
         statusKind: "active",
-        statusLabel: resolve(
-          msg("Recording {time}", {
-            time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
-          }),
-        ),
+        statusLabel,
         confirmationEnabled: true,
       };
     }
@@ -67,11 +89,26 @@ export function resolveVoiceComposerPresentation(
         trailingAction: "mic",
         showsSend: true,
         statusKind: null,
-        statusLabel:
-          state.phase === "post-processing"
+        statusLabel: rawAudio
+          ? resolve(msg("Saving…"))
+          : state.phase === "post-processing"
             ? resolve(msg("Cleaning up…"))
-            : resolve(msg("Transcribing", { $context: "voice input status" })),
+            : resolve(msg({ context: "voice input status" })`Transcribing`),
         confirmationEnabled: false,
       };
   }
+}
+
+/**
+ * A send tapped during dictation waits for the transcript to reach the draft. Any other way out
+ * of dictation (cancel, failure, no speech, a stale draft) drops it so the old draft never sends.
+ */
+export function resolvePendingDictationSend(input: {
+  readonly phase: VoiceInputPhase;
+  readonly committed: boolean;
+  readonly sameOwner: boolean;
+}): "wait" | "send" | "clear" {
+  if (!input.sameOwner || input.phase === "error") return "clear";
+  if (input.phase !== "idle") return "wait";
+  return input.committed ? "send" : "clear";
 }

@@ -89,12 +89,21 @@ function AndroidComposerPopoverSurface(props: {
   readonly sessionId: number;
   readonly frame: AnchorFrame;
   readonly reduceMotion: boolean;
+  readonly passthrough?: boolean;
   readonly onTargetHeightChange: (height: number) => void;
   readonly onCloseComplete: (sessionId: number) => void;
   readonly children: ReactNode;
 }) {
-  const { phase, sessionId, frame, reduceMotion, onTargetHeightChange, onCloseComplete, children } =
-    props;
+  const {
+    phase,
+    sessionId,
+    frame,
+    reduceMotion,
+    passthrough,
+    onTargetHeightChange,
+    onCloseComplete,
+    children,
+  } = props;
 
   const [measuredContentHeight, setMeasuredContentHeight] = useState<number | null>(null);
   const measuredHeightRef = useRef<number | null>(null);
@@ -494,7 +503,7 @@ function AndroidComposerPopoverSurface(props: {
   return (
     <Animated.View
       collapsable={false}
-      pointerEvents={phase === "closing" ? "none" : "auto"}
+      pointerEvents={phase === "closing" || passthrough ? "none" : "auto"}
       style={[styles.morphClip, panelAnimatedStyle]}
     >
       <AnimatedGlassSurface
@@ -538,6 +547,8 @@ function AndroidComposerPopoverSurface(props: {
 export function ComposerPopoverAnchor(props: {
   readonly visible?: boolean;
   readonly children: ReactNode;
+  /** For content that is not interactive: touches around and on it reach what is underneath. */
+  readonly passthrough?: boolean;
 }) {
   const visible = props.visible !== false;
   const host = useComposerPopoverHost();
@@ -623,6 +634,7 @@ export function ComposerPopoverAnchor(props: {
         sessionId={activeSessionId}
         frame={frame}
         reduceMotion={reduceMotion}
+        passthrough={props.passthrough}
         onTargetHeightChange={handleTargetHeightChange}
         onCloseComplete={finishClose}
       >
@@ -645,7 +657,14 @@ export function ComposerPopoverAnchor(props: {
     if (activePhase === "closed" || renderedChildren == null) {
       return null;
     }
-    return <View className="absolute inset-x-0 bottom-full z-10 mb-2">{renderedChildren}</View>;
+    return (
+      <View
+        pointerEvents={props.passthrough ? "none" : undefined}
+        className="absolute inset-x-0 bottom-full z-10 mb-2"
+      >
+        {renderedChildren}
+      </View>
+    );
   }
 
   return (

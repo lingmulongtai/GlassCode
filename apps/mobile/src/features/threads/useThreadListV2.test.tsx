@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { RegistryContext } from "@effect/atom-react";

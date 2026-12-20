@@ -31,7 +31,7 @@ import {
   canMarkLatestRunUnread,
   type MobileThreadActionMenuState,
 } from "./threadActionMenu";
-import { resolveThreadListV2SnoozeMenuSelection } from "./threadListV2";
+import { resolveThreadListSnoozeMenuSelection } from "./threadList";
 import type { ThreadMoveDestination } from "./threadOrder";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { useCanShareWithGuest } from "./useCanShareWithGuest";
@@ -266,7 +266,7 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
             m,
           );
           void copyThreadReference(target).then((didCopy) => {
-            if (!didCopy) Dialog.alert(target.failureTitle, gt("Try copying this thread again."));
+            if (!didCopy) Dialog.alert(target.failureTitle, gt`Try copying this thread again.`);
           });
           return;
         }
@@ -298,18 +298,21 @@ export function useThreadActionMenu(options: UseThreadActionMenuOptions): {
           setCustomSnoozeOpen(true);
           return;
         default: {
-          const snoozeSelection = resolveThreadListV2SnoozeMenuSelection({
-            event: eventId,
-            displayedPresets: snoozePresets,
-            now: new Date(),
-            presets: snoozePresetSettings,
-          });
+          const snoozeSelection = resolveThreadListSnoozeMenuSelection(
+            {
+              event: eventId,
+              displayedPresets: snoozePresets,
+              now: new Date(),
+              presets: snoozePresetSettings,
+            },
+            m,
+          );
           if (snoozeSelection._tag === "selected") {
             onSnoozeThread(thread, snoozeSelection.preset.snoozedUntil);
           } else if (snoozeSelection._tag === "expired") {
             Dialog.alert(
-              gt("Could not snooze thread"),
-              gt("That snooze time has passed. Choose another time."),
+              gt`Could not snooze thread`,
+              gt`That snooze time has passed. Choose another time.`,
             );
           }
         }

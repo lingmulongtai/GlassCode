@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isVoiceInputCapturing } from "@t3tools/client-runtime/voice-input";
+import { isVoiceInputCapturing, resolveVoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
@@ -60,7 +60,11 @@ import {
   useAppearancePreferences,
 } from "../settings/appearance/AppearancePreferencesProvider";
 import { VOICE_LIQUID_GLOW_COLORS, computeVoiceGlowLevel } from "../threads/effortEnergy";
-import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationControl";
+import {
+  CompactVoiceWaveform,
+  ComposerDictationError,
+  DictationElapsedTime,
+} from "./ComposerDictationControl";
 import { LiveTranscriptTicker } from "./LiveTranscriptTicker";
 import {
   computeVoiceFloatAuxiliaryBottom,
@@ -212,6 +216,7 @@ function selectEdgePillState(snapshot: VoiceInputSnapshot) {
     state: snapshot.state,
     label: snapshot.label,
     canSend: snapshot.canSend,
+    rawAudio: snapshot.rawAudio === true,
     finishAction: snapshot.finishAction,
     hasTicker:
       hasUnfocusedCapture &&
@@ -230,6 +235,7 @@ function areEdgePillStatesEqual(left: EdgePillState, right: EdgePillState) {
     left.state === right.state &&
     left.label === right.label &&
     left.canSend === right.canSend &&
+    left.rawAudio === right.rawAudio &&
     left.finishAction === right.finishAction &&
     left.hasTicker === right.hasTicker &&
     left.job === right.job &&
@@ -697,6 +703,7 @@ function VoiceFloatingOverlay(props: {
           isDark={isDark}
           isVoiceAvailable={isVoiceAvailable}
           isCapturing={props.isCapturing}
+          onOpenDraft={() => session.openResultDraft(props.result!.ownerKey)}
           onSend={() => void session.sendResult(props.result!.ownerKey)}
           onResume={() => void session.resumeFromResult(props.result!.ownerKey)}
           onDismiss={() => session.dismissResult(props.result!.ownerKey)}
@@ -773,17 +780,17 @@ function AutoStopWarningPrompt(props: {
         className="text-xs font-t3-medium text-foreground tabular-nums"
         numberOfLines={1}
       >
-        {gt("Stopping in {seconds}s", { seconds: props.secondsRemaining })}
+        {gt`Stopping in ${{ seconds: props.secondsRemaining }}s`}
       </Text>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Keep going")}
+        accessibilityLabel={gt`Keep going`}
         hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
         className="min-h-[32px] justify-center rounded-full bg-primary px-3 py-1 active:opacity-80"
         onPress={props.onExtend}
       >
         <Text className="text-xs font-t3-semibold text-primary-foreground" numberOfLines={1}>
-          {gt("Keep going")}
+          {gt`Keep going`}
         </Text>
       </Pressable>
     </>
@@ -840,22 +847,22 @@ function AutoStopNoticeBanner(props: {
         className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
         numberOfLines={2}
       >
-        {gt("Voice input stopped after {minutes} min", { minutes: props.minutes })}
+        {gt`Voice input stopped after ${{ minutes: props.minutes }} min`}
       </Text>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Continue dictating")}
+        accessibilityLabel={gt`Continue dictating`}
         hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
         className="min-h-[36px] justify-center rounded-full bg-primary px-3 py-1.5 active:opacity-80"
         onPress={props.onContinue}
       >
         <Text className="text-xs font-t3-semibold text-primary-foreground" numberOfLines={1}>
-          {gt("Continue dictating")}
+          {gt`Continue dictating`}
         </Text>
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Dismiss")}
+        accessibilityLabel={gt`Dismiss`}
         className="size-[44px] items-center justify-center active:opacity-70"
         onPress={props.onDismiss}
       >
@@ -926,16 +933,16 @@ function BackgroundVoiceJobChip(props: {
   const isSent = job.phase === "sent";
   const isWaiting = job.phase === "waiting";
   const statusText = isError
-    ? (job.error ?? gt("Could not transcribe this recording."))
+    ? (job.error ?? gt`Could not transcribe this recording.`)
     : isCleaningUp
-      ? gt("Cleaning up…")
+      ? gt`Cleaning up…`
       : isSending
-        ? gt("Sending…")
+        ? gt`Sending…`
         : isSent
-          ? gt("Sent")
+          ? gt`Sent`
           : isWaiting
-            ? gt("Pending", { $context: "message not yet sent" })
-            : gt("Transcribing…");
+            ? gt({ context: "message not yet sent" })`Pending`
+            : gt`Transcribing…`;
   const destinationLabel = job.label?.trim() || null;
   const isDismissible = isError || isSent || isWaiting;
 
@@ -998,26 +1005,26 @@ function BackgroundVoiceJobChip(props: {
       {isCleaningUp ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Skip transcript cleanup")}
+          accessibilityLabel={gt`Skip transcript cleanup`}
           hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
           className="min-h-[28px] shrink-0 justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
           onPress={props.onSkipCleanup}
         >
           <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
-            {gt("Skip")}
+            {gt`Skip`}
           </Text>
         </Pressable>
       ) : null}
       {isError ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Retry dictation")}
+          accessibilityLabel={gt`Retry dictation`}
           hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
           className="min-h-[28px] shrink-0 justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
           onPress={props.onRetry}
         >
           <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
-            {gt("Retry")}
+            {gt`Retry`}
           </Text>
         </Pressable>
       ) : null}
@@ -1026,10 +1033,10 @@ function BackgroundVoiceJobChip(props: {
           accessibilityRole="button"
           accessibilityLabel={
             isError
-              ? gt("Dismiss voice input error")
+              ? gt`Dismiss voice input error`
               : isDismissible
-                ? gt("Dismiss")
-                : gt("Cancel dictation")
+                ? gt`Dismiss`
+                : gt`Cancel dictation`
           }
           hitSlop={6}
           className="size-[32px] shrink-0 items-center justify-center active:opacity-70"
@@ -1093,6 +1100,7 @@ function VoiceResultPill(props: {
   readonly isDark: boolean;
   readonly isVoiceAvailable: boolean;
   readonly isCapturing: boolean;
+  readonly onOpenDraft: () => void;
   readonly onSend: () => void;
   readonly onResume: () => void;
   readonly onDismiss: () => void;
@@ -1102,7 +1110,7 @@ function VoiceResultPill(props: {
   const isAndroid = Platform.OS === "android";
   const { result } = props;
   const fallbackLabel =
-    result.label ?? gt("Draft", { $context: "noun, the draft being dictated into" });
+    result.label ?? gt({ context: "noun, the draft being dictated into" })`Draft`;
   const normalizedPreview = (result.insertedText || result.draftText).replace(/\s+/g, " ").trim();
   const previewText = normalizedPreview.length > 0 ? normalizedPreview : fallbackLabel;
   const showSubtitleLabel =
@@ -1113,7 +1121,7 @@ function VoiceResultPill(props: {
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Dismiss")}
+        accessibilityLabel={gt`Dismiss`}
         className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
         onPress={props.onDismiss}
       >
@@ -1124,7 +1132,12 @@ function VoiceResultPill(props: {
           type="monochrome"
         />
       </Pressable>
-      <View className="min-w-0 flex-1 justify-center py-1 pr-1">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={previewText}
+        className="min-w-0 flex-1 justify-center py-1 pr-1 active:opacity-70"
+        onPress={props.onOpenDraft}
+      >
         <Text
           className="text-xs font-t3-medium text-foreground"
           numberOfLines={1}
@@ -1150,10 +1163,10 @@ function VoiceResultPill(props: {
             {result.label}
           </Text>
         ) : null}
-      </View>
+      </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Resume dictation")}
+        accessibilityLabel={gt`Resume dictation`}
         accessibilityState={{ disabled: resumeDisabled }}
         disabled={resumeDisabled}
         className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
@@ -1168,7 +1181,7 @@ function VoiceResultPill(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
-            result.sending ? gt("Sending") : gt("Send", { $context: "verb, sends the message" })
+            result.sending ? gt`Sending` : gt({ context: "verb, sends the message" })`Send`
           }
           accessibilityState={{ busy: result.sending, disabled: result.sending }}
           disabled={result.sending}
@@ -1266,10 +1279,10 @@ function SendConfirmationBody(props: {
 
   const statusText =
     props.status.phase === "sent"
-      ? gt("Sent")
+      ? gt`Sent`
       : props.status.phase === "waiting"
-        ? gt("Pending", { $context: "message not yet sent" })
-        : gt("Sending…");
+        ? gt({ context: "message not yet sent" })`Pending`
+        : gt`Sending…`;
   const destinationLabel = props.status.label?.trim() || null;
   const announcement =
     destinationLabel !== null ? `${statusText}, ${destinationLabel}` : statusText;
@@ -1280,7 +1293,7 @@ function SendConfirmationBody(props: {
       accessible
       accessibilityRole={dismissible ? "button" : "text"}
       accessibilityLabel={announcement}
-      accessibilityHint={dismissible ? gt("Dismiss") : undefined}
+      accessibilityHint={dismissible ? gt`Dismiss` : undefined}
       accessibilityLiveRegion="polite"
       disabled={!dismissible}
       className="min-w-0 flex-1 flex-row items-center gap-2 px-2 active:opacity-80"
@@ -1351,10 +1364,10 @@ function EdgeJobPillBody(props: {
   const isError = job.phase === "error";
   const isCleaningUp = job.phase === "post-processing";
   const statusText = isError
-    ? (job.error ?? gt("Could not transcribe this recording."))
+    ? (job.error ?? gt`Could not transcribe this recording.`)
     : isCleaningUp
-      ? gt("Cleaning up…")
-      : gt("Transcribing…");
+      ? gt`Cleaning up…`
+      : gt`Transcribing…`;
   const destinationLabel = job.label?.trim() || null;
 
   return (
@@ -1366,9 +1379,7 @@ function EdgeJobPillBody(props: {
         {props.expanded ? (
           <>
             <Pressable
-              accessibilityLabel={
-                isError ? gt("Dismiss voice input error") : gt("Cancel dictation")
-              }
+              accessibilityLabel={isError ? gt`Dismiss voice input error` : gt`Cancel dictation`}
               accessibilityRole="button"
               hitSlop={{ top: 4, bottom: 4 }}
               className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
@@ -1402,7 +1413,7 @@ function EdgeJobPillBody(props: {
             destinationLabel !== null ? `${statusText}, ${destinationLabel}` : statusText
           }
           accessibilityHint={
-            props.expanded ? gt("Hides dictation controls") : gt("Shows dictation controls")
+            props.expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
           }
           accessibilityRole="button"
           className="min-w-0 flex-1 justify-center self-stretch px-1 active:opacity-70"
@@ -1440,31 +1451,31 @@ function EdgeJobPillBody(props: {
         {isCleaningUp ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Skip transcript cleanup")}
+            accessibilityLabel={gt`Skip transcript cleanup`}
             hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
             className="min-h-[30px] justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
             onPress={props.onSkipCleanup}
           >
             <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
-              {gt("Skip")}
+              {gt`Skip`}
             </Text>
           </Pressable>
         ) : isError ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Retry dictation")}
+            accessibilityLabel={gt`Retry dictation`}
             hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
             className="min-h-[30px] justify-center rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
             onPress={props.onRetry}
           >
             <Text className="text-xs font-t3-semibold text-foreground" numberOfLines={1}>
-              {gt("Retry")}
+              {gt`Retry`}
             </Text>
           </Pressable>
         ) : null}
         {!props.expanded ? (
           <Pressable
-            accessibilityLabel={isError ? gt("Dismiss voice input error") : gt("Cancel dictation")}
+            accessibilityLabel={isError ? gt`Dismiss voice input error` : gt`Cancel dictation`}
             accessibilityRole="button"
             hitSlop={{ top: 4, bottom: 4 }}
             className="h-[44px] w-[30px] shrink-0 items-center justify-center active:opacity-70"
@@ -1533,6 +1544,7 @@ function EdgeDictationPill(props: {
   const isJobMode = activeJob !== null && activeSendStatus === null;
   const phase = pill.state.phase;
   const hasTicker = pill.mode === "capture" && pill.hasTicker;
+  const canSendCapture = pill.canSend && !pill.rawAudio;
   const isWide = expanded || hasTicker || isJobMode || activeSendStatus !== null;
 
   const availableWidth = computeVoiceFloatAvailableWidth({
@@ -1565,7 +1577,7 @@ function EdgeDictationPill(props: {
   const visibility = resolveVoiceFloatControlVisibility({
     width: effectiveDisplayWidth,
     expanded,
-    canSend: pill.canSend,
+    canSend: canSendCapture,
     hasTicker,
   });
 
@@ -1964,10 +1976,38 @@ function EdgeDictationPill(props: {
 
   const gt = useGT();
   const resolveMessage = useMessages();
-  const presentation = resolveVoiceComposerPresentation(pill.state, 0, resolveMessage);
+  const resolvedState = resolveVoiceInputState(pill.state, resolveMessage);
+  const presentation = resolveVoiceComposerPresentation(
+    resolvedState,
+    resolveMessage,
+    pill.rawAudio,
+  );
   const isCaptureError = pill.mode === "capture" && phase === "error";
-  const openSettings = isCaptureError && pill.state.errorAction === "settings";
-  const label = pill.label ?? gt("Draft", { $context: "noun, the draft being dictated into" });
+  const openSettings = isCaptureError && resolvedState.errorAction === "settings";
+  const canRetry = !pill.rawAudio && isAvailable;
+  const label = pill.label ?? gt({ context: "noun, the draft being dictated into" })`Draft`;
+
+  const cancel = () => {
+    session.dismissAutoStopNotice();
+    session.cancel();
+  };
+
+  if (isCaptureError && resolvedState.errorCode === "no-speech") {
+    return (
+      <View
+        pointerEvents="none"
+        className="absolute inset-x-4 items-center"
+        style={{ bottom: props.absoluteBottom }}
+      >
+        <ComposerDictationError
+          floating
+          error={resolvedState.error}
+          code={resolvedState.errorCode}
+          onDismiss={cancel}
+        />
+      </View>
+    );
+  }
 
   const toggleSide = () => {
     const nextSide = resolveVoiceFloatArrowTarget(side);
@@ -2034,12 +2074,7 @@ function EdgeDictationPill(props: {
     }
   };
 
-  const cancel = () => {
-    session.dismissAutoStopNotice();
-    session.cancel();
-  };
-
-  const sideMoveLabel = side === "right" ? gt("Move to left side") : gt("Move to right side");
+  const sideMoveLabel = side === "right" ? gt`Move to left side` : gt`Move to right side`;
   const sideMoveIcon = side === "right" ? "arrow.left" : "arrow.right";
   const contentAnchorStyle = side === "right" ? ({ right: 0 } as const) : ({ left: 0 } as const);
   const collapsedBodyWidth = Math.max(0, COLLAPSED_WIDTH - VOICE_FLOAT_GRIP_WIDTH);
@@ -2068,7 +2103,7 @@ function EdgeDictationPill(props: {
         collapsable={false}
         accessible
         accessibilityRole="adjustable"
-        accessibilityLabel={gt("Resize or move dictation window")}
+        accessibilityLabel={gt`Resize or move dictation window`}
         accessibilityValue={{
           min: Math.round(minWidth),
           max: Math.round(availableWidth),
@@ -2077,8 +2112,8 @@ function EdgeDictationPill(props: {
         accessibilityActions={[
           { name: "increment" },
           { name: "decrement" },
-          { name: "moveUp", label: gt("Move up") },
-          { name: "moveDown", label: gt("Move down") },
+          { name: "moveUp", label: gt`Move up` },
+          { name: "moveDown", label: gt`Move down` },
           { name: "switchSide", label: sideMoveLabel },
         ]}
         onAccessibilityAction={handleGripAccessibilityAction}
@@ -2138,9 +2173,7 @@ function EdgeDictationPill(props: {
         <LiveDictationTranscriptTicker
           maxHeight={maxTickerHeight}
           accessibilityLabel={label}
-          accessibilityHint={
-            expanded ? gt("Hides dictation controls") : gt("Shows dictation controls")
-          }
+          accessibilityHint={expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`}
           onPress={() => setExpanded(!expanded)}
         />
         <View className="h-[40px] flex-row items-center justify-between px-0.5">
@@ -2148,7 +2181,7 @@ function EdgeDictationPill(props: {
             {expanded ? (
               <>
                 <Pressable
-                  accessibilityLabel={gt("Cancel dictation")}
+                  accessibilityLabel={gt`Cancel dictation`}
                   accessibilityRole="button"
                   hitSlop={{ top: 4, bottom: 4 }}
                   className="h-[40px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
@@ -2168,7 +2201,7 @@ function EdgeDictationPill(props: {
               <Pressable
                 accessibilityLabel={label}
                 accessibilityHint={
-                  expanded ? gt("Hides dictation controls") : gt("Shows dictation controls")
+                  expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
                 }
                 accessibilityRole="button"
                 className="h-[40px] flex-row items-center gap-1.5 pl-1 pr-1 active:opacity-70"
@@ -2188,7 +2221,7 @@ function EdgeDictationPill(props: {
               <Pressable
                 accessibilityLabel={label}
                 accessibilityHint={
-                  expanded ? gt("Hides dictation controls") : gt("Shows dictation controls")
+                  expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
                 }
                 accessibilityRole="button"
                 className="h-[40px] justify-center px-1.5 active:opacity-70"
@@ -2200,7 +2233,7 @@ function EdgeDictationPill(props: {
             {expanded ? (
               <View className="shrink-0 flex-row items-center">
                 <Pressable
-                  accessibilityLabel={gt("Finish dictation")}
+                  accessibilityLabel={gt`Finish dictation`}
                   accessibilityRole="button"
                   hitSlop={{ top: 4, bottom: 4 }}
                   className="h-[40px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
@@ -2209,7 +2242,7 @@ function EdgeDictationPill(props: {
                   <View
                     className={cn(
                       "size-[28px] items-center justify-center rounded-full",
-                      pill.canSend ? "bg-subtle" : "bg-primary",
+                      canSendCapture ? "bg-subtle" : "bg-primary",
                     )}
                   >
                     <SymbolView
@@ -2217,15 +2250,15 @@ function EdgeDictationPill(props: {
                       size={13}
                       weight="semibold"
                       tintColorClassName={
-                        pill.canSend ? "accent-foreground" : "accent-primary-foreground"
+                        canSendCapture ? "accent-foreground" : "accent-primary-foreground"
                       }
                       type="monochrome"
                     />
                   </View>
                 </Pressable>
-                {pill.canSend ? (
+                {canSendCapture ? (
                   <Pressable
-                    accessibilityLabel={gt("Finish and send")}
+                    accessibilityLabel={gt`Finish and send`}
                     accessibilityRole="button"
                     hitSlop={{ top: 4, bottom: 4 }}
                     className="h-[40px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
@@ -2256,11 +2289,8 @@ function EdgeDictationPill(props: {
           style={[contentAnchorStyle, { width: collapsedBodyWidth }, collapsedStyle]}
         >
           <Pressable
-            accessibilityLabel={gt("{status}, dictating into {destination}", {
-              status: presentation.statusLabel,
-              destination: label,
-            })}
-            accessibilityHint={gt("Shows dictation controls")}
+            accessibilityLabel={gt`${{ status: presentation.statusLabel }}, dictating into ${{ destination: label }}`}
+            accessibilityHint={gt`Shows dictation controls`}
             accessibilityRole="button"
             className="flex-1 flex-row items-center justify-center gap-1 pr-1 active:opacity-70"
             hitSlop={{ top: 4, bottom: 4 }}
@@ -2296,7 +2326,7 @@ function EdgeDictationPill(props: {
               <>
                 <Pressable
                   accessibilityLabel={
-                    isCaptureError ? gt("Dismiss voice input error") : gt("Cancel dictation")
+                    isCaptureError ? gt`Dismiss voice input error` : gt`Cancel dictation`
                   }
                   accessibilityRole="button"
                   hitSlop={{ top: 4, bottom: 4 }}
@@ -2319,11 +2349,11 @@ function EdgeDictationPill(props: {
               <Pressable
                 accessibilityLabel={isCaptureError ? (presentation.statusLabel ?? label) : label}
                 accessibilityHint={
-                  expanded ? gt("Hides dictation controls") : gt("Shows dictation controls")
+                  expanded ? gt`Hides dictation controls` : gt`Shows dictation controls`
                 }
                 accessibilityRole="button"
                 className="min-w-0 flex-1 justify-center self-stretch px-1 active:opacity-70"
-                onPress={() => setExpanded(!expanded)}
+                onPress={() => (isCaptureError ? session.openDraft() : setExpanded(!expanded))}
               >
                 <Text
                   className={cn(
@@ -2350,7 +2380,7 @@ function EdgeDictationPill(props: {
               {expanded ? (
                 <View className="shrink-0 flex-row items-center">
                   <Pressable
-                    accessibilityLabel={gt("Finish dictation")}
+                    accessibilityLabel={gt`Finish dictation`}
                     accessibilityRole="button"
                     hitSlop={{ top: 4, bottom: 4 }}
                     className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
@@ -2359,7 +2389,7 @@ function EdgeDictationPill(props: {
                     <View
                       className={cn(
                         "size-[28px] items-center justify-center rounded-full",
-                        pill.canSend ? "bg-subtle" : "bg-primary",
+                        canSendCapture ? "bg-subtle" : "bg-primary",
                       )}
                     >
                       <SymbolView
@@ -2367,15 +2397,15 @@ function EdgeDictationPill(props: {
                         size={13}
                         weight="semibold"
                         tintColorClassName={
-                          pill.canSend ? "accent-foreground" : "accent-primary-foreground"
+                          canSendCapture ? "accent-foreground" : "accent-primary-foreground"
                         }
                         type="monochrome"
                       />
                     </View>
                   </Pressable>
-                  {pill.canSend ? (
+                  {canSendCapture ? (
                     <Pressable
-                      accessibilityLabel={gt("Finish and send")}
+                      accessibilityLabel={gt`Finish and send`}
                       accessibilityRole="button"
                       hitSlop={{ top: 4, bottom: 4 }}
                       className="h-[44px] w-[34px] shrink-0 items-center justify-center active:opacity-70"
@@ -2395,10 +2425,14 @@ function EdgeDictationPill(props: {
               ) : null}
             </View>
           ) : isCaptureError ? (
-            isAvailable ? (
+            canRetry || openSettings ? (
               <Pressable
                 accessibilityLabel={
-                  openSettings ? gt("Open microphone settings") : gt("Retry dictation")
+                  openSettings
+                    ? gt`Open microphone settings`
+                    : pill.rawAudio
+                      ? gt`Retry`
+                      : gt`Retry dictation`
                 }
                 accessibilityRole="button"
                 className="h-[44px] w-[36px] shrink-0 items-center justify-center active:opacity-70"
@@ -2418,7 +2452,7 @@ function EdgeDictationPill(props: {
             <View
               accessibilityLabel={
                 pill.finishAction === "send"
-                  ? gt("Transcribing and sending")
+                  ? gt`Transcribing and sending`
                   : (presentation.statusLabel ?? undefined)
               }
               className="h-[44px] w-[36px] shrink-0 items-center justify-center"

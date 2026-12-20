@@ -1,10 +1,12 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import {
-  clampFileAttachmentUploadBytes,
+  directFileAttachmentUploadBytes,
   formatAttachmentSize,
 } from "@t3tools/client-runtime/state/attachments";
+import * as Option from "effect/Option";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -21,6 +23,7 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { canSaveToDownloads } from "../../lib/saveFileToDownloads";
 import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
+import { usePreparedConnection } from "../../state/session";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -271,6 +274,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         : gt`Attachment`;
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
+  const preparedConnection = usePreparedConnection(environmentId);
+  const directUploadRoute = isDirectUploadConnection(
+    Option.getOrNull(preparedConnection),
+    capabilities?.fileAttachments?.tailscalePeer,
+  );
 
   if (document.kind === "archive" && isZipFile(params) && !document.error) {
     const threadDraftKey =
@@ -291,7 +299,10 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           draftKey={threadDraftKey ?? draftKey}
           maxAttachmentBytes={
             capabilities?.attachmentUploads && capabilities.fileAttachments
-              ? clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
+              ? directFileAttachmentUploadBytes(
+                  capabilities.fileAttachments.maxUploadBytes,
+                  directUploadRoute,
+                )
               : undefined
           }
           onSave={() => void (directDownloadSupported ? saveToDownloads() : share())}

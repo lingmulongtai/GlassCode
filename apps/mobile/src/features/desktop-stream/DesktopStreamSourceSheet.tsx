@@ -57,7 +57,7 @@ function SourceRow(props: {
   const resolution = formatSourceResolution(props.source);
   const subtitle =
     props.source.kind === "display"
-      ? [props.source.isPrimary ? gt("Primary") : null, resolution || null]
+      ? [props.source.isPrimary ? gt`Primary` : null, resolution || null]
           .filter(Boolean)
           .join(" · ")
       : [props.source.appName || null, resolution || null].filter(Boolean).join(" · ");
@@ -158,7 +158,7 @@ function SourceRow(props: {
                   className="font-t3-medium text-[10px]"
                   style={{ color: props.isDark ? "#fdba74" : "#c2410c" }}
                 >
-                  {gt("Blender")}
+                  {gt`Blender`}
                 </AppText>
               </View>
             ) : null}
@@ -182,7 +182,7 @@ function SourceRow(props: {
 
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Open {title} full screen", { title: props.source.title })}
+        accessibilityLabel={gt`Open ${{ title: props.source.title }} full screen`}
         onPress={() => {
           void Haptics.selectionAsync();
           props.onSelectFullscreen();
@@ -304,7 +304,7 @@ function DesktopStreamSourceSheetContent(props: {
       if (result._tag === "Failure") {
         if (isAtomCommandInterrupted(result)) return;
         const err = squashAtomCommandFailure(result);
-        setError(errorDisplayMessage(err, messages) ?? gt("Could not list displays and windows."));
+        setError(errorDisplayMessage(err, messages) ?? gt`Could not list displays and windows.`);
         return;
       }
       setData(result.value);
@@ -359,7 +359,7 @@ function DesktopStreamSourceSheetContent(props: {
   const parsecCardBorder = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.11)";
 
   return (
-    <Sheet title={gt("PC Screen & Windows")} onClose={() => desktopFloatStore.closeSourceSheet()}>
+    <Sheet title={gt`PC Screen & Windows`} onClose={() => desktopFloatStore.closeSourceSheet()}>
       <ScrollView
         nestedScrollEnabled
         contentInsetAdjustmentBehavior="automatic"
@@ -373,12 +373,12 @@ function DesktopStreamSourceSheetContent(props: {
         <View className="flex-row items-center justify-between gap-3">
           <AppText className="min-w-0 flex-1 text-xs text-foreground-muted">
             {props.snapshot.mode === "full"
-              ? gt("Tap a display or window to switch live view.")
-              : gt("Tap to watch in a small window, or expand full screen.")}
+              ? gt`Tap a display or window to switch live view.`
+              : gt`Tap to watch in a small window, or expand full screen.`}
           </AppText>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Refresh displays and windows")}
+            accessibilityLabel={gt`Refresh displays and windows`}
             disabled={loading}
             onPress={handleRefresh}
             hitSlop={8}
@@ -394,19 +394,17 @@ function DesktopStreamSourceSheetContent(props: {
               tintColorClassName="accent-foreground"
               type="monochrome"
             />
-            <AppText className="font-t3-medium text-xs text-foreground">{gt("Refresh")}</AppText>
+            <AppText className="font-t3-medium text-xs text-foreground">{gt`Refresh`}</AppText>
           </Pressable>
         </View>
 
         {capabilities && !capabilities.supported ? (
           <NoticeBanner
             tone="warning"
-            title={gt("Live screen capture unavailable")}
+            title={gt`Live screen capture unavailable`}
             body={
               capabilities.reason ??
-              gt(
-                "This host does not support built-in desktop streaming. You can still launch Parsec below.",
-              )
+              gt`This host does not support built-in desktop streaming. You can still launch Parsec below.`
             }
             isDark={isDark}
           />
@@ -415,10 +413,8 @@ function DesktopStreamSourceSheetContent(props: {
         {capabilities?.screenRecordingPermission === "denied" ? (
           <NoticeBanner
             tone="warning"
-            title={gt("Screen Recording permission required")}
-            body={gt(
-              "Grant Screen Recording permission in macOS System Settings → Privacy & Security → Screen & System Audio Recording, then tap Refresh, or open Parsec below.",
-            )}
+            title={gt`Screen Recording permission required`}
+            body={gt`Grant Screen Recording permission in macOS System Settings → Privacy & Security → Screen & System Audio Recording, then tap Refresh, or open Parsec below.`}
             isDark={isDark}
           />
         ) : null}
@@ -426,10 +422,8 @@ function DesktopStreamSourceSheetContent(props: {
         {capabilities?.accessibilityPermission === "denied" ? (
           <NoticeBanner
             tone="info"
-            title={gt("View-only mode until Accessibility is granted")}
-            body={gt(
-              "Enable Accessibility in macOS System Settings → Privacy & Security → Accessibility to control mouse and keyboard from mobile.",
-            )}
+            title={gt`View-only mode until Accessibility is granted`}
+            body={gt`Enable Accessibility in macOS System Settings → Privacy & Security → Accessibility to control mouse and keyboard from mobile.`}
             isDark={isDark}
           />
         ) : null}
@@ -439,7 +433,7 @@ function DesktopStreamSourceSheetContent(props: {
             <View className="flex-row items-center justify-center gap-2 py-2">
               <AppActivityIndicator size="small" colorClassName="accent-icon" />
               <AppText className="text-xs text-foreground-muted">
-                {gt("Scanning displays and windows…")}
+                {gt`Scanning displays and windows…`}
               </AppText>
             </View>
             {[0, 1, 2].map((index) => (
@@ -462,14 +456,14 @@ function DesktopStreamSourceSheetContent(props: {
             }}
           >
             <AppText className="text-center text-sm text-foreground-muted">{error}</AppText>
-            <Button label={gt("Try again")} tone="secondary" onPress={handleRefresh} />
+            <Button label={gt`Try again`} tone="secondary" onPress={handleRefresh} />
           </View>
         ) : (
           <>
             {displays.length > 0 ? (
               <View className="gap-2">
                 <AppText className="px-1 font-t3-semibold text-xs uppercase tracking-wider text-foreground-muted">
-                  {gt("Displays")}
+                  {gt`Displays`}
                 </AppText>
                 {displays.map((source) => (
                   <SourceRow
@@ -487,7 +481,7 @@ function DesktopStreamSourceSheetContent(props: {
             {windows.length > 0 ? (
               <View className="gap-2">
                 <AppText className="px-1 font-t3-semibold text-xs uppercase tracking-wider text-foreground-muted">
-                  {gt("Windows")}
+                  {gt`Windows`}
                 </AppText>
                 {windows.map((source) => (
                   <SourceRow
@@ -513,7 +507,7 @@ function DesktopStreamSourceSheetContent(props: {
                 }}
               >
                 <AppText className="text-center text-sm text-foreground-muted">
-                  {gt("No active displays or windows found.")}
+                  {gt`No active displays or windows found.`}
                 </AppText>
               </View>
             ) : null}
@@ -523,7 +517,7 @@ function DesktopStreamSourceSheetContent(props: {
         {/* Prominent Parsec Hybrid launcher footer */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Open in Parsec")}
+          accessibilityLabel={gt`Open in Parsec`}
           onPress={handleOpenParsec}
           style={({ pressed }) => ({
             flexDirection: "row",
@@ -556,12 +550,12 @@ function DesktopStreamSourceSheetContent(props: {
           </View>
           <View className="min-w-0 flex-1 gap-0.5">
             <AppText className="font-t3-semibold text-sm text-foreground">
-              {gt("Open in Parsec")}
+              {gt`Open in Parsec`}
             </AppText>
             <AppText numberOfLines={1} className="text-xs text-foreground-muted">
               {parsecInfo?.installed
-                ? gt("Parsec ready on {host}", { host: parsecInfo.hostName })
-                : gt("Low-latency full desktop via Parsec")}
+                ? gt`Parsec ready on ${{ host: parsecInfo.hostName }}`
+                : gt`Low-latency full desktop via Parsec`}
             </AppText>
           </View>
           <SymbolView

@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  clampFileAttachmentUploadBytes,
+  directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import {
@@ -130,6 +130,7 @@ export function selectIncomingShareAttachments(
   input: {
     readonly attachments: ReadonlyArray<DraftComposerAttachment>;
     readonly maxFileAttachmentBytes: number | null;
+    readonly directRoute?: boolean;
   },
   m: M = mSource,
 ): {
@@ -152,7 +153,10 @@ export function selectIncomingShareAttachments(
       );
       continue;
     }
-    const maxFileAttachmentBytes = clampFileAttachmentUploadBytes(input.maxFileAttachmentBytes);
+    const maxFileAttachmentBytes = directFileAttachmentUploadBytes(
+      input.maxFileAttachmentBytes,
+      input.directRoute === true,
+    );
     if (attachment.sizeBytes > maxFileAttachmentBytes) {
       warnings.push(fileAttachmentTooLargeMessage(attachment.name, maxFileAttachmentBytes, m));
       continue;
@@ -173,6 +177,7 @@ export function selectIncomingShareAttachmentsForServer(
         };
       };
     } | null;
+    readonly directRoute?: boolean;
   },
   m: M = mSource,
 ):
@@ -194,6 +199,7 @@ export function selectIncomingShareAttachmentsForServer(
       {
         attachments: input.attachments,
         maxFileAttachmentBytes,
+        directRoute: input.directRoute,
       },
       m,
     ),

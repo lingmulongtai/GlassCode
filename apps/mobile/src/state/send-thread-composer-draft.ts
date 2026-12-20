@@ -1,3 +1,4 @@
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { compactionBlocksSteering } from "@t3tools/client-runtime/state/composer-dispatch";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -23,6 +24,7 @@ import {
 } from "@t3tools/contracts";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
@@ -48,7 +50,7 @@ import {
 } from "./pending-thread-creation";
 import { mobilePreferencesAtom } from "./preferences";
 import { getQueuedRunEdit } from "./queued-run-edit";
-import { readEnvironmentScope } from "./session";
+import { environmentSession, readEnvironmentScope } from "./session";
 import {
   dispatchThreadDraftToOutbox,
   fullHistoryThreadKeysAtom,
@@ -151,6 +153,12 @@ export async function sendThreadComposerDraft(input: {
   const text = draft.text.trim();
   const attachments = draft.attachments;
   const serverConfig = environmentRuntime?.serverConfig ?? null;
+  const directRoute = isDirectUploadConnection(
+    Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(input.environmentId)),
+    ),
+    serverConfig?.environment.capabilities.fileAttachments?.tailscalePeer,
+  );
 
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
     {
@@ -158,6 +166,7 @@ export async function sendThreadComposerDraft(input: {
       attachments,
       connected,
       serverConfig,
+      directRoute,
       states: appAtomRegistry.get(composerAttachmentUploadsAtom),
     },
     resolve,

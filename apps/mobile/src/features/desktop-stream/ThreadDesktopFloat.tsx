@@ -165,14 +165,14 @@ function OpenDesktopStream({
             {error}
           </AppText>
           <View className="items-center">
-            <Button label={gt("Retry")} tone="secondary" onPress={refresh} />
+            <Button label={gt`Retry`} tone="secondary" onPress={refresh} />
           </View>
         </>
       ) : (
         <>
           <AppActivityIndicator color="#ffffff" />
           <AppText className="text-sm text-foreground-muted">
-            {gt("Connecting to PC screen…")}
+            {gt`Connecting to PC screen…`}
           </AppText>
         </>
       )}
@@ -636,17 +636,17 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
               accessible={mode === "pip"}
               accessibilityLabel={
                 mode === "pip"
-                  ? gt("{source}, small window", { source: activeSource.title })
+                  ? gt`${{ source: activeSource.title }}, small window`
                   : undefined
               }
               accessibilityActions={
                 mode === "pip"
                   ? [
-                      { name: "maximize", label: gt("Show PC screen full screen") },
-                      { name: "minimize", label: gt("Minimize to edge") },
-                      { name: "close", label: gt("Close PC screen") },
-                      { name: "larger", label: gt("Make small window larger") },
-                      { name: "smaller", label: gt("Make small window smaller") },
+                      { name: "maximize", label: gt`Show PC screen full screen` },
+                      { name: "minimize", label: gt`Minimize to edge` },
+                      { name: "close", label: gt`Close PC screen` },
+                      { name: "larger", label: gt`Make small window larger` },
+                      { name: "smaller", label: gt`Make small window smaller` },
                     ]
                   : undefined
               }
@@ -733,11 +733,11 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
                       resizeHandleCorner={handleCorner}
                       resizeGesture={motion.gestures.resize}
                       resizeHandleStyle={motion.resizeHandleStyle}
-                      closeLabel={gt("Close PC screen")}
-                      maximizeLabel={gt("Show PC screen full screen")}
-                      stashLabel={gt("Minimize to edge")}
-                      nextLabel={gt("Switch window or display")}
-                      retryLabel={gt("Reconnect")}
+                      closeLabel={gt`Close PC screen`}
+                      maximizeLabel={gt`Show PC screen full screen`}
+                      stashLabel={gt`Minimize to edge`}
+                      nextLabel={gt`Switch window or display`}
+                      retryLabel={gt`Reconnect`}
                       onClose={handleClose}
                       onMaximize={handleMaximize}
                       onStash={() =>
@@ -822,7 +822,7 @@ export function ThreadDesktopFloat(props: ThreadDesktopFloatProps) {
             side={stashSide}
             top={resolvedStashTop}
             deviceName={activeSource.title}
-            accessibilityLabel={gt("Show {source} small window", { source: activeSource.title })}
+            accessibilityLabel={gt`Show ${{ source: activeSource.title }} small window`}
             leftInset={leftInset}
             rightInset={rightInset}
             onUnstash={() => desktopFloatStore.dispatch({ type: "unstash" })}

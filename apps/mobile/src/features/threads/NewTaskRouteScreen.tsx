@@ -1,6 +1,6 @@
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { NavigationRow } from "../../components/ui/NavigationRow";
@@ -153,7 +153,7 @@ function NewTaskHeader(props: {
           props.canAddProject
             ? [
                 {
-                  accessibilityLabel: gt("Add project"),
+                  accessibilityLabel: gt`Add project`,
                   icon: "plus",
                   onPress: () => navigation.dispatch(StackActions.push("AddProject")),
                 },
@@ -163,7 +163,7 @@ function NewTaskHeader(props: {
         search={{
           value: props.searchText,
           onChangeText: props.onSearchTextChange,
-          placeholder: gt("Search projects"),
+          placeholder: gt`Search projects`,
         }}
       />
     </>
@@ -191,20 +191,26 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     : route.params?.draftId;
   const incomingShareSubtitle = incomingShare
     ? incomingShare.attachments.length === 0
-      ? gt("Choose a project for what you shared")
+      ? gt`Choose a project for what you shared`
       : incomingShare.attachments.length === 1
         ? incomingShare.attachments[0]?.type === "image"
-          ? gt("Choose a project for the image you shared")
-          : gt("Choose a project for the file you shared")
+          ? gt`Choose a project for the image you shared`
+          : gt`Choose a project for the file you shared`
         : incomingShare.attachments.every((attachment) => attachment.type === "image")
-          ? gt("{count, plural, other {Choose a project for the {count} images you shared}}", {
-              count: incomingShare.attachments.length,
-            })
-          : gt("{count, plural, other {Choose a project for the {count} files you shared}}", {
-              count: incomingShare.attachments.length,
-            })
+          ? gt`${plural(
+              { count: incomingShare.attachments.length },
+              {
+                other: part`Choose a project for the ${{ count: incomingShare.attachments.length }} images you shared`,
+              },
+            )}`
+          : gt`${plural(
+              { count: incomingShare.attachments.length },
+              {
+                other: part`Choose a project for the ${{ count: incomingShare.attachments.length }} files you shared`,
+              },
+            )}`
     : null;
-  const screenTitle = incomingShare ? gt("Start a task") : gt("Choose project");
+  const screenTitle = incomingShare ? gt`Start a task` : gt`Choose project`;
   const projectEmptyState = deriveProjectEmptyState(catalogState, m);
   const serverConfigs = useServerConfigs();
   const listScopes = pickableProjectGroups(projectScopes).filter(
@@ -254,9 +260,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       } catch (error) {
         if (signal?.aborted) return;
         Dialog.alert(
-          gt("Could not change project"),
-          errorDisplayMessage(error, m) ??
-            gt("The shared content reservation could not be updated."),
+          gt`Could not change project`,
+          errorDisplayMessage(error, m) ?? gt`The shared content reservation could not be updated.`,
         );
         return;
       }
@@ -286,10 +291,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           );
     if (signal?.aborted) return;
     if (retargeted === null) {
-      Dialog.alert(
-        gt("Could not change project"),
-        gt("Saved drafts could not be loaded. Try again."),
-      );
+      Dialog.alert(gt`Could not change project`, gt`Saved drafts could not be loaded. Try again.`);
       return;
     }
     const draftId = retargeted ? routeDraftId : undefined;
@@ -323,9 +325,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
-          gt("Could not start without a project"),
+          gt`Could not start without a project`,
           errorDisplayMessage(error, m) ??
-            gt("The folder for threads without a project could not be created."),
+            gt`The folder for threads without a project could not be created.`,
         );
       }
       return;
@@ -399,8 +401,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               <PickerGlassCard>
                 <NavigationRow
                   className="bg-transparent active:bg-subtle"
-                  title={gt("No project")}
-                  subtitle={gt("Start a task without a project")}
+                  title={gt`No project`}
+                  subtitle={gt`Start a task without a project`}
                   disabled={!canStartScratch}
                   onPress={() => void startScratch()}
                   leading={
@@ -417,7 +419,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={gt("No project")}
+                  accessibilityLabel={gt`No project`}
                   disabled={!canStartScratch}
                   onPress={() => void startScratch()}
                   className={cn(
@@ -467,9 +469,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   <View>
                     <Button
                       label={
-                        catalogState.hasReadyEnvironment
-                          ? gt("Add new project")
-                          : gt("Add environment")
+                        catalogState.hasReadyEnvironment ? gt`Add new project` : gt`Add environment`
                       }
                       tone="primary"
                       onPress={() =>
@@ -482,7 +482,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   {canStartScratch ? (
                     <View>
                       <Button
-                        label={gt("Start without a project")}
+                        label={gt`Start without a project`}
                         tone="secondary"
                         onPress={() => void startScratch()}
                       />
@@ -492,7 +492,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               ) : !catalogState.hasReadyEnvironment ? (
                 <View className="mt-1">
                   <Button
-                    label={gt("Add environment")}
+                    label={gt`Add environment`}
                     tone="primary"
                     onPress={() => navigation.navigate("ConnectionsNew")}
                   />
@@ -501,7 +501,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                 <>
                   <View className="mt-1">
                     <Button
-                      label={gt("Add new project")}
+                      label={gt`Add new project`}
                       tone="primary"
                       onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
                     />
@@ -509,7 +509,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   {canStartScratch ? (
                     <View>
                       <Button
-                        label={gt("Start without a project")}
+                        label={gt`Start without a project`}
                         tone="secondary"
                         onPress={() => void startScratch()}
                       />
@@ -544,9 +544,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       title={scope.title}
                       subtitle={
                         hasMultipleProjects
-                          ? gt("{count, plural, other {{count} workspaces}}", {
-                              count: scope.projects.length,
-                            })
+                          ? gt`${plural(
+                              { count: scope.projects.length },
+                              {
+                                other: part`${{ count: scope.projects.length }} workspaces`,
+                              },
+                            )}`
                           : selectionTarget.workspaceRoot
                       }
                       subtitleNumberOfLines={1}
@@ -606,9 +609,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           numberOfLines={1}
                         >
                           {hasMultipleProjects
-                            ? gt("{count, plural, other {{count} workspaces}}", {
-                                count: scope.projects.length,
-                              })
+                            ? gt`${plural(
+                                { count: scope.projects.length },
+                                {
+                                  other: part`${{ count: scope.projects.length }} workspaces`,
+                                },
+                              )}`
                             : selectionTarget.workspaceRoot}
                         </Text>
                       </View>

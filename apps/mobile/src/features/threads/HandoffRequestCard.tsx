@@ -21,6 +21,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type ProjectId,
+  type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react-native";
@@ -47,7 +48,11 @@ import { LINK_ACCESS_CHOICES } from "./LinkRequestCard";
 
 const TITLE = msg("Move this thread");
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
-const ENABLE_LINKED_ENVIRONMENTS_INPUT = { patch: { linkedEnvironmentsEnabled: true } } as const;
+// Legacy Labs-era servers still gate peer links behind linkedEnvironmentsEnabled; newer servers
+// enable linked environments unconditionally and ignore the retired field.
+const ENABLE_LINKED_ENVIRONMENTS_INPUT = {
+  patch: { linkedEnvironmentsEnabled: true } as unknown as ServerSettingsPatch,
+} as const;
 
 /** An agent's ask to move its thread: the user picks the machine and moves it, or declines. */
 export function HandoffRequestCard(props: {
@@ -159,7 +164,9 @@ function PendingHandoffRequest(props: {
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
     suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
+    (toLink !== undefined
+      ? targets.data?.scratch !== true
+      : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
@@ -193,7 +200,7 @@ function PendingHandoffRequest(props: {
     });
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    setError(failure instanceof Error ? failure.message : gt("The thread could not be moved."));
+    setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
   };
 
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
@@ -256,15 +263,14 @@ function PendingHandoffRequest(props: {
       if (isAtomCommandInterrupted(result)) return;
       const failure = squashAtomCommandFailure(result);
       setError(
-        failure instanceof Error ? failure.message : gt("Could not enable Linked environments."),
+        failure instanceof Error ? failure.message : gt`Could not enable Linked environments.`,
       );
       return;
     }
-    if (result.value.linkedEnvironmentsEnabled !== true) {
+    const updated = result.value as { readonly linkedEnvironmentsEnabled?: boolean };
+    if (updated.linkedEnvironmentsEnabled === false) {
       setError(
-        gt(
-          "Could not enable Linked environments on this machine. Update T3 Code on that machine or turn it on in Settings → Labs.",
-        ),
+        gt`Could not enable Linked environments on this machine. Update T3 Code on that machine or turn it on in Settings → Labs.`,
       );
       return;
     }
@@ -280,26 +286,20 @@ function PendingHandoffRequest(props: {
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
           {outboxWaiting
-            ? gt("A message is still waiting to send from this device. Send or discard it first.")
+            ? gt`A message is still waiting to send from this device. Send or discard it first.`
             : linksDisabled
               ? canEnableLinks
-                ? gt(
-                    "Linked environments is turned off on this machine. Turn it on to move this thread.",
-                  )
-                : gt(
-                    "Linked environments is turned off on this machine. Turn it on in Settings → Labs to move threads.",
-                  )
+                ? gt`Linked environments is turned off on this machine. Turn it on to move this thread.`
+                : gt`Linked environments is turned off on this machine. Turn it on in Settings → Labs to move threads.`
               : !linksStatus.enabled
                 ? !linksStatus.loaded
-                  ? gt("Asking linked machines…")
-                  : gt("This machine has no linked machines.")
+                  ? gt`Asking linked machines…`
+                  : gt`This machine has no linked machines.`
                 : targets.data === null
-                  ? (targets.error ?? gt("Asking linked machines…"))
+                  ? (targets.error ?? gt`Asking linked machines…`)
                   : options.length === 0 && linkable.length === 0
-                    ? gt("This machine has no linked machines.")
-                    : gt(
-                        "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
-                      )}
+                    ? gt`This machine has no linked machines.`
+                    : gt`It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.`}
         </Text>
       </View>
       {error !== null ? (
@@ -311,12 +311,10 @@ function PendingHandoffRequest(props: {
           <T>Only someone who can run agents on this machine can move it or decline.</T>
         </Text>
       ) : checkingPermissions ? (
-        <Text className="font-sans text-xs text-foreground-muted">
-          {gt("Checking permissions…")}
-        </Text>
+        <Text className="font-sans text-xs text-foreground-muted">{gt`Checking permissions…`}</Text>
       ) : null}
       {options.length > 0 || linkable.length > 0 ? (
-        <SettingsSection title={gt("Machine")}>
+        <SettingsSection title={gt`Machine`}>
           {options.map((option, index) => (
             <ListChoiceRow
               key={option.environmentId}
@@ -336,7 +334,7 @@ function PendingHandoffRequest(props: {
             <ListChoiceRow
               key={machine.environmentId}
               label={machine.label}
-              description={gt("Not linked yet")}
+              description={gt`Not linked yet`}
               selected={pickedLinkable?.environmentId === machine.environmentId}
               separated={options.length + index > 0}
               disabled={busy !== null || !canMove}
@@ -347,21 +345,15 @@ function PendingHandoffRequest(props: {
       ) : null}
       {pickedLinkable !== undefined && !mayLink ? (
         <Text className="font-sans text-xs text-foreground-muted">
-          {gt(
-            "This device may not create a link on {machine}. Link it from Settings on a device that can.",
-            { machine: pickedLinkable.label },
-          )}
+          {gt`This device may not create a link on ${{ machine: pickedLinkable.label }}. Link it from Settings on a device that can.`}
         </Text>
       ) : null}
       {toLink !== undefined ? (
         <>
           <Text className="font-sans text-xs text-foreground-muted">
-            {gt(
-              "This machine is not linked to {machine} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.",
-              { machine: toLink.label },
-            )}
+            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`}
           </Text>
-          <SettingsSection title={gt("What agents here may do there")}>
+          <SettingsSection title={gt`What agents here may do there`}>
             {/* A thread cannot be moved over a read-only link. */}
             {LINK_ACCESS_CHOICES.filter((choice) => choice.access !== "read-only").map(
               (choice, index) => (
@@ -382,13 +374,13 @@ function PendingHandoffRequest(props: {
       {project.picker}
       {needsProject && project.picker === null && project.clone === undefined ? (
         <Text className="font-sans text-xs text-foreground-muted">
-          {chosen?.reason ?? gt("No project is available on this machine.")}
+          {chosen?.reason ?? gt`No project is available on this machine.`}
         </Text>
       ) : null}
       {linksDisabled ? (
         canEnableLinks ? (
           <Button
-            label={gt("Enable Linked environments")}
+            label={gt`Enable Linked environments`}
             tone="primary"
             fullWidth
             loading={busy === "enable-links"}
@@ -400,10 +392,10 @@ function PendingHandoffRequest(props: {
         <Button
           label={
             project.clone
-              ? gt("Add project and move")
+              ? gt`Add project and move`
               : toLink === undefined
-                ? gt("Move")
-                : gt("Link and move")
+                ? gt`Move`
+                : gt`Link and move`
           }
           tone="primary"
           fullWidth
@@ -426,7 +418,7 @@ function PendingHandoffRequest(props: {
         />
       )}
       <Button
-        label={gt("Not now")}
+        label={gt`Not now`}
         tone="text"
         loading={busy === "decline"}
         disabled={busy !== null || operateDenied || !canCancel}

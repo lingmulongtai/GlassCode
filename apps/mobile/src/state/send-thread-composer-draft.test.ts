@@ -71,10 +71,17 @@ vi.mock("./use-remote-environment-registry", () => ({
   }),
 }));
 
-vi.mock("./session", () => ({
-  readEnvironmentScope: (_environmentId: string, scope: string) =>
-    scope === AuthOrchestrationOperateScope && state.granted,
-}));
+vi.mock("./session", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const Option = await import("effect/Option");
+  return {
+    environmentSession: {
+      preparedConnectionValueAtom: Atom.family(() => Atom.make(Option.none())),
+    },
+    readEnvironmentScope: (_environmentId: string, scope: string) =>
+      scope === AuthOrchestrationOperateScope && state.granted,
+  };
+});
 
 vi.mock("./thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");

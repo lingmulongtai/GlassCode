@@ -1,12 +1,12 @@
+import { msg, useMessages } from "gt-react-native";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { ProjectId, type EnvironmentId } from "@t3tools/contracts";
-import { RecordingPresets, type RecordingStatus } from "expo-audio";
+import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
-import { msg } from "gt-react-native";
-import { useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { Effect } from "effect";
 import * as Option from "effect/Option";
@@ -30,6 +30,7 @@ import {
   type VoiceBackgroundSessionPhase,
 } from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
+import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { environmentPresentations } from "../../state/presentation";
@@ -38,7 +39,12 @@ import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { threadOutboxManager } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
-import { isVoiceInputCapturing, type VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
+import {
+  isVoiceInputCapturing,
+  resolveVoiceInputState,
+  voiceInputBlocksSubmission,
+  type VoiceTranscriber,
+} from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { withLivePreview } from "./livePreviewTranscriber";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -50,20 +56,22 @@ import {
 } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
+  cloudVoiceKeysAtom,
   deviceVoiceCleanupAtom,
   voiceGrantAtom,
   voiceRouteAtom,
+  voiceSpeechStatusAtom,
   type VoiceProjectContext,
 } from "./voiceDestination";
 import { setVoiceBackgroundWorkActive } from "./voiceBackgroundState";
 import { withVoiceTranscriptFormatting } from "./voiceTranscriptText";
 import {
-  DEFAULT_VOICE_AUTO_STOP_MINUTES,
   DEFAULT_VOICE_SPEECH_LANGUAGE,
   type VoiceAutoStopMinutes,
   type VoiceSpeechLanguage,
 } from "./voicePreferences";
 import { subscribeAppActive } from "../../lib/appState";
+import { whenLaunchSettled } from "../../lib/launchSettled";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -111,14 +119,17 @@ export const onDeviceSpeechModelsRevisionAtom = Atom.make(0).pipe(
   Atom.withLabel("mobile:voice-input:on-device-models-revision"),
 );
 
-export const voiceAutoStopMinutesAtom = Atom.make((get): VoiceAutoStopMinutes => {
+export const voiceAutoStopMinutesAtom = Atom.make((get): VoiceAutoStopMinutes | null => {
   const preferences = get(mobilePreferencesAtom);
   return AsyncResult.isSuccess(preferences)
-    ? (preferences.value.voiceAutoStopMinutes ?? DEFAULT_VOICE_AUTO_STOP_MINUTES)
-    : DEFAULT_VOICE_AUTO_STOP_MINUTES;
+    ? (preferences.value.voiceAutoStopMinutes ?? null)
+    : null;
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input:auto-stop-minutes"));
 
-/** "checking" until the first availability probe settles; deferred past cold-start interactions. */
+/**
+ * "checking" until the first availability probe settles; deferred past cold-start interactions.
+ * The Android probe binds Google's speech service, so it also waits until the launch splash is gone.
+ */
 export const localVoiceTranscriberAtom = Atom.writable<
   VoiceTranscriber | null | "checking",
   VoiceTranscriber | null | "checking"
@@ -136,7 +147,8 @@ export const localVoiceTranscriberAtom = Atom.writable<
     const refresh = () => {
       if (disposed) return;
       const read = ++latest;
-      void getLocalVoiceTranscriber(speechLanguage, { deviceModelId, removeFillers })
+      void (Platform.OS === "android" ? whenLaunchSettled() : Promise.resolve())
+        .then(() => getLocalVoiceTranscriber(speechLanguage, { deviceModelId, removeFillers }))
         .catch(() => null)
         .then((status) => {
           if (!disposed && read === latest) get.setSelf(status);
@@ -183,7 +195,7 @@ function resolveActiveProjectContext(
     if (!snapshot) return undefined;
     let projectId: ProjectId | null = null;
     if (ownerKey) {
-      const scoped = parseScopedThreadKey(ownerKey);
+      const scoped = isNewTaskDraftKey(ownerKey) ? null : parseScopedThreadKey(ownerKey);
       if (scoped && scoped.environmentId === environmentId) {
         projectId =
           snapshot.threads.find((thread) => thread.id === scoped.threadId)?.projectId ?? null;
@@ -242,7 +254,7 @@ function createOutboxSendWatch(
     preUnsub = null;
   };
 
-  const scoped = parseScopedThreadKey(ownerKey);
+  const scoped = isNewTaskDraftKey(ownerKey) ? null : parseScopedThreadKey(ownerKey);
   const findQueuedMessage = (messageId: string) => {
     const allQueues = readAllQueues();
     const ownerEntries = allQueues[ownerKey];
@@ -406,7 +418,37 @@ function describeVoiceBackgroundSession(
   return null;
 }
 
+export const rawAudioChoiceAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences) && preferences.value.dictationEnabled !== false
+    ? preferences.value.rawAudioEnabled
+    : false;
+});
+
+const dictationEnabledAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  if (!AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled === false)
+    return false;
+  const destination = get(voiceGrantAtom)?.destination;
+  if (!destination) return true;
+  if (destination.kind === "cloud") {
+    const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
+    const keys = get(keysAtom);
+    if (!AsyncResult.isSuccess(keys) || keys.value?.[destination.provider]) return true;
+    if (!keys.waiting) get.addFinalizer(subscribeAppActive(() => get.refresh(keysAtom)));
+    return false;
+  }
+  const statusAtom = voiceSpeechStatusAtom(destination.environmentId);
+  const result = get(statusAtom);
+  const status = AsyncResult.getOrElse(result, () => null);
+  if (!status?.supported || status.state !== "missing-model") return status?.supported ?? true;
+  if (!result.waiting) get.addFinalizer(subscribeAppActive(() => get.refresh(statusAtom)));
+  return false;
+});
+
 export const voiceInputAvailableAtom = Atom.make((get) => {
+  if (!get(dictationEnabledAtom)) return false;
+  if (getNativeShowcaseScene() !== null) return true;
   const route = get(voiceRouteAtom);
   if (route) return route.transcriber !== null;
   const transcriber = get(localVoiceTranscriberAtom);
@@ -440,10 +482,15 @@ export const voiceInputAtom = Atom.make((get) => {
     registry.get(voiceRouteAtom) !== null || registry.get(deviceSpeechModelIdAtom) !== null;
   // The live recorder also captures for a selected model, so its recognizer can preview the words.
   const recorder = createLazyVoiceRecorder({
-    getDestination: () => "local",
-    create: () => createVoiceRecorder(VOICE_RECORDING_OPTIONS),
+    getDestination: () => (session.getSnapshot().rawAudio ? "environment" : "local"),
+    create: (destination) =>
+      destination === "local"
+        ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
+        : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
     recordOptions: () =>
-      Platform.OS === "android" && usesSelectedModel() ? { previewOnly: 1 } : {},
+      Platform.OS === "android" && !session.getSnapshot().rawAudio && usesSelectedModel()
+        ? { previewOnly: 1 }
+        : {},
     onStatus: (status: RecordingStatus) => {
       session.handleRecorderStatus({
         isFinished: status.isFinished,
@@ -474,6 +521,8 @@ export const voiceInputAtom = Atom.make((get) => {
       : transcriber;
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
+    canStart: (rawAudio) =>
+      rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
     getRecordingConfig: (ownerKey) => {
       const route = registry.get(voiceRouteAtom);
       if (route) {
@@ -554,8 +603,10 @@ export const voiceInputAtom = Atom.make((get) => {
           : null;
         const builtInMicFirst =
           Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
+        // iOS doNotMix adds ~800 ms to AVAudioSession.setActive(true) even when idle.
         await activateAudioSession(token, {
           allowBluetoothRecording: !builtInMicFirst,
+          mixWithOthers: Platform.OS === "ios",
           ...(Platform.OS === "android" ? { shouldPlayInBackground: true } : {}),
         });
       } catch (error) {
@@ -584,6 +635,7 @@ export const voiceInputAtom = Atom.make((get) => {
     const nextGrantId = grant?.id ?? null;
     if (nextGrantId === previousGrantId) return;
     previousGrantId = nextGrantId;
+    if (session.getSnapshot().rawAudio) return;
     session.dismissAutoStopNotice();
     session.cancel();
   });
@@ -591,8 +643,24 @@ export const voiceInputAtom = Atom.make((get) => {
   get.subscribe(deviceSpeechModelIdAtom, (modelId) => {
     if (modelId === previousDeviceModelId) return;
     previousDeviceModelId = modelId;
+    if (session.getSnapshot().rawAudio) return;
     session.dismissAutoStopNotice();
     session.cancel();
+  });
+  get.subscribe(rawAudioChoiceAtom, (enabled) => {
+    const { rawAudio, state } = session.getSnapshot();
+    if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
+      session.controller.cancel();
+    }
+  });
+  get.subscribe(voiceInputAvailableAtom, (available) => {
+    if (
+      !available &&
+      !session.getSnapshot().rawAudio &&
+      session.controller.currentState.phase === "preparing"
+    ) {
+      session.controller.cancel();
+    }
   });
   const syncVoiceBackgroundSession = () => {
     const snapshot = session.getSnapshot();
@@ -734,12 +802,29 @@ export function useGlobalVoiceInput() {
     snapshot.activeResultOwnerKey !== null
       ? (snapshot.resultsByOwner.get(snapshot.activeResultOwnerKey) ?? null)
       : null;
+  const resolveMessage = useMessages();
+  const rawAudio = snapshot.rawAudio === true;
+  const cancel = useCallback(() => {
+    if (snapshot.state.phase === "error" && session.getSnapshot().state !== snapshot.state) return;
+    session.dismissAutoStopNotice();
+    if (snapshot.ownerKey !== null) {
+      session.cancel(snapshot.ownerKey);
+    } else {
+      session.cancel();
+    }
+  }, [session, snapshot.ownerKey, snapshot.state]);
   return {
     ...snapshot,
+    state: resolveVoiceInputState(snapshot.state, resolveMessage),
     activeResult,
-    isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
+    ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
+    pendingSendOwnerKey: snapshot.pendingSendOwnerKey ?? null,
+    draftHadText: snapshot.draftHadText === true,
+    rawAudio,
+    isAvailable: isTranscriberAvailable,
+    canRetry: !rawAudio && isTranscriberAvailable,
     audioLevels,
-    isBusy: isVoiceInputCapturing(snapshot.state),
+    isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
     stop: () => session.stop(),
     stopAndSend: () => session.stopAndSend(),
@@ -753,10 +838,7 @@ export function useGlobalVoiceInput() {
     dismissResult: (ownerKey?: string) => session.dismissResult(ownerKey),
     dismissSendStatus: (jobId?: string) => session.dismissSendStatus(jobId),
     clearFocusedSendError: (ownerKey?: string) => session.clearFocusedSendError(ownerKey),
-    cancel: () => {
-      session.dismissAutoStopNotice();
-      session.cancel();
-    },
+    cancel,
     extendAutoStop: () => session.extendAutoStop(),
     continueAfterAutoStop: () => session.continueAfterAutoStop(),
     dismissAutoStopNotice: () => session.dismissAutoStopNotice(),

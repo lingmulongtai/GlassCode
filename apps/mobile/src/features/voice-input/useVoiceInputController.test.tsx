@@ -1,4 +1,7 @@
-import { isVoiceInputCapturing } from "@t3tools/client-runtime/voice-input";
+// @vitest-environment jsdom
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import { AsyncResult } from "effect/reactivity";
 import { act, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -39,10 +42,35 @@ const harness = vi.hoisted(() => {
 });
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => AsyncResult.success(harness.preferences),
+  useAtomValue: (atom: unknown) =>
+    atom === prewarmMocks.prewarmAtom ? null : AsyncResult.success(harness.preferences),
+}));
+const prewarmMocks = vi.hoisted(() => ({
+  prewarmAtom: Symbol("voicePrewarmConnectionAtom"),
+  prewarmVoiceDestination: vi.fn(),
+}));
+vi.mock("./voiceDestination", () => ({
+  voicePrewarmConnectionAtom: prewarmMocks.prewarmAtom,
+  prewarmVoiceDestination: prewarmMocks.prewarmVoiceDestination,
+}));
+vi.mock("../../lib/rootNavigation", () => ({
+  rootNavigationRef: {
+    getRootState: () => null,
+    dispatch: vi.fn(),
+  },
+}));
+vi.mock("../../state/atom-registry", () => ({
+  appAtomRegistry: {
+    get: () => true,
+  },
 }));
 vi.mock("@react-navigation/native", () => ({
+  StackActions: {
+    pop: vi.fn((count: number) => ({ type: "POP", count })),
+    push: vi.fn((name: string, params: unknown) => ({ type: "PUSH", name, params })),
+  },
   useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]),
+  useRoute: () => ({ key: "route-1", name: "Thread", params: {} }),
 }));
 vi.mock("expo-haptics", () => ({
   ImpactFeedbackStyle: { Light: "light" },
@@ -50,12 +78,15 @@ vi.mock("expo-haptics", () => ({
   impactAsync: harness.impactAsync,
   notificationAsync: harness.notificationAsync,
 }));
-vi.mock("gt-react-native", () => ({
-  msg: (value: string) => value,
-  useGT: () => (value: string, vars?: Record<string, unknown>) =>
-    vars ? value.replace(/\{(\w+)\}/g, (_match, key: string) => String(vars[key] ?? "")) : value,
-  useMessages: () => (value: string) => value,
-}));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  const sourceGT = await gt.getGT();
+  return {
+    ...gt,
+    useGT: () => sourceGT,
+    useMessages: () => gt.mSource,
+  };
+});
 vi.mock("react-native", () => ({
   Linking: { openSettings: vi.fn() },
   Platform: { OS: "android" },
@@ -217,6 +248,8 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 }));
 vi.mock("./ComposerDictationControl", () => ({
   CompactVoiceWaveform: () => <span data-testid="waveform" />,
+  ComposerDictationError: (props: { readonly error: string | null }) =>
+    props.error ? <span data-testid="dictation-error">{props.error}</span> : null,
   DictationElapsedTime: (props: { readonly seconds: number }) => (
     <span data-testid="elapsed-time">{props.seconds}s</span>
   ),
@@ -229,17 +262,28 @@ vi.mock("./LiveTranscriptTicker", () => ({
   ),
 }));
 vi.mock("./VoiceInputProvider", () => ({
+  voiceInputAvailableAtom: Symbol("voiceInputAvailableAtom"),
   useGlobalVoiceInput: () => {
     const session = harness.session!;
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     return {
       ...snapshot,
+      ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
+      pendingSendOwnerKey: snapshot.pendingSendOwnerKey ?? null,
+      draftHadText: snapshot.draftHadText === true,
+      rawAudio: snapshot.rawAudio === true,
       isAvailable: true,
-      isBusy: isVoiceInputCapturing(snapshot.state),
+      canRetry: snapshot.rawAudio !== true,
+      isBusy: voiceInputBlocksSubmission(snapshot.state),
       session,
       stop: () => session.stop(),
       stopAndSend: () => session.stopAndSend(),
       skipPostProcessing: (jobId?: string) => session.skipPostProcessing(jobId),
+      skipJobPostProcessing: (jobId: string) => session.skipJobPostProcessing(jobId),
+      cancelJob: (jobId: string) => session.cancelJob(jobId),
+      retryJob: (jobId: string) => session.retryJob(jobId),
+      dismissJob: (jobId: string) => session.dismissJob(jobId),
+      clearFocusedSendError: (ownerKey?: string) => session.clearFocusedSendError(ownerKey),
       cancel: () => session.cancel(),
     };
   },
@@ -891,5 +935,205 @@ describe("GlobalVoiceInputControl", () => {
     });
     expect(draftText).toBe("hi world");
     expect(controllerBox.current!.backgroundJobs).toEqual([]);
+  });
+
+  it("keeps freezesEditor and blocksSubmission locked while sendPending is active after queueSend", async () => {
+    const transcribe = Promise.withResolvers<string>();
+    const transcribeEntered = Promise.withResolvers<void>();
+    const session = new VoiceInputSession({
+      recorder: {
+        uri: "file:///voice.m4a",
+        prepareToRecordAsync: async () => {},
+        record: () => {},
+        stop: async () => {},
+      },
+      getTranscriber: () => ({
+        prepare: async () => ({
+          locale: "en-US",
+          transcribe: () => {
+            transcribeEntered.resolve();
+            return transcribe.promise;
+          },
+        }),
+      }),
+      requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      configureRecording: async () => {},
+      releaseRecording: async () => {},
+      deleteRecording: () => {},
+      sampleRecording: () => null,
+      publishAudioLevels: () => {},
+      keepAwake: () => () => {},
+    });
+    harness.session = session;
+
+    let draftText = "";
+    const onQueuedSend = vi.fn();
+    const controllerBox = {
+      current: null as ReturnType<typeof useVoiceInputController> | null,
+    };
+
+    function TestComposer() {
+      const controller = useVoiceInputController({
+        ownerKey: "thread-queue-send",
+        label: "Queue Send Thread",
+        readDraftMessage: () => draftText,
+        readResetGeneration: () => 0,
+        selection: { start: 0, end: 0 },
+        onChangeDraftMessage: (value) => {
+          draftText = value;
+        },
+        onChangeSelection: () => {},
+      });
+      useEffect(() => {
+        controllerBox.current = controller;
+      });
+      return null;
+    }
+
+    act(() => {
+      root.render(<TestComposer />);
+    });
+
+    await act(async () => {
+      controllerBox.current!.start();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // With readResetGeneration, normal recording leaves editor editable.
+    expect(controllerBox.current!.freezesEditor).toBe(false);
+    expect(controllerBox.current!.blocksSubmission).toBe(true);
+
+    await act(async () => {
+      expect(controllerBox.current!.queueSend(onQueuedSend)).toBe(true);
+      await transcribeEntered.promise;
+    });
+
+    // Capture detached so isBusy is false, but sendPending must keep editor & submission locked!
+    expect(controllerBox.current!.isBusy).toBe(false);
+    expect(controllerBox.current!.sendPending).toBe(true);
+    expect(controllerBox.current!.freezesEditor).toBe(true);
+    expect(controllerBox.current!.blocksSubmission).toBe(true);
+
+    transcribe.resolve("queued message");
+    await act(async () => {
+      await vi.waitFor(() => expect(onQueuedSend).toHaveBeenCalledTimes(1));
+    });
+    expect(draftText).toBe("queued message");
+    expect(controllerBox.current!.sendPending).toBe(false);
+    expect(controllerBox.current!.freezesEditor).toBe(false);
+    expect(controllerBox.current!.blocksSubmission).toBe(false);
+  });
+
+  it("routes captureSendSnapshot and sendDetachedDraft through latestInput while mounted", async () => {
+    const session = createTestSession();
+    harness.session = session;
+
+    const capturedSnapshots: string[] = [];
+    const sentPayloads: string[] = [];
+    const controllerBox = {
+      current: null as ReturnType<typeof useVoiceInputController> | null,
+    };
+
+    function TestDraftComposer(props: { readonly branchTag: string }) {
+      const controller = useVoiceInputController({
+        ownerKey: "new-task:fresh-closure",
+        label: "New Task",
+        readDraftMessage: () => "",
+        selection: { start: 0, end: 0 },
+        onChangeDraftMessage: () => {},
+        onChangeSelection: () => {},
+        captureSendSnapshot: (captured) => {
+          capturedSnapshots.push(props.branchTag);
+          return {
+            text: captured.text,
+            selection: captured.selection,
+            hasAttachmentsOrContext: false,
+            payload: props.branchTag,
+            restore: () => {},
+          };
+        },
+        sendDetachedDraft: async (snapshot, text) => {
+          sentPayloads.push(`${props.branchTag}:${String(snapshot.payload)}:${text}`);
+          return { ok: true, messageId: "msg-fresh" };
+        },
+      });
+      useEffect(() => {
+        controllerBox.current = controller;
+      });
+      return null;
+    }
+
+    act(() => {
+      root.render(<TestDraftComposer branchTag="v1" />);
+    });
+
+    await act(async () => {
+      controllerBox.current!.start();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Re-render with updated branchTag before stopAndSend().
+    act(() => {
+      root.render(<TestDraftComposer branchTag="v2" />);
+    });
+
+    await act(async () => {
+      await controllerBox.current!.stopAndSend();
+    });
+
+    expect(capturedSnapshots).toEqual(["v2"]);
+    expect(sentPayloads).toEqual(["v2:v2:hello there"]);
+  });
+
+  it("VoiceResultPill opens the result's own owner even when another thread is currently recording", async () => {
+    const session = createTestSession();
+    harness.session = session;
+    const openA = vi.fn();
+    const openB = vi.fn();
+    let draftA = "";
+
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-a",
+        () => draftA,
+        (next) => {
+          draftA = next;
+        },
+        { start: 0, end: 0 },
+      ),
+      label: "Thread A",
+      open: openA,
+    });
+    await session.stop();
+
+    await session.start({
+      ...createVoiceInputTarget(
+        "env:thread-b",
+        () => "",
+        () => {},
+        { start: 0, end: 0 },
+      ),
+      label: "Thread B",
+      open: openB,
+    });
+
+    act(() => {
+      root.render(
+        <GlobalVoiceInputControl>
+          <div>App</div>
+        </GlobalVoiceInputControl>,
+      );
+    });
+
+    const openButton = container.querySelector(
+      'button[aria-label="hello there"]',
+    ) as HTMLButtonElement | null;
+    expect(openButton).not.toBeNull();
+    act(() => {
+      openButton!.click();
+    });
+    expect(openA).toHaveBeenCalledTimes(1);
+    expect(openB).not.toHaveBeenCalled();
   });
 });

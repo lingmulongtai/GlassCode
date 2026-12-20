@@ -1,4 +1,6 @@
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import * as Option from "effect/Option";
 import * as Dialog from "../../components/ui/Dialog";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
@@ -37,6 +39,7 @@ import { liveNewTaskFlowKeys, newTaskFlowKey } from "../threads/new-task-flow-st
 import { appAtomRegistry } from "../../state/atom-registry";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
+import { environmentSession } from "../../state/session";
 import {
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
@@ -364,16 +367,24 @@ export const incomingShareImports = makeIncomingShareImports({
   readDraft: getComposerDraftSnapshot,
   undoMerge: undoComposerDraftMerge,
   mergeIntoDraft: mergeComposerDraftContent,
-  selectAttachments: (share: IncomingShareDraft, environmentId: string) =>
-    selectIncomingShareAttachmentsForServer(
+  selectAttachments: (share: IncomingShareDraft, environmentId: string) => {
+    const envId = EnvironmentId.make(environmentId);
+    const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(envId));
+    const preparedConnection = Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(envId)),
+    );
+    return selectIncomingShareAttachmentsForServer(
       {
         attachments: share.attachments,
-        serverConfig: appAtomRegistry.get(
-          serverEnvironment.configValueAtom(EnvironmentId.make(environmentId)),
+        serverConfig,
+        directRoute: isDirectUploadConnection(
+          preparedConnection,
+          serverConfig?.environment.capabilities.fileAttachments?.tailscalePeer,
         ),
       },
       resolveMessage,
-    ),
+    );
+  },
   releaseUnusedAttachments: scheduleUnusedComposerAttachmentCleanup,
   onWarnings: async (warnings) => {
     const m = await getMessages();

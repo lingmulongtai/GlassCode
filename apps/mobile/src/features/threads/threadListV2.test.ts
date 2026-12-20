@@ -32,7 +32,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { m } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
-import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
@@ -986,7 +985,10 @@ describe("buildThreadListV2ListItems", () => {
               : "settled-shelf",
       ),
     ).toEqual(["unsent", "queued-1", "queued-2", "active", "settled-shelf", "settled"]);
-    expect(threadJumpTarget(items, "thread.jump.1")).toMatchObject({
+    const selectableItems = items.filter(
+      (item) => item.type === "v2-thread" || item.type === "v2-pending",
+    );
+    expect(selectableItems[0]).toMatchObject({
       pendingTask: { draftKey: "new-task:unsent" },
     });
     expect(
@@ -1037,17 +1039,20 @@ describe("buildThreadListV2ListItems", () => {
       "v2-settled-shelf",
       "v2-thread",
     ]);
-    expect(threadJumpTarget(items, "thread.jump.1")).toMatchObject({
+    const selectableItems = items.filter(
+      (item) => item.type === "v2-thread" || item.type === "v2-pending",
+    );
+    expect(selectableItems[0]).toMatchObject({
       type: "v2-pending",
       pendingTask: { key: "pending-task:queued" },
     });
-    expect(threadJumpTarget(items, "thread.jump.2")).toMatchObject({
+    expect(selectableItems[1]).toMatchObject({
       item: { thread: { id: "active" } },
     });
-    expect(threadJumpTarget(items, "thread.jump.3")).toMatchObject({
+    expect(selectableItems[2]).toMatchObject({
       item: { thread: { id: "settled" } },
     });
-    expect(threadJumpTarget(items, "thread.jump.4")).toBeNull();
+    expect(selectableItems[3]).toBeUndefined();
   });
 });
 

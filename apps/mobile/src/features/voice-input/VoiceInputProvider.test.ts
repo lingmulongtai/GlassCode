@@ -90,11 +90,22 @@ vi.mock("../../state/shell", async () => {
     },
   };
 });
+const presentationMocks = vi.hoisted(() => ({
+  queriedIds: [] as string[],
+  offlineIds: new Set<string>(),
+}));
 vi.mock("../../state/presentation", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     environmentPresentations: {
-      presentationAtom: Atom.family(() => Atom.make({ connection: { phase: "connected" } })),
+      presentationAtom: Atom.family((environmentId: string) => {
+        presentationMocks.queriedIds.push(environmentId);
+        return Atom.make({
+          connection: {
+            phase: presentationMocks.offlineIds.has(environmentId) ? "offline" : "connected",
+          },
+        });
+      }),
     },
   };
 });
@@ -117,11 +128,13 @@ vi.mock("../../state/thread-composer-error", async () => {
   };
 });
 vi.mock("./voiceDestination", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const { AsyncResult, Atom } = await import("effect/reactivity");
   return {
     voiceGrantAtom: Atom.make(null),
     voiceRouteAtom: Atom.make(null),
     deviceVoiceCleanupAtom: Atom.make(null),
+    cloudVoiceKeysAtom: Atom.family(() => Atom.make(AsyncResult.initial())),
+    voiceSpeechStatusAtom: Atom.family(() => Atom.make(AsyncResult.initial())),
   };
 });
 
@@ -149,15 +162,19 @@ function emitNotificationAction(action: "stop" | "timeout") {
   }
 }
 
-it("uses the loaded microphone order when recording starts before preferences hydrate", async () => {
+it("uses the loaded microphone order and respects dictationEnabled preference gating", async () => {
   const registry = AtomRegistry.make();
   const preferences = mobilePreferencesAtom as Atom.Writable<
-    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>,
-    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>
+    AsyncResult.AsyncResult<{
+      microphones?: ReadonlyArray<MicrophoneEntry>;
+      dictationEnabled?: boolean;
+    }>,
+    AsyncResult.AsyncResult<{
+      microphones?: ReadonlyArray<MicrophoneEntry>;
+      dictationEnabled?: boolean;
+    }>
   >;
-  // Startup either subscribes to pending preferences or activates audio before they load.
-  const startup = Promise.withResolvers<void>();
-  vi.mocked(setAudioModeAsync).mockImplementation(async () => startup.resolve());
+  vi.mocked(setAudioModeAsync).mockResolvedValue(undefined);
   const setInput = vi.fn();
   vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
     uri: "file:///voice.m4a",
@@ -181,18 +198,11 @@ it("uses the loaded microphone order when recording starts before preferences hy
     prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
   });
   const { session } = registry.get(voiceInputAtom);
-  const subscribe = registry.subscribe.bind(registry);
-  using _subscribe = vi
-    .spyOn(registry, "subscribe")
-    .mockImplementation((atom, listener, options) => {
-      if (atom === preferences) startup.resolve();
-      return subscribe(atom, listener, options);
-    });
   try {
-    const start = session.start(
-      createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }),
-    );
-    await startup.promise;
+    // Recording is blocked until preferences hydrate.
+    await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
+    expect(session.getSnapshot().state.phase).toBe("idle");
+
     registry.set(
       preferences,
       AsyncResult.success({
@@ -204,9 +214,13 @@ it("uses the loaded microphone order when recording starts before preferences hy
         ],
       }),
     );
-    await start;
+    await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
     expect(setAudioModeAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ allowsRecording: true, allowBluetoothRecording: false }),
+      expect.objectContaining({
+        allowsRecording: true,
+        allowBluetoothRecording: false,
+        interruptionMode: "mixWithOthers",
+      }),
     );
     expect(setInput).toHaveBeenCalledWith("iphone");
   } finally {
@@ -455,6 +469,85 @@ it("tracks outbox delivery for a detached new-thread draft whose message lands u
       phase: "sent",
     });
   } finally {
+    session.cancel();
+    registry.dispose();
+  }
+});
+
+it("does not misparse new-task draft keys as environmentId when watching outbox delivery", async () => {
+  presentationMocks.queriedIds.length = 0;
+  presentationMocks.offlineIds.clear();
+  presentationMocks.offlineIds.add("env-real-1");
+  const registry = AtomRegistry.make();
+  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+    uri: "file:///new-task-outbox.m4a",
+    prepareToRecordAsync: async () => {},
+    record() {},
+    stop: async () => {},
+    getStatus: () => ({
+      canRecord: true,
+      isRecording: false,
+      durationMillis: 0,
+      fileSize: 0,
+      mediaServicesDidReset: false,
+      url: null,
+    }),
+    addListener: () => ({ remove() {} }),
+    getAvailableInputs: () => [],
+    setInput: vi.fn(),
+    release() {},
+  });
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<Record<string, unknown>>>,
+    AsyncResult.success({}),
+  );
+  registry.set(localVoiceTranscriberAtom, {
+    prepare: async () => ({ locale: "en-US", transcribe: async () => "offline task" }),
+  });
+  const outboxAtom = threadOutboxManager.queuedMessagesByThreadKeyAtom as unknown as Atom.Writable<
+    Record<string, ReadonlyArray<{ readonly messageId: string; readonly environmentId?: string }>>
+  >;
+  registry.set(outboxAtom, {});
+  const { session } = registry.get(voiceInputAtom);
+  try {
+    let draftText = "";
+    await session.start({
+      ...createVoiceInputTarget(
+        "new-task:draft-offline-1",
+        () => draftText,
+        (text) => {
+          draftText = text;
+        },
+        { start: 0, end: 0 },
+      ),
+      label: "New task",
+      captureSendSnapshot: (captured) => ({
+        text: captured.text,
+        selection: captured.selection,
+        hasAttachmentsOrContext: false,
+        payload: {},
+        restore: () => {},
+      }),
+      sendDetachedDraft: async () => {
+        registry.set(outboxAtom, {
+          "env-real-1:thread-offline-1": [
+            { messageId: "offline-msg-1", environmentId: "env-real-1" },
+          ],
+        });
+        return { ok: true, messageId: "offline-msg-1" };
+      },
+    });
+
+    await session.stopAndSend();
+    expect(presentationMocks.queriedIds).toContain("env-real-1");
+    expect(presentationMocks.queriedIds).not.toContain("new-task");
+    expect(session.getSnapshot().sendStatus).toEqual({
+      ownerKey: "new-task:draft-offline-1",
+      label: "New task",
+      phase: "waiting",
+    });
+  } finally {
+    presentationMocks.offlineIds.clear();
     session.cancel();
     registry.dispose();
   }

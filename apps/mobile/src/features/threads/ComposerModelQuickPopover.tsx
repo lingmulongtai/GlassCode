@@ -1070,8 +1070,8 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
         <View className="px-3 pb-1 pt-1.5">
           <Text className="text-2xs font-t3-semibold uppercase tracking-wider text-foreground-muted">
             {hasFavorites
-              ? gt("Favorites", { $context: "section heading for favorite models" })
-              : gt("Model")}
+              ? gt({ context: "section heading for favorite models" })`Favorites`
+              : gt`Model`}
           </Text>
         </View>
 
@@ -1268,7 +1268,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
         <View style={{ paddingHorizontal: 6 }}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Thread settings")}
+            accessibilityLabel={gt`Thread settings`}
             onPress={handleOpenFullSettings}
             style={({ pressed }) => ({
               minHeight: rowMinHeight,
@@ -1297,10 +1297,10 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
               className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
               numberOfLines={1}
             >
-              {gt("All models")}
+              {gt`All models`}
             </Text>
             <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {gt("Thread settings")}
+              {gt`Thread settings`}
             </Text>
             <SymbolView
               name="chevron.right"

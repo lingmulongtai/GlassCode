@@ -107,8 +107,8 @@ export function DesktopStreamWebView({ ref, ...props }: DesktopStreamWebViewProp
       background={background}
       baseUrl={desktopStreamBaseUrl(Platform.OS, props.access.httpBase)}
       labels={{
-        screen: gt("{source} screen", { source: props.sourceTitle }),
-        keyboardInput: gt("PC keyboard input"),
+        screen: gt`${{ source: props.sourceTitle }} screen`,
+        keyboardInput: gt`PC keyboard input`,
       }}
       onUnauthorized={() => {
         const count = ++unauthorizedCount.current;
@@ -214,7 +214,7 @@ function DesktopStreamDocumentView({
       labels,
     } satisfies DesktopStreamConfiguration),
   );
-  const [stoppedDetail] = useState(() => gt("PC screen viewer stopped unexpectedly."));
+  const [stoppedDetail] = useState(() => gt`PC screen viewer stopped unexpectedly.`);
   const source = useMemo(
     () => ({
       html: desktopStreamDocument(initialConfiguration, desktopStreamScript, stoppedDetail),
@@ -416,11 +416,11 @@ function DesktopStreamDocumentView({
             accessibilityLiveRegion="polite"
             className="text-center text-sm text-foreground-muted"
           >
-            {status === "error" ? error : gt("Connecting to PC screen…")}
+            {status === "error" ? error : gt`Connecting to PC screen…`}
           </AppText>
           {status === "error" ? (
             <View className="items-center">
-              <Button label={gt("Reconnect")} tone="secondary" onPress={onRetry} />
+              <Button label={gt`Reconnect`} tone="secondary" onPress={onRetry} />
             </View>
           ) : null}
         </View>

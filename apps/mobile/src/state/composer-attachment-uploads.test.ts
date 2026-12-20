@@ -1,4 +1,10 @@
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  ThreadId,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
@@ -401,6 +407,46 @@ it("does not upload a disconnected colon environment's draft to its connected pr
     serverConfigs: new Map([[connected, config]]),
   });
   expect(requests).toEqual([]);
+});
+
+it("queues a 100 MiB file attachment only when the environment is on a direct route", () => {
+  const bigFile: DraftComposerAttachment = {
+    id: "big-file-1",
+    type: "file",
+    name: "dataset.tar",
+    mimeType: "application/x-tar",
+    sizeBytes: 100 * 1024 * 1024,
+    fileUri: "file:///documents/dataset.tar",
+  };
+  const directConfig = {
+    environment: {
+      capabilities: {
+        fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES },
+      },
+    },
+  };
+  const baseInput = {
+    drafts: { [draftKey]: { attachments: [bigFile] } },
+    queuedMessagesByThreadKey: {},
+    editingQueuedMessageIds: {},
+    knownEnvironmentIds: [environmentId],
+    connectedEnvironmentIds: new Set([environmentId]),
+    operableEnvironmentIds: new Set([environmentId]),
+    serverConfigs: new Map([[environmentId, directConfig]]),
+  };
+
+  expect(
+    composerAttachmentUploadRequests({
+      ...baseInput,
+      directEnvironmentIds: new Set([environmentId]),
+    }),
+  ).toEqual([{ environmentId, attachment: bigFile }]);
+  expect(
+    composerAttachmentUploadRequests({
+      ...baseInput,
+      directEnvironmentIds: new Set(),
+    }),
+  ).toEqual([]);
 });
 
 it("keeps composerAttachmentUploadPhasesAtom silent during progress ticks and tracks queued -> uploading -> ready", async () => {

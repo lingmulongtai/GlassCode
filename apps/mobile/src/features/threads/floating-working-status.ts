@@ -6,10 +6,12 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { OrchestrationV2TurnItem, ProviderInteractionMode, RunId } from "@t3tools/contracts";
 import { classifyToolActivity } from "@t3tools/shared/toolActivity";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
-import type { ThreadFeedActivity, ThreadFeedEntry } from "../../lib/threadActivity";
+import type { ThreadStructureTurnItem, ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
+import type { ThreadFeedActivity, ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
+
+import type { MessageResolver } from "../../i18n/messages";
 
 export type FloatingWorkingPhase =
   | "thinking"
@@ -57,7 +59,10 @@ export type FloatingWorkingStatus =
   | {
       readonly kind: "goal";
       readonly label: string;
+      readonly usage: string | null;
+      readonly objective: string;
       readonly accessibilityLabel: string;
+      readonly onPress: () => void;
       readonly actions: ReadonlyArray<FloatingStatusAction>;
     }
   | { readonly kind: "extension"; readonly label: string; readonly onPress: () => void }
@@ -469,10 +474,85 @@ export function classifyActivityWorkingPhase(
 }
 
 export interface DeriveFloatingWorkingPhaseInput {
-  readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly feed?: ReadonlyArray<ThreadFeedEntry> | undefined;
+  readonly turnItems?: ReadonlyArray<ThreadStructureVisibleTurnItem> | undefined;
   readonly activeRunId: RunId | null;
   readonly isWorking: boolean;
   readonly interactionMode?: ProviderInteractionMode | null;
+}
+
+function isTurnItemInProgress(status: ThreadStructureTurnItem["status"]): boolean {
+  return status === "running" || status === "pending" || status === "waiting";
+}
+
+function classifyTurnItemWorkingPhase(item: ThreadStructureTurnItem): FloatingWorkingPhase | null {
+  if (item.type === "user_message" || item.type === "system_notice") return null;
+  if (item.type === "assistant_message") return null;
+  if (item.type === "reasoning") return "thinking";
+  if (item.type === "compaction") return "compacting";
+  if (item.type === "subagent") return "subagents";
+  if (item.type === "proposed_plan" || item.type === "todo_list") return "planning";
+  if (item.type === "web_search") return "web-searching";
+  if (item.type === "file_search") return "searching";
+  if (item.type === "file_change") return "editing";
+  if (item.type === "command_execution") {
+    return classifyCommandWorkingPhase(item.input || item.title);
+  }
+
+  if (item.toolSurface === "browser") return "browsing";
+  if (item.toolSurface === "computer") return "using-device";
+
+  const itemInput = item.type === "dynamic_tool" ? asRecord(item.input) : undefined;
+  const rawToolName = item.type === "dynamic_tool" ? item.toolName : item.title;
+  const token = normalizeToolLeafToken(rawToolName);
+
+  if (token !== null) {
+    if (SUBAGENT_TOOL_TOKENS.has(token)) return "subagents";
+    if (BROWSER_TOOL_TOKENS.has(token) || token.startsWith("preview")) return "browsing";
+    if (DEVICE_TOOL_TOKENS.has(token) || token.startsWith("device")) return "using-device";
+    if (GIT_TOOL_TOKENS.has(token) || token.startsWith("pullrequest")) return "git";
+    if (PLANNING_TOOL_TOKENS.has(token)) return "planning";
+    if (WEB_SEARCH_TOOL_TOKENS.has(token)) return "web-searching";
+    if (READING_TOOL_TOKENS.has(token)) return "reading";
+  }
+
+  const classified = classifyToolActivity({
+    itemType: item.type === "dynamic_tool" ? "dynamic_tool_call" : item.type,
+    title: item.title ?? rawToolName ?? undefined,
+    data: {
+      ...(itemInput ?? {}),
+      ...(rawToolName ? { toolName: rawToolName } : {}),
+    },
+  });
+  if (classified === "command") {
+    const command =
+      typeof itemInput?.command === "string"
+        ? itemInput.command
+        : typeof itemInput?.CommandLine === "string"
+          ? itemInput.CommandLine
+          : item.title;
+    return classifyCommandWorkingPhase(command);
+  }
+  if (classified === "file_change") return "editing";
+  if (classified === "read") return "reading";
+  if (classified === "search") return "searching";
+
+  if (token !== null) {
+    if (COMMAND_TOOL_TOKENS.has(token)) {
+      const command =
+        typeof itemInput?.command === "string"
+          ? itemInput.command
+          : typeof itemInput?.CommandLine === "string"
+            ? itemInput.CommandLine
+            : item.title;
+      return classifyCommandWorkingPhase(command);
+    }
+    if (EDITING_TOOL_TOKENS.has(token)) return "editing";
+    if (READING_TOOL_TOKENS.has(token)) return "reading";
+    if (SEARCHING_TOOL_TOKENS.has(token)) return "searching";
+  }
+
+  return "working";
 }
 
 export function deriveFloatingWorkingPhase(
@@ -487,47 +567,77 @@ export function deriveFloatingWorkingPhase(
   let latestCompletedPhase: FloatingWorkingPhase | null = null;
   let sawAssistantMessageAfterActivity = false;
   let sawLatestAssistantReply = false;
-  for (let i = input.feed.length - 1; i >= 0; i -= 1) {
-    const entry = input.feed[i]!;
-    const entryRunId = entry.type === "message" ? entry.message.runId : entry.runId;
-    if (activeRunId !== null && entryRunId !== null && entryRunId !== activeRunId) {
-      break;
-    }
 
-    if (entry.type === "activity-group") {
-      for (let j = entry.activities.length - 1; j >= 0; j -= 1) {
-        const activity = entry.activities[j]!;
-        if (activeRunId !== null && activity.runId !== null && activity.runId !== activeRunId) {
-          continue;
+  if (input.feed !== undefined) {
+    for (let i = input.feed.length - 1; i >= 0; i -= 1) {
+      const entry = input.feed[i]!;
+      const entryRunId = entry.type === "message" ? entry.message.runId : entry.runId;
+      if (activeRunId !== null && entryRunId !== null && entryRunId !== activeRunId) {
+        break;
+      }
+
+      if (entry.type === "activity-group") {
+        for (let j = entry.activities.length - 1; j >= 0; j -= 1) {
+          const activity = entry.activities[j]!;
+          if (activeRunId !== null && activity.runId !== null && activity.runId !== activeRunId) {
+            continue;
+          }
+          sawActiveRunWork = true;
+          if (activity.lifecycleStatus === "inProgress") {
+            return classifyActivityWorkingPhase(activity);
+          }
+          if (latestCompletedPhase === null && !sawAssistantMessageAfterActivity) {
+            latestCompletedPhase = classifyActivityWorkingPhase(activity);
+          }
         }
+        continue;
+      }
+
+      if (entry.type === "thinking") {
+        return "thinking";
+      }
+
+      if (entry.type === "work-toggle" && entry.live) {
+        return phaseFromSummaryKind(entry.summaryKind);
+      }
+
+      if (entry.type === "message" && entry.message.role === "assistant") {
         sawActiveRunWork = true;
-        if (activity.lifecycleStatus === "inProgress") {
-          return classifyActivityWorkingPhase(activity);
+        if (
+          latestCompletedPhase === null &&
+          (entry.message.streaming || entry.message.text.trim().length > 0)
+        ) {
+          sawLatestAssistantReply = true;
         }
-        if (latestCompletedPhase === null && !sawAssistantMessageAfterActivity) {
-          latestCompletedPhase = classifyActivityWorkingPhase(activity);
-        }
+        sawAssistantMessageAfterActivity = true;
       }
-      continue;
     }
-
-    if (entry.type === "thinking") {
-      return "thinking";
-    }
-
-    if (entry.type === "work-toggle" && entry.live) {
-      return phaseFromSummaryKind(entry.summaryKind);
-    }
-
-    if (entry.type === "message" && entry.message.role === "assistant") {
+  } else if (input.turnItems !== undefined) {
+    for (let i = input.turnItems.length - 1; i >= 0; i -= 1) {
+      const item = input.turnItems[i]!.item;
+      if (activeRunId !== null && item.runId !== null && item.runId !== activeRunId) {
+        break;
+      }
+      if (item.type === "user_message") {
+        break;
+      }
+      if (item.type === "assistant_message") {
+        sawActiveRunWork = true;
+        if (latestCompletedPhase === null && (isTurnItemInProgress(item.status) || item.status === "completed")) {
+          sawLatestAssistantReply = true;
+        }
+        sawAssistantMessageAfterActivity = true;
+        continue;
+      }
+      const phase = classifyTurnItemWorkingPhase(item);
+      if (phase === null) continue;
       sawActiveRunWork = true;
-      if (
-        latestCompletedPhase === null &&
-        (entry.message.streaming || entry.message.text.trim().length > 0)
-      ) {
-        sawLatestAssistantReply = true;
+      if (isTurnItemInProgress(item.status)) {
+        return phase;
       }
-      sawAssistantMessageAfterActivity = true;
+      if (latestCompletedPhase === null && !sawAssistantMessageAfterActivity) {
+        latestCompletedPhase = phase;
+      }
     }
   }
 
@@ -552,41 +662,41 @@ export function deriveFloatingWorkingPhase(
 
 export function floatingWorkingPhaseLabel(
   phase: FloatingWorkingPhase,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (phase) {
     case "thinking":
-      return resolve(msg("Thinking…"));
+      return resolve(msg`Thinking…`);
     case "searching":
-      return resolve(msg("Searching…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Searching…`);
     case "web-searching":
-      return resolve(msg("Searching web…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Searching web…`);
     case "reading":
-      return resolve(msg("Reading files…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Reading files…`);
     case "planning":
-      return resolve(msg("Planning…"));
+      return resolve(msg`Planning…`);
     case "editing":
-      return resolve(msg("Editing files…"));
+      return resolve(msg`Editing files…`);
     case "running-command":
-      return resolve(msg("Running command…"));
+      return resolve(msg`Running command…`);
     case "testing":
-      return resolve(msg("Running tests…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Running tests…`);
     case "building":
-      return resolve(msg("Building…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Building…`);
     case "git":
-      return resolve(msg("Syncing Git…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Syncing Git…`);
     case "browsing":
-      return resolve(msg("Using browser…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Using browser…`);
     case "using-device":
-      return resolve(msg("Using device…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Using device…`);
     case "subagents":
-      return resolve(msg("Running agents…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Running agents…`);
     case "compacting":
-      return resolve(msg("Compacting…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Compacting…`);
     case "replying":
-      return resolve(msg("Replying…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Replying…`);
     case "working":
-      return resolve(msg("Working…", { $context: "agent activity status pill" }));
+      return resolve(msg({ context: "agent activity status pill" })`Working…`);
   }
 }
 
@@ -613,17 +723,17 @@ export function connectionRetryLabel(
     readonly connectionState: EnvironmentConnectionPhase;
     readonly connectionAwaitingApproval?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.connectionState === "reconnecting" && input.connectionAwaitingApproval) {
-    return resolve(msg("Awaiting device approval"));
+    return resolve(msg`Awaiting device approval`);
   }
   if (input.connectionState !== "connecting" && input.connectionState !== "reconnecting") {
     return null;
   }
   return input.connectionError === null
-    ? resolve(msg("Reconnecting…"))
-    : resolve(msg("Retrying connection…"));
+    ? resolve(msg`Reconnecting…`)
+    : resolve(msg`Retrying connection…`);
 }
 
 export function connectionFloatingStatus(
@@ -633,9 +743,9 @@ export function connectionFloatingStatus(
     readonly environmentLabel: string | null;
     readonly onReconnect: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): FloatingWorkingStatus | null {
-  const environmentLabel = input.environmentLabel ?? resolve(msg("Environment"));
+  const environmentLabel = input.environmentLabel ?? resolve(msg`Environment`);
   const unavailable = (label: string): FloatingWorkingStatus => ({
     kind: "connection",
     label,
@@ -644,22 +754,19 @@ export function connectionFloatingStatus(
 
   switch (input.connectionState) {
     case "offline":
-      return unavailable(resolve(msg("You are offline")));
+      return unavailable(resolve(msg`You are offline`));
     case "unsupported":
-      return unavailable(resolve(msg("Client not supported")));
+      return unavailable(resolve(msg`Client not supported`));
     case "error":
       return unavailable(
         input.connectionError
           ? resolve(
-              msg("Failed to connect to {environmentLabel}: {connectionError}", {
-                environmentLabel,
-                connectionError: input.connectionError,
-              }),
+              msg`Failed to connect to ${{ environmentLabel }}: ${{ connectionError: input.connectionError }}`,
             )
-          : resolve(msg("Failed to connect to {environmentLabel}", { environmentLabel })),
+          : resolve(msg`Failed to connect to ${{ environmentLabel }}`),
       );
     case "available":
-      return unavailable(resolve(msg("{environmentLabel} is not connected", { environmentLabel })));
+      return unavailable(resolve(msg`${{ environmentLabel }} is not connected`));
     case "connecting":
     case "reconnecting":
     case "connected":

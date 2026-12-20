@@ -3,7 +3,7 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-import { getThreadListV2NewBranchMenuTitle } from "./thread-list-v2-row-appearance";
+import { getThreadListNewBranchMenuTitle } from "./thread-list-row-appearance";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { layoutThreadListV2RowMenuActions } from "./threadListV2";
 
@@ -166,7 +166,7 @@ export function buildMobileThreadActionMenu(
     ? [
         {
           id: "new-thread-on-branch",
-          title: getThreadListV2NewBranchMenuTitle(state.branch, resolve),
+          title: getThreadListNewBranchMenuTitle(state.branch, resolve),
           image: "square.and.pencil",
         },
       ]
@@ -210,7 +210,10 @@ export function buildMobileThreadActionMenu(
       title: preset.label,
       subtitle: preset.whenLabel,
     })),
-    { id: "snooze:custom", title: resolve(msg("Custom…", { $context: "custom snooze time" })) },
+    {
+      id: "snooze:custom",
+      title: resolve(msg({ context: "custom snooze time" })`Custom…`),
+    },
   ];
 
   const snoozeActions: MenuAction[] = state.supports.snooze
@@ -223,7 +226,7 @@ export function buildMobileThreadActionMenu(
             }
           : {
               id: "snooze",
-              title: resolve(msg("Snooze", { $context: "verb, thread action" })),
+              title: resolve(msg({ context: "verb, thread action" })`Snooze`),
               image: "clock",
               ...(!state.canSnoozeNow ? { attributes: { disabled: true } } : {}),
               subactions: snoozePresetActions,
@@ -272,7 +275,7 @@ export function buildMobileThreadActionMenu(
             id: "filter-by-project",
             title: state.projectFilter.isActive
               ? resolve(msg("Show all projects"))
-              : resolve(msg("Filter by {project}", { project: state.projectFilter.label })),
+              : resolve(msg`Filter by ${{ project: state.projectFilter.label }}`),
             image: "line.3.horizontal.decrease.circle",
           },
         ]
@@ -303,7 +306,7 @@ export function buildMobileThreadActionMenu(
             },
             {
               id: "auto-settle:disabled",
-              title: resolve(msg("Never", { $context: "never auto-settle this thread" })),
+              title: resolve(msg({ context: "never auto-settle this thread" })`Never`),
               state: state.autoSettleEnabled ? "off" : "on",
             },
           ],
@@ -335,14 +338,14 @@ export function buildMobileThreadActionMenu(
 
   const copyAction: MenuAction = {
     id: "copy",
-    title: resolve(msg("Copy", { $context: "submenu of things to copy" })),
+    title: resolve(msg({ context: "submenu of things to copy" })`Copy`),
     image: "doc.on.doc",
     subactions: [
       ...(state.copyPath
         ? [
             {
               id: "copy-path",
-              title: resolve(msg("Path", { $context: "copy the file path" })),
+              title: resolve(msg({ context: "copy the file path" })`Path`),
               image: "folder",
             },
           ]
@@ -351,14 +354,14 @@ export function buildMobileThreadActionMenu(
         ? [
             {
               id: "copy-branch",
-              title: resolve(msg("Branch", { $context: "copy the git branch name" })),
+              title: resolve(msg({ context: "copy the git branch name" })`Branch`),
               image: "arrow.triangle.branch",
             },
           ]
         : []),
       {
         id: "copy-thread",
-        title: resolve(msg("Thread", { $context: "copy the thread contents" })),
+        title: resolve(msg({ context: "copy the thread contents" })`Thread`),
         image: "text.bubble",
       },
       {
@@ -388,7 +391,7 @@ export function buildMobileThreadActionMenu(
 
   const deleteAction: MenuAction = {
     id: "delete",
-    title: resolve(msg("Delete", { $context: "verb, thread action" })),
+    title: resolve(msg({ context: "verb, thread action" })`Delete`),
     image: "trash",
     attributes: { destructive: true },
   };
@@ -433,7 +436,7 @@ export function buildMobileThreadActionMenu(
               ? [
                   {
                     id: "arrange-menu",
-                    title: resolve(msg("Arrange", { $context: "submenu for reordering threads" })),
+                    title: resolve(msg({ context: "submenu for reordering threads" })`Arrange`),
                     image: "line.3.horizontal",
                     subactions: reorderActions,
                   },

@@ -4,6 +4,10 @@ import { useMemo } from "react";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  projectFoldersPreferencePatch,
+  resolveProjectFoldersEnabled,
+} from "./use-thread-list-shelf-preferences";
 
 export function useThreadListV2ShelfPreferences() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -16,7 +20,7 @@ export function useThreadListV2ShelfPreferences() {
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
-  const groupByProject = !loaded || preferencesResult.value.threadListGroupByProject !== false;
+  const groupByProject = loaded ? resolveProjectFoldersEnabled(preferencesResult.value) : true;
   const collapsedProjectGroupsList = loaded
     ? preferencesResult.value.collapsedProjectGroups
     : undefined;
@@ -55,9 +59,7 @@ export function useThreadListV2ShelfPreferences() {
   const toggleGroupByProject = () => {
     if (!loaded) return;
     void savePreferences({
-      transform: (current) => ({
-        threadListGroupByProject: current.threadListGroupByProject === false,
-      }),
+      transform: (current) => projectFoldersPreferencePatch(!resolveProjectFoldersEnabled(current)),
     });
   };
   const toggleProjectFolder = (projectKey: string) => {

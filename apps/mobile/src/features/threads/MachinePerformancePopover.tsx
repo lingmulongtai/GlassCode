@@ -7,7 +7,7 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { use, useCallback, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -392,13 +392,13 @@ function pressureBannerTitle(
 ): string {
   switch (kind) {
     case "memory":
-      return severe ? gt("Severe memory pressure") : gt("High memory pressure");
+      return severe ? gt`Severe memory pressure` : gt`High memory pressure`;
     case "disk":
-      return severe ? gt("Almost out of disk space") : gt("Low disk space");
+      return severe ? gt`Almost out of disk space` : gt`Low disk space`;
     case "cpu":
-      return severe ? gt("Severe CPU load") : gt("High CPU load");
+      return severe ? gt`Severe CPU load` : gt`High CPU load`;
     case "io":
-      return severe ? gt("Severe disk I/O load") : gt("High disk I/O load");
+      return severe ? gt`Severe disk I/O load` : gt`High disk I/O load`;
   }
 }
 
@@ -546,10 +546,10 @@ function BatteryPowerStrip(props: {
 
   const stateLabel =
     battery.stateKind === "charging"
-      ? gt("Charging")
+      ? gt`Charging`
       : battery.stateKind === "pluggedIn"
-        ? gt("Plugged in")
-        : gt("On battery");
+        ? gt`Plugged in`
+        : gt`On battery`;
 
   const metaParts = [
     battery.remainingLabel ?? stateLabel,
@@ -574,7 +574,7 @@ function BatteryPowerStrip(props: {
             color={barColor}
             borderColor={props.isDark ? "rgba(255, 255, 255, 0.45)" : "rgba(15, 23, 42, 0.45)"}
           />
-          <Text className="text-[11px] font-t3-medium text-foreground-muted">{gt("Battery")}</Text>
+          <Text className="text-[11px] font-t3-medium text-foreground-muted">{gt`Battery`}</Text>
           <Text
             className="text-xs font-t3-semibold tabular-nums text-foreground"
             style={{ fontVariant: ["tabular-nums"] }}
@@ -675,12 +675,9 @@ function PressureBanner(props: {
   const agent = props.pressure.heaviestAgent;
   const agentSummary =
     agent !== null
-      ? gt("Heaviest: {agent} · {usage}", {
-          agent: agent.agent,
-          usage: hostPressureAgentUsage(gt, agent, props.pressure.rankedBy),
-        })
+      ? gt`Heaviest: ${{ agent: agent.agent }} · ${{ usage: hostPressureAgentUsage(gt, agent, props.pressure.rankedBy) }}`
       : props.pressure.primaryKind === "disk" && props.pressure.diskFreeBytes !== null
-        ? gt("{free} free", { free: formatSystemBytes(props.pressure.diskFreeBytes) })
+        ? gt`${{ free: formatSystemBytes(props.pressure.diskFreeBytes) }} free`
         : null;
 
   return (
@@ -886,24 +883,24 @@ function MachinePerformancePopoverBody(props: {
 
   const statusBadgeLabel = (() => {
     if (!health.isConnected) {
-      if (props.connectionState === "reconnecting") return gt("Reconnecting…");
-      if (props.connectionState === "connecting") return gt("Connecting…");
-      if (props.connectionState === "error") return gt("Connection failed");
-      return gt("Offline", { $context: "connection status" });
+      if (props.connectionState === "reconnecting") return gt`Reconnecting…`;
+      if (props.connectionState === "connecting") return gt`Connecting…`;
+      if (props.connectionState === "error") return gt`Connection failed`;
+      return gt({ context: "connection status" })`Offline`;
     }
-    if (health.pressureLevel !== "none") return gt("High load");
+    if (health.pressureLevel !== "none") return gt`High load`;
     if (monitor.status === "live" && latest !== null) {
-      return monitor.phase === "reconnecting" ? gt("Reconnecting…") : gt("Live");
+      return monitor.phase === "reconnecting" ? gt`Reconnecting…` : gt`Live`;
     }
-    if (canOperateTerminal && monitor.status === "starting") return gt("Connecting…");
-    return gt("Connected", { $context: "connection status" });
+    if (canOperateTerminal && monitor.status === "starting") return gt`Connecting…`;
+    return gt({ context: "connection status" })`Connected`;
   })();
 
   const headerSubtitle = (() => {
     if (summary !== null) {
       return [
         summary.osLabel,
-        summary.uptimeLabel ? gt("Up {uptime}", { uptime: summary.uptimeLabel }) : null,
+        summary.uptimeLabel ? gt`Up ${{ uptime: summary.uptimeLabel }}` : null,
       ]
         .filter((part): part is string => part !== null)
         .join(" · ");
@@ -911,9 +908,13 @@ function MachinePerformancePopoverBody(props: {
     const platformLabel = formatPlatformFallbackLabel(props.serverConfig?.environment.platform);
     const coresLabel =
       fallbackMetrics?.cpu && fallbackMetrics.cpu.cores > 0
-        ? gt("{count, plural, one {{count} core} other {{count} cores}}", {
-            count: fallbackMetrics.cpu.cores,
-          })
+        ? gt`${plural(
+            { count: fallbackMetrics.cpu.cores },
+            {
+              one: part`${{ count: fallbackMetrics.cpu.cores }} core`,
+              other: part`${{ count: fallbackMetrics.cpu.cores }} cores`,
+            },
+          )}`
         : null;
     return [platformLabel, coresLabel].filter((part): part is string => part !== null).join(" · ");
   })();
@@ -921,10 +922,8 @@ function MachinePerformancePopoverBody(props: {
   const startingCaption =
     health.isConnected && canOperateTerminal && monitor.status === "starting"
       ? monitor.phase === "installing" && monitor.progress !== null
-        ? gt("Installing the system monitor… {percent}%", {
-            percent: Math.round(monitor.progress * 100),
-          })
-        : gt("Loading live graphs…")
+        ? gt`Installing the system monitor… ${{ percent: Math.round(monitor.progress * 100) }}%`
+        : gt`Loading live graphs…`
       : null;
 
   const hasFallbackGauges =
@@ -937,7 +936,7 @@ function MachinePerformancePopoverBody(props: {
     summary !== null
       ? (summary.disk.rateLabel ??
         (summary.disk.idleVolumeFreeBytes !== null
-          ? gt("{free} free", { free: formatSystemBytes(summary.disk.idleVolumeFreeBytes) })
+          ? gt`${{ free: formatSystemBytes(summary.disk.idleVolumeFreeBytes) }} free`
           : "0 B/s"))
       : "";
 
@@ -993,7 +992,7 @@ function MachinePerformancePopoverBody(props: {
         <View className="gap-2" style={isStaleOffline ? { opacity: 0.72 } : undefined}>
           <View className="flex-row gap-2">
             <MetricSparklineTile
-              title={gt("CPU")}
+              title={gt`CPU`}
               primary={summary.cpu.primary}
               detail={summary.cpu.detail}
               accentColor={palette.devices.cpu.line}
@@ -1005,7 +1004,7 @@ function MachinePerformancePopoverBody(props: {
               trackColor={trackColor}
             />
             <MetricSparklineTile
-              title={gt("Memory")}
+              title={gt`Memory`}
               primary={summary.memory.primary}
               detail={summary.memory.detail}
               accentColor={palette.devices.mem.line}
@@ -1020,7 +1019,7 @@ function MachinePerformancePopoverBody(props: {
 
           <View className="flex-row gap-2">
             <MetricSparklineTile
-              title={summary.secondary.kind === "gpu" ? gt("GPU") : gt("Network")}
+              title={summary.secondary.kind === "gpu" ? gt`GPU` : gt`Network`}
               primary={summary.secondary.primary}
               detail={summary.secondary.detail}
               accentColor={
@@ -1039,7 +1038,7 @@ function MachinePerformancePopoverBody(props: {
               trackColor={trackColor}
             />
             <MetricSparklineTile
-              title={gt("Disk")}
+              title={gt`Disk`}
               primary={summary.disk.primary}
               detail={diskDetail}
               accentColor={palette.devices.disk.line}
@@ -1065,7 +1064,7 @@ function MachinePerformancePopoverBody(props: {
 
           {isStaleOffline ? (
             <Text className="text-center text-[11px] text-foreground-muted">
-              {gt("Last known stats · Offline")}
+              {gt`Last known stats · Offline`}
             </Text>
           ) : null}
         </View>
@@ -1082,13 +1081,17 @@ function MachinePerformancePopoverBody(props: {
           >
             {fallbackMetrics.cpu !== null ? (
               <FallbackMeterRow
-                label={gt("CPU")}
+                label={gt`CPU`}
                 percentText={`${fallbackMetrics.cpu.percent}%`}
                 detail={
                   fallbackMetrics.cpu.cores > 0
-                    ? gt("{count, plural, one {{count} core} other {{count} cores}}", {
-                        count: fallbackMetrics.cpu.cores,
-                      })
+                    ? gt`${plural(
+                        { count: fallbackMetrics.cpu.cores },
+                        {
+                          one: part`${{ count: fallbackMetrics.cpu.cores }} core`,
+                          other: part`${{ count: fallbackMetrics.cpu.cores }} cores`,
+                        },
+                      )}`
                     : ""
                 }
                 fraction={fallbackMetrics.cpu.fraction}
@@ -1098,7 +1101,7 @@ function MachinePerformancePopoverBody(props: {
             ) : null}
             {fallbackMetrics.memory !== null ? (
               <FallbackMeterRow
-                label={gt("Memory")}
+                label={gt`Memory`}
                 percentText={`${fallbackMetrics.memory.percent}%`}
                 detail={fallbackMetrics.memory.summary}
                 fraction={fallbackMetrics.memory.fraction}
@@ -1108,11 +1111,9 @@ function MachinePerformancePopoverBody(props: {
             ) : null}
             {fallbackMetrics.disk !== null ? (
               <FallbackMeterRow
-                label={gt("Disk")}
+                label={gt`Disk`}
                 percentText={`${fallbackMetrics.disk.percent}%`}
-                detail={gt("{free} free", {
-                  free: formatSystemBytes(fallbackMetrics.disk.freeBytes),
-                })}
+                detail={gt`${{ free: formatSystemBytes(fallbackMetrics.disk.freeBytes) }} free`}
                 fraction={fallbackMetrics.disk.fraction}
                 color={palette.devices.disk.line}
                 trackColor={trackColor}
@@ -1129,7 +1130,7 @@ function MachinePerformancePopoverBody(props: {
             </View>
           ) : !health.isConnected ? (
             <Text className="text-center text-[11px] text-foreground-muted">
-              {gt("Last known stats · Offline")}
+              {gt`Last known stats · Offline`}
             </Text>
           ) : null}
         </View>
@@ -1146,8 +1147,8 @@ function MachinePerformancePopoverBody(props: {
           />
           <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
             {health.isReconnecting
-              ? gt("Reconnecting to {machine}…", { machine: props.machineLabel })
-              : gt("{machine} is offline.", { machine: props.machineLabel })}
+              ? gt`Reconnecting to ${{ machine: props.machineLabel }}…`
+              : gt`${{ machine: props.machineLabel }} is offline.`}
           </Text>
         </View>
       ) : startingCaption !== null || liveHostResources.isPending ? (
@@ -1157,7 +1158,7 @@ function MachinePerformancePopoverBody(props: {
         >
           <AppActivityIndicator size="small" />
           <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-            {startingCaption ?? gt("Loading live graphs…")}
+            {startingCaption ?? gt`Loading live graphs…`}
           </Text>
         </View>
       ) : (
@@ -1166,7 +1167,7 @@ function MachinePerformancePopoverBody(props: {
           style={{ backgroundColor: tileBg, borderWidth: 1, borderColor: tileBorder }}
         >
           <Text className="text-center text-xs text-foreground-muted">
-            {gt("Live stats unavailable on this machine.")}
+            {gt`Live stats unavailable on this machine.`}
           </Text>
         </View>
       )}
@@ -1182,7 +1183,7 @@ function MachinePerformancePopoverBody(props: {
         {!health.isConnected ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Reconnect")}
+            accessibilityLabel={gt`Reconnect`}
             onPress={props.onReconnect}
             style={({ pressed }) => ({
               minHeight: 40,
@@ -1211,7 +1212,7 @@ function MachinePerformancePopoverBody(props: {
               type="monochrome"
             />
             <Text className="text-xs font-t3-semibold" style={{ color: primaryTextColor }}>
-              {gt("Reconnect")}
+              {gt`Reconnect`}
             </Text>
           </Pressable>
         ) : null}
@@ -1219,7 +1220,7 @@ function MachinePerformancePopoverBody(props: {
         {props.canMoveThread ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Move thread to another machine")}
+            accessibilityLabel={gt`Move thread to another machine`}
             onPress={props.onMoveThread}
             style={({ pressed }) => ({
               minHeight: 40,
@@ -1251,7 +1252,7 @@ function MachinePerformancePopoverBody(props: {
               style={{ color: primaryTextColor }}
               numberOfLines={1}
             >
-              {gt("Move thread to another machine")}
+              {gt`Move thread to another machine`}
             </Text>
             <SymbolView
               name="chevron.right"
@@ -1265,7 +1266,7 @@ function MachinePerformancePopoverBody(props: {
         {props.onWatchDesktopScreen ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Watch PC screen")}
+            accessibilityLabel={gt`Watch PC screen`}
             accessibilityState={!health.isConnected ? { disabled: true } : undefined}
             disabled={!health.isConnected}
             onPress={props.onWatchDesktopScreen}
@@ -1297,7 +1298,7 @@ function MachinePerformancePopoverBody(props: {
               className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
               numberOfLines={1}
             >
-              {gt("Watch PC screen")}
+              {gt`Watch PC screen`}
             </Text>
             <SymbolView
               name="chevron.right"
@@ -1311,7 +1312,7 @@ function MachinePerformancePopoverBody(props: {
         {props.onOpenParsec ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Open in Parsec")}
+            accessibilityLabel={gt`Open in Parsec`}
             onPress={props.onOpenParsec}
             style={({ pressed }) => ({
               minHeight: 38,
@@ -1340,7 +1341,7 @@ function MachinePerformancePopoverBody(props: {
               className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
               numberOfLines={1}
             >
-              {gt("Open in Parsec")}
+              {gt`Open in Parsec`}
             </Text>
             <SymbolView
               name="arrow.up.right"
@@ -1353,7 +1354,7 @@ function MachinePerformancePopoverBody(props: {
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Open System Monitor")}
+          accessibilityLabel={gt`Open System Monitor`}
           onPress={props.onOpenSystemMonitor}
           style={({ pressed }) => ({
             minHeight: 38,
@@ -1379,7 +1380,7 @@ function MachinePerformancePopoverBody(props: {
             type="monochrome"
           />
           <Text className="min-w-0 flex-1 text-xs font-t3-medium text-foreground" numberOfLines={1}>
-            {gt("Open System Monitor")}
+            {gt`Open System Monitor`}
           </Text>
           <SymbolView
             name="chevron.right"

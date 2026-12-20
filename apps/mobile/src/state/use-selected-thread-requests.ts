@@ -1,7 +1,10 @@
 import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
 
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { useEnvironmentServerConfig } from "./entities";
+import { usePreparedConnection } from "./session";
+import * as Option from "effect/Option";
 import {
   questionAttachmentDraftKey,
   questionAttachmentDraftPrefix,
@@ -245,6 +248,13 @@ export function useSelectedThreadRequests() {
   const questionServerConfig = useEnvironmentServerConfig(
     activePendingUserInput ? (selectedThreadShell?.environmentId ?? null) : null,
   );
+  const questionPreparedConnection = usePreparedConnection(
+    activePendingUserInput ? (selectedThreadShell?.environmentId ?? null) : null,
+  );
+  const questionDirectUploadRoute = isDirectUploadConnection(
+    Option.getOrNull(questionPreparedConnection),
+    questionServerConfig?.environment.capabilities.fileAttachments?.tailscalePeer,
+  );
   const attachmentDrafts = useAtomValue(
     questionAttachmentDraftsAtom(
       selectedThreadShell
@@ -283,6 +293,7 @@ export function useSelectedThreadRequests() {
               environmentId: selectedThreadShell.environmentId,
               attachments,
               serverConfig: questionServerConfig,
+              directRoute: questionDirectUploadRoute,
               states: uploadStates,
             };
             return [

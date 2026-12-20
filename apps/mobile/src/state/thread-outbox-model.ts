@@ -1,6 +1,6 @@
 import { type M, msg } from "gt-react-native";
 import {
-  clampFileAttachmentUploadBytes,
+  directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import {
@@ -218,6 +218,7 @@ export function resolveThreadOutboxDispatchStep(input: {
   readonly deliveryAction: ThreadOutboxDeliveryAction;
   readonly fileAttachments: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
   readonly serverConfig: { readonly maxFileUploadBytes: number | undefined } | null;
+  readonly directRoute?: boolean;
 }): ThreadOutboxDispatchStep {
   if (input.deliveryAction !== "send") {
     return { step: input.deliveryAction };
@@ -235,7 +236,7 @@ export function resolveThreadOutboxDispatchStep(input: {
       reason: (m) => m(msg("This server does not support file attachments.")),
     };
   }
-  const effectiveMaxBytes = clampFileAttachmentUploadBytes(maxBytes);
+  const effectiveMaxBytes = directFileAttachmentUploadBytes(maxBytes, input.directRoute === true);
   const oversized = input.fileAttachments.find(
     (attachment) => attachment.sizeBytes > effectiveMaxBytes,
   );

@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   attachmentUploadError,
@@ -185,6 +187,7 @@ export function composerAttachmentUploadRequests(input: {
   readonly knownEnvironmentIds: Iterable<EnvironmentId>;
   readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly directEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly serverConfigs: ReadonlyMap<
     EnvironmentId,
     Parameters<typeof canUploadComposerAttachment>[1]
@@ -201,7 +204,11 @@ export function composerAttachmentUploadRequests(input: {
       ? []
       : attachments
           .filter((attachment) =>
-            canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId)),
+            canUploadComposerAttachment(
+              attachment,
+              input.serverConfigs.get(environmentId),
+              input.directEnvironmentIds?.has(environmentId) ?? false,
+            ),
           )
           .map((attachment) => ({ environmentId, attachment }));
   return [
@@ -278,7 +285,9 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   const connected = environments.filter(
     (environment) => environment.connectionState === "connected",
   );
+  const serverConfigs = get(environmentServerConfigsAtom);
   const operableEnvironmentIds = new Set<EnvironmentId>();
+  const directEnvironmentIds = new Set<EnvironmentId>();
   for (const { environmentId } of connected) {
     if (
       sessionHasScope(
@@ -288,6 +297,17 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
     ) {
       operableEnvironmentIds.add(environmentId);
     }
+    const preparedConnection = Option.getOrNull(
+      get(environmentSession.preparedConnectionValueAtom(environmentId)),
+    );
+    if (
+      isDirectUploadConnection(
+        preparedConnection,
+        serverConfigs.get(environmentId)?.environment.capabilities.fileAttachments?.tailscalePeer,
+      )
+    ) {
+      directEnvironmentIds.add(environmentId);
+    }
   }
   return composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
@@ -296,7 +316,8 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
     knownEnvironmentIds: environments.map((environment) => environment.environmentId),
     connectedEnvironmentIds: new Set(connected.map((environment) => environment.environmentId)),
     operableEnvironmentIds,
-    serverConfigs: get(environmentServerConfigsAtom),
+    directEnvironmentIds,
+    serverConfigs,
   });
 }).pipe(Atom.withLabel("mobile:composer-attachment-upload-requests"));
 

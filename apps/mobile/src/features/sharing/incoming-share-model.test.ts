@@ -396,6 +396,33 @@ describe("incoming native shares", () => {
         },
       }),
     ).toMatchObject({ status: "ready", attachments: [file] });
+
+    const largeFile = { ...file, id: "file-2", name: "archive.zip", sizeBytes: 100 * 1024 * 1024 };
+    const directServerConfig = {
+      environment: {
+        capabilities: {
+          fileAttachments: { maxUploadBytes: 2 * 1024 * 1024 * 1024 },
+        },
+      },
+    };
+    expect(
+      selectIncomingShareAttachmentsForServer({
+        attachments: [largeFile],
+        serverConfig: directServerConfig,
+        directRoute: true,
+      }),
+    ).toMatchObject({ status: "ready", attachments: [largeFile], warnings: [] });
+    expect(
+      selectIncomingShareAttachmentsForServer({
+        attachments: [largeFile],
+        serverConfig: directServerConfig,
+        directRoute: false,
+      }),
+    ).toMatchObject({
+      status: "ready",
+      attachments: [],
+      warnings: ["'archive.zip' exceeds the 50 MB attachment limit."],
+    });
   });
 });
 

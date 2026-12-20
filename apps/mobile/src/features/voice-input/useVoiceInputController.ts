@@ -1,16 +1,24 @@
-import { useFocusEffect } from "@react-navigation/native";
+import { StackActions, useFocusEffect, useRoute } from "@react-navigation/native";
+import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useRef } from "react";
 import {
   isVoiceInputCapturing,
+  voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
-import { useGlobalVoiceInput } from "./VoiceInputProvider";
+import { rootNavigationRef } from "../../lib/rootNavigation";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
+import { selectedIssueKeyOf } from "../issues/issueParams";
+import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
+import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
 import {
   createVoiceInputTarget,
   type VoiceDetachedSendSnapshot,
+  type VoiceInputTarget,
   type VoiceProcessingJobSnapshot,
   type VoiceSendDraftResult,
 } from "./voiceInputSession";
@@ -22,11 +30,14 @@ export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
+  readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
+  readonly readResetGeneration?: () => number;
   readonly selection: ComposerEditorSelection;
   readonly readSelection?: () => ComposerEditorSelection | null;
   readonly disabled?: boolean;
   readonly hidden?: boolean;
-  readonly onChangeDraftMessage: (value: string) => void;
+  readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
+  readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
   readonly sendDraft?: (context: {
     readonly mounted: boolean;
@@ -42,6 +53,7 @@ export function useVoiceInputController(input: {
 }) {
   const global = useGlobalVoiceInput();
   const { session } = global;
+  const route = useRoute();
   const latestInput = useRef(input);
   // oxlint-disable-next-line react/refs -- Transcription finishes asynchronously and must reach the composer's current selection setter, not the one captured at start.
   latestInput.current = input;
@@ -65,7 +77,18 @@ export function useVoiceInputController(input: {
 
   const start = useCallback(() => {
     const captured = latestInput.current;
-    if (!captured.ownerKey || captured.disabled) return;
+    const { ownerKey } = captured;
+    if (
+      !mounted.current ||
+      !ownerKey ||
+      ownerKey !== input.ownerKey ||
+      captured.disabled ||
+      captured.hidden ||
+      !session.getSnapshot().focusedOwners.has(ownerKey)
+    ) {
+      return;
+    }
+    const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
     // Clone by value so proxy selections (e.g. ThreadComposer) never alias across overlapping recordings.
     const selectionSnapshot = {
       start: captured.selection.start,
@@ -73,41 +96,94 @@ export function useVoiceInputController(input: {
     };
     const sendDraft = captured.sendDraft
       ? () => {
-          const isMounted = mounted.current && latestInput.current.ownerKey === captured.ownerKey;
-          const isFocused = session.getSnapshot().focusedOwners.has(captured.ownerKey!);
+          const isMounted = ownsDraft();
+          const isFocused = session.getSnapshot().focusedOwners.has(ownerKey);
           if (isMounted && latestInput.current.sendDraft) {
             return latestInput.current.sendDraft({ mounted: true, focused: isFocused });
           }
           return captured.sendDraft!({ mounted: false, focused: false });
         }
       : undefined;
+    const captureSendSnapshot = captured.captureSendSnapshot
+      ? (capturedDraft: VoiceDraftSnapshot) => {
+          if (ownsDraft() && latestInput.current.captureSendSnapshot) {
+            return latestInput.current.captureSendSnapshot(capturedDraft);
+          }
+          return captured.captureSendSnapshot!(capturedDraft);
+        }
+      : undefined;
+    const sendDetachedDraft = captured.sendDetachedDraft
+      ? (snapshot: VoiceDetachedSendSnapshot, text: string) => {
+          if (ownsDraft() && latestInput.current.sendDetachedDraft) {
+            return latestInput.current.sendDetachedDraft(snapshot, text);
+          }
+          return captured.sendDetachedDraft!(snapshot, text);
+        }
+      : undefined;
     const readSelection = () => {
-      if (!mounted.current || latestInput.current.ownerKey !== captured.ownerKey) return null;
+      if (!ownsDraft()) return null;
       if (latestInput.current.readSelection) return latestInput.current.readSelection();
       const live = latestInput.current.selection;
       return { start: live.start, end: live.end };
     };
     void session.start({
       ...createVoiceInputTarget(
-        captured.ownerKey,
+        ownerKey,
         captured.readDraftMessage,
         (text, selection) => {
-          captured.onChangeDraftMessage(text);
-          if (mounted.current && latestInput.current.ownerKey === captured.ownerKey) {
+          captured.onChangeDraftMessage(text, selection);
+          if (ownsDraft()) {
             latestInput.current.onChangeSelection(selection);
           }
         },
-        selectionSnapshot,
+        () => (ownsDraft() ? latestInput.current : captured).readSelection?.() ?? selectionSnapshot,
         sendDraft,
       ),
+      readResetGeneration: captured.readResetGeneration,
+      waitForDraft: captured.waitForDraft,
       label: captured.label,
       readSelection,
-      ...(captured.captureSendSnapshot
-        ? { captureSendSnapshot: captured.captureSendSnapshot }
-        : {}),
-      ...(captured.sendDetachedDraft ? { sendDetachedDraft: captured.sendDetachedDraft } : {}),
+      recordingHandler: captured.recordingHandler ?? null,
+      ...(captureSendSnapshot ? { captureSendSnapshot } : {}),
+      ...(sendDetachedDraft ? { sendDetachedDraft } : {}),
+      open: () => {
+        // The inspector's private stack can still report its thread after the pane closes.
+        const root = rootNavigationRef.getRootState();
+        if (!root) return;
+        const { routes, index } = root;
+        // Reopening a recording creates a new route key. Sidebar selection can also reuse
+        // the old key for another thread, so match the draft before popping to it.
+        const at = routes.findLastIndex((entry) => {
+          if (entry.key === route.key && (entry.params === route.params || ownsDraft()))
+            return true;
+          if (entry.name === "Issue" && route.name === "Issue") {
+            const key = selectedIssueKeyOf(route.params);
+            return key !== null && selectedIssueKeyOf(entry.params) === key;
+          }
+          if (entry.name !== "Thread" || route.name !== "Thread") return false;
+          const current = entry.params as ReactNavigation.RootParamList["Thread"];
+          const original = route.params as ReactNavigation.RootParamList["Thread"];
+          if (isNewTaskDraftKey(ownerKey)) return current?.draft?.draftId === ownerKey;
+          return (
+            original?.threadId !== undefined &&
+            current?.threadId === original.threadId &&
+            current.environmentId === original.environmentId
+          );
+        });
+        if (at !== -1) {
+          if (at !== index) rootNavigationRef.dispatch(StackActions.pop(index - at));
+          return;
+        }
+        // Project picker routes create a new draft unless we reopen the one they created.
+        const params =
+          route.name === "Thread" && isNewTaskDraftKey(ownerKey)
+            ? { draft: { draftId: ownerKey } }
+            : route.params;
+        rootNavigationRef.dispatch(StackActions.push(route.name, params));
+      },
     });
-  }, [session]);
+  }, [input.ownerKey, route.key, route.name, route.params, session]);
+
   const cancel = useCallback(() => {
     const ownerKey = latestInput.current.ownerKey;
     if (ownerKey) {
@@ -117,6 +193,7 @@ export function useVoiceInputController(input: {
     }
     global.cancel();
   }, [global, session]);
+  const discard = useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]);
   const skipJobPostProcessing = useCallback(
     (jobId: string) => session.skipJobPostProcessing(jobId),
     [session],
@@ -125,11 +202,35 @@ export function useVoiceInputController(input: {
   const retryJob = useCallback((jobId: string) => void session.retryJob(jobId), [session]);
   const dismissJob = useCallback((jobId: string) => session.dismissJob(jobId), [session]);
 
+  const owns = global.ownerKey === input.ownerKey;
+  const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
+  const state = owns && !globalNote ? global.state : IDLE_STATE;
+  const isBusy = voiceInputBlocksSubmission(state);
   const isCapturingElsewhere =
     isVoiceInputCapturing(global.state) && global.ownerKey !== input.ownerKey;
-  const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
-  const isBusy = isVoiceInputCapturing(state);
-  const finishAction = global.ownerKey === input.ownerKey ? global.finishAction : null;
+  const isSavingRawAudioElsewhere =
+    global.rawAudio && global.isBusy && global.ownerKey !== input.ownerKey;
+  const sendPending =
+    global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
+  const isAvailable =
+    isBusy ||
+    ((global.isAvailable || !!input.recordingHandler) &&
+      !isCapturingElsewhere &&
+      !isSavingRawAudioElsewhere);
+  const micVisible =
+    isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
+  const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
+  useFocusEffect(
+    useCallback(() => {
+      if (micVisible && prewarmConnection) {
+        prewarmVoiceDestination(prewarmConnection, () =>
+          appAtomRegistry.get(voiceInputAvailableAtom),
+        );
+      }
+    }, [micVisible, prewarmConnection]),
+  );
+
+  const finishAction = owns ? global.finishAction : null;
   const backgroundJobs =
     input.ownerKey !== null && global.jobs.length > 0
       ? global.jobs.filter((job) => job.ownerKey === input.ownerKey)
@@ -139,16 +240,24 @@ export function useVoiceInputController(input: {
     (input.ownerKey !== null && global.focusedSendError?.ownerKey === input.ownerKey
       ? global.focusedSendError.reason
       : null);
+
   return {
-    isAvailable: global.isAvailable && !isCapturingElsewhere,
+    dictationEdit: session.dictationEditFor(input.ownerKey),
+    isAvailable,
     state,
     errorMessage,
     finishAction,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
+    draftHadText: owns && global.draftHadText,
+    rawAudio: owns && global.rawAudio,
     isBusy,
-    freezesEditor: isBusy,
-    blocksSubmission: isBusy,
+    freezesEditor: (isBusy && !input.readResetGeneration) || sendPending,
+    canApplySuggestion: () =>
+      !latestInput.current.disabled &&
+      latestInput.current.ownerKey === input.ownerKey &&
+      session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
+    blocksSubmission: isBusy || sendPending,
     backgroundJobs,
     start,
     stop: global.stop,
@@ -159,5 +268,10 @@ export function useVoiceInputController(input: {
     retryJob,
     dismissJob,
     cancel,
+    discard,
+    sendPending,
+    /** Finishes dictation and calls `send` once the transcript is in the draft. */
+    queueSend: (send: () => void) =>
+      input.ownerKey !== null && session.queueSend(input.ownerKey, send),
   };
 }

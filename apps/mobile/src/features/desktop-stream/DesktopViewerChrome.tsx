@@ -558,9 +558,9 @@ function DesktopKeyboardDock(props: {
             autoCapitalize="none"
             spellCheck={false}
             editable={props.canOperate}
-            placeholder={gt("PC keyboard input")}
+            placeholder={gt`PC keyboard input`}
             placeholderTextColor="rgba(255, 255, 255, 0.45)"
-            accessibilityLabel={gt("PC keyboard input")}
+            accessibilityLabel={gt`PC keyboard input`}
             style={{
               flex: 1,
               height: 34,
@@ -577,7 +577,7 @@ function DesktopKeyboardDock(props: {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Send")}
+            accessibilityLabel={gt`Send`}
             disabled={!props.canOperate}
             onPress={() => {
               void Haptics.selectionAsync();
@@ -612,7 +612,7 @@ function DesktopKeyboardDock(props: {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Hide keyboard")}
+            accessibilityLabel={gt`Hide keyboard`}
             onPress={() => {
               void Haptics.selectionAsync();
               props.onHideKeyboard();
@@ -678,7 +678,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
           {isZoomed ? (
             <ZoomResetPill
               zoomScale={props.zoomScale}
-              accessibilityLabel={gt("Reset zoom")}
+              accessibilityLabel={gt`Reset zoom`}
               onPress={props.onResetZoom}
             />
           ) : null}
@@ -693,7 +693,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Show controls")}
+              accessibilityLabel={gt`Show controls`}
               onPress={props.onToggleChromeHidden}
               style={({ pressed }) => ({
                 minHeight: 36,
@@ -706,7 +706,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
             >
               <SymbolView name="eye" size={14} tintColor="#ffffff" type="monochrome" />
               <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
-                {gt("Controls")}
+                {gt`Controls`}
               </AppText>
             </Pressable>
           </GlassSurface>
@@ -716,12 +716,12 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
   }
 
   const activeLatchBadges: string[] = [];
-  if (props.buttonOverride === "middle") activeLatchBadges.push(gt("MMB"));
-  if (props.buttonOverride === "right") activeLatchBadges.push(gt("RMB"));
-  if (props.modifiers.meta) activeLatchBadges.push(isMac ? "⌘" : gt("Win"));
-  if (props.modifiers.ctrl) activeLatchBadges.push(isMac ? "⌃" : gt("Ctrl"));
-  if (props.modifiers.alt) activeLatchBadges.push(isMac ? "⌥" : gt("Alt"));
-  if (props.modifiers.shift) activeLatchBadges.push(gt("Shift"));
+  if (props.buttonOverride === "middle") activeLatchBadges.push(gt`MMB`);
+  if (props.buttonOverride === "right") activeLatchBadges.push(gt`RMB`);
+  if (props.modifiers.meta) activeLatchBadges.push(isMac ? "⌘" : gt`Win`);
+  if (props.modifiers.ctrl) activeLatchBadges.push(isMac ? "⌃" : gt`Ctrl`);
+  if (props.modifiers.alt) activeLatchBadges.push(isMac ? "⌥" : gt`Alt`);
+  if (props.modifiers.shift) activeLatchBadges.push(gt`Shift`);
 
   const renderModifierChips = (compact: boolean) =>
     modifierChips.map((chip) => (
@@ -783,14 +783,14 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
                 >
                   {props.canOperate
                     ? isBlender
-                      ? gt("Blender Controls · 2-finger pinch zoom · 3-finger orbit")
-                      : gt("Desktop Controls · 2-finger pinch zoom · 2-finger scroll")
-                    : gt("View only: remote input disabled on host")}
+                      ? gt`Blender Controls · 2-finger pinch zoom · 3-finger orbit`
+                      : gt`Desktop Controls · 2-finger pinch zoom · 2-finger scroll`
+                    : gt`View only: remote input disabled on host`}
                 </AppText>
               </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Collapse shortcut bar")}
+                accessibilityLabel={gt`Collapse shortcut bar`}
                 onPress={props.onToggleShortcutBar}
                 hitSlop={8}
                 style={{ paddingHorizontal: 4, paddingVertical: 2 }}
@@ -810,16 +810,16 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
                 <>
                   <ControlToggleChip
                     icon="cube"
-                    label={gt("MMB Orbit")}
-                    accessibilityLabel={gt("Toggle middle mouse orbit")}
+                    label={gt`MMB Orbit`}
+                    accessibilityLabel={gt`Toggle middle mouse orbit`}
                     active={props.buttonOverride === "middle"}
                     tone="orbit"
                     disabled={!props.canOperate}
                     onPress={() => props.onToggleButtonOverride("middle")}
                   />
                   <ControlToggleChip
-                    label={gt("RMB")}
-                    accessibilityLabel={gt("Toggle right mouse button")}
+                    label={gt`RMB`}
+                    accessibilityLabel={gt`Toggle right mouse button`}
                     active={props.buttonOverride === "right"}
                     tone="rmb"
                     disabled={!props.canOperate}
@@ -831,8 +831,8 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
                 <>
                   {renderModifierChips(false)}
                   <ControlToggleChip
-                    label={gt("RMB")}
-                    accessibilityLabel={gt("Toggle right mouse button")}
+                    label={gt`RMB`}
+                    accessibilityLabel={gt`Toggle right mouse button`}
                     active={props.buttonOverride === "right"}
                     tone="rmb"
                     disabled={!props.canOperate}
@@ -840,8 +840,8 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
                   />
                   <ControlToggleChip
                     icon="cube"
-                    label={gt("MMB Orbit")}
-                    accessibilityLabel={gt("Toggle middle mouse orbit")}
+                    label={gt`MMB Orbit`}
+                    accessibilityLabel={gt`Toggle middle mouse orbit`}
                     active={props.buttonOverride === "middle"}
                     tone="orbit"
                     disabled={!props.canOperate}
@@ -851,8 +851,8 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
               )}
               <ControlToggleChip
                 icon="circle.dashed.inset.filled"
-                label={gt("Find Cursor")}
-                accessibilityLabel={gt("Find cursor")}
+                label={gt`Find Cursor`}
+                accessibilityLabel={gt`Find cursor`}
                 tone="mod"
                 hapticStyle="light"
                 disabled={!props.canOperate}
@@ -860,8 +860,8 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
               />
               <ControlToggleChip
                 icon="keyboard"
-                label={gt("Keyboard")}
-                accessibilityLabel={gt("Toggle keyboard")}
+                label={gt`Keyboard`}
+                accessibilityLabel={gt`Toggle keyboard`}
                 active={isKeyboardOpen}
                 tone="mod"
                 disabled={!props.canOperate}
@@ -869,8 +869,8 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
               />
               <ControlToggleChip
                 icon="target"
-                label={gt("Focus App")}
-                accessibilityLabel={gt("Focus window on PC")}
+                label={gt`Focus App`}
+                accessibilityLabel={gt`Focus window on PC`}
                 disabled={!props.canOperate}
                 onPress={props.onFocusSource}
               />
@@ -908,7 +908,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Open Blender and shortcut controls")}
+              accessibilityLabel={gt`Open Blender and shortcut controls`}
               onPress={props.onToggleShortcutBar}
               style={({ pressed }) => ({
                 minHeight: 38,
@@ -926,7 +926,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
                 type="monochrome"
               />
               <AppText className="font-t3-medium text-xs" style={{ color: "#ffffff" }}>
-                {isBlender ? gt("Blender Keys") : gt("Controls")}
+                {isBlender ? gt`Blender Keys` : gt`Controls`}
               </AppText>
               {activeLatchBadges.length > 0 ? (
                 <View
@@ -954,7 +954,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Find cursor")}
+                accessibilityLabel={gt`Find cursor`}
                 onPress={() => {
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   props.onPingCursor();
@@ -1005,13 +1005,13 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
           <View className="flex-row items-center gap-1 px-1.5 py-1.5">
             <TopIconButton
               icon="arrow.down.right.and.arrow.up.left"
-              accessibilityLabel={gt("Minimize to small window")}
+              accessibilityLabel={gt`Minimize to small window`}
               onPress={props.onMinimizeToPip}
             />
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Switch window or display")}
+              accessibilityLabel={gt`Switch window or display`}
               onPress={props.onSwitchSource}
               style={({ pressed }) => ({
                 flex: 1,
@@ -1051,8 +1051,8 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
               accessibilityRole="button"
               accessibilityLabel={
                 props.pointerMode === "trackpad"
-                  ? gt("Switch to direct touch mode")
-                  : gt("Switch to trackpad mode")
+                  ? gt`Switch to direct touch mode`
+                  : gt`Switch to trackpad mode`
               }
               onPress={() => {
                 void Haptics.selectionAsync();
@@ -1071,13 +1071,13 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
               })}
             >
               <AppText className="font-t3-medium text-[11px]" style={{ color: "#f3f4f6" }}>
-                {props.pointerMode === "trackpad" ? gt("Trackpad") : gt("Touch")}
+                {props.pointerMode === "trackpad" ? gt`Trackpad` : gt`Touch`}
               </AppText>
             </Pressable>
 
             <TopIconButton
               icon="keyboard"
-              accessibilityLabel={isKeyboardOpen ? gt("Hide keyboard") : gt("Show keyboard")}
+              accessibilityLabel={isKeyboardOpen ? gt`Hide keyboard` : gt`Show keyboard`}
               active={isKeyboardOpen}
               disabled={!props.canOperate}
               onPress={() => {
@@ -1088,7 +1088,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Open in Parsec")}
+              accessibilityLabel={gt`Open in Parsec`}
               onPress={props.onOpenParsec}
               style={({ pressed }) => ({
                 height: 32,
@@ -1104,7 +1104,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
             >
               {!compactTopBar ? (
                 <AppText className="font-t3-medium text-[11px]" style={{ color: "#f3f4f6" }}>
-                  {gt("Parsec")}
+                  {gt`Parsec`}
                 </AppText>
               ) : null}
               <SymbolView name="arrow.up.right" size={12} tintColor="#ffffff" type="monochrome" />
@@ -1112,12 +1112,12 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
 
             <TopIconButton
               icon="eye.slash"
-              accessibilityLabel={gt("Hide controls")}
+              accessibilityLabel={gt`Hide controls`}
               onPress={props.onToggleChromeHidden}
             />
             <TopIconButton
               icon="xmark"
-              accessibilityLabel={gt("Close PC screen")}
+              accessibilityLabel={gt`Close PC screen`}
               onPress={props.onClose}
             />
           </View>
@@ -1130,7 +1130,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
           >
             <ZoomResetPill
               zoomScale={props.zoomScale}
-              accessibilityLabel={gt("Reset zoom")}
+              accessibilityLabel={gt`Reset zoom`}
               onPress={props.onResetZoom}
             />
             {props.canOperate && props.pointerMode === "trackpad" ? (
@@ -1145,7 +1145,7 @@ export function DesktopViewerChrome(props: DesktopViewerChromeProps) {
               >
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={gt("Find cursor")}
+                  accessibilityLabel={gt`Find cursor`}
                   onPress={() => {
                     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                     props.onPingCursor();

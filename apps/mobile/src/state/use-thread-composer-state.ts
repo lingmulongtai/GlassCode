@@ -1,9 +1,11 @@
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { readEnvironmentScope } from "./session";
+import { readEnvironmentScope, usePreparedConnection } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -240,6 +242,14 @@ export function useThreadComposerState(input: {
     selectedThreadDetailRef,
     selectedEnvironmentRuntime,
   } = useThreadSelection();
+  const selectedPreparedConnection = usePreparedConnection(
+    selectedThreadShell?.environmentId ?? null,
+  );
+  const directUploadRoute = isDirectUploadConnection(
+    Option.getOrNull(selectedPreparedConnection),
+    selectedEnvironmentRuntime?.serverConfig?.environment.capabilities.fileAttachments
+      ?.tailscalePeer,
+  );
   const resolve = useMessages();
   const selectedThreadProjection = useSelectedQuietThreadStructure();
   const selectedThreadVisibleTurnItems = useSelectedQuietVisibleTurnItems();
@@ -679,6 +689,7 @@ export function useThreadComposerState(input: {
           attachments,
           connected: selectedEnvironmentRuntime?.connectionState === "connected",
           serverConfig: selectedEnvironmentRuntime?.serverConfig ?? null,
+          directRoute: directUploadRoute,
           states: appAtomRegistry.get(composerAttachmentUploadsAtom),
         },
         resolve,

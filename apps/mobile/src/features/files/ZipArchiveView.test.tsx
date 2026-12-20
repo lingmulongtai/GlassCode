@@ -20,6 +20,12 @@ vi.mock("../../state/assets", () => ({
   useRefreshAssetUrl: () => server.refresh,
   useFreshAssetUrl: () => AsyncResult.success({ url: "file:///first.zip", authorizedAt: 0 }),
 }));
+vi.mock("../../state/session", async () => {
+  const Option = await import("effect/Option");
+  return {
+    usePreparedConnection: () => Option.none(),
+  };
+});
 
 vi.mock("react-native", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;

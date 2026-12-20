@@ -1,9 +1,10 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 
 import {
+  canUploadComposerAttachment,
   composerAttachmentUploadBlockReason,
   composerAttachmentsStillUploading,
   composerAttachmentUploadKey,
@@ -119,5 +120,61 @@ describe("draft upload scope and offline submission", () => {
       composerAttachmentsStillUploading({ ...input, states: { [key]: { status: "ready" } } }),
     ).toBe(false);
     expect(composerAttachmentsStillUploading({ ...input, serverConfig: null })).toBe(false);
+  });
+
+  it("admits a 100 MiB file attachment on direct routes and rejects it on non-direct routes", () => {
+    const bigFile = {
+      ...request("big-archive").attachment,
+      sizeBytes: 100 * 1024 * 1024,
+    };
+    const key = composerAttachmentUploadKey(environmentId, bigFile.id);
+    const serverConfig = {
+      environment: {
+        capabilities: {
+          fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES },
+        },
+      },
+    };
+    expect(canUploadComposerAttachment(bigFile, serverConfig, true)).toBe(true);
+    expect(canUploadComposerAttachment(bigFile, serverConfig, false)).toBe(false);
+    expect(canUploadComposerAttachment(bigFile, serverConfig)).toBe(false);
+    expect(
+      composerAttachmentsStillUploading({
+        environmentId,
+        attachments: [bigFile],
+        serverConfig,
+        directRoute: true,
+        states: {},
+      }),
+    ).toBe(true);
+    expect(
+      composerAttachmentsStillUploading({
+        environmentId,
+        attachments: [bigFile],
+        serverConfig,
+        directRoute: false,
+        states: {},
+      }),
+    ).toBe(false);
+    expect(
+      composerAttachmentUploadBlockReason({
+        environmentId,
+        attachments: [bigFile],
+        connected: true,
+        serverConfig,
+        directRoute: true,
+        states: { [key]: { status: "failed", reason: "Offline" } },
+      }),
+    ).toBe("Retry or remove the failed attachment");
+    expect(
+      composerAttachmentUploadBlockReason({
+        environmentId,
+        attachments: [bigFile],
+        connected: true,
+        serverConfig,
+        directRoute: false,
+        states: { [key]: { status: "failed", reason: "Offline" } },
+      }),
+    ).toBeNull();
   });
 });
