@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.54"
+            VERSION="2.4.55"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -182,6 +182,10 @@ jobs:
             src/features/voice-input/onDeviceSpeechModels.test.ts \
             src/features/voice-input/VoiceInputProvider.test.ts \
             src/features/voice-input/voiceDestination.test.ts \
+            src/features/voice-input/voiceInputPresentation.test.ts \
+            src/features/voice-input/ComposerDictationControl.test.tsx \
+            src/components/ComposerAttachmentStrip.test.tsx \
+            src/state/use-composer-attachment-actions.test.ts \
             src/native/voiceTranscription.android.test.ts \
             src/features/settings/SettingsDeviceVoiceModelsRouteScreen.test.ts \
             src/features/settings/environmentFleetUpdates.test.ts \
@@ -401,12 +405,11 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **Restored Liquid Glass Thread Cards & Rich PR / Agent Metadata in Project Folders**: Fixed Android chat rows turning into opaque dark pills after the upstream `thread-list-items` sync — restoring refracting \`<GlassSurface>\` cards across all Chats rows, Project Folder headers with crisp wallpaper text shadows, and full multi-line card metadata (tappable PR badges, agents/models, subagents, branches, and environments) inside Project Folders.
-          - **Full-App Android Liquid Glass Audit & Frosted Model Picker**: Eliminated remaining opaque dark-navy Android surfaces across the **Agents** sheet (\`ThreadAgentsSheet\`), \`ThreadWorkspaceSheet\`, \`ThreadHandoffCard\`, \`AccountView\`, \`ReviewSheet\`, \`AddProjectScreen\`, \`ConnectionsNewRouteScreen\`, and shared UI primitives (\`Notice\`, \`SelectionRow\`, \`ContentBand\`, \`FormSection\`), and added a dark frosted real-time AGSL blur backdrop to the model/agent picker (\`ThreadSettingsSheet\`) so white model labels stay crisp over any wallpaper.
-          - **Chats-Only New Chat FAB**: Restricted the floating Android New Chat button to the **Chats** tab on both phones and tablets so GitHub, Usage, Pull requests, Issues, and Settings stay uncluttered.
-          - **Pre-Send Machine Update Confirmation & Chat Header Update Badge**: Prompts with **Update and send / Send without updating / Cancel** when sending a message (in both new and existing chats) to a machine with available T3 Code or provider CLI updates (preserving drafts safely and waiting for reconnection after server updates); shows a live update badge on the top-right chat header machine pill (even while a chat is running) and adds a 1-tap **Update** card inside the machine status popover (\`MachinePerformancePopover\`).
+          - **Restored In-Composer Voice Waveform Bar, Live Transcription & Ergonomic Dictation Toolbar**: Brings back the full-width real-time \`VoiceWaveform\` bar, elapsed timer, real-time live partial transcription (\`ComposerDictationLiveDraft\` / \`LiveTranscriptTicker\`), and clear **Cancel (\`×\`) / Finish (\`✓\`) / Finish & Send (\`➤\`)** toolbar directly inside the chat composer (while preserving non-blocking background transcription/cleanup/send queue, uncapped recording, raw-audio saving, and smooth Android Liquid Glass transitions), and fixes Android \`ComposerPopoverAnchor\` render-loop and closing edge cases.
+          - **Fixed Intermittent Missing Unsent Attached Images in Composer**: Keeps the 72×72 attachment preview strip (\`ComposerAttachmentStrip\`) consistently visible above the text input even after Android photo/file pickers blur focus; eliminates the \`preparing -> empty -> attached\` flicker race and Android top-accessory \`finishTopAccessoryCollapse\` zero-height clip bug; keeps DocumentPicker image cache copies readable while preparing thumbnails render; and hardens composer image thumbnails with fallback URIs, bounded remount retry, and deterministic \`ScrollView\` layout height.
 
           ### Earlier Releases
+          - **Full Liquid Glass Restoration, Rich Project Folder Cards, Chats-Only FAB, Frosted Model Picker & Pre-Send Machine Updates**: Restored refracting \`<GlassSurface>\` cards across all Chats rows and full-card PR/agent/model/subagent/branch/environment metadata inside Project Folders; eliminated opaque navy Android surfaces across \`ThreadAgentsSheet\` and 50+ views; added a dark frosted AGSL blur backdrop to the model picker (\`ThreadSettingsSheet\`); restricted the New Chat FAB to the **Chats** tab; and added pre-send machine update confirmation (**Update and send / Send without updating / Cancel**), a chat header update badge, and 1-tap updates in \`MachinePerformancePopover\`.
           - **Upstream T3 Code v0.1.17+ Full Sync, Agent-Made Android Widgets, Mobile MCP Tools & Tailscale Auto-Prompt**: Synced the workspace with upstream \`v0.1.17\` / \`v0.1.18-nightly\` (\`[NBR]\`, direct pairing, cold-start notification routing, bulk selection, custom swipes, Thread Groups, auto CLI updates, per-row streaming, \`/fork\`, \`:\` skills, uncapped dictation, Read Aloud, PR Artifacts, combined Usage charts), ported interactive agent-made Android Home Screen widgets, added Liquid Glass **Settings → Tools** (MCP management), migrated all 11 locales to GT v12, and added Android Tailscale VPN auto-detection with 1-tap ON and instant reconnect.
           - **True Android Background Execution, PC & Blender Live Viewer + Parsec Hybrid, Overhauled PiP, Multi-Environment Updates & Draft Auto-Send Fix**: Keeps Android voice dictation, downloads, GGUF speech model downloads, and APK self-updates alive in the background via Android Foreground Services; adds real-time macOS/Windows PC screen & Blender viewing/control with native cursor, pinch-to-zoom, edge auto-pan, OS-adaptive shortcuts, native Android keyboard dock, and 1-tap Parsec hybrid launch; overhauls PiP sizing/clamping; adds 1-tap multi-environment & agent CLI updates in **Settings → Environments**; and fixes off-screen voice auto-send from new thread drafts.
           - **Large \`.pptx\` Support (No 25 MB Limit), Live Download Progress & Direct Android Downloads Save**: Replaced in-memory JS ZIP unpacking on Android with a disk-backed native \`ZipFile\` extractor (\`T3NativeControls\`) for 25 MB–100 MB+ decks; added streaming live download progress with **Cancel** and cache reuse; and added zero-permission direct **Save to Downloads** (\`MediaStore.Downloads\`) separated cleanly from **Share**.
