@@ -35,8 +35,12 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
 
-export function PullRequestCardGroup(props: { readonly children: ReactNode }) {
-  if (Platform.OS === "android" || Platform.OS === "ios") {
+export function PullRequestCardGroup(props: {
+  readonly children: ReactNode;
+  /** Keep Android HTML WebViews outside AGSL GlassSurface to avoid Vulkan crashes. */
+  readonly avoidGlassOnAndroid?: boolean;
+}) {
+  if ((Platform.OS === "android" && !props.avoidGlassOnAndroid) || Platform.OS === "ios") {
     return (
       <Animated.View layout={PR_ROW_LAYOUT}>
         <GlassSurface

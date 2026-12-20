@@ -624,7 +624,10 @@ function PullRequestArtifacts({
         const artifactUrl = `${url}/${item.number}`;
         const openLink = () => void tryOpenExternalUrl(artifactUrl, "pull-request");
         return (
-          <PullRequestCardGroup key={item.number}>
+          <PullRequestCardGroup
+            key={item.number}
+            avoidGlassOnAndroid={item.htmlUpdatedAt !== undefined}
+          >
             <PullRequestCardRow
               title={item.name}
               icon={expandable ? "doc.text" : "arrow.up.right"}
