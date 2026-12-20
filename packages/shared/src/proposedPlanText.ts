@@ -1,4 +1,4 @@
-import type { PhrasingContent, RootContent } from "mdast";
+import type { Nodes, PhrasingContent, RootContent } from "mdast";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import remarkGfm from "remark-gfm";
@@ -27,21 +27,55 @@ function headingPlainText(node: RootContent | PhrasingContent): string {
   return "";
 }
 
+function isSelfContainedTitle(line: string): boolean {
+  return !line.includes("[") && Boolean(headingText(line));
+}
+
 function* planHeadings(lines: readonly string[]) {
-  for (const node of planParser.parse(lines.join("\n")).children) {
+  const first = lines[0] ?? "";
+  const nextNonEmpty = lines
+    .find((line, index) => index > 0 && line.trim())
+    ?.trim()
+    .toLowerCase();
+  // Only link references can need later definitions in an ATX title. Plain ATX summaries are
+  // handled directly, while underlined or Markdown-formatted Summary headings need the parser.
+  const titleOnly = isSelfContainedTitle(first) && !nextNonEmpty?.includes("summary");
+  for (const node of planParser.parse(titleOnly ? first : lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
     const end = node.position.end.line - 1;
-    const heading = headingPlainText(node)
+    const heading =
+      end > index
+        ? lines
+            .slice(index, end)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .join(" ")
+        : headingText(lines[index] ?? "");
+    const plainText = headingPlainText(node)
       .replace(/[ \t]*(?:\r\n?|\n)[ \t]*/g, " ")
       .trim();
-    if (heading) yield { index, end, text: heading };
+    if (heading) yield { index, end, text: heading, plainText, node };
   }
 }
 
+function firstPlanHeading(planMarkdown: string) {
+  const markdown = planMarkdown.replace(/^\uFEFF/, "");
+  const end = markdown.search(/[\r\n]/);
+  const first = end < 0 ? markdown : markdown.slice(0, end);
+  const source = isSelfContainedTitle(first) ? first : markdown.replace(/\r\n?/g, "\n");
+  const [title] = planHeadings(source.split("\n"));
+  return title && { ...title, source };
+}
+
+/** Plain-text title with Markdown emphasis/code markers stripped and escapes decoded. */
 export function proposedPlanTitle(planMarkdown: string): string | null {
-  const [title] = planHeadings(planMarkdown.replace(/^\uFEFF/, "").split(/\r\n?|\n/));
-  return title?.text ?? null;
+  return firstPlanHeading(planMarkdown)?.plainText || null;
+}
+
+/** The title as authored, for rendering as Markdown. */
+export function proposedPlanTitleMarkdown(planMarkdown: string): string | null {
+  return firstPlanHeading(planMarkdown)?.text ?? null;
 }
 
 /** The separator line is a zero-based index into the returned Markdown. */
@@ -50,8 +84,9 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   separatorLine?: number;
 } {
   const source = planMarkdown.replace(/^\uFEFF/, "");
-  const lines = source.trimEnd().split(/\r\n?|\n/);
-  const [title, nextHeading] = planHeadings(source.split(/\r\n?|\n/));
+  const trimmed = source.trimEnd();
+  const lines = trimmed.split(/\r\n?|\n/);
+  const [title, nextHeading] = planHeadings(trimmed === source ? lines : source.split(/\r\n?|\n/));
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
@@ -78,7 +113,7 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   }
   if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
     start += 1;
-  } else if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
+  } else if (nextHeading?.index === start && nextHeading.plainText.toLowerCase() === "summary") {
     start = nextHeading.end + 1;
   }
   while (lines[start]?.trim().length === 0) {
@@ -86,10 +121,9 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   }
   const body = lines.slice(start).join("\n");
   if (title && title.index > contentStart) {
-    const before = lines
-      .slice(firstPreambleBlock?.start ?? contentStart, title.index)
-      .join("\n")
-      .trimEnd();
+    const beforeLines = lines.slice(firstPreambleBlock?.start ?? contentStart, title.index);
+    while (beforeLines.at(-1)?.trim() === "") beforeLines.pop();
+    const before = beforeLines.join("\n");
     if (!body) return { markdown: before };
     // A link definition keeps adjacent lists separate even when mobile strips HTML comments.
     // Use a label absent from the plan so the definition cannot resolve an authored reference.
@@ -110,4 +144,31 @@ export function displayedPlanMarkdown(planMarkdown: string): {
 
 export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
   return displayedPlanMarkdown(planMarkdown).markdown;
+}
+
+/**
+ * The fence that closes the code block still open after `line` (a zero-based index into
+ * `markdown`, which uses "\n" line endings), or null when a cut there is outside fenced code.
+ */
+export function planCodeFenceOpenAfterLine(markdown: string, line: number): string | null {
+  const lines = markdown.split("\n");
+  const find = (node: Nodes): string | null => {
+    const start = node.position?.start;
+    const end = node.position?.end;
+    if (!start || !end || start.line - 1 > line || end.line - 1 <= line) return null;
+    if (node.type === "code") {
+      // Container markers before the opener become the indent that keeps the closer inside them.
+      const opener = lines[start.line - 1] ?? "";
+      const marker = /^(?:`{3,}|~{3,})/.exec(opener.slice(start.column - 1))?.[0];
+      return marker ? opener.slice(0, start.column - 1).replace(/[^\s>]/g, " ") + marker : null;
+    }
+    if (!("children" in node)) return null;
+    for (const child of node.children) {
+      const fence = find(child);
+      if (fence !== null) return fence;
+    }
+    return null;
+  };
+  // Block structure through `line` is settled by the next line, so later lines cannot change it.
+  return find(planParser.parse(lines.slice(0, line + 2).join("\n")));
 }

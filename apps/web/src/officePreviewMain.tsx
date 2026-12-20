@@ -105,7 +105,13 @@ function OfficePreviewApp(props: {
       <SharedTooltipProvider>
         <OfficePreviewErrorBoundary onError={() => postHostMessage({ type: "office-error" })}>
           {request ? (
-            <OfficeViewer src={request.src} name={request.name} kind={request.kind} />
+            <OfficeViewer
+              src={request.src}
+              name={request.name}
+              kind={request.kind}
+              allowLargeFile
+              onLoadAnyway={() => {}}
+            />
           ) : (
             <p className="p-4 text-sm">
               <T>The file is unavailable.</T>

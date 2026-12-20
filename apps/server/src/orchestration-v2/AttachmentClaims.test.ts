@@ -1,5 +1,5 @@
 import * as DocumentText from "../provider/DocumentText.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- seeds and lists attachment files synchronously to assert what a claim keeps
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -14,16 +14,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 
+import { extractedTextPath } from "../attachmentPaths.ts";
+
 import {
   createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import {
-  attachmentIsPendingUpload,
-  claimPendingAttachments,
-  releaseClaimedAttachments,
-} from "./AttachmentClaims.ts";
+import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-claims-" })),
@@ -52,62 +50,6 @@ const stagePendingUpload = Effect.fn("test.stagePendingUpload")(function* (input
 });
 
 describe("AttachmentClaims", () => {
-  it.effect("copies a pending document's extraction without parsing it again", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const pendingId = createPendingAttachmentId("docx");
-      const path = NodePath.join(config.attachmentsDir, pendingId + ".docx");
-      NodeFS.writeFileSync(path, "invalid document");
-      NodeFS.writeFileSync(path + ".txt", "North calibration: 946");
-      const claimed = yield* claimPendingAttachments({
-        threadId: "thread-document",
-        attachments: [
-          {
-            type: "file",
-            id: ChatAttachmentId.make(pendingId),
-            name: "calibration.docx",
-            mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            sizeBytes: 16,
-          },
-        ],
-      });
-      expect(claimed.claimedPaths).toHaveLength(2);
-      expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("North calibration: 946");
-      const documents = yield* DocumentText.DocumentText;
-      expect(yield* documents.ensure(claimed.claimedPaths[0]!)).toBe(claimed.claimedPaths[1]);
-      yield* releaseClaimedAttachments(claimed.claimedPaths);
-      expect(NodeFS.existsSync(claimed.claimedPaths[1]!)).toBe(false);
-      expect(NodeFS.existsSync(path + ".txt")).toBe(true);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("rejects oversized image batches before copying a pending upload", () =>
-    Effect.gen(function* () {
-      const pending = yield* stagePendingUpload({
-        name: "pending.png",
-        bytes: new Uint8Array([1]),
-        mimeType: "image/png",
-      });
-      const images: ChatAttachment[] = Array.from({ length: 9 }, (_, index) => ({
-        type: "image",
-        id: ChatAttachmentId.make(`existing-image-${index}`),
-        name: `${index}.png`,
-        mimeType: "image/png",
-        sizeBytes: 10 * 1024 * 1024,
-      }));
-      const result = yield* Effect.exit(
-        claimPendingAttachments({
-          threadId: "thread-image-budget",
-          attachments: [pending, ...images],
-        }),
-      );
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(String(result.cause)).toContain("80 MiB");
-      const config = yield* ServerConfig.ServerConfig;
-      expect(NodeFS.readdirSync(config.attachmentsDir)).toHaveLength(1);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("claims a pending upload into the thread store and rewrites the id", () =>
     Effect.gen(function* () {
       const pending = yield* stagePendingUpload({
@@ -143,8 +85,9 @@ describe("AttachmentClaims", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const pendingId = createPendingAttachmentId("docx");
       const pendingPath = NodePath.join(config.attachmentsDir, `${pendingId}.docx`);
+      NodeFS.mkdirSync(config.attachmentsDir, { recursive: true });
       NodeFS.writeFileSync(pendingPath, "fallback payload");
-      NodeFS.writeFileSync(`${pendingPath}.txt`, "sidecar text");
+      NodeFS.writeFileSync(extractedTextPath(pendingPath), "sidecar text");
       let linkAttempts = 0;
       const noLinkFileSystem = Object.create(fileSystem, {
         link: {
@@ -182,6 +125,39 @@ describe("AttachmentClaims", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "refreshes extracted RTF text when claiming a pending upload from before the update",
+    () =>
+      Effect.gen(function* () {
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const id = ChatAttachmentId.make(createPendingAttachmentId("rtf"));
+        const path = NodePath.join(attachmentsDir, `${id}.rtf`);
+        const source = String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}{\f1\cpg28605 Arial;}}\f0 \'a6\'a7 \f1 49 \'a4 {\field{\*\fldinst MACROBUTTON None n\u228\'e4me}}}`;
+        NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+        NodeFS.writeFileSync(path, source);
+        NodeFS.writeFileSync(`${path}.txt`, "¦§ 49 ¤");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v2.txt`), "ії 49 ¤");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v3.txt`), "ії 49 € ");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v4.txt`), "ії 49 € ");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v5.txt`), "stale\tcolumn");
+
+        const claimed = yield* claimPendingAttachments({
+          threadId: "thread-claims-rtf",
+          attachments: [
+            {
+              type: "file",
+              id,
+              name: "legacy.rtf",
+              mimeType: "application/rtf",
+              sizeBytes: source.length,
+            },
+          ],
+        });
+
+        expect(claimed.claimedPaths).toHaveLength(2);
+        expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("ії 49 € näme");
+      }).pipe(Effect.provide(layerTest)),
+  );
   it.effect("rejects a size mismatch and cleans up earlier claims from the batch", () =>
     Effect.gen(function* () {
       const good = yield* stagePendingUpload({

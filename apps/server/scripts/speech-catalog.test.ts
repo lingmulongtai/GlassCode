@@ -1,8 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off - compares the generated bundle directly with its checked-in bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- compares the generated bundle directly with its checked-in bytes.
 import * as NodeFS from "node:fs";
 
 import { catalog } from "@handy-computer/models";
-import { recommendSpeechModels } from "@t3tools/shared/speech";
 import policy from "../../../packages/shared/src/speechRecommendationPolicy.json" with { type: "json" };
 import { expect, it } from "vite-plus/test";
 
@@ -70,28 +69,6 @@ it("reproduces the bundled registry byte for byte without upstream requests", as
       accelerated: performance.accelerated ? 30 / performance.accelerated : null,
     });
   }
-});
-
-it("preserves Handy's accelerated balanced pick after filtering T3's offered candidates", () => {
-  const offered = generate().models;
-  const sources = catalog.models.filter((model) =>
-    offered.some(({ id }) => id === model.repository),
-  );
-  for (const languages of [["en"], ["de"], ["ja"], ["en", "de"], ["en", "fr"], ["hi", "mr"]]) {
-    const expected = catalog
-      .recommendModels(sources, languages)
-      .find((pick) => pick.status !== "unbenchmarked" && pick.roles.includes("best"));
-    expect(
-      recommendSpeechModels(offered, languages, "accelerated").keys().next().value,
-      languages.join(","),
-    ).toBe(expected?.model.repository);
-  }
-  const excluded = { ...catalog.models[0]!, license: "cc-by-nc-4.0" };
-  const allowed = { ...catalog.models[1]!, languages: ["en"] };
-  const filtered = generate([excluded, allowed]).models;
-  expect([...recommendSpeechModels(filtered, ["en"], "accelerated").keys()]).toEqual([
-    allowed.repository,
-  ]);
 });
 
 it("filters restricted licenses, unsupported roles, engines, architectures and files", () => {

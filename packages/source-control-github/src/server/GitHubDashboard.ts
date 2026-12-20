@@ -470,14 +470,13 @@ export const make = Effect.gen(function* () {
               if (status === 404) {
                 return { _tag: "NotFound" as const, status, headers: responseHeaders };
               }
-              if (
-                GitHubRequestPolicy.isRateLimited({
-                  status,
-                  headers: responseHeaders,
-                  body: collected.text,
-                })
-              ) {
-                return { _tag: "RateLimited" as const, status, headers: responseHeaders };
+              const rateLimit = GitHubRequestPolicy.rateLimitTag({
+                status,
+                headers: responseHeaders,
+                body: collected.text,
+              });
+              if (rateLimit !== undefined) {
+                return { _tag: rateLimit, status, headers: responseHeaders };
               }
               if (status < 200 || status >= 300) {
                 return { _tag: "Failed" as const, status, headers: responseHeaders };

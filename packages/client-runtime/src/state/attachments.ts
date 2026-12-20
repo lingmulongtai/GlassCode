@@ -1,4 +1,5 @@
 import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   WS_METHODS,
   type AttachmentCreateUploadUrlInput,
@@ -9,11 +10,13 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { mSource, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
   awaitAtomResult,
@@ -33,6 +36,7 @@ export function createAttachmentEnvironmentAtoms<R, E>(
       label: "environment-command:attachments:delete",
       tag: WS_METHODS.attachmentsDelete,
     }),
+    checkHttpOrigin: createCheckHttpOriginCommand(runtime),
   };
 }
 
@@ -208,45 +212,98 @@ const KIB = 1024;
 const MIB = 1024 * 1024;
 const GIB = 1024 * 1024 * 1024;
 
+/**
+ * A server offers more than the usual cap to a client on a direct route. A client takes the
+ * offer only when it can stream the file and its own route is direct.
+ */
+export function directFileAttachmentUploadBytes(
+  advertisedMaxUploadBytes: number,
+  directRoute: boolean,
+): number {
+  return directRoute
+    ? Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES)
+    : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
+}
+
+const decimalFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+function getDecimalFormat(locale: string | undefined): Intl.NumberFormat {
+  let format = decimalFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+      useGrouping: false,
+    });
+    decimalFormats.set(locale, format);
+  }
+  return format;
+}
+
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
 export function formatAttachmentSize(
   sizeBytes: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
+  locale: string | undefined = undefined,
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const megabytes = sizeBytes / MIB;
   // Pick the unit after rounding, so 1023.95 MB reads "1.0 GB" and 1023.5 KB reads "1.0 MB".
   if (sizeBytes >= GIB || Number(megabytes.toFixed(1)) >= 1024) {
-    return resolve(msg("{size} GB", { size: (sizeBytes / GIB).toFixed(1) }));
+    return resolve(msg`${{ size: getDecimalFormat(locale).format(sizeBytes / GIB) }} GB`);
   }
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / KIB));
-  return kilobytes >= 1024
-    ? resolve(msg("{size} MB", { size: megabytes.toFixed(1) }))
-    : resolve(msg("{size} KB", { size: kilobytes }));
+  if (kilobytes < 1024) {
+    const size = kilobytes.toLocaleString(locale, { useGrouping: false });
+    return resolve(msg`${{ size }} KB`);
+  }
+  return resolve(msg`${{ size: getDecimalFormat(locale).format(megabytes) }} MB`);
 }
 
 export function fileAttachmentTooLargeMessage(
   name: string,
   maxUploadBytes: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ): string {
   const size =
     maxUploadBytes >= GIB && maxUploadBytes % GIB === 0
-      ? resolve(msg("{count} GB", { count: maxUploadBytes / GIB }))
+      ? resolve(msg`${{ count: maxUploadBytes / GIB }} GB`)
       : maxUploadBytes >= GIB
-        ? resolve(msg("{size} GB", { size: (maxUploadBytes / GIB).toFixed(1) }))
+        ? resolve(msg`${{ size: (maxUploadBytes / GIB).toFixed(1) }} GB`)
         : maxUploadBytes >= MIB && maxUploadBytes % MIB === 0
-          ? resolve(msg("{count} MB", { count: maxUploadBytes / MIB }))
+          ? resolve(msg`${{ count: maxUploadBytes / MIB }} MB`)
           : maxUploadBytes >= KIB && maxUploadBytes % KIB === 0
-            ? resolve(msg("{count} KB", { count: maxUploadBytes / KIB }))
+            ? resolve(msg`${{ count: maxUploadBytes / KIB }} KB`)
             : resolve(
-                msg("{count, plural, one {{count} byte} other {{count} bytes}}", {
-                  count: maxUploadBytes,
-                }),
+                msg`${plural(
+                  { count: maxUploadBytes },
+                  {
+                    one: part`${{ count: maxUploadBytes }} byte`,
+                    other: part`${{ count: maxUploadBytes }} bytes`,
+                  },
+                )}`,
               );
-  return resolve(msg("''{name}'' exceeds the {size} attachment limit.", { name, size }));
+  return resolve(msg`'${{ name }}' exceeds the ${{ size }} attachment limit.`);
 }
 
-export function attachmentUploadPayloadTooLargeMessage(resolve: MFunctionType = mFallback): string {
+/**
+ * The type a previewed file is added to a draft with: what its source reported, except that an
+ * image reported as nothing or as a generic type takes the type its first bytes show.
+ */
+export function previewFileMimeType(input: {
+  readonly kind: "image" | "video";
+  readonly reportedType: string;
+  readonly head: Uint8Array;
+}): string {
+  const reported = input.reportedType.split(";", 1)[0]?.trim() ?? "";
+  const sniffed =
+    input.kind === "image" && (reported === "" || GENERIC_MIME_TYPES.has(reported))
+      ? imageMimeTypeFromBytes(input.head)
+      : null;
+  return sniffed ?? reported;
+}
+
+export function attachmentUploadPayloadTooLargeMessage(resolve: M = mSource): string {
   return resolve(
     msg(
       "Upload rejected (413): remote relay or tunnel proxies limit single-request uploads to about 100 MB. Connect directly over local network or Tailscale for larger files.",

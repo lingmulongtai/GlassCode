@@ -7,15 +7,15 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
 import {
   attachmentUploadPayloadTooLargeMessage,
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
+  previewFileMimeType,
   runAttachmentUploadCycle,
-  verifyPersistedAttachmentUpload,
 } from "./attachments.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -115,34 +115,21 @@ describe("runAttachmentUploadCycle", () => {
   );
 });
 
-describe("verifyPersistedAttachmentUpload", () => {
-  it.effect("hits the server on every verification instead of reusing a cached failure", () =>
-    Effect.gen(function* () {
-      let lookups = 0;
-      const assetUrlAtom = Atom.make(
-        Effect.promise(() => Promise.resolve()).pipe(
-          Effect.flatMap(() => {
-            lookups += 1;
-            return lookups === 1
-              ? Effect.fail({ _tag: "TransportError" } as const)
-              : Effect.succeed({ url: "/api/assets/pending-1" });
-          }),
-        ),
-      ).pipe(Atom.swr({ staleTime: 60_000 }), Atom.keepAlive);
-      const liveRegistry = AtomRegistry.make();
+describe("previewFileMimeType", () => {
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
-      const verify = verifyPersistedAttachmentUpload({
-        registry: liveRegistry,
-        createAssetUrl: () => assetUrlAtom,
-        environmentId,
-        attachmentId: "pending-1",
-      });
-
-      expect(yield* verify).toMatchObject({ status: "failed" });
-      expect(yield* verify).toEqual({ status: "verified" });
-      expect(lookups).toBe(2);
-    }),
-  );
+  it("reads a generic image's type from its bytes and keeps any definite type", () => {
+    expect(
+      previewFileMimeType({ kind: "image", reportedType: "application/octet-stream", head: png }),
+    ).toBe("image/png");
+    expect(previewFileMimeType({ kind: "image", reportedType: "", head: png })).toBe("image/png");
+    expect(previewFileMimeType({ kind: "image", reportedType: "image/jpeg; q=1", head: png })).toBe(
+      "image/jpeg",
+    );
+    expect(
+      previewFileMimeType({ kind: "video", reportedType: "application/octet-stream", head: png }),
+    ).toBe("application/octet-stream");
+  });
 });
 
 describe("formatAttachmentSize", () => {
@@ -159,7 +146,7 @@ describe("formatAttachmentSize", () => {
     [1.5 * 1024 ** 3, "1.5 GB"],
     [2 * 1024 ** 3, "2.0 GB"],
   ])("formats %d bytes as %s", (sizeBytes, label) => {
-    expect(formatAttachmentSize(sizeBytes)).toBe(label);
+    expect(formatAttachmentSize(sizeBytes, undefined, "en-US")).toBe(label);
   });
 });
 

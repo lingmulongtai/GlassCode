@@ -97,12 +97,12 @@ function ConnectingCard(props: {
   const determinate = props.phase === "installing" && props.progress !== null;
   const phaseLabel =
     props.phase === "opening"
-      ? gt("Opening a terminal on {computer}…", { computer: props.computer })
+      ? gt`Opening a terminal on ${props.computer}…`
       : props.phase === "installing"
-        ? gt("Installing the system monitor… {percent}%", { percent: installPercent })
+        ? gt`Installing the system monitor… ${installPercent}%`
         : props.phase === "reconnecting"
-          ? gt("Reconnecting…")
-          : gt("Loading history…");
+          ? gt`Reconnecting…`
+          : gt`Loading history…`;
 
   return (
     <MonitorCard className="flex flex-col items-center gap-3.5 py-8">
@@ -126,7 +126,7 @@ function ConnectingCard(props: {
       </div>
       {elapsedSeconds >= 10 ? (
         <p className="text-xs tabular-nums text-muted-foreground">
-          {gt("Still connecting · {seconds} s", { seconds: elapsedSeconds })}
+          {gt`Still connecting · ${elapsedSeconds} s`}
         </p>
       ) : null}
     </MonitorCard>
@@ -201,10 +201,10 @@ export function UsageSystemSection(props: {
     if (environmentId === null || status === "unsupported" || status === "error") {
       const message =
         environmentId === null
-          ? gt("Connect to a computer to see its live system stats.")
+          ? gt`Connect to a computer to see its live system stats.`
           : status === "unsupported"
-            ? gt("The system monitor supports Windows and Mac computers.")
-            : gt("Could not open a terminal on this computer.");
+            ? gt`The system monitor supports Windows and Mac computers.`
+            : gt`Could not open a terminal on this computer.`;
       return (
         <div className="space-y-4">
           {picker}
@@ -219,7 +219,7 @@ export function UsageSystemSection(props: {
         {picker}
         <ConnectingCard
           key={environmentId}
-          computer={selectedEnvironment?.label ?? gt("this computer")}
+          computer={selectedEnvironment?.label ?? gt`this computer`}
           phase={phase}
           progress={progress}
         />
@@ -239,28 +239,25 @@ export function UsageSystemSection(props: {
       <div className="space-y-0.5">
         <h2 className="text-base font-semibold text-foreground">{latest.static.host}</h2>
         <p className="text-xs text-muted-foreground">
-          {gt("Live · every 2 s · {os}", { os: latest.static.os })}
+          {gt`Live · every 2 s · ${latest.static.os}`}
         </p>
         {phase === "reconnecting" ? (
           <div className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground">
             <Spinner size="xs" tone="muted" />
-            <span>{gt("Reconnecting…")}</span>
+            <span>{gt`Reconnecting…`}</span>
           </div>
         ) : null}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <MetricCard
-          title={gt("CPU")}
+          title={gt`CPU`}
           color={COLORS.cpu}
           value={percent(cpu.total)}
           detail={
             cpu.mhz > 0
-              ? gt("{ghz} GHz · {threads} threads", {
-                  ghz: (cpu.mhz / 1000).toFixed(2),
-                  threads: latest.static.threads,
-                })
-              : gt("{threads} threads", { threads: latest.static.threads })
+              ? gt`${(cpu.mhz / 1000).toFixed(2)} GHz · ${latest.static.threads} threads`
+              : gt`${latest.static.threads} threads`
           }
           chart={
             <Sparkline
@@ -270,7 +267,7 @@ export function UsageSystemSection(props: {
           }
         />
         <MetricCard
-          title={gt("Memory")}
+          title={gt`Memory`}
           color={COLORS.mem}
           value={percent(memFraction * 100)}
           detail={`${formatSystemBytes(mem.used)} / ${formatSystemBytes(mem.total)}`}
@@ -288,7 +285,7 @@ export function UsageSystemSection(props: {
         />
         {gpu ? (
           <MetricCard
-            title={gt("GPU")}
+            title={gt`GPU`}
             color={COLORS.gpu}
             value={percent(gpu.util ?? 0)}
             detail={[
@@ -312,12 +309,12 @@ export function UsageSystemSection(props: {
         ) : null}
         {cpuTemp !== null || gpuTemp !== null ? (
           <MetricCard
-            title={gt("Temperature")}
+            title={gt`Temperature`}
             color={COLORS.temp}
             value={celsius(cpuTemp ?? gpuTemp ?? 0)}
             detail={[
-              cpuTemp !== null ? gt("CPU {temp}", { temp: celsius(cpuTemp) }) : null,
-              gpuTemp !== null ? gt("GPU {temp}", { temp: celsius(gpuTemp) }) : null,
+              cpuTemp !== null ? gt`CPU ${celsius(cpuTemp)}` : null,
+              gpuTemp !== null ? gt`GPU ${celsius(gpuTemp)}` : null,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -333,13 +330,10 @@ export function UsageSystemSection(props: {
           />
         ) : null}
         <MetricCard
-          title={gt("Disk")}
+          title={gt`Disk`}
           color={COLORS.disk}
           value={percent(disk.active)}
-          detail={gt("Read {read} · Write {write}", {
-            read: formatSystemRate(disk.read),
-            write: formatSystemRate(disk.write),
-          })}
+          detail={gt`Read ${formatSystemRate(disk.read)} · Write ${formatSystemRate(disk.write)}`}
           chart={
             <Sparkline
               max={100}
@@ -348,7 +342,7 @@ export function UsageSystemSection(props: {
           }
         />
         <MetricCard
-          title={gt("Network")}
+          title={gt`Network`}
           color={COLORS.down}
           value={`↓ ${formatSystemRate(net.down)}`}
           detail={`↑ ${formatSystemRate(net.up)}`}
@@ -366,7 +360,7 @@ export function UsageSystemSection(props: {
 
       <MonitorCard className="space-y-3">
         <div className="text-sm font-medium text-foreground">
-          {gt("CPU cores ({count})", { count: cpu.cores.length })}
+          {gt`CPU cores (${cpu.cores.length})`}
         </div>
         <div className="grid grid-cols-6 gap-2 sm:grid-cols-12">
           {cpu.cores.map((load, core) => (
@@ -385,7 +379,7 @@ export function UsageSystemSection(props: {
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <MonitorCard className="space-y-3">
-          <div className="text-sm font-medium text-foreground">{gt("Drives")}</div>
+          <div className="text-sm font-medium text-foreground">{gt`Drives`}</div>
           {disk.volumes.map((volume) => {
             const fraction = volume.size > 0 ? 1 - volume.free / volume.size : 0;
             return (
@@ -395,10 +389,7 @@ export function UsageSystemSection(props: {
                     {volume.label ? `${volume.name} ${volume.label}` : volume.name}
                   </span>
                   <span className="shrink-0 tabular-nums text-muted-foreground">
-                    {gt("{free} free of {size}", {
-                      free: formatSystemBytes(volume.free),
-                      size: formatSystemBytes(volume.size),
-                    })}
+                    {gt`${formatSystemBytes(volume.free)} free of ${formatSystemBytes(volume.size)}`}
                   </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -416,7 +407,7 @@ export function UsageSystemSection(props: {
         </MonitorCard>
 
         <MonitorCard className="space-y-2.5">
-          <div className="text-sm font-medium text-foreground">{gt("Top processes")}</div>
+          <div className="text-sm font-medium text-foreground">{gt`Top processes`}</div>
           <div className="space-y-1.5">
             {latest.top.map((process, rank) => (
               <div
@@ -437,22 +428,17 @@ export function UsageSystemSection(props: {
       </div>
 
       <MonitorCard className="space-y-1.5">
-        <div className="text-sm font-medium text-foreground">{gt("System")}</div>
+        <div className="text-sm font-medium text-foreground">{gt`System`}</div>
         <div className="text-sm text-foreground">{latest.static.cpuName}</div>
         <div className="text-xs text-muted-foreground">
-          {gt("{cores} cores · {threads} threads · {processes} processes · up {uptime}", {
-            cores: latest.static.cores,
-            threads: latest.static.threads,
-            processes: latest.processes,
-            uptime: formatSystemUptime(latest.uptime),
-          })}
+          {gt`${latest.static.cores} cores · ${latest.static.threads} threads · ${latest.processes} processes · up ${formatSystemUptime(latest.uptime)}`}
         </div>
         {gpu ? <div className="text-xs text-muted-foreground">{gpu.name}</div> : null}
         {latest.battery ? (
           <div className="text-xs text-muted-foreground">
             {latest.battery.charging
-              ? gt("Battery {percent}% · charging", { percent: latest.battery.percent })
-              : gt("Battery {percent}%", { percent: latest.battery.percent })}
+              ? gt`Battery ${latest.battery.percent}% · charging`
+              : gt`Battery ${latest.battery.percent}%`}
           </div>
         ) : null}
       </MonitorCard>
