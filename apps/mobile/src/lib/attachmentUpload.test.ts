@@ -146,7 +146,6 @@ vi.mock("expo-file-system", () => ({
       return { uri: mocks.documentUri };
     },
   },
-  FileMode: { ReadOnly: "r" },
   UploadType: { BINARY_CONTENT: 0 },
 }));
 

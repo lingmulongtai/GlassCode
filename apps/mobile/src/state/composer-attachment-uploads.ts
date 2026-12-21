@@ -216,11 +216,7 @@ export function composerAttachmentUploadRequests(input: {
     return attachments
       .filter(
         (attachment) =>
-          canUploadComposerAttachment(
-            attachment,
-            input.serverConfigs.get(environmentId),
-            direct,
-          ) &&
+          canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId), direct) &&
           (connected ||
             (input.activeUploadKeys?.has(
               composerAttachmentUploadKey(environmentId, attachment.id),

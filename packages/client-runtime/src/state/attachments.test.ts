@@ -14,7 +14,6 @@ import {
   attachmentUploadPayloadTooLargeMessage,
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
-  isTransientAttachmentUploadError,
   parseResumableUploadStatusBody,
   previewFileMimeType,
   runAttachmentUploadCycle,
@@ -328,30 +327,5 @@ describe("parseResumableUploadStatusBody", () => {
     });
     expect(parseResumableUploadStatusBody('{"uploadedBytes":-1,"complete":false}')).toBeNull();
     expect(parseResumableUploadStatusBody("not json")).toBeNull();
-  });
-});
-
-describe("isTransientAttachmentUploadError", () => {
-  it("treats Android/iOS/web network drops and 5xx as transient and 4xx/permanent errors as fatal", () => {
-    expect(isTransientAttachmentUploadError(new Error("The network connection was lost."))).toBe(
-      true,
-    );
-    expect(
-      isTransientAttachmentUploadError(
-        new Error("java.io.IOException: Software caused connection abort"),
-      ),
-    ).toBe(true);
-    expect(isTransientAttachmentUploadError(new Error("Upload failed for 'a.mp4' (502)."))).toBe(
-      true,
-    );
-    expect(isTransientAttachmentUploadError(new Error("Upload rejected (413): too large"))).toBe(
-      false,
-    );
-    expect(isTransientAttachmentUploadError(new Error("Upload failed for 'a.mp4' (400)."))).toBe(
-      false,
-    );
-    expect(
-      isTransientAttachmentUploadError(new Error("Unsupported image type for 'a.heic'.")),
-    ).toBe(false);
   });
 });

@@ -1006,7 +1006,11 @@ const layerAttachmentUploadPostRoute = HttpRouter.add(
           { headers: { "cache-control": "private, no-store" } },
         );
       }
-      if (stored.status === 409 && stored.uploadedBytes !== undefined) {
+      if (
+        stored.status === 409 &&
+        "uploadedBytes" in stored &&
+        stored.uploadedBytes !== undefined
+      ) {
         return HttpServerResponse.jsonUnsafe(
           {
             uploadedBytes: stored.uploadedBytes,

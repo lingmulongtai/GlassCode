@@ -491,7 +491,7 @@ function getDecimalFormat(locale: string | undefined): Intl.NumberFormat {
 export function formatAttachmentSize(
   sizeBytes: number,
   resolve: M = mSource,
-  locale: string | undefined = undefined,
+  locale?: string,
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const megabytes = sizeBytes / MIB;
@@ -569,43 +569,6 @@ export function parseResumableUploadStatusBody(
   } catch {
     return null;
   }
-}
-
-const TRANSIENT_ATTACHMENT_UPLOAD_ERROR_PATTERNS = [
-  /\b(?:502|503|504|408|429)\b/,
-  /\b(?:timed?\s*out|timeout)\b/i,
-  /\b(?:network connection was lost|appears to be offline|could not connect to the server|cannot find host|specified hostname could not be found)\b/i,
-  /\b(?:connection reset|software caused connection abort|broken pipe|unexpected end of stream|failed to connect to|unable to resolve host|network is unreachable|econnreset|econnrefused|etimedout|epipe|enetunreach)\b/i,
-  /\b(?:failed to fetch|network\s*error|network request failed|socket closed|stream was reset)\b/i,
-  /\b(?:upload failed|upload timed out|upload cancelled)\b/i,
-] as const;
-
-const PERMANENT_ATTACHMENT_UPLOAD_ERROR_PATTERNS = [
-  /\b(?:400|401|403|413|415|422)\b/,
-  /\b(?:unsupported image type|no longer available|cannot upload attachments|exceeds the .* attachment limit)\b/i,
-] as const;
-
-/**
- * Classifies upload transport failures that are safe to retry/resume (socket drops on
- * Android OkHttp / iOS URLSession, timeouts, 502/503/504) vs permanent rejections (4xx,
- * missing local file, unsupported MIME).
- */
-export function isTransientAttachmentUploadError(error: unknown): boolean {
-  const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === "object" && error !== null && "message" in error
-        ? typeof (error as { readonly message?: unknown }).message === "string"
-          ? (error as { readonly message: string }).message
-          : null
-        : typeof error === "string"
-          ? error
-          : null;
-  if (!message) return false;
-  if (PERMANENT_ATTACHMENT_UPLOAD_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
-    return false;
-  }
-  return TRANSIENT_ATTACHMENT_UPLOAD_ERROR_PATTERNS.some((pattern) => pattern.test(message));
 }
 
 export function attachmentUploadPayloadTooLargeMessage(resolve: M = mSource): string {
