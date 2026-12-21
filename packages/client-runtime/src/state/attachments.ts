@@ -151,11 +151,8 @@ export type ResumableUploadChunkOutcome =
 const RESUMABLE_SESSION_MIN_TTL_MS = 30_000;
 
 /**
- * Uploads an attachment in resumable chunks. Reuses an unexpired upload session by probing the
- * server's committed byte offset (`GET`) and appending chunks (`POST` + offset header), resolving
- * the environment's current HTTP URL on every chunk so network/route switches resume seamlessly.
- * Transient failures keep the session and server `.part` file for the next retry; callers delete
- * the pending attachment explicitly when the user cancels or removes the attachment.
+ * Uploads an attachment in resumable chunks, re-resolving the HTTP URL per chunk.
+ * Transient failures keep the session and server `.part` file; callers delete on cancel/remove.
  */
 export function runResumableAttachmentUploadCycle<E, RE, TE>(input: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -190,7 +187,8 @@ export function runResumableAttachmentUploadCycle<E, RE, TE>(input: {
 
     if (
       session !== null &&
-      (session.sizeBytes !== totalBytes || session.expiresAt <= now() + RESUMABLE_SESSION_MIN_TTL_MS)
+      (session.sizeBytes !== totalBytes ||
+        session.expiresAt <= now() + RESUMABLE_SESSION_MIN_TTL_MS)
     ) {
       input.session?.clear();
       session = null;

@@ -336,7 +336,9 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
     }
   }
   const activeUploadKeys = new Set<string>();
-  for (const [key, phase] of Object.entries(appAtomRegistry.get(composerAttachmentUploadPhasesAtom))) {
+  for (const [key, phase] of Object.entries(
+    appAtomRegistry.get(composerAttachmentUploadPhasesAtom),
+  )) {
     if (phase.status === "uploading" || phase.status === "queued" || phase.status === "ready") {
       activeUploadKeys.add(key);
     }

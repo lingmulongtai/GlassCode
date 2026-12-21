@@ -5649,7 +5649,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             formatMessageTime,
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,
-    uploadingMessageId: props.uploadingMessageId ?? null,
+            uploadingMessageId: props.uploadingMessageId ?? null,
             pendingFoldMessageId,
             setupFoldRowId,
             worktreeSetup: props.worktreeSetup,

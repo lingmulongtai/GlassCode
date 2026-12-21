@@ -210,11 +210,12 @@ const prepareQueuedMessageAttachmentsCancellable = Effect.fn(
   setQueuedMessageUploading(queuedMessage.messageId, true);
   let unregisterCancel: (() => void) | undefined;
   return yield* Effect.gen(function* () {
+    const services = yield* Effect.context<never>();
     const fiber = yield* Effect.forkChild(prepareQueuedMessageAttachments(queuedMessage), {
       startImmediately: true,
     });
     unregisterCancel = registerQueuedMessageUploadCancel(queuedMessage.messageId, () =>
-      Effect.runPromise(Fiber.interrupt(fiber)),
+      Effect.runPromiseWith(services)(Fiber.interrupt(fiber)),
     );
     return yield* Effect.exit(Effect.interruptible(Fiber.join(fiber))).pipe(
       Effect.onInterrupt(() => Fiber.interrupt(fiber)),

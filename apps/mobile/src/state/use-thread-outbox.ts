@@ -35,9 +35,9 @@ export const dispatchingQueuedMessageIdsAtom = Atom.make<
  * Head messages still uploading attachments (before `startTurn` is sent), so the user can
  * still pull them back into the composer to cancel or edit without racing server acceptance.
  */
-export const uploadingQueuedMessageIdsAtom = Atom.make<
-  Readonly<Partial<Record<MessageId, true>>>
->({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:uploading-message-ids"));
+export const uploadingQueuedMessageIdsAtom = Atom.make<Readonly<Partial<Record<MessageId, true>>>>(
+  {},
+).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:uploading-message-ids"));
 
 const queuedMessageUploadCancels = new Map<MessageId, () => Promise<void>>();
 

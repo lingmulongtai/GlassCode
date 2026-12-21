@@ -220,89 +220,91 @@ describe("AttachmentUpload", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("appends resumable chunks, rolls back interrupted chunks, and publishes on completion", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const issued = yield* issueAttachmentUploadUrl({
-        type: "file",
-        name: "clip.mp4",
-        mimeType: "video/mp4",
-        sizeBytes: 9,
-      });
-      const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
-      const claims = yield* validateAttachmentUploadToken(token);
-      if (!claims) throw new Error("Expected valid upload claims.");
+  it.effect(
+    "appends resumable chunks, rolls back interrupted chunks, and publishes on completion",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const issued = yield* issueAttachmentUploadUrl({
+          type: "file",
+          name: "clip.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: 9,
+        });
+        const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
+        const claims = yield* validateAttachmentUploadToken(token);
+        if (!claims) throw new Error("Expected valid upload claims.");
 
-      expect(yield* inspectAttachmentUpload(claims)).toEqual({
-        ok: true,
-        uploadedBytes: 0,
-        complete: false,
-      });
+        expect(yield* inspectAttachmentUpload(claims)).toEqual({
+          ok: true,
+          uploadedBytes: 0,
+          complete: false,
+        });
 
-      expect(
-        yield* appendAttachmentUploadChunk(claims, 0, new Uint8Array([1, 2, 3, 4]), 4),
-      ).toEqual({
-        ok: true,
-        uploadedBytes: 4,
-        complete: false,
-      });
+        expect(
+          yield* appendAttachmentUploadChunk(claims, 0, new Uint8Array([1, 2, 3, 4]), 4),
+        ).toEqual({
+          ok: true,
+          uploadedBytes: 4,
+          complete: false,
+        });
 
-      expect(yield* inspectAttachmentUpload(claims)).toEqual({
-        ok: true,
-        uploadedBytes: 4,
-        complete: false,
-      });
+        expect(yield* inspectAttachmentUpload(claims)).toEqual({
+          ok: true,
+          uploadedBytes: 4,
+          complete: false,
+        });
 
-      // Stale offset reports authoritative server offset via 409 so clients fast-forward.
-      expect(
-        yield* appendAttachmentUploadChunk(claims, 0, new Uint8Array([1, 2, 3, 4]), 4),
-      ).toMatchObject({
-        ok: false,
-        status: 409,
-        uploadedBytes: 4,
-        complete: false,
-      });
+        // Stale offset reports authoritative server offset via 409 so clients fast-forward.
+        expect(
+          yield* appendAttachmentUploadChunk(claims, 0, new Uint8Array([1, 2, 3, 4]), 4),
+        ).toMatchObject({
+          ok: false,
+          status: 409,
+          uploadedBytes: 4,
+          complete: false,
+        });
 
-      // An interrupted mid-chunk stream rolls back cleanly to the last committed offset.
-      const chunkStarted = yield* Deferred.make<void>();
-      const stalledStream = Stream.make(new Uint8Array([5, 6])).pipe(
-        Stream.concat(
-          Stream.fromEffect(
-            Deferred.succeed(chunkStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        // An interrupted mid-chunk stream rolls back cleanly to the last committed offset.
+        const chunkStarted = yield* Deferred.make<void>();
+        const stalledStream = Stream.make(new Uint8Array([5, 6])).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              Deferred.succeed(chunkStarted, undefined).pipe(Effect.andThen(Effect.never)),
+            ),
           ),
-        ),
-      );
-      const interrupted = yield* appendAttachmentUploadChunk(claims, 4, stalledStream, 5).pipe(
-        Effect.forkScoped,
-      );
-      yield* Deferred.await(chunkStarted);
-      yield* Fiber.interrupt(interrupted);
+        );
+        const interrupted = yield* appendAttachmentUploadChunk(claims, 4, stalledStream, 5).pipe(
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(chunkStarted);
+        yield* Fiber.interrupt(interrupted);
 
-      expect(yield* inspectAttachmentUpload(claims)).toEqual({
-        ok: true,
-        uploadedBytes: 4,
-        complete: false,
-      });
+        expect(yield* inspectAttachmentUpload(claims)).toEqual({
+          ok: true,
+          uploadedBytes: 4,
+          complete: false,
+        });
 
-      expect(
-        yield* appendAttachmentUploadChunk(claims, 4, new Uint8Array([5, 6, 7, 8, 9]), 5),
-      ).toEqual({
-        ok: true,
-        uploadedBytes: 9,
-        complete: true,
-      });
+        expect(
+          yield* appendAttachmentUploadChunk(claims, 4, new Uint8Array([5, 6, 7, 8, 9]), 5),
+        ).toEqual({
+          ok: true,
+          uploadedBytes: 9,
+          complete: true,
+        });
 
-      const finalPath = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.mp4`);
-      expect(NodeFS.readFileSync(finalPath)).toEqual(Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9]));
-      expect(
-        NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.endsWith(".part")),
-      ).toEqual([]);
-      expect(yield* inspectAttachmentUpload(claims)).toEqual({
-        ok: true,
-        uploadedBytes: 9,
-        complete: true,
-      });
-    }).pipe(Effect.provide(layerTest)),
+        const finalPath = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.mp4`);
+        expect(NodeFS.readFileSync(finalPath)).toEqual(Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9]));
+        expect(
+          NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.endsWith(".part")),
+        ).toEqual([]);
+        expect(yield* inspectAttachmentUpload(claims)).toEqual({
+          ok: true,
+          uploadedBytes: 9,
+          complete: true,
+        });
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("deletes resumable .part files when cancelling a pending upload", () =>

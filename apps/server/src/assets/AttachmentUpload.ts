@@ -311,7 +311,7 @@ function readOptionalFileSize(
 ): Effect.Effect<number | null> {
   return fileSystem.stat(filePath).pipe(
     Effect.map((info) => Number(info.size)),
-    Effect.catch(() => Effect.succeed(null)),
+    Effect.orElseSucceed(() => null),
   );
 }
 
@@ -455,17 +455,32 @@ export const appendAttachmentUploadChunk = Effect.fn("AttachmentUpload.appendChu
           ? remainingBytes
           : Math.min(remainingBytes, expectedChunkBytes);
 
+      const partSystemError = (method: string, cause: unknown) =>
+        PlatformError.systemError({
+          _tag: "Unknown",
+          module: "FileSystem",
+          method,
+          pathOrDescriptor: resumablePartPath,
+          cause,
+        });
+
       const rollbackPart = (
         currentSize === 0
           ? fileSystem.remove(resumablePartPath, { force: true })
-          : Effect.tryPromise(() => NodeFSP.truncate(resumablePartPath, currentSize))
+          : Effect.tryPromise({
+              try: () => NodeFSP.truncate(resumablePartPath, currentSize),
+              catch: (cause) => partSystemError("truncate", cause),
+            })
       ).pipe(Effect.ignore);
 
       let receivedBytes = 0;
       let committedChunk = false;
       yield* fileSystem.makeDirectory(path.dirname(finalPath), { recursive: true });
       const writeResult = yield* Effect.acquireUseRelease(
-        Effect.tryPromise(() => NodeFSP.open(resumablePartPath, currentSize === 0 ? "w" : "r+")),
+        Effect.tryPromise({
+          try: () => NodeFSP.open(resumablePartPath, currentSize === 0 ? "w" : "r+"),
+          catch: (cause) => partSystemError("open", cause),
+        }),
         (handle) =>
           Stream.runForEach(bodyStream, (chunk) =>
             Effect.gen(function* () {
@@ -478,9 +493,11 @@ export const appendAttachmentUploadChunk = Effect.fn("AttachmentUpload.appendChu
               const writeAt = currentSize + receivedBytes;
               let written = 0;
               while (written < chunk.byteLength) {
-                const step = yield* Effect.tryPromise(() =>
-                  handle.write(chunk, written, chunk.byteLength - written, writeAt + written),
-                );
+                const step = yield* Effect.tryPromise({
+                  try: () =>
+                    handle.write(chunk, written, chunk.byteLength - written, writeAt + written),
+                  catch: (cause) => partSystemError("write", cause),
+                });
                 written += step.bytesWritten;
               }
               receivedBytes += chunk.byteLength;
@@ -489,7 +506,7 @@ export const appendAttachmentUploadChunk = Effect.fn("AttachmentUpload.appendChu
         (handle) => Effect.promise(() => handle.close()).pipe(Effect.ignore),
       ).pipe(
         Effect.as("ok" as const),
-        Effect.catchTag("ChunkOverflowError", () => Effect.succeed("overflow" as const)),
+        Effect.catchTags({ ChunkOverflowError: () => Effect.succeed("overflow" as const) }),
         Effect.onInterrupt(() => (committedChunk ? Effect.void : rollbackPart)),
         Effect.onError(() => (committedChunk ? Effect.void : rollbackPart)),
       );

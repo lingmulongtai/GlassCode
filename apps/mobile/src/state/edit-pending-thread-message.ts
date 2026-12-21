@@ -52,10 +52,10 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
     if (isUploading) {
       await cancelQueuedMessageUploadWait(message.messageId);
     }
+    const queuedByThread = appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
     const latestMessage =
-      appAtomRegistry
-        .get(threadOutboxManager.queuedMessagesByThreadKeyAtom)
-        [draftKey]?.find((candidate) => candidate.messageId === message.messageId) ?? message;
+      queuedByThread[draftKey]?.find((candidate) => candidate.messageId === message.messageId) ??
+      message;
     if (!(await confirmThreadOutboxMessageQueued(latestMessage))) return false;
     const revision = threadOutboxRevision(latestMessage.messageId);
     await waitForComposerDraftsLoaded();

@@ -45,8 +45,7 @@ export function summarizePendingMessageUpload(input: {
   for (const attachment of input.attachments) {
     const size = Math.max(0, attachment.sizeBytes);
     totalBytes += size;
-    const state =
-      input.states[composerAttachmentUploadKey(input.environmentId, attachment.id)];
+    const state = input.states[composerAttachmentUploadKey(input.environmentId, attachment.id)];
 
     if (attachment.uploadedAttachmentId !== undefined || state?.status === "ready") {
       uploadedBytes += size;

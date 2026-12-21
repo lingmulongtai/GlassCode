@@ -120,104 +120,106 @@ describe("runAttachmentUploadCycle", () => {
 });
 
 describe("runResumableAttachmentUploadCycle", () => {
-  it.effect("uploads in chunks, resumes from server offset after failure, and handles 409 fast-forward", () =>
-    Effect.gen(function* () {
-      let stored: ResumableAttachmentUploadSession | null = null;
-      const session = {
-        load: () => stored,
-        save: (next: ResumableAttachmentUploadSession) => {
-          stored = next;
-        },
-        clear: () => {
-          stored = null;
-        },
-      };
-      let mintCount = 0;
-      const createUploadUrl: CreateUploadUrlCommand = {
-        label: "test:create-upload-url",
-        run: () => {
-          mintCount += 1;
-          return Effect.succeed({
-            attachmentId: `pending-resumable-${mintCount}`,
-            relativeUrl: `/api/attachments/upload/resumable-${mintCount}`,
-            expiresAt: 1_000_000,
-          });
-        },
-      };
-      const fileUpload: AttachmentCreateUploadUrlInput = {
-        type: "file",
-        name: "clip.mp4",
-        mimeType: "video/mp4",
-        sizeBytes: 10,
-      };
-      const sentRanges: Array<[number, number]> = [];
-      let shouldFailSecondChunk = true;
-      let serverBytes = 0;
+  it.effect(
+    "uploads in chunks, resumes from server offset after failure, and handles 409 fast-forward",
+    () =>
+      Effect.gen(function* () {
+        let stored: ResumableAttachmentUploadSession | null = null;
+        const session = {
+          load: () => stored,
+          save: (next: ResumableAttachmentUploadSession) => {
+            stored = next;
+          },
+          clear: () => {
+            stored = null;
+          },
+        };
+        let mintCount = 0;
+        const createUploadUrl: CreateUploadUrlCommand = {
+          label: "test:create-upload-url",
+          run: () => {
+            mintCount += 1;
+            return Effect.succeed({
+              attachmentId: `pending-resumable-${mintCount}`,
+              relativeUrl: `/api/attachments/upload/resumable-${mintCount}`,
+              expiresAt: 1_000_000,
+            });
+          },
+        };
+        const fileUpload: AttachmentCreateUploadUrlInput = {
+          type: "file",
+          name: "clip.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: 10,
+        };
+        const sentRanges: Array<[number, number]> = [];
+        let shouldFailSecondChunk = true;
+        let serverBytes = 0;
 
-      const attempt = () =>
-        runResumableAttachmentUploadCycle({
-          registry,
-          createUploadUrl,
-          remove,
-          environmentId,
-          upload: fileUpload,
-          chunkBytes: 4,
-          session,
-          now: () => 1_000,
-          resolveUploadUrl: (relativeUrl) => `https://environment.test${relativeUrl}`,
-          probeStatus: () =>
-            Effect.succeed({
-              status: "ok",
-              uploadedBytes: serverBytes,
-              complete: serverBytes >= 10,
-            }),
-          sendChunk: ({ offset, length, onBytesSent }) => {
-            sentRanges.push([offset, offset + length]);
-            if (shouldFailSecondChunk && offset === 4) {
-              shouldFailSecondChunk = false;
-              return Effect.fail({
-                _tag: "TransferDropped",
-                message: "The network connection was lost.",
-              } as const);
-            }
-            if (offset !== serverBytes) {
+        const attempt = () =>
+          runResumableAttachmentUploadCycle({
+            registry,
+            createUploadUrl,
+            remove,
+            environmentId,
+            upload: fileUpload,
+            chunkBytes: 4,
+            session,
+            now: () => 1_000,
+            resolveUploadUrl: (relativeUrl) => `https://environment.test${relativeUrl}`,
+            probeStatus: () =>
+              Effect.succeed({
+                status: "ok",
+                uploadedBytes: serverBytes,
+                complete: serverBytes >= 10,
+              }),
+            sendChunk: ({ offset, length, onBytesSent }) => {
+              sentRanges.push([offset, offset + length]);
+              if (shouldFailSecondChunk && offset === 4) {
+                shouldFailSecondChunk = false;
+                return Effect.fail({
+                  _tag: "TransferDropped",
+                  message: "The network connection was lost.",
+                } as const);
+              }
+              if (offset !== serverBytes) {
+                return Effect.succeed({
+                  status: "conflict",
+                  uploadedBytes: serverBytes,
+                  complete: serverBytes >= 10,
+                });
+              }
+              serverBytes += length;
+              onBytesSent(length);
               return Effect.succeed({
-                status: "conflict",
+                status: "ok",
                 uploadedBytes: serverBytes,
                 complete: serverBytes >= 10,
               });
-            }
-            serverBytes += length;
-            onBytesSent(length);
-            return Effect.succeed({
-              status: "ok",
-              uploadedBytes: serverBytes,
-              complete: serverBytes >= 10,
-            });
-          },
+            },
+          });
+
+        const first = yield* attempt();
+        expect(first).toMatchObject({
+          status: "failed",
+          step: "transfer",
+          attachmentId: "pending-resumable-1",
+          preservedForResume: true,
         });
+        expect(stored).not.toBeNull();
+        expect(serverBytes).toBe(4);
 
-      const first = yield* attempt();
-      expect(first).toMatchObject({
-        status: "failed",
-        step: "transfer",
-        attachmentId: "pending-resumable-1",
-        preservedForResume: true,
-      });
-      expect(stored).not.toBeNull();
-      expect(serverBytes).toBe(4);
-
-      const second = yield* attempt();
-      expect(second).toEqual({ status: "uploaded", attachmentId: "pending-resumable-1" });
-      expect(mintCount).toBe(1);
-      expect(stored).toBeNull();
-      expect(sentRanges).toEqual([
-        [0, 4],
-        [4, 8],
-        [4, 8],
-        [8, 10],
-      ]);
-    }),
+        const second = yield* attempt();
+        expect(second).toEqual({ status: "uploaded", attachmentId: "pending-resumable-1" });
+        expect(mintCount).toBe(1);
+        expect(stored).toBeNull();
+        expect(sentRanges).toEqual([
+          [0, 4],
+          [4, 8],
+          [4, 8],
+          [8, 10],
+        ]);
+      }),
   );
 
   it.effect("mints a fresh session when a cached session expired on the server", () =>
@@ -335,7 +337,9 @@ describe("isTransientAttachmentUploadError", () => {
       true,
     );
     expect(
-      isTransientAttachmentUploadError(new Error("java.io.IOException: Software caused connection abort")),
+      isTransientAttachmentUploadError(
+        new Error("java.io.IOException: Software caused connection abort"),
+      ),
     ).toBe(true);
     expect(isTransientAttachmentUploadError(new Error("Upload failed for 'a.mp4' (502)."))).toBe(
       true,
@@ -346,8 +350,8 @@ describe("isTransientAttachmentUploadError", () => {
     expect(isTransientAttachmentUploadError(new Error("Upload failed for 'a.mp4' (400)."))).toBe(
       false,
     );
-    expect(isTransientAttachmentUploadError(new Error("Unsupported image type for 'a.heic'."))).toBe(
-      false,
-    );
+    expect(
+      isTransientAttachmentUploadError(new Error("Unsupported image type for 'a.heic'.")),
+    ).toBe(false);
   });
 });
