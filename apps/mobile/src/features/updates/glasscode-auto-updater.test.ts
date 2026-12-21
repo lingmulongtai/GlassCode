@@ -11,8 +11,16 @@ const mocks = vi.hoisted(() => {
   let currentAppState: AppStateStatus = "active";
   let storedPreferences: StoredUpdatePreferences = {};
 
+  let currentPlatform: "android" | "ios" = "android";
+
   return {
     appStateListeners,
+    get currentPlatform() {
+      return currentPlatform;
+    },
+    set currentPlatform(next: "android" | "ios") {
+      currentPlatform = next;
+    },
     get currentAppState() {
       return currentAppState;
     },
@@ -49,7 +57,11 @@ vi.mock("expo-constants", () => ({
 }));
 
 vi.mock("react-native", () => ({
-  Platform: { OS: "android" },
+  Platform: {
+    get OS() {
+      return mocks.currentPlatform;
+    },
+  },
   AppState: {
     get currentState() {
       return mocks.currentAppState;
@@ -460,5 +472,32 @@ describe("glasscode-auto-updater", () => {
     hideGlassCodeWhatsNewSheet();
 
     expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(true);
+  });
+
+  it("prompts for TestFlight updates on iOS even when no APK artifact is attached", async () => {
+    mocks.currentPlatform = "ios";
+    try {
+      const updateWithoutApk: AvailableGitHubApkUpdate = {
+        ...makeUpdate("2.5.0"),
+        artifact: null,
+      };
+      mocks.checkForGitHubApkUpdate.mockResolvedValue({
+        kind: "available",
+        update: updateWithoutApk,
+      });
+
+      await checkForGlassCodeUpdate({ manual: false });
+
+      expect(getGlassCodeAutoUpdateState().phase).toBe("available");
+      expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(true);
+      expect(getGlassCodeAutoUpdateState().availableUpdate?.version).toBe("2.5.0");
+
+      await skipGlassCodeUpdateVersion("2.5.0");
+      resetGlassCodeAutoUpdaterForTest();
+      await checkForGlassCodeUpdate({ manual: false });
+      expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(false);
+    } finally {
+      mocks.currentPlatform = "android";
+    }
   });
 });

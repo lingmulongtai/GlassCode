@@ -5560,12 +5560,20 @@
   ],
   "ac2869086c7bbfca": "Allow unknown apps",
   "ce27ece97b36fefe": "Retry download",
+  "51049e8ba46e6afa": [
+    "In TestFlight aktualisieren (v",
+    [
+      "version"
+    ],
+    ")"
+  ],
   "91289cb43ffa5d01": [
     "Update to v",
     [
       "version"
     ]
   ],
+  "932f2a294276dece": "Nach Update suchen",
   "6a07078385300c0f": "Check for GitHub update",
   "fb3545210ff5ccf9": "GitHub repo",
   "5c739f5494015fca": "Releases",
@@ -24473,12 +24481,15 @@
       "to"
     ]
   ],
+  "bb77541ed27775b4": "Installiere den neuesten Build über TestFlight.",
   "6fcdf997dec77cb9": [
     "APK size: ",
     [
       "size"
     ]
   ],
+  "0e6b5a3135f12e24": "TestFlight öffnen",
+  "a3d5bc595cfb351a": "Auf GitHub ansehen",
   "2a4dd74efe6bd75e": "Downloads continue in the background if you hide this sheet or leave the app.",
   "de5f5935dc417e10": "Failed to download or verify the update.",
   "598bfe7cc80a7815": "Bug fixes and improvements.",

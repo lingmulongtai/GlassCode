@@ -454,7 +454,7 @@ const config: ExpoConfig = {
         "Allow GlassCode to save images and videos to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
-      LSApplicationQueriesSchemes: ["tailscale", "parsec"],
+      LSApplicationQueriesSchemes: ["tailscale", "parsec", "itms-beta"],
       ITSAppUsesNonExemptEncryption: false,
       ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1"
         ? {

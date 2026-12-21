@@ -78,17 +78,22 @@ function GlassCodeEditionSection() {
     autoUpdate.downloadedVersion &&
     autoUpdate.downloadedVersion === autoUpdate.availableUpdate?.version,
   );
+  const isAndroid = Platform.OS === "android";
+  const isIos = Platform.OS === "ios";
   const availableWithApk =
     autoUpdate.phase === "available" && Boolean(autoUpdate.availableUpdate?.artifact);
-  const canRetryInstall = autoUpdate.phase === "error" && hasDownloadedAvailableUpdate;
+  const availableForIos =
+    isIos && autoUpdate.phase === "available" && Boolean(autoUpdate.availableUpdate);
+  const canRetryInstall = isAndroid && autoUpdate.phase === "error" && hasDownloadedAvailableUpdate;
   const canRetryDownload =
+    isAndroid &&
     autoUpdate.phase === "error" &&
     !hasDownloadedAvailableUpdate &&
     Boolean(autoUpdate.availableUpdate?.artifact);
-  const downloading = autoUpdate.phase === "downloading";
-  const installing = autoUpdate.phase === "installing";
-  const ready = autoUpdate.phase === "ready";
-  const awaitingPermission = autoUpdate.phase === "awaiting-permission";
+  const downloading = isAndroid && autoUpdate.phase === "downloading";
+  const installing = isAndroid && autoUpdate.phase === "installing";
+  const ready = isAndroid && autoUpdate.phase === "ready";
+  const awaitingPermission = isAndroid && autoUpdate.phase === "awaiting-permission";
   const percent = Math.max(0, Math.min(100, Math.round(autoUpdate.progress * 100)));
 
   const handlePrimaryAction = () => {
@@ -101,7 +106,7 @@ function GlassCodeEditionSection() {
       void installReadyGlassCodeUpdate();
       return;
     }
-    if ((availableWithApk || canRetryDownload) && autoUpdate.availableUpdate) {
+    if ((availableWithApk || availableForIos || canRetryDownload) && autoUpdate.availableUpdate) {
       promptGlassCodeUpdateChoices(autoUpdate.availableUpdate);
       return;
     }
@@ -135,7 +140,7 @@ function GlassCodeEditionSection() {
           {gt`Installed build: ${{ version: versionText }}`}
         </Text>
         <View className="flex-row flex-wrap items-center gap-2">
-          {Platform.OS === "android" ? (
+          {isAndroid || isIos ? (
             <Button
               tone="primary"
               label={
@@ -156,9 +161,13 @@ function GlassCodeEditionSection() {
                           ? gt`Allow unknown apps`
                           : canRetryDownload
                             ? gt`Retry download`
-                            : availableWithApk
-                              ? gt`Update to v${{ version: autoUpdate.availableUpdate?.version ?? "" }}`
-                              : gt`Check for GitHub update`
+                            : availableForIos
+                              ? gt`Update in TestFlight (v${{ version: autoUpdate.availableUpdate?.version ?? "" }})`
+                              : availableWithApk
+                                ? gt`Update to v${{ version: autoUpdate.availableUpdate?.version ?? "" }}`
+                                : isIos
+                                  ? gt`Check for update`
+                                  : gt`Check for GitHub update`
               }
               loading={checking || installing}
               disabled={checking || installing}
@@ -186,7 +195,7 @@ function GlassCodeEditionSection() {
             {statusText}
           </Text>
         ) : null}
-        {Platform.OS === "android" && autoUpdate.availableUpdate?.releaseNotes ? (
+        {(isAndroid || isIos) && autoUpdate.availableUpdate?.releaseNotes ? (
           <GlassSurface
             tuningGroup="controls"
             backdropChannel="none"

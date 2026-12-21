@@ -12,6 +12,8 @@ import { extractReleaseChangelog, normalizeReleaseVersion } from "./release-note
 export const GLASSCODE_REPOSITORY = "lingmulongtai/GlassCode";
 export const GLASSCODE_PROJECT_URL = `https://github.com/${GLASSCODE_REPOSITORY}`;
 export const GLASSCODE_RELEASES_PAGE_URL = `${GLASSCODE_PROJECT_URL}/releases/latest`;
+export const GLASSCODE_TESTFLIGHT_APP_URL = "itms-beta://";
+export const GLASSCODE_TESTFLIGHT_STORE_URL = "https://apps.apple.com/app/testflight/id899247664";
 export const GLASSCODE_LATEST_RELEASE_API_URL = `https://api.github.com/repos/${GLASSCODE_REPOSITORY}/releases/latest`;
 const GLASSCODE_RELEASE_BY_TAG_API_PREFIX = `https://api.github.com/repos/${GLASSCODE_REPOSITORY}/releases/tags/`;
 const TRUSTED_RELEASE_PATH_PREFIX = `/${GLASSCODE_REPOSITORY}/releases/`;

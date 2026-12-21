@@ -25,7 +25,11 @@ import { formatBytes } from "../../lib/formatBytes";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { ReleaseNotesContent } from "./ReleaseNotesContent";
-import type { AvailableGitHubApkUpdate } from "./github-apk-updates";
+import {
+  GLASSCODE_TESTFLIGHT_APP_URL,
+  GLASSCODE_TESTFLIGHT_STORE_URL,
+  type AvailableGitHubApkUpdate,
+} from "./github-apk-updates";
 import {
   hideGlassCodeUpdateSheet,
   hideGlassCodeWhatsNewSheet,
@@ -198,8 +202,16 @@ function GlassCodeUpdateSheet(props: {
   const installing = state.phase === "installing";
   const awaitingPermission = state.phase === "awaiting-permission";
   const canRetryInstall = state.phase === "error" && hasDownloadedCurrentUpdate;
+  const isIos = Platform.OS === "ios";
   const showStatusCard =
-    downloading || ready || installing || awaitingPermission || state.phase === "error";
+    !isIos && (downloading || ready || installing || awaitingPermission || state.phase === "error");
+
+  const openTestFlight = async () => {
+    const opened = await tryOpenExternalUrl(GLASSCODE_TESTFLIGHT_APP_URL);
+    if (!opened) {
+      await tryOpenExternalUrl(GLASSCODE_TESTFLIGHT_STORE_URL);
+    }
+  };
 
   const bytesLabel =
     state.totalBytes > 0
@@ -238,7 +250,11 @@ function GlassCodeUpdateSheet(props: {
               <Text textRole="body" className="font-t3-semibold text-foreground">
                 {gt`GlassCode v${{ from: currentVersion }} → v${{ to: update.version }}`}
               </Text>
-              {update.artifact ? (
+              {isIos ? (
+                <Text textRole="caption" className="text-foreground-muted">
+                  {gt`Install the latest build from TestFlight.`}
+                </Text>
+              ) : update.artifact ? (
                 <Text textRole="caption" className="text-foreground-muted">
                   {gt`APK size: ${{ size: formatBytes(update.artifact.size) }}`}
                 </Text>
@@ -265,7 +281,31 @@ function GlassCodeUpdateSheet(props: {
               refraction={0}
               className="gap-2.5 px-4 py-3.5"
             >
-              {downloading ? (
+              {isIos ? (
+                <>
+                  <Button
+                    tone="primary"
+                    fullWidth
+                    label={gt`Open TestFlight`}
+                    onPress={() => void openTestFlight()}
+                  />
+                  <Button
+                    tone="secondary"
+                    fullWidth
+                    label={gt`View on GitHub`}
+                    onPress={() => void tryOpenExternalUrl(update.releasePageUrl)}
+                  />
+                  <Button
+                    tone="text"
+                    fullWidth
+                    label={gt`Not now`}
+                    onPress={() => {
+                      hideGlassCodeUpdateSheet();
+                      void skipGlassCodeUpdateVersion(update.version);
+                    }}
+                  />
+                </>
+              ) : downloading ? (
                 <>
                   <View className="flex-row items-center justify-between gap-2">
                     <Text textRole="footnote" className="font-t3-semibold text-foreground">
@@ -360,7 +400,31 @@ function GlassCodeUpdateSheet(props: {
           className="gap-2.5 border-t border-border-subtle px-5 pt-3"
           style={{ paddingBottom: Math.max(insets.bottom, 16) }}
         >
-          {downloading ? (
+          {isIos ? (
+            <>
+              <Button
+                tone="primary"
+                fullWidth
+                label={gt`Open TestFlight`}
+                onPress={() => void openTestFlight()}
+              />
+              <Button
+                tone="secondary"
+                fullWidth
+                label={gt`View on GitHub`}
+                onPress={() => void tryOpenExternalUrl(update.releasePageUrl)}
+              />
+              <Button
+                tone="text"
+                fullWidth
+                label={gt`Not now`}
+                onPress={() => {
+                  hideGlassCodeUpdateSheet();
+                  void skipGlassCodeUpdateVersion(update.version);
+                }}
+              />
+            </>
+          ) : downloading ? (
             <Button
               tone="secondary"
               fullWidth

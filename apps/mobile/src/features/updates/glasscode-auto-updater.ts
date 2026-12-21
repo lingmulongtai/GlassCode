@@ -207,7 +207,8 @@ function buildDownloadNotificationOptions(
 }
 
 export function promptGlassCodeUpdateChoices(update: AvailableGitHubApkUpdate): void {
-  if (Platform.OS !== "android" || !update.artifact) return;
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return;
+  if (Platform.OS === "android" && !update.artifact) return;
   promptedVersionInSession = update.version;
   pendingPromptVersion = null;
   setState({
@@ -467,13 +468,15 @@ export function startGlassCodeUpdateDownload(
 }
 
 export function checkForGlassCodeUpdate(options?: { readonly manual?: boolean }): Promise<void> {
-  if (Platform.OS !== "android") return Promise.resolve();
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return Promise.resolve();
+  const isAndroid = Platform.OS === "android";
   const manual = Boolean(options?.manual);
   if (inFlightDownload) return inFlightDownload;
   if (inFlightCheck) return inFlightCheck;
 
   const task = (async () => {
     if (
+      isAndroid &&
       state.phase === "ready" &&
       state.downloadedFilePath &&
       state.downloadedVersion &&
@@ -485,7 +488,9 @@ export function checkForGlassCodeUpdate(options?: { readonly manual?: boolean })
       return;
     }
 
-    const hadReadyDownload = Boolean(state.downloadedFilePath && state.downloadedVersion);
+    const hadReadyDownload = Boolean(
+      isAndroid && state.downloadedFilePath && state.downloadedVersion,
+    );
     setState({
       phase: "checking",
       errorMessage: null,
@@ -532,7 +537,7 @@ export function checkForGlassCodeUpdate(options?: { readonly manual?: boolean })
       lastCheckedAt: checkedAt,
     });
 
-    if (!update.artifact) {
+    if (isAndroid && !update.artifact) {
       setState({
         phase: manual ? "error" : "available",
         errorMessage: manual ? m(msg("No APK asset is attached to this release.")) : null,
@@ -540,7 +545,7 @@ export function checkForGlassCodeUpdate(options?: { readonly manual?: boolean })
       return;
     }
 
-    if (state.downloadedFilePath && state.downloadedVersion === update.version) {
+    if (isAndroid && state.downloadedFilePath && state.downloadedVersion === update.version) {
       setState({ phase: "ready", progress: 1, errorMessage: null });
       if (manual) {
         await installReadyGlassCodeUpdate();
@@ -629,12 +634,11 @@ export function installGlassCodeAutoUpdater(): () => void {
         void checkForGlassCodeWhatsNewOnLaunch();
       }, INITIAL_WHATS_NEW_DELAY_MS);
 
-  const launchTimer =
-    isDev || !isAndroid
-      ? null
-      : setTimeout(() => {
-          void checkForGlassCodeUpdate({ manual: false });
-        }, INITIAL_LAUNCH_DELAY_MS);
+  const launchTimer = isDev
+    ? null
+    : setTimeout(() => {
+        void checkForGlassCodeUpdate({ manual: false });
+      }, INITIAL_LAUNCH_DELAY_MS);
 
   const appStateSub = AppState.addEventListener("change", (nextState) => {
     if (nextState !== "active") return;
@@ -664,14 +668,12 @@ export function installGlassCodeAutoUpdater(): () => void {
       return;
     }
 
-    if (!isAndroid) return;
-
     if (
       pendingPromptVersion &&
       !state.whatsNewSheet &&
       state.phase === "available" &&
       state.availableUpdate?.version === pendingPromptVersion &&
-      state.availableUpdate.artifact
+      (!isAndroid || state.availableUpdate.artifact)
     ) {
       promptGlassCodeUpdateChoices(state.availableUpdate);
       return;
