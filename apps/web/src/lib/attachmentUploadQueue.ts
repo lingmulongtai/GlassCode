@@ -1,5 +1,7 @@
 import { mSource, getMessages, msg, type Msg } from "gt-react";
 import {
+  ATTACHMENT_UPLOAD_CHUNK_BYTES,
+  ATTACHMENT_UPLOAD_OFFSET_HEADER,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
@@ -16,9 +18,14 @@ import {
 import {
   attachmentUploadPayloadTooLargeMessage,
   deletePendingAttachmentUpload,
+  parseResumableUploadStatusBody,
   runAttachmentUploadCycle,
+  runResumableAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
   type PersistedAttachmentVerification,
+  type ResumableAttachmentUploadSession,
+  type ResumableUploadChunkOutcome,
+  type ResumableUploadProbeOutcome,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { create } from "zustand";
@@ -38,6 +45,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentCatalog } from "../connection/catalog";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
+import { serverEnvironment } from "../state/server";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 import { forgetVoiceRecording, readVoiceRecording } from "./voiceRecordingStore";
@@ -73,6 +81,7 @@ interface HeldUpload {
 }
 
 const heldUploads = new Map<string, HeldUpload>();
+const resumableSessions = new Map<string, ResumableAttachmentUploadSession>();
 const jobKey = (job: UploadJob) => `${job.environmentId}:${job.image.id}`;
 
 function setUploadState(imageId: string, upload: AttachmentUploadState): void {
@@ -141,6 +150,129 @@ function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string)
     remove: attachmentEnvironment.remove,
     environmentId,
     attachmentId,
+  });
+}
+
+async function probeResumableUploadStatus(
+  url: string,
+  signal: AbortSignal,
+): Promise<ResumableUploadProbeOutcome> {
+  if (signal.aborted) {
+    throw translatableError(msg("Upload cancelled"));
+  }
+  const response = await fetch(url, { method: "GET", signal });
+  if (response.status === 404) {
+    return { status: "expired" };
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw translatableError(msg`Upload rejected (${{ status: response.status }})`);
+  }
+  const parsed = parseResumableUploadStatusBody(await response.text());
+  if (!parsed) {
+    throw translatableError(msg("Upload failed"));
+  }
+  return { status: "ok", uploadedBytes: parsed.uploadedBytes, complete: parsed.complete };
+}
+
+function uploadChunkBytes(input: {
+  readonly url: string;
+  readonly chunk: Blob;
+  readonly offset: number;
+  readonly mimeType: string;
+  readonly signal: AbortSignal;
+  readonly onBytesSent: (bytesSent: number) => void;
+  readonly onTransportFailure: () => void;
+}): Promise<ResumableUploadChunkOutcome> {
+  if (input.signal.aborted) {
+    return Promise.reject(translatableError(msg("Upload cancelled")));
+  }
+  const xhr = new XMLHttpRequest();
+  return new Promise<ResumableUploadChunkOutcome>((resolve, reject) => {
+    let timedOut = false;
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearStallTimer = () => {
+      if (stallTimer !== undefined) {
+        clearTimeout(stallTimer);
+        stallTimer = undefined;
+      }
+    };
+    const resetStallTimer = () => {
+      clearStallTimer();
+      stallTimer = setTimeout(() => {
+        timedOut = true;
+        input.onTransportFailure();
+        xhr.abort();
+        reject(translatableError(msg("Upload timed out")));
+      }, UPLOAD_STALL_TIMEOUT_MS);
+    };
+
+    xhr.open("POST", input.url, true);
+    xhr.setRequestHeader("Content-Type", input.mimeType);
+    xhr.setRequestHeader(ATTACHMENT_UPLOAD_OFFSET_HEADER, String(input.offset));
+    xhr.upload.addEventListener("progress", (event) => {
+      resetStallTimer();
+      if (event.lengthComputable && event.total > 0) {
+        input.onBytesSent(Math.min(input.chunk.size, event.loaded));
+      }
+    });
+    xhr.addEventListener("load", () => {
+      clearStallTimer();
+      if (xhr.status === 404) {
+        resolve({ status: "expired" });
+      } else if (xhr.status === 413) {
+        reject(new Error(attachmentUploadPayloadTooLargeMessage(mSource)));
+      } else if (xhr.status === 409) {
+        const parsed = parseResumableUploadStatusBody(xhr.responseText);
+        if (parsed) {
+          resolve({
+            status: "conflict",
+            uploadedBytes: parsed.uploadedBytes,
+            complete: parsed.complete,
+          });
+        } else {
+          reject(translatableError(msg`Upload rejected (${{ status: xhr.status }})`));
+        }
+      } else if (xhr.status >= 200 && xhr.status < 300) {
+        const parsed = parseResumableUploadStatusBody(xhr.responseText);
+        if (parsed) {
+          resolve({ status: "ok", uploadedBytes: parsed.uploadedBytes, complete: parsed.complete });
+        } else {
+          resolve({
+            status: "ok",
+            uploadedBytes: input.offset + input.chunk.size,
+            complete: false,
+          });
+        }
+      } else {
+        reject(translatableError(msg`Upload rejected (${{ status: xhr.status }})`));
+      }
+    });
+    xhr.addEventListener("error", () => {
+      clearStallTimer();
+      input.onTransportFailure();
+      reject(translatableError(msg("Upload failed")));
+    });
+    xhr.addEventListener("timeout", () => {
+      clearStallTimer();
+      input.onTransportFailure();
+      reject(translatableError(msg("Upload timed out")));
+    });
+    xhr.addEventListener("abort", () => {
+      clearStallTimer();
+      if (!timedOut) {
+        reject(translatableError(msg("Upload cancelled")));
+      }
+    });
+    input.signal.addEventListener(
+      "abort",
+      () => {
+        clearStallTimer();
+        xhr.abort();
+      },
+      { once: true },
+    );
+    resetStallTimer();
+    xhr.send(input.chunk);
   });
 }
 
@@ -315,48 +447,104 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
 
   let lastStep = -1;
   let transportFailed = false;
-  const result = yield* runAttachmentUploadCycle({
-    registry: appAtomRegistry,
-    createUploadUrl: attachmentEnvironment.createUploadUrl,
-    remove: attachmentEnvironment.remove,
-    environmentId: job.environmentId,
-    upload: {
-      ...(job.image.type === "file" ? { type: "file" as const } : {}),
-      name: job.image.name,
-      mimeType,
-      sizeBytes: file.size,
-    },
-    resolveUploadUrl: (relativeUrl) => {
-      if (!canOperate(job.environmentId)) return null;
-      const connection = readPreparedConnection(job.environmentId);
-      return connection ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl) : null;
-    },
-    transport: (url) =>
-      Effect.tryPromise({
-        try: (signal) =>
-          uploadBytes({
-            url,
-            file,
-            mimeType,
-            signal,
-            onTransportFailure: () => {
-              transportFailed = true;
-            },
-            onProgress: (progress) => {
-              const step = Math.floor(progress * 20);
-              if (step === lastStep || signal.aborted) return;
-              lastStep = step;
-              setUploadState(job.image.id, {
-                status: "uploading",
-                environmentId: job.environmentId,
-                progress,
-                ...(job.previous ? { previous: job.previous } : {}),
-              });
-            },
+  const reportProgress = (progress: number) => {
+    const step = Math.floor(progress * 20);
+    if (step === lastStep) return;
+    lastStep = step;
+    setUploadState(job.image.id, {
+      status: "uploading",
+      environmentId: job.environmentId,
+      progress,
+      ...(job.previous ? { previous: job.previous } : {}),
+    });
+  };
+  const resolveUploadUrl = (relativeUrl: string) => {
+    if (!canOperate(job.environmentId)) return null;
+    const connection = readPreparedConnection(job.environmentId);
+    return connection ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl) : null;
+  };
+  const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(job.environmentId));
+  const useResumable =
+    serverConfig?.environment.capabilities.resumableAttachmentUploads === true &&
+    file.size > ATTACHMENT_UPLOAD_CHUNK_BYTES;
+  const key = jobKey(job);
+  const result = useResumable
+    ? yield* runResumableAttachmentUploadCycle({
+        registry: appAtomRegistry,
+        createUploadUrl: attachmentEnvironment.createUploadUrl,
+        remove: attachmentEnvironment.remove,
+        environmentId: job.environmentId,
+        upload: {
+          ...(job.image.type === "file" ? { type: "file" as const } : {}),
+          name: job.image.name,
+          mimeType,
+          sizeBytes: file.size,
+        },
+        session: {
+          load: () => resumableSessions.get(key) ?? null,
+          save: (session) => {
+            resumableSessions.set(key, session);
+          },
+          clear: () => {
+            resumableSessions.delete(key);
+          },
+        },
+        resolveUploadUrl,
+        probeStatus: (url) =>
+          Effect.tryPromise({
+            try: (signal) => probeResumableUploadStatus(url, signal),
+            catch: attachmentUploadError,
           }),
-        catch: attachmentUploadError,
-      }),
-  });
+        sendChunk: ({ url, offset, length, onBytesSent }) =>
+          Effect.tryPromise({
+            try: (signal) =>
+              uploadChunkBytes({
+                url,
+                chunk: file.slice(offset, offset + length),
+                offset,
+                mimeType,
+                signal,
+                onTransportFailure: () => {
+                  transportFailed = true;
+                },
+                onBytesSent: (sent) => {
+                  if (!signal.aborted) onBytesSent(sent);
+                },
+              }),
+            catch: attachmentUploadError,
+          }),
+        onProgress: reportProgress,
+      })
+    : yield* runAttachmentUploadCycle({
+        registry: appAtomRegistry,
+        createUploadUrl: attachmentEnvironment.createUploadUrl,
+        remove: attachmentEnvironment.remove,
+        environmentId: job.environmentId,
+        upload: {
+          ...(job.image.type === "file" ? { type: "file" as const } : {}),
+          name: job.image.name,
+          mimeType,
+          sizeBytes: file.size,
+        },
+        resolveUploadUrl,
+        transport: (url) =>
+          Effect.tryPromise({
+            try: (signal) =>
+              uploadBytes({
+                url,
+                file,
+                mimeType,
+                signal,
+                onTransportFailure: () => {
+                  transportFailed = true;
+                },
+                onProgress: (progress) => {
+                  if (!signal.aborted) reportProgress(progress);
+                },
+              }),
+            catch: attachmentUploadError,
+          }),
+      });
   if (result.status === "uploaded") {
     setUploadState(job.image.id, {
       status: "ready",
@@ -381,7 +569,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
         : result.error instanceof Error
           ? msg`${{ reason: errorDisplayMessage(result.error, m) ?? result.error.message }}`
           : msg("Upload failed"),
-    result.attachmentId ?? undefined,
+    result.preservedForResume ? undefined : (result.attachmentId ?? undefined),
   ).pipe(
     Effect.tapError(() =>
       transportFailed
@@ -542,6 +730,12 @@ function cancelAttachmentUpload(imageId: string): void {
 export function releaseAttachmentUpload(imageId: string): void {
   const upload = readAttachmentUpload(imageId);
   cancelAttachmentUpload(imageId);
+  for (const [key, session] of resumableSessions) {
+    if (!key.endsWith(`:${imageId}`)) continue;
+    resumableSessions.delete(key);
+    const environmentId = key.slice(0, key.length - imageId.length - 1) as EnvironmentId;
+    deletePendingUpload(environmentId, session.attachmentId);
+  }
   if (upload?.status === "ready") {
     deletePendingUpload(upload.environmentId, upload.attachmentId);
   } else if (upload) {

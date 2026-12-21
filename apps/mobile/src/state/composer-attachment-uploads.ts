@@ -9,9 +9,13 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import { verifyPersistedAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
-import { uploadComposerAttachment } from "../lib/attachmentUpload";
+import {
+  discardResumableAttachmentUploadSession,
+  uploadComposerAttachment,
+} from "../lib/attachmentUpload";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import {
   isFileBackedComposerAttachment,
@@ -26,7 +30,7 @@ import {
 } from "../lib/composerAttachmentUploadQueue";
 import { appAtomRegistry } from "./atom-registry";
 import { assetEnvironment } from "./assets";
-import { environmentServerConfigsAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
   flattenQueuedThreadMessages,
   threadOutboxManager,
@@ -186,6 +190,12 @@ export function composerAttachmentUploadRequests(input: {
   /** Every environment the client knows, so a draft key never resolves to a shorter connected prefix. */
   readonly knownEnvironmentIds: Iterable<EnvironmentId>;
   readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  /**
+   * Environments transiently reconnecting with a live prepared HTTP base URL and operate scope:
+   * keep already-active uploads running across brief WebSocket hiccups instead of aborting them.
+   */
+  readonly reconnectingEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly activeUploadKeys?: ReadonlySet<string>;
   readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly directEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly serverConfigs: ReadonlyMap<
@@ -197,20 +207,29 @@ export function composerAttachmentUploadRequests(input: {
   const uploadable = (
     environmentId: EnvironmentId | null,
     attachments: ReadonlyArray<DraftComposerAttachment>,
-  ): ReadonlyArray<ComposerAttachmentUploadRequest> =>
-    environmentId === null ||
-    !input.connectedEnvironmentIds.has(environmentId) ||
-    !input.operableEnvironmentIds.has(environmentId)
-      ? []
-      : attachments
-          .filter((attachment) =>
-            canUploadComposerAttachment(
-              attachment,
-              input.serverConfigs.get(environmentId),
-              input.directEnvironmentIds?.has(environmentId) ?? false,
-            ),
-          )
-          .map((attachment) => ({ environmentId, attachment }));
+  ): ReadonlyArray<ComposerAttachmentUploadRequest> => {
+    if (environmentId === null || !input.operableEnvironmentIds.has(environmentId)) return [];
+    const connected = input.connectedEnvironmentIds.has(environmentId);
+    const reconnecting =
+      !connected && (input.reconnectingEnvironmentIds?.has(environmentId) ?? false);
+    if (!connected && !reconnecting) return [];
+    const direct = input.directEnvironmentIds?.has(environmentId) ?? false;
+    return attachments
+      .filter(
+        (attachment) =>
+          canUploadComposerAttachment(
+            attachment,
+            input.serverConfigs.get(environmentId),
+            direct,
+          ) &&
+          (connected ||
+            (input.activeUploadKeys?.has(
+              composerAttachmentUploadKey(environmentId, attachment.id),
+            ) ??
+              false)),
+      )
+      .map((attachment) => ({ environmentId, attachment }));
+  };
   return [
     ...Object.entries(input.drafts).flatMap(([key, draft]) =>
       uploadable(
@@ -278,17 +297,24 @@ const recordQueuedAttachmentUpload = Effect.fn("ComposerAttachments.recordQueued
   );
 });
 
-// Each connected environment's session is read here so a granted or revoked
-// operate scope re-syncs the queue.
+// Each connected or transiently reconnecting environment's session is read here so a granted
+// or revoked operate scope re-syncs the queue without aborting active HTTP transfers on WS blips.
 const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   const environments = get(workspaceConnections.environmentsAtom);
   const connected = environments.filter(
     (environment) => environment.connectionState === "connected",
   );
   const serverConfigs = get(environmentServerConfigsAtom);
+  const reconnecting = environments.filter(
+    (environment) =>
+      environment.isEnabled &&
+      (environment.connectionState === "reconnecting" ||
+        environment.connectionState === "connecting") &&
+      Option.isSome(get(environmentSession.preparedConnectionValueAtom(environment.environmentId))),
+  );
   const operableEnvironmentIds = new Set<EnvironmentId>();
   const directEnvironmentIds = new Set<EnvironmentId>();
-  for (const { environmentId } of connected) {
+  for (const { environmentId } of [...connected, ...reconnecting]) {
     if (
       sessionHasScope(
         get(environmentSession.sessionStateAtom(environmentId)),
@@ -309,12 +335,22 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
       directEnvironmentIds.add(environmentId);
     }
   }
+  const activeUploadKeys = new Set<string>();
+  for (const [key, phase] of Object.entries(appAtomRegistry.get(composerAttachmentUploadPhasesAtom))) {
+    if (phase.status === "uploading" || phase.status === "queued" || phase.status === "ready") {
+      activeUploadKeys.add(key);
+    }
+  }
   return composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     knownEnvironmentIds: environments.map((environment) => environment.environmentId),
     connectedEnvironmentIds: new Set(connected.map((environment) => environment.environmentId)),
+    reconnectingEnvironmentIds: new Set(
+      reconnecting.map((environment) => environment.environmentId),
+    ),
+    activeUploadKeys,
     operableEnvironmentIds,
     directEnvironmentIds,
     serverConfigs,
@@ -376,7 +412,12 @@ const createComposerUploadRegistry = () =>
             ? retainComposerAttachmentFileForPreview(attachment)
             : undefined,
         ),
-        () => uploadComposerAttachment(environmentId, attachment, reportProgress),
+        () =>
+          uploadComposerAttachment(environmentId, attachment, reportProgress, {
+            resumable:
+              appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+                .capabilities.resumableAttachmentUploads === true,
+          }),
         (release) => Effect.sync(() => release?.()),
       ),
     onUploaded: recordComposerAttachmentUpload,
@@ -422,13 +463,86 @@ export function createComposerAttachmentUploadWorker(
 ) {
   ensureComposerDraftsLoaded();
   const queue = composerAttachmentUploads();
-  const unsubscribe = appAtomRegistry.subscribe(requestsAtom, (requests) => queue.sync(requests), {
-    immediate: true,
-  });
+  let previousRequests: ReadonlyArray<ComposerAttachmentUploadRequest> = [];
+  const collectReferencedIds = () => {
+    const ids = new Set<string>();
+    for (const draft of Object.values(appAtomRegistry.get(composerDraftUploadSourcesAtom))) {
+      for (const attachment of draft.attachments) ids.add(attachment.id);
+    }
+    for (const message of flattenQueuedThreadMessages(
+      appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    )) {
+      for (const attachment of message.attachments) ids.add(attachment.id);
+    }
+    return ids;
+  };
+  const unsubscribe = appAtomRegistry.subscribe(
+    requestsAtom,
+    (requests) => {
+      const nextKeys = new Set(
+        requests.map((request) =>
+          composerAttachmentUploadKey(request.environmentId, request.attachment.id),
+        ),
+      );
+      if (previousRequests.length > 0) {
+        const dropped = previousRequests.filter(
+          (request) =>
+            !nextKeys.has(
+              composerAttachmentUploadKey(request.environmentId, request.attachment.id),
+            ),
+        );
+        if (dropped.length > 0) {
+          const stillReferenced = collectReferencedIds();
+          for (const request of dropped) {
+            if (!stillReferenced.has(request.attachment.id)) {
+              discardResumableAttachmentUploadSession(request.environmentId, request.attachment.id);
+            }
+          }
+        }
+      }
+      previousRequests = requests;
+      queue.sync(requests);
+    },
+    { immediate: true },
+  );
+  // Automatically retry failed uploads when an environment reconnects so paused resumable
+  // uploads pick up right where they left off without requiring a manual tap.
+  let previouslyConnected = new Set(
+    appAtomRegistry
+      .get(workspaceConnections.environmentsAtom)
+      .filter((environment) => environment.connectionState === "connected")
+      .map((environment) => environment.environmentId),
+  );
+  const unsubscribeConnections = appAtomRegistry.subscribe(
+    workspaceConnections.environmentsAtom,
+    (environments) => {
+      const nextConnected = new Set(
+        environments
+          .filter((environment) => environment.connectionState === "connected")
+          .map((environment) => environment.environmentId),
+      );
+      const reconnected = new Set<EnvironmentId>();
+      for (const environmentId of nextConnected) {
+        if (!previouslyConnected.has(environmentId)) {
+          reconnected.add(environmentId);
+        }
+      }
+      previouslyConnected = nextConnected;
+      if (reconnected.size === 0) return;
+      for (const request of previousRequests) {
+        if (!reconnected.has(request.environmentId)) continue;
+        const key = composerAttachmentUploadKey(request.environmentId, request.attachment.id);
+        if (queue.status(key)?.status === "failed") {
+          queue.retry(key);
+        }
+      }
+    },
+  );
   return {
     queue,
     dispose: () => {
       unsubscribe();
+      unsubscribeConnections();
       queue.dispose();
       if (uploadQueue === queue) uploadQueue = null;
     },

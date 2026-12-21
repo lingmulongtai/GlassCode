@@ -89,6 +89,7 @@ vi.mock("./uuid", () => ({
 }));
 
 vi.mock("expo-file-system", () => ({
+  FileMode: { ReadOnly: "r" },
   File: class {
     readonly uri: string;
     get exists() {
@@ -98,11 +99,36 @@ vi.mock("expo-file-system", () => ({
       this.uri = name ? `${uri}/${name}` : uri;
     }
     create() {}
-    write(bytes: string, options: unknown) {
+    write(bytes: string | Uint8Array, options?: unknown) {
       mocks.writeFile(this.uri, bytes, options);
     }
     delete() {
       mocks.deleteFile(this.uri);
+    }
+
+    async text() {
+      return "";
+    }
+
+    open() {
+      let currentOffset = 0;
+      return {
+        get offset() {
+          return currentOffset;
+        },
+        set offset(value: number) {
+          currentOffset = value;
+        },
+        async readBytes(length: number) {
+          const out = new Uint8Array(length);
+          for (let index = 0; index < length; index += 1) {
+            out[index] = (currentOffset + index) & 0xff;
+          }
+          currentOffset += length;
+          return out;
+        },
+        close() {},
+      };
     }
 
     async base64() {
@@ -132,7 +158,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import {
+  discardResumableAttachmentUploadSession,
   prepareTurnAttachments as prepareWithUploads,
+  resetResumableAttachmentUploadSessionsForTests,
   uploadComposerAttachment,
 } from "./attachmentUpload";
 
@@ -568,6 +596,90 @@ describe("prepareTurnAttachments", () => {
         expect.anything(),
         expect.anything(),
       );
+    }),
+  );
+
+  it.effect("uploads large files in resumable chunks and resumes from server offset after a network drop", () =>
+    Effect.gen(function* () {
+      resetResumableAttachmentUploadSessionsForTests();
+      const video: DraftComposerAttachment = {
+        id: "video-1",
+        type: "file",
+        name: "clip.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: 10,
+        fileUri: "file:///documents/t3-composer-attachments/video-1.mp4",
+      };
+      const mintedUrl = {
+        attachmentId: MINTED_ID,
+        relativeUrl: "/api/attachments/upload/signed",
+        expiresAt: Date.now() + 600_000,
+      };
+      mocks.runAtomCommand.mockImplementation(async (_registry, command) => {
+        if (command === mocks.createUploadUrl) {
+          return { _tag: "Success", value: mintedUrl };
+        }
+        return { _tag: "Success", value: undefined };
+      });
+      let serverBytes = 0;
+      let dropSecondChunk = true;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+        new Response(JSON.stringify({ uploadedBytes: serverBytes, complete: serverBytes >= 10 }), {
+          status: 200,
+        }),
+      );
+      mocks.upload.mockImplementation(async (_uri: string, _url: string, options: { headers?: Record<string, string> }) => {
+        const offset = Number(options.headers?.["x-t3-upload-offset"]);
+        const length = Math.min(4, 10 - offset);
+        if (dropSecondChunk && offset === 4) {
+          dropSecondChunk = false;
+          throw new Error("java.io.IOException: Software caused connection abort");
+        }
+        serverBytes = offset + length;
+        return {
+          status: 200,
+          body: JSON.stringify({ uploadedBytes: serverBytes, complete: serverBytes >= 10 }),
+          headers: {},
+        };
+      });
+
+      try {
+        const progressValues: number[] = [];
+        const firstFailure = yield* Effect.flip(
+          uploadComposerAttachment(
+            environmentId,
+            video,
+            (value) => progressValues.push(value),
+            { resumable: true, chunkBytes: 4 },
+          ),
+        );
+        expect(firstFailure.message).toContain("Software caused connection abort");
+        // Resumable failure must NOT delete the partial upload on the server.
+        expect(removeCallsFor(MINTED_ID)).toBe(0);
+        expect(serverBytes).toBe(4);
+
+        const resumedId = yield* uploadComposerAttachment(
+          environmentId,
+          video,
+          (value) => progressValues.push(value),
+          { resumable: true, chunkBytes: 4 },
+        );
+        expect(resumedId).toBe(MINTED_ID);
+        expect(serverBytes).toBe(10);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(progressValues.at(-1)).toBe(1);
+        // Only minted once across the drop and resume.
+        const mintCalls = mocks.runAtomCommand.mock.calls.filter(
+          ([, command]) => command === mocks.createUploadUrl,
+        );
+        expect(mintCalls).toHaveLength(1);
+
+        // Explicit discard clears any future session and deletes the server .part file.
+        discardResumableAttachmentUploadSession(environmentId, video.id);
+      } finally {
+        fetchSpy.mockRestore();
+        resetResumableAttachmentUploadSessionsForTests();
+      }
     }),
   );
 

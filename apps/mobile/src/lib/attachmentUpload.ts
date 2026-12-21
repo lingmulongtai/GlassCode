@@ -3,8 +3,13 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   attachmentUploadPayloadTooLargeMessage,
   isAssetAttachmentNotFoundFailure,
+  parseResumableUploadStatusBody,
   runAttachmentUploadCycle,
+  runResumableAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
+  type ResumableAttachmentUploadSession,
+  type ResumableUploadChunkOutcome,
+  type ResumableUploadProbeOutcome,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg } from "gt-react-native";
@@ -16,6 +21,8 @@ import type {
   UploadChatImageAttachment,
 } from "@t3tools/contracts";
 import {
+  ATTACHMENT_UPLOAD_CHUNK_BYTES,
+  ATTACHMENT_UPLOAD_OFFSET_HEADER,
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts";
@@ -304,21 +311,227 @@ async function uploadFileBytes(
   }
 }
 
+const RESUMABLE_SESSIONS_CACHE_FILE = "t3-resumable-uploads.json";
+const resumableSessions = new Map<string, ResumableAttachmentUploadSession>();
+let resumableSessionsLoaded = false;
+
+function resumableSessionKey(environmentId: EnvironmentId, attachmentId: string): string {
+  return `${environmentId}:${attachmentId}`;
+}
+
+async function ensureResumableSessionsLoaded(): Promise<void> {
+  if (resumableSessionsLoaded) return;
+  resumableSessionsLoaded = true;
+  try {
+    const { File, Paths } = await import("expo-file-system");
+    const file = new File(Paths.cache, RESUMABLE_SESSIONS_CACHE_FILE);
+    if (!file.exists) return;
+    const raw = await file.text();
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return;
+    const now = Date.now();
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value !== "object" || value === null) continue;
+      const entry = value as Record<string, unknown>;
+      if (
+        typeof entry.attachmentId === "string" &&
+        typeof entry.relativeUrl === "string" &&
+        typeof entry.expiresAt === "number" &&
+        typeof entry.sizeBytes === "number" &&
+        entry.expiresAt > now
+      ) {
+        if (!resumableSessions.has(key)) {
+          resumableSessions.set(key, {
+            attachmentId: entry.attachmentId,
+            relativeUrl: entry.relativeUrl,
+            expiresAt: entry.expiresAt,
+            sizeBytes: entry.sizeBytes,
+          });
+        }
+      }
+    }
+  } catch {
+    // Cache read failures are non-fatal; fresh uploads mint a new session.
+  }
+}
+
+async function persistResumableSessions(): Promise<void> {
+  try {
+    const { File, Paths } = await import("expo-file-system");
+    const file = new File(Paths.cache, RESUMABLE_SESSIONS_CACHE_FILE);
+    const now = Date.now();
+    const record: Record<string, ResumableAttachmentUploadSession> = {};
+    for (const [key, value] of resumableSessions) {
+      if (value.expiresAt > now) {
+        record[key] = value;
+      } else {
+        resumableSessions.delete(key);
+      }
+    }
+    if (Object.keys(record).length === 0) {
+      if (file.exists) file.delete();
+      return;
+    }
+    if (!file.exists) file.create();
+    await file.write(JSON.stringify(record));
+  } catch {
+    // Non-fatal cache write failure; in-memory map still resumes within this session.
+  }
+}
+
+/** Clears a cached resumable upload session and deletes its server `.part` file when cancelled/removed. */
+export function discardResumableAttachmentUploadSession(
+  environmentId: EnvironmentId,
+  localAttachmentId: string,
+): void {
+  const key = resumableSessionKey(environmentId, localAttachmentId);
+  const existing = resumableSessions.get(key);
+  if (!existing) return;
+  resumableSessions.delete(key);
+  void persistResumableSessions();
+  if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+    void releaseCreatedUploadsQuietly(environmentId, [existing.attachmentId]);
+  }
+}
+
+/** Test-only reset for the resumable upload session cache. */
+export function resetResumableAttachmentUploadSessionsForTests(): void {
+  resumableSessions.clear();
+  resumableSessionsLoaded = false;
+}
+
+async function probeResumableUploadStatus(
+  url: string,
+  signal: AbortSignal,
+): Promise<ResumableUploadProbeOutcome> {
+  if (signal.aborted) throw new Error("Upload cancelled.");
+  const response = await fetch(url, { method: "GET", signal });
+  if (response.status === 404) {
+    return { status: "expired" };
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw translatableError(
+      msg`Upload status check failed (${{ status: String(response.status) }}).`,
+    );
+  }
+  const parsed = parseResumableUploadStatusBody(await response.text());
+  if (!parsed) {
+    throw translatableError(msg("Upload status check returned an invalid response."));
+  }
+  return { status: "ok", uploadedBytes: parsed.uploadedBytes, complete: parsed.complete };
+}
+
+async function uploadFileChunkBytes(input: {
+  readonly environmentId: EnvironmentId;
+  readonly attachment: DraftComposerAttachment;
+  readonly url: string;
+  readonly offset: number;
+  readonly length: number;
+  readonly signal: AbortSignal;
+  readonly onBytesSent: (chunkBytesSent: number) => void;
+  readonly onTransportFailure: () => void;
+}): Promise<ResumableUploadChunkOutcome> {
+  const { File, FileMode, Paths, UploadType } = await import("expo-file-system");
+  if (input.signal.aborted) throw new Error("Upload cancelled.");
+  if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
+    throw translatableError(msg("This connection cannot upload attachments."));
+  }
+  const fileUri = input.attachment.fileUri;
+  if (fileUri === undefined) {
+    throw new Error(`'${input.attachment.name}' is no longer available. Attach the file again.`);
+  }
+  const sourceFile = new File(
+    resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri) ?? fileUri,
+  );
+  const handle = sourceFile.open(FileMode.ReadOnly);
+  let bytes: Uint8Array;
+  try {
+    handle.offset = input.offset;
+    bytes = await handle.readBytes(input.length);
+  } finally {
+    handle.close();
+  }
+  if (input.signal.aborted) throw new Error("Upload cancelled.");
+
+  const chunkFile = new File(Paths.cache, `t3-chunk-${uuidv4()}`);
+  try {
+    chunkFile.create();
+    await chunkFile.write(bytes);
+    let result;
+    try {
+      result = await chunkFile.upload(input.url, {
+        httpMethod: "POST",
+        uploadType: UploadType.BINARY_CONTENT,
+        headers: {
+          "Content-Type": composerAttachmentWireMimeType(input.attachment),
+          [ATTACHMENT_UPLOAD_OFFSET_HEADER]: String(input.offset),
+        },
+        signal: input.signal,
+        onProgress: ({ bytesSent }) => {
+          input.onBytesSent(Math.min(bytes.byteLength, Math.max(0, Number(bytesSent))));
+        },
+      });
+    } catch (error) {
+      if (!input.signal.aborted) input.onTransportFailure();
+      throw error;
+    }
+    if (result.status === 404) {
+      return { status: "expired" };
+    }
+    if (result.status === 413) {
+      throw new Error(attachmentUploadPayloadTooLargeMessage(m));
+    }
+    if (result.status === 409) {
+      const parsed = parseResumableUploadStatusBody(result.body);
+      if (parsed) {
+        return {
+          status: "conflict",
+          uploadedBytes: parsed.uploadedBytes,
+          complete: parsed.complete,
+        };
+      }
+    }
+    if (result.status >= 200 && result.status < 300) {
+      const parsed = parseResumableUploadStatusBody(result.body);
+      if (parsed) {
+        return { status: "ok", uploadedBytes: parsed.uploadedBytes, complete: parsed.complete };
+      }
+      const nextOffset = input.offset + bytes.byteLength;
+      return {
+        status: "ok",
+        uploadedBytes: nextOffset,
+        complete: nextOffset >= input.attachment.sizeBytes,
+      };
+    }
+    throw translatableError(
+      msg`Upload failed for '${{ name: input.attachment.name }}' (${{ status: String(result.status) }}).`,
+    );
+  } finally {
+    if (chunkFile.exists) chunkFile.delete();
+  }
+}
+
 function requireUploadAccess(environmentId: EnvironmentId): void {
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
     throw translatableError(msg("This connection cannot upload attachments."));
   }
 }
 
+export interface UploadComposerAttachmentOptions {
+  readonly resumable?: boolean;
+  readonly chunkBytes?: number;
+}
+
 /**
  * Uploads one attachment and returns its uploaded id, reusing an earlier upload the server
- * still has. Interrupting it aborts the native transfer and deletes the pending upload it minted;
- * a failed transfer deletes it too.
+ * still has. Large files on resumable-capable servers upload in chunks and resume from the
+ * server's committed offset across drops or restarts.
  */
 export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(function* (
   environmentId: EnvironmentId,
   attachment: DraftComposerAttachment,
   onProgress?: (progress: number) => void,
+  options?: UploadComposerAttachmentOptions,
 ) {
   yield* Effect.try({
     try: () => requireUploadAccess(environmentId),
@@ -358,31 +571,87 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       reportDefect: false,
     });
   };
-  const result = yield* runAttachmentUploadCycle({
-    registry: appAtomRegistry,
-    createUploadUrl: attachmentEnvironment.createUploadUrl,
-    remove: attachmentEnvironment.remove,
-    environmentId,
-    upload: attachmentUploadInput(attachment),
-    // Resolve at transfer time; reconnects may change the base URL.
-    resolveUploadUrl: (relativeUrl) => {
-      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return null;
-      const connection = appAtomRegistry.get(
-        environmentSession.preparedConnectionValueAtom(environmentId),
-      );
-      return Option.isNone(connection)
-        ? null
-        : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
-    },
-    transport: (url) =>
-      Effect.tryPromise({
-        try: (signal) =>
-          uploadFileBytes(environmentId, attachment, url, signal, onProgress, checkHttpOrigin),
-        catch: attachmentUploadError,
-      }),
-  });
+  const resolveUploadUrl = (relativeUrl: string) => {
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return null;
+    const connection = appAtomRegistry.get(
+      environmentSession.preparedConnectionValueAtom(environmentId),
+    );
+    return Option.isNone(connection)
+      ? null
+      : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+  };
+
+  const chunkBytes = Math.max(1, options?.chunkBytes ?? ATTACHMENT_UPLOAD_CHUNK_BYTES);
+  const useResumable =
+    options?.resumable === true &&
+    attachment.fileUri !== undefined &&
+    attachment.sizeBytes > chunkBytes;
+
+  let result;
+  if (useResumable) {
+    yield* Effect.promise(() => ensureResumableSessionsLoaded());
+    const key = resumableSessionKey(environmentId, attachment.id);
+    result = yield* runResumableAttachmentUploadCycle({
+      registry: appAtomRegistry,
+      createUploadUrl: attachmentEnvironment.createUploadUrl,
+      remove: attachmentEnvironment.remove,
+      environmentId,
+      upload: attachmentUploadInput(attachment),
+      chunkBytes,
+      session: {
+        load: () => resumableSessions.get(key) ?? null,
+        save: (session) => {
+          resumableSessions.set(key, session);
+          void persistResumableSessions();
+        },
+        clear: () => {
+          if (resumableSessions.delete(key)) {
+            void persistResumableSessions();
+          }
+        },
+      },
+      resolveUploadUrl,
+      probeStatus: (url) =>
+        Effect.tryPromise({
+          try: (signal) => probeResumableUploadStatus(url, signal),
+          catch: attachmentUploadError,
+        }),
+      sendChunk: ({ url, offset, length, onBytesSent }) =>
+        Effect.tryPromise({
+          try: (signal) =>
+            uploadFileChunkBytes({
+              environmentId,
+              attachment,
+              url,
+              offset,
+              length,
+              signal,
+              onBytesSent,
+              onTransportFailure: checkHttpOrigin,
+            }),
+          catch: attachmentUploadError,
+        }),
+      ...(onProgress ? { onProgress } : {}),
+    });
+  } else {
+    result = yield* runAttachmentUploadCycle({
+      registry: appAtomRegistry,
+      createUploadUrl: attachmentEnvironment.createUploadUrl,
+      remove: attachmentEnvironment.remove,
+      environmentId,
+      upload: attachmentUploadInput(attachment),
+      // Resolve at transfer time; reconnects may change the base URL.
+      resolveUploadUrl,
+      transport: (url) =>
+        Effect.tryPromise({
+          try: (signal) =>
+            uploadFileBytes(environmentId, attachment, url, signal, onProgress, checkHttpOrigin),
+          catch: attachmentUploadError,
+        }),
+    });
+  }
   if (result.status === "uploaded") return result.attachmentId;
-  if (result.attachmentId !== null) {
+  if (result.attachmentId !== null && !result.preservedForResume) {
     yield* Effect.promise(() =>
       releaseCreatedUploadsQuietly(environmentId, [result.attachmentId!]),
     );

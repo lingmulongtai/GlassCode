@@ -79,6 +79,15 @@ vi.mock("../state/attachments", async () => {
   };
 });
 
+vi.mock("../state/server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    serverEnvironment: {
+      configValueAtom: Atom.family(() => Atom.make(null)),
+    },
+  };
+});
+
 vi.mock("../state/session", () => ({
   readEnvironmentScope: mocks.readEnvironmentScope,
   readPreparedConnection: mocks.readPreparedConnection,

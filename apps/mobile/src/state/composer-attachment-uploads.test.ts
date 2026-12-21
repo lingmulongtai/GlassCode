@@ -529,3 +529,25 @@ it("keeps composerAttachmentUploadPhasesAtom silent during progress ticks and tr
     vi.useRealTimers();
   }
 });
+
+it("retains active uploads during transient WebSocket reconnects without starting new ones", () => {
+  const activeAttachment: DraftComposerAttachment = { ...image, id: "in-flight" };
+  const brandNewAttachment: DraftComposerAttachment = { ...image, id: "brand-new" };
+  const activeKey = composerAttachmentUploadKey(environmentId, activeAttachment.id);
+
+  const requests = composerAttachmentUploadRequests({
+    drafts: {
+      [draftKey]: { attachments: [activeAttachment, brandNewAttachment] },
+    },
+    queuedMessagesByThreadKey: {},
+    editingQueuedMessageIds: {},
+    knownEnvironmentIds: [environmentId],
+    connectedEnvironmentIds: new Set(),
+    reconnectingEnvironmentIds: new Set([environmentId]),
+    activeUploadKeys: new Set([activeKey]),
+    operableEnvironmentIds: new Set([environmentId]),
+    serverConfigs: new Map([[environmentId, config]]),
+  });
+
+  expect(requests.map((entry) => entry.attachment.id)).toEqual(["in-flight"]);
+});
