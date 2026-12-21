@@ -127,6 +127,7 @@ const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
 const androidVersionCode = parsePositiveInteger(repoEnv.GLASSCODE_ANDROID_VERSION_CODE);
+const iosBuildNumber = repoEnv.GLASSCODE_IOS_BUILD_NUMBER?.trim() || undefined;
 const otaUpdatesEnabled =
   repoEnv.GLASSCODE_UPDATES_ENABLED === "1" && Boolean(repoEnv.GLASSCODE_UPDATES_URL?.trim());
 
@@ -433,6 +434,7 @@ const config: ExpoConfig = {
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
+    ...(iosBuildNumber ? { buildNumber: iosBuildNumber } : {}),
     entitlements: {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],
     },
