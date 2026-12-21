@@ -1,4 +1,5 @@
 import {
+  ATTACHMENT_UPLOAD_CHUNK_BYTES,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   WS_METHODS,
@@ -126,8 +127,256 @@ export type AttachmentUploadCycleResult =
       readonly status: "failed";
       readonly step: "mint" | "resolve-url" | "transfer";
       readonly attachmentId: string | null;
+      /** True when a resumable server `.part` file was kept for the next retry to continue. */
+      readonly preservedForResume?: true;
       readonly error: unknown;
     };
+
+export interface ResumableAttachmentUploadSession {
+  readonly attachmentId: string;
+  readonly relativeUrl: string;
+  readonly expiresAt: number;
+  readonly sizeBytes: number;
+}
+
+export type ResumableUploadProbeOutcome =
+  | { readonly status: "ok"; readonly uploadedBytes: number; readonly complete: boolean }
+  | { readonly status: "expired" };
+
+export type ResumableUploadChunkOutcome =
+  | { readonly status: "ok"; readonly uploadedBytes: number; readonly complete: boolean }
+  | { readonly status: "conflict"; readonly uploadedBytes: number; readonly complete: boolean }
+  | { readonly status: "expired" };
+
+const RESUMABLE_SESSION_MIN_TTL_MS = 30_000;
+
+/**
+ * Uploads an attachment in resumable chunks. Reuses an unexpired upload session by probing the
+ * server's committed byte offset (`GET`) and appending chunks (`POST` + offset header), resolving
+ * the environment's current HTTP URL on every chunk so network/route switches resume seamlessly.
+ * Transient failures keep the session and server `.part` file for the next retry; callers delete
+ * the pending attachment explicitly when the user cancels or removes the attachment.
+ */
+export function runResumableAttachmentUploadCycle<E, RE, TE>(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly createUploadUrl: AttachmentCreateUploadUrlCommand<E>;
+  readonly remove: AttachmentRemoveCommand<RE>;
+  readonly environmentId: EnvironmentId;
+  readonly upload: AttachmentCreateUploadUrlInput;
+  readonly chunkBytes?: number;
+  readonly session?: {
+    readonly load: () => ResumableAttachmentUploadSession | null;
+    readonly save: (session: ResumableAttachmentUploadSession) => void;
+    readonly clear: () => void;
+  };
+  readonly resolveUploadUrl: (relativeUrl: string) => string | null;
+  readonly probeStatus: (url: string) => Effect.Effect<ResumableUploadProbeOutcome, TE>;
+  readonly sendChunk: (chunk: {
+    readonly url: string;
+    readonly offset: number;
+    readonly length: number;
+    readonly onBytesSent: (chunkBytesSent: number) => void;
+  }) => Effect.Effect<ResumableUploadChunkOutcome, TE>;
+  readonly onProgress?: (progress: number) => void;
+  readonly now?: () => number;
+}): Effect.Effect<AttachmentUploadCycleResult> {
+  const chunkBytes = Math.max(1, input.chunkBytes ?? ATTACHMENT_UPLOAD_CHUNK_BYTES);
+  const now = input.now ?? Date.now;
+  const totalBytes = input.upload.sizeBytes;
+
+  return Effect.gen(function* () {
+    let session = input.session?.load() ?? null;
+    let offset = 0;
+
+    if (
+      session !== null &&
+      (session.sizeBytes !== totalBytes || session.expiresAt <= now() + RESUMABLE_SESSION_MIN_TTL_MS)
+    ) {
+      input.session?.clear();
+      session = null;
+    }
+
+    if (session !== null) {
+      const probeUrl = input.resolveUploadUrl(session.relativeUrl);
+      if (!probeUrl) {
+        return {
+          status: "failed",
+          step: "resolve-url",
+          attachmentId: session.attachmentId,
+          preservedForResume: true,
+          error: new Error("The environment is not connected."),
+        } satisfies AttachmentUploadCycleResult;
+      }
+      const probe = yield* input.probeStatus(probeUrl).pipe(
+        Effect.map((outcome) => ({ ok: true as const, outcome })),
+        Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+      );
+      if (!probe.ok) {
+        return {
+          status: "failed",
+          step: "transfer",
+          attachmentId: session.attachmentId,
+          preservedForResume: true,
+          error: probe.error,
+        } satisfies AttachmentUploadCycleResult;
+      }
+      if (probe.outcome.status === "expired") {
+        input.session?.clear();
+        session = null;
+      } else if (probe.outcome.complete || probe.outcome.uploadedBytes >= totalBytes) {
+        input.onProgress?.(1);
+        input.session?.clear();
+        return {
+          status: "uploaded",
+          attachmentId: session.attachmentId,
+        } satisfies AttachmentUploadCycleResult;
+      } else {
+        offset = Math.max(0, Math.min(totalBytes, probe.outcome.uploadedBytes));
+        if (totalBytes > 0) input.onProgress?.(offset / totalBytes);
+      }
+    }
+
+    const mintFreshSession = Effect.uninterruptible(
+      Effect.gen(function* () {
+        const minted = yield* Effect.exit(
+          input.createUploadUrl.run(input.registry, {
+            environmentId: input.environmentId,
+            input: input.upload,
+          }),
+        );
+        if (Exit.isFailure(minted)) {
+          return {
+            ok: false as const,
+            result: {
+              status: "failed",
+              step: "mint",
+              attachmentId: null,
+              error: Cause.squash(minted.cause),
+            } satisfies AttachmentUploadCycleResult,
+          };
+        }
+        const created: ResumableAttachmentUploadSession = {
+          attachmentId: minted.value.attachmentId,
+          relativeUrl: minted.value.relativeUrl,
+          expiresAt: minted.value.expiresAt,
+          sizeBytes: totalBytes,
+        };
+        input.session?.save(created);
+        return { ok: true as const, session: created };
+      }),
+    );
+
+    let reminted = false;
+    if (session === null) {
+      const minted = yield* mintFreshSession;
+      if (!minted.ok) return minted.result;
+      session = minted.session;
+      offset = 0;
+    }
+
+    let lastConflictOffset = -1;
+    while (offset < totalBytes) {
+      const url = input.resolveUploadUrl(session.relativeUrl);
+      if (!url) {
+        return {
+          status: "failed",
+          step: "resolve-url",
+          attachmentId: session.attachmentId,
+          preservedForResume: true,
+          error: new Error("The environment is not connected."),
+        } satisfies AttachmentUploadCycleResult;
+      }
+      const chunkOffset = offset;
+      const length = Math.min(chunkBytes, totalBytes - chunkOffset);
+      const sent = yield* input
+        .sendChunk({
+          url,
+          offset: chunkOffset,
+          length,
+          onBytesSent: (chunkBytesSent) => {
+            if (totalBytes > 0) {
+              input.onProgress?.(Math.min(1, (chunkOffset + chunkBytesSent) / totalBytes));
+            }
+          },
+        })
+        .pipe(
+          Effect.map((outcome) => ({ ok: true as const, outcome })),
+          Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+        );
+      if (!sent.ok) {
+        return {
+          status: "failed",
+          step: "transfer",
+          attachmentId: session.attachmentId,
+          preservedForResume: true,
+          error: sent.error,
+        } satisfies AttachmentUploadCycleResult;
+      }
+      if (sent.outcome.status === "expired") {
+        input.session?.clear();
+        if (reminted) {
+          return {
+            status: "failed",
+            step: "transfer",
+            attachmentId: null,
+            error: new Error("Upload session expired."),
+          } satisfies AttachmentUploadCycleResult;
+        }
+        reminted = true;
+        const minted = yield* mintFreshSession;
+        if (!minted.ok) return minted.result;
+        session = minted.session;
+        offset = 0;
+        lastConflictOffset = -1;
+        input.onProgress?.(0);
+        continue;
+      }
+      if (sent.outcome.status === "conflict") {
+        const serverOffset = Math.max(0, Math.min(totalBytes, sent.outcome.uploadedBytes));
+        if (sent.outcome.complete || serverOffset >= totalBytes) {
+          input.onProgress?.(1);
+          input.session?.clear();
+          return {
+            status: "uploaded",
+            attachmentId: session.attachmentId,
+          } satisfies AttachmentUploadCycleResult;
+        }
+        if (serverOffset === chunkOffset && lastConflictOffset === serverOffset) {
+          return {
+            status: "failed",
+            step: "transfer",
+            attachmentId: session.attachmentId,
+            preservedForResume: true,
+            error: new Error("Upload offset conflict could not be resolved."),
+          } satisfies AttachmentUploadCycleResult;
+        }
+        lastConflictOffset = serverOffset;
+        offset = serverOffset;
+        if (totalBytes > 0) input.onProgress?.(offset / totalBytes);
+        continue;
+      }
+
+      lastConflictOffset = -1;
+      offset = Math.max(offset, Math.min(totalBytes, sent.outcome.uploadedBytes));
+      if (totalBytes > 0) input.onProgress?.(offset / totalBytes);
+      if (sent.outcome.complete || offset >= totalBytes) {
+        input.onProgress?.(1);
+        input.session?.clear();
+        return {
+          status: "uploaded",
+          attachmentId: session.attachmentId,
+        } satisfies AttachmentUploadCycleResult;
+      }
+    }
+
+    input.onProgress?.(1);
+    input.session?.clear();
+    return {
+      status: "uploaded",
+      attachmentId: session.attachmentId,
+    } satisfies AttachmentUploadCycleResult;
+  }).pipe(Effect.withSpan("Attachments.runResumableUploadCycle"));
+}
 
 /**
  * Mints an upload slot and sends the bytes. A failure keeps the minted id in the result so the
@@ -301,6 +550,64 @@ export function previewFileMimeType(input: {
       ? imageMimeTypeFromBytes(input.head)
       : null;
   return sniffed ?? reported;
+}
+
+export function parseResumableUploadStatusBody(
+  body: string,
+): { readonly uploadedBytes: number; readonly complete: boolean } | null {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    if (
+      typeof record.uploadedBytes !== "number" ||
+      !Number.isSafeInteger(record.uploadedBytes) ||
+      record.uploadedBytes < 0 ||
+      typeof record.complete !== "boolean"
+    ) {
+      return null;
+    }
+    return { uploadedBytes: record.uploadedBytes, complete: record.complete };
+  } catch {
+    return null;
+  }
+}
+
+const TRANSIENT_ATTACHMENT_UPLOAD_ERROR_PATTERNS = [
+  /\b(?:502|503|504|408|429)\b/,
+  /\b(?:timed?\s*out|timeout)\b/i,
+  /\b(?:network connection was lost|appears to be offline|could not connect to the server|cannot find host|specified hostname could not be found)\b/i,
+  /\b(?:connection reset|software caused connection abort|broken pipe|unexpected end of stream|failed to connect to|unable to resolve host|network is unreachable|econnreset|econnrefused|etimedout|epipe|enetunreach)\b/i,
+  /\b(?:failed to fetch|network\s*error|network request failed|socket closed|stream was reset)\b/i,
+  /\b(?:upload failed|upload timed out|upload cancelled)\b/i,
+] as const;
+
+const PERMANENT_ATTACHMENT_UPLOAD_ERROR_PATTERNS = [
+  /\b(?:400|401|403|413|415|422)\b/,
+  /\b(?:unsupported image type|no longer available|cannot upload attachments|exceeds the .* attachment limit)\b/i,
+] as const;
+
+/**
+ * Classifies upload transport failures that are safe to retry/resume (socket drops on
+ * Android OkHttp / iOS URLSession, timeouts, 502/503/504) vs permanent rejections (4xx,
+ * missing local file, unsupported MIME).
+ */
+export function isTransientAttachmentUploadError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "object" && error !== null && "message" in error
+        ? typeof (error as { readonly message?: unknown }).message === "string"
+          ? (error as { readonly message: string }).message
+          : null
+        : typeof error === "string"
+          ? error
+          : null;
+  if (!message) return false;
+  if (PERMANENT_ATTACHMENT_UPLOAD_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
+    return false;
+  }
+  return TRANSIENT_ATTACHMENT_UPLOAD_ERROR_PATTERNS.some((pattern) => pattern.test(message));
 }
 
 export function attachmentUploadPayloadTooLargeMessage(resolve: M = mSource): string {
