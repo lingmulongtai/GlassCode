@@ -9,7 +9,6 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import { verifyPersistedAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
-import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import {

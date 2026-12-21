@@ -225,6 +225,8 @@ describe("AttachmentUpload", () => {
     () =>
       Effect.gen(function* () {
         const config = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const issued = yield* issueAttachmentUploadUrl({
           type: "file",
           name: "clip.mp4",
@@ -294,10 +296,14 @@ describe("AttachmentUpload", () => {
           complete: true,
         });
 
-        const finalPath = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.mp4`);
-        expect(NodeFS.readFileSync(finalPath)).toEqual(Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9]));
+        const finalPath = path.join(config.attachmentsDir, `${issued.attachmentId}.mp4`);
+        expect(Array.from(yield* fileSystem.readFile(finalPath))).toEqual([
+          1, 2, 3, 4, 5, 6, 7, 8, 9,
+        ]);
         expect(
-          NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.endsWith(".part")),
+          (yield* fileSystem.readDirectory(config.attachmentsDir)).filter((entry) =>
+            entry.endsWith(".part"),
+          ),
         ).toEqual([]);
         expect(yield* inspectAttachmentUpload(claims)).toEqual({
           ok: true,
@@ -310,6 +316,7 @@ describe("AttachmentUpload", () => {
   it.effect("deletes resumable .part files when cancelling a pending upload", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
       const issued = yield* issueAttachmentUploadUrl({
         type: "file",
         name: "clip.mp4",
@@ -328,11 +335,13 @@ describe("AttachmentUpload", () => {
         complete: false,
       });
       expect(
-        NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.endsWith(".part")),
+        (yield* fileSystem.readDirectory(config.attachmentsDir)).filter((entry) =>
+          entry.endsWith(".part"),
+        ),
       ).toHaveLength(1);
 
       yield* deletePendingAttachment(issued.attachmentId);
-      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
+      expect(yield* fileSystem.readDirectory(config.attachmentsDir)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -403,16 +403,33 @@ export function resetResumableAttachmentUploadSessionsForTests(): void {
 async function probeResumableUploadStatus(
   url: string,
   signal: AbortSignal,
+  onTransportFailure?: () => void,
 ): Promise<ResumableUploadProbeOutcome> {
   if (signal.aborted) throw new Error("Upload cancelled.");
-  const response = await fetch(url, { method: "GET", signal });
+  let response: Response;
+  try {
+    response = await fetch(url, { method: "GET", signal });
+  } catch (cause) {
+    if (signal.aborted) throw cause;
+    onTransportFailure?.();
+    throw new ConnectionTransientError({
+      reason: "transport",
+      detail: cause instanceof Error ? cause.message : String(cause),
+    });
+  }
   if (response.status === 404) {
     return { status: "expired" };
   }
   if (response.status < 200 || response.status >= 300) {
-    throw translatableError(
-      msg`Upload status check failed (${{ status: String(response.status) }}).`,
-    );
+    const detail = msg`Upload status check failed (${{ status: String(response.status) }}).`;
+    if (RETRYABLE_UPLOAD_STATUSES.has(response.status)) {
+      throw new ConnectionTransientError({
+        reason: "remote-unavailable",
+        httpStatus: response.status,
+        ...translatableDetail(detail),
+      });
+    }
+    throw translatableError(detail);
   }
   const parsed = parseResumableUploadStatusBody(await response.text());
   if (!parsed) {
@@ -443,6 +460,9 @@ async function uploadFileChunkBytes(input: {
   const sourceFile = new File(
     resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri) ?? fileUri,
   );
+  if (!sourceFile.exists) {
+    throw new Error(`'${input.attachment.name}' is no longer available. Attach the file again.`);
+  }
   const handle = sourceFile.open(FileMode.ReadOnly);
   let bytes: Uint8Array;
   try {
@@ -457,7 +477,16 @@ async function uploadFileChunkBytes(input: {
   try {
     chunkFile.create();
     await chunkFile.write(bytes);
-    let result;
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const armStallCheck = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        input.onTransportFailure();
+        armStallCheck();
+      }, UPLOAD_STALL_CHECK_MS);
+    };
+    armStallCheck();
+    let result: Awaited<ReturnType<typeof chunkFile.upload>>;
     try {
       result = await chunkFile.upload(input.url, {
         httpMethod: "POST",
@@ -468,18 +497,28 @@ async function uploadFileChunkBytes(input: {
         },
         signal: input.signal,
         onProgress: ({ bytesSent }) => {
+          armStallCheck();
           input.onBytesSent(Math.min(bytes.byteLength, Math.max(0, Number(bytesSent))));
         },
       });
-    } catch (error) {
-      if (!input.signal.aborted) input.onTransportFailure();
-      throw error;
+    } catch (cause) {
+      if (input.signal.aborted) throw cause;
+      input.onTransportFailure();
+      throw new ConnectionTransientError({
+        reason: "transport",
+        detail: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      clearTimeout(stallTimer);
     }
     if (result.status === 404) {
       return { status: "expired" };
     }
     if (result.status === 413) {
-      throw new Error(attachmentUploadPayloadTooLargeMessage(m));
+      throw translatableError(
+        msg`Upload failed for '${{ name: input.attachment.name }}' (${{ status: String(result.status) }}).`,
+        attachmentUploadPayloadTooLargeMessage(),
+      );
     }
     if (result.status === 409) {
       const parsed = parseResumableUploadStatusBody(result.body);
@@ -503,9 +542,15 @@ async function uploadFileChunkBytes(input: {
         complete: nextOffset >= input.attachment.sizeBytes,
       };
     }
-    throw translatableError(
-      msg`Upload failed for '${{ name: input.attachment.name }}' (${{ status: String(result.status) }}).`,
-    );
+    const detail = msg`Upload failed for '${{ name: input.attachment.name }}' (${{ status: String(result.status) }}).`;
+    if (RETRYABLE_UPLOAD_STATUSES.has(result.status)) {
+      throw new ConnectionTransientError({
+        reason: "remote-unavailable",
+        httpStatus: result.status,
+        ...translatableDetail(detail),
+      });
+    }
+    throw translatableError(detail);
   } finally {
     if (chunkFile.exists) chunkFile.delete();
   }
@@ -613,7 +658,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       resolveUploadUrl,
       probeStatus: (url) =>
         Effect.tryPromise({
-          try: (signal) => probeResumableUploadStatus(url, signal),
+          try: (signal) => probeResumableUploadStatus(url, signal, checkHttpOrigin),
           catch: attachmentUploadError,
         }),
       sendChunk: ({ url, offset, length, onBytesSent }) =>

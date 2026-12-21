@@ -111,6 +111,7 @@ vi.mock("expo-file-system", () => ({
     }
 
     open() {
+      if (!mocks.fileReadable) throw new Error("EACCES: permission denied");
       let currentOffset = 0;
       return {
         get offset() {
@@ -137,11 +138,6 @@ vi.mock("expo-file-system", () => ({
 
     upload(url: string, options: unknown) {
       return mocks.upload(this.uri, url, options);
-    }
-
-    open() {
-      if (!mocks.fileReadable) throw new Error("EACCES: permission denied");
-      return { close() {} };
     }
   },
   Paths: {
@@ -660,6 +656,7 @@ describe("prepareTurnAttachments", () => {
             }),
           );
           expect(firstFailure.message).toContain("Software caused connection abort");
+          expect(shouldRetryThreadOutboxDelivery(firstFailure)).toBe(true);
           // Resumable failure must NOT delete the partial upload on the server.
           expect(removeCallsFor(MINTED_ID)).toBe(0);
           expect(serverBytes).toBe(4);

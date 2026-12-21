@@ -11,7 +11,6 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
-import { isTransientAttachmentUploadError } from "./attachments.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
 import type { ThreadFamilyRead } from "./threadFamilies.ts";
@@ -75,11 +74,7 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
         return true;
       // A shared upload's failure decides by what made the upload fail.
       case "AttachmentUploadError":
-        return (
-          "cause" in error &&
-          (shouldRetryThreadOutboxDelivery(error.cause) ||
-            isTransientAttachmentUploadError(error.cause))
-        );
+        return "cause" in error && shouldRetryThreadOutboxDelivery(error.cause);
       default:
         break;
     }
