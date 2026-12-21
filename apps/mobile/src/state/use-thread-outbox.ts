@@ -31,6 +31,35 @@ export const dispatchingQueuedMessageIdsAtom = Atom.make<
   Readonly<Partial<Record<MessageId, true>>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:dispatching-message-ids"));
 
+/**
+ * Head messages still uploading attachments (before `startTurn` is sent), so the user can
+ * still pull them back into the composer to cancel or edit without racing server acceptance.
+ */
+export const uploadingQueuedMessageIdsAtom = Atom.make<
+  Readonly<Partial<Record<MessageId, true>>>
+>({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:uploading-message-ids"));
+
+const queuedMessageUploadCancels = new Map<MessageId, () => Promise<void>>();
+
+export function registerQueuedMessageUploadCancel(
+  messageId: MessageId,
+  cancel: () => Promise<void>,
+): () => void {
+  queuedMessageUploadCancels.set(messageId, cancel);
+  return () => {
+    if (queuedMessageUploadCancels.get(messageId) === cancel) {
+      queuedMessageUploadCancels.delete(messageId);
+    }
+  };
+}
+
+export async function cancelQueuedMessageUploadWait(messageId: MessageId): Promise<void> {
+  const cancel = queuedMessageUploadCancels.get(messageId);
+  if (cancel) {
+    await cancel();
+  }
+}
+
 /** Messages waiting out a retry backoff, which can repeat for as long as the failure lasts. */
 export const retryingQueuedMessageIdsAtom = Atom.make<Readonly<Partial<Record<MessageId, true>>>>(
   {},

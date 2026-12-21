@@ -4,24 +4,36 @@ import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
   dispatching: {} as Record<string, true>,
+  uploading: {} as Record<string, true>,
   held: {} as Record<string, true>,
+  queued: {} as Record<string, ReadonlyArray<QueuedThreadMessage>>,
   draft: {
     text: "Existing draft",
     attachments: [] as { id: string }[],
     freshContext: undefined as boolean | undefined,
   },
+  cancelUploadWait: vi.fn(async () => {}),
   confirm: vi.fn(async () => true),
   remove: vi.fn(async () => true),
   flush: vi.fn(async () => {}),
 }));
 vi.mock("./atom-registry", () => ({
   appAtomRegistry: {
-    get: (atom: string) => (atom === "dispatching" ? state.dispatching : state.held),
+    get: (atom: string) =>
+      atom === "dispatching"
+        ? state.dispatching
+        : atom === "uploading"
+          ? state.uploading
+          : atom === "queued"
+            ? state.queued
+            : state.held,
   },
 }));
 vi.mock("./use-thread-outbox", () => ({
   dispatchingQueuedMessageIdsAtom: "dispatching",
+  uploadingQueuedMessageIdsAtom: "uploading",
   editingQueuedMessageIdsAtom: "editing",
+  cancelQueuedMessageUploadWait: state.cancelUploadWait,
   holdEditingQueuedMessage: (id: string) => {
     state.held[id] = true;
   },
@@ -30,6 +42,7 @@ vi.mock("./use-thread-outbox", () => ({
   },
 }));
 vi.mock("./thread-outbox", () => ({
+  threadOutboxManager: { queuedMessagesByThreadKeyAtom: "queued" },
   confirmThreadOutboxMessageQueued: state.confirm,
   threadOutboxRevision: () => 1,
 }));
@@ -76,7 +89,9 @@ const message: QueuedThreadMessage = {
 beforeEach(() => {
   vi.clearAllMocks();
   state.dispatching = {};
+  state.uploading = {};
   state.held = {};
+  state.queued = {};
   state.draft = { text: "Existing draft", attachments: [], freshContext: undefined };
   state.confirm.mockResolvedValue(true);
   state.remove.mockResolvedValue(true);
@@ -98,11 +113,29 @@ describe("editing a pending message", () => {
     expect(await editPendingThreadMessage(message)).toBe(true);
     expect(state.held).toEqual({});
   });
-  it("does not reclaim a message already being dispatched", async () => {
+  it("does not reclaim a message already committing startTurn", async () => {
     state.dispatching = { [message.messageId]: true };
     expect(await editPendingThreadMessage(message)).toBe(false);
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.draft.text).toBe("Existing draft");
+  });
+  it("reclaims a dispatching message that is still uploading attachments and cancels its upload wait", async () => {
+    state.dispatching = { [message.messageId]: true };
+    state.uploading = { [message.messageId]: true };
+    expect(await editPendingThreadMessage(message)).toBe(true);
+    expect(state.cancelUploadWait).toHaveBeenCalledExactlyOnceWith(message.messageId);
+    expect(state.draft.text).toBe("Existing draft\n\nQueued task");
+    expect(state.draft.attachments).toEqual(message.attachments);
+  });
+  it("rolls back the draft if removing the queued message fails", async () => {
+    state.remove.mockRejectedValueOnce(new Error("disk error"));
+    await expect(editPendingThreadMessage(message)).rejects.toThrow("disk error");
+    expect(state.draft).toEqual({
+      text: "Existing draft",
+      attachments: [],
+      freshContext: undefined,
+    });
+    expect(state.held).toEqual({});
   });
   it("rolls back when a newer queue revision wins", async () => {
     state.remove.mockResolvedValueOnce(false);

@@ -1755,6 +1755,7 @@ function ThreadRouteContent(
             : composer.selectedThreadQueuedMessages
         }
         dispatchingMessageId={composer.dispatchingQueuedMessageId}
+        uploadingMessageId={composer.uploadingQueuedMessageId}
         layoutVariant={layout.variant}
         usesAutomaticContentInsets={usesNativeHeaderGlass}
         onOpenConnectionEditor={handleOpenConnectionEditor}

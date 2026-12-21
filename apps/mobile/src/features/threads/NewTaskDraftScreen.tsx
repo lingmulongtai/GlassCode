@@ -1489,6 +1489,7 @@ export function NewTaskDraftScreen(props: {
         selectedThreadQueueCount={0}
         queuedMessages={[]}
         dispatchingMessageId={null}
+        uploadingMessageId={null}
         serverConfig={selectedEnvironmentServerConfig}
         usesAutomaticContentInsets
         onOpenConnectionEditor={() => navigation.navigate("Connections")}

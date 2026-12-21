@@ -101,8 +101,10 @@ import {
 import {
   dispatchingQueuedMessageIdsAtom,
   editingQueuedMessageIdsAtom,
+  registerQueuedMessageUploadCancel,
   retryingQueuedMessageIdsAtom,
   threadOutboxShellStatusesAtom,
+  uploadingQueuedMessageIdsAtom,
 } from "./use-thread-outbox";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import { workspaceConnections } from "./workspace";
@@ -190,6 +192,42 @@ function finishDispatchingQueuedMessage(queuedMessageId: MessageId): void {
   );
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, others);
 }
+
+function setQueuedMessageUploading(queuedMessageId: MessageId, uploading: boolean): void {
+  const { [queuedMessageId]: current, ...others } = appAtomRegistry.get(
+    uploadingQueuedMessageIdsAtom,
+  );
+  if ((current === true) === uploading) return;
+  appAtomRegistry.set(
+    uploadingQueuedMessageIdsAtom,
+    uploading ? { ...others, [queuedMessageId]: true } : others,
+  );
+}
+
+const prepareQueuedMessageAttachmentsCancellable = Effect.fn(
+  "ThreadOutbox.prepareAttachmentsCancellable",
+)(function* (queuedMessage: QueuedThreadMessage) {
+  setQueuedMessageUploading(queuedMessage.messageId, true);
+  let unregisterCancel: (() => void) | undefined;
+  return yield* Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(prepareQueuedMessageAttachments(queuedMessage), {
+      startImmediately: true,
+    });
+    unregisterCancel = registerQueuedMessageUploadCancel(queuedMessage.messageId, () =>
+      Effect.runPromise(Fiber.interrupt(fiber)),
+    );
+    return yield* Effect.exit(Effect.interruptible(Fiber.join(fiber))).pipe(
+      Effect.onInterrupt(() => Fiber.interrupt(fiber)),
+    );
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        unregisterCancel?.();
+        setQueuedMessageUploading(queuedMessage.messageId, false);
+      }),
+    ),
+  );
+});
 
 function findThread(
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -966,11 +1004,11 @@ export function createThreadOutboxDelivery(): {
 
     if (!hasAccess()) return;
     // Waiting on the shared upload is the one part of a send that may be cut short.
-    const preparedExit = yield* Effect.exit(
-      Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
-    );
-    if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause))
+    const preparedExit = yield* prepareQueuedMessageAttachmentsCancellable(queuedMessage);
+    if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause)) {
+      if (isEditingQueuedMessage(queuedMessage.messageId)) return;
       return yield* Effect.interrupt;
+    }
     const m = yield* Effect.promise(() => getMessages());
     if (Exit.isFailure(preparedExit)) {
       const error = Cause.squash(preparedExit.cause);
@@ -1143,11 +1181,11 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(queuedMessage, runtimeModeDenial);
     }
     // Waiting on the shared upload is the one part of a send that may be cut short.
-    const preparedExit = yield* Effect.exit(
-      Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
-    );
-    if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause))
+    const preparedExit = yield* prepareQueuedMessageAttachmentsCancellable(queuedMessage);
+    if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause)) {
+      if (isEditingQueuedMessage(queuedMessage.messageId)) return;
       return yield* Effect.interrupt;
+    }
     let m = yield* Effect.promise(() => getMessages());
     if (Exit.isFailure(preparedExit)) {
       const error = Cause.squash(preparedExit.cause);

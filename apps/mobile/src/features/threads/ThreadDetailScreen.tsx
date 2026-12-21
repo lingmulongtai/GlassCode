@@ -399,6 +399,7 @@ export interface ThreadDetailScreenProps {
   readonly promptSuggestion?: string | null;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
+  readonly uploadingMessageId?: MessageId | null;
   readonly serverConfig: T3ServerConfig | null;
   readonly layoutVariant?: LayoutVariant;
   readonly usesAutomaticContentInsets?: boolean;
@@ -2303,6 +2304,7 @@ function ThreadDetailBody(
       !props.worktreeSetup,
     queuedMessages: props.queuedMessages,
     dispatchingMessageId: props.dispatchingMessageId,
+    uploadingMessageId: props.uploadingMessageId ?? null,
     // A native subagent has no composer to edit a pending message in;
     // Cancel on the edit banner would discard it.
     onEditPendingMessage:

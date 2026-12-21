@@ -139,6 +139,11 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
+  composerAttachmentUploadsAtom,
+  retryComposerAttachmentUpload,
+} from "../../state/composer-attachment-uploads";
+import { summarizePendingMessageUpload } from "./pendingMessageUploadProgress";
+import {
   executeAtomQuery,
   settlePromise,
   squashAtomCommandFailure,
@@ -511,6 +516,7 @@ export interface ThreadFeedProps {
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
+  readonly uploadingMessageId?: MessageId | null;
   readonly onEditPendingMessage: ((message: QueuedThreadMessage) => void) | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -670,6 +676,81 @@ function PendingMessageEditButton(props: {
       onPress={props.onPress}
     >
       <SymbolView name="pencil" size={14} tintColor={props.iconColor} />
+    </Pressable>
+  );
+}
+
+/** Isolated subscriber so upload progress ticks only re-render this footer, never the feed. */
+function PendingMessageUploadStatus(props: {
+  readonly environmentId: EnvironmentId;
+  readonly pendingMessage: QueuedThreadMessage;
+  readonly fallbackLabel: string;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const states = useAtomValue(composerAttachmentUploadsAtom);
+  const summary = summarizePendingMessageUpload({
+    environmentId: props.environmentId,
+    attachments: props.pendingMessage.attachments,
+    states,
+  });
+
+  if (summary === null) {
+    return (
+      <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+        {props.fallbackLabel}
+      </Text>
+    );
+  }
+
+  if (summary.status === "uploading") {
+    const uploaded = formatAttachmentSize(summary.uploadedBytes, messages);
+    const total = formatAttachmentSize(summary.totalBytes, messages);
+    const label = gt`Uploading ${{ percent: summary.percent }}% · ${{ uploaded }} / ${{ total }}`;
+    return (
+      <View
+        accessible
+        accessibilityRole="progressbar"
+        accessibilityLabel={label}
+        accessibilityValue={{ min: 0, max: 100, now: summary.percent }}
+        className="flex-row items-center gap-2"
+      >
+        <View className="h-1 w-14 overflow-hidden rounded-full bg-foreground/15">
+          <View
+            className="h-full rounded-full bg-foreground/60"
+            style={{ width: `${summary.percent}%` }}
+          />
+        </View>
+        <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+          {label}
+        </Text>
+      </View>
+    );
+  }
+
+  if (summary.status === "queued") {
+    return (
+      <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+        {gt`Queued for upload`}
+      </Text>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Retry uploading attachments`}
+      accessibilityHint={summary.reason}
+      hitSlop={6}
+      onPress={() => {
+        for (const attachmentId of summary.failedAttachmentIds) {
+          retryComposerAttachmentUpload(props.environmentId, attachmentId);
+        }
+      }}
+    >
+      <Text className="font-t3-medium text-xs text-danger-foreground">
+        {gt`Upload paused · Retry`}
+      </Text>
     </Pressable>
   );
 }
@@ -2334,6 +2415,7 @@ function renderFeedEntry(
     | "onCiteAssistantText"
     | "skills"
     | "dispatchingMessageId"
+    | "uploadingMessageId"
     | "onEditPendingMessage"
     | "threadId"
     | "workspaceRoot"
@@ -3085,20 +3167,39 @@ function renderFeedEntry(
                   ·
                 </Text>
               ) : null}
-              <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-                {entry.pendingMessage &&
-                !entry.acknowledged &&
-                entry.id !== props.pendingFoldMessageId
-                  ? m(msg({ context: "message not yet sent" })`Pending`)
-                  : props.formatMessageTime(message.createdAt)}
-              </Text>
+              {entry.pendingMessage &&
+              !entry.acknowledged &&
+              entry.pendingMessage.attachments.length > 0 ? (
+                <PendingMessageUploadStatus
+                  environmentId={props.environmentId}
+                  pendingMessage={entry.pendingMessage}
+                  fallbackLabel={
+                    entry.id !== props.pendingFoldMessageId
+                      ? m(msg({ context: "message not yet sent" })`Pending`)
+                      : props.formatMessageTime(message.createdAt)
+                  }
+                />
+              ) : (
+                <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+                  {entry.pendingMessage &&
+                  !entry.acknowledged &&
+                  entry.id !== props.pendingFoldMessageId
+                    ? m(msg({ context: "message not yet sent" })`Pending`)
+                    : props.formatMessageTime(message.createdAt)}
+                </Text>
+              )}
               {props.onEditPendingMessage !== null &&
               entry.pendingMessage &&
               !entry.acknowledged &&
               !entry.pendingMessage.creation &&
-              entry.pendingMessage.messageId !== props.dispatchingMessageId ? (
+              (entry.pendingMessage.messageId !== props.dispatchingMessageId ||
+                entry.pendingMessage.messageId === props.uploadingMessageId) ? (
                 <PendingMessageEditButton
-                  accessibilityLabel={m(msg`Edit pending message`)}
+                  accessibilityLabel={
+                    entry.pendingMessage.messageId === props.uploadingMessageId
+                      ? m(msg`Cancel upload and edit message`)
+                      : m(msg`Edit pending message`)
+                  }
                   iconColor={iconSubtleColor}
                   onPress={() => {
                     if (entry.pendingMessage && props.onEditPendingMessage) {
@@ -4514,6 +4615,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
+    uploadingMessageId: props.uploadingMessageId ?? null,
     unsettledTurnId,
     copiedRowId,
     expandedWorkGroups,
@@ -5547,6 +5649,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             formatMessageTime,
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,
+    uploadingMessageId: props.uploadingMessageId ?? null,
             pendingFoldMessageId,
             setupFoldRowId,
             worktreeSetup: props.worktreeSetup,

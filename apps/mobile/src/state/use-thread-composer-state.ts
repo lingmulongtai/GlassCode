@@ -147,7 +147,11 @@ import {
   resolveThreadFollowUpDispatchMode,
   setKeepFullHistory,
 } from "./thread-draft-dispatch";
-import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
+import {
+  dispatchingQueuedMessageIdsAtom,
+  uploadingQueuedMessageIdsAtom,
+  useThreadOutboxMessages,
+} from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -256,6 +260,7 @@ export function useThreadComposerState(input: {
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageIds = useAtomValue(dispatchingQueuedMessageIdsAtom);
+  const uploadingQueuedMessageIds = useAtomValue(uploadingQueuedMessageIdsAtom);
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
     Record<string, ReadonlyArray<CodexFeedbackSubmission>>
   >({});
@@ -281,6 +286,9 @@ export function useThreadComposerState(input: {
   // The thread sends one message at a time, the head of its queue.
   const dispatchingQueuedMessageId =
     selectedThreadQueuedMessages.find((message) => dispatchingQueuedMessageIds[message.messageId])
+      ?.messageId ?? null;
+  const uploadingQueuedMessageId =
+    selectedThreadQueuedMessages.find((message) => uploadingQueuedMessageIds[message.messageId])
       ?.messageId ?? null;
   const feedbackSubmissions = selectedThreadKey
     ? (feedbackSubmissionsByThreadKey[selectedThreadKey] ?? [])
@@ -1067,6 +1075,7 @@ export function useThreadComposerState(input: {
     selectedThreadQueuedMessages,
     selectedThreadPendingAcknowledgedMessages,
     dispatchingQueuedMessageId,
+    uploadingQueuedMessageId,
     activeWorkStartedAt,
     runlessWorkActive,
     extensionStatuses: deriveProviderExtensionStatuses(

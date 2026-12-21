@@ -136,6 +136,8 @@ vi.mock("./use-thread-outbox", async () => {
   return {
     editingQueuedMessageIdsAtom: Atom.make<Record<string, boolean>>({}).pipe(Atom.keepAlive),
     dispatchingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
+    uploadingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
+    registerQueuedMessageUploadCancel: () => () => {},
     retryingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
     threadOutboxShellStatusesAtom: Atom.make(new Map()),
   };
