@@ -6423,6 +6423,7 @@
   "509a461bc24d0107": "Pièces jointes",
   "7ac271fd763812bc": "Message en file d’attente",
   "202218c66cf95127": "Envoyé par T3 Code",
+  "5fe22e345332392f": "Annuler l'envoi et modifier le message",
   "79dc8f0e03d92a29": "En cours de modification",
   "a4a5a4c55a65e00d": [
     "Actions pour le message en file d’attente ",
@@ -18977,6 +18978,14 @@
     ],
     ")."
   ],
+  "a3d70dd816c681b4": [
+    "Échec de la vérification de l'état de l'envoi (",
+    [
+      "status"
+    ],
+    ")."
+  ],
+  "3e39f2f769409dd3": "La vérification de l'état de l'envoi a renvoyé une réponse invalide.",
   "6d25f6996ff2f18f": [
     "Échec de l’envoi de « ",
     [
@@ -23557,6 +23566,23 @@
   "c37f986818531665": "Modifier le message en attente",
   "de5331276861cb54": "Copier le message",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
+  "c54925d33785e5d0": [
+    "Envoi ",
+    [
+      "percent"
+    ],
+    "% · ",
+    [
+      "uploaded"
+    ],
+    " / ",
+    [
+      "total"
+    ]
+  ],
+  "960ef2b2b69de8da": "En file d'attente pour l'envoi",
+  "52d9b4e9e608b5f0": "Réessayer l'envoi des pièces jointes",
+  "979925283daabbdd": "Envoi en pause · Réessayer",
   "5280dada1f877583": "Partager la réponse",
   "da64789fe051c23a": "Fichier",
   "bd1803359fc85c16": "La pièce jointe n’a pas pu être ouverte.",

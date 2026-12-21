@@ -6433,6 +6433,7 @@
   "509a461bc24d0107": "Anexos",
   "7ac271fd763812bc": "Mensagem na fila",
   "202218c66cf95127": "Enviado pelo T3 Code",
+  "5fe22e345332392f": "Cancelar envio e editar mensagem",
   "79dc8f0e03d92a29": "Editando",
   "a4a5a4c55a65e00d": [
     "Ações da mensagem da fila ",
@@ -19088,6 +19089,14 @@
     ],
     ")."
   ],
+  "a3d70dd816c681b4": [
+    "Falha ao verificar o status do envio (",
+    [
+      "status"
+    ],
+    ")."
+  ],
+  "3e39f2f769409dd3": "A verificação do status do envio retornou uma resposta inválida.",
   "6d25f6996ff2f18f": [
     "O envio de '",
     [
@@ -23672,6 +23681,23 @@
   "c37f986818531665": "Editar mensagem pendente",
   "de5331276861cb54": "Copiar mensagem",
   "afe99176d9110617": "Criar fork a partir desta resposta",
+  "c54925d33785e5d0": [
+    "Enviando ",
+    [
+      "percent"
+    ],
+    "% · ",
+    [
+      "uploaded"
+    ],
+    " / ",
+    [
+      "total"
+    ]
+  ],
+  "960ef2b2b69de8da": "Na fila para envio",
+  "52d9b4e9e608b5f0": "Tentar enviar anexos novamente",
+  "979925283daabbdd": "Envio pausado · Tentar novamente",
   "5280dada1f877583": "Compartilhar resposta",
   "da64789fe051c23a": "Arquivo",
   "bd1803359fc85c16": "Não foi possível abrir o anexo.",

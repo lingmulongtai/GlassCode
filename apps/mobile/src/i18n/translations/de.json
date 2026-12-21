@@ -6399,6 +6399,7 @@
   "509a461bc24d0107": "Anhänge",
   "7ac271fd763812bc": "Eingereihte Nachricht",
   "202218c66cf95127": "Von T3 Code gesendet",
+  "5fe22e345332392f": "Upload abbrechen und Nachricht bearbeiten",
   "79dc8f0e03d92a29": "Wird bearbeitet",
   "a4a5a4c55a65e00d": [
     "Aktionen für eingereihte Nachricht ",
@@ -18959,6 +18960,14 @@
     ],
     ")."
   ],
+  "a3d70dd816c681b4": [
+    "Prüfung des Upload-Status fehlgeschlagen (",
+    [
+      "status"
+    ],
+    ")."
+  ],
+  "3e39f2f769409dd3": "Prüfung des Upload-Status lieferte eine ungültige Antwort.",
   "6d25f6996ff2f18f": [
     "Hochladen von '",
     [
@@ -23587,6 +23596,23 @@
   "c37f986818531665": "Ausstehende Nachricht bearbeiten",
   "de5331276861cb54": "Nachricht kopieren",
   "afe99176d9110617": "Ab dieser Antwort forken",
+  "c54925d33785e5d0": [
+    "Wird hochgeladen ",
+    [
+      "percent"
+    ],
+    "% · ",
+    [
+      "uploaded"
+    ],
+    " / ",
+    [
+      "total"
+    ]
+  ],
+  "960ef2b2b69de8da": "Für Upload eingereiht",
+  "52d9b4e9e608b5f0": "Upload der Anhänge erneut versuchen",
+  "979925283daabbdd": "Upload pausiert · Erneut versuchen",
   "5280dada1f877583": "Antwort teilen",
   "da64789fe051c23a": "Datei",
   "bd1803359fc85c16": "Der Anhang konnte nicht geöffnet werden.",

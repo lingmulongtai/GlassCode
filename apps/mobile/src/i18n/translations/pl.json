@@ -7091,6 +7091,7 @@
   "509a461bc24d0107": "Załączniki",
   "7ac271fd763812bc": "Wiadomość w kolejce",
   "202218c66cf95127": "Wysłane przez T3 Code",
+  "5fe22e345332392f": "Anuluj przesyłanie i edytuj wiadomość",
   "79dc8f0e03d92a29": "Edytowanie",
   "a4a5a4c55a65e00d": [
     "Działania dla wiadomości w kolejce ",
@@ -23571,6 +23572,14 @@
     ],
     ")."
   ],
+  "a3d70dd816c681b4": [
+    "Nie udało się sprawdzić stanu przesyłania (",
+    [
+      "status"
+    ],
+    ")."
+  ],
+  "3e39f2f769409dd3": "Sprawdzenie stanu przesyłania zwróciło nieprawidłową odpowiedź.",
   "6d25f6996ff2f18f": [
     "Wysyłka '",
     [
@@ -28654,6 +28663,23 @@
   "c37f986818531665": "Edytuj oczekującą wiadomość",
   "de5331276861cb54": "Kopiuj wiadomość",
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
+  "c54925d33785e5d0": [
+    "Przesyłanie ",
+    [
+      "percent"
+    ],
+    "% · ",
+    [
+      "uploaded"
+    ],
+    " / ",
+    [
+      "total"
+    ]
+  ],
+  "960ef2b2b69de8da": "W kolejce do przesłania",
+  "52d9b4e9e608b5f0": "Ponów przesyłanie załączników",
+  "979925283daabbdd": "Przesyłanie wstrzymane · Ponów",
   "5280dada1f877583": "Udostępnij odpowiedź",
   "da64789fe051c23a": "Plik",
   "bd1803359fc85c16": "Nie udało się otworzyć załącznika.",
