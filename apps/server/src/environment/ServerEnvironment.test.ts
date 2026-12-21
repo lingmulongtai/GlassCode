@@ -287,6 +287,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       expect(second.capabilities.repositoryIdentity).toBe(true);
       expect(second.capabilities.connectionProbe).toBe(true);
       expect(second.capabilities.attachmentUploads).toBe(true);
+      expect(second.capabilities.resumableAttachmentUploads).toBe(true);
       expect(second.capabilities.fileAttachments).toEqual({
         maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
       });

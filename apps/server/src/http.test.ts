@@ -37,8 +37,15 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-import { AuthOrchestrationOperateScope, ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import {
+  ATTACHMENT_UPLOAD_OFFSET_HEADER,
+  AuthOrchestrationOperateScope,
+  ORCHESTRATION_PROTOCOL_HEADER,
+} from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
+import * as AssetSigner from "./assets/AssetSigner.ts";
+import { issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
+import * as DocumentText from "./provider/DocumentText.ts";
 import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
@@ -1697,4 +1704,81 @@ describe("downloadContentDisposition", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');
   });
+});
+
+describe("layerAttachmentUploadRoute", () => {
+  const layerRouteTest = HttpRouter.serve(ServerHttp.layerAttachmentUploadRoute, {
+    disableListenLog: true,
+    disableLogger: true,
+  }).pipe(
+    Layer.provideMerge(NodeHttpServer.layerTest),
+    Layer.provideMerge(AssetSigner.layer),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(DocumentText.layer),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-http-upload-" })),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+
+  it.effect(
+    "supports GET status, resumable offset POST chunks, 409 conflict offset, and legacy POST",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        const issued = yield* issueAttachmentUploadUrl({
+          type: "file",
+          name: "video.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: 8,
+        });
+
+        const initial = yield* client.get(issued.relativeUrl);
+        expect(initial.status).toBe(200);
+        expect(yield* initial.json).toEqual({ uploadedBytes: 0, complete: false });
+
+        const chunk1 = yield* client.execute(
+          HttpClientRequest.post(issued.relativeUrl).pipe(
+            HttpClientRequest.setHeader(ATTACHMENT_UPLOAD_OFFSET_HEADER, "0"),
+            HttpClientRequest.bodyUint8Array(new Uint8Array([1, 2, 3, 4]), "video/mp4"),
+          ),
+        );
+        expect(chunk1.status).toBe(200);
+        expect(yield* chunk1.json).toEqual({ uploadedBytes: 4, complete: false });
+
+        const stale = yield* client.execute(
+          HttpClientRequest.post(issued.relativeUrl).pipe(
+            HttpClientRequest.setHeader(ATTACHMENT_UPLOAD_OFFSET_HEADER, "0"),
+            HttpClientRequest.bodyUint8Array(new Uint8Array([1, 2, 3, 4]), "video/mp4"),
+          ),
+        );
+        expect(stale.status).toBe(409);
+        expect(yield* stale.json).toMatchObject({ uploadedBytes: 4, complete: false });
+
+        const chunk2 = yield* client.execute(
+          HttpClientRequest.post(issued.relativeUrl).pipe(
+            HttpClientRequest.setHeader(ATTACHMENT_UPLOAD_OFFSET_HEADER, "4"),
+            HttpClientRequest.bodyUint8Array(new Uint8Array([5, 6, 7, 8]), "video/mp4"),
+          ),
+        );
+        expect(chunk2.status).toBe(200);
+        expect(yield* chunk2.json).toEqual({ uploadedBytes: 8, complete: true });
+
+        const done = yield* client.get(issued.relativeUrl);
+        expect(done.status).toBe(200);
+        expect(yield* done.json).toEqual({ uploadedBytes: 8, complete: true });
+
+        // Legacy single-shot POST without offset header still returns 204.
+        const legacy = yield* issueAttachmentUploadUrl({
+          type: "file",
+          name: "note.txt",
+          mimeType: "text/plain",
+          sizeBytes: 3,
+        });
+        const single = yield* client.execute(
+          HttpClientRequest.post(legacy.relativeUrl).pipe(
+            HttpClientRequest.bodyUint8Array(new Uint8Array([9, 8, 7]), "text/plain"),
+          ),
+        );
+        expect(single.status).toBe(204);
+      }).pipe(Effect.provide(layerRouteTest)),
+  );
 });

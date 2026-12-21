@@ -3,6 +3,7 @@ import * as NodeZlib from "node:zlib";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as Mime from "effect/http/Mime";
 import {
+  ATTACHMENT_UPLOAD_OFFSET_HEADER,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
@@ -66,6 +67,8 @@ import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
+  appendAttachmentUploadChunk,
+  inspectAttachmentUpload,
   storeAttachmentUpload,
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
@@ -921,7 +924,43 @@ export const layerAssetRoute = HttpRouter.add(
   SIGNED_URL_ROUTE_OPTIONS,
 );
 
-export const layerAttachmentUploadRoute = HttpRouter.add(
+const parseNonNegativeHeaderInt = (header: string | undefined): number | null => {
+  if (header === undefined || !/^\d+$/.test(header.trim())) return null;
+  const value = Number(header.trim());
+  return Number.isSafeInteger(value) ? value : null;
+};
+
+const layerAttachmentUploadStatusRoute = HttpRouter.add(
+  "GET",
+  `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = requestUrl(request);
+    if (Option.isNone(url)) {
+      return HttpServerResponse.text("Bad Request", { status: 400 });
+    }
+
+    const token = url.value.pathname.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
+    if (!token) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    const claims = yield* validateAttachmentUploadToken(token);
+    if (!claims) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+
+    const status = yield* inspectAttachmentUpload(claims);
+    return status.ok
+      ? HttpServerResponse.jsonUnsafe(
+          { uploadedBytes: status.uploadedBytes, complete: status.complete },
+          { headers: { "cache-control": "private, no-store" } },
+        )
+      : HttpServerResponse.text(status.detail, { status: status.status });
+  }),
+  SIGNED_URL_ROUTE_OPTIONS,
+);
+
+const layerAttachmentUploadPostRoute = HttpRouter.add(
   "POST",
   `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
   Effect.gen(function* () {
@@ -940,7 +979,46 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
+    const offsetHeader = request.headers[ATTACHMENT_UPLOAD_OFFSET_HEADER];
     const contentLengthHeader = request.headers["content-length"];
+    if (offsetHeader !== undefined) {
+      const offset = parseNonNegativeHeaderInt(offsetHeader);
+      if (offset === null || offset > claims.sizeBytes) {
+        return HttpServerResponse.text("Invalid upload offset.", { status: 400 });
+      }
+      const expectedChunkBytes =
+        contentLengthHeader === undefined
+          ? undefined
+          : parseNonNegativeHeaderInt(contentLengthHeader);
+      if (contentLengthHeader !== undefined && expectedChunkBytes === null) {
+        return HttpServerResponse.text("Invalid Content-Length header.", { status: 400 });
+      }
+      const bodyPull = yield* Stream.toPull(request.stream);
+      const stored = yield* appendAttachmentUploadChunk(
+        claims,
+        offset,
+        Stream.fromPull(Effect.succeed(bodyPull)),
+        expectedChunkBytes ?? undefined,
+      );
+      if (stored.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          { uploadedBytes: stored.uploadedBytes, complete: stored.complete },
+          { headers: { "cache-control": "private, no-store" } },
+        );
+      }
+      if (stored.status === 409 && stored.uploadedBytes !== undefined) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            uploadedBytes: stored.uploadedBytes,
+            complete: stored.complete ?? false,
+            detail: stored.detail,
+          },
+          { status: 409, headers: { "cache-control": "private, no-store" } },
+        );
+      }
+      return HttpServerResponse.text(stored.detail, { status: stored.status });
+    }
+
     if (
       contentLengthHeader !== undefined &&
       (!Number.isSafeInteger(Number(contentLengthHeader)) ||
@@ -977,6 +1055,11 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
       : HttpServerResponse.text(stored.detail, { status: stored.status });
   }),
   SIGNED_URL_ROUTE_OPTIONS,
+);
+
+export const layerAttachmentUploadRoute = Layer.mergeAll(
+  layerAttachmentUploadStatusRoute,
+  layerAttachmentUploadPostRoute,
 );
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(
