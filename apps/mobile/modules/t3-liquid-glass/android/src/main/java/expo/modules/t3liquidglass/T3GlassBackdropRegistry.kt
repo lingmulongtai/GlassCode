@@ -134,6 +134,15 @@ internal data class GlassIntRect(
       right >= other.right &&
       bottom >= other.bottom
 
+  fun intersect(other: GlassIntRect): GlassIntRect {
+    if (isEmpty || other.isEmpty) return GlassIntRect()
+    val l = max(left, other.left)
+    val t = max(top, other.top)
+    val r = min(right, other.right)
+    val b = min(bottom, other.bottom)
+    return if (r > l && b > t) GlassIntRect(l, t, r, b) else GlassIntRect()
+  }
+
   fun overlaps(ox: Int, oy: Int, ow: Int, oh: Int): Boolean =
     !isEmpty &&
       ow > 0 &&
@@ -643,6 +652,29 @@ internal inline fun <TNode : Any> hasAncestorNode(
   return false
 }
 
+internal fun clampConsumerBoundsToScope(
+  consumerBounds: GlassIntRect,
+  ancestorBounds: GlassIntRect,
+): GlassIntRect {
+  if (consumerBounds.isEmpty) return GlassIntRect()
+  if (ancestorBounds.isEmpty) return consumerBounds
+  return consumerBounds.intersect(ancestorBounds)
+}
+
+internal inline fun shouldExternalConsumerBeCoveredByNestedScope(
+  preferCoveringNestedScope: Boolean,
+  hasBounds: Boolean,
+  activeScopeCount: Int,
+  consumerBounds: GlassIntRect,
+  outerScopeBounds: GlassIntRect,
+  nestedCoversBounds: (GlassIntRect) -> Boolean,
+): Boolean {
+  if (!preferCoveringNestedScope || !hasBounds || activeScopeCount <= 1) return false
+  val effectiveBounds = clampConsumerBoundsToScope(consumerBounds, outerScopeBounds)
+  if (effectiveBounds.isEmpty) return false
+  return nestedCoversBounds(effectiveBounds)
+}
+
 /**
  * Scopes a CONTENT/BENEATH consumer may sample: never one that contains the consumer (self-sample),
  * never one inside the consumer's own subtree, never one drawn strictly after the consumer, and
@@ -656,7 +688,9 @@ internal inline fun <TScope : Any> sampleableContentScopes(
   isConsumerAncestorOfScope: (TScope) -> Boolean = { false },
   isDrawnAfterConsumer: (TScope) -> Boolean = { false },
   drawOrderComparator: Comparator<TScope>? = null,
+  preferCoveringNestedScope: Boolean = true,
   coversConsumer: (TScope) -> Boolean = { false },
+  coversConsumerInAncestor: (ancestor: TScope, child: TScope) -> Boolean = { _, _ -> false },
 ): List<TScope> {
   val candidates = scopes.filter {
     canDraw(it) &&
@@ -665,12 +699,19 @@ internal inline fun <TScope : Any> sampleableContentScopes(
       !isDrawnAfterConsumer(it)
   }
   if (candidates.size < 2) return candidates
-  // Prefer a narrower nested scope when it fully covers the consumer so sibling controls outside
-  // that nested scope (e.g. the composer editor inside a pane scope) do not dirty the consumer.
-  val withoutSupersededAncestors = candidates.filter { ancestor ->
-    candidates.none { child ->
-      child !== ancestor && isAncestorScope(ancestor, child) && coversConsumer(child)
+  // Prefer a narrower nested scope for header chrome when it fully covers the consumer so sibling
+  // controls outside that nested scope (e.g. the composer inside a pane scope) do not dirty it.
+  // Sheets and other full-workspace overlays opt out so outer-scope siblings never pop in/out.
+  val withoutSupersededAncestors = if (preferCoveringNestedScope) {
+    candidates.filter { ancestor ->
+      candidates.none { child ->
+        child !== ancestor &&
+          isAncestorScope(ancestor, child) &&
+          (coversConsumer(child) || coversConsumerInAncestor(ancestor, child))
+      }
     }
+  } else {
+    candidates
   }
   val deduped = withoutSupersededAncestors.filter { scope ->
     withoutSupersededAncestors.none { it !== scope && isAncestorScope(it, scope) }
@@ -797,6 +838,7 @@ object T3GlassBackdropRegistry {
       @Volatile var visible: Boolean = true,
       @Volatile var needsScopeSnapshot: Boolean = true,
       @Volatile var needsInScopeUpdates: Boolean = false,
+      @Volatile var preferCoveringNestedScope: Boolean = true,
       @Volatile var hasBounds: Boolean = false,
       @Volatile var left: Int = 0,
       @Volatile var top: Int = 0,
@@ -879,12 +921,27 @@ object T3GlassBackdropRegistry {
         }
       }
 
-      fun setSamplingRoles(needsScopeSnapshot: Boolean, needsInScopeUpdates: Boolean) {
+      fun setSamplingRoles(
+        needsScopeSnapshot: Boolean,
+        needsInScopeUpdates: Boolean,
+        preferCoveringNestedScope: Boolean = entry.preferCoveringNestedScope,
+      ) {
         if (disposed) return
         val gainedSnapshotNeed = !entry.needsScopeSnapshot && needsScopeSnapshot
+        val broadenedScopePreference = entry.preferCoveringNestedScope && !preferCoveringNestedScope
         entry.needsScopeSnapshot = needsScopeSnapshot
         entry.needsInScopeUpdates = needsInScopeUpdates
-        if (gainedSnapshotNeed && entry.visible) {
+        entry.preferCoveringNestedScope = preferCoveringNestedScope
+        if ((gainedSnapshotNeed || broadenedScopePreference) && entry.visible && entry.needsScopeSnapshot) {
+          slot.onVisibleListenerAdded()
+        }
+      }
+
+      fun setPreferCoveringNestedScope(preferCoveringNestedScope: Boolean) {
+        if (disposed || entry.preferCoveringNestedScope == preferCoveringNestedScope) return
+        val broadened = entry.preferCoveringNestedScope && !preferCoveringNestedScope
+        entry.preferCoveringNestedScope = preferCoveringNestedScope
+        if (broadened && entry.visible && entry.needsScopeSnapshot) {
           slot.onVisibleListenerAdded()
         }
       }
@@ -912,6 +969,7 @@ object T3GlassBackdropRegistry {
       consumerView: View? = null,
       needsScopeSnapshot: Boolean = true,
       needsInScopeUpdates: Boolean = false,
+      preferCoveringNestedScope: Boolean = true,
       beforeDrawCallback: ((dirtySource: View?) -> Unit)? = null,
       listener: () -> Unit,
     ): ConsumerRegistration {
@@ -923,13 +981,14 @@ object T3GlassBackdropRegistry {
         visible = visible,
         needsScopeSnapshot = needsScopeSnapshot,
         needsInScopeUpdates = needsInScopeUpdates,
+        preferCoveringNestedScope = preferCoveringNestedScope,
       )
       listeners.add(entry)
       if (visible) {
         if (renderNode == null && (channel != GlassBackdropChannel.CONTENT || activeContentScopes.isEmpty())) {
           activeInvalidator?.invoke()
         }
-        if (!hadVisible && channel == GlassBackdropChannel.CONTENT) {
+        if (channel == GlassBackdropChannel.CONTENT && (!hadVisible || needsScopeSnapshot)) {
           requestAllContentScopesRepublishIfStale()
         }
       }
@@ -1565,30 +1624,41 @@ object T3GlassBackdropRegistry {
     outerScope: T3GlassBackdropScopeView,
     entry: Slot.ListenerEntry,
   ): Boolean {
-    if (!entry.hasBounds || activeContentScopes.size <= 1) return false
-    val consumerBounds = GlassIntRect(
+    if (!entry.preferCoveringNestedScope || !entry.hasBounds || activeContentScopes.size <= 1) {
+      return false
+    }
+    val rawConsumerBounds = GlassIntRect(
       left = entry.rawLeft,
       top = entry.rawTop,
       right = entry.rawRight,
       bottom = entry.rawBottom,
     )
-    if (consumerBounds.isEmpty) return false
     val consumer = entry.consumerView
     val consumerToken = entry.windowToken ?: outerScope.windowToken
-    for (nested in activeContentScopes) {
-      if (nested === outerScope) continue
-      if (!isDescendantOf(nested, outerScope)) continue
-      if (consumer != null && (isDescendantOf(consumer, nested) || isDescendantOf(nested, consumer))) {
-        continue
+    return shouldExternalConsumerBeCoveredByNestedScope(
+      preferCoveringNestedScope = entry.preferCoveringNestedScope,
+      hasBounds = entry.hasBounds,
+      activeScopeCount = activeContentScopes.size,
+      consumerBounds = rawConsumerBounds,
+      outerScopeBounds = outerScope.publishedWindowBounds,
+    ) { effectiveBounds ->
+      var covered = false
+      for (nested in activeContentScopes) {
+        if (nested === outerScope) continue
+        if (!isDescendantOf(nested, outerScope)) continue
+        if (consumer != null && (isDescendantOf(consumer, nested) || isDescendantOf(nested, consumer))) {
+          continue
+        }
+        if (consumer != null && compareViewDrawOrder(nested, consumer) > 0) {
+          continue
+        }
+        if (nested.coversConsumerBounds(effectiveBounds, consumerToken)) {
+          covered = true
+          break
+        }
       }
-      if (consumer != null && compareViewDrawOrder(nested, consumer) > 0) {
-        continue
-      }
-      if (nested.coversConsumerBounds(consumerBounds, consumerToken)) {
-        return true
-      }
+      covered
     }
-    return false
   }
 
   internal fun notifyContentChangingBeforeDraw(
@@ -1674,6 +1744,7 @@ object T3GlassBackdropRegistry {
     consumerBounds: GlassIntRect,
     consumerWindowToken: Any?,
     consumerView: View?,
+    preferCoveringNestedScope: Boolean = true,
   ): List<T3GlassBackdropScopeView> {
     val count = activeContentScopes.size
     if (count == 0) return emptyList()
@@ -1718,7 +1789,11 @@ object T3GlassBackdropRegistry {
       isConsumerAncestorOfScope = { scope -> consumerView != null && isDescendantOf(scope, consumerView) },
       isDrawnAfterConsumer = { scope -> consumerView != null && compareViewDrawOrder(scope, consumerView) > 0 },
       drawOrderComparator = Comparator { a, b -> compareViewDrawOrder(a, b) },
-      coversConsumer = { scope -> scope.coversConsumerBounds(consumerBounds, consumerWindowToken) },
+      preferCoveringNestedScope = preferCoveringNestedScope,
+      coversConsumerInAncestor = { ancestor, child ->
+        val effectiveBounds = clampConsumerBoundsToScope(consumerBounds, ancestor.publishedWindowBounds)
+        !effectiveBounds.isEmpty && child.coversConsumerBounds(effectiveBounds, consumerWindowToken)
+      },
     )
   }
 
@@ -1766,12 +1841,14 @@ object T3GlassBackdropRegistry {
     consumerBounds: GlassIntRect,
     consumerWindowToken: Any?,
     consumerView: View?,
+    preferCoveringNestedScope: Boolean = true,
   ): Long {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || consumerBounds.isEmpty) return -1L
     val scopes = findSampleableScopes(
       consumerBounds = consumerBounds,
       consumerWindowToken = consumerWindowToken,
       consumerView = consumerView,
+      preferCoveringNestedScope = preferCoveringNestedScope,
     )
     return sampledScopesVersion(scopes)
   }
@@ -1783,6 +1860,7 @@ object T3GlassBackdropRegistry {
     consumerHeight: Int,
     consumerWindowToken: Any?,
     consumerView: View?,
+    preferCoveringNestedScope: Boolean = true,
   ): List<T3GlassBackdropScopeView> =
     findSampleableScopes(
       consumerBounds = GlassIntRect(
@@ -1793,6 +1871,7 @@ object T3GlassBackdropRegistry {
       ),
       consumerWindowToken = consumerWindowToken,
       consumerView = consumerView,
+      preferCoveringNestedScope = preferCoveringNestedScope,
     )
 
   fun hasDrawableContent(
@@ -1802,6 +1881,7 @@ object T3GlassBackdropRegistry {
     consumerHeight: Int,
     consumerWindowToken: Any?,
     consumerView: View? = null,
+    preferCoveringNestedScope: Boolean = true,
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     return sampleableScopes(
@@ -1811,6 +1891,7 @@ object T3GlassBackdropRegistry {
       consumerHeight,
       consumerWindowToken,
       consumerView,
+      preferCoveringNestedScope,
     ).isNotEmpty()
   }
 
@@ -1818,12 +1899,14 @@ object T3GlassBackdropRegistry {
     consumerBounds: GlassIntRect,
     consumerWindowToken: Any?,
     consumerView: View? = null,
+    preferCoveringNestedScope: Boolean = true,
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     return findSampleableScopes(
       consumerBounds = consumerBounds,
       consumerWindowToken = consumerWindowToken,
       consumerView = consumerView,
+      preferCoveringNestedScope = preferCoveringNestedScope,
     ).isNotEmpty()
   }
 
@@ -1835,6 +1918,7 @@ object T3GlassBackdropRegistry {
     consumerHeight: Int,
     consumerWindowToken: Any?,
     consumerView: View? = null,
+    preferCoveringNestedScope: Boolean = true,
   ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     var anyDrawn = false
@@ -1845,6 +1929,7 @@ object T3GlassBackdropRegistry {
       consumerHeight,
       consumerWindowToken,
       consumerView,
+      preferCoveringNestedScope,
     )) {
       if (
         scope.drawSnapshotInto(

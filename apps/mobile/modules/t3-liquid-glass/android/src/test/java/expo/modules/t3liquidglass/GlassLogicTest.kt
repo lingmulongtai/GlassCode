@@ -1441,4 +1441,149 @@ class GlassLogicTest {
     assertEquals(listOf(scroller), tracker.consumeChangedScrollNodes())
     assertTrue(tracker.consumeChangedScrollNodes().isEmpty())
   }
+
+  @Test
+  fun fullWorkspaceOverlaysConsistentlySampleOuterScopeAcrossSheetDragsWhileHeadersPreferNestedFeed() {
+    class FakeNode(val name: String, val parent: FakeNode? = null)
+
+    val root = FakeNode("root")
+    val paneScope = FakeNode("pane", parent = root)
+    val feedScope = FakeNode("feed", parent = paneScope)
+    val sheet = FakeNode("sheet", parent = root)
+    val header = FakeNode("header", parent = root)
+    val scopes = listOf(paneScope, feedScope)
+
+    val screenBounds = GlassIntRect(0, 0, 1080, 2400)
+    val restingSheetBounds = GlassIntRect(0, 1200, 1080, 2400) // translateY == 0 (covered by feed)
+    val pulledUpSheetBounds = GlassIntRect(0, 240, 1080, 2400) // expanded detent (covered by feed)
+    val draggedDownSheetBounds = GlassIntRect(0, 1201, 1080, 2401) // translateY == 1px (protrudes past bottom)
+    val headerBounds = GlassIntRect(0, 0, 1080, 357)
+    val edgeProtrudingHeaderBounds = GlassIntRect(-2, 0, 1082, 357)
+    val slidingFeedBounds = GlassIntRect(24, 0, 1104, 2400)
+
+    fun selectScopes(
+      consumer: FakeNode,
+      consumerBounds: GlassIntRect,
+      feedBounds: GlassIntRect,
+      preferCoveringNestedScope: Boolean,
+    ) = sampleableContentScopes(
+      scopes = scopes,
+      containsConsumer = { hasAncestorNode(consumer, it) { node -> node.parent } },
+      isAncestorScope = { anc, sc -> hasAncestorNode(sc, anc) { node -> node.parent } },
+      canDraw = { true },
+      preferCoveringNestedScope = preferCoveringNestedScope,
+      coversConsumerInAncestor = { ancestor, child ->
+        val ancestorBounds = if (ancestor === paneScope) screenBounds else feedBounds
+        val childBounds = if (child === feedScope) feedBounds else screenBounds
+        val clamped = clampConsumerBoundsToScope(consumerBounds, ancestorBounds)
+        !clamped.isEmpty && childBounds.contains(clamped)
+      },
+    )
+
+    // Bottom sheets sit above the entire workspace (feed + composer + floating pills) and must
+    // keep sampling paneScope at translateY == 0, expanded detent, and translateY == 1px (no pop).
+    assertEquals(
+      listOf(paneScope),
+      selectScopes(sheet, restingSheetBounds, screenBounds, preferCoveringNestedScope = false),
+    )
+    assertEquals(
+      listOf(paneScope),
+      selectScopes(sheet, pulledUpSheetBounds, screenBounds, preferCoveringNestedScope = false),
+    )
+    assertEquals(
+      listOf(paneScope),
+      selectScopes(sheet, draggedDownSheetBounds, screenBounds, preferCoveringNestedScope = false),
+    )
+
+    // Outer-scope dirty notifications and snapshot recording must NOT be suppressed for sheets.
+    assertFalse(
+      shouldExternalConsumerBeCoveredByNestedScope(
+        preferCoveringNestedScope = false,
+        hasBounds = true,
+        activeScopeCount = 2,
+        consumerBounds = restingSheetBounds,
+        outerScopeBounds = screenBounds,
+        nestedCoversBounds = { screenBounds.contains(it) },
+      ),
+    )
+    assertFalse(
+      shouldExternalConsumerBeCoveredByNestedScope(
+        preferCoveringNestedScope = false,
+        hasBounds = true,
+        activeScopeCount = 2,
+        consumerBounds = draggedDownSheetBounds,
+        outerScopeBounds = screenBounds,
+        nestedCoversBounds = { screenBounds.contains(it) },
+      ),
+    )
+
+    // Top headers still prefer the covering nested feed scope so composer typing never dirties paneScope.
+    assertEquals(
+      listOf(feedScope),
+      selectScopes(header, headerBounds, screenBounds, preferCoveringNestedScope = true),
+    )
+    assertTrue(
+      shouldExternalConsumerBeCoveredByNestedScope(
+        preferCoveringNestedScope = true,
+        hasBounds = true,
+        activeScopeCount = 2,
+        consumerBounds = headerBounds,
+        outerScopeBounds = screenBounds,
+        nestedCoversBounds = { screenBounds.contains(it) },
+      ),
+    )
+    // Edge-protruding header bounds clamp against the outer scope so slight edge overshoot does not flicker.
+    assertEquals(
+      listOf(feedScope),
+      selectScopes(header, edgeProtrudingHeaderBounds, screenBounds, preferCoveringNestedScope = true),
+    )
+    assertTrue(
+      shouldExternalConsumerBeCoveredByNestedScope(
+        preferCoveringNestedScope = true,
+        hasBounds = true,
+        activeScopeCount = 2,
+        consumerBounds = edgeProtrudingHeaderBounds,
+        outerScopeBounds = screenBounds,
+        nestedCoversBounds = { screenBounds.contains(it) },
+      ),
+    )
+    // Unrecorded outer scope (empty bounds) still falls back to exact consumer bounds for headers.
+    assertTrue(
+      shouldExternalConsumerBeCoveredByNestedScope(
+        preferCoveringNestedScope = true,
+        hasBounds = true,
+        activeScopeCount = 2,
+        consumerBounds = headerBounds,
+        outerScopeBounds = GlassIntRect(),
+        nestedCoversBounds = { screenBounds.contains(it) },
+      ),
+    )
+    // During horizontal swipe transitions where feed slides away from the left edge, header falls back to paneScope.
+    assertEquals(
+      listOf(paneScope),
+      selectScopes(header, headerBounds, slidingFeedBounds, preferCoveringNestedScope = true),
+    )
+    assertFalse(
+      shouldExternalConsumerBeCoveredByNestedScope(
+        preferCoveringNestedScope = true,
+        hasBounds = true,
+        activeScopeCount = 2,
+        consumerBounds = headerBounds,
+        outerScopeBounds = screenBounds,
+        nestedCoversBounds = { slidingFeedBounds.contains(it) },
+      ),
+    )
+
+    // Surface classification: only header bars and their child buttons prefer covering nested scopes.
+    assertTrue(shouldPreferCoveringNestedScope(GlassSurfaceGroup.HEADER, hasHeaderSurfaceAncestor = false))
+    assertTrue(shouldPreferCoveringNestedScope(GlassSurfaceGroup.CONTROLS, hasHeaderSurfaceAncestor = true))
+    assertFalse(shouldPreferCoveringNestedScope(GlassSurfaceGroup.CONTAINERS, hasHeaderSurfaceAncestor = false))
+    assertFalse(shouldPreferCoveringNestedScope(GlassSurfaceGroup.CONTROLS, hasHeaderSurfaceAncestor = false))
+    assertFalse(shouldPreferCoveringNestedScope(GlassSurfaceGroup.NAVIGATION, hasHeaderSurfaceAncestor = false))
+
+    // Rect intersection and clamping invariants.
+    assertEquals(headerBounds, screenBounds.intersect(edgeProtrudingHeaderBounds))
+    assertEquals(GlassIntRect(), screenBounds.intersect(GlassIntRect(1200, 0, 1400, 300)))
+    assertEquals(headerBounds, clampConsumerBoundsToScope(headerBounds, GlassIntRect()))
+  }
 }

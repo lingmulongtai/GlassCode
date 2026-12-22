@@ -18,6 +18,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
@@ -353,6 +354,16 @@ internal fun shouldUseAgslLens(material: GlassMaterial): Boolean =
   material.bend > 0f || material.shine > 0f || abs(material.saturation - 1f) > 0.001f
 
 /**
+ * Only top header chrome (and its child pill/icon buttons) may let a covering nested feed scope
+ * supersede an outer workspace scope; sheets and other full-workspace overlays sample the outer
+ * scope so siblings outside the feed (composer, floating pills) stay consistent across drags.
+ */
+internal fun shouldPreferCoveringNestedScope(
+  tuningGroup: GlassSurfaceGroup,
+  hasHeaderSurfaceAncestor: Boolean,
+): Boolean = tuningGroup == GlassSurfaceGroup.HEADER || hasHeaderSurfaceAncestor
+
+/**
  * Reads live React Native borderRadius style properties (including Reanimated UI-thread animations)
  * without requiring a compile-time dependency on react-android or triggering React re-renders.
  */
@@ -476,7 +487,11 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   var tuningGroup: GlassSurfaceGroup = GlassSurfaceGroup.CONTAINERS
     set(value) {
       if (field == value) return
+      val wasHeader = field == GlassSurfaceGroup.HEADER
       field = value
+      if (wasHeader != (value == GlassSurfaceGroup.HEADER)) {
+        syncBackdropScopePreferenceTree()
+      }
       markVisualDirty()
     }
 
@@ -879,6 +894,41 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     }
   }
 
+  private fun hasHeaderSurfaceAncestor(): Boolean {
+    var current = parent
+    while (current != null) {
+      if (current is T3GlassSurfaceView && current.tuningGroup == GlassSurfaceGroup.HEADER) {
+        return true
+      }
+      current = current.parent
+    }
+    return false
+  }
+
+  private fun shouldPreferCoveringNestedScope(): Boolean =
+    shouldPreferCoveringNestedScope(
+      tuningGroup = tuningGroup,
+      hasHeaderSurfaceAncestor = hasHeaderSurfaceAncestor(),
+    )
+
+  private fun syncBackdropScopePreferenceTree() {
+    contentConsumer?.setPreferCoveringNestedScope(shouldPreferCoveringNestedScope())
+    syncChildBackdropScopePreferences(this)
+  }
+
+  private fun syncChildBackdropScopePreferences(group: ViewGroup) {
+    for (i in 0 until group.childCount) {
+      val child = group.getChildAt(i) ?: continue
+      if (child is T3GlassSurfaceView) {
+        child.contentConsumer?.setPreferCoveringNestedScope(child.shouldPreferCoveringNestedScope())
+        child.markVisualDirty()
+      }
+      if (child is ViewGroup) {
+        syncChildBackdropScopePreferences(child)
+      }
+    }
+  }
+
   private fun invalidateForContentAsync() {
     val action = {
       val nextVersion = if (isAttachedToWindow && !lastDrawnWindowBounds.isEmpty) {
@@ -886,6 +936,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
           consumerBounds = lastDrawnWindowBounds,
           consumerWindowToken = windowToken,
           consumerView = this,
+          preferCoveringNestedScope = shouldPreferCoveringNestedScope(),
         )
       } else {
         -1L
@@ -1246,6 +1297,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
         consumerView = this,
         needsScopeSnapshot = true,
         needsInScopeUpdates = insideScope,
+        preferCoveringNestedScope = shouldPreferCoveringNestedScope(),
         beforeDrawCallback = { invalidateForBackdropBeforeDraw() },
       ) {
         invalidateForContentAsync()
@@ -1420,11 +1472,13 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     val hasWallpaper = !wallpaperSlot.isRecording && wallpaperSlot.renderNode != null
     val outermostScope = GlassPriorSiblingBackdrop.findOutermostBackdropScope(this)
     val sampleContent = backdropChannel.samplesContent
+    val preferCoveringNested = shouldPreferCoveringNestedScope()
     val rawScopes = if (sampleContent) {
       T3GlassBackdropRegistry.findSampleableScopes(
         consumerBounds = windowBounds,
         consumerWindowToken = windowToken,
         consumerView = this,
+        preferCoveringNestedScope = preferCoveringNested,
       )
     } else {
       emptyList()
@@ -1446,6 +1500,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     contentConsumer?.setSamplingRoles(
       needsScopeSnapshot = sampleContent,
       needsInScopeUpdates = outermostScope != null && hasPriorSiblings,
+      preferCoveringNestedScope = preferCoveringNested,
     )
     contentConsumer?.updateBounds(
       windowX = windowBounds.left,
