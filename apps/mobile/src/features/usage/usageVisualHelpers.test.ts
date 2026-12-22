@@ -14,6 +14,7 @@ import {
   paceBadgePalette,
   quotaUrgencyPalette,
   quotaUrgencyTone,
+  resolveQuotaBarColors,
   resolveScrubBarIndex,
 } from "./usageVisualHelpers";
 
@@ -191,15 +192,169 @@ describe("usageVisualHelpers", () => {
       expect(quotaUrgencyPalette(92, "light").tone).toBe("critical");
     });
 
-    it("selects distinct pace badge palettes for ahead, on, and under pace", () => {
-      const aheadWarn = paceBadgePalette("ahead", 70, "dark");
-      const aheadCrit = paceBadgePalette("ahead", 90, "dark");
-      const onPace = paceBadgePalette("on", 50, "dark");
-      const underPace = paceBadgePalette("under", 30, "dark");
+    it("preserves provider colors when healthy and switches to urgency colors at 30% and 10% remaining", () => {
+      const codexDark = resolveQuotaBarColors({
+        providerColor: "#e6e6e6",
+        remainingPercent: 80,
+        appearance: "dark",
+      });
+      expect(codexDark).toEqual({
+        fill: "#e6e6e6",
+        subtleFill: "rgba(230, 230, 230, 0.34)",
+        hatchStroke: "#e6e6e6",
+        isUrgent: false,
+      });
 
-      expect(aheadWarn.dot).not.toBe(aheadCrit.dot);
-      expect(onPace.dot).not.toBe(underPace.dot);
-      expect(underPace.dot).toBe(quotaUrgencyPalette(30, "dark").fill);
+      const antigravityDark = resolveQuotaBarColors({
+        providerColor: "#8c7bd1",
+        remainingPercent: 55,
+        appearance: "dark",
+      });
+      expect(antigravityDark).toEqual({
+        fill: "#8c7bd1",
+        subtleFill: "rgba(140, 123, 209, 0.34)",
+        hatchStroke: "#8c7bd1",
+        isUrgent: false,
+      });
+
+      const claudeLight = resolveQuotaBarColors({
+        providerColor: "#d97757",
+        remainingPercent: 30.1,
+        appearance: "light",
+      });
+      expect(claudeLight).toEqual({
+        fill: "#d97757",
+        subtleFill: "rgba(217, 119, 87, 0.22)",
+        hatchStroke: "#d97757",
+        isUrgent: false,
+      });
+
+      const warnDark = resolveQuotaBarColors({
+        providerColor: "#8c7bd1",
+        remainingPercent: 30,
+        appearance: "dark",
+      });
+      expect(warnDark).toMatchObject({
+        fill: "#FBBF24",
+        isUrgent: true,
+      });
+      const warnLight = resolveQuotaBarColors({
+        providerColor: "#8c7bd1",
+        remainingPercent: 10.1,
+        appearance: "light",
+      });
+      expect(warnLight).toMatchObject({
+        fill: "#F59E0B",
+        isUrgent: true,
+      });
+
+      const critDark = resolveQuotaBarColors({
+        providerColor: "#d97757",
+        remainingPercent: 10,
+        appearance: "dark",
+      });
+      expect(critDark).toMatchObject({
+        fill: "#FB7185",
+        isUrgent: true,
+      });
+      const critLight = resolveQuotaBarColors({
+        providerColor: "#d97757",
+        remainingPercent: 0,
+        appearance: "light",
+      });
+      expect(critLight).toMatchObject({
+        fill: "#F43F5E",
+        isUrgent: true,
+      });
+    });
+
+    it("derives subtleFill alpha cleanly across hex, rgb, rgba, hsl, and fallback color strings", () => {
+      expect(
+        resolveQuotaBarColors({
+          providerColor: "#abc",
+          remainingPercent: 60,
+          appearance: "dark",
+        }).subtleFill,
+      ).toBe("rgba(170, 187, 204, 0.34)");
+      expect(
+        resolveQuotaBarColors({
+          providerColor: "#abc",
+          remainingPercent: 60,
+          appearance: "light",
+        }).subtleFill,
+      ).toBe("rgba(170, 187, 204, 0.22)");
+      expect(
+        resolveQuotaBarColors({
+          providerColor: "rgb(217, 119, 87)",
+          remainingPercent: 60,
+          appearance: "dark",
+        }).subtleFill,
+      ).toBe("rgba(217, 119, 87, 0.34)");
+      expect(
+        resolveQuotaBarColors({
+          providerColor: "rgba(140, 123, 209, 0.9)",
+          remainingPercent: 60,
+          appearance: "light",
+        }).subtleFill,
+      ).toBe("rgba(140, 123, 209, 0.22)");
+      expect(
+        resolveQuotaBarColors({
+          providerColor: "hsl(252, 48%, 65%)",
+          remainingPercent: 60,
+          appearance: "dark",
+        }).subtleFill,
+      ).toBe("hsla(252, 48%, 65%, 0.34)");
+
+      const fallback = resolveQuotaBarColors({
+        providerColor: "rebeccapurple",
+        remainingPercent: 60,
+        appearance: "dark",
+      });
+      expect(fallback.fill).toBe("rebeccapurple");
+      expect(fallback.hatchStroke).toBe("rebeccapurple");
+      expect(fallback.subtleFill).toBe("rgba(148, 163, 184, 0.34)");
+      expect(fallback.subtleFill).not.toContain("NaN");
+    });
+
+    it("uses high-contrast frosted pace badge palettes across dark and light appearances", () => {
+      const aheadWarnDark = paceBadgePalette("ahead", 70, "dark");
+      const aheadCritDark = paceBadgePalette("ahead", 90, "dark");
+      const onPaceDark = paceBadgePalette("on", 50, "dark");
+      const underPaceDark = paceBadgePalette("under", 30, "dark");
+
+      expect(aheadWarnDark.bg).toBe("rgba(10, 15, 28, 0.68)");
+      expect(aheadCritDark.bg).toBe("rgba(10, 15, 28, 0.68)");
+      expect(onPaceDark.bg).toBe("rgba(10, 15, 28, 0.68)");
+      expect(underPaceDark.bg).toBe("rgba(10, 15, 28, 0.68)");
+      expect(underPaceDark.text).toBe("#6EE7B7");
+      expect(onPaceDark.text).toBe("#E2E8F0");
+      expect(aheadWarnDark.text).toBe("#FDE68A");
+      expect(aheadCritDark.text).toBe("#FECDD3");
+      expect(aheadWarnDark.dot).not.toBe(aheadCritDark.dot);
+      expect(onPaceDark.dot).not.toBe(underPaceDark.dot);
+      expect(underPaceDark.dot).toBe(quotaUrgencyPalette(30, "dark").fill);
+
+      const aheadWarnLight = paceBadgePalette("ahead", 70, "light");
+      const aheadCritLight = paceBadgePalette("ahead", 90, "light");
+      const onPaceLight = paceBadgePalette("on", 50, "light");
+      const underPaceLight = paceBadgePalette("under", 30, "light");
+
+      expect(aheadWarnLight.bg).toBe("rgba(255, 255, 255, 0.80)");
+      expect(aheadCritLight.bg).toBe("rgba(255, 255, 255, 0.80)");
+      expect(onPaceLight.bg).toBe("rgba(255, 255, 255, 0.80)");
+      expect(underPaceLight.bg).toBe("rgba(255, 255, 255, 0.80)");
+      expect(
+        new Set([aheadWarnLight.text, aheadCritLight.text, onPaceLight.text, underPaceLight.text])
+          .size,
+      ).toBe(4);
+      expect(
+        new Set([
+          aheadWarnLight.border,
+          aheadCritLight.border,
+          onPaceLight.border,
+          underPaceLight.border,
+        ]).size,
+      ).toBe(4);
     });
 
     it("computes pace tick position for both used and remaining display modes", () => {

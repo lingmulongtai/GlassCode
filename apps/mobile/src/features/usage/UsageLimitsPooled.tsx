@@ -58,7 +58,7 @@ import {
   computePaceTickFraction,
   computePaceTickX,
   paceBadgePalette,
-  quotaUrgencyPalette,
+  resolveQuotaBarColors,
 } from "./usageVisualHelpers";
 
 const PACE_LABEL = {
@@ -177,10 +177,12 @@ function PaceGap({
 
 function AccountSegment({
   remaining,
+  color,
   refillPercent,
   solid = false,
 }: {
   readonly remaining: number;
+  readonly color: string;
   readonly refillPercent: number;
   readonly solid?: boolean;
 }) {
@@ -190,10 +192,13 @@ function AccountSegment({
   const patternId = useId().replace(/:/g, "");
   const [size, setSize] = useState({ width: 0, height: 0 });
 
-  const usedPercent = Math.max(0, Math.min(100, 100 - remaining));
   const displayPercent = usageLimitDisplayPercent(remaining, showUsed);
   const targetFraction = Math.max(0, Math.min(1, displayPercent / 100));
-  const palette = quotaUrgencyPalette(usedPercent, themeAppearance);
+  const barColors = resolveQuotaBarColors({
+    providerColor: color,
+    remainingPercent: remaining,
+    appearance: themeAppearance,
+  });
   const fillFraction = useSharedValue(targetFraction);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates quota bar fill width cleanly on the UI thread when quota values update
@@ -216,7 +221,7 @@ function AccountSegment({
     };
   }, [fillFraction, size.width]);
 
-  const fillColor = solid ? palette.fill : palette.subtleFill;
+  const fillColor = solid ? barColors.fill : barColors.subtleFill;
 
   return (
     <View
@@ -254,7 +259,7 @@ function AccountSegment({
                   bottom: 0,
                   width: size.width,
                   height: 2.5,
-                  backgroundColor: palette.fill,
+                  backgroundColor: barColors.fill,
                 },
                 animatedFillStyle,
               ]}
@@ -272,7 +277,7 @@ function AccountSegment({
                 <Pattern id={patternId} width={6} height={6} patternUnits="userSpaceOnUse">
                   <Path
                     d="M-1 1L1 -1M0 6L6 0M5 7L7 5"
-                    stroke={palette.hatchStroke}
+                    stroke={barColors.hatchStroke}
                     strokeWidth={1.1}
                     opacity={0.62}
                   />
@@ -381,6 +386,7 @@ function PoolWindowRow({
             <View className="absolute inset-0 overflow-hidden rounded-full bg-subtle">
               <AccountSegment
                 remaining={pool.remainingPercent}
+                color={normalizeProviderAccentColor(single.account.accentColor) ?? color}
                 refillPercent={single.window.resetsAt ? single.refillPercent : 0}
                 solid
               />
@@ -463,6 +469,7 @@ function PoolWindowRow({
               <View className="absolute inset-0 overflow-hidden rounded-md">
                 <AccountSegment
                   remaining={remaining}
+                  color={normalizeProviderAccentColor(account.accentColor) ?? color}
                   refillPercent={window.resetsAt ? member.refillPercent : 0}
                 />
               </View>
@@ -685,6 +692,15 @@ export function UsageLimitsSection({
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
+  const { themeAppearance } = useAppearancePreferences();
+  const fallbackHttpColor = themeAppearance === "dark" ? "#60a5fa" : "#2563eb";
+  const providersByInstanceId = new Map(
+    [...selected.values()].flatMap((presentation) =>
+      (presentation.serverConfig?.providers ?? []).map(
+        (provider) => [provider.instanceId, provider] as const,
+      ),
+    ),
+  );
   const gt = useGT();
   return (
     <View className="gap-4">
@@ -718,31 +734,45 @@ export function UsageLimitsSection({
       {quotaSources.map((source) => (
         <LimitsCard key={source.key} className="gap-3 p-4">
           <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
-          {source.quotaAccounts?.map((account) => (
-            <View key={account.id} className="gap-2">
-              <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
-              {account.windows.map((window) => {
-                const remaining = remainingPercent(window);
-                const reset = resetLabels(window, now, m);
-                return (
-                  <View key={window.id} className="gap-1.5">
-                    <View className="flex-row justify-between gap-3">
-                      <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
-                      <Text className="text-sm tabular-nums text-foreground-muted">
-                        {showUsed
-                          ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                          : gt`${{ remaining }}% left`}
-                        {reset ? ` · ${reset.compact}` : ""}
-                      </Text>
+          {source.quotaAccounts?.map((account) => {
+            const linkedProvider = account.providerInstanceId
+              ? providersByInstanceId.get(account.providerInstanceId)
+              : undefined;
+            const kind = linkedProvider ? usageProviderKind(linkedProvider.driver) : null;
+            const accountColor =
+              normalizeProviderAccentColor(linkedProvider?.accentColor) ??
+              (kind ? colors[kind] : fallbackHttpColor);
+            return (
+              <View key={account.id} className="gap-2">
+                <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
+                {account.windows.map((window) => {
+                  const remaining = remainingPercent(window);
+                  const reset = resetLabels(window, now, m);
+                  return (
+                    <View key={window.id} className="gap-1.5">
+                      <View className="flex-row justify-between gap-3">
+                        <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
+                        <Text className="text-sm tabular-nums text-foreground-muted">
+                          {showUsed
+                            ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
+                            : gt`${{ remaining }}% left`}
+                          {reset ? ` · ${reset.compact}` : ""}
+                        </Text>
+                      </View>
+                      <View className="h-2 overflow-hidden rounded-full bg-subtle">
+                        <AccountSegment
+                          remaining={remaining}
+                          color={accountColor}
+                          refillPercent={0}
+                          solid
+                        />
+                      </View>
                     </View>
-                    <View className="h-2 overflow-hidden rounded-full bg-subtle">
-                      <AccountSegment remaining={remaining} refillPercent={0} solid />
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          ))}
+                  );
+                })}
+              </View>
+            );
+          })}
         </LimitsCard>
       ))}
       {pools.map((pool) => {
@@ -861,6 +891,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     ? computePaceTickFraction(elapsedShare(window, now), showUsed)
     : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
+  const colors = useProviderColors();
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
   return (
@@ -926,6 +957,10 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <View className="absolute inset-0 overflow-hidden rounded-full bg-subtle">
                     <AccountSegment
                       remaining={remainingPercent(window)}
+                      color={
+                        normalizeProviderAccentColor(account.accentColor) ??
+                        colors[usageProviderKind(account.driver) ?? "codex"]
+                      }
                       refillPercent={
                         window.resetsAt
                           ? (pool?.members.find((member) => member.account.key === accountKey)
