@@ -8,12 +8,16 @@ import { useAsciiAnimalsSettings } from "./useAsciiAnimalsSettings";
 
 const IOS_WALLPAPER_DARK_BASE_COLOR = "#0B1122";
 const IOS_WALLPAPER_LIGHT_BASE_COLOR = "#E8EEF7";
-const IOS_WALLPAPER_DARK_SCRIM = "rgba(8, 12, 22, 0.24)";
-const IOS_WALLPAPER_LIGHT_SCRIM = "rgba(244, 247, 252, 0.26)";
-const IOS_DRAWER_DARK_TINT = "rgba(10, 16, 30, 0.42)";
-const IOS_DRAWER_LIGHT_TINT = "rgba(235, 240, 248, 0.48)";
+const IOS_WALLPAPER_DARK_SCRIM = "rgba(8, 12, 22, 0.22)";
+const IOS_WALLPAPER_LIGHT_SCRIM = "rgba(244, 247, 252, 0.24)";
+const IOS_CONTENT_DARK_VEIL = "rgba(6, 10, 20, 0.44)";
+const IOS_CONTENT_LIGHT_VEIL = "rgba(244, 247, 252, 0.44)";
+const IOS_INSPECTOR_DARK_VEIL = "rgba(6, 10, 20, 0.34)";
+const IOS_INSPECTOR_LIGHT_VEIL = "rgba(244, 247, 252, 0.34)";
 const IOS_ASCII_AUXILIARY_DARK = "#0A0C11";
 const IOS_ASCII_AUXILIARY_LIGHT = "#E8EEF7";
+
+export type IosWallpaperBackdropTone = "navigation" | "content" | "inspector" | "screen";
 
 /** Android backdrop selector shared by GlassWallpaperBackdrop and unit tests. */
 export function AndroidGlassWallpaperBackdrop() {
@@ -38,7 +42,7 @@ export function AndroidGlassWallpaperBackdrop() {
 }
 
 export function IosGlassWallpaperBackdrop(props?: {
-  readonly surface?: "screen" | "drawer";
+  readonly tone?: IosWallpaperBackdropTone;
   /** Horizontal offset of this split column in window coordinates for continuous wallpaper alignment. */
   readonly backdropOffsetX?: number;
   readonly alignToWindow?: boolean;
@@ -50,7 +54,17 @@ export function IosGlassWallpaperBackdrop(props?: {
   const ascii = useAsciiAnimalsSettings();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isDark = themeAppearance === "dark";
-  const isDrawer = props?.surface === "drawer";
+  const tone = props?.tone ?? "screen";
+  const paneVeil =
+    tone === "content"
+      ? isDark
+        ? IOS_CONTENT_DARK_VEIL
+        : IOS_CONTENT_LIGHT_VEIL
+      : tone === "inspector"
+        ? isDark
+          ? IOS_INSPECTOR_DARK_VEIL
+          : IOS_INSPECTOR_LIGHT_VEIL
+        : null;
 
   if (ascii.isReady && ascii.settings.enabled) {
     if (props?.disableAsciiWebView) {
@@ -65,13 +79,10 @@ export function IosGlassWallpaperBackdrop(props?: {
             },
           ]}
         >
-          {isDrawer ? (
+          {paneVeil ? (
             <View
               pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                { backgroundColor: isDark ? IOS_DRAWER_DARK_TINT : IOS_DRAWER_LIGHT_TINT },
-              ]}
+              style={[StyleSheet.absoluteFill, { backgroundColor: paneVeil }]}
             />
           ) : null}
         </View>
@@ -120,13 +131,10 @@ export function IosGlassWallpaperBackdrop(props?: {
           { backgroundColor: isDark ? IOS_WALLPAPER_DARK_SCRIM : IOS_WALLPAPER_LIGHT_SCRIM },
         ]}
       />
-      {isDrawer ? (
+      {paneVeil ? (
         <View
           pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: isDark ? IOS_DRAWER_DARK_TINT : IOS_DRAWER_LIGHT_TINT },
-          ]}
+          style={[StyleSheet.absoluteFill, { backgroundColor: paneVeil }]}
         />
       ) : null}
     </View>

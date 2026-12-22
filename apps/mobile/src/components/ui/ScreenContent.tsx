@@ -165,22 +165,29 @@ export function ScreenContent({
   const isScreenFocused = useOptionalScreenFocused();
   const isTabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const hostedBackdropScope = useHasHostedGlassBackdropScope();
+  const paneRole = usePaneRole();
   const inSheet = use(BottomSheetContext) || use(RoutedFormSheetContext);
 
   const isDark = themeAppearance === "dark";
+  // iOS detail columns already apply a calm reading veil; add only the delta needed for prose legibility.
+  const iosHasColumnContentVeil = Platform.OS === "ios" && paneRole === "content";
   const canvasVeilColor = isDark
     ? asciiEnabled
-      ? "rgba(8, 13, 24, 0.48)"
-      : "rgba(8, 13, 24, 0.76)"
+      ? "rgba(8, 13, 24, 0.44)"
+      : iosHasColumnContentVeil
+        ? "rgba(6, 10, 20, 0.38)"
+        : "rgba(8, 13, 24, 0.68)"
     : asciiEnabled
-      ? "rgba(244, 247, 252, 0.82)"
-      : "rgba(244, 247, 252, 0.86)";
+      ? "rgba(244, 247, 252, 0.72)"
+      : iosHasColumnContentVeil
+        ? "rgba(244, 247, 252, 0.36)"
+        : "rgba(244, 247, 252, 0.80)";
 
   if (Platform.OS !== "android") {
     if (Platform.OS === "ios" && surface === "canvas" && !inSheet) {
       return (
         <View className="flex-1" onLayout={onLayout}>
-          <ChatPaneVeil veil={canvasVeilColor} isolatedSurface />
+          <ChatPaneVeil veil={canvasVeilColor} isolatedSurface={inSheet} />
           {children}
         </View>
       );
@@ -194,31 +201,40 @@ export function ScreenContent({
     );
   }
 
+  const androidSplitDetailPane =
+    layout.usesSplitView && paneRole === "content" && !inSheet && !hostedBackdropScope;
   const androidSurfaceBackground =
     surface === "canvas"
       ? isDark
         ? asciiEnabled
           ? "rgba(8, 13, 24, 0.48)"
-          : "rgba(8, 13, 24, 0.80)"
+          : "rgba(8, 13, 24, 0.72)"
         : asciiEnabled
           ? "rgba(244, 247, 252, 0.82)"
-          : "rgba(244, 247, 252, 0.86)"
+          : "rgba(244, 247, 252, 0.84)"
       : surface === "drawer"
-        ? isDark
-          ? "rgba(11, 18, 34, 0.56)"
-          : "rgba(235, 240, 248, 0.58)"
-        : "transparent";
+        ? "transparent"
+        : androidSplitDetailPane
+          ? isDark
+            ? "rgba(8, 13, 24, 0.46)"
+            : "rgba(244, 247, 252, 0.46)"
+          : "transparent";
 
   const ownsScope = !fitToContents && !hostedBackdropScope && !inSheet;
   // Deferred scopes mount even inside a pane-wide scope: the composer can only refract a scope
   // that does not contain it.
   const defers = deferBackdropScope && !fitToContents && !inSheet;
-  const usesSoftCanvasVeil = surface === "canvas" && !defers;
-  const marginHorizontal = resolveScreenContentHorizontalInset({
-    insetHorizontal,
-    usesSplitView: layout.usesSplitView,
-    surface,
-  });
+  const usesSoftPaneVeil =
+    (surface === "canvas" ||
+      (androidSplitDetailPane && androidSurfaceBackground !== "transparent")) &&
+    !defers;
+  const marginHorizontal = usesSoftPaneVeil
+    ? 0
+    : resolveScreenContentHorizontalInset({
+        insetHorizontal,
+        usesSplitView: layout.usesSplitView,
+        surface,
+      });
   const content = (
     <View
       collapsable={false}
@@ -228,10 +244,10 @@ export function ScreenContent({
         flexGrow: fitToContents ? 0 : 1,
         flexBasis: fitToContents ? "auto" : 0,
         marginHorizontal,
-        backgroundColor: defers || usesSoftCanvasVeil ? "transparent" : androidSurfaceBackground,
+        backgroundColor: defers || usesSoftPaneVeil ? "transparent" : androidSurfaceBackground,
       }}
     >
-      {usesSoftCanvasVeil ? (
+      {usesSoftPaneVeil ? (
         <ChatPaneVeil veil={androidSurfaceBackground} isolatedSurface={inSheet} />
       ) : null}
       {children}

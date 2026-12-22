@@ -62,7 +62,15 @@ export function NativeColumnContent(props: {
         />
       ) : usesGlassBackdrop ? (
         <IosGlassWallpaperBackdrop
-          surface={props.primary || props.column === "inspector" ? "drawer" : "screen"}
+          tone={
+            props.primary
+              ? "navigation"
+              : props.column === "inspector"
+                ? "inspector"
+                : props.column === "detail" || props.column === "empty-detail"
+                  ? "content"
+                  : "screen"
+          }
           backdropOffsetX={props.backdropOffsetX}
           alignToWindow={props.alignBackdropToWindow}
           disableAsciiWebView={props.disableAsciiWebView}
