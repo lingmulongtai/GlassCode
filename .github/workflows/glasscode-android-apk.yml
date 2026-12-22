@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
             VERSION="${{ github.event.inputs.version_name }}"
           else
-            VERSION="2.4.57"
+            VERSION="2.4.58"
           fi
           VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -205,7 +205,17 @@ jobs:
             src/features/threads/temporaryChat.test.ts \
             src/features/threads/threadMediaGallery.test.ts \
             src/features/threads/new-task-flow-provider.test.tsx \
-            src/features/threads/NewTaskRouteScreen.test.tsx
+            src/features/threads/NewTaskRouteScreen.test.tsx \
+            src/state/pre-send-machine-update.test.ts \
+            src/state/thread-custom-icons.test.ts \
+            src/features/usage/usageVisualHelpers.test.ts \
+            src/features/usage/system-monitor-scrub.test.ts \
+            src/features/github/githubDashboardMetrics.test.ts \
+            src/components/ui/agentPixelMatrixPattern.test.ts \
+            src/components/ui/controlMotion.test.ts \
+            src/components/ui/launchRevealMath.test.ts \
+            src/features/threads/workLogTraceWaterfall.test.ts \
+            src/features/threads/composerPreviewKeyboard.test.ts
 
       - name: Configure Android background push
         if: github.event_name == 'push' || inputs.enable_t3_connect
@@ -412,11 +422,12 @@ jobs:
           **Direct APK download**: download \`${APK_NAME}\` below and install directly on your Android device (Android 13+ recommended for full AGSL real-time edge refraction).
 
           ### What's New in ${TAG}
-          - **Framable-Style Toggleable Device Preview Bezel (Android & iOS)**: Wraps live iOS Simulator and Android Emulator device previews in realistic brushed metallic hardware frames (\`Black Titanium\`, \`Natural Titanium\`, \`Silver\`) with automatic silhouette detection (iPhone Dynamic Island / Notch / Classic, iPad, Android punch-hole phone / tablet), protruding hardware buttons, OLED inner bezel, and 1:1 touch-accurate clipped viewport. Toggle the frame ON/OFF instantly from the 1-tap header button or the \`···\` menu (persisted preference, default ON, zero stream WebView remounts) and switch frame finishes on the fly.
-          - **Full iOS Liquid Glass Edition Parity**: Brings GlassCode to iPhone / iOS at visual and functional parity with Android — featuring a concentric iOS 26+ display-corner curved header slab with OLED-black Dynamic Island blend and configurable bottom corner radius, separated circular native Liquid Glass bar buttons, a full-width native tab bar with Octocat GitHub icon and floating prominent-glass Compose button above the dock, translucent native Liquid Glass cards across Home/GitHub/Usage/System Monitor/Settings/Thread, \`ChatPaneVeil\`, composer effort aura glow, and daily Unsplash / ASCII Animals wallpapers.
-          - **Android Device Menu & PR Artifacts Stability**: Adds the missing \`power\` icon mapping in Android's Device Viewer menu and guards PR artifact HTML \`WebView\` containers from wrapping inside Android \`GlassSurface\` to prevent Vulkan compositor crashes.
+          - **iPad Liquid Glass Edition & Split-View Polish**: Full 4-way iPad support with unified split-pane wallpaper luminance, aligned 3-column inspector headers, iPad split section sidebars for **GitHub**, **Usage**, and **Workflows**, native spring-anchored popovers, redesigned Reasoning effort slider, and touch-friendly next-prompt suggestions with a configurable suggestion model picker.
+          - **Anti-Slop Data Viz, Agent UI & Tactile Motion (Android, iPhone & iPad)**: Upgraded **Usage** daily charts (dotted canvas, gradient + hatched stacks, horizontal touch scrubbing with live KPI readout, animated share bars, and urgency-tinted **Limits** bars with elapsed-time pace ticks), **System Monitor** (curve intersection dots + clamped glass scrub pill), **GitHub Bento** (hero card, real 7d/30d pace delta, interactive 12-month bars, frosted heatmap readout), **Agent Activity** (3×3 pixel-matrix avatars, collapsible tool trace waterfalls, tinted thread status pills), tactile spring pan-scrubbable \`SegmentedControl\`, iOS send-button morph parity, stepped glass skeletons, icon-medallion empty states, and a 3-phase Liquid Glass prism morph + circular iris launch reveal.
+          - **Everyday UX Upgrades & Fixes**: Adds a collapsible **Pinned** section header (preserving the selected thread on iPad), per-thread custom icons (**Emoji / Lucide icons / Photos**) right inside **Rename thread**, a full-screen composer **Camera HUD** (Close, Flash/Torch, \`1×/2×/3×\` zoom, Photo/Video switcher, live timer, Flip camera), high-contrast frosted \`PendingUserInputCard\` option cards with radio/checkbox indicators and inline \`+\` attachment, automatic keyboard dismiss & restore when previewing composer attachments, background auto-send continuation for **Update and send**, and fixes Android bottom-sheet backdrop popping during downward drags.
 
           ### Earlier Releases
+          - **Framable-Style Toggleable Device Preview Bezel & Full iOS Liquid Glass Parity**: Wraps live iOS Simulator and Android Emulator device previews in realistic brushed metallic hardware frames (\`Black Titanium\`, \`Natural Titanium\`, \`Silver\`) with automatic silhouette detection and 1-tap toggle; brings full GlassCode Liquid Glass parity to iOS (curved header slab, split circular native glass buttons, native tab bar with floating Compose button, translucent cards, \`ChatPaneVeil\`, effort-glowing composer, and daily Unsplash / ASCII Animals wallpapers); and adds the Android Device Viewer \`power\` icon plus an Android \`GlassSurface\` WebView Vulkan guard on PR artifacts.
           - **Temporary Chats & WhatsApp-Style Media, Links & Docs Thread Gallery**: Start private cross-PC temporary chats backed by an isolated non-git \`glasscode-temp-chats\` sandbox with seeded memory-isolation rules, a default-collapsed **Temporary Chats** folder, and 1-tap / bulk delete; browse every image, video, document, and link in a thread via **Media, links & docs** with sliding Liquid Glass \`Media / Docs / Links\` tabs, time sections, multi-select source filters (**All / You / Final / Steps / Thinking**), fullscreen lightbox, and **Jump to message**; and fixes an Android Fabric crash when sending a new temporary chat draft.
           - **Restored In-Composer Voice Waveform Bar, Live Transcription & Reliable Unsent Attachment Previews**: Restored the full-width \`VoiceWaveform\` bar, live partial transcription, and clear **Cancel / Finish / Finish & Send** dictation toolbar inside the composer, fixed Android \`ComposerPopoverAnchor\` closing/render-loop edge cases, and stabilized the 72×72 unsent attachment preview strip (\`ComposerAttachmentStrip\`) across Android picker focus changes and cache moves.
           - **Full Liquid Glass Restoration, Rich Project Folder Cards, Chats-Only FAB, Frosted Model Picker & Pre-Send Machine Updates**: Restored refracting \`<GlassSurface>\` cards across all Chats rows and full-card PR/agent/model/subagent/branch/environment metadata inside Project Folders; eliminated opaque navy Android surfaces across \`ThreadAgentsSheet\` and 50+ views; added a dark frosted AGSL blur backdrop to the model picker (\`ThreadSettingsSheet\`); restricted the New Chat FAB to the **Chats** tab; and added pre-send machine update confirmation (**Update and send / Send without updating / Cancel**), a chat header update badge, and 1-tap updates in \`MachinePerformancePopover\`.
