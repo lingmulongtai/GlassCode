@@ -44,6 +44,7 @@ import {
 import {
   Animated as NativeAnimated,
   type ColorValue,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -546,14 +547,60 @@ interface ThreadWorkLogProps {
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
 
+const EMPTY_TRACE_WATERFALL: ReadonlyMap<string, WorkLogTraceWaterfallEntry> = new Map();
+
+function serializeCompletedTraceSpans(activities: ReadonlyArray<ThreadFeedActivity>): string {
+  let serialized = "";
+  for (const row of activities) {
+    if (!row.toolLike) continue;
+    const { startedAt, completedAt } = row.projectedItem.item;
+    if (startedAt === null || completedAt === null) continue;
+    const startMs = DateTime.toEpochMillis(startedAt);
+    const endMs = DateTime.toEpochMillis(completedAt);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue;
+    serialized += `${row.id.length}:${row.id},${startMs},${endMs},${row.status === "failure" ? 1 : 0};`;
+  }
+  return serialized;
+}
+
+function deriveTraceWaterfallFromKey(
+  serialized: string,
+): ReadonlyMap<string, WorkLogTraceWaterfallEntry> {
+  if (serialized.length === 0) return EMPTY_TRACE_WATERFALL;
+  const rows: Parameters<typeof deriveWorkLogTraceWaterfall>[0][number][] = [];
+  let cursor = 0;
+  while (cursor < serialized.length) {
+    const colonIndex = serialized.indexOf(":", cursor);
+    if (colonIndex < 0) break;
+    const idLength = Number(serialized.slice(cursor, colonIndex));
+    const idStart = colonIndex + 1;
+    const idEnd = idStart + idLength;
+    const id = serialized.slice(idStart, idEnd);
+    const semiIndex = serialized.indexOf(";", idEnd + 1);
+    const fieldsEnd = semiIndex < 0 ? serialized.length : semiIndex;
+    const [startRaw, endRaw, failedRaw] = serialized.slice(idEnd + 1, fieldsEnd).split(",");
+    rows.push({
+      id,
+      toolLike: true,
+      status: failedRaw === "1" ? "failure" : "success",
+      projectedItem: {
+        item: {
+          startedAt: DateTime.makeUnsafe(Number(startRaw)),
+          completedAt: DateTime.makeUnsafe(Number(endRaw)),
+        },
+      } as ThreadFeedActivity["projectedItem"],
+    });
+    cursor = semiIndex < 0 ? serialized.length : semiIndex + 1;
+  }
+  return deriveWorkLogTraceWaterfall(rows);
+}
+
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
   const fetchTurnItem = useAtomQueryRunner(orchestrationEnvironment.turnItem, {
     reportFailure: false,
   });
-  const traceWaterfall = useMemo(
-    () => deriveWorkLogTraceWaterfall(props.activities),
-    [props.activities],
-  );
+  const traceSpansKey = serializeCompletedTraceSpans(props.activities);
+  const traceWaterfall = useMemo(() => deriveTraceWaterfallFromKey(traceSpansKey), [traceSpansKey]);
   const handleCopyRow = (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => {
     props.onCopyRow({
       ...request,
@@ -1468,6 +1515,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 <AgentPixelMatrix
                   seed={row.id}
                   active
+                  animate={Platform.OS !== "android"}
                   tone="working"
                   size={18}
                   themeAppearance={props.themeAppearance}
@@ -1886,6 +1934,7 @@ export function ThreadWorkGroupToggle(props: {
                     <AgentPixelMatrix
                       seed={props.streamingThoughtItemId ?? props.summary}
                       active
+                      animate={Platform.OS !== "android"}
                       tone="working"
                       size={18}
                       themeAppearance={props.themeAppearance}
@@ -1977,7 +2026,13 @@ export function ThreadThinkingRow(props: {
       {driver === undefined ? (
         <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
           <WorkLogIconSlot>
-            <AgentPixelMatrix seed={thinkingSeed} active tone="working" size={18} />
+            <AgentPixelMatrix
+              seed={thinkingSeed}
+              active
+              animate={Platform.OS !== "android"}
+              tone="working"
+              size={18}
+            />
           </WorkLogIconSlot>
           <ShimmeringWorkContent
             icon={props.waitingOnSubagents ? "robot" : "brain"}

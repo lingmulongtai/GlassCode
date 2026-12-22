@@ -2013,7 +2013,6 @@ function ThreadDetailBody(
                   environmentId: props.environmentId,
                   threadId: props.selectedThread.id,
                   threadTitle: props.selectedThread.title,
-                  ...(followUp !== undefined ? { followUp } : {}),
                 },
             resolve: messages,
           });

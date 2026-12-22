@@ -7,6 +7,7 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withDelay,
   withRepeat,
   withTiming,
   type SharedValue,
@@ -15,23 +16,31 @@ import Animated, {
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { SKELETON_SHIMMER_CYCLE_MS, computeSkeletonShimmerOpacity } from "./controlMotion";
 
+const SKELETON_SHIMMER_MAX_CYCLES = 4;
+const SKELETON_SHIMMER_SETTLE_MS = 320;
+
 export interface SkeletonShimmerClock {
   readonly cycle: SharedValue<number> | null;
+  readonly amplitude?: SharedValue<number> | null;
   readonly reduceMotion: boolean;
 }
 
 export function useSkeletonShimmer(): SkeletonShimmerClock {
   const reduceMotion = Boolean(useReducedMotion());
   const cycle = useSharedValue(0);
+  const amplitude = useSharedValue(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives one shared UI-thread opacity wave per mounted skeleton group
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a bounded UI-thread opacity wave per mounted skeleton group and settles to static opacity
   useEffect(() => {
     if (reduceMotion) {
       cancelAnimation(cycle);
+      cancelAnimation(amplitude);
       cycle.set(0);
+      amplitude.set(0);
       return;
     }
     cycle.set(0);
+    amplitude.set(1);
     cycle.set(
       withRepeat(
         withTiming(1, {
@@ -39,16 +48,27 @@ export function useSkeletonShimmer(): SkeletonShimmerClock {
           easing: Easing.linear,
           reduceMotion: ReduceMotion.System,
         }),
-        -1,
+        SKELETON_SHIMMER_MAX_CYCLES,
         false,
+      ),
+    );
+    amplitude.set(
+      withDelay(
+        SKELETON_SHIMMER_CYCLE_MS * SKELETON_SHIMMER_MAX_CYCLES,
+        withTiming(0, {
+          duration: SKELETON_SHIMMER_SETTLE_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        }),
       ),
     );
     return () => {
       cancelAnimation(cycle);
+      cancelAnimation(amplitude);
     };
-  }, [cycle, reduceMotion]);
+  }, [amplitude, cycle, reduceMotion]);
 
-  return { cycle, reduceMotion };
+  return { cycle, amplitude, reduceMotion };
 }
 
 function useSkeletonBarColor(strong = false): string {
@@ -77,10 +97,17 @@ export function SkeletonBar({
   readonly phase?: number;
 }) {
   const backgroundColor = useSkeletonBarColor(strong);
-  const { cycle, reduceMotion } = shimmer;
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: cycle ? computeSkeletonShimmerOpacity(cycle.value, phase, reduceMotion) : 1,
-  }));
+  const { cycle, amplitude, reduceMotion } = shimmer;
+  const animatedStyle = useAnimatedStyle(() => {
+    if (!cycle || reduceMotion) {
+      return { opacity: 1 };
+    }
+    const waveOpacity = computeSkeletonShimmerOpacity(cycle.value, phase, reduceMotion);
+    const weight = amplitude ? amplitude.value : 1;
+    return {
+      opacity: 1 - weight * (1 - waveOpacity),
+    };
+  });
   return (
     <Animated.View
       className={className}

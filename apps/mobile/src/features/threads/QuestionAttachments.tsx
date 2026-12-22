@@ -13,10 +13,14 @@ import {
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { View, type TextInputInstance } from "react-native";
+import { Keyboard, Platform, View, type TextInputInstance } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
+import {
+  composerPreviewKeyboardRestoreDelayMs,
+  createComposerPreviewKeyboardController,
+} from "./composerPreviewKeyboard";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useNavigation } from "@react-navigation/native";
@@ -66,24 +70,44 @@ export function QuestionAttachments(props: {
   const configs = useServerConfigs();
   const drafts = useAtomValue(composerDraftsAtom);
   const focusedRef = useRef(false);
-  const restoreFocusAfterPreviewRef = useRef(false);
-  const restoreFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [previewKeyboard] = useState(() =>
+    createComposerPreviewKeyboardController({
+      restoreDelayMs: composerPreviewKeyboardRestoreDelayMs(Platform.OS),
+    }),
+  );
+  const canRestorePreviewKeyboardRef = useRef<() => boolean>(() => false);
   const onInputFocusChange = props.onInputFocusChange;
   // The caller keys this component by request and question, so unmounting ends any open
   // picker's scope.
   const pickerScope = useRef<{ active: boolean }>({ active: false });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a scope that native picker and paste callbacks check, and closes it on unmount
+  const key = selectedThread
+    ? questionAttachmentDraftKey(
+        selectedThread.environmentId,
+        selectedThread.id,
+        props.requestId,
+        props.question.id,
+      )
+    : null;
+  const previewContextKey = key ?? "";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps preview keyboard restore guards and question context synced with the latest render
+  useLayoutEffect(() => {
+    previewKeyboard.syncContextKey(previewContextKey);
+    canRestorePreviewKeyboardRef.current = () =>
+      pickerScope.current.active &&
+      navigation.isFocused() &&
+      !props.disabled &&
+      props.question.allowCustomAnswer !== false;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a scope that native picker and paste callbacks check, and disposes preview keyboard restore timers on unmount
   useEffect(() => {
     const scope = { active: true };
     pickerScope.current = scope;
+    previewKeyboard.mount();
     return () => {
       scope.active = false;
-      if (restoreFocusTimerRef.current !== null) {
-        clearTimeout(restoreFocusTimerRef.current);
-        restoreFocusTimerRef.current = null;
-      }
+      previewKeyboard.dispose();
     };
-  }, []);
+  }, [previewKeyboard]);
   // Unmounted inputs never emit onBlur; explicitly release keyboard ownership.
   const releaseFocus = useEffectEvent(() => {
     if (focusedRef.current) onInputFocusChange?.(false);
@@ -151,14 +175,6 @@ export function QuestionAttachments(props: {
       )
       .finally(preparation.finish);
   });
-  const key = selectedThread
-    ? questionAttachmentDraftKey(
-        selectedThread.environmentId,
-        selectedThread.id,
-        props.requestId,
-        props.question.id,
-      )
-    : null;
   const preparingAttachments = usePreparingComposerAttachments(key);
   if (!selectedThread || !key || props.question.allowCustomAnswer === false) return null;
   const { environmentId, id: threadId } = selectedThread;
@@ -184,44 +200,39 @@ export function QuestionAttachments(props: {
       Dialog.alert(gt`Could not attach file`, errorDisplayMessage(error, m) ?? gt`Try again.`);
     }
   };
-  const clearRestoreFocusTimer = () => {
-    if (restoreFocusTimerRef.current !== null) {
-      clearTimeout(restoreFocusTimerRef.current);
-      restoreFocusTimerRef.current = null;
-    }
+  const dismissQuestionKeyboard = () => {
+    inputRef.current?.blur();
+    void KeyboardController.dismiss();
+    Keyboard.dismiss();
   };
   const openFilePreview = (source: FilePreviewSource) => {
-    clearRestoreFocusTimer();
-    if (previewFile === null && previewVideo === null) {
-      restoreFocusAfterPreviewRef.current = focusedRef.current;
-    }
-    void KeyboardController.dismiss();
-    inputRef.current?.blur();
+    previewKeyboard.openPreview({
+      contextKey: key,
+      isEditorFocused: focusedRef.current || inputRef.current?.isFocused() === true,
+      isKeyboardVisible: KeyboardController.isVisible(),
+      dismissKeyboard: dismissQuestionKeyboard,
+    });
     setPreviewVideo(null);
     setPreviewFile(source);
   };
   const openVideoPreview = (attachment: DraftComposerFileAttachment, sourceIdentifier: string) => {
-    clearRestoreFocusTimer();
-    if (previewFile === null && previewVideo === null) {
-      restoreFocusAfterPreviewRef.current = focusedRef.current;
-    }
-    void KeyboardController.dismiss();
-    inputRef.current?.blur();
+    previewKeyboard.openPreview({
+      contextKey: key,
+      isEditorFocused: focusedRef.current || inputRef.current?.isFocused() === true,
+      isKeyboardVisible: KeyboardController.isVisible(),
+      dismissKeyboard: dismissQuestionKeyboard,
+    });
     setPreviewFile(null);
     setPreviewVideo({ type: "local", attachment, sourceIdentifier });
   };
   const closePreview = () => {
     setPreviewFile(null);
     setPreviewVideo(null);
-    if (!restoreFocusAfterPreviewRef.current) return;
-    restoreFocusAfterPreviewRef.current = false;
-    clearRestoreFocusTimer();
-    restoreFocusTimerRef.current = setTimeout(() => {
-      restoreFocusTimerRef.current = null;
-      if (pickerScope.current.active && navigation.isFocused()) {
-        inputRef.current?.focus();
-      }
-    }, 100);
+    previewKeyboard.closePreview({
+      contextKey: key,
+      canRestore: () => canRestorePreviewKeyboardRef.current(),
+      focusEditor: () => inputRef.current?.focus(),
+    });
   };
   return (
     <View className="gap-2">
@@ -237,7 +248,9 @@ export function QuestionAttachments(props: {
         }}
         onPressPreview={openFilePreview}
         onPressVideo={openVideoPreview}
-        onPressDocument={(attachment) =>
+        onPressDocument={(attachment) => {
+          previewKeyboard.cancelPendingRestore();
+          dismissQuestionKeyboard();
           navigation.navigate("ThreadAttachment", {
             environmentId: String(environmentId),
             threadId: String(threadId),
@@ -246,8 +259,8 @@ export function QuestionAttachments(props: {
             mimeType: attachment.mimeType,
             sizeBytes: String(attachment.sizeBytes),
             draftKey: key,
-          })
-        }
+          });
+        }}
       />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
@@ -275,6 +288,7 @@ export function QuestionAttachments(props: {
             }}
             onFocus={() => {
               focusedRef.current = true;
+              previewKeyboard.cancelPendingRestore();
               onInputFocusChange?.(true);
             }}
             onBlur={() => {

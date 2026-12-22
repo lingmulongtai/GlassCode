@@ -74,7 +74,7 @@ import {
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import type { VoiceSendDraftResult } from "../voice-input/voiceInputSession";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
-import { useProjectClone } from "../../state/projectClones";
+import { environmentProjectCloneListAtom, useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -676,6 +676,20 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
+  const setupBlockReason =
+    isIncomingShareReady && !isImportingShare
+      ? cloneBlocksStart
+        ? gt`Wait for the project clone to finish.`
+        : flow.submitting
+          ? gt`Starting the thread…`
+          : flow.togglingTemporaryChat
+            ? gt`Setting up temporary chat…`
+            : flow.workspaceMode === "worktree" &&
+                (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
+              ? gt`Choose a base branch before creating a worktree.`
+              : null
+      : gt`Wait for shared content to finish importing.`;
+
   async function handleStart(): Promise<import("@t3tools/contracts").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
@@ -1002,10 +1016,44 @@ export function NewTaskDraftScreen(props: {
   function prepareBackgroundSend(): (() => Promise<PreSendBackgroundDispatchResult>) | null {
     const project = flow.selectedProject;
     const draftKey = flow.draftKey;
-    if (!project || !draftKey) {
+    if (
+      !project ||
+      !draftKey ||
+      cloneBlocksStart ||
+      !isIncomingShareReady ||
+      isImportingShare ||
+      isComposerInteractionLocked ||
+      setupBlockReason !== null
+    ) {
+      return null;
+    }
+    if (
+      environmentConnected &&
+      !readEnvironmentScope(project.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return null;
+    }
+    if (
+      appAtomRegistry.get(composerContextImportsAtom)[draftKey] ||
+      hasPreparingComposerAttachments(draftKey)
+    ) {
       return null;
     }
     const capturedDraft = getComposerDraftSnapshot(draftKey);
+    if (
+      capturedDraft.project !== undefined &&
+      (capturedDraft.project.environmentId !== project.environmentId ||
+        capturedDraft.project.projectId !== project.id)
+    ) {
+      return null;
+    }
+    const workspaceSelection = flow.resolveWorkspaceSelection(capturedDraft.workspaceSelection);
+    if (
+      workspaceSelection.mode === "worktree" &&
+      (!flow.isGitRepoKnown || (flow.isGitRepo && !workspaceSelection.branch))
+    ) {
+      return null;
+    }
     const immediateTemplate = flow.buildPendingTaskMessage(makeTurnCommandMetadata(), {
       currentCheckoutBranch: flow.currentCheckoutBranchName,
       draftOverride: capturedDraft,
@@ -1025,6 +1073,7 @@ export function NewTaskDraftScreen(props: {
     }
     const capturedRuntimeMode = immediateTemplate.runtimeMode;
     const capturedWorkspaceCwd = flow.workspaceCwd;
+    const capturedIsGitRepo = flow.isGitRepo;
     const capturedLinkedEnvironments = new Map(flow.linkedEnvironments);
     const capturedEnvironmentLabels = new Map(
       flow.environments.map((environment) => [
@@ -1040,6 +1089,24 @@ export function NewTaskDraftScreen(props: {
     const environmentLabel = selectedEnvironmentLabel;
 
     return async (): Promise<PreSendBackgroundDispatchResult> => {
+      if (
+        flowKey !== undefined &&
+        appAtomRegistry.get(incomingShareImports.inFlightAtom(flowKey))
+      ) {
+        return {
+          ok: false,
+          reason: resolveMessage(msg`Wait for shared content to finish importing.`),
+        };
+      }
+      const activeClone = appAtomRegistry
+        .get(environmentProjectCloneListAtom(project.environmentId))
+        .find((clone) => clone.projectId === project.id);
+      if (activeClone !== undefined && activeClone.phase !== "done") {
+        return {
+          ok: false,
+          reason: resolveMessage(msg`Wait for the project clone to finish.`),
+        };
+      }
       if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) {
         return { ok: false, reason: resolveMessage(msg("Finishing context import…")) };
       }
@@ -1047,6 +1114,23 @@ export function NewTaskDraftScreen(props: {
         return { ok: false, reason: resolveMessage(msg("Preparing attachments…")) };
       }
       const liveDraft = getComposerDraftSnapshot(draftKey);
+      if (
+        liveDraft.project !== undefined &&
+        (liveDraft.project.environmentId !== project.environmentId ||
+          liveDraft.project.projectId !== project.id)
+      ) {
+        return { ok: false, reason: resolveMessage(msg`Could not send the message.`) };
+      }
+      if (
+        immediateCreation?.workspaceMode === "worktree" &&
+        capturedIsGitRepo &&
+        !immediateCreation.branch
+      ) {
+        return {
+          ok: false,
+          reason: resolveMessage(msg`Choose a base branch before creating a worktree.`),
+        };
+      }
       const initialMessageText = trimMessageText(liveDraft.text);
       if (initialMessageText.length === 0 && liveDraft.attachments.length === 0) {
         return { ok: false, reason: resolveMessage(msg("Nothing to send.")) };
@@ -1200,19 +1284,6 @@ export function NewTaskDraftScreen(props: {
   // an empty loading surface here flashes between two already-cached threads.
   if (!selectedProject) return null;
 
-  const setupBlockReason =
-    isIncomingShareReady && !isImportingShare
-      ? cloneBlocksStart
-        ? gt`Wait for the project clone to finish.`
-        : flow.submitting
-          ? gt`Starting the thread…`
-          : flow.togglingTemporaryChat
-            ? gt`Setting up temporary chat…`
-            : flow.workspaceMode === "worktree" &&
-                (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
-              ? gt`Choose a base branch before creating a worktree.`
-              : null
-      : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
     if (isComposerInteractionLocked) {
       return;

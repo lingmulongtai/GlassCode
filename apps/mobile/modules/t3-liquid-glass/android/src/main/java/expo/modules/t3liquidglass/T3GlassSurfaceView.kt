@@ -813,6 +813,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   private var wallpaperConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   private var contentConsumer: T3GlassBackdropRegistry.Slot.ConsumerRegistration? = null
   private var lastSyncedConsumerVisible: Boolean = false
+  private var cachedHasHeaderSurfaceAncestor: Boolean = false
+  private var hasHeaderSurfaceAncestorCached: Boolean = false
 
   private fun cancelPendingOutputLayerPromotion() {
     if (!outputLayerPromotePending) return
@@ -894,7 +896,7 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     }
   }
 
-  private fun hasHeaderSurfaceAncestor(): Boolean {
+  private fun computeHasHeaderSurfaceAncestor(): Boolean {
     var current = parent
     while (current != null) {
       if (current is T3GlassSurfaceView && current.tuningGroup == GlassSurfaceGroup.HEADER) {
@@ -905,6 +907,16 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     return false
   }
 
+  private fun hasHeaderSurfaceAncestor(): Boolean {
+    if (!hasHeaderSurfaceAncestorCached) {
+      cachedHasHeaderSurfaceAncestor = computeHasHeaderSurfaceAncestor()
+      if (isAttachedToWindow) {
+        hasHeaderSurfaceAncestorCached = true
+      }
+    }
+    return cachedHasHeaderSurfaceAncestor
+  }
+
   private fun shouldPreferCoveringNestedScope(): Boolean =
     shouldPreferCoveringNestedScope(
       tuningGroup = tuningGroup,
@@ -912,19 +924,33 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
     )
 
   private fun syncBackdropScopePreferenceTree() {
-    contentConsumer?.setPreferCoveringNestedScope(shouldPreferCoveringNestedScope())
-    syncChildBackdropScopePreferences(this)
+    val selfHasHeaderAncestor = hasHeaderSurfaceAncestor()
+    contentConsumer?.setPreferCoveringNestedScope(
+      shouldPreferCoveringNestedScope(
+        tuningGroup = tuningGroup,
+        hasHeaderSurfaceAncestor = selfHasHeaderAncestor,
+      ),
+    )
+    syncChildBackdropScopePreferences(
+      group = this,
+      hasHeaderAncestor = tuningGroup == GlassSurfaceGroup.HEADER || selfHasHeaderAncestor,
+    )
   }
 
-  private fun syncChildBackdropScopePreferences(group: ViewGroup) {
+  private fun syncChildBackdropScopePreferences(group: ViewGroup, hasHeaderAncestor: Boolean) {
     for (i in 0 until group.childCount) {
       val child = group.getChildAt(i) ?: continue
       if (child is T3GlassSurfaceView) {
+        child.cachedHasHeaderSurfaceAncestor = hasHeaderAncestor
+        child.hasHeaderSurfaceAncestorCached = child.isAttachedToWindow
         child.contentConsumer?.setPreferCoveringNestedScope(child.shouldPreferCoveringNestedScope())
         child.markVisualDirty()
-      }
-      if (child is ViewGroup) {
-        syncChildBackdropScopePreferences(child)
+        syncChildBackdropScopePreferences(
+          group = child,
+          hasHeaderAncestor = hasHeaderAncestor || child.tuningGroup == GlassSurfaceGroup.HEADER,
+        )
+      } else if (child is ViewGroup) {
+        syncChildBackdropScopePreferences(child, hasHeaderAncestor)
       }
     }
   }
@@ -1177,6 +1203,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    cachedHasHeaderSurfaceAncestor = computeHasHeaderSurfaceAncestor()
+    hasHeaderSurfaceAncestorCached = true
     styleBorderRadiusDirty = true
     lastDrawnTransformKey = null
     lastDrawnWindowBounds = GlassIntRect()
@@ -1214,6 +1242,8 @@ class T3GlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(co
   override fun onDetachedFromWindow() {
     T3GlassBackdropRegistry.clearActiveHeader(this)
     unregisterPreDrawListener()
+    cachedHasHeaderSurfaceAncestor = false
+    hasHeaderSurfaceAncestorCached = false
     lastDrawnTransformKey = null
     lastDrawnWindowBounds = GlassIntRect()
     lastDrawnAlphaQuantized = -1

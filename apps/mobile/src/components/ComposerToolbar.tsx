@@ -71,7 +71,7 @@ export function ComposerInlineControl(props: {
   /** Android: expansion progress (0..1) revealing the label from the moving edge without FadeIn pop. */
   readonly revealProgress?: SharedValue<number>;
   readonly maxWidth?: ViewStyle["maxWidth"];
-  readonly onPress?: () => void;
+  readonly onPress?: PressableProps["onPress"];
   readonly selected?: boolean;
   readonly static?: boolean;
   readonly chevronDirection?: "down" | "right";
@@ -384,7 +384,7 @@ export function ComposerActionButton(props: {
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
   readonly icon: ComponentProps<typeof SymbolView>["name"];
-  readonly onPress: () => void;
+  readonly onPress: PressableProps["onPress"];
   readonly variant?: "primary" | "danger";
   // Menu injects onLongPress on Android and onTouchStart/onPress on iOS.
   readonly onLongPress?: PressableProps["onLongPress"];
@@ -579,13 +579,13 @@ export function ComposerActionButton(props: {
       className="size-[44px] shrink-0 items-center justify-center"
       style={props.size === "large" ? { width: 62 } : undefined}
       disabled={props.disabled}
-      onPress={() => {
+      onPress={(event) => {
         if (!props.disabled) {
           void Haptics.impactAsync(
             isDanger ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light,
           ).catch(() => undefined);
         }
-        props.onPress();
+        props.onPress?.(event);
       }}
       onPressIn={() => {
         if (!reducedMotion && !props.disabled) {
@@ -659,7 +659,7 @@ export function ComposerToolbarButton(props: {
   readonly disabled?: boolean;
   readonly maxWidth?: number;
   readonly minWidth?: number;
-  readonly onPress?: () => void;
+  readonly onPress?: PressableProps["onPress"];
   readonly showChevron?: boolean;
   readonly textTransform?: "none" | "uppercase";
   readonly variant?: "default" | "primary" | "danger";

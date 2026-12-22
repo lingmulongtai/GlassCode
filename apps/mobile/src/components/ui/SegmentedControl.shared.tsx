@@ -136,6 +136,10 @@ export function SegmentedControl<Value extends string | number>(
     readonly widths: Readonly<Record<number, number>>;
   }>({ key: optionsKey, widths: {} });
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
+  const [scrubCommit, setScrubCommit] = useState<{
+    readonly tick: number;
+    readonly index: number;
+  } | null>(null);
   const { width } = layout;
   const innerWidth = Math.max(0, width - SEGMENTED_CONTROL_TRACK_PADDING * 2);
   const reduceMotion = Boolean(useReducedMotion());
@@ -158,17 +162,26 @@ export function SegmentedControl<Value extends string | number>(
   const dragPosition = useSharedValue<number | null>(null);
   const lastScrubIndex = useSharedValue(-1);
   const previousSelectedIndexRef = useRef(selectedIndex);
+  const handledScrubCommitTickRef = useRef(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread critically-damped thumb spring when selection changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread critically-damped thumb spring when selection changes or a parent rejects a scrubbed value
   useEffect(() => {
     if (selectedIndex < 0) return;
-    if (previousSelectedIndexRef.current === selectedIndex) return;
+    const selectionChanged = previousSelectedIndexRef.current !== selectedIndex;
+    const rejectedScrub =
+      scrubCommit !== null &&
+      scrubCommit.tick !== handledScrubCommitTickRef.current &&
+      scrubCommit.index !== selectedIndex;
+    if (scrubCommit !== null) {
+      handledScrubCommitTickRef.current = scrubCommit.tick;
+    }
+    if (!selectionChanged && !rejectedScrub) return;
     previousSelectedIndexRef.current = selectedIndex;
     if (dragPosition.get() !== null) return;
     animatedIndex.set(
       reduceMotion ? selectedIndex : withSpring(selectedIndex, THUMB_SPRING_CONFIG),
     );
-  }, [animatedIndex, dragPosition, reduceMotion, selectedIndex]);
+  }, [animatedIndex, dragPosition, reduceMotion, scrubCommit, selectedIndex]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active thumb spring animation on unmount
   useEffect(
@@ -209,6 +222,7 @@ export function SegmentedControl<Value extends string | number>(
 
   const handleScrubCommit = (index: number) => {
     setScrubIndex(null);
+    setScrubCommit((current) => ({ tick: (current?.tick ?? 0) + 1, index }));
     const option = props.options[index];
     if (option && option.value !== props.selected) {
       props.onSelect(option.value);

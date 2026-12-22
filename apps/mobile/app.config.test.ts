@@ -150,7 +150,7 @@ it("avoids duplicate light/dark Android splash cache writes on cold prebuild", a
       },
     ] => Array.isArray(entry) && entry[0] === "expo-splash-screen",
   );
-  expect(splashPlugin?.[1]?.dark?.backgroundColor).toBe("#080d18");
+  expect(splashPlugin?.[1]?.dark?.backgroundColor).toBe("#060a14");
   expect(splashPlugin?.[1]?.android?.image).toBe("./assets/android-splash-icon-prod.png");
   expect(splashPlugin?.[1]?.android?.dark?.image).toBeUndefined();
 });

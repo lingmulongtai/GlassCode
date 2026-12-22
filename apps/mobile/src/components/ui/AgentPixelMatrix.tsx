@@ -8,6 +8,7 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withDelay,
   withRepeat,
   withTiming,
 } from "react-native-reanimated";
@@ -28,6 +29,7 @@ export type { AgentPixelMatrixTone } from "./agentPixelMatrixPattern";
 export interface AgentPixelMatrixProps {
   readonly seed: string;
   readonly active?: boolean;
+  readonly animate?: boolean;
   readonly tone?: AgentPixelMatrixTone;
   readonly size?: number;
   readonly themeAppearance?: "light" | "dark";
@@ -109,6 +111,8 @@ const LIGHT_PALETTES: Readonly<Record<AgentPixelMatrixTone, TonePalette>> = {
 
 const TWO_PI = Math.PI * 2;
 const OPACITY_RANGE = AGENT_PIXEL_TWINKLE_MAX_OPACITY - AGENT_PIXEL_TWINKLE_MIN_OPACITY;
+const AGENT_PIXEL_TWINKLE_MAX_CYCLES = 4;
+const AGENT_PIXEL_TWINKLE_SETTLE_MS = 280;
 const ROWS = [0, 1, 2] as const;
 
 interface GridGeometry {
@@ -156,16 +160,18 @@ function StaticPixelGrid(props: {
 
 function TwinklePixelDot(props: {
   readonly phase: SharedValue<number>;
+  readonly amplitude: SharedValue<number>;
   readonly diagonalOffset: number;
   readonly dotSize: number;
   readonly dotRadius: number;
   readonly color: string;
 }) {
-  const { phase, diagonalOffset } = props;
+  const { phase, amplitude, diagonalOffset } = props;
   const animatedStyle = useAnimatedStyle(() => {
     const wave = 0.5 + 0.5 * Math.cos(TWO_PI * (phase.value - diagonalOffset));
+    const waveOpacity = AGENT_PIXEL_TWINKLE_MIN_OPACITY + OPACITY_RANGE * wave;
     return {
-      opacity: AGENT_PIXEL_TWINKLE_MIN_OPACITY + OPACITY_RANGE * wave,
+      opacity: 1 - amplitude.value * (1 - waveOpacity),
     };
   });
   return (
@@ -190,10 +196,12 @@ function AnimatedPixelGrid(props: {
 }) {
   const { cells, geometry, palette } = props;
   const phase = useSharedValue(0);
+  const amplitude = useSharedValue(1);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a single shared diagonal twinkle loop only while this agent matrix is active and visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a bounded diagonal twinkle burst while active and settles calmly at static opacity
   useEffect(() => {
     phase.set(0);
+    amplitude.set(1);
     phase.set(
       withRepeat(
         withTiming(1, {
@@ -201,22 +209,35 @@ function AnimatedPixelGrid(props: {
           easing: Easing.linear,
           reduceMotion: ReduceMotion.System,
         }),
-        -1,
+        AGENT_PIXEL_TWINKLE_MAX_CYCLES,
         false,
+      ),
+    );
+    amplitude.set(
+      withDelay(
+        AGENT_PIXEL_TWINKLE_DURATION_MS * AGENT_PIXEL_TWINKLE_MAX_CYCLES,
+        withTiming(0, {
+          duration: AGENT_PIXEL_TWINKLE_SETTLE_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        }),
       ),
     );
     return () => {
       cancelAnimation(phase);
+      cancelAnimation(amplitude);
       phase.set(0);
+      amplitude.set(0);
     };
-  }, [phase]);
+  }, [amplitude, phase]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures the twinkle animation cancels synchronously on unmount
   useLayoutEffect(
     () => () => {
       cancelAnimation(phase);
+      cancelAnimation(amplitude);
     },
-    [phase],
+    [amplitude, phase],
   );
 
   return (
@@ -228,6 +249,7 @@ function AnimatedPixelGrid(props: {
               <TwinklePixelDot
                 key={cell.key}
                 phase={phase}
+                amplitude={amplitude}
                 diagonalOffset={cell.diagonal / 5}
                 dotSize={geometry.dotSize}
                 dotRadius={geometry.dotRadius}
@@ -259,7 +281,7 @@ export const AgentPixelMatrix = memo(function AgentPixelMatrix(props: AgentPixel
   const resolvedAppearance = props.themeAppearance ?? colorScheme;
   const reducedMotion = Boolean(useReducedMotion());
   const visible = useActivityPillVisible();
-  const shouldAnimate = active && visible && !reducedMotion;
+  const shouldAnimate = active && props.animate !== false && visible && !reducedMotion;
 
   const pattern = useMemo(() => deriveAgentPixelMatrix(props.seed), [props.seed]);
   const geometry = useMemo(() => deriveGridGeometry(size), [size]);
@@ -287,7 +309,12 @@ export const AgentPixelMatrix = memo(function AgentPixelMatrix(props: AgentPixel
       ]}
     >
       {shouldAnimate ? (
-        <AnimatedPixelGrid cells={pattern.cells} geometry={geometry} palette={palette} />
+        <AnimatedPixelGrid
+          key={`${props.seed}:${tone}`}
+          cells={pattern.cells}
+          geometry={geometry}
+          palette={palette}
+        />
       ) : (
         <StaticPixelGrid cells={pattern.cells} geometry={geometry} palette={palette} />
       )}

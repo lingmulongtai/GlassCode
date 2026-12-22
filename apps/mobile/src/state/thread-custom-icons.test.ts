@@ -1,5 +1,5 @@
 import { AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   computeCenterSquareCrop,
@@ -294,5 +294,74 @@ describe("createThreadCustomIconsStore", () => {
 
     await store.setIcon("env:d", null);
     expect(mem.deleted).toEqual([sharedUri, uniqueUri]);
+  });
+
+  it("does not mark loaded on transient read errors, allows retry, and refuses to wipe saved icons", async () => {
+    const doc = "file:///data/app/Documents";
+    const persisted = JSON.stringify({
+      "env:existing": { kind: "emoji", emoji: "🔥", color: "orange" },
+    });
+    let json: string | null = persisted;
+    let shouldFailRead = true;
+    let readAttempts = 0;
+    const writes: string[] = [];
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      const storage: ThreadCustomIconsStorage = {
+        readJson: async () => {
+          readAttempts += 1;
+          if (shouldFailRead) {
+            throw new Error("transient EIO");
+          }
+          return json;
+        },
+        writeJson: async (next) => {
+          json = next;
+          writes.push(next);
+        },
+        getDocumentDirectoryUri: async () => doc,
+        deleteFile: async () => {},
+      };
+
+      const store = createThreadCustomIconsStore(AtomRegistry.make(), storage);
+
+      // First hydration attempt fails transiently; loaded must remain false.
+      await store.ensureLoaded();
+      expect(readAttempts).toBe(1);
+      expect(store.getIcon("env:existing")).toBeNull();
+
+      // A write while reads still fail must reject without writing and roll back the optimistic icon.
+      await expect(store.setIcon("env:new", { kind: "emoji", emoji: "✨" })).rejects.toThrow(
+        "transient EIO",
+      );
+      expect(readAttempts).toBe(2);
+      expect(writes).toEqual([]);
+      expect(json).toBe(persisted);
+      expect(store.getIcon("env:new")).toBeNull();
+
+      // Once I/O recovers, retry succeeds and preserves persisted icons.
+      shouldFailRead = false;
+      await store.ensureLoaded();
+      expect(readAttempts).toBe(3);
+      expect(store.getIcon("env:existing")).toEqual({
+        kind: "emoji",
+        emoji: "🔥",
+        color: "orange",
+      });
+
+      // Subsequent ensureLoaded uses the loaded cache without re-reading disk.
+      await store.ensureLoaded();
+      expect(readAttempts).toBe(3);
+
+      // Saving a new icon merges cleanly with the hydrated disk icons.
+      await store.setIcon("env:new", { kind: "emoji", emoji: "✨" });
+      expect(parseThreadCustomIconsJson(json)).toEqual({
+        "env:existing": { kind: "emoji", emoji: "🔥", color: "orange" },
+        "env:new": { kind: "emoji", emoji: "✨" },
+      });
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

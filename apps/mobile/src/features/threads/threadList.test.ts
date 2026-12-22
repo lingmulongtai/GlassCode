@@ -1749,11 +1749,36 @@ describe("collapsible Pinned section header", () => {
       threads,
       pinnedCollapsed: true,
       useFolders: true,
-      selectedThreadKey: `${environmentId}:p1`,
+      selectedThreadKey: null,
     });
     expect(summarize(collapsed.rows)).toEqual([
       "pinned-header:2:collapsed:attention",
       "folder:alpha",
+      "thread:a1",
+    ]);
+
+    const collapsedWithSelectedPinned = buildRows({
+      threads,
+      pinnedCollapsed: true,
+      useFolders: true,
+      selectedThreadKey: `${environmentId}:p1`,
+    });
+    expect(summarize(collapsedWithSelectedPinned.rows)).toEqual([
+      "pinned-header:2:collapsed:attention",
+      "thread:p1",
+      "folder:alpha",
+      "thread:a1",
+    ]);
+
+    const collapsedFlatWithSelectedPinned = buildRows({
+      threads,
+      pinnedCollapsed: true,
+      useFolders: false,
+      selectedThreadKey: `${environmentId}:p2`,
+    });
+    expect(summarize(collapsedFlatWithSelectedPinned.rows)).toEqual([
+      "pinned-header:2:collapsed:attention",
+      "thread:p2",
       "thread:a1",
     ]);
 

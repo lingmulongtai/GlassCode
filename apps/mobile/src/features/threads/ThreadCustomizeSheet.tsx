@@ -31,6 +31,7 @@ import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { readEnvironmentScope } from "../../state/session";
 import {
+  deleteCustomThreadIconImage,
   isSameThreadCustomIcon,
   normalizeEmojiInput,
   persistCustomThreadIconImage,
@@ -79,6 +80,78 @@ const CURATED_EMOJIS = [
 
 const DEFAULT_LUCIDE_ICON = "message-square";
 const INPUT_CLASS = "min-h-12 rounded-xl bg-subtle px-4 text-base";
+
+type PickThreadPhotoResult =
+  | { readonly kind: "picked"; readonly uri: string }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "permission-denied" }
+  | { readonly kind: "error"; readonly error: unknown };
+
+async function pickThreadIconPhoto(): Promise<PickThreadPhotoResult> {
+  const endHandoff = beginForegroundHandoff();
+  try {
+    const imagePicker = await import("expo-image-picker");
+    const result = await imagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.9,
+    });
+    if (result.canceled) return { kind: "cancelled" };
+    const uri = result.assets[0]?.uri;
+    return uri ? { kind: "picked", uri } : { kind: "cancelled" };
+  } catch (error) {
+    let permissionDenied = false;
+    try {
+      const imagePicker = await import("expo-image-picker");
+      const permission = await imagePicker.getMediaLibraryPermissionsAsync();
+      permissionDenied =
+        !permission.granted && permission.status === imagePicker.PermissionStatus.DENIED;
+    } catch {
+      // Fall through to error message check.
+    }
+    const message = error instanceof Error ? error.message : "";
+    if (permissionDenied || /permission|denied|authorized/i.test(message)) {
+      return { kind: "permission-denied" };
+    }
+    return { kind: "error", error };
+  } finally {
+    endHandoff();
+  }
+}
+
+async function saveThreadIconChange(
+  threadKey: string,
+  initialIcon: ThreadCustomIcon | null,
+  draftIcon: ThreadCustomIcon | null,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: unknown }> {
+  let newlyPersistedUri: string | null = null;
+  try {
+    let nextIcon = draftIcon;
+    if (
+      nextIcon?.kind === "image" &&
+      (initialIcon?.kind !== "image" || nextIcon.uri !== initialIcon.uri)
+    ) {
+      newlyPersistedUri = await persistCustomThreadIconImage(nextIcon.uri, threadKey);
+      nextIcon = { kind: "image", uri: newlyPersistedUri };
+    }
+    await setThreadCustomIcon(threadKey, nextIcon);
+    return { ok: true };
+  } catch (error) {
+    if (newlyPersistedUri !== null) {
+      await deleteCustomThreadIconImage(newlyPersistedUri);
+    }
+    return { ok: false, error };
+  }
+}
+
+async function runWithFinally(work: () => Promise<void>, onFinally: () => void): Promise<void> {
+  try {
+    await work();
+  } finally {
+    onFinally();
+  }
+}
 
 export function ThreadCustomizeSheet({ route }: StaticScreenProps<ThreadCustomizeParams>) {
   const { environmentId, threadId, initialTitle } = route.params;
@@ -205,113 +278,86 @@ export function ThreadCustomizeSheet({ route }: StaticScreenProps<ThreadCustomiz
   const handlePickPhoto = async () => {
     if (pickingPhoto || saving) return;
     setPickingPhoto(true);
-    const endHandoff = beginForegroundHandoff();
-    try {
-      const imagePicker = await import("expo-image-picker");
-      const result = await imagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.9,
-      });
-      if (result.canceled) return;
-      const uri = result.assets[0]?.uri;
-      if (!uri) return;
-      updateDraftIcon({ kind: "image", uri });
+    const outcome = await pickThreadIconPhoto();
+    setPickingPhoto(false);
+    if (outcome.kind === "picked") {
+      updateDraftIcon({ kind: "image", uri: outcome.uri });
       void Haptics.selectionAsync();
-    } catch (error) {
-      let permissionDenied = false;
-      try {
-        const imagePicker = await import("expo-image-picker");
-        const permission = await imagePicker.getMediaLibraryPermissionsAsync();
-        permissionDenied =
-          !permission.granted && permission.status === imagePicker.PermissionStatus.DENIED;
-      } catch {
-        // Fall through to error message check.
-      }
-      const message = error instanceof Error ? error.message : "";
-      if (permissionDenied || /permission|denied|authorized/i.test(message)) {
-        Dialog.alert(
-          gt`Photo library access required`,
-          gt`Allow photo library access in Settings to choose a thread icon.`,
-          [
-            { text: gt`Cancel`, style: "cancel" },
-            {
-              text: gt`Open Settings`,
-              onPress: () => {
-                void Linking.openSettings();
-              },
+      return;
+    }
+    if (outcome.kind === "permission-denied") {
+      Dialog.alert(
+        gt`Photo library access required`,
+        gt`Allow photo library access in Settings to choose a thread icon.`,
+        [
+          { text: gt`Cancel`, style: "cancel" },
+          {
+            text: gt`Open Settings`,
+            onPress: () => {
+              void Linking.openSettings();
             },
-          ],
-        );
-      } else {
-        Dialog.alert(
-          gt`Could not open the photo library.`,
-          errorDisplayMessage(error, m) ?? gt`The photo library is unavailable right now.`,
-        );
-      }
-    } finally {
-      endHandoff();
-      setPickingPhoto(false);
+          },
+        ],
+      );
+      return;
+    }
+    if (outcome.kind === "error") {
+      Dialog.alert(
+        gt`Could not open the photo library.`,
+        errorDisplayMessage(outcome.error, m) ?? gt`The photo library is unavailable right now.`,
+      );
     }
   };
 
-  const handleSave = async () => {
+  const performSave = async () => {
+    if (titleResolution.action === "rename") {
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+        Dialog.alert(
+          m(msg("Could not rename thread")),
+          m(msg("This connection cannot change threads.")),
+        );
+        return;
+      }
+      const result = await updateThreadMetadata({
+        environmentId,
+        input: { threadId, title: titleResolution.title },
+      });
+      if (result._tag === "Failure") {
+        const error = Cause.squash(result.cause);
+        Dialog.alert(
+          m(msg("Could not rename thread")),
+          error instanceof Error && errorDisplayMessage(error, m) !== null
+            ? (errorDisplayMessage(error, m) ?? error.message)
+            : m(msg("The thread could not be renamed.")),
+        );
+        return;
+      }
+      setSavedTitle(titleResolution.title);
+    }
+
+    if (iconChanged) {
+      const iconResult = await saveThreadIconChange(threadKey, initialIcon, draftIcon);
+      if (!iconResult.ok) {
+        Dialog.alert(
+          gt`Could not save icon`,
+          errorDisplayMessage(iconResult.error, m) ?? gt`The thread icon could not be saved.`,
+        );
+        return;
+      }
+    }
+
+    void Haptics.selectionAsync();
+    navigation.goBack();
+  };
+
+  const handleSave = () => {
     if (!canSave || savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
-    try {
-      if (titleResolution.action === "rename") {
-        if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-          Dialog.alert(
-            m(msg("Could not rename thread")),
-            m(msg("This connection cannot change threads.")),
-          );
-          return;
-        }
-        const result = await updateThreadMetadata({
-          environmentId,
-          input: { threadId, title: titleResolution.title },
-        });
-        if (result._tag === "Failure") {
-          const error = Cause.squash(result.cause);
-          Dialog.alert(
-            m(msg("Could not rename thread")),
-            error instanceof Error && errorDisplayMessage(error, m) !== null
-              ? (errorDisplayMessage(error, m) ?? error.message)
-              : m(msg("The thread could not be renamed.")),
-          );
-          return;
-        }
-        setSavedTitle(titleResolution.title);
-      }
-
-      if (iconChanged) {
-        try {
-          let nextIcon = draftIcon;
-          if (
-            nextIcon?.kind === "image" &&
-            (initialIcon?.kind !== "image" || nextIcon.uri !== initialIcon.uri)
-          ) {
-            const persistedUri = await persistCustomThreadIconImage(nextIcon.uri, threadKey);
-            nextIcon = { kind: "image", uri: persistedUri };
-          }
-          await setThreadCustomIcon(threadKey, nextIcon);
-        } catch (error) {
-          Dialog.alert(
-            gt`Could not save icon`,
-            errorDisplayMessage(error, m) ?? gt`The thread icon could not be saved.`,
-          );
-          return;
-        }
-      }
-
-      void Haptics.selectionAsync();
-      navigation.goBack();
-    } finally {
+    void runWithFinally(performSave, () => {
       savingRef.current = false;
       setSaving(false);
-    }
+    });
   };
 
   return (

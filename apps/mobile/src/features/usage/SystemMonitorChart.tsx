@@ -58,6 +58,24 @@ function triggerSelectionHaptic(): void {
   void import("expo-haptics").then((haptics) => haptics.selectionAsync()).catch(() => {});
 }
 
+function createScrubWindowState() {
+  let frozenEndMs: number | null = null;
+  return {
+    freeze(endMs: number): number {
+      frozenEndMs = endMs;
+      return endMs;
+    },
+    read(): number | null {
+      return frozenEndMs;
+    },
+    clear(): boolean {
+      if (frozenEndMs === null) return false;
+      frozenEndMs = null;
+      return true;
+    },
+  };
+}
+
 function createPanGesture() {
   return Gesture.Pan();
 }
@@ -649,35 +667,93 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
   );
 
   const [scrubWindowEndMs, setScrubWindowEndMs] = useState<number | null>(null);
+  const [scrubWindow] = useState(createScrubWindowState);
 
-  const handleHoldScrubAtX = useCallback(
+  const startHoldScrub = useCallback(
     (clampedX: number) => {
       if (width <= 0 || !onScrubTimeChange) return;
       const liveMs = isLiveClock && clock ? clock.getDisplayTimeMs() : 0;
-      const endMs = liveMs > 0 ? liveMs : effectiveEndMs;
+      const endMs = scrubWindow.freeze(liveMs > 0 ? liveMs : effectiveEndMs);
       setScrubWindowEndMs(endMs);
       const targetMs = endMs - safeWindowMs + (clampedX / width) * safeWindowMs;
       onScrubTimeChange(targetMs, true);
     },
-    [clock, effectiveEndMs, isLiveClock, onScrubTimeChange, safeWindowMs, width],
+    [clock, effectiveEndMs, isLiveClock, onScrubTimeChange, safeWindowMs, scrubWindow, width],
   );
 
-  const emitHorizontalScrub = useCallback(
-    (clampedX: number, active: boolean) => {
+  const moveHoldScrub = useCallback(
+    (clampedX: number) => {
+      if (width <= 0 || !onScrubTimeChange) return;
+      let endMs = scrubWindow.read();
+      if (endMs === null) {
+        const liveMs = isLiveClock && clock ? clock.getDisplayTimeMs() : 0;
+        endMs = scrubWindow.freeze(liveMs > 0 ? liveMs : effectiveEndMs);
+        setScrubWindowEndMs(endMs);
+      }
+      const targetMs = endMs - safeWindowMs + (clampedX / width) * safeWindowMs;
+      onScrubTimeChange(targetMs, true);
+    },
+    [clock, effectiveEndMs, isLiveClock, onScrubTimeChange, safeWindowMs, scrubWindow, width],
+  );
+
+  const startHorizontalScrub = useCallback(
+    (clampedX: number) => {
+      if (width <= 0 || !onScrubTimeChange) return;
+      const endMs = scrubWindow.freeze(effectiveEndMs);
+      setScrubWindowEndMs(endMs);
+      const targetMs = endMs - safeWindowMs + (clampedX / width) * safeWindowMs;
+      onScrubTimeChange(targetMs, true);
+    },
+    [effectiveEndMs, onScrubTimeChange, safeWindowMs, scrubWindow, width],
+  );
+
+  const moveHorizontalScrub = useCallback(
+    (clampedX: number) => {
+      if (width <= 0 || !onScrubTimeChange) return;
+      let endMs = scrubWindow.read();
+      if (endMs === null) {
+        endMs = scrubWindow.freeze(effectiveEndMs);
+        setScrubWindowEndMs(endMs);
+      }
+      const targetMs = endMs - safeWindowMs + (clampedX / width) * safeWindowMs;
+      onScrubTimeChange(targetMs, true);
+    },
+    [effectiveEndMs, onScrubTimeChange, safeWindowMs, scrubWindow, width],
+  );
+
+  const endHorizontalScrub = useCallback(
+    (clampedX: number) => {
+      if (width <= 0 || !onScrubTimeChange) return;
+      const endMs = scrubWindow.read() ?? effectiveEndMs;
+      if (scrubWindow.clear()) {
+        setScrubWindowEndMs(null);
+      }
+      const targetMs = endMs - safeWindowMs + (clampedX / width) * safeWindowMs;
+      onScrubTimeChange(targetMs, false);
+    },
+    [effectiveEndMs, onScrubTimeChange, safeWindowMs, scrubWindow, width],
+  );
+
+  const finalizeHorizontalScrub = useCallback(() => {
+    if (!scrubWindow.clear()) return;
+    setScrubWindowEndMs(null);
+  }, [scrubWindow]);
+
+  const tapHorizontalScrub = useCallback(
+    (clampedX: number) => {
       if (width <= 0 || !onScrubTimeChange) return;
       const targetMs = effectiveEndMs - safeWindowMs + (clampedX / width) * safeWindowMs;
-      setScrubWindowEndMs(effectiveEndMs);
-      onScrubTimeChange(targetMs, active);
+      onScrubTimeChange(targetMs, false);
+      triggerSelectionHaptic();
     },
     [effectiveEndMs, onScrubTimeChange, safeWindowMs, width],
   );
 
-  const endScrub = useCallback(() => {
-    if (scrubMode === "hold") {
-      setScrubWindowEndMs(null);
-      onScrubTimeChange?.(null, false);
-    }
-  }, [onScrubTimeChange, scrubMode]);
+  const endHoldScrub = useCallback(() => {
+    if (scrubMode !== "hold" || !scrubWindow.clear()) return;
+    setScrubWindowEndMs(null);
+    onScrubTimeChange?.(null, false);
+  }, [onScrubTimeChange, scrubMode, scrubWindow]);
 
   const gesture = useMemo(() => {
     if (scrubMode === "hold" && onScrubTimeChange) {
@@ -687,21 +763,21 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
           "worklet";
           if (width <= 0) return;
           const clampedX = Math.max(0, Math.min(width, event.x));
-          runOnJS(handleHoldScrubAtX)(clampedX);
+          runOnJS(startHoldScrub)(clampedX);
         })
         .onUpdate((event) => {
           "worklet";
           if (width <= 0) return;
           const clampedX = Math.max(0, Math.min(width, event.x));
-          runOnJS(handleHoldScrubAtX)(clampedX);
+          runOnJS(moveHoldScrub)(clampedX);
         })
         .onEnd(() => {
           "worklet";
-          runOnJS(endScrub)();
+          runOnJS(endHoldScrub)();
         })
         .onFinalize(() => {
           "worklet";
-          runOnJS(endScrub)();
+          runOnJS(endHoldScrub)();
         });
     }
     if (scrubMode === "horizontal" && onScrubTimeChange) {
@@ -712,30 +788,46 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
           "worklet";
           if (width <= 0) return;
           const clampedX = Math.max(0, Math.min(width, event.x));
-          runOnJS(emitHorizontalScrub)(clampedX, true);
+          runOnJS(startHorizontalScrub)(clampedX);
         })
         .onUpdate((event) => {
           "worklet";
           if (width <= 0) return;
           const clampedX = Math.max(0, Math.min(width, event.x));
-          runOnJS(emitHorizontalScrub)(clampedX, true);
+          runOnJS(moveHorizontalScrub)(clampedX);
         })
         .onEnd((event) => {
           "worklet";
           if (width <= 0) return;
           const clampedX = Math.max(0, Math.min(width, event.x));
-          runOnJS(emitHorizontalScrub)(clampedX, false);
+          runOnJS(endHorizontalScrub)(clampedX);
+        })
+        .onFinalize(() => {
+          "worklet";
+          runOnJS(finalizeHorizontalScrub)();
         });
       const tap = createTapGesture().onEnd((event, success) => {
         "worklet";
         if (!success || width <= 0) return;
         const clampedX = Math.max(0, Math.min(width, event.x));
-        runOnJS(emitHorizontalScrub)(clampedX, false);
+        runOnJS(tapHorizontalScrub)(clampedX);
       });
       return raceGestures(pan, tap);
     }
     return null;
-  }, [emitHorizontalScrub, endScrub, handleHoldScrubAtX, onScrubTimeChange, scrubMode, width]);
+  }, [
+    endHoldScrub,
+    endHorizontalScrub,
+    finalizeHorizontalScrub,
+    moveHoldScrub,
+    moveHorizontalScrub,
+    onScrubTimeChange,
+    scrubMode,
+    startHoldScrub,
+    startHorizontalScrub,
+    tapHorizontalScrub,
+    width,
+  ]);
 
   const cursorX = useMemo(() => {
     if (cursorTimeMs === null || width <= 0) return null;

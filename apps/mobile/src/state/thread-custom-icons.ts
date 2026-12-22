@@ -249,44 +249,57 @@ export function createThreadCustomIconsStore(
   // Keys mutated before disk hydration settles win over older disk entries.
   const modifiedBeforeLoad = new Set<string>();
   const supersededBeforeLoadImageUris = new Map<string, string>();
+  const latestKeyRevision = new Map<string, number>();
 
-  const ensureLoaded = async (): Promise<void> => {
+  const loadFromDisk = async (): Promise<void> => {
     if (loaded) return;
     if (loadPromise === null) {
-      loadPromise = (async () => {
-        try {
-          const [raw, documentDirectoryUri] = await Promise.all([
-            storage.readJson(),
-            storage.getDocumentDirectoryUri(),
-          ]);
-          const diskIcons = rebaseLoadedImageIcons(
-            parseThreadCustomIconsJson(raw),
-            documentDirectoryUri,
-          );
-          registry.update(iconsAtom, (current) => {
-            const merged: Record<string, ThreadCustomIcon> = { ...diskIcons };
-            for (const key of modifiedBeforeLoad) {
-              const diskEntry = diskIcons[key];
-              if (diskEntry?.kind === "image") {
-                supersededBeforeLoadImageUris.set(key, diskEntry.uri);
-              }
-              const localEntry = current[key];
-              if (localEntry === undefined) {
-                delete merged[key];
-              } else {
-                merged[key] = localEntry;
-              }
+      const attempt = (async () => {
+        const [raw, documentDirectoryUri] = await Promise.all([
+          storage.readJson(),
+          storage.getDocumentDirectoryUri(),
+        ]);
+        const diskIcons = rebaseLoadedImageIcons(
+          parseThreadCustomIconsJson(raw),
+          documentDirectoryUri,
+        );
+        registry.update(iconsAtom, (current) => {
+          const merged: Record<string, ThreadCustomIcon> = { ...diskIcons };
+          for (const key of modifiedBeforeLoad) {
+            const diskEntry = diskIcons[key];
+            if (diskEntry?.kind === "image") {
+              supersededBeforeLoadImageUris.set(key, diskEntry.uri);
             }
-            return merged;
-          });
-          loaded = true;
-        } catch (error) {
-          console.warn("[thread-custom-icons] could not load persisted icons", error);
-          loaded = true;
-        }
+            const localEntry = current[key];
+            if (localEntry === undefined) {
+              delete merged[key];
+            } else {
+              merged[key] = localEntry;
+            }
+          }
+          return merged;
+        });
+        loaded = true;
       })();
+      loadPromise = attempt;
+      try {
+        await attempt;
+      } finally {
+        if (loadPromise === attempt) {
+          loadPromise = null;
+        }
+      }
+      return;
     }
     await loadPromise;
+  };
+
+  const ensureLoaded = async (): Promise<void> => {
+    try {
+      await loadFromDisk();
+    } catch (error) {
+      console.warn("[thread-custom-icons] could not load persisted icons", error);
+    }
   };
 
   const cleanupOldImageIfUnused = async (oldUri: string | null) => {
@@ -310,7 +323,10 @@ export function createThreadCustomIconsStore(
     const previous = registry.get(iconsAtom)[threadKey] ?? null;
     if (loaded && isSameThreadCustomIcon(previous, icon)) return;
 
-    if (!loaded) {
+    const keyRevision = (latestKeyRevision.get(threadKey) ?? 0) + 1;
+    latestKeyRevision.set(threadKey, keyRevision);
+    const addedToModifiedBeforeLoad = !loaded && !modifiedBeforeLoad.has(threadKey);
+    if (addedToModifiedBeforeLoad) {
       modifiedBeforeLoad.add(threadKey);
     }
     registry.update(iconsAtom, (current) => {
@@ -325,22 +341,40 @@ export function createThreadCustomIconsStore(
 
     const previousImageUri = previous?.kind === "image" ? previous.uri : null;
     const task = writeQueue.then(async () => {
-      await ensureLoaded();
-      const supersededDiskUri = supersededBeforeLoadImageUris.get(threadKey) ?? null;
-      supersededBeforeLoadImageUris.delete(threadKey);
-      const snapshot = registry.get(iconsAtom);
-      await storage.writeJson(serializeThreadCustomIcons(snapshot));
-      const currentIcon = snapshot[threadKey] ?? null;
-      const currentImageUri = currentIcon?.kind === "image" ? currentIcon.uri : null;
-      if (previousImageUri !== null && previousImageUri !== currentImageUri) {
-        await cleanupOldImageIfUnused(previousImageUri);
-      }
-      if (
-        supersededDiskUri !== null &&
-        supersededDiskUri !== previousImageUri &&
-        supersededDiskUri !== currentImageUri
-      ) {
-        await cleanupOldImageIfUnused(supersededDiskUri);
+      try {
+        await loadFromDisk();
+        const supersededDiskUri = supersededBeforeLoadImageUris.get(threadKey) ?? null;
+        supersededBeforeLoadImageUris.delete(threadKey);
+        const snapshot = registry.get(iconsAtom);
+        await storage.writeJson(serializeThreadCustomIcons(snapshot));
+        const currentIcon = snapshot[threadKey] ?? null;
+        const currentImageUri = currentIcon?.kind === "image" ? currentIcon.uri : null;
+        if (previousImageUri !== null && previousImageUri !== currentImageUri) {
+          await cleanupOldImageIfUnused(previousImageUri);
+        }
+        if (
+          supersededDiskUri !== null &&
+          supersededDiskUri !== previousImageUri &&
+          supersededDiskUri !== currentImageUri
+        ) {
+          await cleanupOldImageIfUnused(supersededDiskUri);
+        }
+      } catch (error) {
+        if (latestKeyRevision.get(threadKey) === keyRevision) {
+          if (addedToModifiedBeforeLoad) {
+            modifiedBeforeLoad.delete(threadKey);
+          }
+          registry.update(iconsAtom, (current) => {
+            if (previous === null) {
+              if (!(threadKey in current)) return current;
+              const next = { ...current };
+              delete next[threadKey];
+              return next;
+            }
+            return { ...current, [threadKey]: previous };
+          });
+        }
+        throw error;
       }
     });
     writeQueue = task.catch(() => undefined);
@@ -396,6 +430,18 @@ export function setThreadCustomIcon(
   icon: ThreadCustomIcon | null,
 ): Promise<void> {
   return defaultStore.setIcon(threadKey, icon);
+}
+
+export async function deleteCustomThreadIconImage(uri: string): Promise<void> {
+  try {
+    const documentDirectoryUri = await fileSystemStorage.getDocumentDirectoryUri();
+    if (documentDirectoryUri === null) return;
+    const ownedUri = resolveOwnedThreadIconFileUri(uri, documentDirectoryUri);
+    if (ownedUri === null) return;
+    await fileSystemStorage.deleteFile(ownedUri);
+  } catch (error) {
+    console.warn("[thread-custom-icons] could not remove orphaned icon image", error);
+  }
 }
 
 export function useThreadCustomIcon(threadKey: string | null): ThreadCustomIcon | null {

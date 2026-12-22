@@ -618,11 +618,18 @@ it("morphs glass geometry from the anchor rect to the exact final rect without s
   const animatedViews = [...container.querySelectorAll("[data-animated-view='true']")];
   expect(animatedViews.every((el) => el.getAttribute("data-has-scale") === "false")).toBe(true);
 
-  // Glass drives both borderRadius style and cornerRadius animatedProp for Workstream A.
+  // Glass drives borderRadius style on all platforms; cornerRadius animatedProp is Android-only
+  // and constant-folded by babel-preset-expo based on T3_MOBILE_TEST_PLATFORM.
+  const isAndroidBundle = process.env.T3_MOBILE_TEST_PLATFORM === "android";
   const glass = container.querySelector("[data-glass-surface='true']") as HTMLElement | null;
   expect(glass?.getAttribute("data-border-radius")).toBe("22");
-  expect(glass?.getAttribute("data-animated-corner-radius")).toBe("22");
-  expect(harness.lastGlassAnimatedProps).toEqual({ cornerRadius: 22 });
+  if (isAndroidBundle) {
+    expect(glass?.getAttribute("data-animated-corner-radius")).toBe("22");
+    expect(harness.lastGlassAnimatedProps).toEqual({ cornerRadius: 22 });
+  } else {
+    expect(glass?.getAttribute("data-animated-corner-radius")).toBeNull();
+    expect(harness.lastGlassAnimatedProps).toBeNull();
+  }
 
   // Open uses openSpring across frame geometry + morph progress (6 springs).
   const openSprings = harness.springCalls.filter(

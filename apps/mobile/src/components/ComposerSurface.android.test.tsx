@@ -362,7 +362,7 @@ describe("ComposerSurface Android Liquid Glass geometry", () => {
 
     expect(harness.glassPropsList).toHaveLength(1);
     const glass = harness.glassPropsList[0]!;
-    expect(glass.tintColor).toBe("transparent");
+    expect(glass.tintColor).toBe("rgba(14, 20, 34, 0.36)");
     expect(glass.__resolvedAnimatedProps).toBeNull();
     expect(markup).toContain("iOS Composer");
   });

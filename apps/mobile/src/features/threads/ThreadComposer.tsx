@@ -837,6 +837,7 @@ function ComposerPromptSuggestionPill(props: {
   readonly onDismiss: () => void;
 }) {
   const { offer, reducedMotion } = props;
+  const isIOS = Platform.OS === "ios";
   const enterProgress = useSharedValue(reducedMotion ? 1 : 0);
   const pressScale = useSharedValue(1);
 
@@ -866,13 +867,17 @@ function ComposerPromptSuggestionPill(props: {
       ? 1
       : PROMPT_SUGGESTION_ENTER_SCALE + (1 - PROMPT_SUGGESTION_ENTER_SCALE) * p;
     return {
-      opacity: p,
+      // Animating opacity < 1 on a UIGlassEffect ancestor glitches iOS 26 liquid glass.
+      opacity: isIOS ? 1 : p,
       transform: [
         { translateY: reducedMotion ? 0 : (1 - p) * PROMPT_SUGGESTION_ENTER_TRANSLATE_Y },
         { scale: enterScale * pressScale.value },
       ],
     };
   });
+  const contentStyle = useAnimatedStyle(() => ({
+    opacity: isIOS ? enterProgress.value : 1,
+  }));
 
   return (
     <Animated.View className="mb-1.5 max-w-full self-start" style={containerStyle}>
@@ -884,47 +889,54 @@ function ComposerPromptSuggestionPill(props: {
         refraction={0.18}
         className="max-w-full flex-row items-center overflow-hidden"
       >
-        <Pressable
-          key={offer.text}
-          accessibilityRole="button"
-          accessibilityLabel={offer.text}
-          accessibilityHint={props.insertHint}
-          className="min-h-[44px] shrink flex-row items-center gap-2 py-2 pl-4 pr-2 active:opacity-75"
-          onPressIn={() => {
-            if (!reducedMotion) {
-              pressScale.set(withSpring(PROMPT_SUGGESTION_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG));
-            }
-          }}
-          onPressOut={() => {
-            if (!reducedMotion) {
-              pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
-            }
-          }}
-          onPress={() => {
-            void Haptics.selectionAsync().catch(() => undefined);
-            props.onAccept();
-          }}
+        <Animated.View
+          className="min-w-0 max-w-full shrink flex-row items-center"
+          style={isIOS ? contentStyle : undefined}
         >
-          <SymbolView
-            name={offer.source === "provider" ? "arrow.up.left" : "arrow.down"}
-            size={16}
-            tintColorClassName="accent-primary-text"
-          />
-          <Text numberOfLines={2} className="shrink text-sm text-foreground">
-            {offer.text}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={props.dismissLabel}
-          className="size-[44px] items-center justify-center active:opacity-60"
-          onPress={() => {
-            void Haptics.selectionAsync().catch(() => undefined);
-            props.onDismiss();
-          }}
-        >
-          <SymbolView name="xmark" size={13} tintColorClassName="accent-foreground-muted" />
-        </Pressable>
+          <Pressable
+            key={offer.text}
+            accessibilityRole="button"
+            accessibilityLabel={offer.text}
+            accessibilityHint={props.insertHint}
+            className="min-h-[44px] shrink flex-row items-center gap-2 py-2 pl-4 pr-2 active:opacity-75"
+            onPressIn={() => {
+              if (!reducedMotion) {
+                pressScale.set(
+                  withSpring(PROMPT_SUGGESTION_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG),
+                );
+              }
+            }}
+            onPressOut={() => {
+              if (!reducedMotion) {
+                pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+              }
+            }}
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              props.onAccept();
+            }}
+          >
+            <SymbolView
+              name={offer.source === "provider" ? "arrow.up.left" : "arrow.down"}
+              size={16}
+              tintColorClassName="accent-primary-text"
+            />
+            <Text numberOfLines={2} className="shrink text-sm text-foreground">
+              {offer.text}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.dismissLabel}
+            className="size-[44px] items-center justify-center active:opacity-60"
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              props.onDismiss();
+            }}
+          >
+            <SymbolView name="xmark" size={13} tintColorClassName="accent-foreground-muted" />
+          </Pressable>
+        </Animated.View>
       </GlassSurface>
     </Animated.View>
   );

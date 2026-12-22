@@ -908,9 +908,19 @@ export function buildThreadListItems(input: {
     }
   };
   const pinnedCollapsed = input.pinnedCollapsed === true;
-  if (!pinnedCollapsed) {
-    push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
-  }
+  const visiblePinned = pinnedCollapsed
+    ? selectedThreadKey === null
+      ? []
+      : orderedPinned.filter(
+          (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
+        )
+    : orderedPinned;
+  push(
+    "pinned",
+    visiblePinned,
+    { variant: "card", snoozed: false, pinned: true },
+    pinnedCollapsed ? null : orderedPinned,
+  );
   const builtFolders =
     projectFolders === null
       ? null
