@@ -18,6 +18,10 @@ export function NativeColumnContent(props: {
   readonly insetHorizontally?: boolean;
   readonly backgroundColor?: ColorValue;
   readonly showHeaderBackdrop?: boolean;
+  /** Horizontal offset of this column in window coordinates to keep split-pane wallpapers continuous. */
+  readonly backdropOffsetX?: number;
+  readonly alignBackdropToWindow?: boolean;
+  readonly disableAsciiWebView?: boolean;
   /** Shares this column's metrics across workspace tabs; see `WorkspaceColumnMetricsContext`. */
   readonly column?: string;
 }) {
@@ -32,16 +36,22 @@ export function NativeColumnContent(props: {
   };
   const metrics =
     measured ?? (props.column === undefined ? null : (shared?.byColumn.get(props.column) ?? null));
-  const usesGlassBackdrop =
-    (!props.backgroundColor || props.backgroundColor === "transparent") && !props.primary;
+  const usesGlassBackdrop = !props.backgroundColor || props.backgroundColor === "transparent";
   return (
     <View
-      className={props.primary ? "flex-1 bg-drawer" : "flex-1 bg-transparent"}
+      className="flex-1 bg-transparent"
       style={
         props.backgroundColor === undefined ? undefined : { backgroundColor: props.backgroundColor }
       }
     >
-      {usesGlassBackdrop ? <IosGlassWallpaperBackdrop /> : null}
+      {usesGlassBackdrop ? (
+        <IosGlassWallpaperBackdrop
+          surface={props.primary || props.column === "inspector" ? "drawer" : "screen"}
+          backdropOffsetX={props.backdropOffsetX}
+          alignToWindow={props.alignBackdropToWindow}
+          disableAsciiWebView={props.disableAsciiWebView}
+        />
+      ) : null}
       <SafeAreaProvider style={{ flex: 1 }}>
         <SafeAreaView
           edges={props.insetHorizontally === false ? [] : ["left", "right"]}

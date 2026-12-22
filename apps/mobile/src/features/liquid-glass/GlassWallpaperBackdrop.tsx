@@ -1,4 +1,4 @@
-import { Image, Platform, StyleSheet, View } from "react-native";
+import { Image, Platform, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { T3GlassWallpaperView } from "../../native/T3LiquidGlass";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -6,8 +6,14 @@ import { AsciiAnimalsWebView } from "./AsciiAnimalsBackdrop";
 import { useLiquidGlass } from "./LiquidGlassProvider";
 import { useAsciiAnimalsSettings } from "./useAsciiAnimalsSettings";
 
-const IOS_WALLPAPER_BASE_COLOR = "#0B1122";
+const IOS_WALLPAPER_DARK_BASE_COLOR = "#0B1122";
+const IOS_WALLPAPER_LIGHT_BASE_COLOR = "#E8EEF7";
 const IOS_WALLPAPER_DARK_SCRIM = "rgba(8, 12, 22, 0.24)";
+const IOS_WALLPAPER_LIGHT_SCRIM = "rgba(244, 247, 252, 0.26)";
+const IOS_DRAWER_DARK_TINT = "rgba(10, 16, 30, 0.42)";
+const IOS_DRAWER_LIGHT_TINT = "rgba(235, 240, 248, 0.48)";
+const IOS_ASCII_AUXILIARY_DARK = "#0A0C11";
+const IOS_ASCII_AUXILIARY_LIGHT = "#E8EEF7";
 
 /** Android backdrop selector shared by GlassWallpaperBackdrop and unit tests. */
 export function AndroidGlassWallpaperBackdrop() {
@@ -31,30 +37,98 @@ export function AndroidGlassWallpaperBackdrop() {
   );
 }
 
-export function IosGlassWallpaperBackdrop() {
+export function IosGlassWallpaperBackdrop(props?: {
+  readonly surface?: "screen" | "drawer";
+  /** Horizontal offset of this split column in window coordinates for continuous wallpaper alignment. */
+  readonly backdropOffsetX?: number;
+  readonly alignToWindow?: boolean;
+  /** Avoid spawning duplicate ASCII Animals WebViews in secondary split columns. */
+  readonly disableAsciiWebView?: boolean;
+}) {
+  const { themeAppearance } = useAppearancePreferences();
   const { wallpaper } = useLiquidGlass();
   const ascii = useAsciiAnimalsSettings();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isDark = themeAppearance === "dark";
+  const isDrawer = props?.surface === "drawer";
 
   if (ascii.isReady && ascii.settings.enabled) {
+    if (props?.disableAsciiWebView) {
+      return (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              zIndex: 0,
+              backgroundColor: isDark ? IOS_ASCII_AUXILIARY_DARK : IOS_ASCII_AUXILIARY_LIGHT,
+            },
+          ]}
+        >
+          {isDrawer ? (
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: isDark ? IOS_DRAWER_DARK_TINT : IOS_DRAWER_LIGHT_TINT },
+              ]}
+            />
+          ) : null}
+        </View>
+      );
+    }
     return <AsciiAnimalsWebView settings={ascii.settings} />;
   }
+
+  const offsetX = Math.max(0, Math.min(windowWidth, props?.backdropOffsetX ?? 0));
+  const usesWindowAlignedImage =
+    (props?.alignToWindow === true || offsetX > 0) && windowWidth > 0 && windowHeight > 0;
 
   return (
     <View
       pointerEvents="none"
-      style={[StyleSheet.absoluteFill, { zIndex: 0, backgroundColor: IOS_WALLPAPER_BASE_COLOR }]}
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          zIndex: 0,
+          overflow: "hidden",
+          backgroundColor: isDark ? IOS_WALLPAPER_DARK_BASE_COLOR : IOS_WALLPAPER_LIGHT_BASE_COLOR,
+        },
+      ]}
     >
       {wallpaper.enabled && wallpaper.fileUri ? (
         <Image
           source={{ uri: wallpaper.fileUri }}
           resizeMode="cover"
-          style={StyleSheet.absoluteFill}
+          style={
+            usesWindowAlignedImage
+              ? {
+                  position: "absolute",
+                  top: 0,
+                  left: -offsetX,
+                  width: windowWidth,
+                  height: windowHeight,
+                }
+              : StyleSheet.absoluteFill
+          }
         />
       ) : null}
       <View
         pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { backgroundColor: IOS_WALLPAPER_DARK_SCRIM }]}
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: isDark ? IOS_WALLPAPER_DARK_SCRIM : IOS_WALLPAPER_LIGHT_SCRIM },
+        ]}
       />
+      {isDrawer ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: isDark ? IOS_DRAWER_DARK_TINT : IOS_DRAWER_LIGHT_TINT },
+          ]}
+        />
+      ) : null}
     </View>
   );
 }

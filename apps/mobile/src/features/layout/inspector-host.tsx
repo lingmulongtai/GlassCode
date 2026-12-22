@@ -22,13 +22,19 @@ import {
 // A pane without an AppBar has no bar; one with it gets the glass the workspace's screens get.
 const PANE_HEADER_OPTIONS = { ...GLASS_HEADER_OPTIONS, headerShown: false };
 
-function PaneHeader(props: { readonly store: InspectorBarStore }) {
+function PaneHeader(props: {
+  readonly store: InspectorBarStore;
+  readonly inColumn?: boolean;
+  readonly columnWidth?: number;
+}) {
   const options = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
   // Its own search identity, so opening the inspector doesn't morph the sidebar's search into it.
   return (
     <V5StackHeader
       options={{ ...PANE_HEADER_OPTIONS, ...options }}
       canGoBack={false}
+      column={props.inColumn ? "inspector" : undefined}
+      columnWidth={props.columnWidth}
       searchIdentifier="inspector-search"
     />
   );
@@ -38,6 +44,10 @@ function PaneScreenContent(props: {
   readonly pane: InspectorPane;
   readonly resetKeys: ReadonlyArray<unknown> | undefined;
   readonly onClose: () => void;
+  readonly inColumn?: boolean;
+  readonly columnWidth?: number;
+  readonly backdropOffsetX?: number;
+  readonly alignBackdropToWindow?: boolean;
 }) {
   const gt = useGT();
   const { store, slot } = useInspectorBarSlot();
@@ -56,8 +66,15 @@ function PaneScreenContent(props: {
   return (
     <InspectorCloseContext value={props.onClose}>
       <PaneContext value="inspector">
-        <PaneHeader store={store} />
-        <NativeColumnContent>{content}</NativeColumnContent>
+        <PaneHeader store={store} inColumn={props.inColumn} columnWidth={props.columnWidth} />
+        <NativeColumnContent
+          column={props.inColumn ? "inspector" : undefined}
+          backdropOffsetX={props.backdropOffsetX}
+          alignBackdropToWindow={props.alignBackdropToWindow}
+          disableAsciiWebView={props.inColumn}
+        >
+          {content}
+        </NativeColumnContent>
       </PaneContext>
     </InspectorCloseContext>
   );
@@ -71,6 +88,9 @@ function PaneScreenContent(props: {
 export function InspectorColumnScreens(props: {
   readonly content: InspectorContent | undefined;
   readonly onClose: () => void;
+  readonly columnWidth?: number;
+  readonly backdropOffsetX?: number;
+  readonly alignBackdropToWindow?: boolean;
   /** Drawn over the active pane. */
   readonly overlay?: ReactNode;
 }) {
@@ -90,6 +110,10 @@ export function InspectorColumnScreens(props: {
                 pane={pane}
                 resetKeys={props.content?.resetKeys}
                 onClose={props.onClose}
+                inColumn
+                columnWidth={props.columnWidth}
+                backdropOffsetX={props.backdropOffsetX}
+                alignBackdropToWindow={props.alignBackdropToWindow}
               />
               {active ? props.overlay : null}
             </Stack.Screen>

@@ -180,7 +180,7 @@ export function ScreenContent({
     if (Platform.OS === "ios" && surface === "canvas" && !inSheet) {
       return (
         <View className="flex-1" onLayout={onLayout}>
-          <ChatPaneVeil veil={canvasVeilColor} isolatedSurface={false} />
+          <ChatPaneVeil veil={canvasVeilColor} isolatedSurface />
           {children}
         </View>
       );
