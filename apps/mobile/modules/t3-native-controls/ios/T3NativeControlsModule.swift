@@ -65,6 +65,18 @@ public final class T3NativeControlsModule: Module {
       Prop("bottomCornerRadius") { (view: T3GlassHeaderBackdropView, value: Double) in
         view.bottomCornerRadius = value
       }
+      Prop("bottomLeftCornerRadius") { (view: T3GlassHeaderBackdropView, value: Double) in
+        view.bottomLeftCornerRadius = value
+      }
+      Prop("bottomRightCornerRadius") { (view: T3GlassHeaderBackdropView, value: Double) in
+        view.bottomRightCornerRadius = value
+      }
+      Prop("touchingLeftEdge") { (view: T3GlassHeaderBackdropView, value: Bool) in
+        view.touchingLeftEdge = value
+      }
+      Prop("touchingRightEdge") { (view: T3GlassHeaderBackdropView, value: Bool) in
+        view.touchingRightEdge = value
+      }
     }
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }

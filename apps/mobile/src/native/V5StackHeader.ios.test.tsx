@@ -1,12 +1,19 @@
 import type { NativeStackHeaderItem } from "@react-navigation/native-stack";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { StackHeaderConfigProps } from "react-native-screens";
 import { expect, it, vi } from "vite-plus/test";
 
 const bridge = vi.hoisted(() => ({ ios: undefined as StackHeaderConfigProps["ios"] }));
 
-vi.mock("react-native", () => ({ StyleSheet: { flatten: (style: unknown) => style } }));
+vi.mock("react-native", () => ({
+  StyleSheet: { flatten: (style: unknown) => style },
+  View: ({ children }: { children?: ReactNode }) => children,
+  useWindowDimensions: () => ({ width: 1194, height: 834 }),
+}));
+vi.mock("../components/ui/AppText", () => ({
+  AppText: ({ children }: { children?: ReactNode }) => children,
+}));
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardController: { dismiss: vi.fn() },
   useKeyboardState: () => false,
@@ -16,7 +23,15 @@ vi.mock("../lib/useMobileNavigationTheme", () => ({
 }));
 vi.mock("./native-layout-metrics", () => ({
   useDeviceType: () => "phone",
-  useNativeLayoutMetrics: () => null,
+  useNativeLayoutMetrics: () => ({
+    width: 1194,
+    height: 834,
+    hasHinge: false,
+    horizontalSizeClass: "regular",
+    verticalBarEdge: "none",
+    safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
+    reservedRegions: [],
+  }),
 }));
 vi.mock("react-native-screens", () => ({
   Stack: {
@@ -27,6 +42,7 @@ vi.mock("react-native-screens", () => ({
   },
 }));
 
+import { WorkspaceColumnMetricsContext } from "./v5-workspace-context";
 import { V5StackHeader } from "./V5StackHeader.ios";
 
 it.each(["leadingItems", "trailingItems", "toolbarItems"] as const)(
@@ -74,3 +90,49 @@ it.each(["leadingItems", "trailingItems", "toolbarItems"] as const)(
     }
   },
 );
+
+it("sizes glass-title against the split column width instead of the full iPad window width", () => {
+  bridge.ios = undefined;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const columnMetrics = new Map([
+    [
+      "inspector",
+      {
+        width: 360,
+        height: 834,
+        hasHinge: false,
+        horizontalSizeClass: "regular" as const,
+        verticalBarEdge: "none" as const,
+        safeArea: { top: 74, bottom: 20, left: 0, right: 0 },
+        reservedRegions: [],
+      },
+    ],
+  ]);
+  try {
+    act(() =>
+      root.render(
+        <WorkspaceColumnMetricsContext value={{ byColumn: columnMetrics, publish: () => {} }}>
+          <V5StackHeader
+            canGoBack={false}
+            column="inspector"
+            options={{
+              title: "Files",
+              unstable_headerRightItems: () => [
+                { type: "button", label: "Close", onPress: () => {} },
+              ],
+            }}
+          />
+        </WorkspaceColumnMetricsContext>,
+      ),
+    );
+    const titleItem = (bridge.ios as StackHeaderConfigProps["ios"])?.titleItem;
+    expect(titleItem?.id).toBe("glass-title");
+    const element = titleItem?.render() as { props: { style: { width: number } } };
+    // 360 (inspector column) - 32 (bar margins) - 44 (close button) - 16 (gap) = 268
+    expect(element.props.style.width).toBe(268);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

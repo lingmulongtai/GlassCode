@@ -3,7 +3,7 @@ import type {
   NativeStackHeaderItemMenu,
 } from "@react-navigation/native-stack";
 import { useGT } from "gt-react-native";
-import { isValidElement, useEffect, useRef } from "react";
+import { isValidElement, use, useEffect, useRef } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 import { KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
 import { AppText } from "../components/ui/AppText";
@@ -12,6 +12,7 @@ import { useMobileNavigationTheme } from "../lib/useMobileNavigationTheme";
 import { useDeviceType, useNativeLayoutMetrics } from "./native-layout-metrics";
 import type { ScreenOptions } from "./StackHeader";
 import { HeaderItemsWidthContext } from "./header-items-width";
+import { WorkspaceColumnMetricsContext } from "./v5-workspace-context";
 import {
   SearchBar,
   Stack,
@@ -156,7 +157,9 @@ export function V5StackHeader(props: {
   readonly options: Options;
   readonly canGoBack: boolean;
   /** Workspace split columns share the vertical bar with the workspace tab bar. */
-  readonly column?: "primary" | "detail";
+  readonly column?: "primary" | "detail" | "inspector";
+  /** Fallback width for the column before UIKit reports its measured metrics. */
+  readonly columnWidth?: number;
   /** UIKit morphs search items that share an identifier between bars as columns change. */
   readonly searchIdentifier?: string;
 }) {
@@ -165,6 +168,7 @@ export function V5StackHeader(props: {
   const theme = useMobileNavigationTheme();
   const { width: windowWidth } = useWindowDimensions();
   const nativeMetrics = useNativeLayoutMetrics();
+  const sharedColumnMetrics = use(WorkspaceColumnMetricsContext);
   const deviceType = useDeviceType();
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const searchRef = useRef<SearchBarCommands>(null);
@@ -233,7 +237,7 @@ export function V5StackHeader(props: {
   // bottom of the vertical bar and draws over it. Those columns keep the group in their
   // navigation items. Integrated search stays in the column's horizontal bottom toolbar.
   if (
-    props.column &&
+    (props.column === "primary" || props.column === "detail") &&
     nativeMetrics &&
     nativeMetrics.verticalBarEdge !== "none" &&
     (props.column === "detail" ||
@@ -309,7 +313,14 @@ export function V5StackHeader(props: {
   const titleStyle = StyleSheet.flatten(options.headerTitleStyle);
   const headerStyle = StyleSheet.flatten(options.headerStyle);
   const resolvedSubtitle = options.unstable_headerSubtitle ?? options.headerSubtitle;
-  const titleMaxWidth = Math.max(88, (nativeMetrics?.width ?? windowWidth) - itemsWidth - 16);
+  const measuredColumnWidth =
+    (props.column !== undefined
+      ? sharedColumnMetrics?.byColumn.get(props.column)?.width
+      : undefined) ?? props.columnWidth;
+  const titleMaxWidth = Math.max(
+    88,
+    (measuredColumnWidth ?? nativeMetrics?.width ?? windowWidth) - itemsWidth - 16,
+  );
   const usesGlassTitleItem =
     !isValidElement(titleElement) &&
     !options.headerTitleMenu &&
@@ -384,7 +395,7 @@ export function V5StackHeader(props: {
         hidden={options.headerShown === false}
         transparent={options.headerTransparent}
         title={title}
-        subtitle={resolvedSubtitle}
+        subtitle={usesGlassTitleItem ? undefined : resolvedSubtitle}
         backButtonHidden={options.headerBackVisible === false}
         ios={{
           titleMenu: options.headerTitleMenu,
