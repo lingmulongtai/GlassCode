@@ -2,8 +2,16 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { TextInputWrapper } from "expo-paste-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, View, useWindowDimensions } from "react-native";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Keyboard,
+  Platform,
+  ScrollView,
+  View,
+  useWindowDimensions,
+  type TextInputInstance,
+} from "react-native";
+import { KeyboardController } from "react-native-keyboard-controller";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 
@@ -15,6 +23,10 @@ import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStri
 import { ControlPill } from "../../components/ui/ControlPill";
 import { cn } from "../../lib/cn";
 import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
+import {
+  composerPreviewKeyboardRestoreDelayMs,
+  createComposerPreviewKeyboardController,
+} from "../threads/composerPreviewKeyboard";
 import type { ComposerMediaSource, DraftComposerImageAttachment } from "../../lib/composerImages";
 import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
@@ -57,20 +69,37 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const [pickingImages, setPickingImages] = useState(false);
   const [attachments, setAttachments] = useState<ReadonlyArray<DraftComposerImageAttachment>>([]);
   const attachmentsRef = useRef(attachments);
+  const inputRef = useRef<TextInputInstance>(null);
+  const isInputFocusedRef = useRef(false);
   const isMountedRef = useRef(true);
+  const reviewContextKey = `${environmentId}:${threadId}:${target?.filePath ?? ""}`;
+  const [previewKeyboard] = useState(() =>
+    createComposerPreviewKeyboardController({
+      restoreDelayMs: composerPreviewKeyboardRestoreDelayMs(Platform.OS),
+    }),
+  );
+  const canRestorePreviewKeyboardRef = useRef<() => boolean>(() => false);
   // Store file references before React commits, so closing the sheet can release them.
   const replaceAttachments = (next: ReadonlyArray<DraftComposerImageAttachment>) => {
     attachmentsRef.current = next;
     setAttachments(next);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases owned image files when the sheet unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps post-preview focus restore guards and review context synced with the latest render
+  useLayoutEffect(() => {
+    previewKeyboard.syncContextKey(reviewContextKey);
+    canRestorePreviewKeyboardRef.current = () =>
+      isMountedRef.current && navigation.isFocused() && target !== null && !pickingImages;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases owned image files and preview keyboard restore timers when the sheet unmounts
   useEffect(() => {
     isMountedRef.current = true;
+    previewKeyboard.mount();
     return () => {
       isMountedRef.current = false;
+      previewKeyboard.dispose();
       scheduleUnusedComposerAttachmentCleanup(attachmentsRef.current);
     };
-  }, []);
+  }, [previewKeyboard]);
 
   function appendImages(images: ReadonlyArray<DraftComposerImageAttachment>): void {
     if (!isMountedRef.current) {
@@ -82,6 +111,27 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     }
   }
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
+  const handlePressPreview = (source: FilePreviewSource) => {
+    previewKeyboard.openPreview({
+      contextKey: reviewContextKey,
+      isEditorFocused: isInputFocusedRef.current || inputRef.current?.isFocused() === true,
+      isKeyboardVisible: KeyboardController.isVisible(),
+      dismissKeyboard: () => {
+        inputRef.current?.blur();
+        void KeyboardController.dismiss();
+        Keyboard.dismiss();
+      },
+    });
+    setPreviewFile((current) => current ?? source);
+  };
+  const handleClosePreview = () => {
+    setPreviewFile(null);
+    previewKeyboard.closePreview({
+      contextKey: reviewContextKey,
+      canRestore: () => canRestorePreviewKeyboardRef.current(),
+      focusEditor: () => inputRef.current?.focus(),
+    });
+  };
 
   const { selectedLines, highlightedLinesById } = useMemo(() => {
     if (!target) return { selectedLines: NO_LINES, highlightedLinesById: NO_HIGHLIGHTS };
@@ -121,6 +171,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   );
   const previewViewportWidth = Math.max(width - 40, 280);
   const dismissComposer = () => {
+    previewKeyboard.cancelPendingRestore();
     clearReviewCommentTarget();
     navigation.goBack();
   };
@@ -311,6 +362,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                 <View className="min-h-0 flex-1 px-4 pt-3.5">
                   <TextInputWrapper onPaste={handleNativePaste} style={{ flex: 1, minHeight: 0 }}>
                     <TextInput
+                      ref={inputRef}
                       autoFocus
                       multiline
                       scrollEnabled
@@ -318,6 +370,13 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                       textAlignVertical="top"
                       value={commentText}
                       onChangeText={setCommentText}
+                      onFocus={() => {
+                        isInputFocusedRef.current = true;
+                        previewKeyboard.cancelPendingRestore();
+                      }}
+                      onBlur={() => {
+                        isInputFocusedRef.current = false;
+                      }}
                       className="h-full min-h-0 flex-1 border-0 bg-transparent px-0 py-0 font-sans text-base"
                     />
                   </TextInputWrapper>
@@ -328,7 +387,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                       attachments={attachments}
                       imageBorderRadius={16}
                       imageSize={60}
-                      onPressPreview={setPreviewFile}
+                      onPressPreview={handlePressPreview}
                       removeButtonPlacement="gutter"
                       onRemove={(imageId) => {
                         const current = attachmentsRef.current;
@@ -346,7 +405,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
           </View>
         )}
       </KeyboardSheetBody>
-      <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
+      <FilePreviewModal source={previewFile} onRequestClose={handleClosePreview} />
     </SheetGlassRoot>
   );
 }

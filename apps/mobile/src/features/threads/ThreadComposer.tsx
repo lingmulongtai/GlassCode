@@ -53,6 +53,7 @@ import {
   type RefObject,
 } from "react";
 import { Keyboard, Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import { KeyboardController } from "react-native-keyboard-controller";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -244,6 +245,10 @@ import {
   useThreadSettingsSheetPresentation,
   type NavigationWithFinishTransitioning,
 } from "./use-thread-settings-sheet-presentation";
+import {
+  composerPreviewKeyboardRestoreDelayMs,
+  createComposerPreviewKeyboardController,
+} from "./composerPreviewKeyboard";
 
 export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
@@ -1058,7 +1063,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
   });
   const disposeSettingsSheetPresentation = useEffectEvent(settingsSheetPresentation.dispose);
-  const wasExpandedBeforePreviewRef = useRef(false);
+  const isEditorFocusedRef = useRef(false);
+  const [previewKeyboard] = useState(() =>
+    createComposerPreviewKeyboardController({
+      restoreDelayMs: composerPreviewKeyboardRestoreDelayMs(Platform.OS),
+    }),
+  );
+  const canRestorePreviewKeyboardRef = useRef<() => boolean>(() => false);
   const inFlightThreadIdsRef = useRef(new Set<string>());
 
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -1126,8 +1137,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const selectedProviderStatus =
     workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
     null;
-  const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
+  const dismissComposerKeyboard = () => {
+    inputRef.current?.blur();
+    void KeyboardController.dismiss();
     Keyboard.dismiss();
+  };
+  const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
+    previewKeyboard.cancelPendingRestore();
+    dismissComposerKeyboard();
     navigation.navigate("ThreadAttachment", {
       environmentId: String(props.environmentId),
       threadId: String(props.selectedThread.id),
@@ -1889,21 +1906,42 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
     return { ok: true, messageId: sent.value };
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- async voice send callbacks read the latest composer send state when dictation finishes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- async voice send and preview restore callbacks read the latest composer state
   useLayoutEffect(() => {
     voiceSendContextRef.current = {
       isPastePending: nativePasteSubmit.isPending,
       sendBlockedReason,
       dispatchMountedSend,
     };
+    previewKeyboard.syncContextKey(composerDraftKey);
+    canRestorePreviewKeyboardRef.current = () =>
+      navigation.isFocused() &&
+      !props.hidden &&
+      !composerLocked &&
+      !isEditorLocked &&
+      !isVoiceInputPresented &&
+      !settingsSheetPresentation.isActive &&
+      !inFlightThreadIdsRef.current.has(composerOwnerKey) &&
+      ownsActiveDraft();
   });
 
   // A pending sheet presentation or focus restore has no composer left to act on.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
-  useEffect(() => () => disposeSettingsSheetPresentation(), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes pending settings sheet and preview keyboard restore timers on unmount
+  useEffect(() => {
+    previewKeyboard.mount();
+    return () => {
+      disposeSettingsSheetPresentation();
+      previewKeyboard.dispose();
+    };
+  }, [previewKeyboard]);
 
   const onPressPreview = (source: FilePreviewSource) => {
-    wasExpandedBeforePreviewRef.current = isFocused && !isVoiceInputPresented;
+    previewKeyboard.openPreview({
+      contextKey: composerDraftKey,
+      isEditorFocused: !isVoiceInputPresented && (isEditorFocusedRef.current || isFocused),
+      isKeyboardVisible: !isVoiceInputPresented && KeyboardController.isVisible(),
+      dismissKeyboard: dismissComposerKeyboard,
+    });
     setPreviewVideo(null);
     setPreviewFile(
       (current) =>
@@ -1917,21 +1955,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const closePreview = () => {
     setPreviewFile(null);
     setPreviewVideo(null);
-    if (wasExpandedBeforePreviewRef.current) {
-      setTimeout(() => {
-        if (navigation.isFocused()) inputRef.current?.focus();
-      }, 100);
-    }
+    previewKeyboard.closePreview({
+      contextKey: composerDraftKey,
+      canRestore: () => canRestorePreviewKeyboardRef.current(),
+      focusEditor: () => inputRef.current?.focus(),
+    });
   };
 
   const onPressVideo = (attachment: DraftComposerFileAttachment, sourceIdentifier: string) => {
-    wasExpandedBeforePreviewRef.current = isFocused && !isVoiceInputPresented;
+    previewKeyboard.openPreview({
+      contextKey: composerDraftKey,
+      isEditorFocused: !isVoiceInputPresented && (isEditorFocusedRef.current || isFocused),
+      isKeyboardVisible: !isVoiceInputPresented && KeyboardController.isVisible(),
+      dismissKeyboard: dismissComposerKeyboard,
+    });
     setPreviewFile(null);
     setPreviewVideo((current) => current ?? { type: "local", attachment, sourceIdentifier });
   };
 
   const onEditorFocusChange = props.onEditorFocusChange;
   const handleFocus = () => {
+    isEditorFocusedRef.current = true;
+    previewKeyboard.cancelPendingRestore();
     setIsFocused(true);
     setHasInteracted(true);
     setEditorFocusGeneration((generation) => generation + 1);
@@ -1940,6 +1985,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
 
   const handleBlur = () => {
+    isEditorFocusedRef.current = false;
     setIsFocused(false);
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
