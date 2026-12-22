@@ -32,7 +32,7 @@ concurrency:
 jobs:
   build-ios-testflight:
     name: Build & Upload GlassCode iOS to TestFlight
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       APP_VARIANT: production
@@ -69,8 +69,14 @@ jobs:
         with:
           submodules: false
 
-      - name: Show Xcode environment
+      - name: Select Xcode 26 and show environment
         run: |
+          set -euo pipefail
+          XCODE_26_APP="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -n "$XCODE_26_APP" ]]; then
+            echo "Selecting $XCODE_26_APP"
+            sudo xcode-select -s "$XCODE_26_APP/Contents/Developer"
+          fi
           xcodebuild -version
           xcodebuild -showsdks | grep -E "iphoneos|iphonesimulator" || true
 
