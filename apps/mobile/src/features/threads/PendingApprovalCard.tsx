@@ -398,14 +398,19 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     </>
   );
 
-  if (Platform.OS === "android" || Platform.OS === "ios") {
+  const isAndroid = Platform.OS === "android";
+  if (isAndroid || Platform.OS === "ios") {
     return (
       <GlassSurface
-        tuningGroup="containers"
-        backdropChannel="wallpaper"
+        tuningGroup="controls"
+        backdropChannel="content"
+        sampleSiblingScopes
         cornerRadius={20}
-        blurRadius={16}
-        refraction={0.18}
+        blurRadius={18}
+        refraction={0.22}
+        tintColor={
+          isAndroid ? (isDark ? "rgba(10, 15, 26, 0.60)" : "rgba(248, 250, 255, 0.78)") : undefined
+        }
         rimColor={cardBorderColor}
         className={isResponding ? "px-4 py-3" : "gap-2.5 p-4"}
         style={cardElevationStyle}

@@ -1,15 +1,19 @@
 import { T, useGT } from "gt-react-native";
-import { Platform, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 
 export function ThreadCreationFailedCard(props: {
   readonly reason: string;
   readonly onEditTask: () => void;
 }) {
   const gt = useGT();
+  const isDark = useControlTheme().colorScheme === "dark";
+  const isAndroid = Platform.OS === "android";
+  const cardBorderColor = isDark ? "rgba(251, 113, 133, 0.28)" : "rgba(225, 29, 72, 0.26)";
   const content = (
     <>
       <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-danger-foreground">
@@ -26,15 +30,28 @@ export function ThreadCreationFailedCard(props: {
       </View>
     </>
   );
-  if (Platform.OS === "android" || Platform.OS === "ios") {
+  if (isAndroid || Platform.OS === "ios") {
     return (
       <GlassSurface
-        tuningGroup="containers"
-        backdropChannel="wallpaper"
+        tuningGroup="controls"
+        backdropChannel="content"
+        sampleSiblingScopes
         cornerRadius={20}
-        blurRadius={16}
-        refraction={0.18}
-        className="gap-2.5 border border-border-subtle p-4"
+        blurRadius={18}
+        refraction={0.22}
+        tintColor={
+          isAndroid ? (isDark ? "rgba(10, 15, 26, 0.60)" : "rgba(248, 250, 255, 0.78)") : undefined
+        }
+        rimColor={cardBorderColor}
+        className="gap-2.5 p-4"
+        style={
+          isAndroid
+            ? undefined
+            : {
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: cardBorderColor,
+              }
+        }
       >
         {content}
       </GlassSurface>

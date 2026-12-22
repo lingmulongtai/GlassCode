@@ -9,6 +9,7 @@ import { Platform, Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 
 export function ComposerFeedback({
@@ -20,6 +21,8 @@ export function ComposerFeedback({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const isDark = useControlTheme().colorScheme === "dark";
+  const isAndroid = Platform.OS === "android";
   const notice = codexFeedbackNotice(submission, m);
   if (!notice) return null;
   const content = (
@@ -63,13 +66,28 @@ export function ComposerFeedback({
   );
   return (
     <View className="px-4 pb-3">
-      {Platform.OS === "android" || Platform.OS === "ios" ? (
+      {isAndroid || Platform.OS === "ios" ? (
         <GlassSurface
-          tuningGroup="containers"
-          backdropChannel="wallpaper"
+          tuningGroup="controls"
+          backdropChannel="content"
+          sampleSiblingScopes
           cornerRadius={20}
           blurRadius={16}
-          refraction={0.18}
+          refraction={0.22}
+          tintColor={
+            isAndroid
+              ? isDark
+                ? "rgba(10, 15, 26, 0.56)"
+                : "rgba(248, 250, 255, 0.76)"
+              : undefined
+          }
+          rimColor={
+            isAndroid
+              ? isDark
+                ? "rgba(255, 255, 255, 0.14)"
+                : "rgba(15, 23, 42, 0.12)"
+              : undefined
+          }
           className="gap-2 p-4"
         >
           {content}

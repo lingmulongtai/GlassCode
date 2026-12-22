@@ -594,8 +594,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         style={cardAnimatedStyle}
       >
         <GlassSurface
-          tuningGroup="containers"
-          backdropChannel="wallpaper"
+          tuningGroup="controls"
+          backdropChannel="content"
+          sampleSiblingScopes
           cornerRadius={20}
           blurRadius={24}
           refraction={0.18}

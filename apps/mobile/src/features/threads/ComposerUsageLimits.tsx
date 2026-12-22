@@ -6,6 +6,7 @@ import { Platform, Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { AccountLimits, ResetCredits } from "../usage/UsageLimitsSection";
 
 export function ComposerUsageLimits({
@@ -20,6 +21,8 @@ export function ComposerUsageLimits({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const isDark = useControlTheme().colorScheme === "dark";
+  const isAndroid = Platform.OS === "android";
   const now = Date.parse(report.createdAt);
   const close = (
     <Pressable
@@ -95,14 +98,21 @@ export function ComposerUsageLimits({
       ))}
     </ScrollView>
   );
-  if (Platform.OS === "android" || Platform.OS === "ios") {
+  if (isAndroid || Platform.OS === "ios") {
     return (
       <GlassSurface
-        tuningGroup="containers"
-        backdropChannel="wallpaper"
+        tuningGroup="controls"
+        backdropChannel="content"
+        sampleSiblingScopes
         cornerRadius={20}
-        blurRadius={16}
-        refraction={0.18}
+        blurRadius={18}
+        refraction={0.22}
+        tintColor={
+          isAndroid ? (isDark ? "rgba(10, 15, 26, 0.60)" : "rgba(248, 250, 255, 0.78)") : undefined
+        }
+        rimColor={
+          isAndroid ? (isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)") : undefined
+        }
         className="overflow-hidden"
       >
         {scrollContent}

@@ -9,6 +9,7 @@ import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thre
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 
 const harness = vi.hoisted(() => ({
+  os: "ios" as "ios" | "android",
   colorScheme: "dark" as "dark" | "light",
   glassProps: [] as Array<Record<string, unknown>>,
   navigate: [] as Array<[string, object | undefined]>,
@@ -18,7 +19,11 @@ const harness = vi.hoisted(() => ({
 type Children = { children?: ReactNode };
 
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
+  Platform: {
+    get OS() {
+      return harness.os;
+    },
+  },
   StyleSheet: { hairlineWidth: 0.5 },
   View: ({ children }: Children) => <div>{children}</div>,
   ScrollView: ({ children }: Children) => <div>{children}</div>,
@@ -112,6 +117,7 @@ vi.mock("@react-navigation/native", () => ({
 import { PendingUserInputCard } from "./PendingUserInputCard";
 
 interface SetupOptions {
+  readonly os?: "ios" | "android";
   readonly colorScheme?: "dark" | "light";
   readonly questions?: ReadonlyArray<Partial<ThreadUserInputQuestion>>;
   readonly drafts?: Record<string, PendingUserInputDraftAnswer>;
@@ -125,6 +131,7 @@ interface SetupOptions {
 
 function setupCard(options: SetupOptions = {}) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.os = options.os ?? "ios";
   harness.colorScheme = options.colorScheme ?? "dark";
   harness.glassProps = [];
   harness.navigate = [];
@@ -209,7 +216,9 @@ it("applies high-contrast frosted glass tint in dark and light modes", () => {
   {
     using _dark = setupCard({ colorScheme: "dark" });
     expect(harness.glassProps[0]).toMatchObject({
-      backdropChannel: "wallpaper",
+      tuningGroup: "controls",
+      backdropChannel: "content",
+      sampleSiblingScopes: true,
       blurRadius: 24,
       refraction: 0.18,
       tintColor: "rgba(6, 10, 18, 0.80)",
@@ -219,10 +228,44 @@ it("applies high-contrast frosted glass tint in dark and light modes", () => {
   {
     using _light = setupCard({ colorScheme: "light" });
     expect(harness.glassProps[0]).toMatchObject({
-      backdropChannel: "wallpaper",
+      tuningGroup: "controls",
+      backdropChannel: "content",
+      sampleSiblingScopes: true,
       blurRadius: 24,
       refraction: 0.18,
       tintColor: "rgba(248, 250, 255, 0.90)",
+    });
+  }
+});
+
+it("samples sibling content backdrop scopes on Android while preserving frosted legibility", () => {
+  {
+    using _dark = setupCard({ os: "android", colorScheme: "dark" });
+    expect(harness.glassProps[0]).toMatchObject({
+      tuningGroup: "controls",
+      backdropChannel: "content",
+      sampleSiblingScopes: true,
+      cornerRadius: 20,
+      blurRadius: 24,
+      refraction: 0.18,
+      tintColor: "rgba(6, 10, 18, 0.80)",
+      rimColor: "rgba(255, 255, 255, 0.16)",
+      fallbackColor: "rgba(6, 10, 18, 0.86)",
+    });
+  }
+
+  {
+    using _light = setupCard({ os: "android", colorScheme: "light" });
+    expect(harness.glassProps[0]).toMatchObject({
+      tuningGroup: "controls",
+      backdropChannel: "content",
+      sampleSiblingScopes: true,
+      cornerRadius: 20,
+      blurRadius: 24,
+      refraction: 0.18,
+      tintColor: "rgba(248, 250, 255, 0.90)",
+      rimColor: "rgba(15, 23, 42, 0.12)",
+      fallbackColor: "rgba(248, 250, 255, 0.92)",
     });
   }
 });
