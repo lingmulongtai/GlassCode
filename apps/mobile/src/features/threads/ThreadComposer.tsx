@@ -1,3 +1,5 @@
+import type { MobilePromptSuggestion } from "../../state/mobile-prompt-suggestion";
+import { GlassSurface } from "../../components/ui/GlassSurface";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -49,7 +51,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, View, type ViewStyle } from "react-native";
+import { Keyboard, Platform, Pressable, View, type ViewStyle } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -713,8 +715,8 @@ export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
-  /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
-  readonly promptSuggestion?: string | null;
+  /** Tap to insert a follow-up. Space also accepts provider predictions. */
+  readonly promptSuggestion?: MobilePromptSuggestion | null;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
@@ -1403,9 +1405,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
-  const offeredPromptSuggestion = !shellDraft.hasText ? (props.promptSuggestion ?? null) : null;
-  const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
-  const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
+  const [dismissedRun, setDismissedRun] = useState<string | null>(null);
+  const suggestion = props.promptSuggestion;
+  const suggestionKey = suggestion ? JSON.stringify([composerDraftKey, suggestion.runId]) : null;
+  const offer =
+    !shellDraft.hasText &&
+    !hasContent &&
+    !isEditorLocked &&
+    !isVoiceInputPresented &&
+    !props.hidden &&
+    suggestionKey !== dismissedRun
+      ? suggestion
+      : null;
+  const acceptSuggestion = () => {
+    if (!offer || !ownsActiveDraft() || !voiceInput.canApplySuggestion()) return;
+    const draft = getComposerDraftSnapshot(composerDraftKey);
+    if (draft.text.length || draft.attachments.length || draft.freshContext) return;
+    const caret = { start: offer.text.length, end: offer.text.length };
+    onChangeDraftMessage(offer.text);
+    rememberComposerDraftSelection(composerDraftKey, offer.text, caret);
+    latestSelectionRef.current = { ownerKey: composerDraftKey, ...caret };
+    inputRef.current?.focus();
+  };
   const {
     usesLargeControls,
     borderRadius: pillBorderRadius,
@@ -1431,7 +1452,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Animate only after user interaction; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
-    shellDraft.hasText || offeredPromptSuggestion !== null,
+    shellDraft.hasText,
     isAndroid ? androidAnimate : isFocused,
     showsCompactDictation ? 44 : null,
   );
@@ -2089,6 +2110,42 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
+        {offer ? (
+          <GlassSurface
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={23}
+            blurRadius={18}
+            refraction={0.18}
+            className="mb-1.5 max-w-full flex-row items-center self-start overflow-hidden"
+          >
+            <Pressable
+              key={offer.text}
+              accessibilityRole="button"
+              accessibilityLabel={offer.text}
+              accessibilityHint={gt`Insert into the message field without sending`}
+              className="min-h-[44px] shrink flex-row items-center gap-2 py-2 pl-4 pr-2 active:opacity-60"
+              onPress={acceptSuggestion}
+            >
+              <SymbolView
+                name={offer.source === "provider" ? "arrow.up.left" : "arrow.down"}
+                size={16}
+                tintColorClassName="accent-primary-text"
+              />
+              <Text numberOfLines={2} className="shrink text-sm text-foreground">
+                {offer.text}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Dismiss suggestion`}
+              className="size-[44px] items-center justify-center active:opacity-60"
+              onPress={() => setDismissedRun(suggestionKey)}
+            >
+              <SymbolView name="xmark" size={13} tintColorClassName="accent-foreground-muted" />
+            </Pressable>
+          </GlassSurface>
+        ) : null}
         <ComposerSurface
           animateLayout={isAndroid ? androidAnimate : false}
           energy={composerEnergy}
@@ -2273,7 +2330,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onInertChipPress={() => inputRef.current?.focus()}
                   composerLocked={composerLocked}
                   isEditorLocked={isEditorLocked}
-                  offeredPromptSuggestion={offeredPromptSuggestion}
+                  offeredPromptSuggestion={offer?.source === "provider" ? offer.text : null}
                   ownsActiveDraft={ownsActiveDraft}
                   serverConfig={props.serverConfig}
                   directUploadRoute={directUploadRoute}
@@ -2294,8 +2351,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPasteImagesPending={nativePasteSubmit.imagesPending}
                   onNativePasteText={props.onNativePasteText}
                   onBeginTextPaste={nativePasteSubmit.beginTextPaste}
-                  placeholder={editorPlaceholder}
-                  placeholderHint={editorPlaceholderHint}
+                  placeholder={props.placeholder}
                   onFocus={handleFocus}
                   onBlur={handleBlur}
                   onSubmit={(alternate) =>

@@ -130,6 +130,7 @@ describe("usesStationaryCompactWorkspaceHeader", () => {
       "SettingsVoiceModels",
       "SettingsDeviceVoiceModels",
       "SettingsVoiceCleanupModel",
+      "SettingsPromptSuggestionModel",
       "SettingsChatDefaultModel",
       "SettingsScheduledTaskModel",
       "ThreadSettingsSheet",

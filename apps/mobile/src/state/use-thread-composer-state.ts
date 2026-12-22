@@ -19,6 +19,7 @@ import {
   isDetailBehindShell,
   offeredPromptSuggestion,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { mobilePromptSuggestion } from "./mobile-prompt-suggestion";
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
 import {
@@ -497,6 +498,8 @@ export function useThreadComposerState(input: {
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
   // A sent message is not yet a run, so the last run's suggestion would return until it starts.
   const promptSuggestion =
+    serverConfig?.settings.promptSuggestionsEnabled !== true ||
+    selectedThreadDetailBehindShell ||
     activeThreadBusy ||
     selectedThreadQueuedMessages.length > 0 ||
     selectedThreadPendingAcknowledgedMessages.length > 0 ||
@@ -504,11 +507,20 @@ export function useThreadComposerState(input: {
     queuedRunEdit !== null ||
     selectedDraft.freshContext === true
       ? null
-      : (offeredPromptSuggestion(
-          promptSuggestionQuery.data,
+      : mobilePromptSuggestion(
+          offeredPromptSuggestion(
+            promptSuggestionQuery.data,
+            latestRun,
+            selectedThreadProjection?.projection.runs ?? [],
+          ),
           latestRun,
-          selectedThreadProjection?.projection.runs ?? [],
-        )?.text ?? null);
+          selectedThreadVisibleTurnItems,
+          {
+            review: resolve(msg`Review the changes for potential issues`),
+            sources: resolve(msg`Summarize the key findings with sources`),
+            next: resolve(msg`What do you recommend doing next?`),
+          },
+        );
   const nowMinuteMs = useNowMinuteMs();
   const compactTokens =
     selectedDraft.freshContext === true

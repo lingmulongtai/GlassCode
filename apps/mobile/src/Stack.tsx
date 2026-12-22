@@ -156,6 +156,7 @@ import {
 } from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import { SettingsDeviceVoiceModelsRouteScreen } from "./features/settings/SettingsDeviceVoiceModelsRouteScreen";
+import { SettingsPromptSuggestionModelRouteScreen } from "./features/settings/SettingsPromptSuggestionModelRouteScreen";
 import { SettingsVoiceCleanupModelRouteScreen } from "./features/settings/SettingsVoiceCleanupModelRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
@@ -443,6 +444,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsDeviceVoiceModels: createNativeStackScreen({
     screen: SettingsDeviceVoiceModelsRouteScreen,
+    options: SEARCH_SHEET_ROUTE,
+  }),
+  SettingsPromptSuggestionModel: createNativeStackScreen({
+    screen: SettingsPromptSuggestionModelRouteScreen,
     options: SEARCH_SHEET_ROUTE,
   }),
   SettingsVoiceCleanupModel: createNativeStackScreen({

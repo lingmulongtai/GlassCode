@@ -196,6 +196,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`thread behavior`,
   ],
   SettingsFollowUp: [
+    msg`Suggest next prompt`,
+    msg`Suggestion model`,
     msg({ context: "settings search keyword" })`new chats`,
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`no project`,

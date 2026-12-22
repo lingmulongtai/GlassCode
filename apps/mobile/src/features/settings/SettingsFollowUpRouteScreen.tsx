@@ -25,6 +25,7 @@ import { sameModelSelection } from "./components/SettingsModelPickerSheet";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { PromptSuggestionSection } from "./SettingsPromptSuggestionModelRouteScreen";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 const NEW_CHAT_OPTIONS: ReadonlyArray<{
@@ -146,6 +147,10 @@ export function SettingsFollowUpRouteScreen() {
           disabled={!preferencesReady}
         />
       </SettingsSection>
+
+      {savedEnvironments.map(({ environmentId, label }) => (
+        <PromptSuggestionSection key={environmentId} environmentId={environmentId} label={label} />
+      ))}
 
       <SettingsSection title={gt`Simple view`}>
         <SettingsSwitchRow
