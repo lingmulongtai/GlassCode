@@ -72,6 +72,7 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
+import { computeShareBarWidths, type UsageChartScrubPoint } from "./usageVisualHelpers";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { SystemMonitorSection } from "./SystemMonitorSection";
@@ -204,8 +205,10 @@ function UsageScreen(props: {
     });
   }
   const { view } = selection;
+  const [scrubPoint, setScrubPoint] = useState<UsageChartScrubPoint | null>(null);
   const setView = (nextView: UsageView) => {
     setRememberedWorkspaceSection("usage", nextView);
+    setScrubPoint(null);
     setSelection({ params: props.tabParam, view: nextView });
   };
   const selectSectionView = (nextView: UsageView) => {
@@ -310,6 +313,7 @@ function UsageScreen(props: {
     m,
   );
   const selectWindow = (days: number) => {
+    setScrubPoint(null);
     setWindowSelection({
       days,
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
@@ -343,6 +347,8 @@ function UsageScreen(props: {
     untilDay: window.untilDay,
     isPast24Hours,
     timeZone: window.timeZone,
+    scrubPoint,
+    onScrubPointChange: setScrubPoint,
   };
 
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
@@ -697,12 +703,24 @@ function UsageScreen(props: {
                                 refraction={0.18}
                                 className="w-72 gap-4 p-4"
                               >
-                                <UsageSummary merged={merged} metric={metric} />
+                                <UsageSummary
+                                  merged={merged}
+                                  metric={metric}
+                                  scrubPoint={scrubPoint}
+                                  isPast24Hours={isPast24Hours}
+                                  timeZone={window.timeZone}
+                                />
                                 <UsageRows entries={merged.providers} metric={metric} />
                               </GlassSurface>
                             ) : (
                               <View className="w-72 gap-4 rounded-[24px] border-continuous bg-grouped-card p-4">
-                                <UsageSummary merged={merged} metric={metric} />
+                                <UsageSummary
+                                  merged={merged}
+                                  metric={metric}
+                                  scrubPoint={scrubPoint}
+                                  isPast24Hours={isPast24Hours}
+                                  timeZone={window.timeZone}
+                                />
                                 <UsageRows entries={merged.providers} metric={metric} />
                               </View>
                             )}
@@ -807,6 +825,8 @@ const ChartCard = memo(function ChartCard(props: {
   readonly isPast24Hours: boolean;
   readonly timeZone: string;
   readonly height: number;
+  readonly scrubPoint?: UsageChartScrubPoint | null;
+  readonly onScrubPointChange?: (point: UsageChartScrubPoint | null) => void;
   /** Replaces the summary when it sits beside the chart. */
   readonly title?: string;
   /** Grows the chart past `height` to match a taller neighbouring column. */
@@ -818,7 +838,15 @@ const ChartCard = memo(function ChartCard(props: {
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
   const chart = hasActivity ? (
-    <UsageDailyChart days={props.days} daily={props.daily} metric={metric} height={height} />
+    <UsageDailyChart
+      days={props.days}
+      daily={props.daily}
+      metric={metric}
+      height={height}
+      isPast24Hours={props.isPast24Hours}
+      timeZone={props.timeZone}
+      onScrubPointChange={props.onScrubPointChange}
+    />
   ) : (
     <View style={{ height }} className="items-center justify-center">
       <Text className="text-base text-foreground-muted">
@@ -832,7 +860,13 @@ const ChartCard = memo(function ChartCard(props: {
       {props.title ? (
         <Text className="text-sm font-t3-medium text-foreground">{props.title}</Text>
       ) : (
-        <UsageSummary merged={merged} metric={metric} />
+        <UsageSummary
+          merged={merged}
+          metric={metric}
+          scrubPoint={props.scrubPoint}
+          isPast24Hours={props.isPast24Hours}
+          timeZone={props.timeZone}
+        />
       )}
 
       {props.fill ? (
@@ -904,20 +938,42 @@ function tokenLabel(count: number, tokens: string, resolve: MessageResolver) {
 const UsageSummary = memo(function UsageSummary({
   merged,
   metric,
+  scrubPoint = null,
+  isPast24Hours = false,
+  timeZone,
 }: {
   readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
+  readonly scrubPoint?: UsageChartScrubPoint | null;
+  readonly isPast24Hours?: boolean;
+  readonly timeZone?: string;
 }) {
   const m = useMessages();
   const gt = useGT();
+  const uiLocale = useLocale();
   const locale = useFormattingLocale();
   const sessions = sessionLabel(merged.sessions, locale, m);
+  const displayedCost = scrubPoint ? scrubPoint.costUsd : merged.costUsd;
+  const displayedTokens = scrubPoint ? scrubPoint.totalTokens : merged.totalTokens;
+  const scrubPeriod = scrubPoint
+    ? isPast24Hours
+      ? usageAxisHourLabel(scrubPoint.day, uiLocale, timeZone)
+      : scrubPoint.endDay !== scrubPoint.day
+        ? `${usageAxisDayLabel(scrubPoint.day, uiLocale)} – ${usageAxisDayLabel(scrubPoint.endDay, uiLocale)}`
+        : usageAxisDayLabel(scrubPoint.day, uiLocale)
+    : null;
+  const subtitle = scrubPoint
+    ? metric === "cost"
+      ? `${scrubPeriod} · ${tokenLabel(scrubPoint.totalTokens, formatTokens(scrubPoint.totalTokens, locale), m)}`
+      : `${scrubPeriod} · ${formatUsd(scrubPoint.costUsd, locale)}`
+    : `${sessions}${metric === "cost" ? ` · ${gt`API estimate`}` : ""}`;
+
   return (
     <View
       accessible
       accessibilityLabel={
         metric === "tokens"
-          ? `${tokenLabel(merged.totalTokens, formatCount(merged.totalTokens, locale), m)}, ${sessions}`
+          ? `${tokenLabel(displayedTokens, formatCount(displayedTokens, locale), m)}, ${scrubPoint ? subtitle : sessions}`
           : undefined
       }
       className="gap-0.5"
@@ -928,12 +984,11 @@ const UsageSummary = memo(function UsageSummary({
         numberOfLines={1}
       >
         {metric === "cost"
-          ? formatUsd(merged.costUsd, locale)
-          : formatTokens(merged.totalTokens, locale)}
+          ? formatUsd(displayedCost, locale)
+          : formatTokens(displayedTokens, locale)}
       </Text>
-      <Text className="text-sm text-foreground-muted">
-        {sessions}
-        {metric === "cost" ? ` · ${gt`API estimate`}` : null}
+      <Text className="text-sm tabular-nums text-foreground-muted" numberOfLines={1}>
+        {subtitle}
       </Text>
     </View>
   );
@@ -1225,9 +1280,18 @@ function ShareBar(props: {
   readonly aside?: string;
 }) {
   const locale = useFormattingLocale();
+  const reduceMotion = useReduceMotionEnabled();
+  const [trackWidth, setTrackWidth] = useState(0);
   const visible = props.segments.filter((segment) => segment.value > 0);
   const total = visible.reduce((sum, segment) => sum + segment.value, 0);
   if (total <= 0) return null;
+
+  const widths = computeShareBarWidths(
+    props.segments.map((segment) => segment.value),
+    trackWidth,
+    2,
+  );
+  const firstPositiveIndex = widths.findIndex((segmentWidth) => segmentWidth > 0);
 
   return (
     <View className="gap-3 p-4">
@@ -1237,15 +1301,45 @@ function ShareBar(props: {
           <Text className="text-sm tabular-nums text-foreground-muted">{props.aside}</Text>
         ) : null}
       </View>
-      <View className="h-2 flex-row gap-0.5">
-        {visible.map((segment) => (
-          <View
-            key={segment.label}
-            className="h-full rounded-sm"
-            // Grow by percent share: flex-grow values summing under 1 leave part of the track empty.
-            style={{ flex: (segment.value / total) * 100, backgroundColor: segment.color }}
-          />
-        ))}
+      <View
+        className="h-2.5 flex-row overflow-hidden rounded-full bg-subtle"
+        onLayout={(event) => {
+          const nextWidth = event.nativeEvent.layout.width;
+          if (Math.abs(nextWidth - trackWidth) > 0.5) setTrackWidth(nextWidth);
+        }}
+      >
+        {trackWidth > 0
+          ? props.segments.map((segment, index) => {
+              const segmentWidth = widths[index] ?? 0;
+              const marginLeft =
+                segmentWidth > 0 && firstPositiveIndex >= 0 && index > firstPositiveIndex ? 2 : 0;
+              return (
+                <Animated.View
+                  key={segment.label}
+                  className="h-full rounded-sm"
+                  style={{
+                    width: segmentWidth,
+                    marginLeft,
+                    backgroundColor: segment.color,
+                    transitionProperty: ["width", "marginLeft"],
+                    transitionDuration: reduceMotion ? 0 : 280,
+                    transitionTimingFunction: "ease-out",
+                  }}
+                />
+              );
+            })
+          : visible.map((segment, index) => (
+              <View
+                key={segment.label}
+                className="h-full rounded-sm"
+                // Grow by percent share: flex-grow values summing under 1 leave part of the track empty.
+                style={{
+                  flex: (segment.value / total) * 100,
+                  marginLeft: index > 0 ? 2 : 0,
+                  backgroundColor: segment.color,
+                }}
+              />
+            ))}
       </View>
       <View className="flex-row flex-wrap gap-x-4 gap-y-1.5">
         {visible.map((segment) => (

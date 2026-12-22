@@ -9,10 +9,13 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  elapsedShare,
+  paceOf,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
+  type LimitPace,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
@@ -21,8 +24,16 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
-import { type ReactNode, use, useId, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { type ReactNode, use, useEffect, useId, useState } from "react";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useNowMinuteMs } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -43,6 +54,12 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
+import {
+  computePaceTickFraction,
+  computePaceTickX,
+  paceBadgePalette,
+  quotaUrgencyPalette,
+} from "./usageVisualHelpers";
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -86,19 +103,44 @@ function AccountChip({ email }: { readonly email: string }) {
   );
 }
 
+function PaceBadge({
+  pace,
+  usedPercent,
+}: {
+  readonly pace: LimitPace;
+  readonly usedPercent: number;
+}) {
+  const m = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
+  const palette = paceBadgePalette(pace, usedPercent, themeAppearance);
+
+  return (
+    <View
+      className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
+      style={{
+        backgroundColor: palette.bg,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: palette.border,
+      }}
+    >
+      <View className="size-1.5 rounded-full" style={{ backgroundColor: palette.dot }} />
+      <Text className="text-xs font-t3-medium" style={{ color: palette.text }}>
+        {m(PACE_LABEL[pace])}
+      </Text>
+    </View>
+  );
+}
+
 // Same gap-and-tick as the Limits rows: two clipped copies of the segment leave a see-through gap.
 function PaceGap({
-  timeLeft,
+  tickFraction,
   children,
 }: {
-  readonly timeLeft: number | null;
+  readonly tickFraction: number | null;
   readonly children: ReactNode;
 }) {
   const [width, setWidth] = useState(0);
-  const tickX =
-    timeLeft === null || width < 6
-      ? null
-      : Math.min(Math.max((width * timeLeft) / 100, 3), width - 3);
+  const tickX = computePaceTickX(tickFraction, width, 3);
   return (
     <View
       pointerEvents="none"
@@ -116,7 +158,7 @@ function PaceGap({
             <View
               key={start}
               className="absolute top-0 bottom-0 overflow-hidden"
-              style={{ left: start, width: end - start }}
+              style={{ left: start, width: Math.max(0, end - start) }}
             >
               <View className="absolute top-0 bottom-0" style={{ left: -start, width }}>
                 {children}
@@ -125,7 +167,7 @@ function PaceGap({
           ))}
       {tickX !== null ? (
         <View
-          className="absolute top-0.5 bottom-0.5 w-0.5 rounded-full bg-foreground"
+          className="absolute top-0 bottom-0 w-0.5 rounded-full bg-foreground"
           style={{ left: tickX - 1 }}
         />
       ) : null}
@@ -135,18 +177,47 @@ function PaceGap({
 
 function AccountSegment({
   remaining,
-  color,
   refillPercent,
   solid = false,
 }: {
   readonly remaining: number;
-  readonly color: string;
   readonly refillPercent: number;
   readonly solid?: boolean;
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const { themeAppearance } = useAppearancePreferences();
+  const reduceMotion = useReducedMotion();
   const patternId = useId().replace(/:/g, "");
   const [size, setSize] = useState({ width: 0, height: 0 });
+
+  const usedPercent = Math.max(0, Math.min(100, 100 - remaining));
+  const displayPercent = usageLimitDisplayPercent(remaining, showUsed);
+  const targetFraction = Math.max(0, Math.min(1, displayPercent / 100));
+  const palette = quotaUrgencyPalette(usedPercent, themeAppearance);
+  const fillFraction = useSharedValue(targetFraction);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates quota bar fill width cleanly on the UI thread when quota values update
+  useEffect(() => {
+    fillFraction.set(
+      reduceMotion
+        ? targetFraction
+        : withTiming(targetFraction, { duration: 320, easing: Easing.out(Easing.cubic) }),
+    );
+    return () => {
+      cancelAnimation(fillFraction);
+    };
+  }, [fillFraction, reduceMotion, targetFraction]);
+
+  const animatedFillStyle = useAnimatedStyle(() => {
+    const scale = Math.max(0, Math.min(1, fillFraction.value));
+    const translateX = ((scale - 1) * size.width) / 2;
+    return {
+      transform: [{ translateX }, { scaleX: scale }],
+    };
+  }, [fillFraction, size.width]);
+
+  const fillColor = solid ? palette.fill : palette.subtleFill;
+
   return (
     <View
       pointerEvents="none"
@@ -159,29 +230,75 @@ function AccountSegment({
       }}
     >
       {size.width > 0 && size.height > 0 ? (
-        // Numeric canvas dimensions clear Android SVG geometry cached before a segment resized.
-        <Svg width={size.width} height={size.height} accessible={false}>
-          <Defs>
-            <Pattern id={patternId} width={6} height={6} patternUnits="userSpaceOnUse">
-              <Path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" stroke={color} strokeWidth={1} opacity={0.5} />
-            </Pattern>
-          </Defs>
-          <Rect
-            width={`${usageLimitDisplayPercent(remaining, showUsed)}%`}
-            height="100%"
-            fill={color}
-            opacity={Platform.OS === "android" ? 1 : solid ? 0.85 : 0.35}
+        <>
+          <Animated.View
+            style={[
+              {
+                position: "absolute",
+                left: 0,
+                top: 0,
+                width: size.width,
+                height: size.height,
+                backgroundColor: fillColor,
+                opacity: solid ? (Platform.OS === "android" ? 1 : 0.94) : 1,
+              },
+              animatedFillStyle,
+            ]}
           />
-          {refillPercent > 0 ? (
-            <Rect
-              x={`${showUsed ? Math.max(0, 100 - remaining - refillPercent) : 100 - Math.min(100 - remaining, refillPercent)}%`}
-              width={`${Math.min(100 - remaining, refillPercent)}%`}
-              height="100%"
-              fill={`url(#${patternId})`}
+          {!solid ? (
+            <Animated.View
+              style={[
+                {
+                  position: "absolute",
+                  left: 0,
+                  bottom: 0,
+                  width: size.width,
+                  height: 2.5,
+                  backgroundColor: palette.fill,
+                },
+                animatedFillStyle,
+              ]}
             />
           ) : null}
-        </Svg>
-      ) : null}
+          {refillPercent > 0 ? (
+            // Numeric canvas dimensions clear Android SVG geometry cached before a segment resized.
+            <Svg
+              width={size.width}
+              height={size.height}
+              style={StyleSheet.absoluteFill}
+              accessible={false}
+            >
+              <Defs>
+                <Pattern id={patternId} width={6} height={6} patternUnits="userSpaceOnUse">
+                  <Path
+                    d="M-1 1L1 -1M0 6L6 0M5 7L7 5"
+                    stroke={palette.hatchStroke}
+                    strokeWidth={1.1}
+                    opacity={0.62}
+                  />
+                </Pattern>
+              </Defs>
+              <Rect
+                x={`${showUsed ? Math.max(0, 100 - remaining - refillPercent) : 100 - Math.min(100 - remaining, refillPercent)}%`}
+                width={`${Math.min(100 - remaining, refillPercent)}%`}
+                height="100%"
+                fill={`url(#${patternId})`}
+              />
+            </Svg>
+          ) : null}
+        </>
+      ) : (
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: `${displayPercent}%`,
+            backgroundColor: fillColor,
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -233,6 +350,9 @@ function PoolWindowRow({
     : null;
   const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
   const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
+  const singleTickFraction = single
+    ? computePaceTickFraction(elapsedShare(single.window, now), showUsed)
+    : null;
   const quotaLabel = showUsed
     ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
     : gt`${{ remaining: pool.remainingPercent }}% left`;
@@ -257,13 +377,10 @@ function PoolWindowRow({
       {description ? <Text className="text-sm text-foreground-muted">{description}</Text> : null}
       {single ? (
         <View className="h-2.5">
-          <PaceGap
-            timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-          >
+          <PaceGap tickFraction={singleTickFraction}>
             <View className="absolute inset-0 overflow-hidden rounded-full bg-subtle">
               <AccountSegment
                 remaining={pool.remainingPercent}
-                color={normalizeProviderAccentColor(single.account.accentColor) ?? color}
                 refillPercent={single.window.resetsAt ? single.refillPercent : 0}
                 solid
               />
@@ -276,9 +393,7 @@ function PoolWindowRow({
           {reset ? (
             <Text className="text-sm tabular-nums text-foreground-muted">{reset}</Text>
           ) : null}
-          {pool.pace ? (
-            <Text className="text-sm text-foreground-muted">{m(PACE_LABEL[pool.pace])}</Text>
-          ) : null}
+          {pool.pace ? <PaceBadge pace={pool.pace} usedPercent={pool.usedPercent} /> : null}
         </View>
       ) : null}
     </View>
@@ -323,6 +438,7 @@ function PoolWindowRow({
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
         const timeLeft = paceRemainingPercent(window, now);
+        const tickFraction = computePaceTickFraction(elapsedShare(window, now), showUsed);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
         const resetsIn = resetLabels(window, now, m)?.compact;
         return (
@@ -342,14 +458,11 @@ function PoolWindowRow({
             onPress={() => openAccount(account)}
             className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
           >
-            <PaceGap
-              timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-            >
+            <PaceGap tickFraction={tickFraction}>
               <View className="absolute inset-0 rounded-md bg-subtle" />
               <View className="absolute inset-0 overflow-hidden rounded-md">
                 <AccountSegment
-                  remaining={remainingPercent(window)}
-                  color={normalizeProviderAccentColor(account.accentColor) ?? color}
+                  remaining={remaining}
                   refillPercent={window.resetsAt ? member.refillPercent : 0}
                 />
               </View>
@@ -606,20 +719,25 @@ export function UsageLimitsSection({
         <LimitsCard key={source.key} className="gap-3 p-4">
           <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
           {source.quotaAccounts?.map((account) => (
-            <View key={account.id} className="gap-1">
+            <View key={account.id} className="gap-2">
               <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
               {account.windows.map((window) => {
                 const remaining = remainingPercent(window);
                 const reset = resetLabels(window, now, m);
                 return (
-                  <View key={window.id} className="flex-row justify-between gap-3">
-                    <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
-                    <Text className="text-sm text-foreground-muted">
-                      {showUsed
-                        ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                        : gt`${{ remaining }}% left`}
-                      {reset ? ` · ${reset.compact}` : ""}
-                    </Text>
+                  <View key={window.id} className="gap-1.5">
+                    <View className="flex-row justify-between gap-3">
+                      <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
+                      <Text className="text-sm tabular-nums text-foreground-muted">
+                        {showUsed
+                          ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
+                          : gt`${{ remaining }}% left`}
+                        {reset ? ` · ${reset.compact}` : ""}
+                      </Text>
+                    </View>
+                    <View className="h-2 overflow-hidden rounded-full bg-subtle">
+                      <AccountSegment remaining={remaining} refillPercent={0} solid />
+                    </View>
                   </View>
                 );
               })}
@@ -738,6 +856,10 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
+  const accountPace = window ? paceOf(window, now) : null;
+  const accountTickFraction = window
+    ? computePaceTickFraction(elapsedShare(window, now), showUsed)
+    : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
@@ -782,7 +904,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               ) : null}
             </View>
             <LimitsCard className="gap-3 p-4">
-              <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
+                {accountPace ? (
+                  <PaceBadge pace={accountPace} usedPercent={window.usedPercent} />
+                ) : null}
+              </View>
               <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
                 {showUsed ? (
                   <T>
@@ -794,6 +921,22 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 )}
               </Text>
+              <View className="h-2.5">
+                <PaceGap tickFraction={accountTickFraction}>
+                  <View className="absolute inset-0 overflow-hidden rounded-full bg-subtle">
+                    <AccountSegment
+                      remaining={remainingPercent(window)}
+                      refillPercent={
+                        window.resetsAt
+                          ? (pool?.members.find((member) => member.account.key === accountKey)
+                              ?.refillPercent ?? 0)
+                          : 0
+                      }
+                      solid
+                    />
+                  </View>
+                </PaceGap>
+              </View>
               {window.resetsAt ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   <T>
