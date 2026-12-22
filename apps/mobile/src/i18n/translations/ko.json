@@ -10299,6 +10299,7 @@
   "5cc512fd5cc02f57": "로컬 파일을 사용할 수 없습니다.",
   "42c2b330d1501e1d": "첨부 파일을 사용할 수 없습니다.",
   "155b5572ac312150": "파일을 공유할 수 없습니다",
+  "8acf5aafa0563a16": "항목을 저장할 수 없습니다",
   "6c987c36a20ce867": "다시 시도하세요.",
   "605bba2b90fb78f3": ["Saved to Downloads: ", ["name"]],
   "15157e719d04174d": "Download complete",
@@ -10420,9 +10421,11 @@
   "e3c66e03f487e479": "URL 복사",
   "dc739255cb39d311": "파일 뷰어에서 열기",
   "bfea4e1c08096661": "동영상 저장 중…",
+  "c285c27b5d53046b": "항목 저장 중…",
   "185e40f146327a75": "이미지 저장 중…",
   "5f2e6600d4e3e8a6": "Saved video",
   "bb7c71b95520d66d": "Saved image",
+  "5fc8a6bfc1c0552b": "항목이 저장되었습니다",
   "bdd89fe128ed2427": "Saved to Downloads",
   "4a9289e77a1b2b26": "공유 시트 여는 중…",
   "e08b80d1dd34d864": "참조를 불러오지 못했습니다.",
@@ -13013,7 +13016,24 @@
   "470e06009bb38fb8": "사용할 수 없음 · 재생을 탭하여 다시 시도",
   "b3aaece85b792759": "Markdown 이미지",
   "280c97ea2a4db41e": "이미지를 불러오는 중…",
+  "2b3b71db54e0556d": [["section"], " 선택 해제"],
+  "a51a7cd3377a973e": [["section"], " 선택"],
+  "71c77d794d173374": "선택 해제",
+  "b3837688d165eff1": "선택",
   "561bc45095355cf1": "Jump to message",
+  "132b9f19bb0917fa": ["저장 (", ["count"], ")"],
+  "9e3bae01069d2c82": "사진에 저장",
+  "6874d20e6501a974": ["다운로드 (", ["count"], ")"],
+  "a2574f8f3909bcee": "다운로드",
+  "35417af4e00d3666": "저장 / 공유",
+  "39435c2dd5fbb18f": ["복사 (", ["count"], ")"],
+  "557c50ca042ea92b": "링크 복사",
+  "3d4100a88648be13": [["count"], "개 선택됨"],
+  "20373895c8aadc5b": "항목을 탭하여 선택",
+  "120526e4ce613a43": [["count"], "개 사진에 저장"],
+  "569796ca2e9db910": "다운로드",
+  "1716ae16931aabf3": "링크를 공유할 수 없습니다",
+  "9b25943c63360a89": "선택한 링크를 공유하지 못했습니다.",
   "39301c00302c95d8": "Only web links can be opened from the gallery.",
   "d71223083ea4529c": "The link could not be opened on this device.",
   "289caae37869ca63": "Could not load earlier messages.",
@@ -13035,6 +13055,8 @@
   "feeb0352b7721384": ["Links ", ["count"]],
   "44d6c7fd923ab7d1": "Links",
   "098e12d5d9c3cefe": ["Links, ", ["count"]],
+  "373c6e2e9e780d5e": "항목 선택",
+  "203efebd28c4f2cd": "선택",
   "adb5ece9f90ee85b": "Could not load thread",
   "c3c9ca190d5f9f3b": "Thread unavailable offline",
   "d74db32ec4e754db": "Reconnect to this environment to load media, documents, and links from this thread.",
@@ -13179,6 +13201,43 @@
   "fc316c5cb7f4a88f": [["environmentLabel"], "에 연결하지 못했습니다: ", ["connectionError"]],
   "a30f05c0c2a88f23": [["environmentLabel"], "에 연결하지 못했습니다"],
   "0e1985c09057bc8d": [["environmentLabel"], "이(가) 연결되지 않았습니다"],
+  "4acd7748952bbc95": "미디어를 저장하려면 Android 10 이상이 필요합니다.",
+  "2161e0979f6f5f3e": [["current"], " / ", ["total"], " 저장 중…"],
+  "4d6508e996668aad": [["current"], " / ", ["total"], " 준비 중…"],
+  "c3f86bc56dc62f60": [["completed"], " / ", ["total"]],
+  "06e929978fa10239": [["total"], "개 중 ", ["succeeded"], "개 저장됨 (", ["failed"], "개 실패)"],
+  "1fbb01a7f5b03bbc": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 항목 저장됨"]
+      }
+    ]
+  ],
+  "f4c80541ac357dbe": [["total"], "개 중 ", ["succeeded"], "개 공유됨 (", ["failed"], "개 실패)"],
+  "e00150b9a91e5777": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 항목 공유됨"]
+      }
+    ]
+  ],
+  "3eeef5995e55858a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "항목을 저장할 수 없습니다"
+      }
+    ]
+  ],
+  "3b4425712658dc07": "설정에서 T3 Code의 사진 추가 권한을 허용해 주세요.",
+  "c28ca69820845cd0": "이 미디어 형식은 사진에 저장할 수 없습니다.",
+  "82cf8b6040b054ac": "사진 및 다운로드에 저장됨",
+  "f066316ecb3e6bae": "여러 문서를 저장하려면 Android 10 이상이 필요합니다.",
   "62ded9fcbceb5b7b": [["name"], "(게스트)"],
   "e89422a28c0fd585": "공유된 콘텐츠가 더 이상 인박스에 없습니다.",
   "b0a1dc7cdfcb3222": "서버의 첨부 파일 지원 정보를 아직 불러오는 중입니다.",

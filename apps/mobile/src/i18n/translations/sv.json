@@ -10774,6 +10774,7 @@
   "5cc512fd5cc02f57": "Den lokala filen är inte tillgänglig.",
   "42c2b330d1501e1d": "Bilagan är inte tillgänglig.",
   "155b5572ac312150": "Kunde inte dela filen",
+  "8acf5aafa0563a16": "Kunde inte spara objekt",
   "6c987c36a20ce867": "Försök igen.",
   "605bba2b90fb78f3": ["Saved to Downloads: ", ["name"]],
   "15157e719d04174d": "Download complete",
@@ -10903,9 +10904,11 @@
   "e3c66e03f487e479": "Kopiera URL",
   "dc739255cb39d311": "Öppna i filvisaren",
   "bfea4e1c08096661": "Sparar videon…",
+  "c285c27b5d53046b": "Sparar objekt…",
   "185e40f146327a75": "Sparar bilden…",
   "5f2e6600d4e3e8a6": "Saved video",
   "bb7c71b95520d66d": "Saved image",
+  "5fc8a6bfc1c0552b": "Objekt sparade",
   "bdd89fe128ed2427": "Saved to Downloads",
   "4a9289e77a1b2b26": "Öppnar delningsbladet…",
   "e08b80d1dd34d864": "Det gick inte att läsa in refs.",
@@ -13647,7 +13650,24 @@
   "470e06009bb38fb8": "Inte tillgängligt · tryck på spela för att försöka igen",
   "b3aaece85b792759": "Markdown-bild",
   "280c97ea2a4db41e": "Läser in bild…",
+  "2b3b71db54e0556d": ["Avmarkera ", ["section"]],
+  "a51a7cd3377a973e": ["Markera ", ["section"]],
+  "71c77d794d173374": "Avmarkera",
+  "b3837688d165eff1": "Markera",
   "561bc45095355cf1": "Jump to message",
+  "132b9f19bb0917fa": ["Spara (", ["count"], ")"],
+  "9e3bae01069d2c82": "Spara i Bilder",
+  "6874d20e6501a974": ["Hämta (", ["count"], ")"],
+  "a2574f8f3909bcee": "Hämta",
+  "35417af4e00d3666": "Spara / Dela",
+  "39435c2dd5fbb18f": ["Kopiera (", ["count"], ")"],
+  "557c50ca042ea92b": "Kopiera länkar",
+  "3d4100a88648be13": [["count"], " valda"],
+  "20373895c8aadc5b": "Tryck på objekt för att välja",
+  "120526e4ce613a43": ["Spara ", ["count"], " i Bilder"],
+  "569796ca2e9db910": "Hämtningar",
+  "1716ae16931aabf3": "Kunde inte dela länkar",
+  "9b25943c63360a89": "De valda länkarna kunde inte delas.",
   "39301c00302c95d8": "Only web links can be opened from the gallery.",
   "d71223083ea4529c": "The link could not be opened on this device.",
   "289caae37869ca63": "Could not load earlier messages.",
@@ -13669,6 +13689,8 @@
   "feeb0352b7721384": ["Links ", ["count"]],
   "44d6c7fd923ab7d1": "Links",
   "098e12d5d9c3cefe": ["Links, ", ["count"]],
+  "373c6e2e9e780d5e": "Välj objekt",
+  "203efebd28c4f2cd": "Välj",
   "adb5ece9f90ee85b": "Could not load thread",
   "c3c9ca190d5f9f3b": "Thread unavailable offline",
   "d74db32ec4e754db": "Reconnect to this environment to load media, documents, and links from this thread.",
@@ -13817,6 +13839,62 @@
   "fc316c5cb7f4a88f": ["Kunde inte ansluta till ", ["environmentLabel"], ": ", ["connectionError"]],
   "a30f05c0c2a88f23": ["Kunde inte ansluta till ", ["environmentLabel"]],
   "0e1985c09057bc8d": [["environmentLabel"], " är inte ansluten"],
+  "4acd7748952bbc95": "Android 10 eller senare krävs för att spara media.",
+  "2161e0979f6f5f3e": ["Sparar ", ["current"], " av ", ["total"], "…"],
+  "4d6508e996668aad": ["Förbereder ", ["current"], " av ", ["total"], "…"],
+  "c3f86bc56dc62f60": [["completed"], " / ", ["total"]],
+  "06e929978fa10239": [
+    "Sparade ",
+    ["succeeded"],
+    " av ",
+    ["total"],
+    " (",
+    ["failed"],
+    " misslyckades)"
+  ],
+  "1fbb01a7f5b03bbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sparade ", ["count"], " objekt"],
+        "other": ["Sparade ", ["count"], " objekt"]
+      }
+    ]
+  ],
+  "f4c80541ac357dbe": [
+    "Delade ",
+    ["succeeded"],
+    " av ",
+    ["total"],
+    " (",
+    ["failed"],
+    " misslyckades)"
+  ],
+  "e00150b9a91e5777": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Delade ", ["count"], " objekt"],
+        "other": ["Delade ", ["count"], " objekt"]
+      }
+    ]
+  ],
+  "3eeef5995e55858a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Kunde inte spara objektet",
+        "other": "Kunde inte spara objekt"
+      }
+    ]
+  ],
+  "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar.",
+  "c28ca69820845cd0": "Det här medieformatet kan inte sparas i Bilder.",
+  "82cf8b6040b054ac": "Sparat i Bilder och Hämtningar",
+  "f066316ecb3e6bae": "Android 10 eller senare krävs för att spara flera dokument.",
   "62ded9fcbceb5b7b": [["name"], " (gäst)"],
   "e89422a28c0fd585": "Det delade innehållet finns inte längre i inkorgen.",
   "b0a1dc7cdfcb3222": "Serverns stöd för bilagor läses fortfarande in.",

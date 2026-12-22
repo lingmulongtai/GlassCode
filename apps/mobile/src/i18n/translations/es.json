@@ -10859,6 +10859,7 @@
   "5cc512fd5cc02f57": "El archivo local no está disponible.",
   "42c2b330d1501e1d": "El adjunto no está disponible.",
   "155b5572ac312150": "No se pudo compartir el archivo",
+  "8acf5aafa0563a16": "No se pudieron guardar los elementos",
   "6c987c36a20ce867": "Vuelve a intentarlo.",
   "605bba2b90fb78f3": ["Saved to Downloads: ", ["name"]],
   "15157e719d04174d": "Download complete",
@@ -10988,9 +10989,11 @@
   "e3c66e03f487e479": "Copiar URL",
   "dc739255cb39d311": "Abrir en el visor de archivos",
   "bfea4e1c08096661": "Guardando vídeo…",
+  "c285c27b5d53046b": "Guardando elementos…",
   "185e40f146327a75": "Guardando imagen…",
   "5f2e6600d4e3e8a6": "Saved video",
   "bb7c71b95520d66d": "Saved image",
+  "5fc8a6bfc1c0552b": "Elementos guardados",
   "bdd89fe128ed2427": "Saved to Downloads",
   "4a9289e77a1b2b26": "Abriendo la hoja para compartir…",
   "e08b80d1dd34d864": "No se pudieron cargar las refs.",
@@ -13752,7 +13755,24 @@
   "470e06009bb38fb8": "No disponible · toca reproducir para reintentar",
   "b3aaece85b792759": "Imagen de Markdown",
   "280c97ea2a4db41e": "Cargando la imagen…",
+  "2b3b71db54e0556d": ["Deseleccionar ", ["section"]],
+  "a51a7cd3377a973e": ["Seleccionar ", ["section"]],
+  "71c77d794d173374": "Deseleccionar",
+  "b3837688d165eff1": "Seleccionar",
   "561bc45095355cf1": "Jump to message",
+  "132b9f19bb0917fa": ["Guardar (", ["count"], ")"],
+  "9e3bae01069d2c82": "Guardar en Fotos",
+  "6874d20e6501a974": ["Descargar (", ["count"], ")"],
+  "a2574f8f3909bcee": "Descargar",
+  "35417af4e00d3666": "Guardar / Compartir",
+  "39435c2dd5fbb18f": ["Copiar (", ["count"], ")"],
+  "557c50ca042ea92b": "Copiar enlaces",
+  "3d4100a88648be13": [["count"], " seleccionados"],
+  "20373895c8aadc5b": "Toca elementos para seleccionar",
+  "120526e4ce613a43": ["Guardar ", ["count"], " en Fotos"],
+  "569796ca2e9db910": "Descargas",
+  "1716ae16931aabf3": "No se pudieron compartir los enlaces",
+  "9b25943c63360a89": "No se pudieron compartir los enlaces seleccionados.",
   "39301c00302c95d8": "Only web links can be opened from the gallery.",
   "d71223083ea4529c": "The link could not be opened on this device.",
   "289caae37869ca63": "Could not load earlier messages.",
@@ -13774,6 +13794,8 @@
   "feeb0352b7721384": ["Links ", ["count"]],
   "44d6c7fd923ab7d1": "Links",
   "098e12d5d9c3cefe": ["Links, ", ["count"]],
+  "373c6e2e9e780d5e": "Seleccionar elementos",
+  "203efebd28c4f2cd": "Seleccionar",
   "adb5ece9f90ee85b": "Could not load thread",
   "c3c9ca190d5f9f3b": "Thread unavailable offline",
   "d74db32ec4e754db": "Reconnect to this environment to load media, documents, and links from this thread.",
@@ -13922,6 +13944,62 @@
   "fc316c5cb7f4a88f": ["No se pudo conectar con ", ["environmentLabel"], ": ", ["connectionError"]],
   "a30f05c0c2a88f23": ["No se pudo conectar con ", ["environmentLabel"]],
   "0e1985c09057bc8d": [["environmentLabel"], " no está conectado"],
+  "4acd7748952bbc95": "Para guardar contenido multimedia se requiere Android 10 o posterior.",
+  "2161e0979f6f5f3e": ["Guardando ", ["current"], " de ", ["total"], "…"],
+  "4d6508e996668aad": ["Preparando ", ["current"], " de ", ["total"], "…"],
+  "c3f86bc56dc62f60": [["completed"], " / ", ["total"]],
+  "06e929978fa10239": [
+    "Guardados ",
+    ["succeeded"],
+    " de ",
+    ["total"],
+    " (",
+    ["failed"],
+    " fallidos)"
+  ],
+  "1fbb01a7f5b03bbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se guardó ", ["count"], " elemento"],
+        "other": ["Se guardaron ", ["count"], " elementos"]
+      }
+    ]
+  ],
+  "f4c80541ac357dbe": [
+    "Compartidos ",
+    ["succeeded"],
+    " de ",
+    ["total"],
+    " (",
+    ["failed"],
+    " fallidos)"
+  ],
+  "e00150b9a91e5777": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se compartió ", ["count"], " elemento"],
+        "other": ["Se compartieron ", ["count"], " elementos"]
+      }
+    ]
+  ],
+  "3eeef5995e55858a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "No se pudo guardar el elemento",
+        "other": "No se pudieron guardar los elementos"
+      }
+    ]
+  ],
+  "3b4425712658dc07": "Permite que T3 Code añada fotos en Ajustes.",
+  "c28ca69820845cd0": "Este formato multimedia no se puede guardar en Fotos.",
+  "82cf8b6040b054ac": "Guardado en Fotos y Descargas",
+  "f066316ecb3e6bae": "Para guardar varios documentos se requiere Android 10 o posterior.",
   "62ded9fcbceb5b7b": [["name"], " (invitado)"],
   "e89422a28c0fd585": "El contenido compartido ya no está en la bandeja de entrada.",
   "b0a1dc7cdfcb3222": "La compatibilidad del servidor con adjuntos aún se está cargando.",

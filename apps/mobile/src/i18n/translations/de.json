@@ -10884,6 +10884,7 @@
   "5cc512fd5cc02f57": "Die lokale Datei ist nicht verfügbar.",
   "42c2b330d1501e1d": "Der Anhang ist nicht verfügbar.",
   "155b5572ac312150": "Datei konnte nicht geteilt werden",
+  "8acf5aafa0563a16": "Elemente konnten nicht gespeichert werden",
   "6c987c36a20ce867": "Bitte versuche es erneut.",
   "605bba2b90fb78f3": ["Saved to Downloads: ", ["name"]],
   "15157e719d04174d": "Download complete",
@@ -11017,9 +11018,11 @@
   "e3c66e03f487e479": "URL kopieren",
   "dc739255cb39d311": "Im Dateibetrachter öffnen",
   "bfea4e1c08096661": "Video wird gespeichert…",
+  "c285c27b5d53046b": "Elemente werden gespeichert…",
   "185e40f146327a75": "Bild wird gespeichert…",
   "5f2e6600d4e3e8a6": "Saved video",
   "bb7c71b95520d66d": "Saved image",
+  "5fc8a6bfc1c0552b": "Elemente gespeichert",
   "bdd89fe128ed2427": "Saved to Downloads",
   "4a9289e77a1b2b26": "Teilen-Menü wird geöffnet…",
   "e08b80d1dd34d864": "Refs konnten nicht geladen werden.",
@@ -13797,7 +13800,24 @@
   "470e06009bb38fb8": "Nicht verfügbar · tippe auf Abspielen, um es erneut zu versuchen",
   "b3aaece85b792759": "Markdown-Bild",
   "280c97ea2a4db41e": "Bild wird geladen…",
+  "2b3b71db54e0556d": ["Auswahl für ", ["section"], " aufheben"],
+  "a51a7cd3377a973e": [["section"], " auswählen"],
+  "71c77d794d173374": "Abwählen",
+  "b3837688d165eff1": "Auswählen",
   "561bc45095355cf1": "Jump to message",
+  "132b9f19bb0917fa": ["Speichern (", ["count"], ")"],
+  "9e3bae01069d2c82": "In Fotos speichern",
+  "6874d20e6501a974": ["Herunterladen (", ["count"], ")"],
+  "a2574f8f3909bcee": "Herunterladen",
+  "35417af4e00d3666": "Speichern / Teilen",
+  "39435c2dd5fbb18f": ["Kopieren (", ["count"], ")"],
+  "557c50ca042ea92b": "Links kopieren",
+  "3d4100a88648be13": [["count"], " ausgewählt"],
+  "20373895c8aadc5b": "Zum Auswählen tippen",
+  "120526e4ce613a43": [["count"], " in Fotos speichern"],
+  "569796ca2e9db910": "Downloads",
+  "1716ae16931aabf3": "Links konnten nicht geteilt werden",
+  "9b25943c63360a89": "Die ausgewählten Links konnten nicht geteilt werden.",
   "39301c00302c95d8": "Only web links can be opened from the gallery.",
   "d71223083ea4529c": "The link could not be opened on this device.",
   "289caae37869ca63": "Could not load earlier messages.",
@@ -13819,6 +13839,8 @@
   "feeb0352b7721384": ["Links ", ["count"]],
   "44d6c7fd923ab7d1": "Links",
   "098e12d5d9c3cefe": ["Links, ", ["count"]],
+  "373c6e2e9e780d5e": "Elemente auswählen",
+  "203efebd28c4f2cd": "Auswählen",
   "adb5ece9f90ee85b": "Could not load thread",
   "c3c9ca190d5f9f3b": "Thread unavailable offline",
   "d74db32ec4e754db": "Reconnect to this environment to load media, documents, and links from this thread.",
@@ -13972,6 +13994,60 @@
   ],
   "a30f05c0c2a88f23": ["Verbindung zu ", ["environmentLabel"], " fehlgeschlagen"],
   "0e1985c09057bc8d": [["environmentLabel"], " ist nicht verbunden"],
+  "4acd7748952bbc95": "Zum Speichern von Medien ist Android 10 oder neuer erforderlich.",
+  "2161e0979f6f5f3e": ["Speichere ", ["current"], " von ", ["total"], "…"],
+  "4d6508e996668aad": ["Bereite ", ["current"], " von ", ["total"], " vor…"],
+  "c3f86bc56dc62f60": [["completed"], " / ", ["total"]],
+  "06e929978fa10239": [
+    ["succeeded"],
+    " von ",
+    ["total"],
+    " gespeichert (",
+    ["failed"],
+    " fehlgeschlagen)"
+  ],
+  "1fbb01a7f5b03bbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Element gespeichert"],
+        "other": [["count"], " Elemente gespeichert"]
+      }
+    ]
+  ],
+  "f4c80541ac357dbe": [
+    ["succeeded"],
+    " von ",
+    ["total"],
+    " geteilt (",
+    ["failed"],
+    " fehlgeschlagen)"
+  ],
+  "e00150b9a91e5777": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Element geteilt"],
+        "other": [["count"], " Elemente geteilt"]
+      }
+    ]
+  ],
+  "3eeef5995e55858a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Element konnte nicht gespeichert werden",
+        "other": "Elemente konnten nicht gespeichert werden"
+      }
+    ]
+  ],
+  "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
+  "c28ca69820845cd0": "Dieses Medienformat kann nicht in Fotos gespeichert werden.",
+  "82cf8b6040b054ac": "In Fotos und Downloads gespeichert",
+  "f066316ecb3e6bae": "Zum Speichern mehrerer Dokumente ist Android 10 oder neuer erforderlich.",
   "62ded9fcbceb5b7b": [["name"], " (Gast)"],
   "e89422a28c0fd585": "Die geteilten Inhalte sind nicht mehr im Posteingang.",
   "b0a1dc7cdfcb3222": "Die Anhangsunterstützung des Servers wird noch geladen.",

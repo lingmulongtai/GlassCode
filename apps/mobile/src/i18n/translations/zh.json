@@ -10052,6 +10052,7 @@
   "5cc512fd5cc02f57": "本地文件不可用。",
   "42c2b330d1501e1d": "附件不可用。",
   "155b5572ac312150": "无法分享文件",
+  "8acf5aafa0563a16": "无法保存项目",
   "6c987c36a20ce867": "请重试。",
   "605bba2b90fb78f3": ["Saved to Downloads: ", ["name"]],
   "15157e719d04174d": "Download complete",
@@ -10162,9 +10163,11 @@
   "e3c66e03f487e479": "复制 URL",
   "dc739255cb39d311": "在文件查看器中打开",
   "bfea4e1c08096661": "正在保存视频…",
+  "c285c27b5d53046b": "正在保存项目…",
   "185e40f146327a75": "正在保存图片…",
   "5f2e6600d4e3e8a6": "Saved video",
   "bb7c71b95520d66d": "Saved image",
+  "5fc8a6bfc1c0552b": "已保存项目",
   "bdd89fe128ed2427": "Saved to Downloads",
   "4a9289e77a1b2b26": "正在打开分享面板…",
   "e08b80d1dd34d864": "无法加载引用。",
@@ -12731,7 +12734,24 @@
   "470e06009bb38fb8": "不可用 · 轻点播放以重试",
   "b3aaece85b792759": "Markdown 图片",
   "280c97ea2a4db41e": "正在加载图片…",
+  "2b3b71db54e0556d": ["取消选择", ["section"]],
+  "a51a7cd3377a973e": ["选择", ["section"]],
+  "71c77d794d173374": "取消选择",
+  "b3837688d165eff1": "选择",
   "561bc45095355cf1": "Jump to message",
+  "132b9f19bb0917fa": ["保存 (", ["count"], ")"],
+  "9e3bae01069d2c82": "保存到相册",
+  "6874d20e6501a974": ["下载 (", ["count"], ")"],
+  "a2574f8f3909bcee": "下载",
+  "35417af4e00d3666": "保存 / 分享",
+  "39435c2dd5fbb18f": ["复制 (", ["count"], ")"],
+  "557c50ca042ea92b": "复制链接",
+  "3d4100a88648be13": ["已选 ", ["count"], " 项"],
+  "20373895c8aadc5b": "轻点项目以选择",
+  "120526e4ce613a43": ["保存 ", ["count"], " 项到相册"],
+  "569796ca2e9db910": "下载",
+  "1716ae16931aabf3": "无法分享链接",
+  "9b25943c63360a89": "无法分享所选链接。",
   "39301c00302c95d8": "Only web links can be opened from the gallery.",
   "d71223083ea4529c": "The link could not be opened on this device.",
   "289caae37869ca63": "Could not load earlier messages.",
@@ -12753,6 +12773,8 @@
   "feeb0352b7721384": ["Links ", ["count"]],
   "44d6c7fd923ab7d1": "Links",
   "098e12d5d9c3cefe": ["Links, ", ["count"]],
+  "373c6e2e9e780d5e": "选择项目",
+  "203efebd28c4f2cd": "选择",
   "adb5ece9f90ee85b": "Could not load thread",
   "c3c9ca190d5f9f3b": "Thread unavailable offline",
   "d74db32ec4e754db": "Reconnect to this environment to load media, documents, and links from this thread.",
@@ -12897,6 +12919,59 @@
   "fc316c5cb7f4a88f": ["无法连接到 ", ["environmentLabel"], "：", ["connectionError"]],
   "a30f05c0c2a88f23": ["无法连接到 ", ["environmentLabel"]],
   "0e1985c09057bc8d": [["environmentLabel"], " 未连接"],
+  "4acd7748952bbc95": "保存媒体需要 Android 10 或更高版本。",
+  "2161e0979f6f5f3e": ["正在保存第 ", ["current"], " / ", ["total"], " 项…"],
+  "4d6508e996668aad": ["正在准备第 ", ["current"], " / ", ["total"], " 项…"],
+  "c3f86bc56dc62f60": [["completed"], " / ", ["total"]],
+  "06e929978fa10239": [
+    "已保存 ",
+    ["succeeded"],
+    " / ",
+    ["total"],
+    " 项（",
+    ["failed"],
+    " 项失败）"
+  ],
+  "1fbb01a7f5b03bbc": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已保存 ", ["count"], " 项"]
+      }
+    ]
+  ],
+  "f4c80541ac357dbe": [
+    "已分享 ",
+    ["succeeded"],
+    " / ",
+    ["total"],
+    " 项（",
+    ["failed"],
+    " 项失败）"
+  ],
+  "e00150b9a91e5777": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已分享 ", ["count"], " 项"]
+      }
+    ]
+  ],
+  "3eeef5995e55858a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "无法保存项目"
+      }
+    ]
+  ],
+  "3b4425712658dc07": "请在“设置”中允许 T3 Code 添加照片。",
+  "c28ca69820845cd0": "此媒体格式无法保存到相册。",
+  "82cf8b6040b054ac": "已保存到相册和下载",
+  "f066316ecb3e6bae": "保存多个文档需要 Android 10 或更高版本。",
   "62ded9fcbceb5b7b": [["name"], "（访客）"],
   "e89422a28c0fd585": "共享内容已不在收件箱中。",
   "b0a1dc7cdfcb3222": "仍在加载服务器的附件支持信息。",
