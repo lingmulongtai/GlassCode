@@ -4,8 +4,82 @@ import { cn } from "../../lib/cn";
 import type { ComponentProps, ReactNode } from "react";
 import { Pressable, View, type ViewStyle } from "react-native";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
+import type { WorkLogTraceBarTone } from "./workLogTraceWaterfall";
 
 const WORK_LOG_RADIUS = 14;
+const TRACE_TRACK_WIDTH = 34;
+const TRACE_TRACK_HEIGHT = 4;
+
+const TRACE_BAR_COLORS: Readonly<
+  Record<"dark" | "light", Readonly<Record<WorkLogTraceBarTone, string>>>
+> = {
+  dark: {
+    default: "#38BDF8",
+    slow: "#FBBF24",
+    failure: "#FB7185",
+  },
+  light: {
+    default: "#0284C7",
+    slow: "#D97706",
+    failure: "#E11D48",
+  },
+};
+
+export function WorkLogTraceBar(props: {
+  readonly durationLabel: string;
+  readonly offsetFraction: number;
+  readonly widthFraction: number;
+  readonly showBar: boolean;
+  readonly tone: WorkLogTraceBarTone;
+  readonly themeAppearance: "light" | "dark";
+}) {
+  const trackColor =
+    props.themeAppearance === "dark" ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)";
+  const barColor = TRACE_BAR_COLORS[props.themeAppearance][props.tone];
+  const barWidth = Math.max(4, Math.round(props.widthFraction * TRACE_TRACK_WIDTH));
+  const barLeft = Math.min(
+    TRACE_TRACK_WIDTH - barWidth,
+    Math.max(0, Math.round(props.offsetFraction * TRACE_TRACK_WIDTH)),
+  );
+
+  return (
+    <View className="shrink-0 flex-row items-center gap-1.5 pr-1">
+      {props.showBar ? (
+        <View
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{
+            width: TRACE_TRACK_WIDTH,
+            height: TRACE_TRACK_HEIGHT,
+            borderRadius: TRACE_TRACK_HEIGHT / 2,
+            backgroundColor: trackColor,
+            overflow: "hidden",
+          }}
+        >
+          <View
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: barLeft,
+              width: barWidth,
+              borderRadius: TRACE_TRACK_HEIGHT / 2,
+              backgroundColor: barColor,
+            }}
+          />
+        </View>
+      ) : null}
+      <Text
+        selectable={false}
+        numberOfLines={1}
+        className="text-3xs tabular-nums text-foreground-muted"
+      >
+        {props.durationLabel}
+      </Text>
+    </View>
+  );
+}
 
 export function WorkLogBlock({
   children,

@@ -32,6 +32,7 @@ import { use, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AgentPixelMatrix, type AgentPixelMatrixTone } from "../../components/ui/AgentPixelMatrix";
 import { AppBar } from "../../components/ui/AppBar";
 import { SheetGlassRoot } from "../../components/ui/SheetGlassRoot";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -54,8 +55,8 @@ import {
   SubagentMetadataSegments,
   type SubagentProviderLookup,
 } from "./SubagentRow";
-import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import { SUBAGENT_TONE_TEXT_CLASS } from "./SubagentStatusDot";
+import { resolveSubagentRowPresentation, type SubagentRowTone } from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
@@ -602,6 +603,21 @@ function StoppableAgentRow(props: {
   return <AgentRowBody {...props} stop={stop} />;
 }
 
+const AGENT_MATRIX_SIZE = 22;
+
+function agentMatrixTone(tone: SubagentRowTone): AgentPixelMatrixTone {
+  switch (tone) {
+    case "working":
+      return "working";
+    case "completed":
+      return "done";
+    case "failed":
+      return "failed";
+    case "stopped":
+      return "idle";
+  }
+}
+
 function AgentRowBody(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly level: number;
@@ -643,6 +659,7 @@ function AgentRowBody(props: {
         ? { environmentId: tree.environmentId, threadId: row.childThreadId }
         : null;
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, messages);
+  const matrixSeed = row.childThreadId ?? row.subagent?.id ?? presentation.title;
 
   return (
     <TreeRow
@@ -650,7 +667,23 @@ function AgentRowBody(props: {
       branch={props.branch}
       stem={props.stem}
       trunkLines={props.trunkLines}
-      leading={<SubagentStatusDot tone={presentation.tone} placement="sheet" halo />}
+      leading={
+        <View
+          className="bg-grouped-card android:bg-subtle"
+          style={{
+            borderRadius: AGENT_MATRIX_SIZE * 0.3,
+            borderCurve: "continuous",
+            zIndex: 1,
+          }}
+        >
+          <AgentPixelMatrix
+            seed={matrixSeed}
+            active={presentation.live}
+            tone={agentMatrixTone(presentation.tone)}
+            size={AGENT_MATRIX_SIZE}
+          />
+        </View>
+      }
       title={presentation.title}
       meta={
         <>

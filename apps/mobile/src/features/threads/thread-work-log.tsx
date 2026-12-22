@@ -1,4 +1,5 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { AgentPixelMatrix } from "../../components/ui/AgentPixelMatrix";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
@@ -7,7 +8,12 @@ import {
   WorkLogRows,
   WorkLogIconSlot,
   WorkLogPressable,
+  WorkLogTraceBar,
 } from "./work-log-layout";
+import {
+  deriveWorkLogTraceWaterfall,
+  type WorkLogTraceWaterfallEntry,
+} from "./workLogTraceWaterfall";
 import { useFeedIconButtonStyle } from "./CopyTextButton";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
@@ -69,6 +75,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
 import {
@@ -116,12 +123,15 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
 import Animated, {
+  cancelAnimation,
+  Easing,
   FadeIn,
   FadeOut,
   LinearTransition,
   ReduceMotion,
   useAnimatedScrollHandler,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
@@ -197,17 +207,33 @@ export function ThreadDisclosureChevron(props: {
   readonly tintColor: ColorValue;
 }) {
   const expandedAngle = props.collapsedDirection === "right" ? 90 : 180;
-  const rotation = useSharedValue(props.expanded ? expandedAngle : 0);
+  const reducedMotion = Boolean(useReducedMotion());
+  const targetAngle = props.expanded ? expandedAngle : 0;
+  const rotation = useSharedValue(targetAngle);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the chevron's Reanimated rotation value when the expanded state changes
   useLayoutEffect(() => {
+    if (reducedMotion) {
+      cancelAnimation(rotation);
+      rotation.set(targetAngle);
+      return;
+    }
     rotation.set(
-      withTiming(props.expanded ? expandedAngle : 0, {
+      withTiming(targetAngle, {
         duration: THREAD_DISCLOSURE_TRANSITION_MS,
+        easing: Easing.out(Easing.cubic),
         reduceMotion: ReduceMotion.System,
       }),
     );
-  }, [expandedAngle, props.expanded, rotation]);
+  }, [reducedMotion, rotation, targetAngle]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any in-flight disclosure chevron rotation on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(rotation);
+    },
+    [rotation],
+  );
 
   const rotationStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${rotation.value}deg` }],
@@ -524,6 +550,10 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   const fetchTurnItem = useAtomQueryRunner(orchestrationEnvironment.turnItem, {
     reportFailure: false,
   });
+  const traceWaterfall = useMemo(
+    () => deriveWorkLogTraceWaterfall(props.activities),
+    [props.activities],
+  );
   const handleCopyRow = (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => {
     props.onCopyRow({
       ...request,
@@ -552,6 +582,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       renderReasoning={props.renderReasoning}
       onPressPreview={props.onPressPreview}
       themeAppearance={props.themeAppearance}
+      traceEntry={traceWaterfall.get(row.id)}
     />
   );
 
@@ -1054,6 +1085,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     readonly row: ThreadFeedActivity;
     readonly copied: boolean;
     readonly expanded: boolean;
+    readonly traceEntry?: WorkLogTraceWaterfallEntry | undefined;
     readonly onCopyRow: (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => void;
   },
 ) {
@@ -1430,15 +1462,37 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         }
       >
         {row.live && !expanded ? (
-          <ShimmeringWorkContent
-            environmentId={props.environmentId}
-            icon={icon}
-            iconSubtleColor={props.iconSubtleColor}
-            label={displayText}
-            showIcon
-            themeAppearance={props.themeAppearance}
-            toolIcon={toolIcon}
-          />
+          !toolIcon && (row.icon === "agent" || reasoning !== null) ? (
+            <>
+              <WorkLogIconSlot>
+                <AgentPixelMatrix
+                  seed={row.id}
+                  active
+                  tone="working"
+                  size={18}
+                  themeAppearance={props.themeAppearance}
+                />
+              </WorkLogIconSlot>
+              <ShimmeringWorkContent
+                environmentId={props.environmentId}
+                icon={icon}
+                iconSubtleColor={props.iconSubtleColor}
+                label={displayText}
+                showIcon={false}
+                themeAppearance={props.themeAppearance}
+              />
+            </>
+          ) : (
+            <ShimmeringWorkContent
+              environmentId={props.environmentId}
+              icon={icon}
+              iconSubtleColor={props.iconSubtleColor}
+              label={displayText}
+              showIcon
+              themeAppearance={props.themeAppearance}
+              toolIcon={toolIcon}
+            />
+          )
         ) : (
           <>
             <WorkLogIconSlot>
@@ -1518,6 +1572,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             >
               {mcpSignedIn ? <T>Signed in</T> : mcpTurnedOff ? <T>Turned off</T> : <T>Sign in</T>}
             </Text>
+          ) : !row.live && props.traceEntry !== undefined ? (
+            <WorkLogTraceBar
+              durationLabel={formatDuration(props.traceEntry.durationMs, messages)}
+              offsetFraction={props.traceEntry.offsetFraction}
+              widthFraction={props.traceEntry.widthFraction}
+              showBar={props.traceEntry.showBar}
+              tone={props.traceEntry.tone}
+              themeAppearance={props.themeAppearance}
+            />
           ) : null}
           {failed && toolIcon !== undefined ? (
             <View
@@ -1767,7 +1830,10 @@ export function ThreadWorkGroupToggle(props: {
       {thought ? (
         <Pressable
           accessible={false}
-          onPress={props.onToggle}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            props.onToggle();
+          }}
           className="flex-row items-start gap-1.5 rounded-md px-0.5 active:bg-subtle"
         >
           <WorkLogIconSlot>
@@ -1813,15 +1879,38 @@ export function ThreadWorkGroupToggle(props: {
             rowSizing={props.rowSizing}
           >
             {props.shimmer ? (
-              <ShimmeringWorkContent
-                environmentId={props.environmentId}
-                icon={icon}
-                iconSubtleColor={props.iconSubtleColor}
-                label={props.summary}
-                showIcon
-                themeAppearance={props.themeAppearance}
-                toolIcon={toolIcon}
-              />
+              !toolIcon &&
+              (props.summaryKind === "agent-tool" || props.summaryKind === "reasoning") ? (
+                <>
+                  <WorkLogIconSlot>
+                    <AgentPixelMatrix
+                      seed={props.streamingThoughtItemId ?? props.summary}
+                      active
+                      tone="working"
+                      size={18}
+                      themeAppearance={props.themeAppearance}
+                    />
+                  </WorkLogIconSlot>
+                  <ShimmeringWorkContent
+                    environmentId={props.environmentId}
+                    icon={icon}
+                    iconSubtleColor={props.iconSubtleColor}
+                    label={props.summary}
+                    showIcon={false}
+                    themeAppearance={props.themeAppearance}
+                  />
+                </>
+              ) : (
+                <ShimmeringWorkContent
+                  environmentId={props.environmentId}
+                  icon={icon}
+                  iconSubtleColor={props.iconSubtleColor}
+                  label={props.summary}
+                  showIcon
+                  themeAppearance={props.themeAppearance}
+                  toolIcon={toolIcon}
+                />
+              )
             ) : (
               <>
                 <WorkLogIconSlot>
@@ -1875,6 +1964,9 @@ export function ThreadThinkingRow(props: {
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
   const label = props.providerStartingLabel ?? liveLabel ?? props.label ?? gt`Thinking`;
   const driver = props.providerStartingDriver;
+  const thinkingSeed = props.detailRef
+    ? `${props.waitingOnSubagents ? "subagents:" : "thread:"}${props.detailRef.threadId}`
+    : (props.streamingSource?.itemId ?? label);
   return (
     <View
       accessible
@@ -1882,19 +1974,31 @@ export function ThreadThinkingRow(props: {
       className="-mx-1 min-h-8 flex-row items-center px-1.5 py-0"
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
-      <ShimmeringWorkContent
-        icon={props.waitingOnSubagents ? "robot" : "brain"}
-        iconNode={
-          driver === undefined ? undefined : (
+      {driver === undefined ? (
+        <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+          <WorkLogIconSlot>
+            <AgentPixelMatrix seed={thinkingSeed} active tone="working" size={18} />
+          </WorkLogIconSlot>
+          <ShimmeringWorkContent
+            icon={props.waitingOnSubagents ? "robot" : "brain"}
+            iconSubtleColor={props.iconSubtleColor}
+            label={label}
+            showIcon={false}
+          />
+        </View>
+      ) : (
+        <ShimmeringWorkContent
+          icon={props.waitingOnSubagents ? "robot" : "brain"}
+          iconNode={
             <View style={{ opacity: 0.7 }}>
               <ProviderIcon provider={driver} size={14} />
             </View>
-          )
-        }
-        iconSubtleColor={props.iconSubtleColor}
-        label={label}
-        showIcon
-      />
+          }
+          iconSubtleColor={props.iconSubtleColor}
+          label={label}
+          showIcon
+        />
+      )}
     </View>
   );
 }

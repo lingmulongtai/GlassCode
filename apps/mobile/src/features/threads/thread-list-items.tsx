@@ -60,9 +60,11 @@ import {
   part,
   type Msg,
 } from "gt-react-native";
+import * as Haptics from "expo-haptics";
 import {
   memo,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -72,12 +74,22 @@ import {
 import {
   Platform,
   Pressable,
+  StyleSheet,
   Text as RNText,
   useWindowDimensions,
   View,
   type GestureResponderEvent,
   type TextLayoutEvent,
 } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -175,43 +187,86 @@ import {
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 
+type StatusCapsuleTone = "amber" | "indigo" | "sky" | "emerald" | "fuchsia" | "rose" | "neutral";
+
 interface StatusLabel {
   // Null when the icon and timer carry the status on their own.
   readonly label: string | Msg | null;
   readonly icon: AppSymbolName;
   readonly className: string;
   readonly iconTintClassName: string;
+  readonly capsuleTone: StatusCapsuleTone;
+  readonly activeDot?: boolean;
 }
+
+const STATUS_CAPSULE_BG_CLASS: Readonly<Record<StatusCapsuleTone, string>> = {
+  amber: "bg-adaptive-amber-500-a12-a16",
+  indigo: "bg-adaptive-indigo-500-a12-a16",
+  sky: "bg-adaptive-sky-500-a12-a16",
+  emerald: "bg-adaptive-emerald-500-a12-a16",
+  fuchsia: "bg-adaptive-violet-500-a12-a16",
+  rose: "bg-adaptive-rose-500-a12-a16",
+  neutral: "bg-adaptive-neutral-500-a10-a16",
+};
+
+const STATUS_CAPSULE_BORDER: Readonly<
+  Record<"dark" | "light", Readonly<Record<StatusCapsuleTone, string>>>
+> = {
+  dark: {
+    amber: "rgba(251, 191, 36, 0.28)",
+    indigo: "rgba(129, 140, 248, 0.30)",
+    sky: "rgba(56, 189, 248, 0.30)",
+    emerald: "rgba(52, 211, 153, 0.28)",
+    fuchsia: "rgba(232, 121, 249, 0.28)",
+    rose: "rgba(251, 113, 133, 0.28)",
+    neutral: "rgba(148, 163, 184, 0.22)",
+  },
+  light: {
+    amber: "rgba(217, 119, 6, 0.24)",
+    indigo: "rgba(79, 70, 229, 0.22)",
+    sky: "rgba(2, 132, 199, 0.24)",
+    emerald: "rgba(5, 150, 105, 0.22)",
+    fuchsia: "rgba(192, 38, 211, 0.22)",
+    rose: "rgba(225, 29, 72, 0.22)",
+    neutral: "rgba(100, 116, 139, 0.18)",
+  },
+};
+
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
   connecting: {
     label: msg({ context: "connection status" })`Connecting`,
     icon: "wifi.slash",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
+    capsuleTone: "neutral",
   },
   reconnecting: {
     label: msg({ context: "connection status" })`Reconnecting`,
     icon: "wifi.slash",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
+    capsuleTone: "neutral",
   },
   offline: {
     label: msg({ context: "connection status" })`Offline`,
     icon: "wifi.slash",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
+    capsuleTone: "neutral",
   },
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
     icon: "exclamationmark.shield.fill",
-    className: "text-warning-foreground",
-    iconTintClassName: "accent-warning-foreground",
+    className: "text-adaptive-amber-700-300",
+    iconTintClassName: "accent-adaptive-amber-700-300",
+    capsuleTone: "amber",
   },
   input: {
     label: msg({ context: "thread status, waiting for user input" })`Input`,
     icon: "questionmark.circle.fill",
     className: "text-adaptive-indigo-600-300",
     iconTintClassName: "accent-adaptive-indigo-600-300",
+    capsuleTone: "indigo",
   },
   action: {
     label: msg({
@@ -220,48 +275,57 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
     icon: "person.crop.circle.badge.exclamationmark.fill",
     className: "text-adaptive-indigo-600-300",
     iconTintClassName: "accent-adaptive-indigo-600-300",
+    capsuleTone: "indigo",
   },
   request: {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
     icon: "person.fill",
     className: "text-adaptive-fuchsia-600-300",
     iconTintClassName: "accent-adaptive-fuchsia-600-300",
+    capsuleTone: "fuchsia",
   },
   preparing: {
     label: msg({ context: "thread status, its workspace is being set up" })`Setting up`,
     icon: "circle.dashed",
-    className: "text-adaptive-sky-600-400",
+    className: "text-adaptive-sky-700-300",
     iconTintClassName: "accent-adaptive-sky-600-400",
+    capsuleTone: "sky",
+    activeDot: true,
   },
   working: {
     label: msg({ context: "thread status" })`Working`,
     icon: "circle.dashed",
-    className: "text-adaptive-sky-600-400",
+    className: "text-adaptive-sky-700-300",
     iconTintClassName: "accent-adaptive-sky-600-400",
+    capsuleTone: "sky",
+    activeDot: true,
   },
   waiting: {
     label: msg({ context: "thread status" })`Waiting`,
     icon: "circle.dashed.inset.filled",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
+    capsuleTone: "neutral",
   },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
     icon: "exclamationmark.circle.fill",
     className: "text-danger-foreground",
     iconTintClassName: "accent-danger-foreground",
+    capsuleTone: "rose",
   },
   limited: {
     label: msg({ context: "thread status, usage limit reached" })`Limited`,
     icon: "exclamationmark.circle.fill",
-    className: "text-warning-foreground",
-    iconTintClassName: "accent-warning-foreground",
+    className: "text-adaptive-amber-700-300",
+    iconTintClassName: "accent-adaptive-amber-700-300",
+    capsuleTone: "amber",
   },
 };
 // Android's Tabler glyphs fill 20 of their 24 units (the filled alarm only 18); SF Symbols and
 // Nitro's Pierre icons fill the whole box, so Android draws a size up to match them.
-const STATUS_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 20 : 13;
-const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
+const STATUS_ICON_SIZE = Platform.OS === "android" ? (12 * 24) / 20 : 12;
+const WOKE_ICON_SIZE = Platform.OS === "android" ? (12 * 24) / 18 : 12;
 /** A row whose environment is checking in, so its content can be out of date. */
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 const FADED_CARD_STYLE = { opacity: 0.55 } as const;
@@ -269,8 +333,105 @@ const DONE_STATUS_LABEL: StatusLabel = {
   label: msg({ context: "thread status, turn finished" })`Done`,
   icon: "checkmark.circle.fill",
   className: "text-adaptive-emerald-700-300",
-  iconTintClassName: "accent-adaptive-emerald-700-300",
+  iconTintClassName: "accent-adaptive-emerald-600-400",
+  capsuleTone: "emerald",
 };
+
+const DISCLOSURE_CHEVRON_DURATION_MS = 180;
+
+function StatusMicroCapsule(props: {
+  readonly tone: StatusCapsuleTone;
+  readonly selected: boolean;
+  readonly children: ReactNode;
+}) {
+  const appearance = useControlTheme().colorScheme;
+  const borderColor = props.selected
+    ? "rgba(255, 255, 255, 0.24)"
+    : STATUS_CAPSULE_BORDER[appearance][props.tone];
+  return (
+    <View
+      className={cn(
+        "flex-row items-center gap-1 rounded-full px-[7px] py-[2px]",
+        !props.selected && STATUS_CAPSULE_BG_CLASS[props.tone],
+      )}
+      style={{
+        borderCurve: "continuous",
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor,
+        ...(props.selected ? { backgroundColor: "rgba(255, 255, 255, 0.14)" } : {}),
+      }}
+    >
+      {props.children}
+    </View>
+  );
+}
+
+/** Leaf-only chevron rotation for virtualized shelf, folder, and group disclosure headers. */
+function AnimatedDisclosureChevron(props: {
+  readonly expanded: boolean;
+  readonly identityKey?: string;
+  readonly expandedAngle?: number;
+  readonly collapsedAngle?: number;
+  readonly size: number;
+  readonly tintColorClassName: string;
+}) {
+  const expandedAngle = props.expandedAngle ?? 0;
+  const collapsedAngle = props.collapsedAngle ?? -90;
+  const targetAngle = props.expanded ? expandedAngle : collapsedAngle;
+  const reducedMotion = Boolean(useReducedMotion());
+  const rotation = useSharedValue(targetAngle);
+  const identityRef = useRef(props.identityKey);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rotates disclosure chevrons on toggle and snaps without animating if a virtualized header recycles
+  useLayoutEffect(() => {
+    const recycled = identityRef.current !== props.identityKey;
+    identityRef.current = props.identityKey;
+    if (recycled || reducedMotion) {
+      cancelAnimation(rotation);
+      rotation.set(targetAngle);
+      return;
+    }
+    rotation.set(
+      withTiming(targetAngle, {
+        duration: DISCLOSURE_CHEVRON_DURATION_MS,
+        easing: Easing.out(Easing.cubic),
+        reduceMotion: ReduceMotion.System,
+      }),
+    );
+  }, [props.identityKey, reducedMotion, rotation, targetAngle]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels in-flight chevron animation on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(rotation);
+    },
+    [rotation],
+  );
+
+  const rotationStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotation.value}deg` }],
+  }));
+
+  return (
+    <Animated.View
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      pointerEvents="none"
+      style={[
+        { width: props.size, height: props.size, alignItems: "center", justifyContent: "center" },
+        rotationStyle,
+      ]}
+    >
+      <SymbolView
+        name="chevron.down"
+        size={props.size}
+        tintColorClassName={props.tintColorClassName}
+        type="monochrome"
+      />
+    </Animated.View>
+  );
+}
 
 // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
 const TABULAR_DURATION_STYLE = {
@@ -334,45 +495,66 @@ export function ThreadRowStatus(props: {
   if (value.kind === "woke") {
     return (
       <Pressable
-        className="-m-2.5 flex-row items-center gap-1 p-2.5"
+        className="-m-2.5 p-2.5"
         accessibilityRole="button"
         accessibilityLabel={gt`Dismiss Woke notification`}
         onPress={value.onDismiss}
         onLongPress={() => undefined}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
-        <SymbolView
-          name="alarm.fill"
-          size={WOKE_ICON_SIZE}
-          tintColorClassName={
-            selected ? selectedThreadRowColors.iconTintClassName : "accent-adaptive-sky-600-400"
-          }
-          type="monochrome"
-          weight="semibold"
-        />
-        <Text
-          className={cn(
-            "text-xs font-t3-bold",
-            selected ? selectedThreadRowColors.foregroundClassName : "text-adaptive-sky-600-400",
-          )}
-        >
-          {gt({ context: "thread came back from snooze" })`Woke`}
-        </Text>
+        <StatusMicroCapsule tone="sky" selected={selected}>
+          <SymbolView
+            name="alarm.fill"
+            size={WOKE_ICON_SIZE}
+            tintColorClassName={
+              selected ? selectedThreadRowColors.iconTintClassName : "accent-adaptive-sky-600-400"
+            }
+            type="monochrome"
+            weight="semibold"
+          />
+          <Text
+            className={cn(
+              "text-xs font-t3-bold",
+              selected ? selectedThreadRowColors.foregroundClassName : "text-adaptive-sky-700-300",
+            )}
+          >
+            {gt({ context: "thread came back from snooze" })`Woke`}
+          </Text>
+        </StatusMicroCapsule>
       </Pressable>
     );
   }
   const { label } = value;
   return (
-    <View className="flex-row items-center gap-1">
-      <SymbolView
-        name={label.icon}
-        size={STATUS_ICON_SIZE}
-        tintColorClassName={
-          selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
-        }
-        type="monochrome"
-        weight="semibold"
-      />
+    <StatusMicroCapsule tone={label.capsuleTone} selected={selected}>
+      {label.activeDot ? (
+        <View
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          className={cn(
+            "size-2.5 shrink-0 items-center justify-center rounded-full",
+            selected ? "bg-white/25" : "bg-adaptive-sky-500-a25-400-a25",
+          )}
+        >
+          <View
+            className={cn(
+              "size-1.5 rounded-full",
+              selected ? "bg-white" : "bg-adaptive-sky-600-400",
+            )}
+          />
+        </View>
+      ) : (
+        <SymbolView
+          name={label.icon}
+          size={STATUS_ICON_SIZE}
+          tintColorClassName={
+            selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
+          }
+          type="monochrome"
+          weight="semibold"
+        />
+      )}
       <Text
         className={cn(
           "text-xs font-t3-bold",
@@ -388,7 +570,7 @@ export function ThreadRowStatus(props: {
           />
         )}
       </Text>
-    </View>
+    </StatusMicroCapsule>
   );
 }
 
@@ -612,7 +794,10 @@ function ThreadListShelfHeader(
       }}
       className={cn("min-h-8 flex-row items-center gap-2", sidebarPane ? "px-3" : "px-5")}
       disabled={props.disabled}
-      onPress={props.onToggle}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        props.onToggle();
+      }}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <Text
@@ -638,8 +823,9 @@ function ThreadListShelfHeader(
       >
         {props.count}
       </Text>
-      <SymbolView
-        name="chevron.down"
+      <AnimatedDisclosureChevron
+        expanded={props.expanded}
+        identityKey={props.kind}
         size={12}
         tintColorClassName={
           sidebarPane
@@ -648,8 +834,6 @@ function ThreadListShelfHeader(
               ? "accent-icon"
               : "accent-foreground-muted"
         }
-        type="monochrome"
-        style={{ transform: [{ rotate: props.expanded ? "0deg" : "-90deg" }] }}
       />
     </Pressable>
   );
@@ -729,7 +913,10 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
         accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
         className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
         disabled={props.disabled}
-        onPress={() => props.onToggle(scope.key)}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onToggle(scope.key);
+        }}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
         {isTemporaryFolder ? (
@@ -819,15 +1006,17 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
         importantForAccessibility="no"
         className="h-10 w-7 items-center justify-center"
         disabled={props.disabled}
-        onPress={() => props.onToggle(scope.key)}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onToggle(scope.key);
+        }}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
-        <SymbolView
-          name="chevron.down"
+        <AnimatedDisclosureChevron
+          expanded={!props.collapsed}
+          identityKey={scope.key}
           size={12}
           tintColorClassName={mutedTint}
-          type="monochrome"
-          style={{ transform: [{ rotate: props.collapsed ? "-90deg" : "0deg" }] }}
         />
       </Pressable>
     </View>
@@ -1002,17 +1191,19 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
           accessibilityRole="button"
           accessibilityState={{ expanded: !heading.collapsed }}
           className="min-h-[44px] flex-row items-center gap-2 pr-1 android:min-h-[48px]"
-          onPress={() => props.onToggle(heading)}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            props.onToggle(heading);
+          }}
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
           {/* As wide as a row's project icon, so the name starts where row titles do. */}
           <View style={{ width: projectIconSize, alignItems: "flex-start" }}>
-            <SymbolView
-              name="chevron.down"
+            <AnimatedDisclosureChevron
+              expanded={!heading.collapsed}
+              identityKey={heading.group.id}
               size={12}
               tintColorClassName={mutedTint}
-              type="monochrome"
-              style={{ transform: [{ rotate: heading.collapsed ? "-90deg" : "0deg" }] }}
             />
           </View>
           {heading.group.icon ? <ThreadGroupIcon icon={heading.group.icon} size={18} /> : null}
@@ -1116,7 +1307,10 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
-      onPress={() => props.onPress(props.folderKey)}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        props.onPress(props.folderKey);
+      }}
       className={cn(
         isGlassCard
           ? "min-h-10 flex-row items-center justify-center gap-2 px-4 py-2"
@@ -1125,8 +1319,11 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
       )}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
-      <SymbolView
-        name="chevron.down"
+      <AnimatedDisclosureChevron
+        expanded={count === 0}
+        identityKey={props.folderKey}
+        expandedAngle={180}
+        collapsedAngle={0}
         size={13}
         tintColorClassName={
           sidebarPane
@@ -1135,8 +1332,6 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
               ? "accent-icon"
               : "accent-foreground-muted"
         }
-        type="monochrome"
-        style={{ transform: [{ rotate: count === 0 ? "180deg" : "0deg" }] }}
       />
       <Text
         className={cn(
@@ -1429,24 +1624,26 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     },
   };
   const draftStatus = isDraft ? (
-    <View className="flex-row items-center gap-1" style={{ minHeight: metrics.titleLineHeight }}>
-      <SymbolView
-        name="square.and.pencil"
-        size={13}
-        tintColorClassName={
-          selected ? selectedThreadRowColors.iconTintClassName : "accent-adaptive-amber-700-300"
-        }
-        type="monochrome"
-        weight="semibold"
-      />
-      <Text
-        className={cn(
-          "text-xs font-t3-bold",
-          selected ? selectedThreadRowColors.foregroundClassName : "text-adaptive-amber-700-300",
-        )}
-      >
-        <T>Draft</T>
-      </Text>
+    <View className="justify-center" style={{ minHeight: metrics.titleLineHeight }}>
+      <StatusMicroCapsule tone="amber" selected={selected}>
+        <SymbolView
+          name="square.and.pencil"
+          size={STATUS_ICON_SIZE}
+          tintColorClassName={
+            selected ? selectedThreadRowColors.iconTintClassName : "accent-adaptive-amber-700-300"
+          }
+          type="monochrome"
+          weight="semibold"
+        />
+        <Text
+          className={cn(
+            "text-xs font-t3-bold",
+            selected ? selectedThreadRowColors.foregroundClassName : "text-adaptive-amber-700-300",
+          )}
+        >
+          <T>Draft</T>
+        </Text>
+      </StatusMicroCapsule>
     </View>
   ) : undefined;
   const rowContent = (

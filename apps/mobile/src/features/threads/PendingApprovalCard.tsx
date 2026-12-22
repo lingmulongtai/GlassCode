@@ -1,4 +1,3 @@
-import { Button } from "../../components/ui/Button";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
@@ -15,13 +14,29 @@ import {
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
+import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
-import { type ComponentRef, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { type ComponentRef, useLayoutEffect, useRef, useState } from "react";
+import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  FadeIn,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
+import { AgentPixelMatrix } from "../../components/ui/AgentPixelMatrix";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { cn } from "../../lib/cn";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useEnvironmentScope } from "../../state/session";
 
@@ -36,9 +51,136 @@ export interface PendingApprovalCardProps {
   ) => Promise<unknown>;
 }
 
+const APPROVAL_PRESS_SCALE = 0.97;
+const APPROVAL_PRESS_IN_TIMING = {
+  duration: 105,
+  easing: Easing.out(Easing.cubic),
+  reduceMotion: ReduceMotion.System,
+} as const;
+const APPROVAL_RELEASE_SPRING = {
+  damping: 20,
+  stiffness: 420,
+  mass: 0.65,
+  reduceMotion: ReduceMotion.System,
+} as const;
+
+type ApprovalButtonTone = "primary" | "secondary" | "danger";
+
+interface SubmittedApprovalChoice {
+  readonly requestId: RuntimeRequestId;
+  readonly decision: ProviderApprovalDecision;
+  readonly label: string;
+}
+
+function ApprovalActionButton(props: {
+  readonly label: string;
+  readonly tone: ApprovalButtonTone;
+  readonly disabled: boolean;
+  readonly isDark: boolean;
+  readonly onPress: () => void;
+}) {
+  const reducedMotion = Boolean(useReducedMotion());
+  const pressScale = useSharedValue(1);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the button press animation on unmount
+  useLayoutEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+    },
+    [pressScale],
+  );
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
+
+  const containerClassName = props.disabled
+    ? "bg-subtle-strong"
+    : props.tone === "primary"
+      ? "bg-primary"
+      : props.tone === "danger"
+        ? "bg-danger"
+        : "bg-secondary";
+
+  const labelClassName = props.disabled
+    ? "text-foreground-muted"
+    : props.tone === "primary"
+      ? "text-primary-foreground"
+      : props.tone === "danger"
+        ? "text-danger-foreground"
+        : "text-secondary-foreground";
+
+  const hairlineBorderColor = props.disabled
+    ? "transparent"
+    : props.tone === "primary"
+      ? "rgba(255, 255, 255, 0.24)"
+      : props.tone === "danger"
+        ? props.isDark
+          ? "rgba(251, 113, 133, 0.34)"
+          : "rgba(225, 29, 72, 0.24)"
+        : props.isDark
+          ? "rgba(255, 255, 255, 0.14)"
+          : "rgba(15, 23, 42, 0.10)";
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ disabled: props.disabled }}
+      disabled={props.disabled}
+      onPressIn={() => {
+        if (props.disabled) return;
+        if (!reducedMotion) {
+          pressScale.set(withTiming(APPROVAL_PRESS_SCALE, APPROVAL_PRESS_IN_TIMING));
+        }
+        void Haptics.selectionAsync();
+      }}
+      onPressOut={() => {
+        if (!reducedMotion) {
+          pressScale.set(withSpring(1, APPROVAL_RELEASE_SPRING));
+        }
+      }}
+      onPress={() => {
+        void Haptics.impactAsync(
+          props.tone === "danger"
+            ? Haptics.ImpactFeedbackStyle.Medium
+            : Haptics.ImpactFeedbackStyle.Light,
+        );
+        props.onPress();
+      }}
+    >
+      <Animated.View
+        collapsable={false}
+        className={cn(
+          "min-h-[44px] w-full flex-row items-center justify-center rounded-full px-5 android:min-h-[48px]",
+          containerClassName,
+          props.disabled && "opacity-50",
+        )}
+        style={[
+          {
+            borderCurve: "continuous",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: hairlineBorderColor,
+          },
+          animatedStyle,
+        ]}
+      >
+        <Text
+          numberOfLines={1}
+          className={cn("min-w-0 shrink text-center font-t3-medium text-sm", labelClassName)}
+        >
+          {props.label}
+        </Text>
+      </Animated.View>
+    </Pressable>
+  );
+}
+
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const isDark = useControlTheme().colorScheme === "dark";
+  const reducedMotion = Boolean(useReducedMotion());
   const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
@@ -51,23 +193,111 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
-  const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
+  const isResponding = props.respondingApprovalId === props.approval.requestId;
+  const disabled = !canRespond || isResponding;
   const [expandedRequestId, setExpandedRequestId] = useState<RuntimeRequestId | null>(null);
+  const [submittedChoice, setSubmittedChoice] = useState<SubmittedApprovalChoice | null>(null);
+  if (submittedChoice !== null && submittedChoice.requestId !== props.approval.requestId) {
+    setSubmittedChoice(null);
+  }
   const explanationOpen = expandedRequestId === props.approval.requestId;
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
+  const headingTitle = pushHooks
+    ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+    : (props.approval.appName ?? props.approval.requestKind);
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
-  const content = (
+  const activeChoice =
+    submittedChoice !== null && submittedChoice.requestId === props.approval.requestId
+      ? submittedChoice
+      : null;
+
+  const handleSelectOption = (decision: ProviderApprovalDecision, label: string) => {
+    const requestId = props.approval.requestId;
+    setSubmittedChoice({ requestId, decision, label });
+    void props.onRespond(requestId, decision).catch(() => {
+      setSubmittedChoice((current) => (current?.requestId === requestId ? null : current));
+    });
+  };
+
+  const cardBorderColor = isResponding
+    ? isDark
+      ? "rgba(52, 211, 153, 0.24)"
+      : "rgba(5, 150, 105, 0.20)"
+    : isDark
+      ? "rgba(251, 191, 36, 0.24)"
+      : "rgba(217, 119, 6, 0.20)";
+
+  const cardElevationStyle = {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: cardBorderColor,
+    shadowColor: "#000000",
+    shadowOpacity: isDark ? 0.24 : 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+  } as const;
+
+  const content = isResponding ? (
+    <Animated.View
+      entering={reducedMotion ? undefined : FadeIn.duration(140).reduceMotion(ReduceMotion.System)}
+      accessibilityLiveRegion="polite"
+      className="flex-row items-center gap-2.5"
+    >
+      <AppActivityIndicator size="small" colorClassName="accent-foreground-muted" />
+      <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">
+        {headingTitle}
+      </Text>
+      {activeChoice !== null ? (
+        <View
+          className={cn(
+            "shrink-0 rounded-full px-2.5 py-0.5",
+            activeChoice.decision === "decline"
+              ? "bg-adaptive-rose-500-a12-a16"
+              : "bg-adaptive-emerald-500-a12-a16",
+          )}
+          style={{
+            borderCurve: "continuous",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor:
+              activeChoice.decision === "decline"
+                ? isDark
+                  ? "rgba(251, 113, 133, 0.30)"
+                  : "rgba(225, 29, 72, 0.22)"
+                : isDark
+                  ? "rgba(52, 211, 153, 0.30)"
+                  : "rgba(5, 150, 105, 0.22)",
+          }}
+        >
+          <Text
+            numberOfLines={1}
+            className={cn(
+              "font-t3-medium text-xs",
+              activeChoice.decision === "decline"
+                ? "text-danger-foreground"
+                : "text-adaptive-emerald-700-300",
+            )}
+          >
+            {activeChoice.label}
+          </Text>
+        </View>
+      ) : null}
+    </Animated.View>
+  ) : (
     <>
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        <T>Approval needed</T>
-      </Text>
-      <Text className="font-t3-bold text-lg text-foreground">
-        {pushHooks
-          ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-          : (props.approval.appName ?? props.approval.requestKind)}
-      </Text>
+      <View className="flex-row items-center gap-2">
+        <AgentPixelMatrix
+          seed={props.approval.requestId}
+          active={canRespond}
+          tone="approval"
+          size={20}
+        />
+        <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-adaptive-amber-700-300">
+          <T>Approval needed</T>
+        </Text>
+      </View>
+      <Text className="font-t3-bold text-lg text-foreground">{headingTitle}</Text>
       {pushHooks ? (
         <View className="gap-1.5">
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
@@ -109,11 +339,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: explanationOpen }}
-          onPress={() =>
+          onPress={() => {
+            void Haptics.selectionAsync();
             setExpandedRequestId((current) =>
               current === props.approval.requestId ? null : props.approval.requestId,
-            )
-          }
+            );
+          }}
         >
           <Text className="font-t3-bold text-xs text-foreground-secondary underline">
             {m(FULL_ACCESS_OVERRIDE_QUESTION)}
@@ -139,22 +370,25 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       <View className="gap-2">
         {options
           .filter((option) => option.scope !== "project" || canRememberApproval)
-          .map((option) => (
-            <Button
-              key={option.decision}
-              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-              tone={
-                option.decision === "accept"
-                  ? "primary"
-                  : option.decision === "decline"
-                    ? "danger"
-                    : "secondary"
-              }
-              disabled={disabled || !props.canOperateThread}
-              onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
-              fullWidth
-            />
-          ))}
+          .map((option) => {
+            const label = option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label;
+            const tone: ApprovalButtonTone =
+              option.decision === "accept"
+                ? "primary"
+                : option.decision === "decline"
+                  ? "danger"
+                  : "secondary";
+            return (
+              <ApprovalActionButton
+                key={option.decision}
+                label={label}
+                tone={tone}
+                disabled={disabled || !props.canOperateThread}
+                isDark={isDark}
+                onPress={() => handleSelectOption(option.decision, label)}
+              />
+            );
+          })}
       </View>
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">
@@ -163,6 +397,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ) : null}
     </>
   );
+
   if (Platform.OS === "android" || Platform.OS === "ios") {
     return (
       <GlassSurface
@@ -171,14 +406,21 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         cornerRadius={20}
         blurRadius={16}
         refraction={0.18}
-        className="gap-2.5 border border-border p-4"
+        rimColor={cardBorderColor}
+        className={isResponding ? "px-4 py-3" : "gap-2.5 p-4"}
+        style={cardElevationStyle}
       >
         {content}
       </GlassSurface>
     );
   }
   return (
-    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">{content}</View>
+    <View
+      className={cn("rounded-[20px] bg-card-alt", isResponding ? "px-4 py-3" : "gap-2.5 p-4")}
+      style={[cardElevationStyle, { borderCurve: "continuous" }]}
+    >
+      {content}
+    </View>
   );
 }
 
