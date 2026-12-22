@@ -17,6 +17,7 @@ export const LAUNCH_REVEAL_AFTER_HIDE_FAILSAFE_MS = 1_600;
 export const LAUNCH_REVEAL_MOUNT_FAILSAFE_MS = 3_500;
 
 export const LAUNCH_REVEAL_APERTURE_RADIUS_FACTOR = 0.56;
+export const LAUNCH_REVEAL_APERTURE_BLEED = 4;
 export const LAUNCH_REVEAL_SQUIRCLE_SIZE = 76;
 export const LAUNCH_REVEAL_SQUIRCLE_RADIUS = 22;
 export const LAUNCH_REVEAL_FOCAL_DOT_SIZE = 10;
@@ -297,6 +298,21 @@ export function computeFocalDotFrame(phase2: number, phase3: number): LaunchReve
     haloOpacity,
     haloScale,
   };
+}
+
+export function computeApertureBorderWidth(
+  radius: number,
+  maxRadius: number,
+  bleed?: number,
+): number {
+  "worklet";
+  const safeMaxRadius = Number.isFinite(maxRadius) && maxRadius > 0 ? maxRadius : 0;
+  if (safeMaxRadius <= 0) return 0;
+  const safeRadius = Number.isFinite(radius) && radius > 0 ? radius : 0;
+  // Resolve the default bleed inside the body so Hermes worklets never capture a module constant in a default param.
+  const resolvedBleed = bleed === undefined ? LAUNCH_REVEAL_APERTURE_BLEED : bleed;
+  const safeBleed = Number.isFinite(resolvedBleed) && resolvedBleed > 0 ? resolvedBleed : 0;
+  return Math.max(0, safeMaxRadius + safeBleed - safeRadius);
 }
 
 export function computeApertureFrame(phase3: number, maxRadius: number): LaunchRevealApertureFrame {

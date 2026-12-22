@@ -5,7 +5,6 @@ import Animated, {
   Easing,
   ReduceMotion,
   runOnJS,
-  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -17,12 +16,10 @@ import Svg, {
   Circle,
   Defs,
   LinearGradient,
-  Mask,
   Path,
   RadialGradient,
   Rect,
   Stop,
-  type CircleProps,
 } from "react-native-svg";
 
 import {
@@ -31,6 +28,7 @@ import {
   useLaunchSplashWelcomeHeld,
 } from "../../lib/launch-splash";
 import {
+  computeApertureBorderWidth,
   computeApertureFrame,
   computeApertureGeometry,
   computeEmblemFrame,
@@ -39,6 +37,7 @@ import {
   computeReducedMotionPlan,
   computeShardFrame,
   LAUNCH_REVEAL_AFTER_HIDE_FAILSAFE_MS,
+  LAUNCH_REVEAL_APERTURE_BLEED,
   LAUNCH_REVEAL_BACKDROP_COLOR,
   LAUNCH_REVEAL_FOCAL_DOT_SIZE,
   LAUNCH_REVEAL_MOUNT_FAILSAFE_MS,
@@ -47,14 +46,11 @@ import {
   LAUNCH_REVEAL_PHASE2_START_MS,
   LAUNCH_REVEAL_PHASE3_DURATION_MS,
   LAUNCH_REVEAL_PHASE3_START_MS,
-  LAUNCH_REVEAL_RING_STROKE_WIDTH,
   LAUNCH_REVEAL_SHARDS,
   LAUNCH_REVEAL_SQUIRCLE_RADIUS,
   LAUNCH_REVEAL_SQUIRCLE_SIZE,
   type LaunchRevealShardSpec,
 } from "./launchRevealMath";
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 const PHASE1_EASING = Easing.bezier(0.22, 1, 0.36, 1);
 const PHASE3_EASING = Easing.bezier(0.16, 1, 0.3, 1);
@@ -186,8 +182,6 @@ function ChoreographedReveal({
 }) {
   const { width, height } = useWindowDimensions();
   const rawId = useId().replaceAll(":", "");
-  const maskId = `launch-reveal-mask-${rawId}`;
-  const ringGradientId = `launch-reveal-ring-${rawId}`;
   const bloomGradientId = `launch-reveal-bloom-${rawId}`;
   const sheenGradientId = `launch-reveal-sheen-${rawId}`;
 
@@ -198,6 +192,9 @@ function ChoreographedReveal({
 
   const geometry = computeApertureGeometry(width, height);
   const maxRadius = geometry.maxRadius;
+  const apertureMaxRadius = Math.ceil(maxRadius);
+  const apertureOuterRadius = apertureMaxRadius + LAUNCH_REVEAL_APERTURE_BLEED;
+  const apertureBoxSize = apertureOuterRadius * 2;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- launches the three-phase Reanimated timeline once when the native splash hides
   useEffect(() => {
@@ -249,19 +246,38 @@ function ChoreographedReveal({
     [phase1, phase2, phase3],
   );
 
-  const holeProps = useAnimatedProps<CircleProps>(() => {
+  const apertureStyle = useAnimatedStyle(() => {
     const frame = computeApertureFrame(phase3.value, maxRadius);
     return {
-      r: frame.radius,
+      // Solid fill at radius 0 prevents any subpixel anti-aliasing pinhole before the iris opens.
+      backgroundColor: frame.radius <= 0 ? LAUNCH_REVEAL_BACKDROP_COLOR : "transparent",
+      borderWidth: computeApertureBorderWidth(frame.radius, apertureMaxRadius),
     };
   });
 
-  const ringProps = useAnimatedProps<CircleProps>(() => {
+  const irisHaloStyle = useAnimatedStyle(() => {
     const frame = computeApertureFrame(phase3.value, maxRadius);
+    const haloStrokeWidth = frame.ringStrokeWidth * 2.6;
+    const haloRadius = frame.ringRadius > 0 ? frame.ringRadius + frame.ringStrokeWidth * 1.4 : 0;
+    const haloDiameter = haloRadius * 2;
     return {
-      r: frame.ringRadius,
-      strokeWidth: frame.ringStrokeWidth,
-      strokeOpacity: frame.ringOpacity,
+      width: haloDiameter,
+      height: haloDiameter,
+      borderRadius: haloRadius,
+      borderWidth: frame.ringRadius > 0 ? haloStrokeWidth : 0,
+      opacity: frame.ringOpacity * 0.72,
+    };
+  });
+
+  const irisRingStyle = useAnimatedStyle(() => {
+    const frame = computeApertureFrame(phase3.value, maxRadius);
+    const diameter = frame.ringRadius * 2;
+    return {
+      width: diameter,
+      height: diameter,
+      borderRadius: frame.ringRadius,
+      borderWidth: frame.ringRadius > 0 ? frame.ringStrokeWidth : 0,
+      opacity: frame.ringOpacity,
     };
   });
 
@@ -317,49 +333,21 @@ function ChoreographedReveal({
   return (
     <>
       {hasViewport ? (
-        <Svg
-          pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-          width={width}
-          height={height}
-          viewBox={`0 0 ${width} ${height}`}
-        >
-          <Defs>
-            <Mask id={maskId} x="0" y="0" width="100%" height="100%">
-              <Rect x={0} y={0} width={width} height={height} fill="white" />
-              <AnimatedCircle
-                cx={geometry.cx}
-                cy={geometry.cy}
-                r={0}
-                animatedProps={holeProps}
-                fill="black"
-              />
-            </Mask>
-            <LinearGradient id={ringGradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-              <Stop offset="0%" stopColor="#67e8f9" />
-              <Stop offset="50%" stopColor="#5ca4ff" />
-              <Stop offset="100%" stopColor="#818cf8" />
-            </LinearGradient>
-          </Defs>
-          <Rect
-            x={0}
-            y={0}
-            width={width}
-            height={height}
-            fill={LAUNCH_REVEAL_BACKDROP_COLOR}
-            mask={`url(#${maskId})`}
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.apertureContainer]}>
+          <Animated.View
+            style={[
+              styles.apertureMask,
+              {
+                width: apertureBoxSize,
+                height: apertureBoxSize,
+                borderRadius: apertureOuterRadius,
+              },
+              apertureStyle,
+            ]}
           />
-          <AnimatedCircle
-            cx={geometry.cx}
-            cy={geometry.cy}
-            r={0}
-            fill="none"
-            stroke={`url(#${ringGradientId})`}
-            strokeWidth={LAUNCH_REVEAL_RING_STROKE_WIDTH}
-            strokeOpacity={0}
-            animatedProps={ringProps}
-          />
-        </Svg>
+          <Animated.View style={[styles.irisHaloRing, irisHaloStyle]} />
+          <Animated.View style={[styles.irisRing, irisRingStyle]} />
+        </View>
       ) : (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.solidBackdrop]} />
       )}
@@ -523,6 +511,30 @@ const styles = StyleSheet.create({
   },
   solidBackdrop: {
     backgroundColor: LAUNCH_REVEAL_BACKDROP_COLOR,
+  },
+  apertureContainer: {
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  // overflow: "hidden" keeps uniform rounded borders on Core Animation's GPU CALayer path on iOS.
+  apertureMask: {
+    position: "absolute",
+    backgroundColor: LAUNCH_REVEAL_BACKDROP_COLOR,
+    borderColor: LAUNCH_REVEAL_BACKDROP_COLOR,
+    overflow: "hidden",
+  },
+  irisHaloRing: {
+    position: "absolute",
+    backgroundColor: "transparent",
+    borderColor: "rgba(92, 164, 255, 0.44)",
+    overflow: "hidden",
+  },
+  irisRing: {
+    position: "absolute",
+    backgroundColor: "transparent",
+    borderColor: "#67e8f9",
+    overflow: "hidden",
   },
   centerStage: {
     alignItems: "center",

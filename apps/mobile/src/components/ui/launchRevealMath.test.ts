@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  LAUNCH_REVEAL_APERTURE_BLEED,
   LAUNCH_REVEAL_APERTURE_RADIUS_FACTOR,
   LAUNCH_REVEAL_BACKDROP_COLOR,
   LAUNCH_REVEAL_COMPRESSION_END_SCALE,
@@ -16,6 +17,7 @@ import {
   LAUNCH_REVEAL_SHARDS,
   LAUNCH_REVEAL_TOTAL_MS,
   clampUnit,
+  computeApertureBorderWidth,
   computeApertureFrame,
   computeApertureGeometry,
   computeCompressionScale,
@@ -222,6 +224,46 @@ describe("launchRevealMath aperture geometry across iPhone, iPad, and Android di
     const endFrame = computeApertureFrame(1, geometry.maxRadius);
     expect(endFrame.radius).toBeCloseTo(geometry.maxRadius, 6);
     expect(endFrame.ringOpacity).toBe(0);
+
+    const apertureMaxRadius = Math.ceil(geometry.maxRadius);
+    const apertureOuterRadius = apertureMaxRadius + LAUNCH_REVEAL_APERTURE_BLEED;
+
+    // Closed aperture fills the full circle with zero center gap.
+    const closedBorder = computeApertureBorderWidth(startFrame.radius, apertureMaxRadius);
+    expect(closedBorder).toBe(apertureOuterRadius);
+    expect(apertureOuterRadius - closedBorder).toBe(0);
+
+    // Mid-reveal inner opening matches the luminous iris ring radius with zero drift.
+    const midBorder = computeApertureBorderWidth(midFrame.radius, apertureMaxRadius);
+    expect(apertureOuterRadius - midBorder).toBeCloseTo(midFrame.radius, 6);
+
+    // End-of-reveal inner opening extends well past all four corners, and clears to 0 past outer edge.
+    const endBorder = computeApertureBorderWidth(endFrame.radius, apertureMaxRadius);
+    expect(apertureOuterRadius - endBorder).toBeCloseTo(geometry.maxRadius, 6);
+    expect(apertureOuterRadius - endBorder).toBeGreaterThan(cornerDistance * 1.1);
+    expect(computeApertureBorderWidth(apertureOuterRadius, apertureMaxRadius)).toBe(0);
+    expect(computeApertureBorderWidth(apertureOuterRadius + 50, apertureMaxRadius)).toBe(0);
+  });
+
+  it("clamps aperture border widths for custom bleed and invalid inputs", () => {
+    expect(LAUNCH_REVEAL_APERTURE_BLEED).toBe(4);
+    expect(computeApertureBorderWidth(0, 500)).toBe(504);
+    expect(computeApertureBorderWidth(250, 500)).toBe(254);
+    expect(computeApertureBorderWidth(500, 500)).toBe(4);
+    expect(computeApertureBorderWidth(504, 500)).toBe(0);
+    expect(computeApertureBorderWidth(620, 500)).toBe(0);
+
+    expect(computeApertureBorderWidth(0, 500, 0)).toBe(500);
+    expect(computeApertureBorderWidth(500, 500, 0)).toBe(0);
+    expect(computeApertureBorderWidth(0, 500, 6)).toBe(506);
+    expect(computeApertureBorderWidth(0, 500, -4)).toBe(500);
+    expect(computeApertureBorderWidth(0, 500, Number.NaN)).toBe(500);
+
+    expect(computeApertureBorderWidth(-20, 500)).toBe(504);
+    expect(computeApertureBorderWidth(Number.NaN, 500)).toBe(504);
+    expect(computeApertureBorderWidth(100, 0)).toBe(0);
+    expect(computeApertureBorderWidth(100, -50)).toBe(0);
+    expect(computeApertureBorderWidth(100, Number.NaN)).toBe(0);
   });
 
   it("handles zero or non-finite viewport dimensions safely", () => {
