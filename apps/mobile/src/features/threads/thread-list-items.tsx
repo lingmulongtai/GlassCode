@@ -491,8 +491,8 @@ function wrapAndroidThreadCard(
       rimColor={
         highlighted
           ? options.isDark
-            ? "rgba(147, 197, 253, 0.55)"
-            : "rgba(37, 99, 235, 0.42)"
+            ? "rgba(147, 197, 253, 0.34)"
+            : "rgba(37, 99, 235, 0.32)"
           : undefined
       }
       className="overflow-hidden"

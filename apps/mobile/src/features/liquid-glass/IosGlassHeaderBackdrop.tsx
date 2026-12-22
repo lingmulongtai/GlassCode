@@ -97,24 +97,24 @@ export function IosGlassHeaderBackdrop(props: { readonly headerTopInset?: number
   const gradientStops = isDark
     ? isPad
       ? [
-          { offset: "0%", color: "#060A14", opacity: 0.56 },
-          { offset: "38%", color: "#080C18", opacity: 0.4 },
-          { offset: "76%", color: "#0A0F1C", opacity: 0.24 },
-          { offset: "100%", color: "#0C1220", opacity: 0.14 },
+          { offset: "0%", color: "#000000", opacity: 1.0 },
+          { offset: "32%", color: "#000000", opacity: 0.97 },
+          { offset: "70%", color: "#02040A", opacity: 0.74 },
+          { offset: "100%", color: "#060A14", opacity: 0.14 },
         ]
       : [
           { offset: "0%", color: "#000000", opacity: 1.0 },
-          { offset: "48%", color: "#000000", opacity: 1.0 },
-          { offset: "68%", color: "#03060E", opacity: 0.82 },
-          { offset: "86%", color: "#080C18", opacity: 0.44 },
-          { offset: "100%", color: "#0C1220", opacity: 0.18 },
+          { offset: "44%", color: "#000000", opacity: 1.0 },
+          { offset: "68%", color: "#02040A", opacity: 0.9 },
+          { offset: "86%", color: "#040810", opacity: 0.56 },
+          { offset: "100%", color: "#060A14", opacity: 0.18 },
         ]
     : isPad
       ? [
-          { offset: "0%", color: "#F8FAFF", opacity: 0.78 },
-          { offset: "42%", color: "#F8FAFF", opacity: 0.62 },
-          { offset: "78%", color: "#F8FAFF", opacity: 0.42 },
-          { offset: "100%", color: "#FFFFFF", opacity: 0.24 },
+          { offset: "0%", color: "#F8FAFF", opacity: 0.94 },
+          { offset: "34%", color: "#F8FAFF", opacity: 0.86 },
+          { offset: "72%", color: "#F8FAFF", opacity: 0.58 },
+          { offset: "100%", color: "#FFFFFF", opacity: 0.22 },
         ]
       : [
           { offset: "0%", color: "#F8FAFF", opacity: 0.96 },
@@ -145,13 +145,7 @@ export function IosGlassHeaderBackdrop(props: { readonly headerTopInset?: number
         <GlassView
           glassEffectStyle="clear"
           colorScheme={isDark ? "dark" : "light"}
-          tintColor={
-            isDark
-              ? isPad
-                ? "rgba(8, 12, 22, 0.18)"
-                : "rgba(8, 12, 22, 0.14)"
-              : "rgba(248, 250, 255, 0.42)"
-          }
+          tintColor={isDark ? "rgba(8, 12, 22, 0.18)" : "rgba(248, 250, 255, 0.42)"}
           style={StyleSheet.absoluteFill}
         />
       ) : (
@@ -190,8 +184,8 @@ export function IosGlassHeaderBackdrop(props: { readonly headerTopInset?: number
             borderBottomLeftRadius: bottomLeftCornerRadius,
             borderBottomRightRadius: bottomRightCornerRadius,
             borderCurve: "continuous",
-            borderWidth: 1,
-            borderColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(17, 17, 20, 0.12)",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(17, 17, 20, 0.08)",
           },
         ]}
       />

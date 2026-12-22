@@ -652,7 +652,7 @@ function DialogPresentation(props: DialogPresentationProps) {
             animatedProps={glassAnimatedProps}
             tintColor={isDark ? "rgba(22, 26, 38, 0.58)" : "rgba(248, 250, 255, 0.78)"}
             fallbackColor={isDark ? "rgba(18, 22, 34, 0.92)" : "rgba(255, 255, 255, 0.96)"}
-            rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.08)"}
             shadeColor={isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined}
             blurRadius={20}
             refraction={0.26}

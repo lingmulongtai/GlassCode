@@ -484,7 +484,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
                   cornerRadius={MENU_CORNER_RADIUS}
                   tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
                   fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
-                  rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+                  rimColor={isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.08)"}
                   selectionWashColor={
                     isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.24)"
                   }

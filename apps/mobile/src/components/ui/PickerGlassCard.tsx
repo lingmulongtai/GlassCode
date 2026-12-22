@@ -7,7 +7,7 @@ import { GlassSurface } from "./GlassSurface";
 
 // The shared "containers" tuning overrides a surface's own tint alpha, so the card adds its own shade.
 const ANDROID_DARK_PICKER_SHADE = "rgba(10, 13, 22, 0.5)";
-const ANDROID_DARK_PICKER_RIM = "rgba(255, 255, 255, 0.12)";
+const ANDROID_DARK_PICKER_RIM = "rgba(255, 255, 255, 0.08)";
 
 export function androidWallpaperTextShadow(isDark: boolean): TextStyle | undefined {
   if (Platform.OS !== "android" && Platform.OS !== "ios") return undefined;

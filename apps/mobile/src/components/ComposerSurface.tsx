@@ -341,10 +341,10 @@ const AndroidComposerGlassBackdrop = memo(function AndroidComposerGlassBackdrop(
       refraction={0.45}
       dispersion={0.4}
       bendReachScale={3.5}
-      shaderRimShine={0.34}
+      shaderRimShine={0.12}
       tintColor={props.isDark ? "rgba(18, 24, 38, 0.18)" : "rgba(255, 255, 255, 0.40)"}
       fallbackColor={props.fallbackColor}
-      rimColor={props.isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
+      rimColor={props.isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
       fallbackClassName="border border-composer-border"
       glassEffectStyle="regular"
       pointerEvents="none"
@@ -751,10 +751,10 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
           refraction={0.45}
           dispersion={0.4}
           bendReachScale={3.5}
-          shaderRimShine={0.34}
+          shaderRimShine={0.12}
           tintColor={isDark ? "rgba(14, 20, 34, 0.36)" : "rgba(255, 255, 255, 0.56)"}
           fallbackColor={colors["--color-composer-surface"]}
-          rimColor={isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(17, 17, 20, 0.16)"}
+          rimColor={isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 17, 20, 0.12)"}
           fallbackClassName="border border-composer-border"
           glassEffectStyle="clear"
           pointerEvents="none"
@@ -763,8 +763,8 @@ function IosComposerSurface(props: ComposerSurfaceProps) {
             {
               position: "absolute",
               inset: 0,
-              borderWidth: 1,
-              borderColor: isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(17, 17, 20, 0.14)",
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(17, 17, 20, 0.10)",
             },
             animatedShapeStyle,
           ]}

@@ -28,6 +28,7 @@ import {
 } from "./v5-workspace-context";
 import { StyleSheet, View } from "react-native";
 import { Stack } from "react-native-screens";
+import { RoutedFormSheetContext } from "../components/ui/RoutedFormSheetContext";
 import { NativeScrollEdgeEffectsContext } from "./NativeScrollViewMarker";
 import { V5StackHeader } from "./V5StackHeader.ios";
 import type { AppNativeStackNavigationOptions } from "./StackHeader";
@@ -168,6 +169,17 @@ export function V5CardStackView(
           if (!descriptor) return null;
           const options = slotScreenOptions(slot, route.key, descriptor.options);
           const attached = props.state.routes.some((current) => current.key === route.key);
+          const rootRouteKey = props.state.routes[0]?.key;
+          const rootOptions = rootRouteKey
+            ? slotScreenOptions(
+                slot,
+                rootRouteKey,
+                (props.descriptors[rootRouteKey] ?? screens.descriptors[rootRouteKey])?.options ??
+                  {},
+              )
+            : undefined;
+          const inFormSheet =
+            options.presentation === "formSheet" || rootOptions?.presentation === "formSheet";
           return (
             <Stack.Screen
               key={route.key}
@@ -262,17 +274,20 @@ export function V5CardStackView(
                         : index > 0
                     }
                   />
-                  <NativeColumnContent
-                    backgroundColor={StyleSheet.flatten(options.contentStyle)?.backgroundColor}
-                    showHeaderBackdrop={options.headerShown !== false}
-                    insetHorizontally={
-                      (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
-                    }
-                  >
-                    <NativeScrollEdgeEffectsContext value={options.scrollEdgeEffects}>
-                      {descriptor.render()}
-                    </NativeScrollEdgeEffectsContext>
-                  </NativeColumnContent>
+                  <RoutedFormSheetContext value={inFormSheet}>
+                    <NativeColumnContent
+                      inFormSheet={inFormSheet}
+                      backgroundColor={StyleSheet.flatten(options.contentStyle)?.backgroundColor}
+                      showHeaderBackdrop={options.headerShown !== false}
+                      insetHorizontally={
+                        (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
+                      }
+                    >
+                      <NativeScrollEdgeEffectsContext value={options.scrollEdgeEffects}>
+                        {descriptor.render()}
+                      </NativeScrollEdgeEffectsContext>
+                    </NativeColumnContent>
+                  </RoutedFormSheetContext>
                 </NavigationRouteContext>
               </NavigationContext>
             </Stack.Screen>

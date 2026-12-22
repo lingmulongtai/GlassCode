@@ -100,14 +100,14 @@ export function Chip(props: {
         }
         rimColor={
           props.selected
-            ? themeColorWithAlpha(accentPrimary, isDark ? 0.72 : 0.6)
+            ? themeColorWithAlpha(accentPrimary, isDark ? 0.42 : 0.38)
             : isDark
-              ? "rgba(255, 255, 255, 0.26)"
-              : "rgba(17, 17, 20, 0.14)"
+              ? "rgba(255, 255, 255, 0.11)"
+              : "rgba(17, 17, 20, 0.10)"
         }
         blurRadius={10}
         refraction={0.28}
-        shaderRimShine={0.24}
+        shaderRimShine={0.1}
         className={layout}
       >
         {content}

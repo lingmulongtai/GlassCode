@@ -102,9 +102,9 @@ export function SearchField({
         cornerRadius={999}
         blurRadius={14}
         refraction={0.3}
-        shaderRimShine={0.24}
+        shaderRimShine={0.1}
         tintColor={isDark ? "rgba(22, 28, 44, 0.40)" : "rgba(255, 255, 255, 0.62)"}
-        rimColor={isDark ? "rgba(255, 255, 255, 0.26)" : "rgba(0, 0, 0, 0.12)"}
+        rimColor={isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.10)"}
         className="min-w-0 flex-1 flex-row items-center"
         style={{
           minHeight: Math.max(46, 42 * scale),

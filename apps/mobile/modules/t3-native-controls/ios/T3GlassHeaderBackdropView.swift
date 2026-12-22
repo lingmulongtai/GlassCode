@@ -91,7 +91,7 @@ final class T3GlassHeaderBackdropView: ExpoView {
 
     rimView.isUserInteractionEnabled = false
     rimView.backgroundColor = .clear
-    rimView.layer.borderWidth = 1.0
+    rimView.layer.borderWidth = 0.5
     addSubview(rimView)
 
     updateAppearance()
@@ -122,7 +122,7 @@ final class T3GlassHeaderBackdropView: ExpoView {
     if #available(iOS 26.0, *) {
       let effect = UIGlassEffect(style: .clear)
       effect.tintColor = isDark
-        ? UIColor(red: 8.0 / 255.0, green: 12.0 / 255.0, blue: 22.0 / 255.0, alpha: isPad ? 0.18 : 0.14)
+        ? UIColor(red: 8.0 / 255.0, green: 12.0 / 255.0, blue: 22.0 / 255.0, alpha: 0.18)
         : UIColor(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 1.0, alpha: 0.42)
       glassView.effect = effect
     } else {
@@ -133,35 +133,35 @@ final class T3GlassHeaderBackdropView: ExpoView {
     CATransaction.setDisableActions(true)
     if isDark {
       if isPad {
-        // iPad has no Dynamic Island or notch; keep the entire bar translucent Liquid Glass.
+        // Match Android GlassTopBar vertical scrim: deep black top edge feathering smoothly into clear glass.
         gradientLayer.colors = [
-          UIColor(red: 6.0 / 255.0, green: 10.0 / 255.0, blue: 20.0 / 255.0, alpha: 0.56).cgColor,
-          UIColor(red: 8.0 / 255.0, green: 12.0 / 255.0, blue: 24.0 / 255.0, alpha: 0.40).cgColor,
-          UIColor(red: 10.0 / 255.0, green: 15.0 / 255.0, blue: 28.0 / 255.0, alpha: 0.24).cgColor,
-          UIColor(red: 12.0 / 255.0, green: 18.0 / 255.0, blue: 32.0 / 255.0, alpha: 0.14).cgColor,
+          UIColor(red: 0, green: 0, blue: 0, alpha: 1.0).cgColor,
+          UIColor(red: 0, green: 0, blue: 0, alpha: 0.97).cgColor,
+          UIColor(red: 2.0 / 255.0, green: 4.0 / 255.0, blue: 10.0 / 255.0, alpha: 0.74).cgColor,
+          UIColor(red: 6.0 / 255.0, green: 10.0 / 255.0, blue: 20.0 / 255.0, alpha: 0.14).cgColor,
         ]
-        gradientLayer.locations = [0.0, 0.38, 0.76, 1.0]
+        gradientLayer.locations = [0.0, 0.32, 0.70, 1.0]
       } else {
-        // Solid OLED black from top through the Dynamic Island / notch, feathering smoothly into glass.
+        // Solid OLED black through the Dynamic Island / notch, matching Android GlassTopBar's strong scrim.
         gradientLayer.colors = [
           UIColor(red: 0, green: 0, blue: 0, alpha: 1.0).cgColor,
           UIColor(red: 0, green: 0, blue: 0, alpha: 1.0).cgColor,
-          UIColor(red: 3.0 / 255.0, green: 6.0 / 255.0, blue: 14.0 / 255.0, alpha: 0.82).cgColor,
-          UIColor(red: 8.0 / 255.0, green: 12.0 / 255.0, blue: 24.0 / 255.0, alpha: 0.44).cgColor,
-          UIColor(red: 12.0 / 255.0, green: 18.0 / 255.0, blue: 32.0 / 255.0, alpha: 0.18).cgColor,
+          UIColor(red: 2.0 / 255.0, green: 4.0 / 255.0, blue: 10.0 / 255.0, alpha: 0.90).cgColor,
+          UIColor(red: 4.0 / 255.0, green: 8.0 / 255.0, blue: 16.0 / 255.0, alpha: 0.56).cgColor,
+          UIColor(red: 6.0 / 255.0, green: 10.0 / 255.0, blue: 20.0 / 255.0, alpha: 0.18).cgColor,
         ]
-        gradientLayer.locations = [0.0, 0.48, 0.68, 0.86, 1.0]
+        gradientLayer.locations = [0.0, 0.44, 0.68, 0.86, 1.0]
       }
-      rimView.layer.borderColor = UIColor(white: 1.0, alpha: 0.16).cgColor
+      rimView.layer.borderColor = UIColor(white: 1.0, alpha: 0.08).cgColor
     } else {
       if isPad {
         gradientLayer.colors = [
-          UIColor(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 1.0, alpha: 0.78).cgColor,
-          UIColor(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 1.0, alpha: 0.62).cgColor,
-          UIColor(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 1.0, alpha: 0.42).cgColor,
-          UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.24).cgColor,
+          UIColor(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 1.0, alpha: 0.94).cgColor,
+          UIColor(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 1.0, alpha: 0.86).cgColor,
+          UIColor(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 1.0, alpha: 0.58).cgColor,
+          UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.22).cgColor,
         ]
-        gradientLayer.locations = [0.0, 0.42, 0.78, 1.0]
+        gradientLayer.locations = [0.0, 0.34, 0.72, 1.0]
       } else {
         gradientLayer.colors = [
           UIColor(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 1.0, alpha: 0.96).cgColor,
@@ -175,7 +175,7 @@ final class T3GlassHeaderBackdropView: ExpoView {
         red: 17.0 / 255.0,
         green: 17.0 / 255.0,
         blue: 20.0 / 255.0,
-        alpha: 0.12
+        alpha: 0.08
       ).cgColor
     }
     CATransaction.commit()

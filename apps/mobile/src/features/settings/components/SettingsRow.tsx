@@ -2,11 +2,13 @@ import { CommonActions, useNavigation, useRoute } from "@react-navigation/native
 import { use, type ComponentProps } from "react";
 import { Platform } from "react-native";
 
+import { GlassSurface } from "../../../components/ui/GlassSurface";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { RowPressable } from "../../../components/ui/RowPressable";
-import { cn } from "../../../lib/cn";
+import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { useAdaptiveWorkspaceLayout } from "../../layout/adaptive-workspace-context";
+import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
 import { openSettings } from "../settings-navigation";
@@ -25,6 +27,9 @@ export function SettingsRow(props: {
   const navigation = useNavigation();
   const sidebar = use(SettingsSidebarContext);
   const { layout } = useAdaptiveWorkspaceLayout();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const accentColor = themeVariables["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2563EB");
   // The Settings list opens pages in place of the detail column; a page's own rows push below.
   // Compact Android hosts Settings inside Home, so rows push directly over Home for slide transitions.
   const inList = ["Home", "Settings"].includes(useRoute().name);
@@ -52,21 +57,38 @@ export function SettingsRow(props: {
   };
   if (sidebar) {
     const selected = props.target !== undefined && props.target === sidebar.selected;
-    return (
+    const row = (
       <RowPressable
         accessibilityRole="button"
         accessibilityLabel={[props.label, props.value].filter(Boolean).join(", ")}
         accessibilityState={{ disabled: Boolean(props.disabled), selected }}
         disabled={props.disabled}
         onPress={onPress}
-        className={cn(
-          "rounded-2xl",
-          selected && (Platform.OS === "android" ? "bg-primary/15" : "bg-thread-selected"),
-        )}
+        className="rounded-2xl"
       >
         <ListRowLayout {...content} />
       </RowPressable>
     );
+    if (selected) {
+      return (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={18}
+          blurRadius={16}
+          refraction={0.18}
+          shadeColor={
+            Platform.OS === "ios" && isDark ? themeColorWithAlpha(accentColor, 0.22) : undefined
+          }
+          tintColor={themeColorWithAlpha(accentColor, isDark ? 0.34 : 0.18)}
+          rimColor={themeColorWithAlpha(accentColor, isDark ? 0.34 : 0.3)}
+          className="overflow-hidden"
+        >
+          {row}
+        </GlassSurface>
+      );
+    }
+    return row;
   }
   return <ListRow {...content} onPress={onPress} />;
 }

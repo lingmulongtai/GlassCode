@@ -1,9 +1,11 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { use, useState, type ReactNode } from "react";
-import { View, type ColorValue } from "react-native";
+import { StyleSheet, View, type ColorValue } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { IosGlassHeaderBackdrop } from "../features/liquid-glass/IosGlassHeaderBackdrop";
 import { IosGlassWallpaperBackdrop } from "../features/liquid-glass/GlassWallpaperBackdrop";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "./native-glass";
 import { NativeColumnLayoutMetricsContext } from "./native-layout-metrics";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
@@ -15,6 +17,7 @@ import {
 export function NativeColumnContent(props: {
   readonly children: ReactNode;
   readonly primary?: boolean;
+  readonly inFormSheet?: boolean;
   readonly insetHorizontally?: boolean;
   readonly backgroundColor?: ColorValue;
   readonly showHeaderBackdrop?: boolean;
@@ -27,6 +30,8 @@ export function NativeColumnContent(props: {
 }) {
   const tabActivity = use(NativeWorkspaceTabActivityContext);
   const shared = use(WorkspaceColumnMetricsContext);
+  const { themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
   const [measured, setMeasured] = useState<NativeLayoutMetrics | null>(null);
   const onMetrics = (next: NativeLayoutMetrics) => {
     // A hidden tab's insets lack the bars UIKit lays out only for the selected tab.
@@ -44,7 +49,18 @@ export function NativeColumnContent(props: {
         props.backgroundColor === undefined ? undefined : { backgroundColor: props.backgroundColor }
       }
     >
-      {usesGlassBackdrop ? (
+      {/* On iOS 26+, UIKit blurs the presenting screen behind a form sheet; tint gently to counter milky grey haze without blocking live blur. */}
+      {usesGlassBackdrop && NATIVE_LIQUID_GLASS_SUPPORTED && props.inFormSheet ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: isDark ? "rgba(6, 10, 20, 0.38)" : "rgba(244, 247, 252, 0.22)",
+            },
+          ]}
+        />
+      ) : usesGlassBackdrop ? (
         <IosGlassWallpaperBackdrop
           surface={props.primary || props.column === "inspector" ? "drawer" : "screen"}
           backdropOffsetX={props.backdropOffsetX}

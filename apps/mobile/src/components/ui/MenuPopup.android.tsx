@@ -375,7 +375,7 @@ export function MenuPopup(props: MenuPopupProps) {
       cornerRadius={22}
       tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
       fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
-      rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
+      rimColor={isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.08)"}
       shadeColor={isDark ? ANDROID_DARK_FLOATING_GLASS_SHADE : undefined}
       blurRadius={20}
       refraction={0.26}

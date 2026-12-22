@@ -20,6 +20,7 @@ import {
   T3GlassSurfaceView,
   type GlassSurfaceOpenEdges,
 } from "../../native/T3LiquidGlass";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { GlassBackdrop } from "./GlassBackdrop";
 import { PaneSheetChromeContext } from "./GlassHeaderOverlayContext";
@@ -103,7 +104,7 @@ export function GlassSurface({
   refraction = 0.18,
   dispersion = 0.4,
   bendReachScale = 1,
-  shaderRimShine = 0.14,
+  shaderRimShine = 0.07,
   saturation = 1.12,
   forceNested,
   sampleSiblingScopes = false,
@@ -113,8 +114,9 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const { asciiAnimalsEnabled, themeAppearance, themeVariables } = useAppearancePreferences();
   const depth = useGlassPanelDepth();
-  const inSheetSurface =
-    use(BottomSheetContext) || use(RoutedFormSheetContext) || use(PaneSheetChromeContext);
+  const inBottomSheet = use(BottomSheetContext);
+  const inNativeFormSheet = use(RoutedFormSheetContext) || use(PaneSheetChromeContext);
+  const inSheetSurface = inBottomSheet || inNativeFormSheet;
   const handleAndroidNativeRef = useCallback(
     (instance: (ViewInstance & ExpoNativeViewRef) | null) => {
       if (!ref) return undefined;
@@ -166,10 +168,10 @@ export function GlassSurface({
       typeof rimColor === "string"
         ? rimColor
         : headerScrim
-          ? "rgba(255, 255, 255, 0.13)"
+          ? "rgba(255, 255, 255, 0.08)"
           : isDarkMode
-            ? "rgba(255, 255, 255, 0.20)"
-            : "rgba(255, 255, 255, 0.72)";
+            ? "rgba(255, 255, 255, 0.10)"
+            : "rgba(255, 255, 255, 0.44)";
     const hasPerCornerProp =
       topLeftRadius !== undefined ||
       topRightRadius !== undefined ||
@@ -258,13 +260,13 @@ export function GlassSurface({
         borderRadius: iosResolvedRadius,
         overflow: "hidden",
       };
-  const iosRimColor =
-    typeof rimColor === "string"
-      ? rimColor
-      : isDarkMode
-        ? "rgba(255, 255, 255, 0.20)"
-        : "rgba(255, 255, 255, 0.68)";
-  const iosDefaultTint = isDarkMode ? "rgba(16, 22, 38, 0.34)" : "rgba(255, 255, 255, 0.56)";
+  const hasExplicitRim = typeof rimColor === "string";
+  const iosRimColor = hasExplicitRim
+    ? rimColor
+    : isDarkMode
+      ? "rgba(255, 255, 255, 0.07)"
+      : "rgba(255, 255, 255, 0.36)";
+  const iosDefaultTint = isDarkMode ? "rgba(10, 15, 28, 0.42)" : "rgba(255, 255, 255, 0.56)";
   const iosResolvedTint =
     tintColor === null
       ? undefined
@@ -282,13 +284,53 @@ export function GlassSurface({
           ? "clear"
           : glassEffectStyle;
   const iosResolvedShade =
-    shadeColor ?? (chrome !== "none" && isDarkMode ? "rgba(8, 12, 24, 0.22)" : undefined);
+    shadeColor ?? (chrome !== "none" && isDarkMode ? "rgba(6, 10, 20, 0.28)" : undefined);
+  // Inside a native iOS 26+ form sheet, UIKit already blurs the presenting screen behind the sheet.
+  // Stacking a second UIGlassEffect card on top causes a milky grey haze and harsh doubled edges.
+  if (
+    Platform.OS === "ios" &&
+    NATIVE_LIQUID_GLASS_SUPPORTED &&
+    inNativeFormSheet &&
+    forceNested !== false
+  ) {
+    const sheetCardFill =
+      typeof tintColor === "string"
+        ? tintColor
+        : isDarkMode
+          ? "rgba(7, 11, 22, 0.54)"
+          : "rgba(255, 255, 255, 0.72)";
+    const sheetCardStyle: ViewStyle = {
+      ...iosRadiusStyle,
+      backgroundColor: sheetCardFill,
+      ...(chrome === "none"
+        ? undefined
+        : {
+            borderWidth: hasExplicitRim ? 1 : StyleSheet.hairlineWidth,
+            borderColor: hasExplicitRim
+              ? rimColor
+              : isDarkMode
+                ? "rgba(255, 255, 255, 0.09)"
+                : "rgba(17, 17, 20, 0.08)",
+          }),
+    };
+    return (
+      <View {...props} ref={ref} className={className} style={[sheetCardStyle, style]}>
+        {shadeColor ? (
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: shadeColor }]}
+          />
+        ) : null}
+        {children}
+      </View>
+    );
+  }
   const glassSurfaceStyle: ViewStyle = {
     ...iosRadiusStyle,
     ...(chrome === "none"
       ? undefined
       : {
-          borderWidth: 1,
+          borderWidth: hasExplicitRim ? 1 : StyleSheet.hairlineWidth,
           borderColor: iosRimColor,
         }),
   };
