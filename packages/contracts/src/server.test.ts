@@ -674,7 +674,10 @@ describe("sparse ServerSettings wire encoding", () => {
       idleCompaction: "onReturn" as const,
     };
     const sparseDefault = encodeSparseServerSettings(serverNormalizedDefault);
-    expect(sparseDefault).toEqual({ idleCompaction: "onReturn" });
+    expect(sparseDefault).toEqual({
+      idleCompaction: "onReturn",
+      promptSuggestionModelSelection: null,
+    });
     expect(decodeSparseServerSettings(sparseDefault)).toEqual(serverNormalizedDefault);
 
     const fullBytes = utf8Bytes(JSON.stringify(encodeServerSettingsJson(serverNormalizedDefault)));
@@ -821,7 +824,11 @@ describe("sparse ServerSettings wire encoding", () => {
     );
     expect(sparseWire).toEqual({
       _tag: "SparseServerSettings",
-      settings: { idleCompaction: "onReturn", defaultAutoPull: true },
+      settings: {
+        idleCompaction: "onReturn",
+        defaultAutoPull: true,
+        promptSuggestionModelSelection: null,
+      },
     });
     const decodedSparse = decodeServerSettingsUpdateResult(sparseWire);
     expect(decodedSparse).not.toHaveProperty("sparseWire");
@@ -846,7 +853,7 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(
       decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
         .promptSuggestionModelSelection,
-    ).toBeNull();
+    ).toBeUndefined();
     expect(DEFAULT_SERVER_SETTINGS.promptSuggestionModelSelection).toBeNull();
     expect(
       decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })

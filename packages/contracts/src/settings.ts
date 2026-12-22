@@ -1926,7 +1926,8 @@ function stripDefaultEncodedServerSettings(
       }
       continue;
     }
-    if (!sameJsonValue(value, defaultValue)) {
+    // Null advertises model selection support even when the server uses automatic suggestions.
+    if (key === "promptSuggestionModelSelection" || !sameJsonValue(value, defaultValue)) {
       sparse[key] = value;
     }
   }
@@ -1938,7 +1939,6 @@ function hydrateSparseEncodedServerSettings(sparse: SparseServerSettings): Recor
   // Sparse replies decode through `ServerSettingsFullWire`, whose missing key means an old server.
   const hydrated: Record<string, unknown> = {
     promptSuggestionsEnabled: DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
-    promptSuggestionModelSelection: DEFAULT_SERVER_SETTINGS.promptSuggestionModelSelection,
     ...sparse,
   };
   for (const key of LEGACY_PROJECT_OVERRIDE_KEYS) {
