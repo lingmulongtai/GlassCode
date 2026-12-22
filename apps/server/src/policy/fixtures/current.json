@@ -66,6 +66,7 @@
     "offeredSourceControlProviders": { "value": {}, "locked": true },
     "previousWorktreesDirectories": { "value": [], "locked": true },
     "projectSettingsFolded": { "value": false, "locked": true },
+    "promptSuggestionLanguage": { "value": "auto", "locked": true },
     "promptSuggestionModelSelection": { "value": null, "locked": true },
     "promptSuggestionsEnabled": { "value": true, "locked": true },
     "providerDisplayNamesMigrated": { "value": false, "locked": true },

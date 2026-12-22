@@ -26,6 +26,7 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import {
   generatedThreadTitle,
   investigationUnsupported,
+  normalizePromptSuggestionOutput,
   timeoutResponse,
   PromptSuggestionOutput,
   TranscriptionPostProcessingOutput,
@@ -410,7 +411,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         prompt: input.prompt,
         outputSchema: PromptSuggestionOutput,
         modelSelection: input.modelSelection,
-      }),
+      }).pipe(Effect.map(normalizePromptSuggestionOutput)),
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;
 });

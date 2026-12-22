@@ -2,7 +2,8 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
 
-import { decodeJsonReply, fromRunner } from "./textGenerationOperations.ts";
+import { decodeJsonReply, fromRunner, PromptSuggestionOutput } from "./textGenerationOperations.ts";
+import { toJsonSchemaObject } from "./textGenerationUtils.ts";
 
 const cleanupPromptSentBy = (options?: { readonly enforcesOutputSchema?: boolean }) => {
   let prompt = "";
@@ -41,26 +42,59 @@ describe("generateTranscriptionPostProcessing", () => {
 });
 
 describe("generatePromptSuggestion", () => {
+  it("exports a strict JSON schema requiring suggestions array", () => {
+    expect(toJsonSchemaObject(PromptSuggestionOutput)).toEqual({
+      type: "object",
+      properties: {
+        suggestions: {
+          type: "array",
+          items: { type: "string" },
+        },
+      },
+      required: ["suggestions"],
+      additionalProperties: false,
+    });
+  });
+
   it.effect.each([true, false])(
-    "preserves an empty suggestion with schema enforcement %s",
+    "decodes suggestions arrays and legacy suggestion payloads with schema enforcement %s",
     (enforcesOutputSchema) =>
       Effect.gen(function* () {
         let prompt = "";
-        const generator = fromRunner(
-          "test",
-          (request) => {
-            prompt = request.prompt;
-            return decodeJsonReply(request, "test", '{"suggestion":""}');
-          },
-          { enforcesOutputSchema },
-        );
-        const result = yield* generator.generatePromptSuggestion({
-          cwd: "/",
-          modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "test" },
-          prompt: "Predict a follow-up.",
+        const runReply = (json: string) => {
+          const generator = fromRunner(
+            "test",
+            (request) => {
+              prompt = request.prompt;
+              return decodeJsonReply(request, "test", json);
+            },
+            { enforcesOutputSchema },
+          );
+          return generator.generatePromptSuggestion({
+            cwd: "/",
+            modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "test" },
+            prompt: "Predict a follow-up.",
+          });
+        };
+
+        const emptyLegacy = yield* runReply('{"suggestion":""}');
+        expect(emptyLegacy).toEqual({ suggestion: "", suggestions: [] });
+        expect(prompt.includes('"suggestions"')).toBe(!enforcesOutputSchema);
+
+        const singleLegacy = yield* runReply('{"suggestion":"Add unit tests"}');
+        expect(singleLegacy).toEqual({
+          suggestion: "Add unit tests",
+          suggestions: ["Add unit tests"],
         });
-        expect(result.suggestion).toBe("");
-        expect(prompt.includes('"suggestion"')).toBe(!enforcesOutputSchema);
+
+        const multi = yield* runReply('{"suggestions":["Add unit tests","Run lint"]}');
+        expect(multi).toEqual({
+          suggestion: "Add unit tests",
+          suggestions: ["Add unit tests", "Run lint"],
+        });
+
+        const emptyArray = yield* runReply('{"suggestions":[]}');
+        expect(emptyArray).toEqual({ suggestion: "", suggestions: [] });
       }),
   );
 });

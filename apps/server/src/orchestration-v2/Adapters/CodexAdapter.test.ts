@@ -57,7 +57,10 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import {
+  buildPromptSuggestionInstruction,
+  PROMPT_SUGGESTION_INSTRUCTION,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -656,6 +659,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
     readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
+    readonly promptSuggestionLanguage?: ProviderAdapter.ProviderAdapterOpenSessionInput["promptSuggestionLanguage"];
     readonly backgroundCompaction?: Effect.Effect<boolean>;
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
@@ -716,6 +720,9 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     modelSelection: CODEX_TEST_MODEL_SELECTION,
     runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, ...options.runtimePolicy },
     promptSuggestions: options.promptSuggestions ?? Effect.succeed(false),
+    ...(options.promptSuggestionLanguage === undefined
+      ? {}
+      : { promptSuggestionLanguage: options.promptSuggestionLanguage }),
     backgroundCompaction: options.backgroundCompaction ?? Effect.succeed(false),
   });
   const thread =
@@ -2052,6 +2059,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         threadId: thread.threadId,
         runId: first.runId,
         text: "add tests for subtract",
+        suggestions: ["add tests for subtract"],
       });
 
       const fs = yield* FileSystem.FileSystem;
@@ -2073,6 +2081,40 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.deepInclude(sample, {
         prompt: PROMPT_SUGGESTION_INSTRUCTION,
         turnTrigger: "automation",
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("uses configured promptSuggestionLanguage and emits up to 3 suggestions", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "prompt-suggestion-multi-ja",
+        promptSuggestions: Effect.succeed(true),
+        promptSuggestionLanguage: Effect.succeed("ja"),
+        client: {
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "thread/sample"
+              ? Effect.succeed({
+                  sourceTurnId: (params as { readonly expectedTurnId: string }).expectedTurnId,
+                  responseId: "resp-suggest-ja",
+                  text: "1. テストを追加して\n2. Lintを実行して\n3. 差分を確認して\n4. 余分な候補",
+                })
+              : fallback(),
+        },
+      });
+      const { turn } = yield* thread.turn("Add a subtract function.");
+      const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+      assert.deepEqual(suggestion, {
+        type: "prompt_suggestion.updated",
+        driver: CODEX_DRIVER_KIND,
+        threadId: thread.threadId,
+        runId: turn.runId,
+        text: "テストを追加して",
+        suggestions: ["テストを追加して", "Lintを実行して", "差分を確認して"],
+      });
+      const sample = controller.requests().find((request) => request.method === "thread/sample");
+      assert.deepInclude(sample?.params as Record<string, unknown>, {
+        prompt: buildPromptSuggestionInstruction("ja"),
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

@@ -28,6 +28,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderMcpSignInError,
+  type PromptSuggestionLanguage,
   PositiveInt,
   ProviderUserInputAnswers,
   ProviderSessionId,
@@ -247,6 +248,7 @@ export const ProviderAdapterEvent = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     text: Schema.String,
+    suggestions: Schema.optional(Schema.Array(Schema.String)),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime_request.updated"),
@@ -627,6 +629,8 @@ export interface ProviderAdapterOpenSessionInput {
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   /** Labs flag, read live: emit `prompt_suggestion.updated` after completed turns, where the provider can. */
   readonly promptSuggestions?: Effect.Effect<boolean>;
+  /** Preferred language for prompt suggestions, read live. Defaults to `"auto"`. */
+  readonly promptSuggestionLanguage?: Effect.Effect<PromptSuggestionLanguage>;
   /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;

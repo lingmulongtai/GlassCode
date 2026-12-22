@@ -94,7 +94,7 @@ import {
 } from "@t3tools/shared/toolActivity";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
+import { offerablePromptSuggestions } from "@t3tools/provider-core/server/promptSuggestion";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -9798,25 +9798,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return;
           }
           // Accepting inserts plain text, so only text-only suggestions can be offered.
-          const textOnly = suggestions.find((suggestion) =>
-            suggestion.prompt.every((block) => block.type === "text"),
-          );
+          const textCandidates = suggestions
+            .filter((suggestion) => suggestion.prompt.every((block) => block.type === "text"))
+            .map((suggestion) =>
+              suggestion.prompt.map((block) => (block.type === "text" ? block.text : "")).join(""),
+            );
           // Each update replaces the list, so one with nothing offerable withdraws the last.
-          const text =
-            textOnly === undefined
-              ? null
-              : offerablePromptSuggestion(
-                  turn.input,
-                  textOnly.prompt
-                    .map((block) => (block.type === "text" ? block.text : ""))
-                    .join(""),
-                );
+          const offered = offerablePromptSuggestions(turn.input, textCandidates);
           yield* emitProviderEvent({
             type: "prompt_suggestion.updated",
             driver,
             threadId: turn.input.threadId,
             runId: turn.input.runId,
-            text: text ?? "",
+            text: offered[0] ?? "",
+            suggestions: offered,
           });
         });
         const projectAcpRuntimeSessionUpdateEffect =

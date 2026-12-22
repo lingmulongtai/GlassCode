@@ -2325,6 +2325,7 @@ describe("AcpAdapter", () => {
       yield* suggest(
         [{ type: "resource_link", uri: "file:///a.ts", name: "a.ts" }],
         [{ type: "text", text: "  add tests for subtract\n" }],
+        [{ type: "text", text: "run the tests" }],
       );
       assert.deepEqual(yield* acp.harness.awaitEventOf("prompt_suggestion.updated"), {
         type: "prompt_suggestion.updated",
@@ -2332,6 +2333,7 @@ describe("AcpAdapter", () => {
         threadId: acp.threadId,
         runId: turn.runId,
         text: "add tests for subtract",
+        suggestions: ["add tests for subtract", "run the tests"],
       });
       yield* suggest([]);
       yield* Ref.set(enabled, false);
@@ -2339,8 +2341,17 @@ describe("AcpAdapter", () => {
       // The next turn's terminal drains the suggestions queued before it.
       yield* acp.thread.turn("Run the tests.");
       assert.deepEqual(
-        acp.eventsOf("prompt_suggestion.updated").map((event) => event.text),
-        ["add tests for subtract", ""],
+        acp.eventsOf("prompt_suggestion.updated").map((event) => ({
+          text: event.text,
+          suggestions: event.suggestions,
+        })),
+        [
+          {
+            text: "add tests for subtract",
+            suggestions: ["add tests for subtract", "run the tests"],
+          },
+          { text: "", suggestions: [] },
+        ],
       );
     }).pipe(Effect.provide(layerTest)),
   );

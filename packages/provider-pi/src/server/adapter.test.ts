@@ -173,6 +173,7 @@ interface OpenPiOptions {
   readonly initialNativeThreadId?: string;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly promptSuggestions?: Effect.Effect<boolean>;
+  readonly promptSuggestionLanguage?: ProviderAdapter.ProviderAdapterOpenSessionInput["promptSuggestionLanguage"];
   readonly setup?: (fake: FakePi) => void;
 }
 
@@ -197,6 +198,9 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),
+    ...(options.promptSuggestionLanguage === undefined
+      ? {}
+      : { promptSuggestionLanguage: options.promptSuggestionLanguage }),
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
@@ -3311,6 +3315,7 @@ describe("PiAdapter", () => {
         threadId: THREAD_ID,
         runId: turn.runId,
         text: "add tests for subtract",
+        suggestions: ["add tests for subtract"],
       });
       const copyArgs = forkFake.lastSpawn().args;
       // Launched like the live Pi so the request can hit its cache; the guard blocks every tool.

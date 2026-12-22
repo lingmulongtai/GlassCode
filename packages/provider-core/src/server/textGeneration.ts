@@ -126,7 +126,10 @@ export interface ProviderTextGeneration {
     readonly cwd: string;
     readonly modelSelection: ModelSelection;
     readonly prompt: string;
-  }) => Effect.Effect<{ readonly suggestion: string }, TextGenerationError>;
+  }) => Effect.Effect<
+    { readonly suggestion: string; readonly suggestions?: readonly string[] },
+    TextGenerationError
+  >;
 
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,

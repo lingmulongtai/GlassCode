@@ -1120,6 +1120,17 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "prompt-suggestion-language",
+    title: msg("Suggestion language"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "prompt suggestion language locale match conversation auto japanese english chinese korean",
+      ),
+    ],
+  },
+  {
     id: "thread-title-instructions",
     title: msg("Thread title instructions"),
     to: "/settings/threads",

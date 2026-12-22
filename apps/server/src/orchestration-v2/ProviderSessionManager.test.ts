@@ -14,6 +14,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
+  type ServerProvider,
   ThreadId,
   ServerSettingsError,
   type ThreadToolOverrides,
@@ -21,6 +22,9 @@ import {
   missingWorkspaceMessage,
   type ServerSettings as ServerSettingsType,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
+import * as ProviderTextGeneration from "@t3tools/provider-core/server/textGeneration";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -312,12 +316,14 @@ const runtimePolicy = {
 function makeProviderSession(input: {
   readonly providerSessionId: ProviderSessionId;
   readonly now: DateTime.Utc;
+  readonly driver?: ProviderDriverKind;
+  readonly instanceId?: ProviderInstanceId;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
 }): OrchestrationV2ProviderSession {
   return {
     id: input.providerSessionId,
-    driver: CODEX_DRIVER,
-    providerInstanceId: modelSelection.instanceId,
+    driver: input.driver ?? CODEX_DRIVER,
+    providerInstanceId: input.instanceId ?? modelSelection.instanceId,
     status: "ready",
     cwd: process.cwd(),
     model: "gpt-5.4",
@@ -335,8 +341,10 @@ function makeThreadCreatedEvent(input: {
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly modelSelection?: ModelSelection;
 }) {
   return Effect.gen(function* () {
+    const selection = input.modelSelection ?? modelSelection;
     const projectId =
       input.projectId ??
       (yield* input.idAllocator.allocate.project({
@@ -352,8 +360,8 @@ function makeThreadCreatedEvent(input: {
       id: input.threadId,
       projectId,
       title: "Provider session manager",
-      providerInstanceId: modelSelection.instanceId,
-      modelSelection,
+      providerInstanceId: selection.instanceId,
+      modelSelection: selection,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -433,6 +441,8 @@ function unimplemented(detail: string) {
 const makeProviderAdapter = Effect.fnUntraced(function* (
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
+    readonly driver?: ProviderDriverKind;
+    readonly instanceId?: ProviderInstanceId;
     readonly failEventStream?: boolean;
     readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -441,10 +451,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly mcpConfigs?: Ref.Ref<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >;
-    readonly beforeOpen?: (input: {
-      readonly providerSessionId: ProviderSessionId;
-      readonly initialProviderItemIdentityVersion?: 2;
-    }) => Effect.Effect<void>;
+    readonly beforeOpen?: (
+      input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+    ) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
@@ -490,9 +499,11 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       ),
     ),
   );
+  const adapterDriver = options.driver ?? CODEX_DRIVER;
+  const adapterInstanceId = options.instanceId ?? ProviderInstanceId.make("codex");
   return ProviderAdapter.ProviderAdapter.of({
-    instanceId: ProviderInstanceId.make("codex"),
-    driver: CODEX_DRIVER,
+    instanceId: adapterInstanceId,
+    driver: adapterDriver,
     viewedIdlePolicy: codexViewedIdlePolicy,
     requiresInstallationWhileRunning: true,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
@@ -520,6 +531,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...makeProviderSession({
             providerSessionId: input.providerSessionId,
             now,
+            driver: adapterDriver,
+            instanceId: adapterInstanceId,
             ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
           }),
           ...(options.extensionStatuses === undefined
@@ -543,8 +556,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
         const archivedNativeThreadIds = new Set<string | null | undefined>();
         return {
-          instanceId: ProviderInstanceId.make("codex"),
-          driver: CODEX_DRIVER,
+          instanceId: adapterInstanceId,
+          driver: adapterDriver,
           providerSessionId: input.providerSessionId,
           ...(options.normalizeThreadLoadModelSelection === undefined
             ? {}
@@ -670,6 +683,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly driver?: ProviderDriverKind;
+  readonly instanceId?: ProviderInstanceId;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
@@ -680,10 +695,9 @@ function layerTest(input: {
   readonly mcpConfigs?: Ref.Ref<
     ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
   >;
-  readonly beforeOpen?: (input: {
-    readonly providerSessionId: ProviderSessionId;
-    readonly initialProviderItemIdentityVersion?: 2;
-  }) => Effect.Effect<void>;
+  readonly beforeOpen?: (
+    input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+  ) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
   readonly pauseAttachWrite?: Parameters<typeof layerPausingAttachEventSink>[0];
@@ -717,6 +731,7 @@ function layerTest(input: {
     readonly resume: Deferred.Deferred<void>;
   };
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
+  readonly providerInstanceRegistryLayer?: Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
@@ -741,6 +756,8 @@ function layerTest(input: {
                 : layerTestEventSink;
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
+      ...(input.driver === undefined ? {} : { driver: input.driver }),
+      ...(input.instanceId === undefined ? {} : { instanceId: input.instanceId }),
       failEventStream: input.failEventStream ?? false,
       ...(input.normalizeThreadLoadModelSelection === undefined
         ? {}
@@ -853,6 +870,9 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
+          ...(input.providerInstanceRegistryLayer === undefined
+            ? []
+            : [input.providerInstanceRegistryLayer]),
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
           ...(input.toolCallSweepGate === undefined
@@ -3084,5 +3104,570 @@ it.effect(
           [],
         );
       }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
+    }),
+);
+
+function makePromptSuggestionTestInstance(input: {
+  readonly instanceId: ProviderInstanceId;
+  readonly driverKind: ProviderDriverKind;
+  readonly model: string;
+  readonly supportsTextGeneration?: boolean;
+  readonly generatePromptSuggestion?: ProviderTextGeneration.ProviderTextGeneration["generatePromptSuggestion"];
+}): ProviderInstance {
+  const snapshot: ServerProvider = {
+    instanceId: input.instanceId,
+    driver: input.driverKind,
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    slashCommands: [],
+    skills: [],
+    models: [
+      {
+        slug: input.model,
+        name: input.model,
+        isCustom: false,
+        capabilities: null,
+        ...(input.supportsTextGeneration === undefined
+          ? {}
+          : { supportsTextGeneration: input.supportsTextGeneration }),
+      },
+    ],
+  };
+  const managedSnapshot: ManagedServerProvider = {
+    resolveMaintenance: () =>
+      Effect.succeed({ provider: input.driverKind, packageName: null, update: null }),
+    getSnapshot: Effect.succeed(snapshot),
+    refresh: Effect.succeed(snapshot),
+    streamChanges: Stream.empty,
+    applyUsageLimits: () => Effect.void,
+  };
+  const unsupported = () => Effect.die("unused");
+  return {
+    instanceId: input.instanceId,
+    driverKind: input.driverKind,
+    continuationIdentity: {
+      driverKind: input.driverKind,
+      continuationKey: `${input.driverKind}:${input.instanceId}`,
+    },
+    displayName: undefined,
+    enabled: true,
+    snapshot: managedSnapshot,
+    orchestrationAdapter: ProviderAdapter.ProviderAdapter.of({
+      instanceId: input.instanceId,
+      driver: input.driverKind,
+      getCapabilities: () => Effect.succeed(CodexCapabilities),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+      openSession: () => Effect.die("unused"),
+    }),
+    textGeneration: {
+      generateCommitMessage: unsupported,
+      generatePrContent: unsupported,
+      generateBranchName: unsupported,
+      generateThreadTitle: unsupported,
+      generateReviewGuide: unsupported,
+      generateTranscriptionPostProcessing: unsupported,
+      ...(input.generatePromptSuggestion === undefined
+        ? {}
+        : { generatePromptSuggestion: input.generatePromptSuggestion }),
+    },
+  };
+}
+
+function layerTestProviderInstances(
+  instances: ReadonlyArray<ProviderInstance>,
+): Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry> {
+  return Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+      ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        ...empty,
+        listInstances: Effect.succeed(instances),
+        getInstance: (id) =>
+          Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+      }),
+    ),
+  ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+}
+
+function seedCompletedRunThread(input: {
+  readonly threadId: ThreadId;
+  readonly modelSelection: ModelSelection;
+  readonly userText?: string;
+  readonly assistantText?: string;
+}) {
+  return Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const now = yield* DateTime.now;
+    const runId = idAllocator.derive.run({ threadId: input.threadId, ordinal: 1 });
+    const rootNodeId = idAllocator.derive.rootNode({ runId });
+    const userMessageId = yield* idAllocator.allocate.message({
+      threadId: input.threadId,
+      ordinal: 1,
+    });
+    const assistantMessageId = yield* idAllocator.allocate.message({
+      threadId: input.threadId,
+      ordinal: 2,
+    });
+    yield* eventSink.write({
+      events: [
+        yield* makeThreadCreatedEvent({
+          idAllocator,
+          threadId: input.threadId,
+          now,
+          modelSelection: input.modelSelection,
+        }),
+        {
+          id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+          type: "run.created",
+          threadId: input.threadId,
+          runId,
+          providerInstanceId: input.modelSelection.instanceId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId: input.threadId,
+            ordinal: 1,
+            providerInstanceId: input.modelSelection.instanceId,
+            modelSelection: input.modelSelection,
+            providerThreadId: null,
+            userMessageId,
+            rootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+          type: "message.updated",
+          threadId: input.threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: now,
+          payload: {
+            id: userMessageId,
+            threadId: input.threadId,
+            runId,
+            nodeId: rootNodeId,
+            createdBy: "user",
+            creationSource: "web",
+            role: "user",
+            text: input.userText ?? "Summarize the failing tests",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        {
+          id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+          type: "message.updated",
+          threadId: input.threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: now,
+          payload: {
+            id: assistantMessageId,
+            threadId: input.threadId,
+            runId,
+            nodeId: rootNodeId,
+            createdBy: "agent",
+            creationSource: "web",
+            role: "assistant",
+            text: input.assistantText ?? "All three failing tests were caused by stale mocks.",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+    return runId;
+  });
+}
+
+it.effect(
+  "ProviderSessionManagerV2 gates native promptSuggestions by driver language support",
+  () =>
+    Effect.gen(function* () {
+      const checkDriver = (driverName: string, honorsLanguage: boolean) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const driver = ProviderDriverKind.make(driverName);
+          const instanceId = ProviderInstanceId.make(driverName);
+          const capturedPromptSuggestions = yield* Ref.make<Effect.Effect<boolean> | undefined>(
+            undefined,
+          );
+          const settingsLayer = ServerSettings.layerTest({
+            promptSuggestionsEnabled: true,
+            promptSuggestionModelSelection: null,
+            promptSuggestionLanguage: "auto",
+          });
+          yield* Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const serverSettings = yield* ServerSettings.ServerSettingsService;
+            const now = yield* DateTime.now;
+            const threadId = ThreadId.make(`thread-prompt-suggestions-gate-${driverName}`);
+            const selection: ModelSelection = { instanceId, model: "test-model" };
+            const providerSessionId = idAllocator.derive.providerSession({
+              providerInstanceId: instanceId,
+            });
+            yield* eventSink.write({
+              events: [
+                yield* makeThreadCreatedEvent({
+                  idAllocator,
+                  threadId,
+                  now,
+                  modelSelection: selection,
+                }),
+              ],
+            });
+            yield* manager.open({
+              threadId,
+              providerSessionId,
+              modelSelection: selection,
+              runtimePolicy,
+            });
+            const promptSuggestions = yield* Ref.get(capturedPromptSuggestions);
+            assert.isDefined(promptSuggestions);
+
+            // Auto language + Automatic model keeps native suggestions enabled on all drivers.
+            assert.isTrue(yield* promptSuggestions!);
+
+            // Non-auto language disables native suggestions only on drivers that cannot honor it.
+            yield* serverSettings.updateSettings({ promptSuggestionLanguage: "ja" });
+            assert.equal(yield* promptSuggestions!, honorsLanguage);
+
+            // Switching back to auto re-enables native suggestions live.
+            yield* serverSettings.updateSettings({ promptSuggestionLanguage: "auto" });
+            assert.isTrue(yield* promptSuggestions!);
+
+            // Selecting an explicit suggestion model always disables native suggestions.
+            yield* serverSettings.updateSettings({
+              promptSuggestionModelSelection: { instanceId, model: "test-model" },
+            });
+            assert.isFalse(yield* promptSuggestions!);
+          }).pipe(
+            Effect.provide(
+              Layer.merge(
+                layerTest({
+                  state,
+                  driver,
+                  instanceId,
+                  serverSettingsLayer: settingsLayer,
+                  beforeOpen: (openInput) =>
+                    Ref.set(capturedPromptSuggestions, openInput.promptSuggestions),
+                }),
+                settingsLayer,
+              ),
+            ),
+            Effect.scoped,
+          );
+        });
+
+      yield* checkDriver("codex", true);
+      yield* checkDriver("pi", true);
+      yield* checkDriver("claudeAgent", false);
+      yield* checkDriver("acpRegistry", false);
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 falls back to thread model for non-language-honoring drivers when suggestion language is set",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const calls = yield* Queue.unbounded<{
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly prompt: string;
+      }>();
+      const makeRecorder = (instanceId: ProviderInstanceId, reply: string) =>
+        ((request: {
+          readonly cwd: string;
+          readonly prompt: string;
+          readonly modelSelection: ModelSelection;
+        }) =>
+          Queue.offer(calls, {
+            instanceId,
+            model: request.modelSelection.model,
+            prompt: request.prompt,
+          }).pipe(Effect.as({ suggestion: reply, suggestions: [reply] }))) satisfies NonNullable<
+          ProviderTextGeneration.ProviderTextGeneration["generatePromptSuggestion"]
+        >;
+
+      const codexId = ProviderInstanceId.make("codex");
+      const piId = ProviderInstanceId.make("pi");
+      const claudeId = ProviderInstanceId.make("claudeAgent");
+      const acpId = ProviderInstanceId.make("acpRegistry");
+      const noTextGenId = ProviderInstanceId.make("claude-no-textgen");
+
+      const autoSettingsRead = yield* Deferred.make<void>();
+      const baseSettingsLayer = ServerSettings.layerTest({
+        promptSuggestionsEnabled: true,
+        promptSuggestionModelSelection: null,
+        promptSuggestionLanguage: "auto",
+        providerInstances: {
+          [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+          [piId]: { driver: ProviderDriverKind.make("pi"), enabled: true },
+          [claudeId]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+          [acpId]: { driver: ProviderDriverKind.make("acpRegistry"), enabled: true },
+          [noTextGenId]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+        },
+      });
+      const settingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const delegate = yield* ServerSettings.ServerSettingsService;
+          return ServerSettings.ServerSettingsService.of({
+            ...delegate,
+            getSettings: delegate.getSettings.pipe(
+              Effect.tap((settings) =>
+                settings.promptSuggestionLanguage === "auto"
+                  ? Deferred.succeed(autoSettingsRead, undefined)
+                  : Effect.void,
+              ),
+            ),
+          });
+        }),
+      ).pipe(Layer.provide(baseSettingsLayer));
+      const providerInstanceRegistryLayer = layerTestProviderInstances([
+        makePromptSuggestionTestInstance({
+          instanceId: codexId,
+          driverKind: ProviderDriverKind.make("codex"),
+          model: "gpt-5.4",
+          generatePromptSuggestion: makeRecorder(codexId, "Codex suggestion"),
+        }),
+        makePromptSuggestionTestInstance({
+          instanceId: piId,
+          driverKind: ProviderDriverKind.make("pi"),
+          model: "pi-model",
+          generatePromptSuggestion: makeRecorder(piId, "Pi suggestion"),
+        }),
+        makePromptSuggestionTestInstance({
+          instanceId: claudeId,
+          driverKind: ProviderDriverKind.make("claudeAgent"),
+          model: "claude-sonnet",
+          generatePromptSuggestion: makeRecorder(claudeId, "テストを実行して"),
+        }),
+        makePromptSuggestionTestInstance({
+          instanceId: acpId,
+          driverKind: ProviderDriverKind.make("acpRegistry"),
+          model: "acp-model",
+          generatePromptSuggestion: makeRecorder(acpId, "ログを確認して"),
+        }),
+        makePromptSuggestionTestInstance({
+          instanceId: noTextGenId,
+          driverKind: ProviderDriverKind.make("claudeAgent"),
+          model: "claude-non-textgen",
+          supportsTextGeneration: false,
+          generatePromptSuggestion: makeRecorder(noTextGenId, "Should not run"),
+        }),
+      ]);
+
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+
+        const claudeThreadId = ThreadId.make("thread-suggest-fallback-claude");
+        const acpThreadId = ThreadId.make("thread-suggest-fallback-acp");
+        const codexThreadId = ThreadId.make("thread-suggest-fallback-codex");
+        const piThreadId = ThreadId.make("thread-suggest-fallback-pi");
+        const noTextGenThreadId = ThreadId.make("thread-suggest-fallback-no-textgen");
+
+        const claudeRunId = yield* seedCompletedRunThread({
+          threadId: claudeThreadId,
+          modelSelection: { instanceId: claudeId, model: "claude-sonnet" },
+        });
+        const acpRunId = yield* seedCompletedRunThread({
+          threadId: acpThreadId,
+          modelSelection: { instanceId: acpId, model: "acp-model" },
+        });
+        const codexRunId = yield* seedCompletedRunThread({
+          threadId: codexThreadId,
+          modelSelection: { instanceId: codexId, model: "gpt-5.4" },
+        });
+        const piRunId = yield* seedCompletedRunThread({
+          threadId: piThreadId,
+          modelSelection: { instanceId: piId, model: "pi-model" },
+        });
+        const noTextGenRunId = yield* seedCompletedRunThread({
+          threadId: noTextGenThreadId,
+          modelSelection: { instanceId: noTextGenId, model: "claude-non-textgen" },
+        });
+
+        // With language = "auto" and Automatic model, Claude must not trigger fallback generation.
+        yield* manager.suggestNextPrompt(claudeThreadId, claudeRunId, process.cwd());
+        yield* Deferred.await(autoSettingsRead);
+
+        // Switch language to "ja": Codex, Pi, and non-text-gen Claude skip; Claude & ACP fall back.
+        yield* serverSettings.updateSettings({ promptSuggestionLanguage: "ja" });
+        yield* manager.suggestNextPrompt(codexThreadId, codexRunId, process.cwd());
+        yield* manager.suggestNextPrompt(piThreadId, piRunId, process.cwd());
+        yield* manager.suggestNextPrompt(noTextGenThreadId, noTextGenRunId, process.cwd());
+
+        const claudeSuggestionFiber = yield* manager.subscribePromptSuggestion(claudeThreadId).pipe(
+          Stream.filter((entry) => entry !== null),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* manager.suggestNextPrompt(claudeThreadId, claudeRunId, process.cwd());
+        const claudeCall = yield* Queue.take(calls);
+        assert.equal(claudeCall.instanceId, claudeId);
+        assert.equal(claudeCall.model, "claude-sonnet");
+        assert.include(claudeCall.prompt, "Japanese");
+        const claudeSuggestion = yield* Fiber.join(claudeSuggestionFiber);
+        assert.equal(Option.getOrNull(claudeSuggestion)?.text, "テストを実行して");
+
+        const acpSuggestionFiber = yield* manager.subscribePromptSuggestion(acpThreadId).pipe(
+          Stream.filter((entry) => entry !== null),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* manager.suggestNextPrompt(acpThreadId, acpRunId, process.cwd());
+        const acpCall = yield* Queue.take(calls);
+        assert.equal(acpCall.instanceId, acpId);
+        assert.equal(acpCall.model, "acp-model");
+        assert.include(acpCall.prompt, "Japanese");
+        const acpSuggestion = yield* Fiber.join(acpSuggestionFiber);
+        assert.equal(Option.getOrNull(acpSuggestion)?.text, "ログを確認して");
+
+        // Explicit suggestion model overrides Automatic even when targeting a language-honoring driver.
+        yield* serverSettings.updateSettings({
+          promptSuggestionModelSelection: { instanceId: codexId, model: "gpt-5.4" },
+        });
+        yield* manager.suggestNextPrompt(codexThreadId, codexRunId, process.cwd());
+        const explicitCodexCall = yield* Queue.take(calls);
+        assert.equal(explicitCodexCall.instanceId, codexId);
+        assert.equal(explicitCodexCall.model, "gpt-5.4");
+        assert.include(explicitCodexCall.prompt, "Japanese");
+
+        // Confirm no stray calls were recorded from the skipped runs.
+        assert.deepEqual(yield* Queue.clear(calls), []);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest({
+              state,
+              serverSettingsLayer: settingsLayer,
+              providerInstanceRegistryLayer,
+            }),
+            settingsLayer,
+          ),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 discards stale fallback prompt suggestions when settings change mid-flight",
+  () =>
+    Effect.gen(function* () {
+      const checkStaleChange = (
+        label: string,
+        mutate: (
+          settings: ServerSettings.ServerSettingsService["Service"],
+          claudeSelection: ModelSelection,
+        ) => Effect.Effect<void, ServerSettingsError>,
+      ) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const postCheckDone = yield* Deferred.make<void>();
+          const claudeId = ProviderInstanceId.make("claudeAgent");
+          const claudeSelection: ModelSelection = { instanceId: claudeId, model: "claude-sonnet" };
+          const baseSettingsLayer = ServerSettings.layerTest({
+            promptSuggestionsEnabled: true,
+            promptSuggestionModelSelection: null,
+            promptSuggestionLanguage: "ja",
+          });
+          // Observe the post-generation settings read so we can assert without sleeps.
+          const readAfterRelease = yield* Ref.make(false);
+          const settingsLayer = Layer.effect(
+            ServerSettings.ServerSettingsService,
+            Effect.gen(function* () {
+              const delegate = yield* ServerSettings.ServerSettingsService;
+              return ServerSettings.ServerSettingsService.of({
+                ...delegate,
+                getSettings: delegate.getSettings.pipe(
+                  Effect.tap(() =>
+                    Ref.get(readAfterRelease).pipe(
+                      Effect.flatMap((armed) =>
+                        armed ? Deferred.succeed(postCheckDone, undefined) : Effect.void,
+                      ),
+                    ),
+                  ),
+                ),
+              });
+            }),
+          ).pipe(Layer.provide(baseSettingsLayer));
+          const providerInstanceRegistryLayer = layerTestProviderInstances([
+            makePromptSuggestionTestInstance({
+              instanceId: claudeId,
+              driverKind: ProviderDriverKind.make("claudeAgent"),
+              model: "claude-sonnet",
+              generatePromptSuggestion: () =>
+                Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as({ suggestion: "古い提案", suggestions: ["古い提案"] }),
+                ),
+            }),
+          ]);
+
+          yield* Effect.gen(function* () {
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const serverSettings = yield* ServerSettings.ServerSettingsService;
+            const threadId = ThreadId.make(`thread-suggest-stale-${label}`);
+            const runId = yield* seedCompletedRunThread({
+              threadId,
+              modelSelection: claudeSelection,
+            });
+            yield* manager.suggestNextPrompt(threadId, runId, process.cwd());
+            yield* Deferred.await(started);
+            yield* mutate(serverSettings, claudeSelection);
+            yield* Ref.set(readAfterRelease, true);
+            yield* Deferred.succeed(release, undefined);
+            yield* Deferred.await(postCheckDone);
+            // Re-run a synchronous head read after the fiber settles: stale result was never stored.
+            const latest = yield* manager.subscribePromptSuggestion(threadId).pipe(Stream.runHead);
+            assert.deepEqual(latest, Option.some(null));
+          }).pipe(
+            Effect.provide(
+              Layer.merge(
+                layerTest({
+                  state,
+                  serverSettingsLayer: settingsLayer,
+                  providerInstanceRegistryLayer,
+                }),
+                settingsLayer,
+              ),
+            ),
+            Effect.scoped,
+          );
+        });
+
+      yield* checkStaleChange("language-changed", (settings) =>
+        settings.updateSettings({ promptSuggestionLanguage: "auto" }),
+      );
+      yield* checkStaleChange("explicit-model-selected", (settings, claudeSelection) =>
+        settings.updateSettings({ promptSuggestionModelSelection: claudeSelection }),
+      );
+      yield* checkStaleChange("disabled", (settings) =>
+        settings.updateSettings({ promptSuggestionsEnabled: false }),
+      );
     }),
 );

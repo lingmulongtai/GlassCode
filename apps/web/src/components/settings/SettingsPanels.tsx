@@ -21,13 +21,17 @@ import {
   globalIdleCompaction,
   ProviderDriverKind,
   type ProviderInstanceId,
+  type ServerSettings,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import {
+  DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  PROMPT_SUGGESTION_LANGUAGES,
+  PromptSuggestionLanguage,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
   SidebarProjectSortOrder,
@@ -164,6 +168,7 @@ const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string>
   manual: msg("Manual"),
 };
 const isSidebarProjectSortOrder = Schema.is(SidebarProjectSortOrder);
+const isPromptSuggestionLanguage = Schema.is(PromptSuggestionLanguage);
 
 const TIMESTAMP_FORMAT_LABELS = {
   locale: msg("System default"),
@@ -1961,6 +1966,81 @@ function PromptSuggestionsRow() {
   );
 }
 
+export function supportsPromptSuggestionLanguage(
+  targets: readonly { readonly settings: Pick<ServerSettings, "promptSuggestionLanguage"> }[],
+  fallbackSettings: Pick<ServerSettings, "promptSuggestionLanguage">,
+): boolean {
+  const scopedTargets = targets.length > 0 ? targets : [{ settings: fallbackSettings }];
+  return scopedTargets.some(
+    (candidate) => candidate.settings.promptSuggestionLanguage !== undefined,
+  );
+}
+
+function PromptSuggestionLanguageRow() {
+  const setting = useSearchableSetting();
+  const { targets } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["promptSuggestionLanguage"]);
+  const enabledMixed = useScopedSettingsMixed(["promptSuggestionsEnabled"]);
+  const gt = useGT();
+  if (!supportsPromptSuggestionLanguage(targets, settings)) {
+    return null;
+  }
+  const language = settings.promptSuggestionLanguage ?? DEFAULT_PROMPT_SUGGESTION_LANGUAGE;
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("prompt-suggestion-language")}
+      settingKeys={["promptSuggestionLanguage"]}
+      mixed={mixed}
+      description={gt`Language used when predicting next-prompt suggestions. Match conversation follows the language of your latest message.`}
+      resetAction={
+        mixed || language !== DEFAULT_PROMPT_SUGGESTION_LANGUAGE ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset suggestion language to default`}
+            onClick={() =>
+              updateSettings({
+                promptSuggestionLanguage: DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={mixed ? null : language}
+          disabled={!settings.promptSuggestionsEnabled && !enabledMixed}
+          onValueChange={(next) => {
+            if (isPromptSuggestionLanguage(next)) {
+              updateSettings({ promptSuggestionLanguage: next });
+            }
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt`Suggestion language`}>
+            <SelectValue>
+              {(selected: string | null) =>
+                selected === null
+                  ? gt`Mixed`
+                  : selected === "auto"
+                    ? gt`Match conversation`
+                    : nativeLanguageName(selected)
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {PROMPT_SUGGESTION_LANGUAGES.map((code) => (
+              <SelectItem hideIndicator key={code} value={code}>
+                {code === "auto" ? gt`Match conversation` : nativeLanguageName(code)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
 /** The Providers panel can render without a settings scope, as its tests do; this row needs one. */
 export function CompactIdleThreadsRow() {
   return useOptionalSettingsScope() === null ? null : <ScopedCompactIdleThreadsRow />;
@@ -2412,6 +2492,7 @@ export function ThreadsSettingsPanel() {
           }
         />
         <PromptSuggestionsRow />
+        <PromptSuggestionLanguageRow />
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
         >

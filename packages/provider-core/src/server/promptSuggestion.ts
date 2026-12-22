@@ -1,4 +1,8 @@
-import { isDelegatedAppThread } from "@t3tools/contracts";
+import {
+  DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
+  isDelegatedAppThread,
+  type PromptSuggestionLanguage,
+} from "@t3tools/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
@@ -7,9 +11,49 @@ import type * as Scope from "effect/Scope";
 
 import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
 
-/** Instruction for providers that predict the next prompt by sampling a throwaway turn. */
-export const PROMPT_SUGGESTION_INSTRUCTION =
-  "Predict the human user's next message in their own words, under 20 words. Never mimic automatic notifications. If there's no clear follow-up, reply with nothing. Output only the message. Do not use tools.";
+export const MAX_PROMPT_SUGGESTION_CHOICES = 3;
+
+const MAX_PROMPT_SUGGESTION_CHARS = 240;
+const LEADING_LIST_MARKER = /^\s*(?:[-*•]|\d+[.)])\s+/;
+
+const PROMPT_SUGGESTION_LANGUAGE_NAMES: Record<
+  Exclude<PromptSuggestionLanguage, "auto">,
+  string
+> = {
+  en: "English",
+  ja: "Japanese (日本語)",
+  zh: "Chinese (中文)",
+  ko: "Korean (한국어)",
+  de: "German (Deutsch)",
+  es: "Spanish (Español)",
+  fr: "French (Français)",
+  pl: "Polish (Polski)",
+  "pt-BR": "Brazilian Portuguese",
+  ru: "Russian (Русский)",
+  sv: "Swedish (Svenska)",
+};
+
+/** Builds the instruction for providers that predict the next prompt by sampling a throwaway turn. */
+export function buildPromptSuggestionInstruction(
+  language: PromptSuggestionLanguage = DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
+): string {
+  const languageRule =
+    language === "auto"
+      ? "Write every suggestion in the same language the user used in their latest message."
+      : `Write every suggestion strictly in ${PROMPT_SUGGESTION_LANGUAGE_NAMES[language]}.`;
+  return [
+    `Predict 0 to ${MAX_PROMPT_SUGGESTION_CHOICES} distinct, natural next messages the human user might send next, each concise (under 20 words).`,
+    "Never mimic automatic notifications.",
+    "Do not force filler suggestions: if the task looks finished or there is no genuinely helpful follow-up, reply with nothing.",
+    languageRule,
+    "Output one suggestion per line with no numbering, no bullet points, and no commentary. Do not use tools.",
+  ].join(" ");
+}
+
+/** Default instruction for providers that predict the next prompt by sampling a throwaway turn. */
+export const PROMPT_SUGGESTION_INSTRUCTION = buildPromptSuggestionInstruction(
+  DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
+);
 
 const ATTACHMENT_PLACEHOLDER_OPENING = ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.slice(
   0,
@@ -52,6 +96,29 @@ export function offerablePromptSuggestion(
     return null;
   }
   return text;
+}
+
+/** Extracts up to `MAX_PROMPT_SUGGESTION_CHOICES` distinct, offerable suggestions after `turn`. */
+export function offerablePromptSuggestions(
+  turn: Pick<ProviderAdapterTurnInput, "message" | "inlineContextLength"> & {
+    readonly appThread: Parameters<typeof isDelegatedAppThread>[0];
+  },
+  input: string | ReadonlyArray<string>,
+): readonly string[] {
+  const candidates = typeof input === "string" ? input.split(/\r?\n/) : input;
+  const results: Array<string> = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const cleaned = candidate.replace(LEADING_LIST_MARKER, "");
+    const text = offerablePromptSuggestion(turn, cleaned);
+    if (text === null || text.length > MAX_PROMPT_SUGGESTION_CHARS) continue;
+    const dedupeKey = text.toLocaleLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    results.push(text);
+    if (results.length >= MAX_PROMPT_SUGGESTION_CHOICES) break;
+  }
+  return results;
 }
 
 /**

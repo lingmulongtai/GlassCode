@@ -1478,6 +1478,25 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
 
 const PromptSuggestionModelSelection = Schema.optionalKey(Schema.NullOr(ModelSelection));
 
+export const PROMPT_SUGGESTION_LANGUAGES = [
+  "auto",
+  "en",
+  "ja",
+  "zh",
+  "ko",
+  "de",
+  "es",
+  "fr",
+  "pl",
+  "pt-BR",
+  "ru",
+  "sv",
+] as const;
+export const PromptSuggestionLanguage = Schema.Literals(PROMPT_SUGGESTION_LANGUAGES);
+export type PromptSuggestionLanguage = typeof PromptSuggestionLanguage.Type;
+export const DEFAULT_PROMPT_SUGGESTION_LANGUAGE: PromptSuggestionLanguage = "auto";
+const PromptSuggestionLanguageSetting = Schema.optionalKey(PromptSuggestionLanguage);
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1624,6 +1643,15 @@ export const ServerSettings = Schema.Struct({
   promptSuggestionModelSelection: PromptSuggestionModelSelection.pipe(
     Schema.decodeTo(Schema.toType(PromptSuggestionModelSelection), {
       decode: SchemaGetter.withDefault(Effect.succeed<ModelSelection | null>(null)),
+      encode: SchemaGetter.passthrough(),
+    }),
+  ),
+  // "auto" matches the conversation language. Only older servers omit the language setting.
+  promptSuggestionLanguage: PromptSuggestionLanguageSetting.pipe(
+    Schema.decodeTo(Schema.toType(PromptSuggestionLanguageSetting), {
+      decode: SchemaGetter.withDefault(
+        Effect.succeed<PromptSuggestionLanguage>(DEFAULT_PROMPT_SUGGESTION_LANGUAGE),
+      ),
       encode: SchemaGetter.passthrough(),
     }),
   ),
@@ -1789,6 +1817,7 @@ export const ServerSettingsFullWire = ServerSettings.mapFields((fields) => ({
   ...fields,
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   promptSuggestionModelSelection: PromptSuggestionModelSelection,
+  promptSuggestionLanguage: PromptSuggestionLanguageSetting,
 }));
 
 export const SparseServerSettings = Schema.Record(Schema.String, Schema.Unknown);
@@ -1926,8 +1955,12 @@ function stripDefaultEncodedServerSettings(
       }
       continue;
     }
-    // Null advertises model selection support even when the server uses automatic suggestions.
-    if (key === "promptSuggestionModelSelection" || !sameJsonValue(value, defaultValue)) {
+    // Always emit model selection and language so sparse replies advertise support even at defaults.
+    if (
+      key === "promptSuggestionModelSelection" ||
+      key === "promptSuggestionLanguage" ||
+      !sameJsonValue(value, defaultValue)
+    ) {
       sparse[key] = value;
     }
   }
@@ -2404,6 +2437,7 @@ export const ServerSettingsPatch = Schema.Struct({
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   promptSuggestionModelSelection: PromptSuggestionModelSelection,
+  promptSuggestionLanguage: Schema.optionalKey(PromptSuggestionLanguage),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),

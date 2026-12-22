@@ -4500,7 +4500,11 @@ export const OrchestrationV2SubscribePromptSuggestionInput = Schema.Struct({
 
 /** Unpersisted predicted next prompt for the run that produced it; null when there is none. */
 export const OrchestrationV2PromptSuggestion = Schema.NullOr(
-  Schema.Struct({ runId: RunId, text: Schema.String }),
+  Schema.Struct({
+    runId: RunId,
+    text: Schema.String,
+    suggestions: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
 );
 export type OrchestrationV2PromptSuggestion = typeof OrchestrationV2PromptSuggestion.Type;
 

@@ -1,6 +1,7 @@
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@t3tools/contracts";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
@@ -20,8 +21,63 @@ import {
   sanitizeThreadTitle,
 } from "./textGenerationUtils.ts";
 
-export const PromptSuggestionOutput = Schema.Struct({ suggestion: Schema.String });
+const PromptSuggestionTarget = Schema.Struct({
+  suggestions: Schema.Array(Schema.String),
+});
+const PromptSuggestionWire = Schema.Struct({
+  suggestion: Schema.optionalKey(Schema.String),
+  suggestions: Schema.optionalKey(Schema.Array(Schema.String)),
+}).check(
+  Schema.makeFilter(
+    (value) =>
+      value.suggestions !== undefined ||
+      value.suggestion !== undefined ||
+      "Expected suggestions array or suggestion string.",
+  ),
+);
+
+/**
+ * Decodes either `{"suggestions": [...]}` or legacy `{"suggestion": "..."}` while presenting a
+ * strict `{"suggestions": string[]}` JSON Schema to schema-enforcing runners.
+ */
+export const PromptSuggestionOutput = PromptSuggestionWire.pipe(
+  Schema.decodeTo(
+    PromptSuggestionTarget,
+    SchemaTransformation.transform({
+      decode: (raw) => ({
+        suggestions:
+          raw.suggestions !== undefined
+            ? raw.suggestions
+            : raw.suggestion !== undefined && raw.suggestion.trim().length > 0
+              ? [raw.suggestion]
+              : [],
+      }),
+      encode: (out) => ({ suggestions: out.suggestions }),
+    }),
+  ),
+);
+
+export function normalizePromptSuggestionOutput(output: {
+  readonly suggestion?: string;
+  readonly suggestions?: ReadonlyArray<string>;
+}): { readonly suggestion: string; readonly suggestions: readonly string[] } {
+  const suggestions =
+    output.suggestions !== undefined
+      ? output.suggestions
+      : output.suggestion !== undefined && output.suggestion.trim().length > 0
+        ? [output.suggestion]
+        : [];
+  const primary = suggestions.find((entry) => entry.trim().length > 0) ?? output.suggestion ?? "";
+  return {
+    suggestion: primary,
+    suggestions,
+  };
+}
+
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
+
+const PROMPT_SUGGESTION_JSON_REPLY_INSTRUCTION =
+  'Return only a JSON object with a single "suggestions" array of 0 to 3 strings. Use an empty array [] when there is no clear follow-up. This format overrides any output-format instructions above.';
 
 // Only for runners that decode JSON from plain text: with an enforced schema, also asking for
 // a JSON object makes some models put a JSON string inside the "transcription" field.
@@ -222,15 +278,16 @@ export function fromRunner(
 
   const generatePromptSuggestion: NonNullable<ProviderTextGeneration["generatePromptSuggestion"]> =
     Effect.fn(`${name}.generatePromptSuggestion`)(function* (input) {
-      return yield* run({
+      const generated = yield* run({
         operation: "generatePromptSuggestion",
         cwd: input.cwd,
         prompt: options?.enforcesOutputSchema
           ? input.prompt
-          : `${input.prompt}\n\nReturn only a JSON object with a single "suggestion" string. Use an empty string when there is no clear follow-up. This format overrides any output-format instructions above.`,
+          : `${input.prompt}\n\n${PROMPT_SUGGESTION_JSON_REPLY_INSTRUCTION}`,
         outputSchema: PromptSuggestionOutput,
         modelSelection: input.modelSelection,
       });
+      return normalizePromptSuggestionOutput(generated);
     });
 
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =

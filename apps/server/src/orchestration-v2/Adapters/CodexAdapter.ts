@@ -15,8 +15,8 @@ import {
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
-  offerablePromptSuggestion,
-  PROMPT_SUGGESTION_INSTRUCTION,
+  buildPromptSuggestionInstruction,
+  offerablePromptSuggestions,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import {
   mcpToolPresentation,
@@ -51,6 +51,7 @@ import {
   type AgentFeedbackMode,
   codexMcpToolApprovalKey,
   CodexSettings,
+  DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
   mcpServerVariableRecord,
@@ -3012,6 +3013,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           );
 
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        const promptSuggestionLanguage =
+          input.promptSuggestionLanguage ?? Effect.succeed(DEFAULT_PROMPT_SUGGESTION_LANGUAGE);
         // Best effort: older Codex lacks thread/sample, and a sample fails once the user sends again.
         // Delegated threads share this session but have no one typing, so they never sample.
         const samplePromptSuggestion = Effect.fn("CodexAdapter.samplePromptSuggestion")(
@@ -3026,11 +3029,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ) {
               return;
             }
+            const language = yield* promptSuggestionLanguage;
             const response = yield* client.raw.request("thread/sample", {
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
               turnTrigger: "automation",
-              prompt: PROMPT_SUGGESTION_INSTRUCTION,
+              prompt: buildPromptSuggestionInstruction(language),
               effort: "low",
             });
             yield* adapterOptions.sampleUsage
@@ -3052,17 +3056,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 }),
               );
-            const suggestion = offerablePromptSuggestion(
+            const suggestions = offerablePromptSuggestions(
               context.input,
               (yield* decodeCodexThreadSampleResponse(response)).text ?? "",
             );
-            if (suggestion === null) return;
+            const primary = suggestions[0];
+            if (primary === undefined) return;
             yield* emitProviderEvent({
               type: "prompt_suggestion.updated",
               driver: CODEX_PROVIDER,
               threadId: context.projectionThreadId,
               runId: context.input.runId,
-              text: suggestion,
+              text: primary,
+              suggestions,
             });
           },
           Effect.catchCause((cause) =>

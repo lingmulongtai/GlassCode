@@ -2,7 +2,8 @@ import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
+import { EnvironmentId, ProjectId, RunId } from "./baseSchemas.ts";
+import { OrchestrationV2PromptSuggestion } from "./orchestrationV2.ts";
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import type { ProviderOptionDescriptor } from "./model.ts";
@@ -677,6 +678,7 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(sparseDefault).toEqual({
       idleCompaction: "onReturn",
       promptSuggestionModelSelection: null,
+      promptSuggestionLanguage: "auto",
     });
     expect(decodeSparseServerSettings(sparseDefault)).toEqual(serverNormalizedDefault);
 
@@ -828,6 +830,7 @@ describe("sparse ServerSettings wire encoding", () => {
         idleCompaction: "onReturn",
         defaultAutoPull: true,
         promptSuggestionModelSelection: null,
+        promptSuggestionLanguage: "auto",
       },
     });
     const decodedSparse = decodeServerSettingsUpdateResult(sparseWire);
@@ -840,27 +843,54 @@ describe("sparse ServerSettings wire encoding", () => {
   });
 
   it("keeps prompt suggestions off for full settings from servers that predate them", () => {
-    const { promptSuggestionModelSelection: _model, ...beforePicker } = encodeServerSettingsJson(
-      DEFAULT_SERVER_SETTINGS,
-    ) as Record<string, unknown>;
+    const {
+      promptSuggestionModelSelection: _model,
+      promptSuggestionLanguage: _language,
+      ...beforePicker
+    } = encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS) as Record<string, unknown>;
     const { promptSuggestionsEnabled: _, ...oldServerWire } = beforePicker;
     expect(decodeServerSettingsUpdateResult(oldServerWire).promptSuggestionsEnabled).toBe(false);
     const legacy = decodeServerSettingsUpdateResult(beforePicker);
     expect(legacy).not.toHaveProperty("promptSuggestionModelSelection");
+    expect(legacy).not.toHaveProperty("promptSuggestionLanguage");
     expect(encodeServerSettingsUpdateResult(legacy)).not.toHaveProperty(
       "promptSuggestionModelSelection",
     );
+    expect(encodeServerSettingsUpdateResult(legacy)).not.toHaveProperty("promptSuggestionLanguage");
     expect(
       decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
         .promptSuggestionModelSelection,
     ).toBeUndefined();
+    expect(
+      decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
+        .promptSuggestionLanguage,
+    ).toBeUndefined();
     expect(DEFAULT_SERVER_SETTINGS.promptSuggestionModelSelection).toBeNull();
+    expect(DEFAULT_SERVER_SETTINGS.promptSuggestionLanguage).toBe("auto");
     expect(
       decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
         .promptSuggestionsEnabled,
     ).toBe(true);
     expect(decodeSparseServerSettings({}).promptSuggestionsEnabled).toBe(true);
+    expect(decodeSparseServerSettings({}).promptSuggestionLanguage).toBe("auto");
     expect(DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled).toBe(true);
+
+    const decodePromptSuggestion = Schema.decodeUnknownSync(OrchestrationV2PromptSuggestion);
+    expect(decodePromptSuggestion({ runId: RunId.make("run-1"), text: "Add tests" })).toEqual({
+      runId: "run-1",
+      text: "Add tests",
+    });
+    expect(
+      decodePromptSuggestion({
+        runId: RunId.make("run-1"),
+        text: "Add tests",
+        suggestions: ["Add tests", "Run lint"],
+      }),
+    ).toEqual({
+      runId: "run-1",
+      text: "Add tests",
+      suggestions: ["Add tests", "Run lint"],
+    });
   });
 
   it("expands CompactServerConfig with sparseSettings and modelCapabilityProfiles", () => {

@@ -8,6 +8,7 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
+  DEFAULT_PROMPT_SUGGESTION_LANGUAGE,
   isDelegatedAppThread,
   ProviderDriverKind,
   type ChatAttachment,
@@ -49,9 +50,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  buildPromptSuggestionInstruction,
   makeLatestPromptSampler,
-  offerablePromptSuggestion,
-  PROMPT_SUGGESTION_INSTRUCTION,
+  offerablePromptSuggestions,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import {
   isProviderNativeImageAttachment,
@@ -453,6 +454,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const mcpSession = yield* mcpSessions.read(input.threadId);
       const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
       const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+      const promptSuggestionLanguage =
+        input.promptSuggestionLanguage ?? Effect.succeed(DEFAULT_PROMPT_SUGGESTION_LANGUAGE);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -3450,6 +3453,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           >,
         ) {
           if (!(yield* promptSuggestionsEnabled)) return;
+          const language = yield* promptSuggestionLanguage;
           const live = yield* request({ type: "get_state" });
           const model = liveModelOf(live);
           if (stateSessionFile(live) !== sessionFile || model === undefined) return;
@@ -3469,18 +3473,23 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               ? {}
               : { environment: { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId } }),
           });
-          yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
+          yield* copy.request({
+            type: "prompt",
+            message: buildPromptSuggestionInstruction(language),
+          });
           const replyText = (yield* Deferred.await(reply)) ?? "";
           // Stripping ANSI alone would leave any decorated extension text in the suggestion.
           if (/\p{Cc}/u.test(replyText.replaceAll(/[\t\n\r]/g, ""))) return;
-          const text = offerablePromptSuggestion(source, replyText);
-          if (text === null) return;
+          const suggestions = offerablePromptSuggestions(source, replyText);
+          const primary = suggestions[0];
+          if (primary === undefined) return;
           yield* emit({
             type: "prompt_suggestion.updated",
             driver: PI_PROVIDER,
             threadId: source.threadId,
             runId: source.runId,
-            text,
+            text: primary,
+            suggestions,
           });
         },
         Effect.scoped,
