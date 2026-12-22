@@ -392,15 +392,18 @@ export function AppBar(props: AppBarProps) {
                 headerSearchBarOptions: compactSearch
                   ? undefined
                   : {
-                      allowToolbarIntegration: true,
+                      allowToolbarIntegration: !(ownsInspectorBar && layout.usesSplitView),
                       ...(duoBottomSearch
                         ? { placement: "integrated" as const }
-                        : NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED && search.mode === "inline"
+                        : NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
+                            (search.mode === "inline" || (ownsInspectorBar && layout.usesSplitView))
                           ? { placement: "integratedButton" as const }
                           : undefined),
                       autoCapitalize: "none",
                       hideNavigationBar: false,
-                      ...(search.mode === "inline" || duoBottomSearch
+                      ...(search.mode === "inline" ||
+                      duoBottomSearch ||
+                      (ownsInspectorBar && layout.usesSplitView)
                         ? { obscureBackground: false }
                         : undefined),
                       placeholder: search.placeholder,
