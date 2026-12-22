@@ -3660,6 +3660,9 @@
   "3ec5fb24a1d31358": "Effacer",
   "8250168b4848d840": "Accès à l’appareil photo requis",
   "48a6fa34da982072": "Autorisez l’accès au microphone dans les réglages pour enregistrer des vidéos avec le son.",
+  "c17b9115feef339f": "Flash désactivé",
+  "d8027795a3d7c608": "Flash automatique",
+  "20f59a3fce90863a": "Flash activé",
   "9d66c6d090b00f0d": "L’accès à l’appareil photo a été refusé pour cette app. Ouvrez les Réglages pour l’activer.",
   "82d9625338708d43": "Ouvrir les Réglages",
   "01b45ad6a6f25940": "Code QR non valide",
@@ -26731,6 +26734,14 @@
   "7e2ae05570ad9a39": "Sélectionne ce fil.",
   "56ef974c72b05473": "Prendre une photo",
   "140118abcfb24271": "Enregistrement vidéo en cours",
+  "8d4fd62ce475e3f7": [
+    "Zoom ",
+    [
+      "level"
+    ]
+  ],
+  "8745f4c34ae1fe6f": "Photo",
+  "1ea34c1eef215ea5": "Changer de caméra",
   "551ac50634a4b00e": "Enregistrer une vidéo",
   "3191668c53a48a74": "Arrêter l’enregistrement vidéo",
   "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
