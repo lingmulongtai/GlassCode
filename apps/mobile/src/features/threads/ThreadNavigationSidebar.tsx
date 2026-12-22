@@ -105,6 +105,7 @@ import {
   renderThreadListProjectFolderRow,
   ThreadListGroupHeader,
   ThreadListPendingRow,
+  ThreadListPinnedHeader,
   ThreadListRow,
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
@@ -384,6 +385,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT);
   const {
     loaded: shelfPreferencesLoaded,
+    pinnedSectionCollapsed,
     settledShelfExpanded,
     snoozedShelfExpanded,
     workingShelfEnabled,
@@ -392,6 +394,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     collapsedProjectFolderKeys,
     expandedTemporaryFolderKeys,
     toggledGroupKeys,
+    togglePinnedSection,
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
@@ -508,6 +511,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     now,
     pendingOrder,
     shelfPreferencesLoaded,
+    pinnedCollapsed: pinnedSectionCollapsed,
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
@@ -853,6 +857,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           />
         );
       }
+      case "list-pinned-header":
+        return (
+          <ThreadListPinnedHeader
+            count={item.count}
+            collapsed={item.collapsed}
+            dot={item.dot}
+            disabled={item.disabled}
+            onToggle={togglePinnedSection}
+            pane="sidebar"
+          />
+        );
       case "list-group":
         return (
           <ThreadListGroupHeader

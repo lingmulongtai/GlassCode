@@ -100,6 +100,9 @@ import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { ThreadCustomIconView } from "../../components/ThreadCustomIconView";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useThreadCustomIcon, type ThreadCustomIcon } from "../../state/thread-custom-icons";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type {
   ProjectFolderDot,
@@ -863,6 +866,102 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   unread: "bg-adaptive-emerald-600-400",
   working: "bg-adaptive-sky-600-400",
 };
+
+const PINNED_SECTION_LABEL = msg({ context: "thread list section" })`Pinned`;
+
+export const ThreadListPinnedHeader = memo(function ThreadListPinnedHeader(props: {
+  readonly count: number;
+  readonly collapsed: boolean;
+  readonly dot: ProjectFolderDot | null;
+  readonly disabled?: boolean;
+  readonly pane?: "screen" | "sidebar";
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const title = m(PINNED_SECTION_LABEL);
+  const sidebarPane = props.pane === "sidebar";
+  const isGlassSurface = Platform.OS === "android" || Platform.OS === "ios";
+  const isDark = useControlTheme().colorScheme === "dark";
+  const textShadowStyle =
+    isGlassSurface && !sidebarPane ? androidWallpaperTextShadow(isDark) : undefined;
+  const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  const mutedTint = sidebarPane
+    ? "accent-drawer-foreground-muted"
+    : isGlassSurface
+      ? "accent-icon"
+      : "accent-foreground-muted";
+  const sectionLabel =
+    props.dot === "attention"
+      ? gt`${{ project: title }}, needs you`
+      : props.dot === "failed"
+        ? gt`${{ project: title }}, failed`
+        : props.dot === "unread"
+          ? gt`${{ project: title }}, done`
+          : props.dot === "working"
+            ? gt`${{ project: title }}, working`
+            : title;
+  return (
+    <View className={cn("mt-2", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
+      <Pressable
+        accessibilityLabel={sectionLabel}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
+        className="min-h-10 flex-row items-center"
+        disabled={props.disabled}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onToggle();
+        }}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      >
+        <View className="flex-1 flex-row items-center gap-2 pr-2">
+          <View className="h-5 w-5 items-center justify-center">
+            <SymbolView name="pin" size={15} tintColorClassName={mutedTint} type="monochrome" />
+          </View>
+          <Text
+            className={cn(
+              "min-w-0 flex-1 text-base",
+              sidebarPane
+                ? "font-t3-medium text-drawer-foreground"
+                : isGlassSurface
+                  ? "font-t3-bold text-foreground"
+                  : "font-t3-medium text-foreground",
+            )}
+            style={textShadowStyle}
+            numberOfLines={1}
+          >
+            {title}
+          </Text>
+          {props.dot ? (
+            <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
+          ) : null}
+          {props.collapsed && props.count > 0 ? (
+            <Text
+              className={cn(
+                "shrink-0 text-xs tabular-nums",
+                isGlassSurface && !sidebarPane
+                  ? "font-t3-medium text-foreground-secondary"
+                  : mutedText,
+              )}
+              style={textShadowStyle}
+            >
+              {props.count}
+            </Text>
+          ) : null}
+        </View>
+        <View className="h-10 w-7 items-center justify-center">
+          <AnimatedDisclosureChevron
+            expanded={!props.collapsed}
+            identityKey="pinned"
+            size={12}
+            tintColorClassName={mutedTint}
+          />
+        </View>
+      </Pressable>
+    </View>
+  );
+});
 
 const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
@@ -2604,6 +2703,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : gt`Opens the thread. Swipe left for ${{ actions: [primaryAction.label, secondaryAction?.label].filter(Boolean).join(", ") }}.`;
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
+  const customIcon = useThreadCustomIcon(scopedThreadKey(thread.environmentId, thread.id));
+  const hasLeadingIcon = Boolean(customIcon || props.project);
   const muteTitle =
     status === "ready" &&
     recede &&
@@ -2625,6 +2726,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       titleColor,
       isRegeneratingTitle && "opacity-55",
     ),
+    customIcon,
     project: props.project,
     projectIconFallbacks,
     branch: thread.branch,
@@ -2702,10 +2804,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
-    Boolean(props.project) &&
+    hasLeadingIcon &&
     VISIBLE_ROW_LINES.some((line) => rowLayout[line].some((token) => token.id === "projectIcon"));
   const checkboxSize =
-    replacesProjectIcon || (selectionMode && !isCardRow && Boolean(props.project))
+    replacesProjectIcon || (selectionMode && !isCardRow && hasLeadingIcon)
       ? Math.round(metrics.projectIconSize)
       : 22;
   const selectionCheckbox = selectionMode ? (
@@ -2982,12 +3084,24 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             sidebarPane && "px-3",
           )}
         >
-          {selectionMode && props.project ? (
+          {selectionMode && hasLeadingIcon ? (
             selectionCheckbox
           ) : (
             <>
               {selectionCheckbox}
-              {props.project ? (
+              {customIcon ? (
+                <View
+                  className={
+                    selected && snoozedRow
+                      ? undefined
+                      : Platform.OS === "android"
+                        ? "opacity-95"
+                        : "opacity-90"
+                  }
+                >
+                  <ThreadCustomIconView icon={customIcon} size={metrics.projectIconSize} />
+                </View>
+              ) : props.project ? (
                 <View
                   className={
                     selected && snoozedRow
@@ -3212,6 +3326,7 @@ export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleClassName: string;
+  readonly customIcon?: ThreadCustomIcon | null;
   readonly project:
     | (Pick<
         ComponentProps<typeof ProjectFavicon>,
@@ -3298,6 +3413,9 @@ export function threadRowItemNode(
         </Text>
       );
     case "projectIcon":
+      if (content.customIcon) {
+        return <ThreadCustomIconView icon={content.customIcon} size={metrics.projectIconSize} />;
+      }
       return project ? (
         <ProjectFavicon
           environmentId={content.environmentId}
@@ -3509,14 +3627,13 @@ export function ThreadRowLines(props: {
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
   const nodes = new Map<SidebarRowToken, ReactNode>();
+  const hasRowIcon = Boolean(content.customIcon || content.project);
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
     const node =
       token.id === "time" && status !== null
         ? status
-        : token.id === "projectIcon" &&
-            props.projectIconReplacement !== undefined &&
-            content.project
+        : token.id === "projectIcon" && props.projectIconReplacement !== undefined && hasRowIcon
           ? props.projectIconReplacement
           : threadRowItemNode(token, content, m);
     nodes.set(token, node);
@@ -3551,7 +3668,7 @@ export function ThreadRowLines(props: {
       0,
       layout[titleLine].findIndex((token) => token.id === "title"),
     )
-    .some((token) => token.id === "projectIcon" && content.project)
+    .some((token) => token.id === "projectIcon" && hasRowIcon)
     ? metrics.projectIconSize + 8
     : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>

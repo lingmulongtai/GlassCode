@@ -188,6 +188,7 @@ export function useThreadList(input: {
   readonly pendingOrder: LayoutInput["pendingOrder"];
   readonly shelfPreferencesLoaded: boolean;
   readonly toggledGroupKeys?: ReadonlySet<string>;
+  readonly pinnedCollapsed?: boolean;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListProjectFolders | null;
@@ -198,6 +199,7 @@ export function useThreadList(input: {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
   const { threads, workingShelfEnabled, projectFolders = null } = input;
+  const pinnedCollapsed = input.pinnedCollapsed === true;
   const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
   const layoutTime = useMemo(
     () => threadListLayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
@@ -312,6 +314,7 @@ export function useThreadList(input: {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
+        pinnedCollapsed,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -346,6 +349,7 @@ export function useThreadList(input: {
       layoutTime,
       workingShelfEnabled,
       input.workingShelfExpanded,
+      pinnedCollapsed,
       projectFolders,
       inbox.returnedAt,
       inbox.isWorking,
@@ -395,6 +399,9 @@ export function useThreadList(input: {
     return buildThreadListRowItems({
       items: layout.items,
       pendingTasks,
+      pinnedCount: layout.pinnedCount,
+      pinnedCollapsed,
+      pinnedDot: layout.pinnedDot,
       projectFolders: layout.projectFolders,
       workingCount: layout.workingCount,
       workingShelfExpanded: input.workingShelfExpanded,
@@ -419,6 +426,7 @@ export function useThreadList(input: {
   }, [
     layout,
     pendingTasks,
+    pinnedCollapsed,
     input.workingShelfExpanded,
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,

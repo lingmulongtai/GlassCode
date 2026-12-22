@@ -731,4 +731,147 @@ it("anchors a scrolled thread list only when new active chats are inserted", () 
     isSimpleActiveInsertion(base, list([pinned, row("p2", "card", true), a1, a2, settled])),
   ).toBe(false);
   expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, a1, settled]))).toBe(false);
+
+  const listWithPinnedHeader = (
+    ids: ReadonlyArray<ReturnType<typeof row>>,
+    pinnedCollapsed: boolean,
+  ) =>
+    buildThreadListRowItems({
+      items: ids,
+      pendingTasks: [],
+      pinnedCount: 1,
+      pinnedCollapsed,
+      settledCount: 1,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: ids.length - 1,
+    });
+  const baseWithHeader = listWithPinnedHeader([pinned, a1, a2, settled], false);
+  expect(
+    isSimpleActiveInsertion(
+      baseWithHeader,
+      listWithPinnedHeader([pinned, row("n1"), a1, a2, settled], false),
+    ),
+  ).toBe(true);
+  expect(
+    isSimpleActiveInsertion(
+      baseWithHeader,
+      listWithPinnedHeader([row("n1"), a1, a2, settled], true),
+    ),
+  ).toBe(false);
+});
+
+it("emits a collapsible Pinned header through useThreadList and reveals matches when searching", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const shelfAtom = Atom.make<ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>>(new Map());
+  vi.mocked(olderSettledThreads.shelfAtom).mockReturnValue(shelfAtom);
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+
+  const environmentId = EnvironmentId.make("environment-1");
+  const envIds = new Set([environmentId]);
+  const threads = [
+    presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        id: ThreadId.make("pinned-1"),
+        title: "Pinned roadmap",
+        pinnedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+        settledOverride: "active",
+        settledAt: null,
+      }),
+    ),
+    presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        id: ThreadId.make("active-1"),
+        title: "Active task",
+        settledOverride: "active",
+        settledAt: null,
+      }),
+    ),
+  ];
+  const pendingTasks: Parameters<typeof useThreadList>[0]["pendingTasks"] = [];
+  const searchMatches = new Map<string, unknown>();
+  const queuedThreadKeys = new Set<string>();
+  let latest: ReturnType<typeof useThreadList> | undefined;
+
+  function Probe(props: { readonly pinnedCollapsed: boolean; readonly searchQuery: string }) {
+    const result = useThreadList({
+      threads,
+      pendingTasks,
+      environmentId: null,
+      projectRefs: null,
+      searchQuery: props.searchQuery,
+      searchMatches,
+      settlementEnvironmentIds: envIds,
+      snoozeEnvironmentIds: envIds,
+      pinReorderEnvironmentIds: envIds,
+      activeReorderEnvironmentIds: envIds,
+      queuedThreadKeys,
+      settledLimit: 10,
+      now: "2026-01-02T00:00:00.000Z",
+      pendingOrder: null,
+      shelfPreferencesLoaded: true,
+      pinnedCollapsed: props.pinnedCollapsed,
+      workingShelfEnabled: false,
+      workingShelfExpanded: false,
+      snoozedShelfExpanded: false,
+      settledShelfExpanded: false,
+      selectedThreadKey: null,
+    });
+    useLayoutEffect(() => {
+      latest = result;
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe pinnedCollapsed={false} searchQuery="" />
+      </RegistryContext>,
+    ),
+  );
+  expect(latest!.items.map((item) => item.key)).toEqual([
+    "list-pinned-header",
+    `list-thread:${environmentId}:pinned-1`,
+    `list-thread:${environmentId}:active-1`,
+  ]);
+  expect(latest!.items[0]).toMatchObject({
+    type: "list-pinned-header",
+    count: 1,
+    collapsed: false,
+    dot: null,
+    disabled: false,
+  });
+
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe pinnedCollapsed={true} searchQuery="" />
+      </RegistryContext>,
+    ),
+  );
+  expect(latest!.items.map((item) => item.key)).toEqual([
+    "list-pinned-header",
+    `list-thread:${environmentId}:active-1`,
+  ]);
+  expect(latest!.items[0]).toMatchObject({
+    type: "list-pinned-header",
+    count: 1,
+    collapsed: true,
+  });
+
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe pinnedCollapsed={true} searchQuery="roadmap" />
+      </RegistryContext>,
+    ),
+  );
+  expect(latest!.items.map((item) => item.key)).toEqual([`list-thread:${environmentId}:pinned-1`]);
 });

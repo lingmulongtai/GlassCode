@@ -1591,3 +1591,208 @@ describe("thread multi-select state and bulk action planning", () => {
     ]);
   });
 });
+
+describe("collapsible Pinned section header", () => {
+  const alphaProject = ProjectId.make("project-alpha");
+  const betaProject = ProjectId.make("project-beta");
+  const projectFolders = {
+    groups: [
+      {
+        key: "alpha",
+        memberProjectRefs: [{ environmentId, projectId: alphaProject }],
+      },
+      {
+        key: "beta",
+        memberProjectRefs: [{ environmentId, projectId: betaProject }],
+      },
+    ],
+    collapsedKeys: new Set<string>(),
+    showAllKeys: new Set<string>(),
+  };
+  const running = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: NOW,
+  };
+
+  const buildRows = (input: {
+    readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+    readonly pinnedCollapsed?: boolean;
+    readonly searchQuery?: string;
+    readonly useFolders?: boolean;
+    readonly selectedThreadKey?: string | null;
+    readonly shelfPreferencesLoading?: boolean;
+  }) => {
+    const layout = buildThreadListItems({
+      threads: input.threads,
+      environmentId: null,
+      searchQuery: input.searchQuery ?? "",
+      now: NOW,
+      pinnedCollapsed: input.pinnedCollapsed,
+      projectFolders: input.useFolders ? projectFolders : null,
+      selectedThreadKey: input.selectedThreadKey ?? null,
+    });
+    const rows = buildThreadListRowItems({
+      items: layout.items,
+      pendingTasks: [],
+      pinnedCount: layout.pinnedCount,
+      pinnedCollapsed: input.pinnedCollapsed,
+      pinnedDot: layout.pinnedDot,
+      projectFolders: layout.projectFolders,
+      workingCount: layout.workingCount,
+      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      groupHeadings: layout.groupHeadings,
+      shelfPreferencesLoading: input.shelfPreferencesLoading,
+    });
+    return { layout, rows };
+  };
+
+  const summarize = (rows: ReturnType<typeof buildThreadListRowItems>) =>
+    rows.map((row) =>
+      row.type === "list-pinned-header"
+        ? `pinned-header:${row.count}:${row.collapsed ? "collapsed" : "open"}:${row.dot ?? "none"}`
+        : row.type === "list-project-folder"
+          ? `folder:${row.folderKey}`
+          : row.type === "list-group"
+            ? `group:${row.heading.group.id}`
+            : row.type === "list-thread"
+              ? `thread:${row.item.thread.id}`
+              : row.type,
+    );
+
+  it("emits the Pinned header iff pinned threads exist, in both folder and flat modes", () => {
+    const activeOnly = [
+      makeThread({ id: ThreadId.make("a1"), title: "Alpha 1", projectId: alphaProject }),
+    ];
+    expect(summarize(buildRows({ threads: activeOnly, useFolders: true }).rows)).toEqual([
+      "folder:alpha",
+      "thread:a1",
+    ]);
+    expect(summarize(buildRows({ threads: activeOnly, useFolders: false }).rows)).toEqual([
+      "thread:a1",
+    ]);
+
+    const withPinned = [
+      makeThread({
+        id: ThreadId.make("p1"),
+        title: "Pinned 1",
+        projectId: alphaProject,
+        pinnedAt: "2026-06-01T10:00:00.000Z",
+      }),
+      makeThread({ id: ThreadId.make("a1"), title: "Alpha 1", projectId: alphaProject }),
+      makeThread({ id: ThreadId.make("b1"), title: "Beta 1", projectId: betaProject }),
+    ];
+    expect(summarize(buildRows({ threads: withPinned, useFolders: true }).rows)).toEqual([
+      "pinned-header:1:open:none",
+      "thread:p1",
+      "folder:alpha",
+      "thread:a1",
+      "folder:beta",
+      "thread:b1",
+    ]);
+    expect(summarize(buildRows({ threads: withPinned, useFolders: false }).rows)).toEqual([
+      "pinned-header:1:open:none",
+      "thread:p1",
+      "thread:a1",
+      "thread:b1",
+    ]);
+  });
+
+  it("hides pinned rows and pinned group headings when collapsed while preserving count, dot, and folders", () => {
+    const group = { id: "g1", name: "Grouped" };
+    const modelSelection = makeRawThreadShell({}).modelSelection;
+    const threads = [
+      makeThread({
+        id: ThreadId.make("p1"),
+        title: "Pinned 1",
+        projectId: alphaProject,
+        pinnedAt: "2026-06-01T11:00:00.000Z",
+        group,
+        modelSelection,
+        runtime: running,
+        hasPendingApprovals: true,
+      }),
+      makeThread({
+        id: ThreadId.make("p2"),
+        title: "Pinned 2",
+        projectId: betaProject,
+        pinnedAt: "2026-06-01T10:00:00.000Z",
+        group,
+        modelSelection,
+      }),
+      makeThread({ id: ThreadId.make("a1"), title: "Alpha 1", projectId: alphaProject }),
+    ];
+
+    const expanded = buildRows({
+      threads,
+      pinnedCollapsed: false,
+      useFolders: true,
+      selectedThreadKey: `${environmentId}:p1`,
+    });
+    expect(summarize(expanded.rows)).toEqual([
+      "pinned-header:2:open:none",
+      "group:g1",
+      "thread:p1",
+      "thread:p2",
+      "folder:alpha",
+      "thread:a1",
+    ]);
+
+    const collapsed = buildRows({
+      threads,
+      pinnedCollapsed: true,
+      useFolders: true,
+      selectedThreadKey: `${environmentId}:p1`,
+    });
+    expect(summarize(collapsed.rows)).toEqual([
+      "pinned-header:2:collapsed:attention",
+      "folder:alpha",
+      "thread:a1",
+    ]);
+
+    const openHeader = expanded.rows[0]!;
+    const collapsedHeader = collapsed.rows[0]!;
+    expect(threadListRowsAreEqual(openHeader, { ...openHeader })).toBe(true);
+    expect(threadListRowsAreEqual(openHeader, collapsedHeader)).toBe(false);
+
+    const loadingHeader = buildRows({
+      threads,
+      pinnedCollapsed: true,
+      useFolders: true,
+      shelfPreferencesLoading: true,
+    }).rows[0]!;
+    expect(threadListRowsAreEqual(collapsedHeader, loadingHeader)).toBe(false);
+  });
+
+  it("overrides collapsed state during search and omits the Pinned header from search results", () => {
+    const threads = [
+      makeThread({
+        id: ThreadId.make("p1"),
+        title: "Deploy checklist",
+        projectId: alphaProject,
+        pinnedAt: "2026-06-01T11:00:00.000Z",
+      }),
+      makeThread({
+        id: ThreadId.make("a1"),
+        title: "Deploy logs",
+        projectId: alphaProject,
+      }),
+    ];
+
+    const searched = buildRows({
+      threads,
+      pinnedCollapsed: true,
+      useFolders: true,
+      searchQuery: "deploy",
+    });
+    expect(searched.layout.pinnedCount).toBe(0);
+    expect(summarize(searched.rows)).toEqual(["thread:p1", "thread:a1"]);
+  });
+});

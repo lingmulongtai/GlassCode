@@ -92,6 +92,7 @@ import {
   renderThreadListProjectFolderRow,
   ThreadListGroupHeader,
   ThreadListPendingRow,
+  ThreadListPinnedHeader,
   ThreadListRow,
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
@@ -554,6 +555,7 @@ export function HomeScreen(props: HomeScreenProps) {
     setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT);
   const {
     loaded: shelfPreferencesLoaded,
+    pinnedSectionCollapsed,
     settledShelfExpanded,
     snoozedShelfExpanded,
     workingShelfEnabled,
@@ -562,6 +564,7 @@ export function HomeScreen(props: HomeScreenProps) {
     collapsedProjectFolderKeys,
     expandedTemporaryFolderKeys,
     toggledGroupKeys,
+    togglePinnedSection,
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
@@ -700,6 +703,7 @@ export function HomeScreen(props: HomeScreenProps) {
     now,
     pendingOrder,
     shelfPreferencesLoaded,
+    pinnedCollapsed: pinnedSectionCollapsed,
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
@@ -862,6 +866,18 @@ export function HomeScreen(props: HomeScreenProps) {
           onSwipeableWillOpen={handleSwipeableWillOpen}
           simultaneousSwipeGesture={homeScrollGesture}
           activationKey={item.key}
+        />
+      );
+    }
+    if (item.type === "list-pinned-header") {
+      return (
+        <ThreadListPinnedHeader
+          count={item.count}
+          collapsed={item.collapsed}
+          dot={item.dot}
+          disabled={item.disabled}
+          onToggle={togglePinnedSection}
+          pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
     }
