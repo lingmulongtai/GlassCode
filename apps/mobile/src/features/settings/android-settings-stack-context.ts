@@ -39,6 +39,7 @@ const NON_STATIONARY_SETTINGS_ROUTES = new Set([
   "SettingsDeviceVoiceModels",
   "SettingsVoiceCleanupModel",
   "SettingsPromptSuggestionModel",
+  "SettingsPromptSuggestionLanguage",
   "SettingsChatDefaultModel",
   "SettingsScheduledTaskModel",
 ]);

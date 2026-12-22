@@ -19,7 +19,12 @@ import {
   isDetailBehindShell,
   offeredPromptSuggestion,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
-import { mobilePromptSuggestion } from "./mobile-prompt-suggestion";
+import {
+  EMPTY_MOBILE_PROMPT_SUGGESTIONS,
+  mobilePromptSuggestions,
+  resolveEffectivePromptSuggestionLanguage,
+  serverPredictsPromptSuggestions,
+} from "./mobile-prompt-suggestion";
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
 import {
@@ -38,6 +43,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  isProviderTextGenerationCapable,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
@@ -133,7 +139,7 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
+import { type M, getMessages, msg, useLocale, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import {
   useSelectedQuietThreadStructure,
@@ -256,6 +262,7 @@ export function useThreadComposerState(input: {
       ?.tailscalePeer,
   );
   const resolve = useMessages();
+  const appLocale = useLocale();
   const selectedThreadProjection = useSelectedQuietThreadStructure();
   const selectedThreadVisibleTurnItems = useSelectedQuietVisibleTurnItems();
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
@@ -334,6 +341,12 @@ export function useThreadComposerState(input: {
   const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
     : DEFAULT_FOLLOW_UP_BEHAVIOR;
+  const promptSuggestionLanguage = resolveEffectivePromptSuggestionLanguage({
+    localPreference: AsyncResult.isSuccess(preferencesResult)
+      ? preferencesResult.value.promptSuggestionLanguage
+      : undefined,
+    serverPreference: selectedEnvironmentRuntime?.serverConfig?.settings?.promptSuggestionLanguage,
+  });
   const queueWorkflow = useAtomValue(
     selectedThreadDetailRef === null
       ? EMPTY_QUEUE_WORKFLOW_ATOM
@@ -488,17 +501,31 @@ export function useThreadComposerState(input: {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const latestRun = selectedThread?.latestRun ?? null;
   const promptSuggestionQuery = useEnvironmentQuery(
-    selectedThread && latestRun !== null && serverConfig?.settings.promptSuggestionsEnabled === true
+    selectedThread &&
+      latestRun !== null &&
+      serverConfig?.settings?.promptSuggestionsEnabled === true
       ? orchestrationEnvironment.v2.promptSuggestion({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id },
         })
       : null,
   );
+  const threadProvider = selectedThread
+    ? serverConfig?.providers.find(
+        (entry) => entry.instanceId === selectedThread.modelSelection.instanceId,
+      )
+    : undefined;
+  const serverPredictsSuggestions = serverPredictsPromptSuggestions({
+    promptSuggestionModelSelection: serverConfig?.settings?.promptSuggestionModelSelection,
+    promptSuggestionLanguage: serverConfig?.settings?.promptSuggestionLanguage,
+    threadProviderDriver: threadProvider?.driver,
+    threadProviderSupportsTextGeneration:
+      threadProvider !== undefined && isProviderTextGenerationCapable(threadProvider),
+  });
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
   // A sent message is not yet a run, so the last run's suggestion would return until it starts.
-  const promptSuggestion =
-    serverConfig?.settings.promptSuggestionsEnabled !== true ||
+  const promptSuggestions =
+    serverConfig?.settings?.promptSuggestionsEnabled !== true ||
     selectedThreadDetailBehindShell ||
     activeThreadBusy ||
     selectedThreadQueuedMessages.length > 0 ||
@@ -506,21 +533,21 @@ export function useThreadComposerState(input: {
     isCompacting ||
     queuedRunEdit !== null ||
     selectedDraft.freshContext === true
-      ? null
-      : mobilePromptSuggestion(
-          offeredPromptSuggestion(
+      ? EMPTY_MOBILE_PROMPT_SUGGESTIONS
+      : mobilePromptSuggestions({
+          prediction: offeredPromptSuggestion(
             promptSuggestionQuery.data,
             latestRun,
             selectedThreadProjection?.projection.runs ?? [],
           ),
-          latestRun,
-          selectedThreadVisibleTurnItems,
-          {
-            review: resolve(msg`Review the changes for potential issues`),
-            sources: resolve(msg`Summarize the key findings with sources`),
-            next: resolve(msg`What do you recommend doing next?`),
-          },
-        );
+          serverPredictsSuggestions,
+          latest: latestRun,
+          items: selectedThreadVisibleTurnItems,
+          messages: selectedThreadMessages,
+          languagePreference: promptSuggestionLanguage,
+          appLocale,
+        });
+  const promptSuggestion = promptSuggestions[0] ?? null;
   const nowMinuteMs = useNowMinuteMs();
   const compactTokens =
     selectedDraft.freshContext === true
@@ -1077,6 +1104,7 @@ export function useThreadComposerState(input: {
   };
 
   return {
+    promptSuggestions,
     promptSuggestion,
     feedbackSubmissions,
     dismissFeedback,

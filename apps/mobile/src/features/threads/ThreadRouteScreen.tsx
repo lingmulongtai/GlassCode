@@ -1749,6 +1749,7 @@ function ThreadRouteContent(
         threadCwd={selectedThreadCwd}
         selectedThreadQueueCount={composer.selectedThreadQueueCount}
         promptSuggestion={composer.promptSuggestion}
+        promptSuggestions={composer.promptSuggestions}
         queuedMessages={
           selectedThreadCreation && selectedThreadCreation.outcome?.kind !== "delivered"
             ? [selectedThreadCreation.message, ...composer.selectedThreadQueuedMessages]

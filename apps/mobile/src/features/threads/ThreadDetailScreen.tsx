@@ -322,6 +322,8 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { threadOpens } from "../../state/threadOpens";
+import { openSettings } from "../settings/settings-navigation";
+import { EMPTY_MOBILE_PROMPT_SUGGESTIONS } from "../../state/mobile-prompt-suggestion";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
 export interface ThreadDetailScreenProps {
@@ -402,6 +404,7 @@ export interface ThreadDetailScreenProps {
   readonly projectWorkspaceRoot: string | null;
   readonly threadCwd: string | null;
   readonly selectedThreadQueueCount: number;
+  readonly promptSuggestions?: ThreadComposerProps["promptSuggestions"];
   readonly promptSuggestion?: ThreadComposerProps["promptSuggestion"];
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
@@ -2191,6 +2194,18 @@ function ThreadDetailBody(
     });
   };
 
+  const handleOpenPromptSuggestionSettings = () => {
+    Keyboard.dismiss();
+    openSettings(navigation, "SettingsFollowUp");
+  };
+
+  const resolvedPromptSuggestions =
+    props.promptSuggestions !== undefined
+      ? props.promptSuggestions
+      : props.promptSuggestion
+        ? [props.promptSuggestion]
+        : EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
@@ -2758,14 +2773,15 @@ function ThreadDetailBody(
                   canOperateThread={props.canOperateThread}
                   reportedModelSelection={reportedModelSelection}
                   editorRef={composerEditorRef}
-                  promptSuggestion={
+                  promptSuggestions={
                     props.draftMode ||
                     !props.canOperateThread ||
                     props.activePendingApproval !== null ||
                     props.activePendingUserInput !== null
-                      ? null
-                      : (props.promptSuggestion ?? null)
+                      ? EMPTY_MOBILE_PROMPT_SUGGESTIONS
+                      : resolvedPromptSuggestions
                   }
+                  onOpenPromptSuggestionSettings={handleOpenPromptSuggestionSettings}
                   placeholder={
                     props.activePendingApproval
                       ? props.activePendingApproval.supportsFeedback

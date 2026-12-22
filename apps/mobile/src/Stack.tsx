@@ -157,7 +157,10 @@ import {
 } from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import { SettingsDeviceVoiceModelsRouteScreen } from "./features/settings/SettingsDeviceVoiceModelsRouteScreen";
-import { SettingsPromptSuggestionModelRouteScreen } from "./features/settings/SettingsPromptSuggestionModelRouteScreen";
+import {
+  SettingsPromptSuggestionLanguageRouteScreen,
+  SettingsPromptSuggestionModelRouteScreen,
+} from "./features/settings/SettingsPromptSuggestionModelRouteScreen";
 import { SettingsVoiceCleanupModelRouteScreen } from "./features/settings/SettingsVoiceCleanupModelRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
@@ -230,6 +233,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsVoice: msg("Voice"),
   SettingsVoiceAdvanced: msg("Advanced"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
+  SettingsPromptSuggestionLanguage: msg("Suggestion language"),
   SettingsChatDefaultComputer: msg("Default computer"),
   SettingsChatDefaultModel: msg("Default model"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
@@ -449,6 +453,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsPromptSuggestionModel: createNativeStackScreen({
     screen: SettingsPromptSuggestionModelRouteScreen,
+    options: SEARCH_SHEET_ROUTE,
+  }),
+  SettingsPromptSuggestionLanguage: createNativeStackScreen({
+    screen: SettingsPromptSuggestionLanguageRouteScreen,
     options: SEARCH_SHEET_ROUTE,
   }),
   SettingsVoiceCleanupModel: createNativeStackScreen({

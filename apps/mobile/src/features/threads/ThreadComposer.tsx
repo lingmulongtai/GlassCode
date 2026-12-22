@@ -1,5 +1,8 @@
 import * as Haptics from "expo-haptics";
-import type { MobilePromptSuggestion } from "../../state/mobile-prompt-suggestion";
+import {
+  EMPTY_MOBILE_PROMPT_SUGGESTIONS,
+  type MobilePromptSuggestion,
+} from "../../state/mobile-prompt-suggestion";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -52,7 +55,15 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import {
+  Keyboard,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
@@ -737,8 +748,11 @@ export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
-  /** Tap to insert a follow-up. Space also accepts provider predictions. */
+  /** Tap to insert a follow-up. Long-press opens Prompt Suggestion settings. Space accepts lead provider predictions. */
+  readonly promptSuggestions?: ReadonlyArray<MobilePromptSuggestion>;
+  /** Legacy single-suggestion prop kept for backwards compatibility. */
   readonly promptSuggestion?: MobilePromptSuggestion | null;
+  readonly onOpenPromptSuggestionSettings?: () => void;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
@@ -828,18 +842,258 @@ const FOLLOW_UP_ACTION_SUBTITLE = {
   restart: msg`Start the turn over with this message`,
 } as const;
 
-function ComposerPromptSuggestionPill(props: {
+const SUGGESTION_RAIL_CONTENT_STYLE = {
+  gap: 8,
+  paddingRight: 4,
+  paddingVertical: 4,
+  alignItems: "center",
+} as const;
+
+function promptSuggestionGlassProps(isDark: boolean, cornerRadius: number) {
+  const isAndroid = Platform.OS === "android";
+  return {
+    tuningGroup: "controls" as const,
+    backdropChannel: "content" as const,
+    forceNested: false,
+    sampleSiblingScopes: true,
+    cornerRadius,
+    blurRadius: isAndroid ? (isDark ? 5 : 8) : 18,
+    refraction: isAndroid ? 0.42 : 0.18,
+    dispersion: isAndroid ? 0.32 : undefined,
+    bendReachScale: isAndroid ? 2.6 : undefined,
+    shaderRimShine: isAndroid ? 0.12 : undefined,
+    tintColor: isAndroid
+      ? isDark
+        ? "rgba(18, 24, 38, 0.24)"
+        : "rgba(255, 255, 255, 0.68)"
+      : undefined,
+    rimColor: isAndroid
+      ? isDark
+        ? "rgba(255, 255, 255, 0.14)"
+        : "rgba(17, 17, 20, 0.12)"
+      : undefined,
+    glassEffectStyle: "regular" as const,
+  };
+}
+
+function ComposerPromptSuggestionChip(props: {
   readonly offer: MobilePromptSuggestion;
+  readonly isDark: boolean;
+  readonly reducedMotion: boolean;
+  readonly maxWidth?: number;
+  readonly insertHint: string;
+  readonly dismissLabel?: string;
+  readonly settingsActionLabel?: string;
+  readonly contentStyle?: ComponentProps<typeof Animated.View>["style"];
+  readonly onAccept: (offer: MobilePromptSuggestion) => void;
+  readonly onDismiss?: () => void;
+  readonly onLongPress?: () => void;
+}) {
+  const { offer, isDark, reducedMotion, maxWidth } = props;
+  const pressScale = useSharedValue(1);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels spring press animation on unmount
+  useEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+    },
+    [pressScale],
+  );
+
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
+  const glassProps = promptSuggestionGlassProps(isDark, 21);
+  const hasInlineDismiss = props.onDismiss !== undefined;
+  const railTextMaxWidth =
+    !hasInlineDismiss && maxWidth !== undefined ? Math.max(80, maxWidth - 52) : undefined;
+
+  return (
+    <Animated.View
+      className={hasInlineDismiss ? "max-w-full self-start" : undefined}
+      style={[
+        pressStyle,
+        hasInlineDismiss ? undefined : { flexShrink: 0 },
+        maxWidth === undefined ? undefined : { maxWidth },
+      ]}
+    >
+      <GlassSurface
+        {...glassProps}
+        className={
+          hasInlineDismiss
+            ? "max-w-full flex-row items-center overflow-hidden"
+            : "flex-row items-center overflow-hidden"
+        }
+      >
+        <Animated.View
+          className={
+            hasInlineDismiss
+              ? "min-w-0 max-w-full shrink flex-row items-center"
+              : "flex-row items-center"
+          }
+          style={props.contentStyle}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={offer.text}
+            accessibilityHint={props.insertHint}
+            accessibilityActions={
+              props.onLongPress && props.settingsActionLabel
+                ? [{ name: "openSettings", label: props.settingsActionLabel }]
+                : undefined
+            }
+            onAccessibilityAction={
+              props.onLongPress
+                ? (event) => {
+                    if (event.nativeEvent.actionName === "openSettings") {
+                      props.onLongPress?.();
+                    }
+                  }
+                : undefined
+            }
+            delayLongPress={360}
+            className={
+              hasInlineDismiss
+                ? "min-h-[42px] shrink flex-row items-center gap-2 py-2 pl-3.5 pr-1.5 active:opacity-75"
+                : "min-h-[42px] flex-row items-center gap-2 px-3.5 py-2 active:opacity-75"
+            }
+            onPressIn={() => {
+              if (!reducedMotion) {
+                pressScale.set(
+                  withSpring(PROMPT_SUGGESTION_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG),
+                );
+              }
+            }}
+            onPressOut={() => {
+              if (!reducedMotion) {
+                pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+              }
+            }}
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              props.onAccept(offer);
+            }}
+            onLongPress={
+              props.onLongPress
+                ? () => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() =>
+                      Haptics.selectionAsync().catch(() => undefined),
+                    );
+                    props.onLongPress?.();
+                  }
+                : undefined
+            }
+          >
+            <SymbolView
+              name={offer.source === "provider" ? "arrow.up.left" : "arrow.uturn.forward"}
+              size={15}
+              tintColorClassName="accent-primary-text"
+            />
+            <Text
+              numberOfLines={hasInlineDismiss ? 2 : 1}
+              ellipsizeMode="tail"
+              className={
+                hasInlineDismiss ? "shrink text-sm text-foreground" : "text-sm text-foreground"
+              }
+              style={railTextMaxWidth === undefined ? undefined : { maxWidth: railTextMaxWidth }}
+            >
+              {offer.text}
+            </Text>
+          </Pressable>
+          {props.onDismiss ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={props.dismissLabel}
+              className="size-[42px] items-center justify-center active:opacity-60"
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                props.onDismiss?.();
+              }}
+            >
+              <SymbolView name="xmark" size={13} tintColorClassName="accent-foreground-muted" />
+            </Pressable>
+          ) : null}
+        </Animated.View>
+      </GlassSurface>
+    </Animated.View>
+  );
+}
+
+function ComposerPromptSuggestionDismissButton(props: {
+  readonly isDark: boolean;
+  readonly reducedMotion: boolean;
+  readonly dismissLabel: string;
+  readonly contentStyle?: ComponentProps<typeof Animated.View>["style"];
+  readonly onDismiss: () => void;
+}) {
+  const { isDark, reducedMotion } = props;
+  const pressScale = useSharedValue(1);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels spring press animation on unmount
+  useEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+    },
+    [pressScale],
+  );
+
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
+  const glassProps = promptSuggestionGlassProps(isDark, 19);
+
+  return (
+    <Animated.View className="shrink-0" style={pressStyle}>
+      <GlassSurface
+        {...glassProps}
+        className="size-[38px] items-center justify-center overflow-hidden"
+      >
+        <Animated.View className="size-full items-center justify-center" style={props.contentStyle}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.dismissLabel}
+            hitSlop={4}
+            className="size-[38px] items-center justify-center active:opacity-60"
+            onPressIn={() => {
+              if (!reducedMotion) {
+                pressScale.set(
+                  withSpring(PROMPT_SUGGESTION_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG),
+                );
+              }
+            }}
+            onPressOut={() => {
+              if (!reducedMotion) {
+                pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+              }
+            }}
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              props.onDismiss();
+            }}
+          >
+            <SymbolView name="xmark" size={13} tintColorClassName="accent-foreground-muted" />
+          </Pressable>
+        </Animated.View>
+      </GlassSurface>
+    </Animated.View>
+  );
+}
+
+function ComposerPromptSuggestionStrip(props: {
+  readonly offers: ReadonlyArray<MobilePromptSuggestion>;
+  readonly isDark: boolean;
   readonly reducedMotion: boolean;
   readonly insertHint: string;
   readonly dismissLabel: string;
-  readonly onAccept: () => void;
+  readonly settingsActionLabel?: string;
+  readonly onAccept: (offer: MobilePromptSuggestion) => void;
   readonly onDismiss: () => void;
+  readonly onOpenSettings?: () => void;
 }) {
-  const { offer, reducedMotion } = props;
+  const { offers, isDark, reducedMotion } = props;
   const isIOS = Platform.OS === "ios";
+  const [stripWidth, setStripWidth] = useState(0);
   const enterProgress = useSharedValue(reducedMotion ? 1 : 0);
-  const pressScale = useSharedValue(1);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives one-shot enter emergence on the outer wrapper without putting Reanimated exiting on GlassSurface
   useEffect(() => {
@@ -857,9 +1111,8 @@ function ComposerPromptSuggestionPill(props: {
     }
     return () => {
       cancelAnimation(enterProgress);
-      cancelAnimation(pressScale);
     };
-  }, [enterProgress, pressScale, reducedMotion]);
+  }, [enterProgress, reducedMotion]);
 
   const containerStyle = useAnimatedStyle(() => {
     const p = enterProgress.value;
@@ -871,7 +1124,7 @@ function ComposerPromptSuggestionPill(props: {
       opacity: isIOS ? 1 : p,
       transform: [
         { translateY: reducedMotion ? 0 : (1 - p) * PROMPT_SUGGESTION_ENTER_TRANSLATE_Y },
-        { scale: enterScale * pressScale.value },
+        { scale: enterScale },
       ],
     };
   });
@@ -879,65 +1132,68 @@ function ComposerPromptSuggestionPill(props: {
     opacity: isIOS ? enterProgress.value : 1,
   }));
 
+  const pillMaxWidth =
+    stripWidth > 0 ? Math.min(280, Math.max(170, Math.round((stripWidth - 46) * 0.78))) : 240;
+  const singleOffer = offers.length === 1 ? offers[0] : null;
+
   return (
-    <Animated.View className="mb-1.5 max-w-full self-start" style={containerStyle}>
-      <GlassSurface
-        tuningGroup="containers"
-        backdropChannel="wallpaper"
-        cornerRadius={23}
-        blurRadius={18}
-        refraction={0.18}
-        className="max-w-full flex-row items-center overflow-hidden"
-      >
-        <Animated.View
-          className="min-w-0 max-w-full shrink flex-row items-center"
-          style={isIOS ? contentStyle : undefined}
-        >
-          <Pressable
-            key={offer.text}
-            accessibilityRole="button"
-            accessibilityLabel={offer.text}
-            accessibilityHint={props.insertHint}
-            className="min-h-[44px] shrink flex-row items-center gap-2 py-2 pl-4 pr-2 active:opacity-75"
-            onPressIn={() => {
-              if (!reducedMotion) {
-                pressScale.set(
-                  withSpring(PROMPT_SUGGESTION_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG),
-                );
-              }
-            }}
-            onPressOut={() => {
-              if (!reducedMotion) {
-                pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
-              }
-            }}
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              props.onAccept();
-            }}
+    <Animated.View
+      className={singleOffer ? "mb-2 w-full" : "mb-1.5 w-full"}
+      style={containerStyle}
+      onLayout={(event) => {
+        const nextWidth = Math.round(event.nativeEvent.layout.width);
+        if (nextWidth > 0 && nextWidth !== stripWidth) {
+          setStripWidth(nextWidth);
+        }
+      }}
+    >
+      {singleOffer ? (
+        <ComposerPromptSuggestionChip
+          offer={singleOffer}
+          isDark={isDark}
+          reducedMotion={reducedMotion}
+          insertHint={props.insertHint}
+          dismissLabel={props.dismissLabel}
+          settingsActionLabel={props.settingsActionLabel}
+          contentStyle={isIOS ? contentStyle : undefined}
+          onAccept={props.onAccept}
+          onDismiss={props.onDismiss}
+          onLongPress={props.onOpenSettings}
+        />
+      ) : (
+        <View className="w-full flex-row items-center gap-2">
+          <ScrollView
+            horizontal
+            className="min-w-0 flex-1"
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            decelerationRate="fast"
+            contentContainerStyle={SUGGESTION_RAIL_CONTENT_STYLE}
           >
-            <SymbolView
-              name={offer.source === "provider" ? "arrow.up.left" : "arrow.down"}
-              size={16}
-              tintColorClassName="accent-primary-text"
-            />
-            <Text numberOfLines={2} className="shrink text-sm text-foreground">
-              {offer.text}
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={props.dismissLabel}
-            className="size-[44px] items-center justify-center active:opacity-60"
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              props.onDismiss();
-            }}
-          >
-            <SymbolView name="xmark" size={13} tintColorClassName="accent-foreground-muted" />
-          </Pressable>
-        </Animated.View>
-      </GlassSurface>
+            {offers.map((offer) => (
+              <ComposerPromptSuggestionChip
+                key={offer.text}
+                offer={offer}
+                isDark={isDark}
+                reducedMotion={reducedMotion}
+                maxWidth={pillMaxWidth}
+                insertHint={props.insertHint}
+                settingsActionLabel={props.settingsActionLabel}
+                contentStyle={isIOS ? contentStyle : undefined}
+                onAccept={props.onAccept}
+                onLongPress={props.onOpenSettings}
+              />
+            ))}
+          </ScrollView>
+          <ComposerPromptSuggestionDismissButton
+            isDark={isDark}
+            reducedMotion={reducedMotion}
+            dismissLabel={props.dismissLabel}
+            contentStyle={isIOS ? contentStyle : undefined}
+            onDismiss={props.onDismiss}
+          />
+        </View>
+      )}
     </Animated.View>
   );
 }
@@ -1554,27 +1810,45 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const [dismissedRun, setDismissedRun] = useState<string | null>(null);
-  const suggestion = props.promptSuggestion;
-  const suggestionKey = suggestion ? JSON.stringify([composerDraftKey, suggestion.runId]) : null;
-  const offer =
+  const rawSuggestions =
+    props.promptSuggestions !== undefined
+      ? props.promptSuggestions
+      : props.promptSuggestion
+        ? [props.promptSuggestion]
+        : EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+  const leadSuggestion = rawSuggestions[0] ?? null;
+  const suggestionKey = leadSuggestion
+    ? JSON.stringify([composerDraftKey, leadSuggestion.runId])
+    : null;
+  const offers =
+    rawSuggestions.length > 0 &&
     !shellDraft.hasText &&
     !hasContent &&
     !isEditorLocked &&
     !isVoiceInputPresented &&
     !props.hidden &&
     suggestionKey !== dismissedRun
-      ? suggestion
-      : null;
-  const acceptSuggestion = () => {
-    if (!offer || !ownsActiveDraft() || !voiceInput.canApplySuggestion()) return;
+      ? rawSuggestions
+      : EMPTY_MOBILE_PROMPT_SUGGESTIONS;
+  const leadOffer = offers[0] ?? null;
+  const acceptSuggestion = (target: MobilePromptSuggestion) => {
+    if (!ownsActiveDraft() || !voiceInput.canApplySuggestion()) return;
     const draft = getComposerDraftSnapshot(composerDraftKey);
     if (draft.text.length || draft.attachments.length || draft.freshContext) return;
-    const caret = { start: offer.text.length, end: offer.text.length };
-    onChangeDraftMessage(offer.text);
-    rememberComposerDraftSelection(composerDraftKey, offer.text, caret);
+    const caret = { start: target.text.length, end: target.text.length };
+    onChangeDraftMessage(target.text);
+    rememberComposerDraftSelection(composerDraftKey, target.text, caret);
     latestSelectionRef.current = { ownerKey: composerDraftKey, ...caret };
     inputRef.current?.focus();
   };
+  const openPromptSuggestionSettings = props.onOpenPromptSuggestionSettings
+    ? () => {
+        const open = props.onOpenPromptSuggestionSettings;
+        if (!open) return;
+        if (closeInspectorSheet) closeInspectorSheet(open);
+        else open();
+      }
+    : undefined;
   const {
     usesLargeControls,
     borderRadius: pillBorderRadius,
@@ -2347,15 +2621,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
-        {offer ? (
-          <ComposerPromptSuggestionPill
-            key={suggestionKey ?? offer.text}
-            offer={offer}
+        {offers.length > 0 ? (
+          <ComposerPromptSuggestionStrip
+            key={suggestionKey ?? leadOffer?.text}
+            offers={offers}
+            isDark={themeAppearance === "dark"}
             reducedMotion={Boolean(reducedMotion)}
-            insertHint={gt`Insert into the message field without sending`}
-            dismissLabel={gt`Dismiss suggestion`}
+            insertHint={gt`Insert into the message field without sending. Long-press for suggestion settings.`}
+            dismissLabel={offers.length > 1 ? gt`Dismiss suggestions` : gt`Dismiss suggestion`}
+            settingsActionLabel={gt`Prompt suggestions`}
             onAccept={acceptSuggestion}
             onDismiss={() => setDismissedRun(suggestionKey)}
+            onOpenSettings={openPromptSuggestionSettings}
           />
         ) : null}
         <ComposerSurface
@@ -2554,7 +2831,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onInertChipPress={() => inputRef.current?.focus()}
                   composerLocked={composerLocked}
                   isEditorLocked={isEditorLocked}
-                  offeredPromptSuggestion={offer?.source === "provider" ? offer.text : null}
+                  offeredPromptSuggestion={leadOffer?.source === "provider" ? leadOffer.text : null}
                   ownsActiveDraft={ownsActiveDraft}
                   serverConfig={props.serverConfig}
                   directUploadRoute={directUploadRoute}

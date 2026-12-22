@@ -86,6 +86,10 @@ import {
   type DeviceFrameFinish,
 } from "../features/devices/deviceFrameGeometry";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
+import {
+  isMobilePromptSuggestionLanguage,
+  type MobilePromptSuggestionLanguage,
+} from "../state/mobile-prompt-suggestion";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
@@ -296,6 +300,8 @@ export interface Preferences {
   readonly resizeImageAttachments?: boolean;
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
+  /** Preferred language for prompt suggestions; unset defaults to `"auto"` (match conversation). */
+  readonly promptSuggestionLanguage?: MobilePromptSuggestionLanguage;
   readonly speechLanguage?: VoiceSpeechLanguage;
   readonly deviceSpeechModelId?: string | null;
   readonly speechSilenceFiltering?: boolean;
@@ -469,6 +475,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     streamingHapticsEnabled?: boolean;
     resizeImageAttachments?: boolean;
     language?: string;
+    promptSuggestionLanguage?: MobilePromptSuggestionLanguage;
     speechLanguage?: VoiceSpeechLanguage;
     deviceSpeechModelId?: string | null;
     speechSilenceFiltering?: boolean;
@@ -778,6 +785,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.resizeImageAttachments = parsed.resizeImageAttachments;
   }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
+  if (isMobilePromptSuggestionLanguage(parsed.promptSuggestionLanguage)) {
+    preferences.promptSuggestionLanguage = parsed.promptSuggestionLanguage;
+  }
   if (isVoiceSpeechLanguage(parsed.speechLanguage)) {
     preferences.speechLanguage = parsed.speechLanguage;
   }
