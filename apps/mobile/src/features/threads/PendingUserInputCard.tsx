@@ -11,7 +11,14 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
 import { useRef } from "react";
-import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -25,7 +32,6 @@ import { Chip } from "../../components/ui/Chip";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { ListSection } from "../../components/ui/ListSection";
 import { cn } from "../../lib/cn";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
@@ -74,6 +80,34 @@ export interface PendingUserInputCardProps {
   ) => void;
   readonly onSubmit: () => Promise<unknown>;
   readonly onDismiss: () => Promise<unknown>;
+}
+
+const LEADING_RECOMMENDED_PATTERN =
+  /^\s*(?:\(recommended\)|（recommended）|（推奨）|\(推奨\))\s*(?:[:\-–—]\s*)?/i;
+const TRAILING_RECOMMENDED_PATTERN =
+  /\s*(?:\(recommended\)|（recommended）|（推奨）|\(推奨\))\s*$/i;
+
+function parseRecommendedOptionLabel(rawLabel: string): {
+  readonly label: string;
+  readonly recommended: boolean;
+} {
+  if (LEADING_RECOMMENDED_PATTERN.test(rawLabel)) {
+    const cleaned = rawLabel.replace(LEADING_RECOMMENDED_PATTERN, "").trim();
+    if (cleaned.length > 0) {
+      return { label: cleaned, recommended: true };
+    }
+  }
+  if (TRAILING_RECOMMENDED_PATTERN.test(rawLabel)) {
+    const cleaned = rawLabel.replace(TRAILING_RECOMMENDED_PATTERN, "").trim();
+    if (cleaned.length > 0) {
+      return { label: cleaned, recommended: true };
+    }
+  }
+  return { label: rawLabel, recommended: false };
+}
+
+function triggerSelectionHaptic(): void {
+  void import("expo-haptics").then((haptics) => haptics.selectionAsync?.()).catch(() => {});
 }
 
 function proseDirectionStyle(text: string, setDirection: TextDirection | undefined) {
@@ -135,10 +169,21 @@ function QuestionText(props: {
 export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const gt = useGT();
   const { colorScheme } = useControlTheme();
+  const isDark = colorScheme === "dark";
   const count = props.pendingUserInput.questions.length;
+  const hasMultipleQuestions = count > 1;
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
+  const cardTintColor = isDark ? "rgba(6, 10, 18, 0.80)" : "rgba(248, 250, 255, 0.90)";
+  const cardBorderColor = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.12)";
+  const cardFallbackColor = isDark ? "rgba(6, 10, 18, 0.86)" : "rgba(248, 250, 255, 0.92)";
+  const questionDividerColor = isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.10)";
+  const unselectedOptionFill = isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(15, 23, 42, 0.04)";
+  const unselectedOptionBorder = isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(15, 23, 42, 0.11)";
+  const unselectedIndicatorBorder = isDark ? "rgba(255, 255, 255, 0.36)" : "rgba(15, 23, 42, 0.30)";
+  const unselectedIndicatorFill = isDark ? "rgba(255, 255, 255, 0.04)" : "rgba(15, 23, 42, 0.02)";
+  const recommendedBadgeBorder = isDark ? "rgba(110, 155, 255, 0.30)" : "rgba(27, 78, 216, 0.22)";
   const setDirection = markdownFieldsDirection(
     props.pendingUserInput.questions.flatMap((question) => [
       question.header,
@@ -234,7 +279,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       <ScrollView
         bounces={false}
         className="min-h-0"
-        contentContainerClassName="gap-2.5 pb-1"
+        contentContainerClassName="gap-3 pb-1"
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
         showsVerticalScrollIndicator
@@ -248,10 +293,57 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             </T>
           </Text>
         ) : null}
-        {props.pendingUserInput.questions.map((question) => {
+        {props.pendingUserInput.questions.map((question, questionIndex) => {
           const draft = props.drafts[question.id];
+          const headerText = question.header.trim();
+          const showHeader = headerText.length > 0 && headerText !== question.question.trim();
           return (
-            <View key={question.id} className="gap-2 pt-1">
+            <View
+              key={question.id}
+              className={cn("gap-2.5", questionIndex > 0 ? "pt-3.5" : "pt-0.5")}
+              style={
+                questionIndex > 0
+                  ? {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: questionDividerColor,
+                    }
+                  : undefined
+              }
+            >
+              {hasMultipleQuestions || showHeader ? (
+                <View className="flex-row flex-wrap items-center gap-2">
+                  {hasMultipleQuestions ? (
+                    <View
+                      className="rounded-full px-2 py-0.5"
+                      style={{
+                        backgroundColor: isDark
+                          ? "rgba(255, 255, 255, 0.10)"
+                          : "rgba(15, 23, 42, 0.07)",
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: isDark
+                          ? "rgba(255, 255, 255, 0.14)"
+                          : "rgba(15, 23, 42, 0.10)",
+                      }}
+                    >
+                      <Text
+                        textRole="caption"
+                        className="font-t3-semibold text-foreground-secondary tabular-nums"
+                      >
+                        {`${questionIndex + 1} / ${count}`}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {showHeader ? (
+                    <Text
+                      textRole="footnote"
+                      className="min-w-0 shrink font-t3-semibold text-foreground-secondary"
+                      style={proseDirectionStyle(question.header, setDirection)}
+                    >
+                      {headerText}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
               <QuestionText
                 markdown={question.question}
                 environmentId={props.environmentId}
@@ -260,54 +352,108 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                 setDirection={setDirection}
                 preserveSoftBreaks
               />
-              {question.header.trim() && question.header.trim() !== question.question.trim() ? (
-                <Text
-                  textRole="footnote"
-                  className="font-t3-medium text-foreground-secondary"
-                  style={proseDirectionStyle(question.header, setDirection)}
-                >
-                  {question.header}
-                </Text>
-              ) : null}
               {question.multiSelect ? (
                 <Text textRole="footnote" className="text-foreground-secondary">
                   <T>Select all that apply</T>
                 </Text>
               ) : null}
-              <ListSection>
-                {question.options.map((option, index) => {
-                  const optionValue = option.value ?? option.label.trim();
-                  const selected = isPendingUserInputOptionSelected(question, draft, optionValue);
-                  const description =
-                    option.description !== option.label ? option.description : undefined;
-                  return (
-                    <View
-                      key={optionValue}
-                      className={index > 0 ? "border-t border-border-subtle" : undefined}
-                    >
-                      <Pressable
-                        accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
-                        accessibilityState={{ checked: selected, disabled: responseDisabled }}
-                        disabled={responseDisabled}
-                        className={cn(
-                          "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
-                          responseDisabled && "opacity-45",
-                        )}
-                        onPress={() =>
-                          props.onSelectOption(
-                            props.pendingUserInput.requestId,
-                            question,
-                            optionValue,
-                          )
-                        }
-                      >
+              {question.options.length > 0 ? (
+                <View className="gap-2">
+                  {question.options.map((option) => {
+                    const optionValue = option.value ?? option.label.trim();
+                    const selected = isPendingUserInputOptionSelected(question, draft, optionValue);
+                    const parsedLabel = parseRecommendedOptionLabel(option.label);
+                    const description =
+                      option.description && option.description !== option.label
+                        ? option.description
+                        : undefined;
+                    const hasPreview = Boolean(option.preview);
+                    const cardSurfaceStyle = selected
+                      ? { borderCurve: "continuous" as const }
+                      : {
+                          borderCurve: "continuous" as const,
+                          backgroundColor: unselectedOptionFill,
+                          borderColor: unselectedOptionBorder,
+                        };
+                    const handleOptionPress = () => {
+                      if (responseDisabled) return;
+                      triggerSelectionHaptic();
+                      props.onSelectOption(props.pendingUserInput.requestId, question, optionValue);
+                    };
+                    const rowContent = (
+                      <>
+                        <View
+                          accessibilityElementsHidden
+                          importantForAccessibility="no-hide-descendants"
+                          className={cn(
+                            "size-[22px] shrink-0 items-center justify-center border-[1.5px]",
+                            question.multiSelect ? "rounded-[6px]" : "rounded-full",
+                            selected && "border-primary bg-primary",
+                            description && "mt-[1px]",
+                          )}
+                          style={
+                            selected
+                              ? question.multiSelect
+                                ? { borderCurve: "continuous" }
+                                : undefined
+                              : {
+                                  ...(question.multiSelect ? { borderCurve: "continuous" } : null),
+                                  borderColor: unselectedIndicatorBorder,
+                                  backgroundColor: unselectedIndicatorFill,
+                                }
+                          }
+                        >
+                          {selected ? (
+                            <SymbolView
+                              name="checkmark"
+                              size={12}
+                              tintColorClassName="accent-primary-foreground"
+                              type="monochrome"
+                              weight="bold"
+                            />
+                          ) : null}
+                        </View>
                         <View className="min-w-0 flex-1 gap-0.5">
-                          <Text
-                            textRole="body"
-                            style={proseDirectionStyle(option.label, setDirection)}
-                          >
-                            {option.label}
-                          </Text>
+                          {parsedLabel.recommended ? (
+                            <View
+                              className="flex-row flex-wrap items-center gap-x-2 gap-y-1"
+                              style={
+                                setDirection === "rtl"
+                                  ? { flexDirection: "row-reverse" }
+                                  : undefined
+                              }
+                            >
+                              <Text
+                                textRole="body"
+                                className="shrink font-t3-medium text-foreground"
+                                style={proseDirectionStyle(parsedLabel.label, setDirection)}
+                              >
+                                {parsedLabel.label}
+                              </Text>
+                              <View
+                                className="rounded-full bg-primary/15 px-2 py-0.5"
+                                style={{
+                                  borderWidth: StyleSheet.hairlineWidth,
+                                  borderColor: recommendedBadgeBorder,
+                                }}
+                              >
+                                <Text
+                                  textRole="micro"
+                                  className="font-t3-semibold text-primary-text"
+                                >
+                                  {gt`Recommended`}
+                                </Text>
+                              </View>
+                            </View>
+                          ) : (
+                            <Text
+                              textRole="body"
+                              className="font-t3-medium text-foreground"
+                              style={proseDirectionStyle(parsedLabel.label, setDirection)}
+                            >
+                              {parsedLabel.label}
+                            </Text>
+                          )}
                           {description ? (
                             <Text
                               textRole="footnote"
@@ -318,38 +464,75 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                             </Text>
                           ) : null}
                         </View>
-                        <View
-                          accessibilityElementsHidden
-                          importantForAccessibility="no-hide-descendants"
-                          className="size-6 items-center justify-center"
+                      </>
+                    );
+
+                    if (!hasPreview) {
+                      return (
+                        <Pressable
+                          key={optionValue}
+                          accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
+                          accessibilityState={{ checked: selected, disabled: responseDisabled }}
+                          disabled={responseDisabled}
+                          className={cn(
+                            "min-h-[52px] flex-row gap-3 rounded-[14px] border px-3.5 py-3 active:scale-[0.985] active:opacity-90",
+                            description ? "items-start" : "items-center",
+                            selected && "border-primary bg-primary/15",
+                            responseDisabled && "opacity-45",
+                          )}
+                          style={cardSurfaceStyle}
+                          onPress={handleOptionPress}
                         >
-                          {selected ? (
-                            <SymbolView
-                              name="checkmark"
-                              size={18}
-                              tintColorClassName="accent-primary-text"
-                              type="monochrome"
-                              weight="semibold"
+                          {rowContent}
+                        </Pressable>
+                      );
+                    }
+
+                    return (
+                      <View
+                        key={optionValue}
+                        className={cn(
+                          "overflow-hidden rounded-[14px] border",
+                          selected && "border-primary bg-primary/15",
+                          responseDisabled && "opacity-45",
+                        )}
+                        style={cardSurfaceStyle}
+                      >
+                        <Pressable
+                          accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
+                          accessibilityState={{ checked: selected, disabled: responseDisabled }}
+                          disabled={responseDisabled}
+                          className={cn(
+                            "min-h-[52px] flex-row gap-3 px-3.5 py-3 active:opacity-80",
+                            description ? "items-start" : "items-center",
+                          )}
+                          onPress={handleOptionPress}
+                        >
+                          {rowContent}
+                        </Pressable>
+                        {option.preview ? (
+                          <View
+                            className="px-3.5 pb-3 pt-2.5"
+                            style={{
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: questionDividerColor,
+                            }}
+                          >
+                            <QuestionText
+                              markdown={option.preview}
+                              environmentId={props.environmentId}
+                              threadId={props.threadId}
+                              workspaceRoot={props.workspaceRoot}
+                              setDirection={setDirection}
+                              preserveSoftBreaks
                             />
-                          ) : null}
-                        </View>
-                      </Pressable>
-                      {option.preview ? (
-                        <View className="px-4 pb-3">
-                          <QuestionText
-                            markdown={option.preview}
-                            environmentId={props.environmentId}
-                            threadId={props.threadId}
-                            workspaceRoot={props.workspaceRoot}
-                            setDirection={setDirection}
-                            preserveSoftBreaks
-                          />
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                })}
-              </ListSection>
+                          </View>
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
               {question.allowCustomAnswer !== false ? (
                 <QuestionAttachments
                   key={`${props.pendingUserInput.requestId}:${question.id}`}
@@ -414,9 +597,16 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           tuningGroup="containers"
           backdropChannel="wallpaper"
           cornerRadius={20}
-          blurRadius={16}
+          blurRadius={24}
           refraction={0.18}
-          className="max-h-full w-full shrink gap-2.5 border border-border p-4"
+          tintColor={cardTintColor}
+          rimColor={cardBorderColor}
+          fallbackColor={cardFallbackColor}
+          className="max-h-full w-full shrink gap-3 p-4"
+          style={{
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: cardBorderColor,
+          }}
         >
           {cardContent}
         </GlassSurface>

@@ -8,11 +8,13 @@ import { useNativePaste } from "../../lib/useNativePaste";
 import {
   convertPastedImagesToAttachments,
   type ComposerMediaSource,
+  type DraftComposerFileAttachment,
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
+import { KeyboardController } from "react-native-keyboard-controller";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
@@ -22,6 +24,7 @@ import { useMessages, useGT } from "gt-react-native";
 
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useServerConfigs } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -50,6 +53,12 @@ export function QuestionAttachments(props: {
 }) {
   const m = useMessages();
   const gt = useGT();
+  const isDark = useControlTheme().colorScheme === "dark";
+  const inputSurfaceStyle = {
+    borderCurve: "continuous" as const,
+    backgroundColor: isDark ? "rgba(255, 255, 255, 0.07)" : "rgba(255, 255, 255, 0.88)",
+    borderColor: isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)",
+  };
   const { selectedThread } = useThreadSelection();
   const navigation = useNavigation();
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -57,6 +66,8 @@ export function QuestionAttachments(props: {
   const configs = useServerConfigs();
   const drafts = useAtomValue(composerDraftsAtom);
   const focusedRef = useRef(false);
+  const restoreFocusAfterPreviewRef = useRef(false);
+  const restoreFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onInputFocusChange = props.onInputFocusChange;
   // The caller keys this component by request and question, so unmounting ends any open
   // picker's scope.
@@ -67,6 +78,10 @@ export function QuestionAttachments(props: {
     pickerScope.current = scope;
     return () => {
       scope.active = false;
+      if (restoreFocusTimerRef.current !== null) {
+        clearTimeout(restoreFocusTimerRef.current);
+        restoreFocusTimerRef.current = null;
+      }
     };
   }, []);
   // Unmounted inputs never emit onBlur; explicitly release keyboard ownership.
@@ -169,16 +184,47 @@ export function QuestionAttachments(props: {
       Dialog.alert(gt`Could not attach file`, errorDisplayMessage(error, m) ?? gt`Try again.`);
     }
   };
+  const clearRestoreFocusTimer = () => {
+    if (restoreFocusTimerRef.current !== null) {
+      clearTimeout(restoreFocusTimerRef.current);
+      restoreFocusTimerRef.current = null;
+    }
+  };
+  const openFilePreview = (source: FilePreviewSource) => {
+    clearRestoreFocusTimer();
+    if (previewFile === null && previewVideo === null) {
+      restoreFocusAfterPreviewRef.current = focusedRef.current;
+    }
+    void KeyboardController.dismiss();
+    inputRef.current?.blur();
+    setPreviewVideo(null);
+    setPreviewFile(source);
+  };
+  const openVideoPreview = (attachment: DraftComposerFileAttachment, sourceIdentifier: string) => {
+    clearRestoreFocusTimer();
+    if (previewFile === null && previewVideo === null) {
+      restoreFocusAfterPreviewRef.current = focusedRef.current;
+    }
+    void KeyboardController.dismiss();
+    inputRef.current?.blur();
+    setPreviewFile(null);
+    setPreviewVideo({ type: "local", attachment, sourceIdentifier });
+  };
+  const closePreview = () => {
+    setPreviewFile(null);
+    setPreviewVideo(null);
+    if (!restoreFocusAfterPreviewRef.current) return;
+    restoreFocusAfterPreviewRef.current = false;
+    clearRestoreFocusTimer();
+    restoreFocusTimerRef.current = setTimeout(() => {
+      restoreFocusTimerRef.current = null;
+      if (pickerScope.current.active && navigation.isFocused()) {
+        inputRef.current?.focus();
+      }
+    }, 100);
+  };
   return (
     <View className="gap-2">
-      {canAttach ? (
-        <ComposerAttachmentButton
-          disabled={props.disabled}
-          supportsFiles={capabilities.fileAttachments !== undefined}
-          onPickMedia={pick}
-          onPickFiles={() => pick("files")}
-        />
-      ) : null}
       <ComposerAttachmentStrip
         environmentId={environmentId}
         attachments={attachments}
@@ -189,10 +235,8 @@ export function QuestionAttachments(props: {
         onRemove={(id) => {
           if (!props.disabled) removeComposerDraftAttachment(key, id);
         }}
-        onPressPreview={setPreviewFile}
-        onPressVideo={(attachment, sourceIdentifier) =>
-          setPreviewVideo({ type: "local", attachment, sourceIdentifier })
-        }
+        onPressPreview={openFilePreview}
+        onPressVideo={openVideoPreview}
         onPressDocument={(attachment) =>
           navigation.navigate("ThreadAttachment", {
             environmentId: String(environmentId),
@@ -205,31 +249,44 @@ export function QuestionAttachments(props: {
           })
         }
       />
-      <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
-      <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
-      <TextInputWrapper onPaste={paste}>
-        <TextInput
-          ref={inputRef}
-          defaultValue={initialText}
-          multiline={props.question.initialAnswer !== undefined}
-          submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
-          editable={!props.disabled}
-          onChangeText={(text) => {
-            nativeText.current = text;
-            props.onChangeText(text);
-          }}
-          onFocus={() => {
-            focusedRef.current = true;
-            onInputFocusChange?.(true);
-          }}
-          onBlur={() => {
-            focusedRef.current = false;
-            onInputFocusChange?.(false);
-          }}
-          placeholder={gt`Or type a custom answer`}
-          className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
-        />
-      </TextInputWrapper>
+      <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
+      <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
+      <View className="flex-row items-center gap-2">
+        {canAttach ? (
+          <View className="shrink-0 rounded-full border" style={inputSurfaceStyle}>
+            <ComposerAttachmentButton
+              disabled={props.disabled}
+              supportsFiles={capabilities.fileAttachments !== undefined}
+              onPickMedia={pick}
+              onPickFiles={() => pick("files")}
+            />
+          </View>
+        ) : null}
+        <TextInputWrapper onPaste={paste} style={{ flex: 1, minWidth: 0 }}>
+          <TextInput
+            ref={inputRef}
+            defaultValue={initialText}
+            multiline={props.question.initialAnswer !== undefined}
+            submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
+            editable={!props.disabled}
+            onChangeText={(text) => {
+              nativeText.current = text;
+              props.onChangeText(text);
+            }}
+            onFocus={() => {
+              focusedRef.current = true;
+              onInputFocusChange?.(true);
+            }}
+            onBlur={() => {
+              focusedRef.current = false;
+              onInputFocusChange?.(false);
+            }}
+            placeholder={gt`Or type a custom answer`}
+            className="min-h-[46px] rounded-[14px] border px-3.5 py-2.5 font-sans text-base text-foreground"
+            style={inputSurfaceStyle}
+          />
+        </TextInputWrapper>
+      </View>
     </View>
   );
 }
