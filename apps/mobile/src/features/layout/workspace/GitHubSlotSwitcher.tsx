@@ -1,10 +1,12 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
+import { mobilePreferencesAtom } from "../../../state/preferences";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { NAVIGATION_TAB_LABELS, type SharedSlotTab } from "./navigation-tab-order";
-import { useHiddenNavigationTabs } from "./navigation-tabs";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
 const SWITCHER_ITEMS: ReadonlyArray<{
@@ -27,7 +29,10 @@ export function GitHubSlotSwitcher(props: {
   const gt = useGT();
   const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
-  const hidden = useHiddenNavigationTabs();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const hidden = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.hiddenNavigationTabs ?? [])
+    : [];
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const primaryColor = themeVariables?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
