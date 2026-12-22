@@ -3537,6 +3537,11 @@ export const layer: Layer.Layer<
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
       return runExecution.startRootRun({
+        suggestNextPrompt: providerSessions.suggestNextPrompt(
+          projection.thread.id,
+          run.id,
+          checkpointScope.cwd,
+        ),
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
