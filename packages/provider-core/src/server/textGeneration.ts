@@ -122,6 +122,12 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface ProviderTextGeneration {
+  readonly generatePromptSuggestion?: (input: {
+    readonly cwd: string;
+    readonly modelSelection: ModelSelection;
+    readonly prompt: string;
+  }) => Effect.Effect<{ readonly suggestion: string }, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

@@ -1,6 +1,6 @@
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import { decodeJsonReply, fromRunner } from "./textGenerationOperations.ts";
 
@@ -38,4 +38,29 @@ describe("generateTranscriptionPostProcessing", () => {
       "Clean up the transcript.",
     );
   });
+});
+
+describe("generatePromptSuggestion", () => {
+  it.effect.each([true, false])(
+    "preserves an empty suggestion with schema enforcement %s",
+    (enforcesOutputSchema) =>
+      Effect.gen(function* () {
+        let prompt = "";
+        const generator = fromRunner(
+          "test",
+          (request) => {
+            prompt = request.prompt;
+            return decodeJsonReply(request, "test", '{"suggestion":""}');
+          },
+          { enforcesOutputSchema },
+        );
+        const result = yield* generator.generatePromptSuggestion({
+          cwd: "/",
+          modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "test" },
+          prompt: "Predict a follow-up.",
+        });
+        expect(result.suggestion).toBe("");
+        expect(prompt.includes('"suggestion"')).toBe(!enforcesOutputSchema);
+      }),
+  );
 });

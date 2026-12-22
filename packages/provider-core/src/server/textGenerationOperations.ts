@@ -20,6 +20,7 @@ import {
   sanitizeThreadTitle,
 } from "./textGenerationUtils.ts";
 
+export const PromptSuggestionOutput = Schema.Struct({ suggestion: Schema.String });
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
 // Only for runners that decode JSON from plain text: with an enforced schema, also asking for
@@ -126,7 +127,7 @@ export function fromRunner(
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
   },
-): ProviderTextGeneration {
+): Required<ProviderTextGeneration> {
   const run: Runner = options?.timesResponse
     ? runner
     : (request) => runner(request).pipe(timeoutResponse(request));
@@ -219,6 +220,19 @@ export function fromRunner(
     };
   });
 
+  const generatePromptSuggestion: NonNullable<ProviderTextGeneration["generatePromptSuggestion"]> =
+    Effect.fn(`${name}.generatePromptSuggestion`)(function* (input) {
+      return yield* run({
+        operation: "generatePromptSuggestion",
+        cwd: input.cwd,
+        prompt: options?.enforcesOutputSchema
+          ? input.prompt
+          : `${input.prompt}\n\nReturn only a JSON object with a single "suggestion" string. Use an empty string when there is no clear follow-up. This format overrides any output-format instructions above.`,
+        outputSchema: PromptSuggestionOutput,
+        modelSelection: input.modelSelection,
+      });
+    });
+
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn(`${name}.generateTranscriptionPostProcessing`)(function* (input) {
       return yield* run({
@@ -250,6 +264,7 @@ export function fromRunner(
     generateBranchName,
     generateThreadTitle,
     generateReviewGuide,
+    generatePromptSuggestion,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;
 }

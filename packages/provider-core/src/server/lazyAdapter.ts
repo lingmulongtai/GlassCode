@@ -210,6 +210,18 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
       );
 
     return {
+      generatePromptSuggestion: (input) =>
+        Effect.flatMap(
+          resolve("generatePromptSuggestion"),
+          (service) =>
+            service.generatePromptSuggestion?.(input) ??
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generatePromptSuggestion",
+                detail: `${options.driver} cannot generate prompt suggestions.`,
+              }),
+            ),
+        ),
       generateTranscriptionPostProcessing: (input) =>
         Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
           service.generateTranscriptionPostProcessing(input),
