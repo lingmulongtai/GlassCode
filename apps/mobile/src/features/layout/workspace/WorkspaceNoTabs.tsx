@@ -8,7 +8,7 @@ export function WorkspaceNoTabs() {
   const gt = useGT();
   const navigation = useNavigation();
   return (
-    <View className="flex-1 items-center justify-center android:bg-transparent ios:bg-screen">
+    <View className="flex-1 items-center justify-center android:bg-transparent ios:bg-transparent">
       <EmptyState
         title={gt`All sections are hidden`}
         detail={gt`Show a section to add it back to navigation.`}

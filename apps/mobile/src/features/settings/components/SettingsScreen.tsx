@@ -74,7 +74,10 @@ export function SettingsScreen(
   );
 
   const detailMaxWidth =
-    Platform.OS === "android" && layout.usesSplitView && !inSidebar && !props.workspaceRoot
+    (Platform.OS === "android" || Platform.OS === "ios") &&
+    layout.usesSplitView &&
+    !inSidebar &&
+    !props.workspaceRoot
       ? 760
       : null;
 

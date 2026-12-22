@@ -258,8 +258,6 @@ function HomeTopContentSpacer(props: { readonly extraTop?: number }) {
 }
 
 function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
-  const primaryColumn = use(NativePrimaryColumnContext);
-  const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
   if (Platform.OS !== "ios") {
     return (
       <ScrollView
@@ -272,10 +270,7 @@ function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
   // Register the scroll view explicitly; layout and header siblings hide it from UIKit.
   return (
     <ScrollViewMarker style={{ flex: 1 }}>
-      <ScrollView
-        {...props}
-        className={cn(props.className, sidebarSurface ? "bg-drawer" : "bg-transparent")}
-      />
+      <ScrollView {...props} className={cn(props.className, "bg-transparent")} />
     </ScrollViewMarker>
   );
 }
@@ -297,11 +292,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const [scrollAnchor] = useState(createListScrollAnchor);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
-  const contentBackground = sidebarSurface ? "bg-drawer" : "bg-transparent";
-  const containerClassName = cn(
-    "flex-1",
-    Platform.OS === "android" ? "bg-transparent" : contentBackground,
-  );
+  const containerClassName = "flex-1 bg-transparent";
   const glassHeaderTopInset = useGlassHeaderTopInset();
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlightRef = useRef(false);
@@ -1137,10 +1128,7 @@ export function HomeScreen(props: HomeScreenProps) {
               refreshControl={!emptyState.loading ? refreshControl : undefined}
             >
               <View
-                className={cn(
-                  "flex-1 items-center justify-center px-8",
-                  Platform.OS !== "android" && contentBackground,
-                )}
+                className="flex-1 items-center justify-center px-8"
                 style={{
                   paddingBottom:
                     Platform.OS === "ios"
@@ -1308,10 +1296,7 @@ export function HomeScreen(props: HomeScreenProps) {
   return (
     <View className={containerClassName}>
       <ScreenContent surface="screen">
-        <View
-          ref={bindContainer}
-          className={cn("flex-1", Platform.OS !== "android" && contentBackground)}
-        >
+        <View ref={bindContainer} className="flex-1 bg-transparent">
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
             <GestureDetector gesture={homeScrollGesture}>
               <AnimatedLegendList

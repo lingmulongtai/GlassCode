@@ -9,6 +9,8 @@ import {
   useNavigationTabOrder,
   useHiddenNavigationTabs,
 } from "./navigation-tabs";
+import { useDeviceType } from "../../../native/native-layout-metrics";
+import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
@@ -61,11 +63,17 @@ export function WorkspaceTabToolbarButtons() {
 }
 
 export function useSectionHeaderCompose() {
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const deviceType = useDeviceType();
   const sidebarTabs = useSidebarWorkspaceTabs();
   const floatingTabs = useFloatingWorkspaceTabs();
   const compose = useWorkspaceCompose();
   const activeNewTask = useActiveNewTask();
-  return compose !== null && sidebarTabs !== "picker" && !floatingTabs && activeNewTask === null
+  return compose !== null &&
+    sidebarTabs !== "picker" &&
+    !(deviceType === "pad" && layout.usesSplitView) &&
+    !floatingTabs &&
+    activeNewTask === null
     ? compose
     : null;
 }

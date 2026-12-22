@@ -50,17 +50,11 @@ export function getThreadListRowAppearance(
 ) {
   const screenColor = theme["--color-screen"];
   const isDark = screenColor.startsWith("#0") || screenColor.startsWith("#1");
-  const selectedBackgroundColor = theme["--color-thread-selected"];
-  const style: ViewStyle = sidebarPane
-    ? {
-        backgroundColor: selected ? selectedBackgroundColor : theme["--color-drawer"],
-        borderRadius: THREAD_LIST_SIDEBAR_ROW_STYLE.borderRadius,
-      }
-    : {
-        backgroundColor: "transparent",
-        borderRadius: THREAD_LIST_SIDEBAR_ROW_STYLE.borderRadius,
-        borderWidth: 0,
-      };
+  const style: ViewStyle = {
+    backgroundColor: "transparent",
+    borderRadius: THREAD_LIST_SIDEBAR_ROW_STYLE.borderRadius,
+    borderWidth: 0,
+  };
   const swipeContainerStyle: ViewStyle = THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE;
 
   return {
@@ -68,29 +62,15 @@ export function getThreadListRowAppearance(
     className: undefined,
     interactionClassName: sidebarPane ? "bg-thread-hover" : "bg-row-hover",
     interactionOpacity: selected ? 0 : 1,
-    foregroundClassName: sidebarPane ? "text-drawer-foreground" : "text-foreground",
-    mutedForegroundClassName: sidebarPane
-      ? "text-drawer-foreground-muted"
-      : "text-foreground-muted",
-    tertiaryForegroundClassName: sidebarPane
-      ? "text-drawer-foreground-muted"
-      : "text-foreground-tertiary",
-    mutedIconTintClassName: sidebarPane
-      ? "accent-drawer-foreground-muted"
-      : "accent-foreground-muted",
-    tertiaryIconTintClassName: sidebarPane
-      ? "accent-drawer-foreground-muted"
-      : "accent-foreground-tertiary",
+    foregroundClassName: "text-foreground",
+    mutedForegroundClassName: "text-foreground-muted",
+    tertiaryForegroundClassName: "text-foreground-tertiary",
+    mutedIconTintClassName: "accent-foreground-muted",
+    tertiaryIconTintClassName: "accent-foreground-tertiary",
     style,
     cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_SIDEBAR_ROW_STYLE } : style,
     swipeContainerStyle,
-    swipeBackgroundColor: sidebarPane ? theme["--color-drawer"] : "transparent",
-    providerIconSurfaceColor: sidebarPane
-      ? selected
-        ? selectedBackgroundColor
-        : theme["--color-drawer"]
-      : isDark
-        ? "#101b33"
-        : "#f2f5fb",
+    swipeBackgroundColor: "transparent",
+    providerIconSurfaceColor: isDark ? "#101b33" : "#f2f5fb",
   };
 }

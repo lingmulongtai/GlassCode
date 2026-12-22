@@ -148,7 +148,7 @@ export const PullRequestListRow = memo(
     const { item } = props;
     const { themeAppearance } = useAppearancePreferences();
     const isDark = themeAppearance === "dark";
-    const androidGlassCard = Platform.OS === "android" || (Platform.OS === "ios" && !props.sidebar);
+    const androidGlassCard = Platform.OS === "android" || Platform.OS === "ios";
     const foreground = props.selected
       ? selectedThreadRowColors.foregroundClassName
       : props.sidebar && !androidGlassCard
