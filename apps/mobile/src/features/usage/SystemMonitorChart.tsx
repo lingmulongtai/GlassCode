@@ -1,3 +1,4 @@
+import { useLocale } from "gt-react-native";
 import {
   memo,
   useCallback,
@@ -17,9 +18,19 @@ import {
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { runOnJS } from "react-native-reanimated";
-import Svg, { Defs, G, Line, LinearGradient, Path, Stop } from "react-native-svg";
+import Svg, { Defs, G, Line, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
+import { AppText as Text } from "../../components/ui/AppText";
+import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import {
+  clampScrubPillLeft,
+  evaluateMonotoneSegmentsYAtX,
+  findNearestSampleAtTime,
+  formatScrubReadoutTimestamp,
+  formatSystemMonitorSeriesValue,
+} from "./system-monitor-scrub";
 import {
   buildMonotoneSeriesPaths,
   computeAnchoredVerticalGridX,
@@ -40,6 +51,12 @@ import {
 
 const LIVE_GRID_LEFT_BUFFER_MS = 4_000;
 const SCALE_TRANSITION_MS = 250;
+const SCRUB_PILL_MARGIN = 8;
+const SCRUB_PILL_MIN_CHART_HEIGHT = 72;
+
+function triggerSelectionHaptic(): void {
+  void import("expo-haptics").then((haptics) => haptics.selectionAsync()).catch(() => {});
+}
 
 function createPanGesture() {
   return Gesture.Pan();
@@ -322,6 +339,9 @@ export interface SystemMonitorChartSeries {
   /** Optional custom value bounds for secondary axes (e.g., temperature overlay on History). */
   readonly minValue?: number;
   readonly maxValue?: number;
+  /** Optional label and formatter used inside the floating scrub readout pill. */
+  readonly label?: string;
+  readonly formatValue?: (value: number) => string;
 }
 
 export interface SystemMonitorChartProps {
@@ -354,6 +374,10 @@ export interface SystemMonitorChartProps {
   readonly cursorTimeMs?: number | null;
   readonly cursorColor?: string;
   readonly onScrubTimeChange?: (timeMs: number | null, active: boolean) => void;
+  /** Optional timestamp formatter for the floating scrub readout pill. */
+  readonly formatScrubTimestamp?: (timeMs: number) => string;
+  /** Render the clamped floating scrub readout pill when scrubbing tall charts (default true). */
+  readonly showScrubReadout?: boolean;
   readonly accessibilityLabel?: string;
   readonly className?: string;
 }
@@ -379,13 +403,19 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
   cursorTimeMs = null,
   cursorColor = "rgba(255,255,255,0.55)",
   onScrubTimeChange,
+  formatScrubTimestamp,
+  showScrubReadout = true,
   accessibilityLabel,
   className,
 }: SystemMonitorChartProps) {
   const rawId = useId();
   const idPrefix = useMemo(() => `smc_${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`, [rawId]);
+  const locale = useLocale();
+  const { colorScheme } = useControlTheme();
+  const isDark = colorScheme === "dark";
   const reduceMotion = useReduceMotionEnabled();
   const [width, setWidth] = useState(0);
+  const [pillWidth, setPillWidth] = useState(0);
 
   // Smooth bottom-anchored scaleY transition using the native driver; applied in useLayoutEffect
   // so scaleY is set synchronously before paint and the newly committed path never flashes.
@@ -716,9 +746,101 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
     return ratio * width;
   }, [cursorTimeMs, effectiveEndMs, safeWindowMs, scrubWindowEndMs, width]);
 
+  const scrubOverlay = useMemo(() => {
+    if (cursorX === null || cursorTimeMs === null || width <= 0 || pxPerMs <= 0) return null;
+    const origin = isLiveClock ? svgOriginMs : effectiveEndMs - safeWindowMs;
+    const targetSvgX = (cursorTimeMs - origin) * pxPerMs;
+    const dots: Array<{
+      readonly id: string;
+      readonly color: string;
+      readonly x: number;
+      readonly y: number;
+    }> = [];
+    const entries: Array<{
+      readonly id: string;
+      readonly color: string;
+      readonly dashed: boolean;
+      readonly label?: string | undefined;
+      readonly valueText: string;
+      readonly sampleIndex: number;
+      readonly sampleTimeMs: number;
+    }> = [];
+
+    for (const s of builtSeries) {
+      const y = evaluateMonotoneSegmentsYAtX(s.segments, targetSvgX);
+      if (y !== null) {
+        dots.push({ id: s.id, color: s.color, x: cursorX, y });
+      }
+      const nearest = findNearestSampleAtTime(s.samples, cursorTimeMs);
+      if (nearest !== null) {
+        entries.push({
+          id: s.id,
+          color: s.color,
+          dashed: Boolean(s.dashed),
+          label: s.label,
+          valueText: formatSystemMonitorSeriesValue({
+            id: s.id,
+            value: nearest.sample.value,
+            maxValue: s.maxValue ?? maxValue,
+            formatValue: s.formatValue,
+          }),
+          sampleIndex: nearest.index,
+          sampleTimeMs: nearest.sample.t,
+        });
+      }
+    }
+
+    const primary = entries[0] ?? null;
+    const displayTimeMs = primary?.sampleTimeMs ?? cursorTimeMs;
+    const timestampText = formatScrubTimestamp
+      ? formatScrubTimestamp(displayTimeMs)
+      : formatScrubReadoutTimestamp(displayTimeMs, safeWindowMs, locale);
+
+    return {
+      dots,
+      entries,
+      sampleKey: primary ? `${primary.sampleIndex}:${primary.sampleTimeMs}` : null,
+      timestampText,
+    };
+  }, [
+    builtSeries,
+    cursorTimeMs,
+    cursorX,
+    effectiveEndMs,
+    formatScrubTimestamp,
+    isLiveClock,
+    locale,
+    maxValue,
+    pxPerMs,
+    safeWindowMs,
+    svgOriginMs,
+    width,
+  ]);
+
+  const lastScrubSampleKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fires one selection haptic when the actively scrubbed sample index changes
+  useEffect(() => {
+    const nextKey = scrubOverlay?.sampleKey ?? null;
+    if (cursorTimeMs === null || nextKey === null || scrubWindowEndMs === null) {
+      lastScrubSampleKeyRef.current = null;
+      return;
+    }
+    if (lastScrubSampleKeyRef.current !== nextKey) {
+      lastScrubSampleKeyRef.current = nextKey;
+      triggerSelectionHaptic();
+    }
+  }, [cursorTimeMs, scrubOverlay?.sampleKey, scrubWindowEndMs]);
+
   const handleLayout = (event: LayoutChangeEvent) => {
     const nextWidth = event.nativeEvent.layout.width;
     if (Math.abs(nextWidth - width) > 0.5) setWidth(nextWidth);
+  };
+
+  const handlePillLayout = (event: LayoutChangeEvent) => {
+    const nextWidth = event.nativeEvent.layout.width;
+    if (nextWidth > 0 && Math.abs(nextWidth - pillWidth) > 0.5) {
+      setPillWidth(nextWidth);
+    }
   };
 
   const renderSeriesSvgContent = (defaultFillOpacity: number) => (
@@ -865,18 +987,125 @@ export const SystemMonitorChart = memo(function SystemMonitorChart({
         )
       ) : null}
 
-      {cursorX !== null ? (
+      {cursorX !== null && width > 0 ? (
+        <View pointerEvents="none" style={{ position: "absolute", inset: 0 }}>
+          <Svg width={width} height={height}>
+            <Line
+              x1={cursorX}
+              y1={0}
+              x2={cursorX}
+              y2={height}
+              stroke={cursorColor}
+              strokeWidth={1.25}
+              strokeDasharray="3 3"
+              strokeLinecap="round"
+            />
+            {scrubOverlay?.dots.map((dot) => {
+              const clampedY = Math.min(height - 5.5, Math.max(5.5, dot.y));
+              return (
+                <G key={`dot-${dot.id}`}>
+                  <Rect
+                    x={dot.x - 7.5}
+                    y={clampedY - 7.5}
+                    width={15}
+                    height={15}
+                    rx={7.5}
+                    ry={7.5}
+                    fill={dot.color}
+                    fillOpacity={isDark ? 0.24 : 0.18}
+                  />
+                  <Rect
+                    x={dot.x - 4.5}
+                    y={clampedY - 4.5}
+                    width={9}
+                    height={9}
+                    rx={4.5}
+                    ry={4.5}
+                    fill={dot.color}
+                    stroke="#FFFFFF"
+                    strokeWidth={2}
+                  />
+                </G>
+              );
+            })}
+          </Svg>
+        </View>
+      ) : null}
+
+      {cursorX !== null &&
+      width > 0 &&
+      showScrubReadout &&
+      height >= SCRUB_PILL_MIN_CHART_HEIGHT &&
+      scrubOverlay &&
+      (scrubOverlay.timestampText.length > 0 || scrubOverlay.entries.length > 0) ? (
         <View
           pointerEvents="none"
+          onLayout={handlePillLayout}
           style={{
             position: "absolute",
-            left: cursorX - 0.75,
-            top: 0,
-            bottom: 0,
-            width: 1.5,
-            backgroundColor: cursorColor,
+            top: SCRUB_PILL_MARGIN,
+            left: clampScrubPillLeft(
+              cursorX,
+              pillWidth > 0 ? pillWidth : Math.min(Math.max(0, width - SCRUB_PILL_MARGIN * 2), 148),
+              width,
+              SCRUB_PILL_MARGIN,
+            ),
+            maxWidth: Math.max(0, width - SCRUB_PILL_MARGIN * 2),
           }}
-        />
+        >
+          <GlassSurface
+            cornerRadius={12}
+            blurRadius={16}
+            refraction={0.14}
+            tintColor={isDark ? "rgba(12, 17, 29, 0.80)" : "rgba(255, 255, 255, 0.86)"}
+            fallbackColor={isDark ? "rgba(12, 17, 29, 0.90)" : "rgba(255, 255, 255, 0.94)"}
+            rimColor={isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.14)"}
+            className="flex-row items-center gap-2 px-2.5 py-1"
+          >
+            {scrubOverlay.timestampText ? (
+              <Text
+                className="shrink-0 text-[11px] font-t3-medium tabular-nums text-foreground-muted"
+                style={{ fontVariant: ["tabular-nums"] }}
+                numberOfLines={1}
+              >
+                {scrubOverlay.timestampText}
+              </Text>
+            ) : null}
+            {scrubOverlay.timestampText && scrubOverlay.entries.length > 0 ? (
+              <View
+                style={{
+                  width: 1,
+                  height: 11,
+                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.14)",
+                }}
+              />
+            ) : null}
+            {scrubOverlay.entries.map((entry) => (
+              <View key={`readout-${entry.id}`} className="flex-row items-center gap-1">
+                <View
+                  style={{
+                    width: entry.dashed ? 9 : 6,
+                    height: entry.dashed ? 2.5 : 6,
+                    borderRadius: 999,
+                    backgroundColor: entry.color,
+                  }}
+                />
+                {entry.label ? (
+                  <Text className="text-[11px] text-foreground-muted" numberOfLines={1}>
+                    {entry.label}
+                  </Text>
+                ) : null}
+                <Text
+                  className="text-[11px] font-t3-semibold tabular-nums text-foreground"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                  numberOfLines={1}
+                >
+                  {entry.valueText}
+                </Text>
+              </View>
+            ))}
+          </GlassSurface>
+        </View>
       ) : null}
     </View>
   );

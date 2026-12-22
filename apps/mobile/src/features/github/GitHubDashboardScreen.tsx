@@ -551,7 +551,13 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           />
         );
       case "COMMITS":
-        return <GitHubCommitsCard contributions={data.contributions} compact={compactCommits} />;
+        return (
+          <GitHubCommitsCard
+            contributions={data.contributions}
+            calendar={calendar}
+            compact={compactCommits}
+          />
+        );
       case "CALENDAR":
         return (
           <GitHubCalendarCard
@@ -577,7 +583,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
           />
         );
       case "ACTIVITY":
-        return <GitHubActivityCard contributions={data.contributions} />;
+        return <GitHubActivityCard contributions={data.contributions} calendar={calendar} />;
       case "STATS":
         return <GitHubStatsCard calendar={calendar} contributions={data.contributions} />;
       case "ACHIEVEMENTS":
@@ -820,7 +826,11 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                         {repo.stars > 0 ? (
                           <View className="flex-row items-center gap-1">
                             <SymbolView name="star.fill" size={12} tintColor={ink} />
-                            <Text textRole="caption" className="font-t3-medium text-foreground">
+                            <Text
+                              textRole="caption"
+                              className="font-t3-medium text-foreground"
+                              style={{ fontVariant: ["tabular-nums"] }}
+                            >
                               {repo.stars.toLocaleString()}
                             </Text>
                           </View>
@@ -828,7 +838,11 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
                         {counts?.commits !== null &&
                         counts?.commits !== undefined &&
                         counts.commits > 0 ? (
-                          <Text textRole="caption" className="font-t3-medium text-foreground">
+                          <Text
+                            textRole="caption"
+                            className="font-t3-medium text-foreground"
+                            style={{ fontVariant: ["tabular-nums"] }}
+                          >
                             {gt`${{ count: counts.commits.toLocaleString() }} commits`}
                           </Text>
                         ) : null}
@@ -900,7 +914,11 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
             <Text textRole="footnote" className="font-t3-medium text-foreground">
               {gt`Select repositories to pin on your dashboard.`}
             </Text>
-            <Text textRole="footnote" className="font-t3-semibold text-foreground">
+            <Text
+              textRole="footnote"
+              className="font-t3-semibold text-foreground"
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
               {pinnedIds.length} / 40
             </Text>
           </View>

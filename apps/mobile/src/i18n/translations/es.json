@@ -1143,10 +1143,74 @@
       }
     ]
   ],
+  "d2b371409806dbca": [
+    [
+      "arrow"
+    ],
+    " ",
+    [
+      "delta"
+    ],
+    " vs. 7d ant."
+  ],
+  "56e7b8c43a88dccb": [
+    [
+      "arrow"
+    ],
+    " ",
+    [
+      "delta"
+    ],
+    " vs. 30d ant."
+  ],
+  "01b019adf52ede4c": "Actividad mensual",
+  "96113a5f45e79804": [
+    "Pico: ",
+    [
+      "count"
+    ]
+  ],
+  "4c9d78014577bf5c": [
+    [
+      "month"
+    ],
+    ": ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " contribución"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " contribuciones"
+        ]
+      }
+    ]
+  ],
+  "28d16dab7afc30c8": "Pico",
   "449d7c48b8113f6a": "Today",
   "67a3ce4fde4e03a4": "This week",
   "ce9fc6f6047d41ab": "This month",
   "d786ef7a84eebd05": "This year",
+  "5aaec82e1be488f1": [
+    [
+      "count"
+    ],
+    " en 30d"
+  ],
+  "ef5119a810d12d96": [
+    [
+      "avg"
+    ],
+    "/día prom."
+  ],
   "408c4ecef68c639d": "All commits",
   "6e7bc02530c018dc": "Public commits",
   "92c0ca03d3416b0f": "Contribution calendar",
@@ -1167,6 +1231,26 @@
       "count"
     ],
     " contributions"
+  ],
+  "bc3720ca207356c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " contribución"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " contribuciones"
+        ]
+      }
+    ]
   ],
   "09cdd20ef79e5ff3": "Less",
   "cbc8c349c33c0b8b": "More",

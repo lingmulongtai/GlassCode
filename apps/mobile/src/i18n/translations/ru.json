@@ -1327,10 +1327,75 @@
       }
     ]
   ],
+  "d2b371409806dbca": [
+    [
+      "arrow"
+    ],
+    " ",
+    [
+      "delta"
+    ],
+    " к пред. 7д"
+  ],
+  "56e7b8c43a88dccb": [
+    [
+      "arrow"
+    ],
+    " ",
+    [
+      "delta"
+    ],
+    " к пред. 30д"
+  ],
+  "01b019adf52ede4c": "Активность по месяцам",
+  "96113a5f45e79804": [
+    "Пик: ",
+    [
+      "count"
+    ]
+  ],
+  "4c9d78014577bf5c": [
+    [
+      "month"
+    ],
+    ": ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " вклад"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " вкладов"
+        ]
+      }
+    ]
+  ],
+  "28d16dab7afc30c8": "Пик",
   "449d7c48b8113f6a": "Today",
   "67a3ce4fde4e03a4": "This week",
   "ce9fc6f6047d41ab": "This month",
   "d786ef7a84eebd05": "This year",
+  "5aaec82e1be488f1": [
+    [
+      "count"
+    ],
+    " за 30д"
+  ],
+  "ef5119a810d12d96": [
+    "в ср. ",
+    [
+      "avg"
+    ],
+    "/день"
+  ],
   "408c4ecef68c639d": "All commits",
   "6e7bc02530c018dc": "Public commits",
   "92c0ca03d3416b0f": "Contribution calendar",
@@ -1351,6 +1416,26 @@
       "count"
     ],
     " contributions"
+  ],
+  "bc3720ca207356c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " вклад"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " вкладов"
+        ]
+      }
+    ]
   ],
   "09cdd20ef79e5ff3": "Less",
   "cbc8c349c33c0b8b": "More",

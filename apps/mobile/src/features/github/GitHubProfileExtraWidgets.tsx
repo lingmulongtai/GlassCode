@@ -17,6 +17,12 @@ import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { hexWithAlpha, readableTechAccent, resolveGitHubTechStyle } from "./githubTechCatalog";
 import { computeCalendarStats } from "./githubDashboardModel";
+import { computeContributionPace, selectPrimaryPaceDelta } from "./githubDashboardMetrics";
+import {
+  GitHubHeroAccentBackdrop,
+  GitHubMonthlyActivityChart,
+  GitHubPaceDeltaPill,
+} from "./GitHubContributionWidgets";
 
 const WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const BADGE_LABELS: Readonly<Record<string, string>> = {
@@ -53,7 +59,8 @@ export function GitHubStatsCard({
   const { themeAppearance } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const stats = useMemo(() => computeCalendarStats(calendar), [calendar]);
-  const maxMonthly = stats?.monthly.reduce((peak, item) => Math.max(peak, item.count), 0) ?? 0;
+  const pace = useMemo(() => computeContributionPace(calendar), [calendar]);
+  const primaryDelta = useMemo(() => selectPrimaryPaceDelta(pace), [pace]);
 
   return (
     <GlassSurface
@@ -62,12 +69,16 @@ export function GitHubStatsCard({
       cornerRadius={24}
       className="gap-3.5 p-4"
     >
-      <View className="flex-row items-baseline justify-between gap-2">
+      <View className="flex-row flex-wrap items-baseline justify-between gap-2">
         <Text textRole="headline" className="font-t3-semibold text-foreground">
           {gt`Year in review`}
         </Text>
         {contributions?.yearCommits !== null && contributions?.yearCommits !== undefined ? (
-          <Text textRole="footnote" className="font-t3-medium text-foreground">
+          <Text
+            textRole="footnote"
+            className="font-t3-medium text-foreground-muted"
+            style={{ fontVariant: ["tabular-nums"] }}
+          >
             {gt`${{ count: contributions.yearCommits.toLocaleString() }} commits YTD`}
           </Text>
         ) : null}
@@ -76,22 +87,51 @@ export function GitHubStatsCard({
       {stats ? (
         <>
           <View className="flex-row flex-wrap" style={{ marginHorizontal: -4, rowGap: 8 }}>
-            <View className="w-1/2 px-1">
-              <GlassSurface cornerRadius={16} className="gap-0.5 p-3">
-                <Text
-                  textRole="title"
-                  className="font-t3-semibold text-foreground"
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {stats.total.toLocaleString()}
-                </Text>
-                <Text textRole="caption" className="font-t3-medium text-foreground">
-                  {gt`365-day total`}
-                </Text>
+            <View className="w-full px-1">
+              <GlassSurface
+                cornerRadius={18}
+                className="overflow-hidden px-3.5 py-3"
+                style={{
+                  borderWidth: 1,
+                  borderColor: isDark ? "rgba(96, 165, 250, 0.42)" : "rgba(37, 99, 235, 0.28)",
+                }}
+              >
+                <GitHubHeroAccentBackdrop isDark={isDark} cornerRadius={18} />
+                <View className="flex-row flex-wrap items-end justify-between gap-2">
+                  <View className="gap-0.5">
+                    <Text
+                      textRole="caption"
+                      className="font-t3-semibold"
+                      style={{ color: isDark ? "#93C5FD" : "#1D4ED8" }}
+                    >
+                      {gt`365-day total`}
+                    </Text>
+                    <Text
+                      className="font-t3-semibold text-foreground"
+                      style={{
+                        fontSize: 28,
+                        lineHeight: 32,
+                        fontVariant: ["tabular-nums"],
+                      }}
+                    >
+                      {stats.total.toLocaleString()}
+                    </Text>
+                  </View>
+                  {primaryDelta ? (
+                    <GitHubPaceDeltaPill delta={primaryDelta} isDark={isDark} />
+                  ) : null}
+                </View>
               </GlassSurface>
             </View>
             <View className="w-1/2 px-1">
-              <GlassSurface cornerRadius={16} className="gap-0.5 p-3">
+              <GlassSurface
+                cornerRadius={16}
+                className="gap-0.5 p-3"
+                style={{
+                  borderWidth: 1,
+                  borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
+                }}
+              >
                 <Text
                   textRole="title"
                   className="font-t3-semibold text-foreground"
@@ -99,13 +139,20 @@ export function GitHubStatsCard({
                 >
                   {stats.activeDays.toLocaleString()} / {stats.days.toLocaleString()}
                 </Text>
-                <Text textRole="caption" className="font-t3-medium text-foreground">
+                <Text textRole="caption" className="font-t3-medium text-foreground-muted">
                   {gt`Active days`}
                 </Text>
               </GlassSurface>
             </View>
             <View className="w-1/2 px-1">
-              <GlassSurface cornerRadius={16} className="gap-0.5 p-3">
+              <GlassSurface
+                cornerRadius={16}
+                className="gap-0.5 p-3"
+                style={{
+                  borderWidth: 1,
+                  borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
+                }}
+              >
                 <Text
                   textRole="title"
                   className="font-t3-semibold text-foreground"
@@ -113,13 +160,32 @@ export function GitHubStatsCard({
                 >
                   {gt`${{ days: stats.currentStreak.toLocaleString() }}d`}
                 </Text>
-                <Text textRole="caption" className="font-t3-medium text-foreground">
+                <Text
+                  textRole="caption"
+                  numberOfLines={1}
+                  className="font-t3-medium text-foreground-muted"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
                   {gt`Current streak (best ${{ best: stats.longestStreak.toLocaleString() }}d)`}
                 </Text>
               </GlassSurface>
             </View>
-            <View className="w-1/2 px-1">
-              <GlassSurface cornerRadius={16} className="gap-0.5 p-3">
+            <View className="w-full px-1">
+              <GlassSurface
+                cornerRadius={16}
+                className="flex-row items-baseline justify-between gap-2 px-3.5 py-2.5"
+                style={{
+                  borderWidth: 1,
+                  borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
+                }}
+              >
+                <Text
+                  textRole="caption"
+                  numberOfLines={1}
+                  className="min-w-0 flex-1 font-t3-medium text-foreground-muted"
+                >
+                  {stats.bestDay ? gt`Best day (${{ date: stats.bestDay.date }})` : gt`Best day`}
+                </Text>
                 <Text
                   textRole="title"
                   className="font-t3-semibold text-foreground"
@@ -127,21 +193,16 @@ export function GitHubStatsCard({
                 >
                   {stats.bestDay ? stats.bestDay.contributionCount.toLocaleString() : "0"}
                 </Text>
-                <Text
-                  textRole="caption"
-                  numberOfLines={1}
-                  className="font-t3-medium text-foreground"
-                >
-                  {stats.bestDay
-                    ? gt`Best day (${{ date: stats.bestDay.date }})`
-                    : gt`Best day`}
-                </Text>
               </GlassSurface>
             </View>
           </View>
 
           {stats.busiestWeekday !== null && stats.busiestWeekdayAverage !== null ? (
-            <Text textRole="footnote" className="font-t3-medium text-foreground">
+            <Text
+              textRole="footnote"
+              className="font-t3-medium text-foreground-muted"
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
               {gt`Most active weekday: ${{ day: WEEKDAY_NAMES[stats.busiestWeekday] ?? "" }} (${{
                 avg: stats.busiestWeekdayAverage.toFixed(1),
               }}/day avg)`}
@@ -149,32 +210,8 @@ export function GitHubStatsCard({
           ) : null}
 
           {stats.monthly.length > 0 ? (
-            <View className="gap-1.5 pt-1">
-              <View className="h-12 flex-row items-end gap-1">
-                {stats.monthly.slice(-12).map((month) => {
-                  const ratio = maxMonthly > 0 ? Math.max(0.08, month.count / maxMonthly) : 0;
-                  return (
-                    <View key={month.key} className="flex-1 items-center justify-end gap-1">
-                      <View
-                        style={{
-                          width: "100%",
-                          height: Math.round(38 * ratio),
-                          borderRadius: 4,
-                          backgroundColor: isDark ? "#60A5FA" : "#2563EB",
-                        }}
-                      />
-                    </View>
-                  );
-                })}
-              </View>
-              <View className="flex-row items-center justify-between">
-                <Text textRole="micro" className="font-t3-medium text-foreground">
-                  {stats.monthly[Math.max(0, stats.monthly.length - 12)]?.key}
-                </Text>
-                <Text textRole="micro" className="font-t3-medium text-foreground">
-                  {stats.monthly[stats.monthly.length - 1]?.key}
-                </Text>
-              </View>
+            <View className="pt-0.5">
+              <GitHubMonthlyActivityChart monthly={stats.monthly} />
             </View>
           ) : null}
         </>
