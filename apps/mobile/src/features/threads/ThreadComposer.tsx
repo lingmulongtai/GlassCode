@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import type { MobilePromptSuggestion } from "../../state/mobile-prompt-suggestion";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { Button } from "../../components/ui/Button";
@@ -51,7 +52,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, Pressable, View, type ViewStyle } from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -66,6 +67,8 @@ import {
 } from "../../state/composer-preparing-attachments";
 import Animated, {
   type AnimatedRef,
+  cancelAnimation,
+  Easing,
   FadeIn,
   FadeOut,
   ReduceMotion,
@@ -77,6 +80,7 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withSpring,
+  withTiming,
 } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
@@ -134,10 +138,23 @@ import {
 } from "../../components/ComposerSurface";
 import {
   COMPOSER_SPRING_CONFIG,
+  GLASS_BUBBLE_SPRING_CONFIG,
+  REDUCED_MOTION_FADE_MS,
+  computeComposerCornerRadius,
   computeComposerSurfaceHeight,
   deriveComposerShellDraft,
   sameComposerShellDraft,
 } from "../../components/composerMotion";
+import {
+  ACTIVE_TURN_RIM_DELAY_MS,
+  ACTIVE_TURN_RIM_FADE_IN_MS,
+  ACTIVE_TURN_RIM_FADE_OUT_MS,
+  PROMPT_SUGGESTION_ENTER_MS,
+  PROMPT_SUGGESTION_ENTER_SCALE,
+  PROMPT_SUGGESTION_ENTER_TRANSLATE_Y,
+  PROMPT_SUGGESTION_PRESS_SCALE,
+  resolveActiveTurnRimColors,
+} from "../../components/ui/controlMotion";
 import { fileRoutePathSegments } from "../files/filePath";
 import {
   ComposerActionButton,
@@ -805,6 +822,108 @@ const FOLLOW_UP_ACTION_SUBTITLE = {
   steer: msg`Interrupt what the agent is doing`,
   restart: msg`Start the turn over with this message`,
 } as const;
+
+function ComposerPromptSuggestionPill(props: {
+  readonly offer: MobilePromptSuggestion;
+  readonly reducedMotion: boolean;
+  readonly insertHint: string;
+  readonly dismissLabel: string;
+  readonly onAccept: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const { offer, reducedMotion } = props;
+  const enterProgress = useSharedValue(reducedMotion ? 1 : 0);
+  const pressScale = useSharedValue(1);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives one-shot enter emergence on the outer wrapper without putting Reanimated exiting on GlassSurface
+  useEffect(() => {
+    if (reducedMotion) {
+      enterProgress.set(1);
+    } else {
+      enterProgress.set(0);
+      enterProgress.set(
+        withTiming(1, {
+          duration: PROMPT_SUGGESTION_ENTER_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        }),
+      );
+    }
+    return () => {
+      cancelAnimation(enterProgress);
+      cancelAnimation(pressScale);
+    };
+  }, [enterProgress, pressScale, reducedMotion]);
+
+  const containerStyle = useAnimatedStyle(() => {
+    const p = enterProgress.value;
+    const enterScale = reducedMotion
+      ? 1
+      : PROMPT_SUGGESTION_ENTER_SCALE + (1 - PROMPT_SUGGESTION_ENTER_SCALE) * p;
+    return {
+      opacity: p,
+      transform: [
+        { translateY: reducedMotion ? 0 : (1 - p) * PROMPT_SUGGESTION_ENTER_TRANSLATE_Y },
+        { scale: enterScale * pressScale.value },
+      ],
+    };
+  });
+
+  return (
+    <Animated.View className="mb-1.5 max-w-full self-start" style={containerStyle}>
+      <GlassSurface
+        tuningGroup="containers"
+        backdropChannel="wallpaper"
+        cornerRadius={23}
+        blurRadius={18}
+        refraction={0.18}
+        className="max-w-full flex-row items-center overflow-hidden"
+      >
+        <Pressable
+          key={offer.text}
+          accessibilityRole="button"
+          accessibilityLabel={offer.text}
+          accessibilityHint={props.insertHint}
+          className="min-h-[44px] shrink flex-row items-center gap-2 py-2 pl-4 pr-2 active:opacity-75"
+          onPressIn={() => {
+            if (!reducedMotion) {
+              pressScale.set(withSpring(PROMPT_SUGGESTION_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG));
+            }
+          }}
+          onPressOut={() => {
+            if (!reducedMotion) {
+              pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+            }
+          }}
+          onPress={() => {
+            void Haptics.selectionAsync().catch(() => undefined);
+            props.onAccept();
+          }}
+        >
+          <SymbolView
+            name={offer.source === "provider" ? "arrow.up.left" : "arrow.down"}
+            size={16}
+            tintColorClassName="accent-primary-text"
+          />
+          <Text numberOfLines={2} className="shrink text-sm text-foreground">
+            {offer.text}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={props.dismissLabel}
+          className="size-[44px] items-center justify-center active:opacity-60"
+          onPress={() => {
+            void Haptics.selectionAsync().catch(() => undefined);
+            props.onDismiss();
+          }}
+        >
+          <SymbolView name="xmark" size={13} tintColorClassName="accent-foreground-muted" />
+        </Pressable>
+      </GlassSurface>
+    </Animated.View>
+  );
+}
 
 function PrimaryComposerAction(props: {
   readonly size?: "regular" | "large";
@@ -1582,6 +1701,66 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const accessoryProgress = extra >= 36 ? 1 : extra / 36;
     return Math.max(compactEditorExpansion.value, accessoryProgress);
   });
+  const busyRimOpacity = useSharedValue(0);
+  const busyRimOwnerRef = useRef(composerOwnerKey);
+  const showActiveTurnRimCandidate =
+    props.activeThreadBusy && !props.hidden && !isRecordingDictation;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades in the delayed (>=3s) calm active-turn rim once on the UI thread and resets when idle or switching threads
+  useEffect(() => {
+    if (busyRimOwnerRef.current !== composerOwnerKey) {
+      busyRimOwnerRef.current = composerOwnerKey;
+      cancelAnimation(busyRimOpacity);
+      busyRimOpacity.set(0);
+    }
+    if (!showActiveTurnRimCandidate) {
+      busyRimOpacity.set(
+        withTiming(0, {
+          duration: reducedMotion ? REDUCED_MOTION_FADE_MS : ACTIVE_TURN_RIM_FADE_OUT_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        }),
+      );
+      return;
+    }
+    const timer = setTimeout(() => {
+      busyRimOpacity.set(
+        withTiming(1, {
+          duration: reducedMotion ? REDUCED_MOTION_FADE_MS : ACTIVE_TURN_RIM_FADE_IN_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        }),
+      );
+    }, ACTIVE_TURN_RIM_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [busyRimOpacity, composerOwnerKey, reducedMotion, showActiveTurnRimCandidate]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active-turn rim timing animation on unmount
+  useEffect(
+    () => () => {
+      cancelAnimation(busyRimOpacity);
+    },
+    [busyRimOpacity],
+  );
+
+  const androidBusyRimRadius = useDerivedValue(() =>
+    computeComposerCornerRadius({
+      currentHeight: totalSurfaceHeight.value > 0 ? totalSurfaceHeight.value : compactSurfaceHeight,
+      compactHeight: compactSurfaceHeight,
+      compactRadius: pillBorderRadius,
+      expandedRadius: expandedBorderRadius,
+      expansion: surfaceExpansion.value,
+    }),
+  );
+  const busyRimStyle = useAnimatedStyle(() => ({
+    opacity: busyRimOpacity.value,
+    ...(isAndroid
+      ? { borderRadius: androidBusyRimRadius.value }
+      : { borderRadius: pillBorderRadius, borderCurve: "circular" as const }),
+  }));
+  const activeTurnRimColors = resolveActiveTurnRimColors(themeAppearance === "dark");
   const sendBlockedReason =
     (queuedEdit?.saving === true ? gt`Saving…` : null) ??
     props.sendBlockedReason ??
@@ -2111,40 +2290,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
 
         {offer ? (
-          <GlassSurface
-            tuningGroup="containers"
-            backdropChannel="wallpaper"
-            cornerRadius={23}
-            blurRadius={18}
-            refraction={0.18}
-            className="mb-1.5 max-w-full flex-row items-center self-start overflow-hidden"
-          >
-            <Pressable
-              key={offer.text}
-              accessibilityRole="button"
-              accessibilityLabel={offer.text}
-              accessibilityHint={gt`Insert into the message field without sending`}
-              className="min-h-[44px] shrink flex-row items-center gap-2 py-2 pl-4 pr-2 active:opacity-60"
-              onPress={acceptSuggestion}
-            >
-              <SymbolView
-                name={offer.source === "provider" ? "arrow.up.left" : "arrow.down"}
-                size={16}
-                tintColorClassName="accent-primary-text"
-              />
-              <Text numberOfLines={2} className="shrink text-sm text-foreground">
-                {offer.text}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Dismiss suggestion`}
-              className="size-[44px] items-center justify-center active:opacity-60"
-              onPress={() => setDismissedRun(suggestionKey)}
-            >
-              <SymbolView name="xmark" size={13} tintColorClassName="accent-foreground-muted" />
-            </Pressable>
-          </GlassSurface>
+          <ComposerPromptSuggestionPill
+            key={suggestionKey ?? offer.text}
+            offer={offer}
+            reducedMotion={Boolean(reducedMotion)}
+            insertHint={gt`Insert into the message field without sending`}
+            dismissLabel={gt`Dismiss suggestion`}
+            onAccept={acceptSuggestion}
+            onDismiss={() => setDismissedRun(suggestionKey)}
+          />
         ) : null}
         <ComposerSurface
           animateLayout={isAndroid ? androidAnimate : false}
@@ -2162,6 +2316,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             paddingVertical: surfacePaddingVertical,
           }}
         >
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderWidth: 1.5,
+                borderColor: activeTurnRimColors.borderColor,
+                backgroundColor: activeTurnRimColors.fillColor,
+              },
+              busyRimStyle,
+            ]}
+          />
           {isAndroid ? (
             <Animated.View
               pointerEvents={hasActiveTopAccessory ? "auto" : "none"}

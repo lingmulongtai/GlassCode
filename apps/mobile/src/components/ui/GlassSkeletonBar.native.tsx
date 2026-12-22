@@ -1,0 +1,99 @@
+import { useEffect } from "react";
+import type { ViewStyle } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
+
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { SKELETON_SHIMMER_CYCLE_MS, computeSkeletonShimmerOpacity } from "./controlMotion";
+
+export interface SkeletonShimmerClock {
+  readonly cycle: SharedValue<number> | null;
+  readonly reduceMotion: boolean;
+}
+
+export function useSkeletonShimmer(): SkeletonShimmerClock {
+  const reduceMotion = Boolean(useReducedMotion());
+  const cycle = useSharedValue(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives one shared UI-thread opacity wave per mounted skeleton group
+  useEffect(() => {
+    if (reduceMotion) {
+      cancelAnimation(cycle);
+      cycle.set(0);
+      return;
+    }
+    cycle.set(0);
+    cycle.set(
+      withRepeat(
+        withTiming(1, {
+          duration: SKELETON_SHIMMER_CYCLE_MS,
+          easing: Easing.linear,
+          reduceMotion: ReduceMotion.System,
+        }),
+        -1,
+        false,
+      ),
+    );
+    return () => {
+      cancelAnimation(cycle);
+    };
+  }, [cycle, reduceMotion]);
+
+  return { cycle, reduceMotion };
+}
+
+function useSkeletonBarColor(strong = false): string {
+  const { themeAppearance } = useAppearancePreferences();
+  if (themeAppearance === "dark") {
+    return strong ? "rgba(255, 255, 255, 0.14)" : "rgba(255, 255, 255, 0.08)";
+  }
+  return strong ? "rgba(15, 23, 42, 0.11)" : "rgba(15, 23, 42, 0.06)";
+}
+
+export function SkeletonBar({
+  width,
+  height = 12,
+  radius = 6,
+  strong = false,
+  className,
+  shimmer,
+  phase = 0,
+}: {
+  readonly width?: ViewStyle["width"];
+  readonly height?: number;
+  readonly radius?: number;
+  readonly strong?: boolean;
+  readonly className?: string;
+  readonly shimmer: SkeletonShimmerClock;
+  readonly phase?: number;
+}) {
+  const backgroundColor = useSkeletonBarColor(strong);
+  const { cycle, reduceMotion } = shimmer;
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: cycle ? computeSkeletonShimmerOpacity(cycle.value, phase, reduceMotion) : 1,
+  }));
+  return (
+    <Animated.View
+      className={className}
+      style={[
+        {
+          ...(width !== undefined ? { width } : {}),
+          height,
+          borderRadius: radius,
+          borderCurve: "continuous",
+          backgroundColor,
+        },
+        animatedStyle,
+      ]}
+    />
+  );
+}

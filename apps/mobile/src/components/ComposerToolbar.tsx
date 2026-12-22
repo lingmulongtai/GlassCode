@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import type { ComponentProps, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -14,7 +15,10 @@ import {
 } from "react-native";
 
 import Animated, {
+  cancelAnimation,
+  Easing,
   FadeIn,
+  ReduceMotion,
   runOnJS,
   type SharedValue,
   useAnimatedStyle,
@@ -31,6 +35,11 @@ import {
   REDUCED_MOTION_FADE_MS,
   computeToolbarReveal,
 } from "./composerMotion";
+import {
+  COMPOSER_ACTION_ICON_TRANSITION_MS,
+  COMPOSER_ACTION_PRESS_SCALE,
+  COMPOSER_INLINE_PILL_PRESS_SCALE,
+} from "./ui/controlMotion";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
@@ -69,8 +78,20 @@ export function ComposerInlineControl(props: {
   readonly showChevron?: boolean;
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = Boolean(useReducedMotion());
   const isAndroid = Platform.OS === "android";
+  const interactive = !props.disabled && !props.static;
+  const pressScale = useSharedValue(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the inline pill press spring on unmount
+  useEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+    },
+    [pressScale],
+  );
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
   // Keep the picker anchored to its parent while the editor changes height.
   const animatesLabel = props.iconOnly !== undefined && props.revealLabel !== false;
   const iconSize = props.size === "large" ? 20 : smallIconSize;
@@ -95,12 +116,15 @@ export function ComposerInlineControl(props: {
   });
   return (
     <Animated.View
-      style={{
-        minWidth: 0,
-        flexShrink: props.iconOnly ? 0 : 1,
-        maxWidth: props.maxWidth ?? 190,
-        overflow: animatesLabel || usesEdgeReveal ? "hidden" : undefined,
-      }}
+      style={[
+        {
+          minWidth: 0,
+          flexShrink: props.iconOnly ? 0 : 1,
+          maxWidth: props.maxWidth ?? 190,
+          overflow: animatesLabel || usesEdgeReveal ? "hidden" : undefined,
+        },
+        pressStyle,
+      ]}
     >
       <Pressable
         accessibilityLabel={props.accessibilityLabel ?? props.label}
@@ -112,6 +136,18 @@ export function ComposerInlineControl(props: {
         className="h-[44px] flex-row items-center gap-1.5 rounded-xl px-1.5 active:bg-subtle"
         disabled={props.disabled || props.static}
         onPress={props.onPress}
+        onPressIn={() => {
+          if (interactive && !reducedMotion) {
+            pressScale.set(
+              withSpring(COMPOSER_INLINE_PILL_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG),
+            );
+          }
+        }}
+        onPressOut={() => {
+          if (!reducedMotion) {
+            pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+          }
+        }}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
       >
         {props.renderIcon ? (
@@ -355,7 +391,7 @@ export function ComposerActionButton(props: {
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = Boolean(useReducedMotion());
   const isAndroid = Platform.OS === "android";
   const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
   const iconSize = props.size === "large" ? Math.round(20 * scale) : smallIconSize;
@@ -387,8 +423,9 @@ export function ComposerActionButton(props: {
   }));
 
   if (
-    isAndroid &&
-    (iconTransition.currentIcon !== props.icon || iconTransition.currentTint !== currentTint)
+    iconTransition.currentIcon !== props.icon ||
+    iconTransition.currentTint !== currentTint ||
+    iconTransition.currentFade !== fadeIcon
   ) {
     setIconTransition({
       currentIcon: props.icon,
@@ -411,19 +448,39 @@ export function ComposerActionButton(props: {
     );
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread spring morph whenever the Android composer action icon changes (Send <-> Stop <-> Resume)
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives UI-thread icon morph whenever the composer action state changes (Send <-> Stop <-> Resume)
   useEffect(() => {
-    if (!isAndroid || iconTransition.previousIcon === null) return;
+    if (iconTransition.previousIcon === null) return;
     const generation = iconTransition.generation;
     iconMorph.set(0);
+    if (reducedMotion) {
+      iconMorph.set(
+        withTiming(
+          1,
+          { duration: REDUCED_MOTION_FADE_MS, reduceMotion: ReduceMotion.System },
+          (finished) => {
+            if (finished) runOnJS(clearPreviousIcon)(generation);
+          },
+        ),
+      );
+      return;
+    }
     iconMorph.set(
-      reducedMotion
-        ? withTiming(1, { duration: REDUCED_MOTION_FADE_MS }, (finished) => {
+      isAndroid
+        ? withSpring(1, GLASS_BUBBLE_SPRING_CONFIG, (finished) => {
             if (finished) runOnJS(clearPreviousIcon)(generation);
           })
-        : withSpring(1, GLASS_BUBBLE_SPRING_CONFIG, (finished) => {
-            if (finished) runOnJS(clearPreviousIcon)(generation);
-          }),
+        : withTiming(
+            1,
+            {
+              duration: COMPOSER_ACTION_ICON_TRANSITION_MS,
+              easing: Easing.out(Easing.cubic),
+              reduceMotion: ReduceMotion.System,
+            },
+            (finished) => {
+              if (finished) runOnJS(clearPreviousIcon)(generation);
+            },
+          ),
     );
   }, [
     clearPreviousIcon,
@@ -434,26 +491,62 @@ export function ComposerActionButton(props: {
     reducedMotion,
   ]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active composer action press and icon morph animations on unmount
+  useEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+      cancelAnimation(iconMorph);
+    },
+    [iconMorph, pressScale],
+  );
+
   const primaryOpacity = useDerivedValue(() => {
     const target = isPrimaryActive ? 1 : 0;
-    if (!isAndroid) return target;
-    return reducedMotion
-      ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
-      : withSpring(target, GLASS_BUBBLE_SPRING_CONFIG);
+    if (reducedMotion) {
+      return withTiming(target, {
+        duration: REDUCED_MOTION_FADE_MS,
+        reduceMotion: ReduceMotion.System,
+      });
+    }
+    return isAndroid
+      ? withSpring(target, GLASS_BUBBLE_SPRING_CONFIG)
+      : withTiming(target, {
+          duration: COMPOSER_ACTION_ICON_TRANSITION_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        });
   });
   const dangerOpacity = useDerivedValue(() => {
     const target = isDanger ? 1 : 0;
-    if (!isAndroid) return target;
-    return reducedMotion
-      ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
-      : withSpring(target, GLASS_BUBBLE_SPRING_CONFIG);
+    if (reducedMotion) {
+      return withTiming(target, {
+        duration: REDUCED_MOTION_FADE_MS,
+        reduceMotion: ReduceMotion.System,
+      });
+    }
+    return isAndroid
+      ? withSpring(target, GLASS_BUBBLE_SPRING_CONFIG)
+      : withTiming(target, {
+          duration: COMPOSER_ACTION_ICON_TRANSITION_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        });
   });
   const iconAlpha = useDerivedValue(() => {
     const target = fadeIcon ? 0.38 : 1;
-    if (!isAndroid) return target;
-    return reducedMotion
-      ? withTiming(target, { duration: REDUCED_MOTION_FADE_MS })
-      : withSpring(target, GLASS_BUBBLE_SPRING_CONFIG);
+    if (reducedMotion) {
+      return withTiming(target, {
+        duration: REDUCED_MOTION_FADE_MS,
+        reduceMotion: ReduceMotion.System,
+      });
+    }
+    return isAndroid
+      ? withSpring(target, GLASS_BUBBLE_SPRING_CONFIG)
+      : withTiming(target, {
+          duration: COMPOSER_ACTION_ICON_TRANSITION_MS,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        });
   });
 
   const circlePressStyle = useAnimatedStyle(() => ({
@@ -463,7 +556,7 @@ export function ComposerActionButton(props: {
   const dangerLayerStyle = useAnimatedStyle(() => ({ opacity: dangerOpacity.value }));
   const incomingIconStyle = useAnimatedStyle(() => {
     const p = iconMorph.value;
-    const s = reducedMotion ? 1 : 0.74 + 0.26 * p;
+    const s = reducedMotion ? 1 : 0.78 + 0.22 * p;
     return {
       opacity: p * iconAlpha.value,
       transform: [{ scale: s }],
@@ -471,111 +564,78 @@ export function ComposerActionButton(props: {
   });
   const outgoingIconStyle = useAnimatedStyle(() => {
     const p = iconMorph.value;
-    const s = reducedMotion ? 1 : 1 - 0.26 * p;
+    const s = reducedMotion ? 1 : 1 - 0.22 * p;
     return {
       opacity: (1 - p) * (iconTransition.previousFade ? 0.38 : 1),
       transform: [{ scale: s }],
     };
   });
 
-  if (isAndroid) {
-    return (
-      <Pressable
-        accessibilityLabel={props.accessibilityLabel}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: props.disabled }}
-        className="size-[44px] shrink-0 items-center justify-center"
-        style={props.size === "large" ? { width: 62 } : undefined}
-        disabled={props.disabled}
-        onPress={props.onPress}
-        onPressIn={() => {
-          if (!reducedMotion && !props.disabled) {
-            pressScale.set(withSpring(0.93, GLASS_BUBBLE_SPRING_CONFIG));
-          }
-        }}
-        onPressOut={() => {
-          if (!reducedMotion) {
-            pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
-          }
-        }}
-        onLongPress={props.onLongPress}
-        onTouchStart={props.onTouchStart}
-      >
-        <Animated.View
-          style={[{ width: circleSize, height: circleSize }, circlePressStyle]}
-          className="items-center justify-center overflow-hidden rounded-full bg-foreground/12"
-        >
-          <Animated.View
-            pointerEvents="none"
-            className="absolute inset-0 rounded-full bg-primary"
-            style={primaryLayerStyle}
-          />
-          <Animated.View
-            pointerEvents="none"
-            className="absolute inset-0 rounded-full bg-danger"
-            style={dangerLayerStyle}
-          />
-          {iconTransition.previousIcon !== null ? (
-            <Animated.View
-              pointerEvents="none"
-              className="absolute inset-0 items-center justify-center"
-              style={outgoingIconStyle}
-            >
-              <SymbolView
-                name={iconTransition.previousIcon}
-                size={iconSize}
-                weight="semibold"
-                tintColorClassName={iconTransition.previousTint}
-                type="monochrome"
-              />
-            </Animated.View>
-          ) : null}
-          <Animated.View
-            className="items-center justify-center"
-            needsOffscreenAlphaCompositing={fadeIcon}
-            style={incomingIconStyle}
-          >
-            <SymbolView
-              name={props.icon}
-              size={iconSize}
-              weight="semibold"
-              tintColorClassName={currentTint}
-              type="monochrome"
-            />
-          </Animated.View>
-        </Animated.View>
-      </Pressable>
-    );
-  }
-
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+      className="size-[44px] shrink-0 items-center justify-center"
       style={props.size === "large" ? { width: 62 } : undefined}
       disabled={props.disabled}
-      onPress={props.onPress}
+      onPress={() => {
+        if (!props.disabled) {
+          void Haptics.impactAsync(
+            isDanger ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light,
+          ).catch(() => undefined);
+        }
+        props.onPress();
+      }}
+      onPressIn={() => {
+        if (!reducedMotion && !props.disabled) {
+          pressScale.set(withSpring(COMPOSER_ACTION_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG));
+        }
+      }}
+      onPressOut={() => {
+        if (!reducedMotion) {
+          pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+        }
+      }}
       onLongPress={props.onLongPress}
       onTouchStart={props.onTouchStart}
     >
-      <View
-        style={{ width: circleSize, height: circleSize }}
-        className={cn(
-          "items-center justify-center rounded-full",
-          props.variant === "danger"
-            ? "bg-danger"
-            : props.disabled
-              ? "bg-foreground/12"
-              : "bg-primary",
-        )}
+      <Animated.View
+        style={[{ width: circleSize, height: circleSize }, circlePressStyle]}
+        className="items-center justify-center overflow-hidden rounded-full bg-foreground/12"
       >
+        <Animated.View
+          pointerEvents="none"
+          className="absolute inset-0 rounded-full bg-primary"
+          style={primaryLayerStyle}
+        />
+        <Animated.View
+          pointerEvents="none"
+          className="absolute inset-0 rounded-full bg-danger"
+          style={dangerLayerStyle}
+        />
+        {iconTransition.previousIcon !== null ? (
+          <Animated.View
+            pointerEvents="none"
+            className="absolute inset-0 items-center justify-center"
+            needsOffscreenAlphaCompositing={iconTransition.previousFade}
+            style={outgoingIconStyle}
+          >
+            <SymbolView
+              name={iconTransition.previousIcon}
+              size={iconSize}
+              weight="semibold"
+              tintColorClassName={iconTransition.previousTint}
+              type="monochrome"
+            />
+          </Animated.View>
+        ) : null}
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
             copies it onto every path), stacks where the SVG strokes overlap. */}
-        <View
-          className={fadeIcon ? "opacity-38" : undefined}
+        <Animated.View
+          className="items-center justify-center"
           needsOffscreenAlphaCompositing={fadeIcon}
+          style={incomingIconStyle}
         >
           <SymbolView
             name={props.icon}
@@ -584,8 +644,8 @@ export function ComposerActionButton(props: {
             tintColorClassName={currentTint}
             type="monochrome"
           />
-        </View>
-      </View>
+        </Animated.View>
+      </Animated.View>
     </Pressable>
   );
 }
@@ -606,6 +666,18 @@ export function ComposerToolbarButton(props: {
   readonly className?: string;
   readonly style?: StyleProp<ViewStyle>;
 }) {
+  const reducedMotion = Boolean(useReducedMotion());
+  const pressScale = useSharedValue(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the toolbar button press spring on unmount
+  useEffect(
+    () => () => {
+      cancelAnimation(pressScale);
+    },
+    [pressScale],
+  );
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
   const variant = props.variant ?? "default";
   const isCircle = !props.label && props.showChevron === false;
   const iconTintClassName =
@@ -618,85 +690,99 @@ export function ComposerToolbarButton(props: {
         : "accent-icon";
 
   return (
-    <Pressable
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
-      accessibilityRole="button"
-      accessibilityState={props.active === undefined ? undefined : { selected: props.active }}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      className={cn(
-        "h-[44px] max-w-[172px] flex-row items-center justify-center rounded-full border active:opacity-70 android:h-[48px]",
-        variant === "primary" && "shadow-lg shadow-adaptive-black-a10-a25 disabled:shadow-none",
-        isCircle ? "w-[44px] android:w-[48px]" : "gap-2 px-3.5 android:min-w-[48px]",
-        variant === "primary"
-          ? props.disabled
-            ? "bg-subtle-strong"
-            : "bg-primary"
-          : variant === "danger"
-            ? "bg-danger"
-            : props.active
-              ? "bg-primary"
-              : "bg-subtle",
-        variant === "default"
-          ? props.active
-            ? "border-primary"
-            : "border-border-subtle"
-          : variant === "danger"
-            ? "border-danger-border"
-            : props.disabled
-              ? "border-border-subtle"
-              : "border-primary-foreground/20",
-        props.className,
-      )}
-      style={({ pressed }) => [
-        {
-          maxWidth: props.maxWidth,
-          minWidth:
-            Platform.OS === "android" && props.minWidth !== undefined
-              ? Math.max(48, props.minWidth)
-              : props.minWidth,
-          opacity: props.disabled ? 0.55 : pressed ? 0.72 : 1,
-        },
-        props.style,
-      ]}
-    >
-      {props.iconNode ? (
-        <View className="h-4 w-4 items-center justify-center">{props.iconNode}</View>
-      ) : props.icon ? (
-        <SymbolView
-          name={props.icon}
-          size={16}
-          tintColorClassName={iconTintClassName}
-          type="monochrome"
-        />
-      ) : null}
-      {props.label ? (
-        <Text
-          className={cn(
-            "shrink text-center text-sm font-t3-bold",
-            variant === "primary"
-              ? props.disabled
-                ? "text-foreground-muted"
-                : "text-primary-foreground"
+    <Animated.View style={pressStyle}>
+      <Pressable
+        accessibilityLabel={props.accessibilityLabel ?? props.label}
+        accessibilityRole="button"
+        accessibilityState={props.active === undefined ? undefined : { selected: props.active }}
+        disabled={props.disabled}
+        onPress={props.onPress}
+        onPressIn={() => {
+          if (!reducedMotion && !props.disabled) {
+            pressScale.set(
+              withSpring(COMPOSER_INLINE_PILL_PRESS_SCALE, GLASS_BUBBLE_SPRING_CONFIG),
+            );
+          }
+        }}
+        onPressOut={() => {
+          if (!reducedMotion) {
+            pressScale.set(withSpring(1, GLASS_BUBBLE_SPRING_CONFIG));
+          }
+        }}
+        className={cn(
+          "h-[44px] max-w-[172px] flex-row items-center justify-center rounded-full border active:opacity-70 android:h-[48px]",
+          variant === "primary" && "shadow-lg shadow-adaptive-black-a10-a25 disabled:shadow-none",
+          isCircle ? "w-[44px] android:w-[48px]" : "gap-2 px-3.5 android:min-w-[48px]",
+          variant === "primary"
+            ? props.disabled
+              ? "bg-subtle-strong"
+              : "bg-primary"
+            : variant === "danger"
+              ? "bg-danger"
               : props.active
-                ? "text-primary-foreground"
-                : "text-foreground",
-          )}
-          ellipsizeMode="tail"
-          numberOfLines={1}
-          style={{ textTransform: props.textTransform ?? "none" }}
-        >
-          {props.label}
-        </Text>
-      ) : null}
-      {props.showChevron === false ? null : (
-        <SymbolView
-          name="chevron.down"
-          size={11}
-          tintColorClassName={iconTintClassName}
-          type="monochrome"
-        />
-      )}
-    </Pressable>
+                ? "bg-primary"
+                : "bg-subtle",
+          variant === "default"
+            ? props.active
+              ? "border-primary"
+              : "border-border-subtle"
+            : variant === "danger"
+              ? "border-danger-border"
+              : props.disabled
+                ? "border-border-subtle"
+                : "border-primary-foreground/20",
+          props.className,
+        )}
+        style={({ pressed }) => [
+          {
+            maxWidth: props.maxWidth,
+            minWidth:
+              Platform.OS === "android" && props.minWidth !== undefined
+                ? Math.max(48, props.minWidth)
+                : props.minWidth,
+            opacity: props.disabled ? 0.55 : pressed ? 0.72 : 1,
+          },
+          props.style,
+        ]}
+      >
+        {props.iconNode ? (
+          <View className="h-4 w-4 items-center justify-center">{props.iconNode}</View>
+        ) : props.icon ? (
+          <SymbolView
+            name={props.icon}
+            size={16}
+            tintColorClassName={iconTintClassName}
+            type="monochrome"
+          />
+        ) : null}
+        {props.label ? (
+          <Text
+            className={cn(
+              "shrink text-center text-sm font-t3-bold",
+              variant === "primary"
+                ? props.disabled
+                  ? "text-foreground-muted"
+                  : "text-primary-foreground"
+                : props.active
+                  ? "text-primary-foreground"
+                  : "text-foreground",
+            )}
+            ellipsizeMode="tail"
+            numberOfLines={1}
+            style={{ textTransform: props.textTransform ?? "none" }}
+          >
+            {props.label}
+          </Text>
+        ) : null}
+        {props.showChevron === false ? null : (
+          <SymbolView
+            name="chevron.down"
+            size={11}
+            tintColorClassName={iconTintClassName}
+            type="monochrome"
+          />
+        )}
+      </Pressable>
+    </Animated.View>
   );
 }

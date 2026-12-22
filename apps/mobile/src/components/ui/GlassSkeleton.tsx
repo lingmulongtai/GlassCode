@@ -1,47 +1,11 @@
 import type { ReactNode } from "react";
 import { View, type ViewStyle } from "react-native";
 
-import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText as Text } from "./AppText";
+import { SkeletonBar, useSkeletonShimmer } from "./GlassSkeletonBar";
 import { GlassSurface } from "./GlassSurface";
-
-function useSkeletonBarColor(strong = false): string {
-  const { themeAppearance } = useAppearancePreferences();
-  if (themeAppearance === "dark") {
-    return strong ? "rgba(255, 255, 255, 0.14)" : "rgba(255, 255, 255, 0.08)";
-  }
-  return strong ? "rgba(15, 23, 42, 0.11)" : "rgba(15, 23, 42, 0.06)";
-}
-
-function SkeletonBar({
-  width,
-  height = 12,
-  radius = 6,
-  strong = false,
-  className,
-}: {
-  readonly width?: ViewStyle["width"];
-  readonly height?: number;
-  readonly radius?: number;
-  readonly strong?: boolean;
-  readonly className?: string;
-}) {
-  const backgroundColor = useSkeletonBarColor(strong);
-  return (
-    <View
-      className={className}
-      style={{
-        ...(width !== undefined ? { width } : {}),
-        height,
-        borderRadius: radius,
-        borderCurve: "continuous",
-        backgroundColor,
-      }}
-    />
-  );
-}
 
 function GlassSkeletonHeader({
   title,
@@ -92,6 +56,7 @@ export function GlassThreadListSkeleton({
   readonly detail?: string;
   readonly count?: number;
 }) {
+  const shimmer = useSkeletonShimmer();
   return (
     <View className="w-full gap-3">
       <GlassSkeletonHeader title={title} detail={detail} />
@@ -100,6 +65,7 @@ export function GlassThreadListSkeleton({
           const [titleWidth, metaWidth] = THREAD_SKELETON_WIDTHS[
             index % THREAD_SKELETON_WIDTHS.length
           ] ?? ["74%", "48%"];
+          const basePhase = index * 2;
           return (
             <GlassSurface
               key={index}
@@ -110,17 +76,55 @@ export function GlassThreadListSkeleton({
             >
               <View className="flex-row items-center justify-between gap-3">
                 <View className="flex-row items-center gap-2">
-                  <SkeletonBar width={16} height={16} radius={5} strong />
-                  <SkeletonBar width={88} height={11} radius={5} />
+                  <SkeletonBar
+                    width={16}
+                    height={16}
+                    radius={5}
+                    strong
+                    shimmer={shimmer}
+                    phase={basePhase}
+                  />
+                  <SkeletonBar
+                    width={88}
+                    height={11}
+                    radius={5}
+                    shimmer={shimmer}
+                    phase={basePhase}
+                  />
                 </View>
-                <SkeletonBar width={42} height={10} radius={5} />
+                <SkeletonBar
+                  width={42}
+                  height={10}
+                  radius={5}
+                  shimmer={shimmer}
+                  phase={basePhase + 1}
+                />
               </View>
-              <SkeletonBar width={titleWidth} height={15} radius={7} strong />
+              <SkeletonBar
+                width={titleWidth}
+                height={15}
+                radius={7}
+                strong
+                shimmer={shimmer}
+                phase={basePhase + 1}
+              />
               <View className="flex-row items-center justify-between gap-2 pt-0.5">
                 <View className="flex-row items-center gap-1.5">
-                  <SkeletonBar width={metaWidth} height={11} radius={5} />
+                  <SkeletonBar
+                    width={metaWidth}
+                    height={11}
+                    radius={5}
+                    shimmer={shimmer}
+                    phase={basePhase + 2}
+                  />
                 </View>
-                <SkeletonBar width={64} height={18} radius={9} />
+                <SkeletonBar
+                  width={64}
+                  height={18}
+                  radius={9}
+                  shimmer={shimmer}
+                  phase={basePhase + 2}
+                />
               </View>
             </GlassSurface>
           );
@@ -161,6 +165,7 @@ export function GlassChatFeedSkeleton({
 }
 
 export function GlassGitHubDashboardSkeleton({ message }: { readonly message?: string }) {
+  const shimmer = useSkeletonShimmer();
   return (
     <View className="gap-4">
       <GlassSkeletonHeader title={message} />
@@ -171,14 +176,14 @@ export function GlassGitHubDashboardSkeleton({ message }: { readonly message?: s
         className="gap-3.5 p-4"
       >
         <View className="flex-row items-center gap-3.5">
-          <SkeletonBar width={56} height={56} radius={28} strong />
+          <SkeletonBar width={56} height={56} radius={28} strong shimmer={shimmer} phase={0} />
           <View className="min-w-0 flex-1 gap-2">
-            <SkeletonBar width="48%" height={16} radius={7} strong />
-            <SkeletonBar width="32%" height={12} radius={6} />
+            <SkeletonBar width="48%" height={16} radius={7} strong shimmer={shimmer} phase={0} />
+            <SkeletonBar width="32%" height={12} radius={6} shimmer={shimmer} phase={1} />
           </View>
         </View>
-        <SkeletonBar width="85%" height={12} radius={6} />
-        <SkeletonBar width="60%" height={12} radius={6} />
+        <SkeletonBar width="85%" height={12} radius={6} shimmer={shimmer} phase={1} />
+        <SkeletonBar width="60%" height={12} radius={6} shimmer={shimmer} phase={2} />
       </GlassSurface>
 
       <GlassSurface
@@ -187,12 +192,19 @@ export function GlassGitHubDashboardSkeleton({ message }: { readonly message?: s
         cornerRadius={24}
         className="gap-3.5 p-4"
       >
-        <SkeletonBar width={116} height={15} radius={7} strong />
+        <SkeletonBar width={116} height={15} radius={7} strong shimmer={shimmer} phase={2} />
         <View className="flex-row justify-between gap-3">
           {Array.from({ length: 4 }, (_, index) => (
             <View key={index} className="min-w-0 flex-1 gap-2">
-              <SkeletonBar width="72%" height={20} radius={7} strong />
-              <SkeletonBar width="88%" height={11} radius={5} />
+              <SkeletonBar
+                width="72%"
+                height={20}
+                radius={7}
+                strong
+                shimmer={shimmer}
+                phase={3 + index}
+              />
+              <SkeletonBar width="88%" height={11} radius={5} shimmer={shimmer} phase={4 + index} />
             </View>
           ))}
         </View>
@@ -205,16 +217,17 @@ export function GlassGitHubDashboardSkeleton({ message }: { readonly message?: s
         className="gap-3 p-4"
       >
         <View className="flex-row items-center justify-between">
-          <SkeletonBar width={148} height={15} radius={7} strong />
-          <SkeletonBar width={74} height={12} radius={6} />
+          <SkeletonBar width={148} height={15} radius={7} strong shimmer={shimmer} phase={5} />
+          <SkeletonBar width={74} height={12} radius={6} shimmer={shimmer} phase={5} />
         </View>
-        <SkeletonBar width="100%" height={92} radius={16} />
+        <SkeletonBar width="100%" height={92} radius={16} shimmer={shimmer} phase={6} />
       </GlassSurface>
     </View>
   );
 }
 
 export function GlassUsageSkeleton({ message }: { readonly message?: string }) {
+  const shimmer = useSkeletonShimmer();
   return (
     <View className="gap-4">
       <GlassSkeletonHeader title={message} />
@@ -225,27 +238,50 @@ export function GlassUsageSkeleton({ message }: { readonly message?: string }) {
         className="gap-3.5 p-4"
       >
         <View className="flex-row items-center justify-between">
-          <SkeletonBar width={132} height={16} radius={7} strong />
-          <SkeletonBar width={68} height={14} radius={6} />
+          <SkeletonBar width={132} height={16} radius={7} strong shimmer={shimmer} phase={0} />
+          <SkeletonBar width={68} height={14} radius={6} shimmer={shimmer} phase={1} />
         </View>
-        <SkeletonBar width="100%" height={124} radius={16} />
+        <SkeletonBar width="100%" height={124} radius={16} shimmer={shimmer} phase={1} />
       </GlassSurface>
-      {Array.from({ length: 2 }, (_, index) => (
-        <GlassSurface
-          key={index}
-          tuningGroup="containers"
-          backdropChannel="wallpaper"
-          cornerRadius={24}
-          className="gap-3 p-4"
-        >
-          <View className="flex-row items-center justify-between">
-            <SkeletonBar width={118} height={15} radius={7} strong />
-            <SkeletonBar width={54} height={13} radius={6} />
-          </View>
-          <SkeletonBar width="100%" height={10} radius={5} strong />
-          <SkeletonBar width="46%" height={11} radius={5} />
-        </GlassSurface>
-      ))}
+      {Array.from({ length: 2 }, (_, index) => {
+        const basePhase = 2 + index * 2;
+        return (
+          <GlassSurface
+            key={index}
+            tuningGroup="containers"
+            backdropChannel="wallpaper"
+            cornerRadius={24}
+            className="gap-3 p-4"
+          >
+            <View className="flex-row items-center justify-between">
+              <SkeletonBar
+                width={118}
+                height={15}
+                radius={7}
+                strong
+                shimmer={shimmer}
+                phase={basePhase}
+              />
+              <SkeletonBar width={54} height={13} radius={6} shimmer={shimmer} phase={basePhase} />
+            </View>
+            <SkeletonBar
+              width="100%"
+              height={10}
+              radius={5}
+              strong
+              shimmer={shimmer}
+              phase={basePhase + 1}
+            />
+            <SkeletonBar
+              width="46%"
+              height={11}
+              radius={5}
+              shimmer={shimmer}
+              phase={basePhase + 2}
+            />
+          </GlassSurface>
+        );
+      })}
     </View>
   );
 }
@@ -270,6 +306,7 @@ export function GlassListSkeleton({
   readonly className?: string;
   readonly showSpinner?: boolean;
 }) {
+  const shimmer = useSkeletonShimmer();
   return (
     <View className={cn("w-full gap-4", className)}>
       <GlassSkeletonHeader title={message} showSpinner={showSpinner}>
@@ -287,10 +324,30 @@ export function GlassListSkeleton({
           ] ?? ["68%", "44%"];
           return (
             <View key={index} className="flex-row items-center gap-3">
-              <SkeletonBar width={28} height={28} radius={10} strong />
+              <SkeletonBar
+                width={28}
+                height={28}
+                radius={10}
+                strong
+                shimmer={shimmer}
+                phase={index}
+              />
               <View className="min-w-0 flex-1 gap-1.5">
-                <SkeletonBar width={primaryWidth} height={14} radius={6} strong />
-                <SkeletonBar width={secondaryWidth} height={11} radius={5} />
+                <SkeletonBar
+                  width={primaryWidth}
+                  height={14}
+                  radius={6}
+                  strong
+                  shimmer={shimmer}
+                  phase={index}
+                />
+                <SkeletonBar
+                  width={secondaryWidth}
+                  height={11}
+                  radius={5}
+                  shimmer={shimmer}
+                  phase={index + 1}
+                />
               </View>
             </View>
           );
