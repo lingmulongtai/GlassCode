@@ -42,7 +42,7 @@ if (
 
 const DEVELOPMENT_ASSETS = {
   appIcon: "./assets/glasscode-icon-dev.png",
-  splashIcon: "./assets/glasscode-icon-dev.png",
+  splashIcon: "./assets/splash/ios-splash-dev.png",
   androidAdaptiveForeground,
   androidAdaptiveBackgroundColor: "#143B8A",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-dev.png",
@@ -54,7 +54,7 @@ const DEVELOPMENT_ASSETS = {
 
 const PREVIEW_ASSETS = {
   appIcon: "./assets/glasscode-icon-nightly.png",
-  splashIcon: "./assets/glasscode-icon-nightly.png",
+  splashIcon: "./assets/splash/ios-splash-nightly.png",
   androidAdaptiveForeground,
   androidAdaptiveBackgroundColor: "#111533",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-nightly.png",
@@ -66,7 +66,7 @@ const PREVIEW_ASSETS = {
 
 const RELEASE_ASSETS = {
   appIcon: "./assets/glasscode-icon-prod.png",
-  splashIcon: "./assets/glasscode-icon-prod.png",
+  splashIcon: "./assets/splash/ios-splash-prod.png",
   androidAdaptiveForeground,
   androidAdaptiveBackgroundColor: "#080D18",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-prod.png",
@@ -420,6 +420,7 @@ const config: ExpoConfig = {
   },
   orientation: "portrait",
   icon: variant.assets.appIcon,
+  backgroundColor: "#060a14",
   userInterfaceStyle: "dark",
   // Disable upstream Expo OTA updates by default; GlassCode updates via GitHub Releases.
   updates: {
@@ -630,17 +631,18 @@ const config: ExpoConfig = {
       {
         image: variant.assets.splashIcon,
         resizeMode: "contain",
-        backgroundColor: "#f3f7fe",
-        imageWidth: 220,
+        backgroundColor: "#060a14",
+        imageWidth: 340,
         dark: {
           image: variant.assets.splashIcon,
-          backgroundColor: "#080d18",
+          backgroundColor: "#060a14",
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
           // Omit duplicate dark.image: light and dark share androidSplashIcon, and expo-splash-screen's
-          // parallel light/dark cache writes race on cold .expo caches while values-night still applies #080d18.
+          // parallel light/dark cache writes race on cold .expo caches while values-night still applies #060a14.
           image: variant.assets.androidSplashIcon,
+          backgroundColor: "#060a14",
           imageWidth: 288,
           dark: { image: undefined },
         },
