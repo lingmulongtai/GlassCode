@@ -1,3 +1,4 @@
+import { useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -41,7 +42,6 @@ import {
 } from "../threads/threadOrder";
 import { getThreadListOrderedSection } from "../threads/threadList";
 import { threadCanArchive } from "./threadArchive";
-import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
 
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
@@ -335,6 +335,7 @@ export function useThreadListActions(options?: {
   ) => void;
 } {
   const m = useMessages();
+  const navigation = useNavigation();
   const executeAction = useThreadActionExecutor(
     options?.onActionCompleted
       ? (action, thread) => {
@@ -352,9 +353,6 @@ export function useThreadListActions(options?: {
   const unpinMutation = useAtomCommand(threadEnvironment.unpin, { reportFailure: false });
   const markUnreadMutation = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
-    reportFailure: false,
-  });
-  const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
   const regenerateTitle = useAtomCommand(threadEnvironment.regenerateTitle, {
@@ -820,39 +818,10 @@ export function useThreadListActions(options?: {
   };
   const renameThread = (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not rename thread")))) return;
-    const commit = (title: string) => {
-      const current = liveThread(thread);
-      if (!checkThreadOperationPermission(m, current, m(msg("Could not rename thread")))) return;
-      const resolution = resolveThreadTitleRename({ title, originalTitle: current.title });
-      if (resolution.action === "reject-empty") {
-        Dialog.alert(m(msg("Could not rename thread")), m(msg("Thread title cannot be empty.")));
-        return;
-      }
-      if (resolution.action === "noop") return;
-      selectionHaptic();
-      void updateThreadMetadata({
-        environmentId: current.environmentId,
-        input: { threadId: current.id, title: resolution.title },
-      }).then((result) => {
-        if (result._tag === "Success") return;
-        const error = Cause.squash(result.cause);
-        Dialog.alert(
-          m(msg("Could not rename thread")),
-          error instanceof Error && errorDisplayMessage(error, m) !== null
-            ? (errorDisplayMessage(error, m) ?? error.message)
-            : m(msg("The thread could not be renamed.")),
-        );
-      });
-    };
-
-    Dialog.prompt({
-      title: m(msg("Rename thread")),
-      placeholder: m(msg("Thread title")),
-      initialValue: thread.title,
-      confirmText: m(msg({ context: "verb, confirm button" })`Save`),
-      canConfirm: (value) =>
-        resolveThreadTitleRename({ title: value, originalTitle: thread.title }).action === "rename",
-      onConfirm: commit,
+    navigation.navigate("ThreadCustomize", {
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      initialTitle: thread.title,
     });
   };
 

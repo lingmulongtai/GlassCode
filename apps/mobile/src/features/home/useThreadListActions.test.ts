@@ -47,11 +47,17 @@ const state = vi.hoisted(() => ({
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
   }[],
+  navigations: [] as { route: string; params: unknown }[],
   afterRequest: undefined as (() => void) | undefined,
   unsettleValue: undefined as unknown,
   heldActions: new Map<string, Promise<void>>(),
 }));
 
+vi.mock("@react-navigation/native", () => ({
+  useNavigation: () => ({
+    navigate: (route: string, params: unknown) => state.navigations.push({ route, params }),
+  }),
+}));
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
   return { ...gt, useMessages: () => gt.mSource };
@@ -287,6 +293,7 @@ beforeEach(() => {
   state.dialogs = [];
   state.prompts = [];
   state.alerts = [];
+  state.navigations = [];
   state.afterRequest = undefined;
   state.unsettleValue = undefined;
   state.heldActions = new Map();
@@ -524,43 +531,29 @@ describe("thread archive guard", () => {
   });
 });
 describe("renameThread", () => {
-  it("prompts with current title, validates empty/unchanged names, and updates metadata", async () => {
-    const thread = makeThread({ title: "Old title" });
+  it("opens ThreadCustomize with live thread params when permitted", () => {
+    const stale = makeThread({ title: "Stale title" });
+    const live = makeThread({ title: "Live title" });
+    state.shells = [live];
     const actions = useThreadListActions();
 
-    actions.renameThread(thread);
-    expect(state.prompts).toHaveLength(1);
-    const prompt = state.prompts[0]!;
-    expect(prompt.title).toBe("Rename thread");
-    expect(prompt.initialValue).toBe("Old title");
-    expect(prompt.confirmText).toBe("Save");
-    expect(prompt.canConfirm?.("")).toBe(false);
-    expect(prompt.canConfirm?.("   ")).toBe(false);
-    expect(prompt.canConfirm?.("Old title")).toBe(false);
-    expect(prompt.canConfirm?.("  Old title  ")).toBe(false);
-    expect(prompt.canConfirm?.("New title")).toBe(true);
-
-    prompt.onConfirm("   ");
-    expect(state.requests).toEqual([]);
-    expect(state.alerts.at(-1)?.title).toBe("Could not rename thread");
-
-    prompt.onConfirm("Old title");
-    expect(state.requests).toEqual([]);
-
-    prompt.onConfirm("  New title  ");
-    await Promise.resolve();
-    expect(state.requests).toEqual([
-      expect.objectContaining({
-        action: "updateMetadata",
-        environmentId: primaryEnvironmentId,
-        input: { threadId: thread.id, title: "New title" },
-      }),
+    actions.renameThread(stale);
+    expect(state.alerts).toEqual([]);
+    expect(state.navigations).toEqual([
+      {
+        route: "ThreadCustomize",
+        params: {
+          environmentId: primaryEnvironmentId,
+          threadId: live.id,
+          initialTitle: "Live title",
+        },
+      },
     ]);
   });
 
   it("rejects renaming when the environment lacks operate permission", () => {
     useThreadListActions().renameThread(makeThread({ environmentId: otherEnvironmentId }));
-    expect(state.prompts).toEqual([]);
+    expect(state.navigations).toEqual([]);
     expect(state.alerts.at(-1)?.title).toBe("Could not rename thread");
   });
 
