@@ -266,6 +266,26 @@ describe("serverSettings helpers", () => {
     });
   });
 
+  it("switches the suggestion model without carrying options or changing text generation", () => {
+    const pinned = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      promptSuggestionModelSelection: createModelSelection(
+        ProviderInstanceId.make("codex"),
+        "gpt-5.4-mini",
+        [{ id: "fastMode", value: true }],
+      ),
+    });
+    const other = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-haiku");
+    const changed = applyServerSettingsPatch(pinned, { promptSuggestionModelSelection: other });
+    expect(changed.promptSuggestionModelSelection).toEqual(other);
+    expect(changed.textGenerationModelSelection).toEqual(
+      DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+    );
+    expect(
+      applyServerSettingsPatch(changed, { promptSuggestionModelSelection: null })
+        .promptSuggestionModelSelection,
+    ).toBeNull();
+  });
+
   it("falls back from a disabled source control writer provider without clearing its selection", () => {
     const instanceId = ProviderInstanceId.make("codex_writer");
     const sourceControlWriterModelSelection = createModelSelection(instanceId, "gpt-5.4-mini");

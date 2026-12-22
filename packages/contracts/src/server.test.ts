@@ -833,10 +833,21 @@ describe("sparse ServerSettings wire encoding", () => {
   });
 
   it("keeps prompt suggestions off for full settings from servers that predate them", () => {
-    const { promptSuggestionsEnabled: _, ...oldServerWire } = encodeServerSettingsJson(
+    const { promptSuggestionModelSelection: _model, ...beforePicker } = encodeServerSettingsJson(
       DEFAULT_SERVER_SETTINGS,
     ) as Record<string, unknown>;
+    const { promptSuggestionsEnabled: _, ...oldServerWire } = beforePicker;
     expect(decodeServerSettingsUpdateResult(oldServerWire).promptSuggestionsEnabled).toBe(false);
+    const legacy = decodeServerSettingsUpdateResult(beforePicker);
+    expect(legacy).not.toHaveProperty("promptSuggestionModelSelection");
+    expect(encodeServerSettingsUpdateResult(legacy)).not.toHaveProperty(
+      "promptSuggestionModelSelection",
+    );
+    expect(
+      decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
+        .promptSuggestionModelSelection,
+    ).toBeNull();
+    expect(DEFAULT_SERVER_SETTINGS.promptSuggestionModelSelection).toBeNull();
     expect(
       decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
         .promptSuggestionsEnabled,
