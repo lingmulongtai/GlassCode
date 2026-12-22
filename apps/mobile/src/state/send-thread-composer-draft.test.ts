@@ -274,6 +274,21 @@ describe("sendThreadComposerDraft", () => {
     expect(state.enqueue).toHaveBeenCalledWith(expect.objectContaining({ dispatchMode: "steer" }));
   });
 
+  it("applies followUpOverride when explicitly requested", async () => {
+    state.thread = {
+      ...state.thread!,
+      runtime: { status: "running", activeRunId: "run-1" },
+    };
+    state.queueWorkflow = { canPromoteToSteer: true };
+    const result = await sendThreadComposerDraft({
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      followUpOverride: "steer",
+    });
+    expect(result).toEqual({ ok: true, messageId: "msg-1" });
+    expect(state.enqueue).toHaveBeenCalledWith(expect.objectContaining({ dispatchMode: "steer" }));
+  });
+
   it("blocks connected read-only threads with an explicit reason", async () => {
     state.granted = false;
     const result = await sendThreadComposerDraft({

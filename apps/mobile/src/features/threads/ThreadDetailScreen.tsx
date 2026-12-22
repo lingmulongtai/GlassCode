@@ -292,9 +292,15 @@ import {
   shouldPromptBeforeSend,
 } from "./environmentUpdatePrompt";
 import {
-  executePreSendMachineUpdate,
+  hasActivePreSendMachineUpdate,
+  hasActivePreSendMachineUpdateForEnvironment,
+  type PreSendBackgroundDispatchResult,
+} from "../../state/pre-send-machine-update";
+import {
   promptPreSendMachineUpdate,
+  startMobilePreSendMachineUpdate,
   useEnvironmentMachineUpdate,
+  usePreSendMachineUpdate,
 } from "./useEnvironmentMachineUpdate";
 import {
   COMPOSER_COLLAPSED_CHROME,
@@ -335,6 +341,7 @@ export interface ThreadDetailScreenProps {
       options: ReadonlyArray<ProviderOptionSelection> | undefined,
     ) => void;
     readonly onSendDetachedDraft?: ThreadComposerProps["onSendDetachedDraft"];
+    readonly prepareBackgroundSend?: () => (() => Promise<PreSendBackgroundDispatchResult>) | null;
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly canOperateThread: boolean;
@@ -1865,10 +1872,11 @@ function ThreadDetailBody(
   })();
 
   const machineUpdate = useEnvironmentMachineUpdate(props.environmentId);
-  const preSendUpdateInFlightRef = useRef(false);
-  const [preSendUpdateStage, setPreSendUpdateStage] = useState<"updating" | "reconnecting" | null>(
-    null,
-  );
+  const preSendScopeKey = props.draftMode
+    ? (props.composerDraftKey ?? selectedThreadKey)
+    : selectedThreadKey;
+  const activePreSendUpdate = usePreSendMachineUpdate(preSendScopeKey);
+  const preSendUpdateStage = activePreSendUpdate?.stage ?? null;
   const currentPendingApprovals = () =>
     props.selectedThreadDetailRef === null
       ? props.activePendingApprovals
@@ -1887,6 +1895,9 @@ function ThreadDetailBody(
   ): Promise<MessageId | "cancelled" | null> => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
+    if (hasActivePreSendMachineUpdate(preSendScopeKey)) {
+      return "cancelled";
+    }
     const draftForUpdateCheck =
       props.composerDraftKey !== null ? getComposerDraftSnapshot(props.composerDraftKey) : null;
     const activeProviderDriver =
@@ -1925,18 +1936,17 @@ function ThreadDetailBody(
       });
 
     if (canDispatchTurn) {
-      const skipScopeKey = props.draftMode
-        ? (props.composerDraftKey ?? selectedThreadKey)
-        : selectedThreadKey;
       const skippedFingerprint = getSkippedPreSendUpdateFingerprint(
         props.environmentId,
-        skipScopeKey,
+        preSendScopeKey,
       );
       if (
         shouldPromptBeforeSend({
           plan: machineUpdate.plan,
           skippedFingerprint,
-          isUpdating: machineUpdate.isUpdating || preSendUpdateInFlightRef.current,
+          isUpdating:
+            machineUpdate.isUpdating ||
+            hasActivePreSendMachineUpdateForEnvironment(props.environmentId),
           anotherMachineUpdating: machineUpdate.anotherMachineUpdating,
         }) &&
         machineUpdate.plan !== null
@@ -1965,66 +1975,52 @@ function ThreadDetailBody(
         }
         if (choice === "skip") {
           if (fingerprint !== null) {
-            markPreSendUpdateSkipped(props.environmentId, skipScopeKey, fingerprint);
+            markPreSendUpdateSkipped(props.environmentId, preSendScopeKey, fingerprint);
             if (
               props.draftMode &&
               selectedThreadKey.length > 0 &&
-              selectedThreadKey !== skipScopeKey
+              selectedThreadKey !== preSendScopeKey
             ) {
               markPreSendUpdateSkipped(props.environmentId, selectedThreadKey, fingerprint);
             }
           }
         } else {
-          if (preSendUpdateInFlightRef.current) {
+          const draftKey = props.composerDraftKey;
+          if (draftKey === null) {
             return null;
           }
-          preSendUpdateInFlightRef.current = true;
-          setPreSendUpdateStage("updating");
-          const settled = await settlePromise(() =>
-            executePreSendMachineUpdate({
-              plan: updatePlan,
-              signal: scope,
-              onStageChange: (stage) => {
-                if (!scope.aborted) {
-                  setPreSendUpdateStage(stage);
+          const capturedDraft = getComposerDraftSnapshot(draftKey);
+          const detachedDraftDispatch = props.draftMode
+            ? (props.draftMode.prepareBackgroundSend?.() ?? null)
+            : null;
+          const updateResult = await startMobilePreSendMachineUpdate({
+            scopeKey: preSendScopeKey,
+            draftKey,
+            plan: updatePlan,
+            machineLabel,
+            capturedDraft,
+            mountedSignal: scope,
+            ...(stillSendable !== undefined ? { isMountedStillSendable: stillSendable } : {}),
+            target: props.draftMode
+              ? {
+                  kind: "draft",
+                  dispatchDetached:
+                    detachedDraftDispatch ??
+                    (async () => ({ ok: false, reason: gt`Could not send the message.` })),
                 }
-              },
-            }),
-          );
-          preSendUpdateInFlightRef.current = false;
-          if (!scope.aborted) {
-            setPreSendUpdateStage(null);
+              : {
+                  kind: "thread",
+                  environmentId: props.environmentId,
+                  threadId: props.selectedThread.id,
+                  threadTitle: props.selectedThread.title,
+                  ...(followUp !== undefined ? { followUp } : {}),
+                },
+            resolve: messages,
+          });
+          if (updateResult.kind === "already-in-flight" || updateResult.kind === "backgrounded") {
+            return "cancelled";
           }
-          if (AsyncResult.isFailure(settled)) {
-            if (!scope.aborted) {
-              const error = squashAtomCommandFailure(settled);
-              Dialog.alert(
-                gt`Update failed`,
-                errorDisplayMessage(error, messages) ?? gt`Your draft is still in the composer.`,
-              );
-            }
-            return null;
-          }
-          const outcome = settled.value;
-          if (outcome.kind === "aborted" || scope.aborted) {
-            return null;
-          }
-          if (outcome.kind === "failed") {
-            Dialog.alert(gt`Update failed`, outcome.failures.join("\n"));
-            return null;
-          }
-          if (outcome.kind === "reconnect-timeout") {
-            Dialog.alert(
-              gt`Update complete`,
-              gt`${{ machine: machineLabel }} did not reconnect in time. Your draft is still in the composer.`,
-            );
-            return null;
-          }
-          if (stillSendable?.() === false) {
-            Dialog.alert(
-              gt`Update complete`,
-              gt`Message was not sent because the draft changed during the update.`,
-            );
+          if (updateResult.kind !== "ready-mounted") {
             return null;
           }
         }
@@ -2934,7 +2930,11 @@ function ThreadDetailBody(
             message={
               preSendUpdateStage === "reconnecting"
                 ? gt`Waiting for ${{
-                    machine: props.environmentLabel ?? machineUpdate.plan?.label ?? gt`Environment`,
+                    machine:
+                      activePreSendUpdate?.machineLabel ??
+                      props.environmentLabel ??
+                      machineUpdate.plan?.label ??
+                      gt`Environment`,
                   }} to reconnect…`
                 : machineUpdate.runProgress
                   ? formatMachineRunStageLabel(
@@ -2944,7 +2944,10 @@ function ThreadDetailBody(
                     )
                   : gt`Updating ${{
                       machine:
-                        props.environmentLabel ?? machineUpdate.plan?.label ?? gt`Environment`,
+                        activePreSendUpdate?.machineLabel ??
+                        props.environmentLabel ??
+                        machineUpdate.plan?.label ??
+                        gt`Environment`,
                     }}…`
             }
           />

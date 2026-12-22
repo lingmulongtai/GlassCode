@@ -1,5 +1,8 @@
 import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
-import { compactionBlocksSteering } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  compactionBlocksSteering,
+  type ActiveTurnComposerAction,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
@@ -89,6 +92,7 @@ export async function sendThreadComposerDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly detachedDraft?: DetachedThreadDraftSnapshot;
+  readonly followUpOverride?: ActiveTurnComposerAction;
   readonly resolve?: MessageResolver;
 }): Promise<SendThreadComposerDraftResult> {
   const resolve = input.resolve ?? m;
@@ -268,6 +272,7 @@ export async function sendThreadComposerDraft(input: {
     activeThreadBusy,
     canSteerActiveTurn,
     followUpBehavior,
+    ...(input.followUpOverride !== undefined ? { followUpOverride: input.followUpOverride } : {}),
     activityRunStatus: activityRun?.status,
     runtimeStatus: threadRuntime?.status,
   });

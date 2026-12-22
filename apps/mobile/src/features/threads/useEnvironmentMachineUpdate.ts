@@ -15,10 +15,21 @@ import * as Dialog from "../../components/ui/Dialog";
 import { emitManualConnectionWakeup } from "../../connection/platform";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
+import {
+  activePreSendMachineUpdatesAtom,
+  hasActivePreSendMachineUpdateForEnvironment,
+  startPreSendMachineUpdate,
+  type ActivePreSendMachineUpdate,
+  type StartPreSendMachineUpdateInput,
+  type StartPreSendMachineUpdateResult,
+} from "../../state/pre-send-machine-update";
 import { environmentPresentations } from "../../state/presentation";
+import { sendThreadComposerDraft } from "../../state/send-thread-composer-draft";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, sessionHasScope } from "../../state/session";
+import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
 import { environmentConnectedAtom } from "../../state/use-remote-environment-registry";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import {
   createMobileFleetUpdateExecutors,
   describeOutdatedEnvironment,
@@ -135,6 +146,27 @@ export function executePreSendMachineUpdate(input: {
   });
 }
 
+export function startMobilePreSendMachineUpdate(
+  input: StartPreSendMachineUpdateInput,
+): Promise<StartPreSendMachineUpdateResult> {
+  return startPreSendMachineUpdate(input, {
+    executeUpdate: ({ plan, onStageChange }) =>
+      executePreSendMachineUpdate({ plan, onStageChange }),
+    readDraftSnapshot: getComposerDraftSnapshot,
+    sendThreadDraft: sendThreadComposerDraft,
+    showAlert: Dialog.alert,
+    armLiveActivity: armAgentAwarenessLiveActivityForLocalWork,
+  });
+}
+
+export function usePreSendMachineUpdate(
+  scopeKey: string | null,
+): ActivePreSendMachineUpdate | null {
+  return useAtomValue(activePreSendMachineUpdatesAtom, (records) =>
+    scopeKey === null ? null : (records[scopeKey] ?? null),
+  );
+}
+
 export interface EnvironmentMachineUpdateState {
   readonly plan: MachineUpdatePlan | null;
   readonly hasUpdates: boolean;
@@ -174,6 +206,11 @@ export function useEnvironmentMachineUpdate(
   );
   const connected = useAtomValue(
     environmentId === null ? FALSE_ATOM : environmentConnectedAtom(environmentId),
+  );
+  const preSendUpdatingForMachine = useAtomValue(activePreSendMachineUpdatesAtom, (records) =>
+    environmentId === null
+      ? false
+      : hasActivePreSendMachineUpdateForEnvironment(environmentId, records),
   );
   const fleetState = useFleetUpdatesState();
 
@@ -246,7 +283,10 @@ export function useEnvironmentMachineUpdate(
     fleetState.phase === "updating" &&
     fleetState.activeMachineIds.includes(environmentId);
   const isUpdating =
-    isFleetActiveForMachine || (plan?.serverUpdating ?? false) || (plan?.providerUpdating ?? false);
+    isFleetActiveForMachine ||
+    preSendUpdatingForMachine ||
+    (plan?.serverUpdating ?? false) ||
+    (plan?.providerUpdating ?? false);
   const anotherMachineUpdating = fleetState.phase === "updating" && !isUpdating;
   const liveServerStage = updateState.status === "running" ? updateState.stage : undefined;
   const summary =

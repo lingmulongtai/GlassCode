@@ -1,4 +1,4 @@
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
@@ -13,7 +13,8 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
-import { ThreadId } from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts";
+import { trimMessageText } from "@t3tools/shared/model";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -49,6 +50,7 @@ import { ComposerInlineControl } from "../../components/ComposerToolbar";
 
 import {
   composerAttachmentUploadBlockReason,
+  composerAttachmentUploadsAtom,
   composerAttachmentsStillUploading,
   useComposerAttachmentUploadPhases,
 } from "../../state/composer-attachment-uploads";
@@ -77,13 +79,21 @@ import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
+import { m as resolveMessage } from "../../i18n/messages";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
   resolveSelectableModelSelection,
+  serverConfigForCwd,
 } from "../../lib/modelOptions";
-import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import {
+  notifyBackgroundDraftDispatched,
+  subscribeBackgroundDraftDispatched,
+  type PreSendBackgroundDispatchResult,
+} from "../../state/pre-send-machine-update";
+import { enqueueThreadOutboxMessage, type QueuedThreadMessage } from "../../state/thread-outbox";
+import {
+  getEnvironmentRuntimeState,
   useRemoteConnections,
   useRemoteEnvironmentRuntime,
 } from "../../state/use-remote-environment-registry";
@@ -208,6 +218,17 @@ export function NewTaskDraftScreen(props: {
       isMountedRef.current = false;
     };
   }, [isFocused]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates a reopened draft screen to the new thread if a background pre-send update dispatches it while focused
+  useEffect(() => {
+    if (!flow.draftKey) return;
+    return subscribeBackgroundDraftDispatched(flow.draftKey, ({ environmentId, threadId }) => {
+      if (!isMountedRef.current || !isFocusedRef.current) return;
+      promptInputRef.current?.blur();
+      navigation.dispatch(
+        CommonActions.setParams(submittedThreadParams(String(environmentId), String(threadId))),
+      );
+    });
+  }, [flow.draftKey, navigation]);
   const goBack = useWorkspaceBackNavigation();
   const currentRoute = useRoute();
   const flowKey = newTaskFlowKey(currentRoute);
@@ -978,6 +999,203 @@ export function NewTaskDraftScreen(props: {
     return { ok: true, messageId: message.messageId };
   }
 
+  function prepareBackgroundSend(): (() => Promise<PreSendBackgroundDispatchResult>) | null {
+    const project = flow.selectedProject;
+    const draftKey = flow.draftKey;
+    if (!project || !draftKey) {
+      return null;
+    }
+    const capturedDraft = getComposerDraftSnapshot(draftKey);
+    const immediateTemplate = flow.buildPendingTaskMessage(makeTurnCommandMetadata(), {
+      currentCheckoutBranch: flow.currentCheckoutBranchName,
+      draftOverride: capturedDraft,
+    });
+    if (!immediateTemplate) {
+      return null;
+    }
+    const queuedTemplate = flow.buildPendingTaskMessage(makeTurnCommandMetadata(), {
+      currentCheckoutBranch: null,
+      draftOverride: capturedDraft,
+    });
+    const immediateCreation = immediateTemplate.creation;
+    const queuedCreation = queuedTemplate?.creation ?? immediateCreation;
+    const capturedModelSelection = immediateTemplate.modelSelection ?? flow.selectedModel;
+    if (!capturedModelSelection) {
+      return null;
+    }
+    const capturedRuntimeMode = immediateTemplate.runtimeMode;
+    const capturedWorkspaceCwd = flow.workspaceCwd;
+    const capturedLinkedEnvironments = new Map(flow.linkedEnvironments);
+    const capturedEnvironmentLabels = new Map(
+      flow.environments.map((environment) => [
+        environment.environmentId,
+        environment.environmentLabel,
+      ]),
+    );
+    const threadTitleForActivity = flow.isTemporaryChatDraft
+      ? resolveMessage(msg`Temporary chat`)
+      : flow.isScratchDraft
+        ? resolveMessage(msg`New chat`)
+        : project.title;
+    const environmentLabel = selectedEnvironmentLabel;
+
+    return async (): Promise<PreSendBackgroundDispatchResult> => {
+      if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) {
+        return { ok: false, reason: resolveMessage(msg("Finishing context import…")) };
+      }
+      if (hasPreparingComposerAttachments(draftKey)) {
+        return { ok: false, reason: resolveMessage(msg("Preparing attachments…")) };
+      }
+      const liveDraft = getComposerDraftSnapshot(draftKey);
+      const initialMessageText = trimMessageText(liveDraft.text);
+      if (initialMessageText.length === 0 && liveDraft.attachments.length === 0) {
+        return { ok: false, reason: resolveMessage(msg("Nothing to send.")) };
+      }
+      if (liveDraft.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+        return {
+          ok: false,
+          reason: resolveMessage(
+            msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
+          ),
+        };
+      }
+      const contextBlockReason = composerContextSendBlockReason(liveDraft.context, resolveMessage);
+      if (contextBlockReason) {
+        return { ok: false, reason: contextBlockReason };
+      }
+      const strandedThread = threadContextsOutsideEnvironment({
+        text: liveDraft.text,
+        records: liveDraft.context?.records ?? [],
+        environmentId: project.environmentId,
+        linkedEnvironments: capturedLinkedEnvironments,
+      })[0];
+      if (strandedThread) {
+        const owner = capturedEnvironmentLabels.get(strandedThread.environmentId);
+        return {
+          ok: false,
+          reason:
+            owner === undefined
+              ? resolveMessage(
+                  msg`"${{ title: strandedThread.title }}" is on another machine. Switch back to its machine or remove it from the draft.`,
+                )
+              : resolveMessage(
+                  msg`"${{ title: strandedThread.title }}" is on another machine. Switch back to ${{ owner }} or remove it from the draft.`,
+                ),
+        };
+      }
+
+      const runtime = getEnvironmentRuntimeState(project.environmentId);
+      const liveConnected = runtime?.connectionState === "connected";
+      if (
+        liveConnected &&
+        !readEnvironmentScope(project.environmentId, AuthOrchestrationOperateScope)
+      ) {
+        return {
+          ok: false,
+          reason: resolveMessage(msg("This connection cannot control this task.")),
+        };
+      }
+      const liveServerConfig = serverConfigForCwd(
+        runtime?.serverConfig ?? null,
+        capturedWorkspaceCwd,
+      );
+      const liveDirectRoute = isDirectUploadConnection(
+        Option.getOrNull(
+          appAtomRegistry.get(
+            environmentSession.preparedConnectionValueAtom(project.environmentId),
+          ),
+        ),
+        liveServerConfig?.environment.capabilities.fileAttachments?.tailscalePeer,
+      );
+      const liveUploadStates = appAtomRegistry.get(composerAttachmentUploadsAtom);
+      const liveAttachmentBlockReason = composerAttachmentUploadBlockReason(
+        {
+          environmentId: project.environmentId,
+          attachments: liveDraft.attachments,
+          connected: liveConnected,
+          serverConfig: liveServerConfig,
+          directRoute: liveDirectRoute,
+          states: liveUploadStates,
+        },
+        resolveMessage,
+      );
+      if (liveAttachmentBlockReason !== null) {
+        return { ok: false, reason: liveAttachmentBlockReason };
+      }
+
+      const modelSelection =
+        resolveSelectableModelSelection(
+          liveServerConfig,
+          liveDraft.modelSelection ?? null,
+          project.id,
+        ) ?? capturedModelSelection;
+      if (
+        liveConnected &&
+        isModelSelectionUnavailable(liveServerConfig, modelSelection, project.id)
+      ) {
+        const { title, detail } = describeUnavailableModelSelection(
+          liveServerConfig,
+          modelSelection,
+          project.id,
+          resolveMessage,
+        );
+        return { ok: false, reason: detail || title };
+      }
+
+      const liveAttachmentsUploading =
+        liveConnected &&
+        composerAttachmentsStillUploading({
+          environmentId: project.environmentId,
+          attachments: liveDraft.attachments,
+          serverConfig: liveServerConfig,
+          directRoute: liveDirectRoute,
+          states: liveUploadStates,
+        });
+      const metadata = makeTurnCommandMetadata();
+      const message: QueuedThreadMessage = {
+        environmentId: project.environmentId,
+        threadId: ThreadId.make(metadata.threadId),
+        messageId: MessageId.make(metadata.messageId),
+        commandId: CommandId.make(metadata.commandId),
+        text: initialMessageText,
+        attachments: liveDraft.attachments,
+        context: liveDraft.context,
+        modelSelection,
+        runtimeMode: capturedRuntimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        creation: !liveConnected || liveAttachmentsUploading ? queuedCreation : immediateCreation,
+        createdAt: metadata.createdAt,
+      };
+      const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
+      if (AsyncResult.isFailure(queued)) {
+        const error = squashAtomCommandFailure(queued);
+        return {
+          ok: false,
+          reason:
+            errorDisplayMessage(error, resolveMessage) ??
+            resolveMessage(msg("The task could not be saved to the outbox.")),
+        };
+      }
+      armAgentAwarenessLiveActivityForLocalWork({
+        environmentId: project.environmentId,
+        threadTitle: threadTitleForActivity,
+        projectTitle: environmentLabel,
+      });
+      abortComposerDraftOperations(draftKey);
+      clearComposerDraftContent(draftKey, {
+        clearModelSelection: true,
+        clearWorkspaceSelection: true,
+        deferAttachmentCleanup: true,
+      });
+      scheduleUnusedComposerAttachmentCleanup(liveDraft.attachments);
+      notifyBackgroundDraftDispatched(draftKey, {
+        environmentId: message.environmentId,
+        threadId: message.threadId,
+      });
+      return { ok: true, messageId: message.messageId };
+    };
+  }
+
   // Keep the current surface until the local draft selection is ready. Publishing
   // an empty loading surface here flashes between two already-cached threads.
   if (!selectedProject) return null;
@@ -1446,6 +1664,7 @@ export function NewTaskDraftScreen(props: {
           onSelectModel: (option) => flow.setSelectedModelKey(option.key, option.selection.options),
           onUpdateModelOptions: flow.setSelectedModelOptions,
           onSendDetachedDraft: handleStartDetached,
+          prepareBackgroundSend,
         }}
         canOperateThread={canOperate}
         selectedThread={thread}
