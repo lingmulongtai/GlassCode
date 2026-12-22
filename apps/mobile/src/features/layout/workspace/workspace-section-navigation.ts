@@ -35,7 +35,23 @@ interface StoredEntry {
 }
 
 const entries = new Map<WorkspaceSectionTab, StoredEntry>();
+const rememberedSections = new Map<WorkspaceSectionTab, string>();
 const listeners = new Set<() => void>();
+
+export function getRememberedWorkspaceSection(tab: WorkspaceSectionTab): string | undefined {
+  return rememberedSections.get(tab);
+}
+
+export function setRememberedWorkspaceSection(
+  tab: WorkspaceSectionTab,
+  section: string | null | undefined,
+): void {
+  if (!section) {
+    rememberedSections.delete(tab);
+  } else {
+    rememberedSections.set(tab, section);
+  }
+}
 
 function notify() {
   for (const listener of listeners) {
@@ -142,6 +158,7 @@ export function subscribeWorkspaceSectionNavigation(listener: () => void): () =>
 
 export function resetWorkspaceSectionNavigationForTests(): void {
   entries.clear();
+  rememberedSections.clear();
   notify();
 }
 

@@ -22,6 +22,7 @@ import type { NavigationTab } from "./navigation-tab-order";
 import {
   NATIVE_WORKSPACE_TAB_SLOTS,
   pinnedWorkspaceTabsAtom,
+  workspaceHasSectionSidebar,
   workspaceTabForNativeSlot,
   workspaceUsesColumns,
 } from "./workspace-tabs-state";
@@ -172,11 +173,16 @@ export function WorkspaceNativeTabs(props: {
   const compactTabs = useCompactWorkspaceTabs();
   const { layout } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
+  const usesSplitColumns =
+    workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen) ||
+    (deviceType === "pad" &&
+      !workspace.settingsOpen &&
+      workspaceHasSectionSidebar(workspace.state.selectedTab));
   // The tabs belong to the sidebar; over a page with the sidebar hidden they'd cover the composer.
   const hiddenWithSidebar =
     deviceType === "pad" &&
     layout.usesSplitView &&
-    workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen) &&
+    usesSplitColumns &&
     !panes.primarySidebarVisible;
   const { colors } = useControlTheme();
   const selectedTab = workspace.state.selectedTab;
@@ -290,8 +296,7 @@ export function WorkspaceNativeTabs(props: {
       </WorkspaceColumnMetricsContext>
       {(deviceType === "pad" ||
         compactTabs ||
-        (layout.variant === "medium" &&
-          !workspaceUsesColumns(selectedTab, workspace.settingsOpen))) &&
+        (layout.variant === "medium" && !usesSplitColumns)) &&
       !props.hidden &&
       !props.tabsInSidebarColumn &&
       !hiddenWithSidebar ? (

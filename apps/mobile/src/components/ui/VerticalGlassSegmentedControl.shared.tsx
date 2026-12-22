@@ -160,8 +160,14 @@ export function VerticalGlassSegmentedControl(props: VerticalGlassSegmentedContr
 
   const primaryColor =
     props.accentColor ?? themeVariables?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
-  const pillFill = themeColorWithAlpha(primaryColor, isDark ? 0.24 : 0.14);
-  const pillBorder = themeColorWithAlpha(primaryColor, isDark ? 0.42 : 0.28);
+  const pillFill = themeColorWithAlpha(
+    primaryColor,
+    Platform.OS === "ios" ? (isDark ? 0.34 : 0.16) : isDark ? 0.24 : 0.14,
+  );
+  const pillBorder = themeColorWithAlpha(
+    primaryColor,
+    Platform.OS === "ios" ? (isDark ? 0.34 : 0.24) : isDark ? 0.42 : 0.28,
+  );
   const separatorColor = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(17, 17, 20, 0.08)";
   const highlightedIndex = scrubIndex ?? clampedSelected;
 
@@ -280,14 +286,7 @@ export function VerticalGlassSegmentedControl(props: VerticalGlassSegmentedContr
                       </View>
                     ) : null}
                     <View className="min-w-0 flex-1 gap-0.5">
-                      <Text
-                        numberOfLines={1}
-                        className={
-                          highlighted
-                            ? "font-t3-semibold text-base text-foreground"
-                            : "font-t3-medium text-base text-foreground"
-                        }
-                      >
+                      <Text numberOfLines={1} className="font-t3-medium text-base text-foreground">
                         {item.label}
                       </Text>
                       {item.subtitle ? (

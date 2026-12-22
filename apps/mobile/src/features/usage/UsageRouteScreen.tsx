@@ -44,7 +44,11 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { useRegisterWorkspaceSectionNavigation } from "../layout/workspace/workspace-section-navigation";
+import {
+  getRememberedWorkspaceSection,
+  setRememberedWorkspaceSection,
+  useRegisterWorkspaceSectionNavigation,
+} from "../layout/workspace/workspace-section-navigation";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 
@@ -61,6 +65,7 @@ import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { useDeviceType } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -165,6 +170,7 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
+  const deviceType = useDeviceType();
   const { layout: workspaceLayout } = useAdaptiveWorkspaceLayout();
   const workspaceControls = useWorkspaceTabControls();
   const glassHeaderTopInset = useGlassHeaderTopInset();
@@ -172,20 +178,36 @@ function UsageScreen(props: {
   const headerOnly = tabActivity?.headerOnly === true;
   const tabActive = tabActivity?.active ?? true;
   const usesSidebarSections =
-    Platform.OS === "android" && workspaceLayout.usesSplitView && props.workspace === true;
+    (Platform.OS === "android" || (Platform.OS === "ios" && deviceType === "pad")) &&
+    workspaceLayout.usesSplitView &&
+    props.workspace === true;
   const scrollViewRef = useRef<ScrollViewInstance>(null);
-  const [selection, setSelection] = useState(() => ({
-    params: props.tabParam,
-    view: usageViewForTabParam(props.tabParam),
-  }));
+  const [selection, setSelection] = useState(() => {
+    const remembered = props.tabParam ? undefined : getRememberedWorkspaceSection("usage");
+    const initialView: UsageView =
+      remembered === "cost" ||
+      remembered === "tokens" ||
+      remembered === "limits" ||
+      remembered === "system"
+        ? remembered
+        : usageViewForTabParam(props.tabParam);
+    return {
+      params: props.tabParam,
+      view: initialView,
+    };
+  });
   if (selection.params !== props.tabParam) {
+    const nextView = usageViewForTabParam(props.tabParam);
     setSelection({
       params: props.tabParam,
-      view: usageViewForTabParam(props.tabParam),
+      view: nextView,
     });
   }
   const { view } = selection;
-  const setView = (nextView: UsageView) => setSelection({ params: props.tabParam, view: nextView });
+  const setView = (nextView: UsageView) => {
+    setRememberedWorkspaceSection("usage", nextView);
+    setSelection({ params: props.tabParam, view: nextView });
+  };
   const selectSectionView = (nextView: UsageView) => {
     setView(nextView);
     scrollViewRef.current?.scrollTo({ y: 0, animated: true });
@@ -451,10 +473,13 @@ function UsageScreen(props: {
           className="flex-1"
           contentContainerClassName="px-5 pt-4"
           contentContainerStyle={{
-            paddingBottom: Math.max(
-              Math.max(insets.bottom, 18) + 18,
-              workspaceControls?.bottomClearance ?? 0,
-            ),
+            paddingBottom:
+              usesSidebarSections && Platform.OS === "ios"
+                ? Math.max(insets.bottom, 18) + 18
+                : Math.max(
+                    Math.max(insets.bottom, 18) + 18,
+                    workspaceControls?.bottomClearance ?? 0,
+                  ),
           }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={

@@ -37,8 +37,13 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTabsContext";
 import { WorkspaceNativeTabs } from "./workspace/WorkspaceNativeTabs.ios";
 import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
+import { WorkspaceExtraTab } from "./workspace/WorkspaceExtraTab";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
-import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
+import {
+  workspaceHasSectionSidebar,
+  workspaceUsesColumns,
+  type WorkspaceTab,
+} from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
@@ -99,6 +104,13 @@ const isPullRequestRoute = (route: Route) =>
   route.name === "PullRequestFiles";
 
 const isIssueRoute = (route: Route) => route.name.startsWith("Issue");
+
+type SectionSidebarTab = Extract<WorkspaceTab, "github" | "usage" | "workflows">;
+
+function asSectionSidebarTab(tab: WorkspaceTab | undefined): SectionSidebarTab | null {
+  if (!tab || !workspaceHasSectionSidebar(tab)) return null;
+  return tab === "github" || tab === "usage" || tab === "workflows" ? tab : null;
+}
 
 /** Beside the list, the first Settings page shows on one native screen that swaps its content. */
 const SETTINGS_DETAIL_SCREEN = "settings-detail";
@@ -238,6 +250,7 @@ function WorkspaceColumns(
   const deviceType = useDeviceType();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const sharedColumns = use(WorkspaceColumnMetricsContext);
+  const slotOptions = use(WorkspaceSlotOptionsContext);
   const inspectorWidth = nativeInspectorWidth;
   const resizeStartWidth = useRef(inspectorWidth);
   const settingsDetailIn = (detail: readonly Route[]) =>
@@ -343,6 +356,22 @@ function WorkspaceColumns(
 
   const primary = props.descriptors[props.primary.key];
   if (!primary) return null;
+  const sectionSidebarTab =
+    !settingsOpen && deviceType === "pad" ? asSectionSidebarTab(selectedTab) : null;
+  const sectionDetailRoute = {
+    ...props.primary,
+    key: `${props.primary.key}:section-detail:${sectionSidebarTab ?? "none"}`,
+  };
+  const sectionDetailDefaults: NativeStackNavigationOptions = {
+    headerShown: true,
+    headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
+    headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED ? { backgroundColor: "transparent" } : undefined,
+  };
+  const sectionDetailOptions = slotScreenOptions(
+    slotOptions,
+    sectionDetailRoute.key,
+    sectionDetailDefaults,
+  );
   const primaryColumnWidth = nativeSidebarColumnWidth(layout);
   const portraitOverlay = sidebarByOrientation !== null && windowWidth < windowHeight;
   const sidebarFloats = portraitOverlay || (!sidebarByOrientation && layout.variant === "medium");
@@ -462,7 +491,9 @@ function WorkspaceColumns(
                   <Stack.Screen
                     screenKey="workspace-empty"
                     activityMode={
-                      layout.usesSplitView && !activeDetailKey ? "attached" : "detached"
+                      layout.usesSplitView && !activeDetailKey && sectionSidebarTab === null
+                        ? "attached"
+                        : "detached"
                     }
                   >
                     <PaneContext value="content">
@@ -482,6 +513,42 @@ function WorkspaceColumns(
                       </ColumnContent>
                     </PaneContext>
                   </Stack.Screen>
+                  {deviceType === "pad" && !settingsOpen ? (
+                    <Stack.Screen
+                      screenKey="workspace-section"
+                      activityMode={
+                        sectionSidebarTab !== null && layout.usesSplitView && !activeDetailKey
+                          ? "attached"
+                          : "detached"
+                      }
+                    >
+                      <PaneContext value="content">
+                        <NavigationContext value={primary.navigation}>
+                          <NavigationRouteContext value={sectionDetailRoute}>
+                            <V5StackHeader
+                              options={sectionDetailOptions}
+                              canGoBack={false}
+                              column="detail"
+                              columnWidth={detailColumnWidth}
+                            />
+                            <ColumnContent
+                              column="detail"
+                              backdropOffsetX={detailBackdropOffsetX}
+                              alignBackdropToWindow={layout.usesSplitView}
+                              showHeaderBackdrop={sectionDetailOptions.headerShown !== false}
+                            >
+                              {sectionSidebarTab !== null && layout.usesSplitView ? (
+                                <WorkspaceExtraTab
+                                  key={sectionSidebarTab}
+                                  tab={sectionSidebarTab}
+                                />
+                              ) : null}
+                            </ColumnContent>
+                          </NavigationRouteContext>
+                        </NavigationContext>
+                      </PaneContext>
+                    </Stack.Screen>
+                  ) : null}
                   {screens.routes.map((route) => {
                     const descriptor =
                       props.descriptors[route.key] ?? screens.descriptors[route.key];
@@ -580,7 +647,10 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
   const descriptors = props.descriptors;
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
   const visibleRoute = projection.detail.at(-1) ?? primaryRoute;
-  const workspacePage = !workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen);
+  const usesSplitColumns = (tab: WorkspaceTab, settingsOpen: boolean) =>
+    workspaceUsesColumns(tab, settingsOpen) ||
+    (deviceType === "pad" && !settingsOpen && workspaceHasSectionSidebar(tab));
+  const workspacePage = !usesSplitColumns(workspace.state.selectedTab, workspace.settingsOpen);
   const baseDescriptor: Descriptor = {
     ...primaryDescriptor,
     navigation: props.descriptors[visibleRoute.key]!.navigation,
@@ -615,7 +685,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
               ? { ...descriptors, [page.key]: props.describe(page, true) }
               : descriptors;
           return props.nativeColumns &&
-            workspaceUsesColumns(slotWorkspace.state.selectedTab, slotWorkspace.settingsOpen) ? (
+            usesSplitColumns(slotWorkspace.state.selectedTab, slotWorkspace.settingsOpen) ? (
             <WorkspaceColumns
               {...props}
               descriptors={slotDescriptors}

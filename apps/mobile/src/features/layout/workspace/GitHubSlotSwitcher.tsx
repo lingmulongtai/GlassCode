@@ -4,6 +4,7 @@ import { View } from "react-native";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { NAVIGATION_TAB_LABELS, type SharedSlotTab } from "./navigation-tab-order";
+import { useHiddenNavigationTabs } from "./navigation-tabs";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
 const SWITCHER_ITEMS: ReadonlyArray<{
@@ -26,15 +27,20 @@ export function GitHubSlotSwitcher(props: {
   const gt = useGT();
   const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
+  const hidden = useHiddenNavigationTabs();
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const primaryColor = themeVariables?.["--color-primary"] ?? (isDark ? "#6E9BFF" : "#2F6BFF");
 
-  const options = SWITCHER_ITEMS.map((item) => ({
+  const options = SWITCHER_ITEMS.filter(
+    (item) => item.tab === props.active || !hidden.includes(item.tab),
+  ).map((item) => ({
     value: item.tab,
     label: m(NAVIGATION_TAB_LABELS[item.tab]),
     icon: item.icon,
   }));
+
+  if (options.length <= 1) return null;
 
   return (
     <View

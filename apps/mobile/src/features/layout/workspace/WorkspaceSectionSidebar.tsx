@@ -16,6 +16,7 @@ import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { VerticalGlassSegmentedControl } from "../../../components/ui/VerticalGlassSegmentedControl";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
+import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { triggerGlassSegmentTick } from "../../../native/T3LiquidGlass";
 import {
   useAndroidFloatingTabs,
@@ -93,14 +94,7 @@ function SectionNavigationRow(props: {
           <SymbolView name={item.icon} size={16} tintColor={iconColor} type="monochrome" />
         </View>
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text
-            numberOfLines={1}
-            className={
-              item.selected
-                ? "font-t3-semibold text-base text-foreground"
-                : "font-t3-medium text-base text-foreground"
-            }
-          >
+          <Text numberOfLines={1} className="font-t3-medium text-base text-foreground">
             {item.label}
           </Text>
           {item.subtitle ? (
@@ -159,6 +153,100 @@ export function WorkspaceSectionSidebar(props: { readonly tab: WorkspaceSectionT
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize + 16
     : Math.max(insets.bottom, 16) + 20;
+  // iOS NativeScrollView already applies the home-indicator safe area via contentInsetAdjustmentBehavior="automatic".
+  const iosBottomClearance = 92;
+
+  const sectionContent = (
+    <>
+      {props.tab === "github" ? <GitHubSlotSwitcher active="github" /> : null}
+      {config && config.groups.length > 0 ? (
+        config.groups.map((group) => {
+          const selectedIndex = group.items.findIndex((item) => item.selected);
+          const isSelectableGroup = selectedIndex >= 0;
+          return (
+            <View key={group.id} className="gap-1.5" style={{ overflow: "visible" }}>
+              {group.title ? (
+                <Text
+                  className="px-3 font-t3-semibold text-xs uppercase tracking-wider text-foreground"
+                  style={{
+                    opacity: 0.86,
+                    textShadowColor: isDark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.55)",
+                    textShadowOffset: { width: 0, height: 1 },
+                    textShadowRadius: 3,
+                  }}
+                >
+                  {group.title}
+                </Text>
+              ) : null}
+              {isSelectableGroup ? (
+                <VerticalGlassSegmentedControl
+                  testID={`workspace-section-group-${group.id}`}
+                  items={group.items}
+                  selectedIndex={selectedIndex}
+                  accentColor={primaryColor}
+                  onSelect={(index) => {
+                    const picked = group.items[index];
+                    if (!picked) return;
+                    picked.onPress();
+                    closeFloatingSidebar();
+                  }}
+                />
+              ) : (
+                <GlassSurface
+                  tuningGroup="containers"
+                  backdropChannel="wallpaper"
+                  cornerRadius={22}
+                  blurRadius={16}
+                  refraction={0.18}
+                  className="py-1"
+                >
+                  {group.items.map((item, index) => (
+                    <SectionNavigationRow
+                      key={item.id}
+                      item={item}
+                      separated={index > 0}
+                      onAfterPress={closeFloatingSidebar}
+                    />
+                  ))}
+                </GlassSurface>
+              )}
+            </View>
+          );
+        })
+      ) : (
+        <GlassSurface
+          tuningGroup="containers"
+          backdropChannel="wallpaper"
+          cornerRadius={22}
+          blurRadius={16}
+          refraction={0.18}
+          className="px-4 py-4"
+        >
+          <Text className="text-sm text-foreground-muted">{gt`Loading sections…`}</Text>
+        </GlassSurface>
+      )}
+    </>
+  );
+
+  if (Platform.OS === "ios") {
+    return (
+      <View testID={`workspace-section-sidebar-${props.tab}`} className="flex-1 bg-transparent">
+        <NativeScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          showsVerticalScrollIndicator={false}
+          className="flex-1 bg-transparent"
+          contentContainerStyle={{
+            paddingTop: 18,
+            paddingHorizontal: 10,
+            paddingBottom: iosBottomClearance,
+            gap: 14,
+          }}
+        >
+          {sectionContent}
+        </NativeScrollView>
+      </View>
+    );
+  }
 
   return (
     <GlassHeaderOverlayHostedContext value={true}>
@@ -178,75 +266,7 @@ export function WorkspaceSectionSidebar(props: { readonly tab: WorkspaceSectionT
                 gap: 14,
               }}
             >
-              {props.tab === "github" ? <GitHubSlotSwitcher active="github" /> : null}
-              {config && config.groups.length > 0 ? (
-                config.groups.map((group) => {
-                  const selectedIndex = group.items.findIndex((item) => item.selected);
-                  const isSelectableGroup = selectedIndex >= 0;
-                  return (
-                    <View key={group.id} className="gap-1.5" style={{ overflow: "visible" }}>
-                      {group.title ? (
-                        <Text
-                          className="px-3 font-t3-semibold text-xs uppercase tracking-wider text-foreground"
-                          style={{
-                            opacity: 0.86,
-                            textShadowColor: isDark
-                              ? "rgba(0, 0, 0, 0.55)"
-                              : "rgba(255, 255, 255, 0.55)",
-                            textShadowOffset: { width: 0, height: 1 },
-                            textShadowRadius: 3,
-                          }}
-                        >
-                          {group.title}
-                        </Text>
-                      ) : null}
-                      {isSelectableGroup ? (
-                        <VerticalGlassSegmentedControl
-                          testID={`workspace-section-group-${group.id}`}
-                          items={group.items}
-                          selectedIndex={selectedIndex}
-                          accentColor={primaryColor}
-                          onSelect={(index) => {
-                            const picked = group.items[index];
-                            if (!picked) return;
-                            picked.onPress();
-                            closeFloatingSidebar();
-                          }}
-                        />
-                      ) : (
-                        <GlassSurface
-                          tuningGroup="containers"
-                          backdropChannel="wallpaper"
-                          cornerRadius={22}
-                          blurRadius={16}
-                          refraction={0.18}
-                          className="py-1"
-                        >
-                          {group.items.map((item, index) => (
-                            <SectionNavigationRow
-                              key={item.id}
-                              item={item}
-                              separated={index > 0}
-                              onAfterPress={closeFloatingSidebar}
-                            />
-                          ))}
-                        </GlassSurface>
-                      )}
-                    </View>
-                  );
-                })
-              ) : (
-                <GlassSurface
-                  tuningGroup="containers"
-                  backdropChannel="wallpaper"
-                  cornerRadius={22}
-                  blurRadius={16}
-                  refraction={0.18}
-                  className="px-4 py-4"
-                >
-                  <Text className="text-sm text-foreground-muted">{gt`Loading sections…`}</Text>
-                </GlassSurface>
-              )}
+              {sectionContent}
             </ScrollView>
           </ScreenContent>
           <View

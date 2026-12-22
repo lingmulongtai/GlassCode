@@ -38,7 +38,11 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { useRegisterWorkspaceSectionNavigation } from "../layout/workspace/workspace-section-navigation";
+import {
+  getRememberedWorkspaceSection,
+  setRememberedWorkspaceSection,
+  useRegisterWorkspaceSectionNavigation,
+} from "../layout/workspace/workspace-section-navigation";
 import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -103,9 +107,24 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
   const [containerWidth, setContainerWidth] = useState(0);
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const usesSidebarSections =
-    Platform.OS === "android" && workspaceLayout.usesSplitView && props.workspace === true;
+    (Platform.OS === "android" || (Platform.OS === "ios" && deviceType === "pad")) &&
+    workspaceLayout.usesSplitView &&
+    props.workspace === true;
 
-  const [subpage, setSubpage] = useState<GitHubSubpage>("profile");
+  const [subpage, setSubpageState] = useState<GitHubSubpage>(() => {
+    const remembered = getRememberedWorkspaceSection("github");
+    return remembered === "profile" ||
+      remembered === "repositories" ||
+      remembered === "starred" ||
+      remembered === "widgets" ||
+      remembered === "pins"
+      ? remembered
+      : "profile";
+  });
+  const setSubpage = (next: GitHubSubpage) => {
+    setRememberedWorkspaceSection("github", next);
+    setSubpageState(next);
+  };
   const selectSubpage = (next: GitHubSubpage) => {
     setRepoSearch("");
     setSubpage(next);
@@ -470,7 +489,7 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
       onBack={
         subpage !== "profile" && !usesSidebarSections ? () => setSubpage("profile") : undefined
       }
-      guardBack={subpage !== "profile"}
+      guardBack={subpage !== "profile" && !usesSidebarSections}
       hideBottomBorder
     />
   );
@@ -485,7 +504,12 @@ export function GitHubDashboardScreen(props: GitHubDashboardScreenProps) {
       : 0;
 
   const bottomPadding =
-    Math.max(insets.bottom, 18) + (deviceType === "pad" || compactTabs ? 92 : 24);
+    Math.max(insets.bottom, 18) +
+    (usesSidebarSections && Platform.OS === "ios"
+      ? 24
+      : deviceType === "pad" || compactTabs
+        ? 92
+        : 24);
 
   const sortOptions: ReadonlyArray<{ readonly id: GitHubRepositorySort; readonly label: string }> =
     [

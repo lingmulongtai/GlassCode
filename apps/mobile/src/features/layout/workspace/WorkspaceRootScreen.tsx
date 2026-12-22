@@ -4,6 +4,8 @@ import { isSharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
 import { WORKSPACE_TAB_LABELS, useEnabledNavigationTabs } from "./navigation-tabs";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
+import { WorkspaceSectionSidebar } from "./WorkspaceSectionSidebar";
+import { GitHubSlotSwitcher } from "./GitHubSlotSwitcher";
 import { WorkspaceSettingsList } from "../../settings/SettingsRouteScreen";
 import { WorkspaceSectionToolbar, useSectionHeaderCompose } from "./WorkspaceSectionToolbar";
 import { Toolbar } from "../../../components/ui/Toolbar";
@@ -43,6 +45,7 @@ import { WorkspaceToolbar } from "./WorkspaceToolbar";
 import {
   WORKSPACE_DOCK,
   workspaceDockBottomClearance,
+  workspaceHasSectionSidebar,
   workspaceUsesColumns,
 } from "./workspace-tabs-state";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
@@ -121,6 +124,21 @@ function WorkspaceRootContent() {
   // Settings is a workspace tab too; its list takes the place of the selected tab's.
   const settingsOpen = workspace.settingsOpen;
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const usesSectionSidebar =
+    primaryColumn !== null &&
+    deviceType === "pad" &&
+    layout.usesSplitView &&
+    !settingsOpen &&
+    workspaceHasSectionSidebar(state.selectedTab);
+  const sectionSidebarTab =
+    usesSectionSidebar &&
+    (state.selectedTab === "github" ||
+      state.selectedTab === "usage" ||
+      state.selectedTab === "workflows")
+      ? state.selectedTab
+      : null;
+  const showGitHubSlotSwitcher =
+    deviceType === "pad" && layout.usesSplitView && primaryColumn !== null;
   const renderHeaderTitle = () => (
     <WorkspaceRootTitle
       columnWidth={width}
@@ -174,6 +192,7 @@ function WorkspaceRootContent() {
               state.selectedTab,
               width,
               sidebarNavigation,
+              usesSectionSidebar,
               enabled.length,
             ]}
             options={{
@@ -188,9 +207,16 @@ function WorkspaceRootContent() {
                 ? { backgroundColor: "transparent" }
                 : undefined,
               contentStyle: undefined,
-              ...(enabled.length === 0
-                ? { headerSearchBarOptions: undefined, unstable_headerRightItems: () => [] }
-                : {}),
+              unstable_headerSubtitle: undefined,
+              headerTitleMenu: undefined,
+              gestureEnabled: undefined,
+              ...(enabled.length === 0 || usesSectionSidebar
+                ? {
+                    headerSearchBarOptions: undefined,
+                    unstable_headerRightItems: () => [],
+                    unstable_headerToolbarItems: () => [],
+                  }
+                : { unstable_headerToolbarItems: undefined }),
               unstable_headerLeftItems: () => [],
               // Beside a detail column the tab bar names the tab and the detail header the page,
               // so the sidebar keeps the brand.
@@ -206,6 +232,7 @@ function WorkspaceRootContent() {
             {/* Usage and GitHub draw their own headers and skip their bodies themselves. */}
             {headerOnly &&
             (settingsOpen ||
+              usesSectionSidebar ||
               (state.selectedTab !== "usage" &&
                 state.selectedTab !== "github")) ? null : settingsOpen ? (
               <WorkspaceSettingsList />
@@ -214,9 +241,23 @@ function WorkspaceRootContent() {
             ) : state.selectedTab === "threads" ? (
               <HomeRouteScreen />
             ) : state.selectedTab === "pullRequests" ? (
-              <PullRequestsScreen />
+              <PullRequestsScreen
+                listHeaderTop={
+                  showGitHubSlotSwitcher ? (
+                    <GitHubSlotSwitcher active="pullRequests" className="px-4 pb-1 pt-3.5" />
+                  ) : undefined
+                }
+              />
             ) : state.selectedTab === "issues" ? (
-              <IssuesScreen />
+              <IssuesScreen
+                listHeaderTop={
+                  showGitHubSlotSwitcher ? (
+                    <GitHubSlotSwitcher active="issues" className="px-4 pb-1 pt-3.5" />
+                  ) : undefined
+                }
+              />
+            ) : sectionSidebarTab !== null ? (
+              <WorkspaceSectionSidebar tab={sectionSidebarTab} />
             ) : (
               <WorkspaceExtraTab
                 tab={state.selectedTab}
@@ -227,7 +268,7 @@ function WorkspaceRootContent() {
           {deviceType !== "pad" && deviceType !== "phone" && sidebarPicker ? (
             <WorkspaceTabDock placement="column" />
           ) : null}
-          {enabled.length === 0 && !settingsOpen ? null : settingsOpen ||
+          {(enabled.length === 0 && !settingsOpen) || usesSectionSidebar ? null : settingsOpen ||
             workspaceUsesColumns(state.selectedTab) ? (
             <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
           ) : (

@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { useState } from "react";
+import { use, useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -32,13 +32,19 @@ import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayCo
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
+import { useDeviceType } from "../../native/native-layout-metrics";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { useRegisterWorkspaceSectionNavigation } from "../layout/workspace/workspace-section-navigation";
+import {
+  getRememberedWorkspaceSection,
+  setRememberedWorkspaceSection,
+  useRegisterWorkspaceSectionNavigation,
+} from "../layout/workspace/workspace-section-navigation";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 const TABS = [
@@ -247,10 +253,31 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
 
 /** The Workflows tab: what waits on you first, in every environment this device is connected to. */
 export function WorkflowsScreen() {
+  const gt = useGT();
+  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  if (headerOnly) {
+    return <AppBar title={gt({ context: "navigation tab, durable workflow runs" })`Workflows`} />;
+  }
+  return <WorkflowsScreenContent />;
+}
+
+function WorkflowsScreenContent() {
   const { environments, isReady } = useEnvironments();
   const { layout } = useAdaptiveWorkspaceLayout();
-  const usesSidebarSections = Platform.OS === "android" && layout.usesSplitView;
-  const [tab, setTab] = useState<WorkflowListTab | null>(null);
+  const deviceType = useDeviceType();
+  const usesSidebarSections =
+    (Platform.OS === "android" || (Platform.OS === "ios" && deviceType === "pad")) &&
+    layout.usesSplitView;
+  const [tab, setTabState] = useState<WorkflowListTab | null>(() => {
+    const remembered = getRememberedWorkspaceSection("workflows");
+    return remembered === "needs-you" || remembered === "running" || remembered === "all"
+      ? remembered
+      : null;
+  });
+  const setTab = (next: WorkflowListTab) => {
+    setRememberedWorkspaceSection("workflows", next);
+    setTabState(next);
+  };
   const insets = useSafeAreaInsets();
   const glassHeaderTopInset = useGlassHeaderTopInset();
   const gt = useGT();
@@ -345,21 +372,30 @@ export function WorkflowsScreen() {
       : null,
   );
 
+  const appBar = (
+    <AppBar
+      title={
+        usesSidebarSections
+          ? m(activeTabLabel)
+          : gt({ context: "navigation tab, durable workflow runs" })`Workflows`
+      }
+    />
+  );
+
+  const bottomPadding =
+    usesSidebarSections && Platform.OS === "ios"
+      ? Math.max(insets.bottom, 18) + 24
+      : insets.bottom + 96;
+
   if (isReady && environments.length === 0) {
     return (
       <>
-        <AppBar
-          title={
-            usesSidebarSections
-              ? m(activeTabLabel)
-              : gt({ context: "navigation tab, durable workflow runs" })`Workflows`
-          }
-        />
+        {appBar}
         <View
           className="flex-1 items-center justify-center px-8"
           style={{
             paddingTop: glassHeaderTopInset + 16,
-            paddingBottom: insets.bottom + 96,
+            paddingBottom: bottomPadding,
           }}
         >
           <EmptyState
@@ -387,16 +423,10 @@ export function WorkflowsScreen() {
   };
   return (
     <>
-      <AppBar
-        title={
-          usesSidebarSections
-            ? m(activeTabLabel)
-            : gt({ context: "navigation tab, durable workflow runs" })`Workflows`
-        }
-      />
+      {appBar}
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
+        contentContainerStyle={{ paddingBottom: bottomPadding }}
       >
         <View
           className="w-full self-center"
