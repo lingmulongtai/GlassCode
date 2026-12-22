@@ -9,7 +9,14 @@ import {
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, View, type ViewInstance } from "react-native";
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ViewInstance,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
@@ -24,6 +31,7 @@ import {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
+import { IosAnchoredPopoverSurface } from "../../components/ui/IosAnchoredPopoverSurface";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
@@ -79,9 +87,9 @@ import {
 } from "./machinePerformancePopoverModel";
 
 const SCREEN_MARGIN = 12;
-const ANCHOR_GAP = 8;
+const ANCHOR_GAP = Platform.OS === "ios" ? 6 : 8;
 const POPOVER_DESIRED_WIDTH = 332;
-const POPOVER_CORNER_RADIUS = 22;
+const POPOVER_CORNER_RADIUS = Platform.OS === "ios" ? 24 : 22;
 const PILL_ANCHOR_CORNER_RADIUS = 18;
 const SPARKLINE_WINDOW_MS = 60_000;
 const SPARKLINE_HEIGHT = 28;
@@ -121,9 +129,11 @@ export interface MachinePerformancePopoverController {
 }
 
 export function useMachinePerformancePopoverController(): MachinePerformancePopoverController {
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [state, setState] = useState<PopoverState>({ phase: "closed", sessionId: 0 });
 
   const open = useCallback((anchor?: HeaderActionAnchorRect) => {
+    if (Platform.OS === "ios") void Haptics.selectionAsync();
     const nextSessionId = allocatePopoverSessionId();
     setState((current) => ({
       phase: "open",
@@ -140,7 +150,10 @@ export function useMachinePerformancePopoverController(): MachinePerformancePopo
       const nextSessionId = allocatePopoverSessionId();
       setState((current) => {
         if (current.phase === "closed" || current.phase === "closing") return current;
-        if (current.overlay === null) {
+        const hasResolvedOverlay =
+          current.overlay !== null ||
+          (Platform.OS !== "android" && windowWidth > 0 && windowHeight > 0);
+        if (!hasResolvedOverlay) {
           return { phase: "closed", sessionId: nextSessionId };
         }
         return {
@@ -152,7 +165,7 @@ export function useMachinePerformancePopoverController(): MachinePerformancePopo
         };
       });
     },
-    [],
+    [windowHeight, windowWidth],
   );
 
   const toggle = useCallback(
@@ -209,6 +222,7 @@ export function MachinePerformancePopover(props: MachinePerformancePopoverProps)
   const { controller } = props;
   const { state } = controller;
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const windowHinge = use(WindowHingeContext);
   const { themeAppearance } = useAppearancePreferences();
   const reduceMotion = useReduceMotionEnabled();
@@ -238,7 +252,11 @@ export function MachinePerformancePopover(props: MachinePerformancePopoverProps)
     });
   };
 
-  const overlay = state.overlay;
+  const overlay =
+    state.overlay ??
+    (!isAndroid && windowWidth > 0 && windowHeight > 0
+      ? { x: 0, y: 0, width: windowWidth, height: windowHeight }
+      : null);
   const localAnchor =
     overlay === null ? null : resolvePopoverAnchorRect(state.anchor, overlay, insets.top);
   const { left, width: menuWidth } =
@@ -277,54 +295,52 @@ export function MachinePerformancePopover(props: MachinePerformancePopoverProps)
           verticalPlacement,
         });
 
-  const body = (
-    <AndroidAnchoredMenuContent>
-      <MachinePerformancePopoverBody
-        active={state.phase === "open"}
-        width={menuWidth}
-        environmentId={props.environmentId}
-        machineLabel={props.machineLabel}
-        machineKind={props.machineKind}
-        connectionState={props.connectionState}
-        serverConfig={props.serverConfig}
-        activeThreadBusy={props.activeThreadBusy}
-        canMoveThread={props.canMoveThread}
-        highlightedKey={state.highlightedKey}
-        onMoveThread={() => {
-          void Haptics.selectionAsync();
-          controller.close("select", ACTION_KEY_MOVE_THREAD);
-          props.onMoveThread();
-        }}
-        onWatchDesktopScreen={
-          props.onWatchDesktopScreen
-            ? () => {
-                void Haptics.selectionAsync();
-                controller.close("select", ACTION_KEY_WATCH_DESKTOP);
-                props.onWatchDesktopScreen?.();
-              }
-            : undefined
-        }
-        onOpenParsec={
-          props.onOpenParsec
-            ? () => {
-                void Haptics.selectionAsync();
-                controller.close("select", ACTION_KEY_OPEN_PARSEC);
-                props.onOpenParsec?.();
-              }
-            : undefined
-        }
-        onOpenSystemMonitor={() => {
-          void Haptics.selectionAsync();
-          controller.close("select", ACTION_KEY_SYSTEM_MONITOR);
-          props.onOpenSystemMonitor();
-        }}
-        onReconnect={() => {
-          void Haptics.selectionAsync();
-          controller.close("select", ACTION_KEY_RECONNECT);
-          props.onReconnect();
-        }}
-      />
-    </AndroidAnchoredMenuContent>
+  const popoverBody = (
+    <MachinePerformancePopoverBody
+      active={state.phase === "open"}
+      width={menuWidth}
+      environmentId={props.environmentId}
+      machineLabel={props.machineLabel}
+      machineKind={props.machineKind}
+      connectionState={props.connectionState}
+      serverConfig={props.serverConfig}
+      activeThreadBusy={props.activeThreadBusy}
+      canMoveThread={props.canMoveThread}
+      highlightedKey={state.highlightedKey}
+      onMoveThread={() => {
+        void Haptics.selectionAsync();
+        controller.close("select", ACTION_KEY_MOVE_THREAD);
+        props.onMoveThread();
+      }}
+      onWatchDesktopScreen={
+        props.onWatchDesktopScreen
+          ? () => {
+              void Haptics.selectionAsync();
+              controller.close("select", ACTION_KEY_WATCH_DESKTOP);
+              props.onWatchDesktopScreen?.();
+            }
+          : undefined
+      }
+      onOpenParsec={
+        props.onOpenParsec
+          ? () => {
+              void Haptics.selectionAsync();
+              controller.close("select", ACTION_KEY_OPEN_PARSEC);
+              props.onOpenParsec?.();
+            }
+          : undefined
+      }
+      onOpenSystemMonitor={() => {
+        void Haptics.selectionAsync();
+        controller.close("select", ACTION_KEY_SYSTEM_MONITOR);
+        props.onOpenSystemMonitor();
+      }}
+      onReconnect={() => {
+        void Haptics.selectionAsync();
+        controller.close("select", ACTION_KEY_RECONNECT);
+        props.onReconnect();
+      }}
+    />
   );
 
   return (
@@ -346,7 +362,7 @@ export function MachinePerformancePopover(props: MachinePerformancePopoverProps)
         {localAnchor === null ||
         overlay === null ||
         origin === null ||
-        verticalPlacement === null ? null : (
+        verticalPlacement === null ? null : isAndroid ? (
           <AndroidAnchoredMenuSurface
             phase={state.phase}
             sessionId={state.sessionId}
@@ -364,36 +380,39 @@ export function MachinePerformancePopover(props: MachinePerformancePopoverProps)
             reduceMotion={reduceMotion}
             onCloseComplete={controller.finishClose}
           >
-            {isAndroid ? (
-              <AndroidAnchoredMenuGlass
-                tuningGroup="containers"
-                backdropChannel="content"
-                forceNested={false}
-                cornerRadius={POPOVER_CORNER_RADIUS}
-                tintColor={isDark ? "rgba(18, 22, 34, 0.62)" : "rgba(255, 255, 255, 0.80)"}
-                fallbackColor={isDark ? "rgba(14, 18, 28, 0.92)" : "rgba(255, 255, 255, 0.95)"}
-                rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
-                selectionWashColor={
-                  isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.24)"
-                }
-                blurRadius={20}
-                refraction={0.26}
-              >
-                {body}
-              </AndroidAnchoredMenuGlass>
-            ) : (
-              <AndroidAnchoredMenuGlass
-                animateCornerRadius={false}
-                cornerRadius={POPOVER_CORNER_RADIUS}
-                tintColor={isDark ? "rgba(18, 22, 34, 0.62)" : "rgba(255, 255, 255, 0.80)"}
-                shadeColor={isDark ? "rgba(10, 13, 22, 0.78)" : "rgba(255, 255, 255, 0.72)"}
-                rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
-                fallbackClassName="bg-popover"
-              >
-                {body}
-              </AndroidAnchoredMenuGlass>
-            )}
+            <AndroidAnchoredMenuGlass
+              tuningGroup="containers"
+              backdropChannel="content"
+              forceNested={false}
+              cornerRadius={POPOVER_CORNER_RADIUS}
+              tintColor={isDark ? "rgba(18, 22, 34, 0.62)" : "rgba(255, 255, 255, 0.80)"}
+              fallbackColor={isDark ? "rgba(14, 18, 28, 0.92)" : "rgba(255, 255, 255, 0.95)"}
+              rimColor={isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.08)"}
+              selectionWashColor={
+                isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.24)"
+              }
+              blurRadius={20}
+              refraction={0.26}
+            >
+              <AndroidAnchoredMenuContent>{popoverBody}</AndroidAnchoredMenuContent>
+            </AndroidAnchoredMenuGlass>
           </AndroidAnchoredMenuSurface>
+        ) : (
+          <IosAnchoredPopoverSurface
+            phase={state.phase}
+            sessionId={state.sessionId}
+            anchor={localAnchor}
+            overlayHeight={overlay.height}
+            menuLeft={left}
+            menuWidth={menuWidth}
+            verticalPlacement={verticalPlacement}
+            cornerRadius={POPOVER_CORNER_RADIUS}
+            isDark={isDark}
+            reduceMotion={reduceMotion}
+            onCloseComplete={controller.finishClose}
+          >
+            {popoverBody}
+          </IosAnchoredPopoverSurface>
         )}
       </View>
     </OverlayPortal>

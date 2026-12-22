@@ -30,7 +30,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ViewInstance,
+} from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
   cancelAnimation,
@@ -56,6 +64,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EnergyGlow } from "../../components/ui/EnergyGlow";
 import { GLASS_MORPH_CONSTANTS } from "../../components/ui/glassMorph";
+import { IosAnchoredPopoverSurface } from "../../components/ui/IosAnchoredPopoverSurface";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -88,9 +97,10 @@ import { selectableChoices } from "./thread-settings-options";
 export { resolveEffortBarStopIndex };
 
 const SCREEN_MARGIN = 12;
-const ANCHOR_GAP = 8;
+const ANCHOR_GAP = Platform.OS === "ios" ? 6 : 8;
 const POPOVER_DESIRED_WIDTH = 312;
-const POPOVER_CORNER_RADIUS = GLASS_MORPH_CONSTANTS.defaultMenuCornerRadius;
+const POPOVER_CORNER_RADIUS =
+  Platform.OS === "ios" ? 24 : GLASS_MORPH_CONSTANTS.defaultMenuCornerRadius;
 const ALL_MODELS_HIGHLIGHT_KEY = "__all_models__";
 const FALLBACK_MODEL_LIMIT = 6;
 const PILL_BORDER_WIDTH = 1.5;
@@ -755,6 +765,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
   const isDark = themeAppearance === "dark";
   const isAndroid = Platform.OS === "android";
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { scale, menuItemHeight } = useAndroidControlSizing();
   const reduceMotion = useReduceMotionEnabled();
   const windowHinge = use(WindowHingeContext);
@@ -802,7 +813,13 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
 
   const [menu, setMenu] = useState<PopoverState>({ phase: "closed", sessionId: 0 });
   const anchor = menu.phase === "open" || menu.phase === "closing" ? menu.anchor : null;
-  const overlay = menu.phase === "open" || menu.phase === "closing" ? menu.overlay : null;
+  const overlay =
+    menu.phase === "open" || menu.phase === "closing"
+      ? (menu.overlay ??
+        (!isAndroid && windowWidth > 0 && windowHeight > 0
+          ? { x: 0, y: 0, width: windowWidth, height: windowHeight }
+          : null))
+      : null;
   // State, not a ref: `open` reaches render-prop children, and the compiler bails out on ref reads.
   const [anchorNode, setAnchorNode] = useState<ViewInstance | null>(null);
   const overlayRef = useRef<ViewInstance>(null);
@@ -815,7 +832,13 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
       const nextSessionId = allocatePopoverSessionId();
       setMenu((current) => {
         if (current.phase === "closed" || current.phase === "closing") return current;
-        if (current.phase === "pending" || current.overlay === null) {
+        if (current.phase === "pending") {
+          return { phase: "closed", sessionId: nextSessionId };
+        }
+        const hasResolvedOverlay =
+          current.overlay !== null ||
+          (Platform.OS !== "android" && windowWidth > 0 && windowHeight > 0);
+        if (!hasResolvedOverlay) {
           return { phase: "closed", sessionId: nextSessionId };
         }
         return {
@@ -827,7 +850,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
         };
       });
     },
-    [],
+    [windowHeight, windowWidth],
   );
   const dismissPopover = useCallback(() => {
     close("dismiss", null);
@@ -859,6 +882,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
 
   const open = () => {
     if (anchorNode === null) return;
+    if (Platform.OS === "ios") void Haptics.selectionAsync();
     cancelAnimation(energyWashOpacity);
     energyWashOpacity.set(0);
     const requestSessionId = allocatePopoverSessionId();
@@ -890,6 +914,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
 
   const measureOverlay = () => {
     overlayRef.current?.measureInWindow((x, y, width, height) => {
+      if (width <= 0 || height <= 0) return;
       setMenu((current) =>
         current.phase === "closed" || current.phase === "pending"
           ? current
@@ -1065,253 +1090,248 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
     menu.phase === "open" || menu.phase === "closing" ? menu.highlightedKey : null;
 
   const popoverBody = (
-    <AndroidAnchoredMenuContent>
-      <View style={{ width: menuWidth, paddingVertical: 6 }}>
-        <View className="px-3 pb-1 pt-1.5">
-          <Text className="text-2xs font-t3-semibold uppercase tracking-wider text-foreground-muted">
-            {hasFavorites
-              ? gt({ context: "section heading for favorite models" })`Favorites`
-              : gt`Model`}
-          </Text>
-        </View>
+    <View style={{ width: menuWidth, paddingVertical: 6 }}>
+      <View className="px-3 pb-1 pt-1.5">
+        <Text className="text-2xs font-t3-semibold uppercase tracking-wider text-foreground-muted">
+          {hasFavorites
+            ? gt({ context: "section heading for favorite models" })`Favorites`
+            : gt`Model`}
+        </Text>
+      </View>
 
-        <ScrollView
-          style={{ maxHeight: modelsMaxHeight }}
-          bounces={false}
-          nestedScrollEnabled
-          keyboardShouldPersistTaps="always"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 6, paddingBottom: 4 }}
-        >
-          {models.map((option) => {
-            const selected =
-              option.selection.instanceId === props.currentModelSelection.instanceId &&
-              option.selection.model === props.currentModelSelection.model;
-            const disabled = option.isUnavailable === true || option.isHidden === true;
-            const highlighted = highlightedKey === option.key;
-            return (
-              <Pressable
-                key={option.key}
-                accessibilityRole="menuitem"
-                accessibilityLabel={option.label}
-                accessibilityState={{ selected, disabled }}
-                disabled={disabled}
-                onPress={() => handlePressModel(option)}
-                style={({ pressed }) => ({
-                  minHeight: rowMinHeight,
-                  borderRadius: 14,
-                  borderCurve: "continuous",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                  paddingHorizontal: 10,
-                  paddingVertical: 7,
-                  opacity: disabled ? 0.45 : 1,
-                  backgroundColor: highlighted
-                    ? highlightFill
-                    : pressed
-                      ? pressedFill
-                      : selected
-                        ? selectedFill
-                        : "transparent",
-                })}
-              >
-                <View className="shrink-0">
-                  <ProviderMark option={option} size={16} />
-                </View>
-                <View className="min-w-0 flex-1">
-                  <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
-                    {option.label}
-                  </Text>
-                </View>
-                {selected ? (
-                  <SymbolView
-                    name="checkmark"
-                    size={15}
-                    tintColor={primaryTextColor}
-                    type="monochrome"
-                    weight="semibold"
-                  />
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {showsEffortBar && primarySelectDescriptor ? (
-          <>
-            <View
-              style={{
-                height: StyleSheet.hairlineWidth,
-                backgroundColor: dividerColor,
-                marginVertical: 4,
-                marginHorizontal: 12,
-              }}
-            />
-            <EffortStepBar
-              key={`${props.currentModelSelection.instanceId}:${props.currentModelSelection.model}`}
-              descriptor={primarySelectDescriptor}
-              choices={primarySelectChoices}
-              activeIndex={primarySelectActiveIndex}
-              currentValueLabel={primarySelectValueLabel}
-              ultrathinkPromptControlled={promptTraits.ultrathinkPromptControlled}
-              disabled={promptTraits.ultrathinkInBodyText}
-              isDark={isDark}
-              reduceMotion={reduceMotion}
-              running={menu.phase === "open"}
-              effortColors={effortColors}
-              onTopStopReached={() => triggerPopoverWash(0.28)}
-              onSelectIndex={(index) => {
-                const choice = primarySelectChoices[index];
-                if (choice) {
-                  applyOption(primarySelectDescriptor.id, choice.id);
-                }
-              }}
-            />
-          </>
-        ) : null}
-
-        {hasOptionPills ? (
-          <>
-            <View
-              style={{
-                height: StyleSheet.hairlineWidth,
-                backgroundColor: dividerColor,
-                marginVertical: 4,
-                marginHorizontal: 12,
-              }}
-            />
-            <View className="flex-row flex-wrap gap-2 px-3 py-1.5">
-              {booleanDescriptors.map((descriptor) => (
-                <BooleanOptionPill
-                  key={descriptor.id}
-                  descriptor={descriptor}
-                  active={descriptor.currentValue === true}
-                  isDark={isDark}
-                  reduceMotion={reduceMotion}
-                  running={menu.phase === "open"}
-                  primaryTextColor={primaryTextColor}
-                  onToggle={(nextValue) => applyOption(descriptor.id, nextValue)}
-                  onTriggerPopoverWash={triggerPopoverWash}
-                />
-              ))}
-
-              {extraSelectDescriptors.map((descriptor) => {
-                const choices = selectableChoices(descriptor);
-                const currentValue = getProviderOptionCurrentValue(
-                  descriptor,
-                  props.currentModelSelection,
-                  props.reportedModelSelection,
-                );
-                const currentIndex = Math.max(
-                  0,
-                  choices.findIndex((choice) => choice.id === currentValue),
-                );
-                const currentChoice = choices[currentIndex];
-                const isNonDefault =
-                  currentChoice !== undefined &&
-                  currentChoice.isDefault !== true &&
-                  currentChoice.id !== "default";
-                const nextChoice = choices[(currentIndex + 1) % choices.length];
-                return (
-                  <Pressable
-                    key={descriptor.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${descriptor.label}: ${currentChoice?.label ?? ""}`}
-                    accessibilityState={{ selected: isNonDefault }}
-                    onPress={() => {
-                      if (!nextChoice) return;
-                      void Haptics.selectionAsync();
-                      applyOption(descriptor.id, nextChoice.id);
-                    }}
-                    style={{ borderWidth: PILL_BORDER_WIDTH }}
-                    className={cn(
-                      "min-h-[32px] flex-row items-center gap-1.5 rounded-full px-2.5 py-1 active:opacity-75",
-                      isNonDefault
-                        ? "border-primary/50 bg-primary/20"
-                        : "border-border/40 bg-subtle/60",
-                    )}
-                  >
-                    <SymbolView
-                      name={booleanDescriptorIcon(descriptor)}
-                      size={13}
-                      tintColor={isNonDefault ? primaryTextColor : undefined}
-                      tintColorClassName={isNonDefault ? undefined : "accent-icon-muted"}
-                      type="monochrome"
-                    />
-                    <Text
-                      className={cn(
-                        "text-xs font-t3-medium",
-                        isNonDefault ? "text-primary-text" : "text-foreground",
-                      )}
-                      numberOfLines={1}
-                    >
-                      {currentChoice
-                        ? `${descriptor.label}: ${currentChoice.label}`
-                        : descriptor.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </>
-        ) : null}
-
-        <View
-          style={{
-            height: StyleSheet.hairlineWidth,
-            backgroundColor: dividerColor,
-            marginVertical: 4,
-            marginHorizontal: 12,
-          }}
-        />
-        <View style={{ paddingHorizontal: 6 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Thread settings`}
-            onPress={handleOpenFullSettings}
-            style={({ pressed }) => ({
-              minHeight: rowMinHeight,
-              borderRadius: 14,
-              borderCurve: "continuous",
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 10,
-              paddingHorizontal: 10,
-              paddingVertical: 7,
-              backgroundColor:
-                highlightedKey === ALL_MODELS_HIGHLIGHT_KEY
+      <ScrollView
+        style={{ maxHeight: modelsMaxHeight }}
+        bounces={false}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="always"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 6, paddingBottom: 4 }}
+      >
+        {models.map((option) => {
+          const selected =
+            option.selection.instanceId === props.currentModelSelection.instanceId &&
+            option.selection.model === props.currentModelSelection.model;
+          const disabled = option.isUnavailable === true || option.isHidden === true;
+          const highlighted = highlightedKey === option.key;
+          return (
+            <Pressable
+              key={option.key}
+              accessibilityRole="menuitem"
+              accessibilityLabel={option.label}
+              accessibilityState={{ selected, disabled }}
+              disabled={disabled}
+              onPress={() => handlePressModel(option)}
+              style={({ pressed }) => ({
+                minHeight: rowMinHeight,
+                borderRadius: 14,
+                borderCurve: "continuous",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+                opacity: disabled ? 0.45 : 1,
+                backgroundColor: highlighted
                   ? highlightFill
                   : pressed
                     ? pressedFill
-                    : "transparent",
-            })}
-          >
-            <SymbolView
-              name="slider.horizontal.3"
-              size={15}
-              tintColorClassName="accent-icon-muted"
-              type="monochrome"
-            />
-            <Text
-              className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
-              numberOfLines={1}
+                    : selected
+                      ? selectedFill
+                      : "transparent",
+              })}
             >
-              {gt`All models`}
-            </Text>
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {gt`Thread settings`}
-            </Text>
-            <SymbolView
-              name="chevron.right"
-              size={12}
-              tintColorClassName="accent-icon-subtle"
-              type="monochrome"
-            />
-          </Pressable>
-        </View>
+              <View className="shrink-0">
+                <ProviderMark option={option} size={16} />
+              </View>
+              <View className="min-w-0 flex-1">
+                <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
+                  {option.label}
+                </Text>
+              </View>
+              {selected ? (
+                <SymbolView
+                  name="checkmark"
+                  size={15}
+                  tintColor={primaryTextColor}
+                  type="monochrome"
+                  weight="semibold"
+                />
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {showsEffortBar && primarySelectDescriptor ? (
+        <>
+          <View
+            style={{
+              height: StyleSheet.hairlineWidth,
+              backgroundColor: dividerColor,
+              marginVertical: 4,
+              marginHorizontal: 12,
+            }}
+          />
+          <EffortStepBar
+            key={`${props.currentModelSelection.instanceId}:${props.currentModelSelection.model}`}
+            descriptor={primarySelectDescriptor}
+            choices={primarySelectChoices}
+            activeIndex={primarySelectActiveIndex}
+            currentValueLabel={primarySelectValueLabel}
+            ultrathinkPromptControlled={promptTraits.ultrathinkPromptControlled}
+            disabled={promptTraits.ultrathinkInBodyText}
+            isDark={isDark}
+            reduceMotion={reduceMotion}
+            running={menu.phase === "open"}
+            effortColors={effortColors}
+            onTopStopReached={() => triggerPopoverWash(0.28)}
+            onSelectIndex={(index) => {
+              const choice = primarySelectChoices[index];
+              if (choice) {
+                applyOption(primarySelectDescriptor.id, choice.id);
+              }
+            }}
+          />
+        </>
+      ) : null}
+
+      {hasOptionPills ? (
+        <>
+          <View
+            style={{
+              height: StyleSheet.hairlineWidth,
+              backgroundColor: dividerColor,
+              marginVertical: 4,
+              marginHorizontal: 12,
+            }}
+          />
+          <View className="flex-row flex-wrap gap-2 px-3 py-1.5">
+            {booleanDescriptors.map((descriptor) => (
+              <BooleanOptionPill
+                key={descriptor.id}
+                descriptor={descriptor}
+                active={descriptor.currentValue === true}
+                isDark={isDark}
+                reduceMotion={reduceMotion}
+                running={menu.phase === "open"}
+                primaryTextColor={primaryTextColor}
+                onToggle={(nextValue) => applyOption(descriptor.id, nextValue)}
+                onTriggerPopoverWash={triggerPopoverWash}
+              />
+            ))}
+
+            {extraSelectDescriptors.map((descriptor) => {
+              const choices = selectableChoices(descriptor);
+              const currentValue = getProviderOptionCurrentValue(
+                descriptor,
+                props.currentModelSelection,
+                props.reportedModelSelection,
+              );
+              const currentIndex = Math.max(
+                0,
+                choices.findIndex((choice) => choice.id === currentValue),
+              );
+              const currentChoice = choices[currentIndex];
+              const isNonDefault =
+                currentChoice !== undefined &&
+                currentChoice.isDefault !== true &&
+                currentChoice.id !== "default";
+              const nextChoice = choices[(currentIndex + 1) % choices.length];
+              return (
+                <Pressable
+                  key={descriptor.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${descriptor.label}: ${currentChoice?.label ?? ""}`}
+                  accessibilityState={{ selected: isNonDefault }}
+                  onPress={() => {
+                    if (!nextChoice) return;
+                    void Haptics.selectionAsync();
+                    applyOption(descriptor.id, nextChoice.id);
+                  }}
+                  style={{ borderWidth: PILL_BORDER_WIDTH }}
+                  className={cn(
+                    "min-h-[32px] flex-row items-center gap-1.5 rounded-full px-2.5 py-1 active:opacity-75",
+                    isNonDefault
+                      ? "border-primary/50 bg-primary/20"
+                      : "border-border/40 bg-subtle/60",
+                  )}
+                >
+                  <SymbolView
+                    name={booleanDescriptorIcon(descriptor)}
+                    size={13}
+                    tintColor={isNonDefault ? primaryTextColor : undefined}
+                    tintColorClassName={isNonDefault ? undefined : "accent-icon-muted"}
+                    type="monochrome"
+                  />
+                  <Text
+                    className={cn(
+                      "text-xs font-t3-medium",
+                      isNonDefault ? "text-primary-text" : "text-foreground",
+                    )}
+                    numberOfLines={1}
+                  >
+                    {currentChoice
+                      ? `${descriptor.label}: ${currentChoice.label}`
+                      : descriptor.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </>
+      ) : null}
+
+      <View
+        style={{
+          height: StyleSheet.hairlineWidth,
+          backgroundColor: dividerColor,
+          marginVertical: 4,
+          marginHorizontal: 12,
+        }}
+      />
+      <View style={{ paddingHorizontal: 6 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Thread settings`}
+          onPress={handleOpenFullSettings}
+          style={({ pressed }) => ({
+            minHeight: rowMinHeight,
+            borderRadius: 14,
+            borderCurve: "continuous",
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            paddingHorizontal: 10,
+            paddingVertical: 7,
+            backgroundColor:
+              highlightedKey === ALL_MODELS_HIGHLIGHT_KEY
+                ? highlightFill
+                : pressed
+                  ? pressedFill
+                  : "transparent",
+          })}
+        >
+          <SymbolView
+            name="slider.horizontal.3"
+            size={15}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+          <Text className="min-w-0 flex-1 text-sm font-t3-medium text-foreground" numberOfLines={1}>
+            {gt`All models`}
+          </Text>
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {gt`Thread settings`}
+          </Text>
+          <SymbolView
+            name="chevron.right"
+            size={12}
+            tintColorClassName="accent-icon-subtle"
+            type="monochrome"
+          />
+        </Pressable>
       </View>
-    </AndroidAnchoredMenuContent>
+    </View>
   );
 
   const energyWashOverlay = (
@@ -1356,7 +1376,7 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
             overlay === null ||
             origin === null ||
             verticalPlacement === null ||
-            (menu.phase !== "open" && menu.phase !== "closing") ? null : (
+            (menu.phase !== "open" && menu.phase !== "closing") ? null : isAndroid ? (
               <AndroidAnchoredMenuSurface
                 phase={menu.phase}
                 sessionId={menu.sessionId}
@@ -1373,38 +1393,41 @@ export function ComposerModelQuickPopover(props: ComposerModelQuickPopoverProps)
                 reduceMotion={reduceMotion}
                 onCloseComplete={finishClose}
               >
-                {isAndroid ? (
-                  <AndroidAnchoredMenuGlass
-                    tuningGroup="containers"
-                    backdropChannel="content"
-                    forceNested={false}
-                    cornerRadius={POPOVER_CORNER_RADIUS}
-                    tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
-                    fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
-                    rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
-                    selectionWashColor={
-                      isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.24)"
-                    }
-                    blurRadius={20}
-                    refraction={0.26}
-                  >
-                    {energyWashOverlay}
-                    {popoverBody}
-                  </AndroidAnchoredMenuGlass>
-                ) : (
-                  <AndroidAnchoredMenuGlass
-                    animateCornerRadius={false}
-                    cornerRadius={POPOVER_CORNER_RADIUS}
-                    tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
-                    shadeColor={isDark ? "rgba(10, 13, 22, 0.78)" : "rgba(255, 255, 255, 0.72)"}
-                    rimColor={isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.10)"}
-                    fallbackClassName="bg-popover"
-                  >
-                    {energyWashOverlay}
-                    {popoverBody}
-                  </AndroidAnchoredMenuGlass>
-                )}
+                <AndroidAnchoredMenuGlass
+                  tuningGroup="containers"
+                  backdropChannel="content"
+                  forceNested={false}
+                  cornerRadius={POPOVER_CORNER_RADIUS}
+                  tintColor={isDark ? "rgba(22, 26, 38, 0.56)" : "rgba(255, 255, 255, 0.76)"}
+                  fallbackColor={isDark ? "rgba(18, 22, 34, 0.90)" : "rgba(255, 255, 255, 0.94)"}
+                  rimColor={isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.08)"}
+                  selectionWashColor={
+                    isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.24)"
+                  }
+                  blurRadius={20}
+                  refraction={0.26}
+                >
+                  {energyWashOverlay}
+                  <AndroidAnchoredMenuContent>{popoverBody}</AndroidAnchoredMenuContent>
+                </AndroidAnchoredMenuGlass>
               </AndroidAnchoredMenuSurface>
+            ) : (
+              <IosAnchoredPopoverSurface
+                phase={menu.phase}
+                sessionId={menu.sessionId}
+                anchor={local}
+                overlayHeight={overlay.height}
+                menuLeft={left}
+                menuWidth={menuWidth}
+                verticalPlacement={verticalPlacement}
+                cornerRadius={POPOVER_CORNER_RADIUS}
+                surfaceOverlay={energyWashOverlay}
+                isDark={isDark}
+                reduceMotion={reduceMotion}
+                onCloseComplete={finishClose}
+              >
+                {popoverBody}
+              </IosAnchoredPopoverSurface>
             )}
           </View>
         </OverlayPortal>

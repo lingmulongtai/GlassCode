@@ -114,6 +114,9 @@ vi.mock("../../components/ui/EnergyGlow", () => ({
 vi.mock("../../components/ui/GlassSurface", () => ({
   GlassSurface: () => null,
 }));
+vi.mock("../../components/ui/IosAnchoredPopoverSurface", () => ({
+  IosAnchoredPopoverSurface: () => null,
+}));
 vi.mock("../../components/ui/OverlayPortal", () => ({
   OverlayPortal: () => null,
 }));

@@ -1,13 +1,7 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import {
-  Pressable,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-  type AccessibilityActionEvent,
-} from "react-native";
+import { StyleSheet, View, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -49,17 +43,19 @@ import {
   resolveEffortTrackGradient,
   resolveTickStopX,
   resolveTopEffortEnergyColors,
-  resolveVisibleTickIndices,
   type EffortColorStops,
   type EffortSparkSpec,
 } from "./effortEnergy";
 
-const EFFORT_THUMB_SIZE = 20;
+const EFFORT_TRACK_HEIGHT = 28;
+const EFFORT_TRACK_RADIUS = EFFORT_TRACK_HEIGHT / 2;
+const EFFORT_THUMB_SIZE = 34;
 const EFFORT_THUMB_RADIUS = EFFORT_THUMB_SIZE / 2;
-const EFFORT_TOUCH_HEIGHT = 36;
-const EFFORT_GLOW_MAX_RADIUS = 30;
+const EFFORT_TOUCH_HEIGHT = 44;
+const EFFORT_DOT_SIZE = 5;
+const EFFORT_GLOW_MAX_RADIUS = 32;
 const EFFORT_GLOW_BOX = EFFORT_GLOW_MAX_RADIUS * 2 + 4;
-const EFFORT_SWEEP_WIDTH = 72;
+const EFFORT_SWEEP_WIDTH = 76;
 const RING_BASE_DIAMETER = 88;
 const FOUR_POINT_STAR_PATH = "M0 -10 L2.6 -2.6 L10 0 L2.6 2.6 L0 10 L-2.6 2.6 L-10 0 L-2.6 -2.6 Z";
 
@@ -237,7 +233,6 @@ export type EffortStepBarProps = {
 };
 
 export function EffortStepBar(props: EffortStepBarProps) {
-  const { fontScale } = useWindowDimensions();
   const gradientUid = useId().replaceAll(":", "");
   const [barWidth, setBarWidth] = useState(0);
   const lastCommittedIndexRef = useRef<number | null>(null);
@@ -271,8 +266,6 @@ export function EffortStepBar(props: EffortStepBarProps) {
   const activeLabelColor = resolveEffortLabelColor(activeRatio, props.isDark, effortColors);
   const trackGradientStops = resolveEffortTrackGradient(activeRatio, effortColors);
   const topEffortColors = resolveTopEffortEnergyColors(effortColors);
-  const visibleTickIndices = resolveVisibleTickIndices(stopCount, fontScale);
-  const tickRowHeight = Math.max(22, Math.ceil(16 * Math.min(fontScale, 2)) + 6);
 
   const animatedRatio = useSharedValue(activeRatio);
   const innerWidthSv = useSharedValue(innerTrackWidth);
@@ -478,8 +471,8 @@ export function EffortStepBar(props: EffortStepBarProps) {
 
   const [barGesture] = useState(() => {
     const pan = Gesture.Pan()
-      .minDistance(2)
-      .failOffsetY([-20, 20])
+      .activeOffsetX([-6, 6])
+      .failOffsetY([-10, 10])
       .onBegin(() => {
         if (!reduceMotionSv.value) {
           thumbScale.value = withSpring(1.15, THUMB_PRESS_SPRING);
@@ -503,25 +496,28 @@ export function EffortStepBar(props: EffortStepBarProps) {
 
   const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
     if (props.disabled) return;
-    if (event.nativeEvent.actionName === "increment" && safeActiveIndex < stopCount - 1) {
-      commitStopIndex(safeActiveIndex + 1, true);
-    } else if (event.nativeEvent.actionName === "decrement" && safeActiveIndex > 0) {
-      commitStopIndex(safeActiveIndex - 1, true);
+    if (event.nativeEvent.actionName === "increment") {
+      if (!ultrathinkPromptControlled && safeActiveIndex < stopCount - 1) {
+        commitStopIndex(safeActiveIndex + 1, true);
+      }
+    } else if (event.nativeEvent.actionName === "decrement") {
+      if (ultrathinkPromptControlled) {
+        commitStopIndex(Math.max(0, stopCount - 2), true);
+      } else if (safeActiveIndex > 0) {
+        commitStopIndex(safeActiveIndex - 1, true);
+      }
     }
   };
 
-  const trackAnimatedStyle = useAnimatedStyle(() => {
-    const t = Math.min(1, Math.max(0, animatedRatio.value));
-    return {
-      height: 6 + t * 4,
-    };
-  });
-
   const fillAnimatedStyle = useAnimatedStyle(() => {
     const t = Math.min(1, Math.max(0, animatedRatio.value));
-    return {
-      width: t * innerWidthSv.value,
-    };
+    const width =
+      innerWidthSv.value <= 0
+        ? 0
+        : t >= 0.999
+          ? innerWidthSv.value + EFFORT_THUMB_SIZE
+          : EFFORT_THUMB_RADIUS + t * innerWidthSv.value;
+    return { width };
   });
 
   const sweepAnimatedStyle = useAnimatedStyle(() => {
@@ -529,7 +525,7 @@ export function EffortStepBar(props: EffortStepBarProps) {
     if (p <= 0 || p >= 1) {
       return { opacity: 0, transform: [{ translateX: -EFFORT_SWEEP_WIDTH }] };
     }
-    const travel = innerWidthSv.value + EFFORT_SWEEP_WIDTH;
+    const travel = innerWidthSv.value + EFFORT_THUMB_SIZE + EFFORT_SWEEP_WIDTH;
     return {
       opacity: p < 0.15 ? p / 0.15 : Math.max(0, 1 - (p - 0.15) / 0.85),
       transform: [{ translateX: -EFFORT_SWEEP_WIDTH + p * travel }],
@@ -565,15 +561,11 @@ export function EffortStepBar(props: EffortStepBarProps) {
     transform: [{ scale: valueScale.value }],
   }));
 
-  const trackBackground = props.isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.11)";
-  const inactiveDotColor = props.isDark ? "rgba(255, 255, 255, 0.36)" : "rgba(0, 0, 0, 0.24)";
-  const thumbBg = props.isDark ? "#F8FAFC" : "#FFFFFF";
-  const thumbBorder =
-    activeRatio > 0
-      ? activeColor
-      : props.isDark
-        ? "rgba(255, 255, 255, 0.45)"
-        : "rgba(0, 0, 0, 0.14)";
+  const trackBackground = props.isDark ? "rgba(255, 255, 255, 0.11)" : "rgba(17, 17, 20, 0.08)";
+  const trackBorder = props.isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(17, 17, 20, 0.12)";
+  const inactiveDotColor = props.isDark ? "rgba(255, 255, 255, 0.30)" : "rgba(17, 17, 20, 0.24)";
+  const activeDotColor = props.isDark ? "rgba(255, 255, 255, 0.56)" : "rgba(255, 255, 255, 0.78)";
+  const thumbBg = "#FFFFFF";
   const fillGradientId = `effort-fill-${gradientUid}`;
   const sweepGradientId = `effort-sweep-${gradientUid}`;
   const glowGradientId = `effort-glow-${gradientUid}`;
@@ -581,19 +573,17 @@ export function EffortStepBar(props: EffortStepBarProps) {
   const burstPalette: readonly [string, string, string] = isTopStop
     ? [effortColors[3], isDefaultColors ? EFFORT_PALETTE.warmGold : effortColors[2], "#FFFFFF"]
     : [activeColor, "#FFFFFF", effortColors[2]];
-  const middleSlotWidth =
-    stopCount > 2 ? Math.max(48, Math.floor(innerTrackWidth / (stopCount - 1))) : 0;
 
   return (
-    <View className={cn("px-3 py-2", props.disabled && "opacity-55")}>
-      <View className="mb-1 flex-row items-center justify-between gap-2">
+    <View className={cn("px-3.5 pb-2.5 pt-2", props.disabled && "opacity-55")}>
+      <View className="mb-2 flex-row items-baseline justify-between gap-2 px-0.5">
         <Text className="text-xs font-t3-medium text-foreground-muted" numberOfLines={1}>
           {props.descriptor.label}
         </Text>
         <Animated.View style={valuePopStyle}>
           <Text
-            className="text-xs font-t3-semibold"
-            style={{ color: activeLabelColor }}
+            className="text-sm font-t3-semibold text-foreground"
+            style={activeRatio >= 0.75 ? { color: activeLabelColor } : undefined}
             numberOfLines={1}
           >
             {currentValueLabel}
@@ -609,15 +599,27 @@ export function EffortStepBar(props: EffortStepBarProps) {
           accessibilityValue={{
             min: 0,
             max: stopCount - 1,
-            now: safeActiveIndex,
+            now: ultrathinkPromptControlled ? Math.max(0, stopCount - 1) : safeActiveIndex,
             text: currentValueLabel,
           }}
           accessibilityState={{ disabled: props.disabled }}
           accessibilityActions={[
-            { name: "decrement", label: props.choices[Math.max(0, safeActiveIndex - 1)]?.label },
+            {
+              name: "decrement",
+              label:
+                props.choices[
+                  Math.max(0, (ultrathinkPromptControlled ? stopCount - 1 : safeActiveIndex) - 1)
+                ]?.label,
+            },
             {
               name: "increment",
-              label: props.choices[Math.min(stopCount - 1, safeActiveIndex + 1)]?.label,
+              label:
+                props.choices[
+                  Math.min(
+                    stopCount - 1,
+                    (ultrathinkPromptControlled ? stopCount - 1 : safeActiveIndex) + 1,
+                  )
+                ]?.label,
             },
           ]}
           onAccessibilityAction={handleAccessibilityAction}
@@ -631,19 +633,18 @@ export function EffortStepBar(props: EffortStepBarProps) {
           style={{
             height: EFFORT_TOUCH_HEIGHT,
             justifyContent: "center",
-            paddingHorizontal: EFFORT_THUMB_RADIUS,
           }}
         >
-          <Animated.View
-            style={[
-              {
-                borderRadius: 999,
-                backgroundColor: trackBackground,
-                justifyContent: "center",
-                overflow: "hidden",
-              },
-              trackAnimatedStyle,
-            ]}
+          <View
+            style={{
+              height: EFFORT_TRACK_HEIGHT,
+              borderRadius: EFFORT_TRACK_RADIUS,
+              backgroundColor: trackBackground,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: trackBorder,
+              justifyContent: "center",
+              overflow: "hidden",
+            }}
           >
             <Animated.View
               pointerEvents="none"
@@ -653,7 +654,10 @@ export function EffortStepBar(props: EffortStepBarProps) {
                   left: 0,
                   top: 0,
                   bottom: 0,
-                  borderRadius: 999,
+                  borderTopLeftRadius: EFFORT_TRACK_RADIUS,
+                  borderBottomLeftRadius: EFFORT_TRACK_RADIUS,
+                  borderTopRightRadius: isTopStop ? EFFORT_TRACK_RADIUS : 0,
+                  borderBottomRightRadius: isTopStop ? EFFORT_TRACK_RADIUS : 0,
                   overflow: "hidden",
                 },
                 fillAnimatedStyle,
@@ -663,19 +667,19 @@ export function EffortStepBar(props: EffortStepBarProps) {
                 <EnergyGlow
                   colors={topEffortColors}
                   variant="fill"
-                  cornerRadius={999}
+                  cornerRadius={EFFORT_TRACK_RADIUS}
                   fillAlpha={1}
                   periodMs={2400}
                   running={animateIdle}
                 />
-              ) : innerTrackWidth > 0 ? (
-                <Svg width={innerTrackWidth} height={10}>
+              ) : barWidth > 0 ? (
+                <Svg width={barWidth} height={EFFORT_TRACK_HEIGHT}>
                   <Defs>
                     <LinearGradient
                       id={fillGradientId}
                       x1="0"
                       y1="0"
-                      x2={String(Math.max(0.05, activeRatio))}
+                      x2={String(Math.max(0.08, activeRatio))}
                       y2="0"
                     >
                       {trackGradientStops.map((stop) => (
@@ -690,8 +694,8 @@ export function EffortStepBar(props: EffortStepBarProps) {
                   <Rect
                     x={0}
                     y={0}
-                    width={innerTrackWidth}
-                    height={10}
+                    width={barWidth}
+                    height={EFFORT_TRACK_HEIGHT}
                     fill={`url(#${fillGradientId})`}
                   />
                 </Svg>
@@ -710,11 +714,11 @@ export function EffortStepBar(props: EffortStepBarProps) {
                   sweepAnimatedStyle,
                 ]}
               >
-                <Svg width={EFFORT_SWEEP_WIDTH} height={10}>
+                <Svg width={EFFORT_SWEEP_WIDTH} height={EFFORT_TRACK_HEIGHT}>
                   <Defs>
                     <LinearGradient id={sweepGradientId} x1="0" y1="0" x2="1" y2="0">
                       <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
-                      <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.88" />
+                      <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.82" />
                       <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
                     </LinearGradient>
                   </Defs>
@@ -722,33 +726,35 @@ export function EffortStepBar(props: EffortStepBarProps) {
                     x={0}
                     y={0}
                     width={EFFORT_SWEEP_WIDTH}
-                    height={10}
+                    height={EFFORT_TRACK_HEIGHT}
                     fill={`url(#${sweepGradientId})`}
                   />
                 </Svg>
               </Animated.View>
             </Animated.View>
 
-            {props.choices.map((choice, index) => {
-              const ratio = stopCount > 1 ? index / (stopCount - 1) : 0;
-              const filled = ultrathinkPromptControlled || index <= safeActiveIndex;
-              return (
-                <View
-                  key={choice.id}
-                  pointerEvents="none"
-                  style={{
-                    position: "absolute",
-                    left: `${ratio * 100}%`,
-                    width: 4,
-                    height: 4,
-                    marginLeft: -2,
-                    borderRadius: 999,
-                    backgroundColor: filled ? "rgba(255, 255, 255, 0.72)" : inactiveDotColor,
-                  }}
-                />
-              );
-            })}
-          </Animated.View>
+            {barWidth > 0
+              ? props.choices.map((choice, index) => {
+                  const stopX = resolveTickStopX(index, stopCount, barWidth, EFFORT_THUMB_SIZE);
+                  const filled = ultrathinkPromptControlled || index < safeActiveIndex;
+                  return (
+                    <View
+                      key={choice.id}
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        left: stopX - EFFORT_DOT_SIZE / 2,
+                        top: (EFFORT_TRACK_HEIGHT - EFFORT_DOT_SIZE) / 2,
+                        width: EFFORT_DOT_SIZE,
+                        height: EFFORT_DOT_SIZE,
+                        borderRadius: EFFORT_DOT_SIZE / 2,
+                        backgroundColor: filled ? activeDotColor : inactiveDotColor,
+                      }}
+                    />
+                  );
+                })
+              : null}
+          </View>
 
           {isTopStop && innerTrackWidth > 0 ? (
             <>
@@ -866,84 +872,23 @@ export function EffortStepBar(props: EffortStepBarProps) {
                 height: EFFORT_THUMB_SIZE,
                 borderRadius: EFFORT_THUMB_RADIUS,
                 backgroundColor: thumbBg,
-                borderWidth: 1.5,
-                borderColor: thumbBorder,
+                ...(props.isDark
+                  ? undefined
+                  : {
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: "rgba(17, 17, 20, 0.08)",
+                    }),
                 shadowColor: "#000000",
-                shadowOpacity: props.isDark ? 0.35 : 0.18,
-                shadowRadius: 4,
-                shadowOffset: { width: 0, height: 1 },
-                elevation: 3,
+                shadowOpacity: props.isDark ? 0.36 : 0.2,
+                shadowRadius: 6,
+                shadowOffset: { width: 0, height: 2 },
+                elevation: 4,
               },
               thumbAnimatedStyle,
             ]}
           />
         </View>
       </GestureDetector>
-
-      <View className="mt-0.5" style={{ position: "relative", height: tickRowHeight }}>
-        {barWidth > 0
-          ? visibleTickIndices.map((index) => {
-              const choice = props.choices[index];
-              if (!choice) return null;
-              const selected = !ultrathinkPromptControlled && index === safeActiveIndex;
-              const isFirst = index === 0;
-              const isLast = index === stopCount - 1;
-              const stopX = resolveTickStopX(index, stopCount, barWidth, EFFORT_THUMB_SIZE);
-              const positionStyle = isFirst
-                ? ({
-                    position: "absolute",
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    minWidth: 36,
-                    justifyContent: "center",
-                    alignItems: "flex-start",
-                  } as const)
-                : isLast
-                  ? ({
-                      position: "absolute",
-                      right: 0,
-                      top: 0,
-                      bottom: 0,
-                      minWidth: 36,
-                      justifyContent: "center",
-                      alignItems: "flex-end",
-                    } as const)
-                  : ({
-                      position: "absolute",
-                      left: stopX - middleSlotWidth / 2,
-                      top: 0,
-                      bottom: 0,
-                      width: middleSlotWidth,
-                      justifyContent: "center",
-                      alignItems: "center",
-                    } as const);
-
-              return (
-                <Pressable
-                  key={choice.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${props.descriptor.label}: ${choice.label}`}
-                  accessibilityState={{ selected, disabled: props.disabled }}
-                  disabled={props.disabled}
-                  onPress={() => commitStopIndex(index, true)}
-                  style={positionStyle}
-                  className="py-0.5 active:opacity-65"
-                >
-                  <Text
-                    numberOfLines={1}
-                    className={cn(
-                      "text-2xs font-t3-medium",
-                      selected ? "text-foreground" : "text-foreground-muted",
-                    )}
-                  >
-                    {choice.label}
-                  </Text>
-                </Pressable>
-              );
-            })
-          : null}
-      </View>
     </View>
   );
 }
