@@ -29,7 +29,12 @@ function notifySuccessHaptic(): void {
     .catch(() => {});
 }
 
-export type FileTransferKind = "saving" | "sharing" | "saving-image" | "saving-video";
+export type FileTransferKind =
+  | "saving"
+  | "sharing"
+  | "saving-image"
+  | "saving-video"
+  | "saving-batch";
 export type FileTransferPhase = "running" | "saved" | "failed";
 
 export interface FileTransferEntry {
@@ -42,7 +47,47 @@ export interface FileTransferEntry {
   readonly progress: FileDownloadProgress | null;
   readonly savedName?: string;
   readonly error?: string;
+  readonly titleOverride?: string;
+  readonly detailOverride?: string;
+  readonly progressLabelOverride?: string;
   readonly startedAt: number;
+}
+
+export interface BatchFileTransferItemUpdate {
+  readonly completedCount: number;
+  readonly totalCount: number;
+  readonly title: string;
+  readonly fileName: string;
+  readonly progressLabel?: string;
+  readonly itemFraction?: number | null;
+}
+
+export interface BatchFileTransferContext {
+  readonly signal: AbortSignal;
+  readonly transferId: string;
+  readonly updateItem: (update: BatchFileTransferItemUpdate) => void;
+}
+
+export interface BatchFileTransferOutcome {
+  readonly status: "saved" | "failed" | "cancelled";
+  readonly title: string;
+  readonly detail: string | null;
+  readonly error?: string | null;
+}
+
+export interface StartBatchFileTransferInput<T> {
+  readonly fileKey: string;
+  readonly totalCount: number;
+  readonly initialTitle: string;
+  readonly initialFileName: string;
+  readonly initialNotificationTitle?: string;
+  readonly initialProgressLabel?: string;
+  readonly mimeType?: string;
+  readonly fallbackResult?: (context: { readonly cancelled: boolean }) => T;
+  readonly run: (context: BatchFileTransferContext) => Promise<{
+    readonly result: T;
+    readonly outcome: BatchFileTransferOutcome;
+  }>;
 }
 
 export interface FileTransferNotificationActionEvent {
@@ -82,11 +127,13 @@ interface ExpoGlobalWithNativeControls {
 }
 
 const SAVED_BANNER_DURATION_MS = 5_000;
+const BATCH_PROGRESS_THROTTLE_MS = 120;
 
 let entries: readonly FileTransferEntry[] = [];
 const listeners = new Set<() => void>();
 const controllers = new Map<string, AbortController>();
 const inFlightTasks = new Map<string, Promise<void>>();
+const inFlightBatchTasks = new Map<string, Promise<unknown>>();
 const savedTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 let globalBannerHostCount = 0;
@@ -860,12 +907,185 @@ export function startSaveMediaToLibrary(input: StartSaveMediaToLibraryInput): Pr
 
 export const startSaveImageToLibrary = startSaveMediaToLibrary;
 
+export function startBatchFileTransfer<T>(
+  input: StartBatchFileTransferInput<T> & {
+    readonly fallbackResult: (context: { readonly cancelled: boolean }) => T;
+  },
+): Promise<T>;
+export function startBatchFileTransfer<T>(
+  input: StartBatchFileTransferInput<T>,
+): Promise<T | undefined>;
+export function startBatchFileTransfer<T>(
+  input: StartBatchFileTransferInput<T>,
+): Promise<T | undefined> {
+  const existing = runningTransferForKey(input.fileKey, "saving-batch");
+  if (existing) {
+    const inFlight = inFlightBatchTasks.get(existing.id);
+    if (inFlight !== undefined) {
+      return inFlight as Promise<T | undefined>;
+    }
+  }
+
+  clearSettledEntriesForKey(input.fileKey);
+  const transferId = createTransferId();
+  const controller = new AbortController();
+  controllers.set(transferId, controller);
+
+  upsertEntry({
+    id: transferId,
+    fileKey: input.fileKey,
+    fileName: input.initialFileName,
+    mimeType: input.mimeType ?? "application/octet-stream",
+    kind: "saving-batch",
+    phase: "running",
+    progress: null,
+    titleOverride: input.initialTitle,
+    ...(input.initialProgressLabel !== undefined
+      ? { progressLabelOverride: input.initialProgressLabel }
+      : {}),
+    startedAt: Date.now(),
+  });
+
+  // Start the Android foreground service lease synchronously while still in the foreground
+  // so batch downloads continue cleanly if the user switches screens or backgrounds the app.
+  beginNativeBackgroundLease(
+    transferId,
+    input.initialFileName,
+    input.initialNotificationTitle ?? m(msg("Saving items…")),
+  );
+
+  let lastProgressEmitAt = -Infinity;
+  let lastEmittedCompletedCount = -1;
+  let lastEmittedTitle: string | null = input.initialTitle;
+
+  const updateItem = (update: BatchFileTransferItemUpdate): void => {
+    if (controller.signal.aborted) return;
+    const current = entries.find((entry) => entry.id === transferId);
+    if (!current || current.phase !== "running") return;
+
+    const safeTotal = Math.max(1, update.totalCount);
+    const safeCompleted = Math.max(0, Math.min(safeTotal, update.completedCount));
+    const now = Date.now();
+    const completedChanged = safeCompleted !== lastEmittedCompletedCount;
+    const titleChanged = update.title !== lastEmittedTitle;
+    const isFinalTick = safeCompleted >= safeTotal;
+    if (
+      !completedChanged &&
+      !titleChanged &&
+      !isFinalTick &&
+      now - lastProgressEmitAt < BATCH_PROGRESS_THROTTLE_MS
+    ) {
+      return;
+    }
+    lastProgressEmitAt = now;
+    lastEmittedCompletedCount = safeCompleted;
+    lastEmittedTitle = update.title;
+
+    const itemFraction =
+      update.itemFraction !== undefined &&
+      update.itemFraction !== null &&
+      Number.isFinite(update.itemFraction) &&
+      update.itemFraction > 0
+        ? update.itemFraction
+        : 0;
+    const fraction = Math.max(0, Math.min(1, (safeCompleted + itemFraction) / safeTotal));
+
+    patchEntry(transferId, {
+      fileName: update.fileName,
+      titleOverride: update.title,
+      ...(update.progressLabel !== undefined
+        ? { progressLabelOverride: update.progressLabel }
+        : {}),
+      progress: {
+        bytesWritten: safeCompleted,
+        totalBytes: safeTotal,
+        fraction,
+      },
+    });
+    updateNativeBackgroundLease(transferId, {
+      bytesWritten: Math.round(fraction * 1000),
+      totalBytes: 1000,
+      fraction,
+    });
+  };
+
+  const task = (async (): Promise<T | undefined> => {
+    try {
+      const { result, outcome } = await input.run({
+        signal: controller.signal,
+        transferId,
+        updateItem,
+      });
+
+      controllers.delete(transferId);
+      if (controller.signal.aborted) {
+        return result;
+      }
+
+      if (outcome.status === "cancelled") {
+        removeEntry(transferId);
+        finishNativeBackgroundLease(transferId, "cancelled");
+        return result;
+      }
+
+      if (outcome.status === "saved") {
+        notifySuccessHaptic();
+        patchEntry(transferId, {
+          phase: "saved",
+          progress: null,
+          titleOverride: outcome.title,
+          detailOverride: outcome.detail ?? undefined,
+          savedName: outcome.detail ?? undefined,
+          progressLabelOverride: undefined,
+        });
+        scheduleSavedAutoClear(transferId);
+        finishNativeBackgroundLease(transferId, "saved", outcome.title, outcome.detail);
+        return result;
+      }
+
+      const errorMsg = outcome.error ?? outcome.detail ?? m(msg("Please try again."));
+      patchEntry(transferId, {
+        phase: "failed",
+        progress: null,
+        titleOverride: outcome.title,
+        detailOverride: outcome.detail ?? undefined,
+        error: errorMsg,
+        progressLabelOverride: undefined,
+      });
+      finishNativeBackgroundLease(transferId, "failed", outcome.title, errorMsg);
+      return result;
+    } catch (error) {
+      controllers.delete(transferId);
+      if (!controller.signal.aborted) {
+        const errorMsg = errorDisplayMessage(error, m) ?? m(msg("Please try again."));
+        const failedTitle = m(msg("Could not save items"));
+        patchEntry(transferId, {
+          phase: "failed",
+          progress: null,
+          titleOverride: failedTitle,
+          detailOverride: undefined,
+          error: errorMsg,
+          progressLabelOverride: undefined,
+        });
+        finishNativeBackgroundLease(transferId, "failed", failedTitle, errorMsg);
+      }
+      return input.fallbackResult?.({ cancelled: controller.signal.aborted });
+    }
+  })().finally(() => {
+    inFlightBatchTasks.delete(transferId);
+  });
+
+  inFlightBatchTasks.set(transferId, task);
+  return task;
+}
+
 export function resetFileTransfersForTest(): void {
   for (const controller of controllers.values()) {
     controller.abort();
   }
   controllers.clear();
   inFlightTasks.clear();
+  inFlightBatchTasks.clear();
   for (const timer of savedTimers.values()) {
     clearTimeout(timer);
   }

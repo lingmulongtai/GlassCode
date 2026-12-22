@@ -22,13 +22,14 @@ final class T3PresentationSources {
   }
 
   func view(for identifier: String) -> UIView? {
-    let views = (entries[identifier] ?? []).compactMap(\.view)
+    let attached = (entries[identifier] ?? []).compactMap(\.view).filter { $0.window != nil }
     // Prefer an on-screen copy, the latest first; use the child bounds, not the wrapper's stretched ones.
-    let source = views.last(where: { view in
+    let source = attached.last(where: { view in
       guard let window = view.window else { return false }
       return window.bounds.intersects(view.convert(view.bounds, to: window))
-    }) ?? views.last
-    return source?.subviews.first
+    }) ?? attached.last
+    guard let child = source?.subviews.first, child.window != nil else { return nil }
+    return child
   }
 }
 
@@ -98,7 +99,27 @@ func presentFileShare(
   presenter: UIViewController,
   promise: Promise
 ) throws {
-  guard url.isFileURL, FileManager.default.isReadableFile(atPath: url.path) else {
+  try presentFilesShare(
+    urls: [url],
+    title: title,
+    source: source,
+    presenter: presenter,
+    promise: promise,
+    resolveCompleted: false
+  )
+}
+
+func presentFilesShare(
+  urls: [URL],
+  title: String,
+  source: UIView?,
+  presenter: UIViewController,
+  promise: Promise,
+  resolveCompleted: Bool = false
+) throws {
+  guard !urls.isEmpty,
+    urls.allSatisfy({ $0.isFileURL && FileManager.default.isReadableFile(atPath: $0.path) })
+  else {
     throw NSError(
       domain: "T3NativePresentation",
       code: 1,
@@ -106,7 +127,19 @@ func presentFileShare(
     )
   }
 
-  guard let origin = source ?? presenter.view else {
+  guard presenter.presentedViewController == nil,
+    !presenter.isBeingDismissed,
+    !presenter.isBeingPresented
+  else {
+    throw NSError(
+      domain: "T3NativePresentation",
+      code: 3,
+      userInfo: [NSLocalizedDescriptionKey: "Another sheet is already open."]
+    )
+  }
+
+  let attachedSource = source?.window != nil ? source : nil
+  guard let origin = attachedSource ?? presenter.view, origin.window != nil else {
     throw NSError(
       domain: "T3NativePresentation",
       code: 2,
@@ -114,14 +147,27 @@ func presentFileShare(
     )
   }
 
-  let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+  let activity = UIActivityViewController(activityItems: urls, applicationActivities: nil)
   activity.title = title
-  activity.overrideUserInterfaceStyle = source?.traitCollection.userInterfaceStyle
+  activity.overrideUserInterfaceStyle = attachedSource?.traitCollection.userInterfaceStyle
     ?? presenter.traitCollection.userInterfaceStyle
-  activity.completionWithItemsHandler = { _, _, _, _ in promise.resolve(nil) }
+  var settled = false
+  activity.completionWithItemsHandler = { activityType, completed, _, _ in
+    guard !settled else { return }
+    // On iOS 13+, cancelling an action extension calls completionWithItemsHandler with
+    // completed == false and a non-nil activityType while the share sheet stays open.
+    // Wait until the share completes or the sheet itself is dismissed (activityType == nil).
+    guard completed || activityType == nil else { return }
+    settled = true
+    if resolveCompleted {
+      promise.resolve(completed)
+    } else {
+      promise.resolve(nil)
+    }
+  }
   if presenter.traitCollection.userInterfaceIdiom == .pad {
     activity.popoverPresentationController?.sourceView = origin
-    activity.popoverPresentationController?.sourceRect = source?.bounds
+    activity.popoverPresentationController?.sourceRect = attachedSource?.bounds
       ?? CGRect(x: origin.bounds.midX, y: origin.bounds.midY, width: 1, height: 1)
   } else {
     // Let UIKit adapt the remote share scene to the phone, not an anchored popover.

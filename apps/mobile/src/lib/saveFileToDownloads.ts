@@ -58,6 +58,13 @@ function baseMimeType(mimeType: string): string {
   return mimeType.split(";", 1)[0]?.trim() || "application/octet-stream";
 }
 
+export function currentPlatformInfo(): {
+  readonly os: string;
+  readonly version: string | number;
+} {
+  return { os: Platform.OS, version: Platform.Version };
+}
+
 function createAbortError(reason?: unknown): Error {
   const error = new Error(typeof reason === "string" ? reason : "Download cancelled.");
   error.name = "AbortError";

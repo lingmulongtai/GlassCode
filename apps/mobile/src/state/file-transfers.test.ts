@@ -87,6 +87,7 @@ import {
   installFileTransferNotificationListener,
   registerGlobalFileTransferBannerHost,
   resetFileTransfersForTest,
+  startBatchFileTransfer,
   startSaveImageToLibrary,
   startSaveMediaToLibrary,
   startSaveWorkspaceOrAttachmentToDownloads,
@@ -517,5 +518,335 @@ describe("file-transfers store", () => {
     unregisterFirst();
     unregisterSecond();
     expect(getFileTransfersSnapshot()).toHaveLength(0);
+  });
+
+  it("runs batch transfers with synchronous FGS lease, item progress, dedupe, and saved auto-clear", async () => {
+    vi.useFakeTimers();
+    const gate = Promise.withResolvers<void>();
+    let capturedUpdateItem:
+      | ((update: {
+          readonly completedCount: number;
+          readonly totalCount: number;
+          readonly title: string;
+          readonly fileName: string;
+          readonly progressLabel?: string;
+          readonly itemFraction?: number | null;
+        }) => void)
+      | undefined;
+
+    const first = startBatchFileTransfer({
+      fileKey: "gallery-batch:thread-1",
+      totalCount: 4,
+      initialTitle: "Saving 1 of 4…",
+      initialFileName: "shot-01.png",
+      initialProgressLabel: "0 / 4",
+      run: async ({ updateItem }) => {
+        capturedUpdateItem = updateItem;
+        await gate.promise;
+        return {
+          result: { count: 4 },
+          outcome: {
+            status: "saved",
+            title: "Saved 4 items",
+            detail: "Saved to Photos",
+          },
+        };
+      },
+    });
+
+    // Deduplicates concurrent starts with the same batch key.
+    const duplicate = startBatchFileTransfer({
+      fileKey: "gallery-batch:thread-1",
+      totalCount: 4,
+      initialTitle: "Saving 1 of 4…",
+      initialFileName: "shot-01.png",
+      run: async () => ({
+        result: { count: 99 },
+        outcome: { status: "saved", title: "Unexpected", detail: null },
+      }),
+    });
+    expect(duplicate).toBe(first);
+
+    expect(mocks.beginBackgroundTransfer).toHaveBeenCalledTimes(1);
+    expect(mocks.beginBackgroundTransfer).toHaveBeenCalledWith(
+      ID_1,
+      "shot-01.png",
+      "File downloads",
+      "Saving items…",
+      "Cancel",
+    );
+    expect(getFileTransfersSnapshot()).toEqual([
+      expect.objectContaining({
+        id: ID_1,
+        kind: "saving-batch",
+        phase: "running",
+        titleOverride: "Saving 1 of 4…",
+        progressLabelOverride: "0 / 4",
+      }),
+    ]);
+
+    capturedUpdateItem?.({
+      completedCount: 1,
+      totalCount: 4,
+      title: "Saving 2 of 4…",
+      fileName: "shot-02.png",
+      progressLabel: "1 / 4",
+      itemFraction: 0.5,
+    });
+
+    expect(getFileTransfersSnapshot()[0]).toMatchObject({
+      fileName: "shot-02.png",
+      titleOverride: "Saving 2 of 4…",
+      progressLabelOverride: "1 / 4",
+      progress: {
+        bytesWritten: 1,
+        totalBytes: 4,
+        fraction: 0.375,
+      },
+    });
+    expect(mocks.updateBackgroundTransfer).toHaveBeenCalledWith(ID_1, 375, 1000);
+
+    gate.resolve();
+    const result = await first;
+    expect(result).toEqual({ count: 4 });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.hapticSuccess).toHaveBeenCalledTimes(1);
+    expect(getFileTransfersSnapshot()).toEqual([
+      expect.objectContaining({
+        id: ID_1,
+        kind: "saving-batch",
+        phase: "saved",
+        titleOverride: "Saved 4 items",
+        detailOverride: "Saved to Photos",
+        savedName: "Saved to Photos",
+      }),
+    ]);
+    expect(mocks.finishBackgroundTransfer).toHaveBeenCalledWith(
+      ID_1,
+      "saved",
+      "Saved 4 items",
+      "Saved to Photos",
+    );
+
+    vi.advanceTimersByTime(5_000);
+    expect(getFileTransfersSnapshot()).toHaveLength(0);
+  });
+
+  it("handles batch transfer failed and cancelled outcomes cleanly", async () => {
+    const failedResult = await startBatchFileTransfer({
+      fileKey: "gallery-batch:fail",
+      totalCount: 2,
+      initialTitle: "Saving 1 of 2…",
+      initialFileName: "a.png",
+      run: async () => ({
+        result: { ok: false },
+        outcome: {
+          status: "failed",
+          title: "Could not save items",
+          detail: "Allow T3 Code to add photos in Settings.",
+          error: "Allow T3 Code to add photos in Settings.",
+        },
+      }),
+    });
+
+    expect(failedResult).toEqual({ ok: false });
+    expect(getFileTransfersSnapshot()).toEqual([
+      expect.objectContaining({
+        id: ID_1,
+        phase: "failed",
+        titleOverride: "Could not save items",
+        error: "Allow T3 Code to add photos in Settings.",
+      }),
+    ]);
+    expect(mocks.finishBackgroundTransfer).toHaveBeenCalledWith(
+      ID_1,
+      "failed",
+      "Could not save items",
+      "Allow T3 Code to add photos in Settings.",
+    );
+    dismissFileTransfer(ID_1);
+    expect(getFileTransfersSnapshot()).toHaveLength(0);
+
+    const cancelGate = Promise.withResolvers<void>();
+    let capturedSignal: AbortSignal | undefined;
+    const cancelTask = startBatchFileTransfer({
+      fileKey: "gallery-batch:cancel",
+      totalCount: 3,
+      initialTitle: "Saving 1 of 3…",
+      initialFileName: "b.png",
+      run: async ({ signal }) => {
+        capturedSignal = signal;
+        await cancelGate.promise;
+        return {
+          result: { cancelled: signal.aborted },
+          outcome: { status: "cancelled", title: "", detail: null },
+        };
+      },
+    });
+
+    cancelFileTransfer(ID_2);
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(getFileTransfersSnapshot()).toHaveLength(0);
+
+    cancelGate.resolve();
+    const cancelResult = await cancelTask;
+    expect(cancelResult).toEqual({ cancelled: true });
+    expect(getFileTransfersSnapshot()).toHaveLength(0);
+  });
+
+  it("resolves with fallbackResult without rejecting when a batch run throws unexpectedly", async () => {
+    const result = await startBatchFileTransfer({
+      fileKey: "gallery-batch:unexpected-throw",
+      totalCount: 2,
+      initialTitle: "Saving 1 of 2…",
+      initialFileName: "broken.png",
+      initialNotificationTitle: "Preparing share…",
+      fallbackResult: ({ cancelled }) => ({ ok: false, cancelled }),
+      run: async () => {
+        throw new Error("Unexpected disk failure");
+      },
+    });
+
+    expect(result).toEqual({ ok: false, cancelled: false });
+    expect(mocks.beginBackgroundTransfer).toHaveBeenCalledWith(
+      ID_1,
+      "broken.png",
+      "File downloads",
+      "Preparing share…",
+      "Cancel",
+    );
+    expect(getFileTransfersSnapshot()).toEqual([
+      expect.objectContaining({
+        id: ID_1,
+        phase: "failed",
+        titleOverride: "Could not save items",
+        error: "Unexpected disk failure",
+      }),
+    ]);
+    expect(mocks.finishBackgroundTransfer).toHaveBeenCalledWith(
+      ID_1,
+      "failed",
+      "Could not save items",
+      "Unexpected disk failure",
+    );
+
+    const noFallback = await startBatchFileTransfer({
+      fileKey: "gallery-batch:unexpected-throw-no-fallback",
+      totalCount: 1,
+      initialTitle: "Saving 1 of 1…",
+      initialFileName: "broken2.png",
+      run: async () => {
+        throw new Error("Boom");
+      },
+    });
+    expect(noFallback).toBeUndefined();
+    expect(getFileTransfersSnapshot()).toHaveLength(2);
+  });
+
+  it("throttles rapid batch updateItem ticks to 120ms while immediately flushing completedCount, title, and final ticks", async () => {
+    let now = FIXED_NOW;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const gate = Promise.withResolvers<void>();
+    let capturedUpdateItem:
+      | ((update: {
+          readonly completedCount: number;
+          readonly totalCount: number;
+          readonly title: string;
+          readonly fileName: string;
+          readonly progressLabel?: string;
+          readonly itemFraction?: number | null;
+        }) => void)
+      | undefined;
+
+    const task = startBatchFileTransfer({
+      fileKey: "gallery-batch:throttle",
+      totalCount: 3,
+      initialTitle: "Saving 1 of 3…",
+      initialFileName: "a.png",
+      run: async ({ updateItem }) => {
+        capturedUpdateItem = updateItem;
+        await gate.promise;
+        return {
+          result: { done: true },
+          outcome: { status: "saved", title: "Saved 3 items", detail: "Saved to Downloads" },
+        };
+      },
+    });
+
+    // First tick emits immediately (completedCount changed from -1 to 0).
+    capturedUpdateItem?.({
+      completedCount: 0,
+      totalCount: 3,
+      title: "Saving 1 of 3…",
+      fileName: "a.png",
+      itemFraction: 0.1,
+    });
+    expect(mocks.updateBackgroundTransfer).toHaveBeenCalledTimes(1);
+
+    // Rapid byte ticks within 120ms for the same completedCount and title are throttled.
+    now += 40;
+    capturedUpdateItem?.({
+      completedCount: 0,
+      totalCount: 3,
+      title: "Saving 1 of 3…",
+      fileName: "b.png",
+      itemFraction: 0.4,
+    });
+    now += 50;
+    capturedUpdateItem?.({
+      completedCount: 0,
+      totalCount: 3,
+      title: "Saving 1 of 3…",
+      fileName: "c.png",
+      itemFraction: 0.8,
+    });
+    expect(mocks.updateBackgroundTransfer).toHaveBeenCalledTimes(1);
+
+    // Tick at >= 120ms passes through.
+    now += 30;
+    capturedUpdateItem?.({
+      completedCount: 0,
+      totalCount: 3,
+      title: "Saving 1 of 3…",
+      fileName: "c.png",
+      itemFraction: 0.9,
+    });
+    expect(mocks.updateBackgroundTransfer).toHaveBeenCalledTimes(2);
+    expect(mocks.updateBackgroundTransfer).toHaveBeenLastCalledWith(ID_1, 300, 1000);
+
+    // Item completion (completedCount change) flushes immediately even 10ms later.
+    now += 10;
+    capturedUpdateItem?.({
+      completedCount: 1,
+      totalCount: 3,
+      title: "Saving 2 of 3…",
+      fileName: "a.png",
+      itemFraction: 0,
+    });
+    expect(mocks.updateBackgroundTransfer).toHaveBeenCalledTimes(3);
+
+    // Final tick (completedCount === totalCount) and title change flush immediately.
+    now += 5;
+    capturedUpdateItem?.({
+      completedCount: 3,
+      totalCount: 3,
+      title: "Saving 3 of 3…",
+      fileName: "c.png",
+      itemFraction: 0,
+    });
+    now += 5;
+    capturedUpdateItem?.({
+      completedCount: 3,
+      totalCount: 3,
+      title: "Opening share sheet…",
+      fileName: "a.png",
+      itemFraction: 0,
+    });
+    expect(mocks.updateBackgroundTransfer).toHaveBeenCalledTimes(5);
+    expect(getFileTransfersSnapshot()[0]?.titleOverride).toBe("Opening share sheet…");
+
+    gate.resolve();
+    await task;
   });
 });

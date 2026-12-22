@@ -90,7 +90,7 @@ function GlobalFileTransferBannerCard(props: { readonly entry: FileTransferEntry
     }
   }, [isAndroid, entry.phase]);
 
-  const title =
+  const defaultTitle =
     entry.phase === "running"
       ? entry.kind === "saving"
         ? gt`Saving to Downloads…`
@@ -98,26 +98,40 @@ function GlobalFileTransferBannerCard(props: { readonly entry: FileTransferEntry
           ? gt`Preparing share…`
           : entry.kind === "saving-video"
             ? gt`Saving video…`
-            : gt`Saving image…`
+            : entry.kind === "saving-batch"
+              ? gt`Saving items…`
+              : gt`Saving image…`
       : entry.phase === "saved"
         ? entry.kind === "saving-video"
           ? gt`Saved video`
           : entry.kind === "saving-image"
             ? gt`Saved image`
-            : gt`Saved to Downloads`
+            : entry.kind === "saving-batch"
+              ? gt`Saved items`
+              : gt`Saved to Downloads`
         : entry.kind === "saving-video"
           ? gt`Could not save video`
           : entry.kind === "saving-image"
             ? gt`Could not save image`
             : entry.kind === "sharing"
               ? gt`Could not share file`
-              : gt`Could not save file`;
+              : entry.kind === "saving-batch"
+                ? gt`Could not save items`
+                : gt`Could not save file`;
+  const title = entry.titleOverride ?? defaultTitle;
 
   const fraction = entry.phase === "running" ? resolveProgressFraction(entry.progress) : null;
   const progressText =
     entry.phase === "running"
-      ? (formatTransferProgress(entry.progress, messages) ?? gt`Starting download…`)
+      ? (entry.progressLabelOverride ??
+        formatTransferProgress(entry.progress, messages) ??
+        gt`Starting download…`)
       : null;
+  const runningSubtitle = entry.detailOverride ?? entry.fileName;
+  const settledSubtitle =
+    entry.phase === "failed"
+      ? (entry.error ?? entry.detailOverride ?? entry.fileName)
+      : (entry.detailOverride ?? entry.savedName ?? entry.fileName);
 
   const content =
     entry.phase === "running" ? (
@@ -133,7 +147,7 @@ function GlobalFileTransferBannerCard(props: { readonly entry: FileTransferEntry
               {title}
             </Text>
             <Text textRole="caption" numberOfLines={1} className="text-foreground-secondary">
-              {entry.fileName}
+              {runningSubtitle}
             </Text>
           </View>
           <Pressable
@@ -193,9 +207,7 @@ function GlobalFileTransferBannerCard(props: { readonly entry: FileTransferEntry
               numberOfLines={entry.phase === "failed" ? 2 : 1}
               className="text-foreground-secondary"
             >
-              {entry.phase === "failed"
-                ? (entry.error ?? entry.fileName)
-                : (entry.savedName ?? entry.fileName)}
+              {settledSubtitle}
             </Text>
           </View>
         </Pressable>
@@ -220,6 +232,8 @@ function GlobalFileTransferBannerCard(props: { readonly entry: FileTransferEntry
     <GlassSurface
       backdropChannel={isAndroid ? "content" : undefined}
       forceNested={isAndroid ? false : undefined}
+      sampleSiblingScopes={isAndroid ? true : undefined}
+      tuningGroup="controls"
       cornerRadius={22}
       blurRadius={18}
       refraction={0.22}

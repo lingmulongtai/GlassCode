@@ -2,6 +2,7 @@ import type { ChatFileAttachment } from "@t3tools/contracts";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
+import { Platform } from "react-native";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -135,7 +136,6 @@ async function tryDownloadNatively(
 ): Promise<boolean> {
   let nativeMod: NativeFileDownloadModule | null = null;
   try {
-    const { Platform } = await import("react-native");
     if (Platform.OS === "android") {
       const { requireNativeModule } = await import("expo");
       const mod = requireNativeModule<NativeFileDownloadModule>("T3NativeControls");

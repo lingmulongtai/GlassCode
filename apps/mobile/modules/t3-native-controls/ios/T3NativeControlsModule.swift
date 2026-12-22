@@ -178,6 +178,10 @@ public final class T3NativeControlsModule: Module {
       try self.shareFile(url: url, title: title, sourceIdentifier: identifier, promise: promise)
     }.runOnQueue(.main)
 
+    AsyncFunction("shareFilesFromSource") { (urls: [URL], title: String, identifier: String, promise: Promise) in
+      try self.shareFiles(urls: urls, title: title, sourceIdentifier: identifier, promise: promise)
+    }.runOnQueue(.main)
+
     // Photos names the asset itself, so iOS ignores the Android display name.
     AsyncFunction("saveToMediaLibrary") { (url: URL, mimeType: String, name: String, promise: Promise) in
       Self.saveToMediaLibrary(url: url, mimeType: mimeType, name: name, promise: promise)
@@ -379,11 +383,7 @@ public final class T3NativeControlsModule: Module {
     let isVideo = mimeType.hasPrefix("video/")
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
       guard status == .authorized || status == .limited else {
-        promise.reject(NSError(
-          domain: "T3NativePhotos",
-          code: 1,
-          userInfo: [NSLocalizedDescriptionKey: "Allow T3 Code to add photos in Settings."]
-        ))
+        promise.reject("ERR_PHOTOS_PERMISSION", "Allow T3 Code to add photos in Settings.")
         return
       }
       PHPhotoLibrary.shared().performChanges({
@@ -420,6 +420,24 @@ public final class T3NativeControlsModule: Module {
       source: presentationSources.view(for: sourceIdentifier),
       presenter: presenter,
       promise: promise
+    )
+  }
+
+  private func shareFiles(urls: [URL], title: String, sourceIdentifier: String, promise: Promise) throws {
+    guard let presenter = appContext?.utilities?.currentViewController() else {
+      throw NSError(
+        domain: "T3NativePresentation",
+        code: 2,
+        userInfo: [NSLocalizedDescriptionKey: "The presenting screen is no longer open."]
+      )
+    }
+    try presentFilesShare(
+      urls: urls,
+      title: title,
+      source: presentationSources.view(for: sourceIdentifier),
+      presenter: presenter,
+      promise: promise,
+      resolveCompleted: true
     )
   }
 }
