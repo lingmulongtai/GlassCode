@@ -78,6 +78,7 @@ import {
   threadEnvironment,
 } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
+import { LaunchRevealOverlay } from "./components/ui/LaunchRevealOverlay";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { useControlTheme } from "./components/ui/useControlTheme";
 import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
@@ -638,6 +639,7 @@ function AppContent() {
             <GlassCodeUpdateSheetHost />
             <Dialog.Host />
             {hasCloudPublicConfig() ? <WelcomeAfterSignOut /> : null}
+            <LaunchRevealOverlay />
           </SafeAreaProvider>
         </KeyboardProvider>
       </GestureHandlerRootView>

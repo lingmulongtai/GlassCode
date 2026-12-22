@@ -23,9 +23,9 @@ const EARLY_STARTUP_CAP_MS = 25;
 const CONNECTION_KICKOFF_YIELD_MS = 4;
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
-// The iOS splash shows the welcome art; Home fades in under it rather than cutting. Welcome
-// covers the splash with an identical first frame, so the fade is invisible there.
-if (Platform.OS === "ios") SplashScreen.setOptions({ fade: true, duration: 320 });
+// LaunchRevealOverlay owns the animated #060a14 handoff into the workspace, so skip the native
+// splash exit fade to prevent double-fading over Phase 1 on both iOS and Android.
+SplashScreen.setOptions({ fade: false, duration: 0 });
 prewarmDpopProofKeyPair();
 
 /**
