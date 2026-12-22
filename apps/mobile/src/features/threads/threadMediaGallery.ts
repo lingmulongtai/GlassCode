@@ -5,8 +5,10 @@ import type {
   MessageId,
   OrchestrationMessageContext,
   OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
@@ -241,17 +243,20 @@ interface ExtractionOrigin extends TimestampInfo {
   readonly source: ThreadGallerySource;
   readonly messageId: MessageId | null;
   readonly turnItemId: string | null;
+  readonly timelineSlot: number;
+  readonly nextInSlotIndex: () => number;
 }
 
 interface IndexedEntry<T extends ThreadGalleryItemBase> {
   item: T;
-  readonly order: number;
+  timelineSlot: number;
+  inSlotIndex: number;
   explicitTitle?: boolean;
 }
 
-function resolveTimestamp(
+function resolveOptionalTimestamp(
   ...candidates: ReadonlyArray<DateTime.Utc | string | null | undefined>
-): TimestampInfo {
+): TimestampInfo | null {
   for (const candidate of candidates) {
     if (candidate === null || candidate === undefined) continue;
     if (typeof candidate === "string") {
@@ -266,7 +271,32 @@ function resolveTimestamp(
       return { timestampMs: ms, timestampIso: DateTime.formatIso(candidate) };
     }
   }
-  return { timestampMs: 0, timestampIso: new Date(0).toISOString() };
+  return null;
+}
+
+function resolveTimestamp(
+  ...candidates: ReadonlyArray<DateTime.Utc | string | null | undefined>
+): TimestampInfo {
+  return (
+    resolveOptionalTimestamp(...candidates) ?? {
+      timestampMs: 0,
+      timestampIso: new Date(0).toISOString(),
+    }
+  );
+}
+
+function clampTimestamp(
+  candidate: TimestampInfo,
+  lowerBound: TimestampInfo | null,
+  upperBound: TimestampInfo | null,
+): TimestampInfo {
+  if (lowerBound !== null && candidate.timestampMs < lowerBound.timestampMs) {
+    return lowerBound;
+  }
+  if (upperBound !== null && candidate.timestampMs > upperBound.timestampMs) {
+    return upperBound;
+  }
+  return candidate;
 }
 
 function mergeSources(
@@ -544,22 +574,35 @@ function formatExternalDocSubtitle(extension: string, host: string, fallbackUrl:
   return parts.length > 0 ? parts.join(" · ") : fallbackUrl;
 }
 
+function isIncomingMentionNewer(
+  existing: Pick<IndexedEntry<ThreadGalleryItemBase>, "item" | "timelineSlot">,
+  incomingTimestampMs: number,
+  incomingTimelineSlot: number,
+): boolean {
+  return (
+    incomingTimestampMs > existing.item.timestampMs ||
+    (incomingTimestampMs === existing.item.timestampMs &&
+      incomingTimelineSlot > existing.timelineSlot)
+  );
+}
+
 function mergeBaseFields<T extends ThreadGalleryItemBase>(
   existing: T,
   incoming: T,
+  incomingChronologicallyNewer: boolean,
 ): ThreadGalleryItemBase {
   const sources = mergeSources(existing.sources, incoming.sources);
   const primarySource = sources[0]!;
   const incomingHigherPriority =
     SOURCE_PRIORITY[incoming.primarySource] < SOURCE_PRIORITY[existing.primarySource];
-  const incomingNewer = incoming.timestampMs > existing.timestampMs;
-  const samePriority =
-    SOURCE_PRIORITY[incoming.primarySource] === SOURCE_PRIORITY[existing.primarySource];
+  const incomingNewerTimestamp = incoming.timestampMs > existing.timestampMs;
+  const incomingSameTimestamp = incoming.timestampMs === existing.timestampMs;
 
-  const timestampMs = incomingNewer ? incoming.timestampMs : existing.timestampMs;
-  const timestampIso = incomingNewer ? incoming.timestampIso : existing.timestampIso;
+  const timestampMs = incomingNewerTimestamp ? incoming.timestampMs : existing.timestampMs;
+  const timestampIso = incomingNewerTimestamp ? incoming.timestampIso : existing.timestampIso;
 
-  const preferIncomingRefs = incomingHigherPriority || (samePriority && incomingNewer);
+  const preferIncomingRefs =
+    incomingChronologicallyNewer || (incomingSameTimestamp && incomingHigherPriority);
   const messageId = preferIncomingRefs
     ? (incoming.messageId ?? existing.messageId)
     : (existing.messageId ?? incoming.messageId);
@@ -594,26 +637,597 @@ function pickBetterMediaName(existing: string, incoming: string): string {
   return existing;
 }
 
-function collectOrderedTurnItems(
+function resolveTurnItemOwnTimestamp(
+  item: OrchestrationV2TurnItem,
+  runsById: ReadonlyMap<RunId, OrchestrationV2Run>,
+  messagesById: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>,
+): TimestampInfo | null {
+  const run = item.runId !== null ? runsById.get(item.runId) : undefined;
+  const messageRecord =
+    item.type === "user_message" || item.type === "assistant_message"
+      ? messagesById.get(item.messageId)
+      : undefined;
+
+  if (item.type === "user_message") {
+    return resolveOptionalTimestamp(
+      item.completedAt,
+      item.startedAt,
+      messageRecord?.createdAt,
+      run?.requestedAt,
+      run?.startedAt,
+    );
+  }
+
+  return resolveOptionalTimestamp(item.completedAt, item.startedAt, messageRecord?.createdAt);
+}
+
+function resolveTurnItemPlacementTimestamp(
+  item: OrchestrationV2TurnItem,
+  ownTimestamp: TimestampInfo | null,
+  runsById: ReadonlyMap<RunId, OrchestrationV2Run>,
+  messagesById: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>,
   projection: OrchestrationV2ThreadProjection,
-): readonly OrchestrationV2TurnItem[] {
+): TimestampInfo {
+  if (ownTimestamp !== null) return ownTimestamp;
+  const run = item.runId !== null ? runsById.get(item.runId) : undefined;
+  const messageRecord =
+    item.type === "user_message" || item.type === "assistant_message"
+      ? messagesById.get(item.messageId)
+      : undefined;
+
+  if (turnItemWithinRunStage(item) >= 2) {
+    return resolveTimestamp(
+      run?.completedAt,
+      run?.startedAt,
+      run?.requestedAt,
+      projection.thread.createdAt,
+      item.updatedAt,
+      messageRecord?.updatedAt,
+      projection.updatedAt,
+    );
+  }
+
+  return resolveTimestamp(
+    run?.startedAt,
+    run?.requestedAt,
+    projection.thread.createdAt,
+    item.updatedAt,
+    messageRecord?.updatedAt,
+    projection.updatedAt,
+  );
+}
+
+function resolveUncoveredMessageOwnTimestamp(
+  message: OrchestrationV2ConversationMessage,
+  runsById: ReadonlyMap<RunId, OrchestrationV2Run>,
+): TimestampInfo | null {
+  const run = message.runId !== null ? runsById.get(message.runId) : undefined;
+  if (message.role === "user") {
+    return resolveOptionalTimestamp(message.createdAt, run?.requestedAt, run?.startedAt);
+  }
+  return resolveOptionalTimestamp(message.createdAt);
+}
+
+function resolveUncoveredMessagePlacementTimestamp(
+  message: OrchestrationV2ConversationMessage,
+  ownTimestamp: TimestampInfo | null,
+  runsById: ReadonlyMap<RunId, OrchestrationV2Run>,
+  projection: OrchestrationV2ThreadProjection,
+): TimestampInfo {
+  if (ownTimestamp !== null) return ownTimestamp;
+  const run = message.runId !== null ? runsById.get(message.runId) : undefined;
+  if (message.role === "user") {
+    return resolveTimestamp(
+      run?.requestedAt,
+      run?.startedAt,
+      projection.thread.createdAt,
+      message.updatedAt,
+      projection.updatedAt,
+    );
+  }
+  return resolveTimestamp(
+    run?.completedAt,
+    run?.startedAt,
+    run?.requestedAt,
+    projection.thread.createdAt,
+    message.updatedAt,
+    projection.updatedAt,
+  );
+}
+
+function turnItemWithinRunStage(item: OrchestrationV2TurnItem): number {
+  if (item.type === "user_message") return 0;
+  if (item.type === "proposed_plan") return 2;
+  if (item.type === "assistant_message") {
+    if (
+      item.phase === "commentary" ||
+      item.phase === "partial_answer" ||
+      item.delivery === "async"
+    ) {
+      return 1;
+    }
+    return 2;
+  }
+  return 1;
+}
+
+type TimelineEntry =
+  | {
+      readonly kind: "turn_item";
+      readonly item: OrchestrationV2TurnItem;
+      readonly timestamp: TimestampInfo;
+    }
+  | {
+      readonly kind: "message";
+      readonly message: OrchestrationV2ConversationMessage;
+      readonly timestamp: TimestampInfo;
+    };
+
+type RawTimelineEntry =
+  | {
+      readonly kind: "turn_item";
+      readonly item: OrchestrationV2TurnItem;
+      readonly ownTimestamp: TimestampInfo | null;
+      readonly placementTimestamp: TimestampInfo;
+    }
+  | {
+      readonly kind: "message";
+      readonly message: OrchestrationV2ConversationMessage;
+      readonly ownTimestamp: TimestampInfo | null;
+      readonly placementTimestamp: TimestampInfo;
+    };
+
+interface GapTimelineEntry {
+  readonly entry: RawTimelineEntry;
+  readonly knownRunRank: number | null;
+  readonly effectiveRunRank: number;
+  readonly effectiveRunOrdinal: number;
+  readonly withinRunStage: number;
+  readonly itemOrdinal: number | null;
+  readonly messageIndex: number | null;
+  readonly seq: number;
+}
+
+function compareGapEntries(left: GapTimelineEntry, right: GapTimelineEntry): number {
+  if (left.effectiveRunRank !== right.effectiveRunRank) {
+    return left.effectiveRunRank - right.effectiveRunRank;
+  }
+  if (left.knownRunRank !== null) {
+    if (left.effectiveRunOrdinal !== right.effectiveRunOrdinal) {
+      return left.effectiveRunOrdinal - right.effectiveRunOrdinal;
+    }
+    if (left.withinRunStage !== right.withinRunStage) {
+      return left.withinRunStage - right.withinRunStage;
+    }
+    if (left.entry.placementTimestamp.timestampMs !== right.entry.placementTimestamp.timestampMs) {
+      return left.entry.placementTimestamp.timestampMs - right.entry.placementTimestamp.timestampMs;
+    }
+    const leftMsg = left.messageIndex ?? Number.MAX_SAFE_INTEGER;
+    const rightMsg = right.messageIndex ?? Number.MAX_SAFE_INTEGER;
+    if (leftMsg !== rightMsg) return leftMsg - rightMsg;
+    return left.seq - right.seq;
+  }
+  if (left.entry.placementTimestamp.timestampMs !== right.entry.placementTimestamp.timestampMs) {
+    return left.entry.placementTimestamp.timestampMs - right.entry.placementTimestamp.timestampMs;
+  }
+  const leftPos = left.itemOrdinal ?? left.messageIndex ?? Number.MAX_SAFE_INTEGER;
+  const rightPos = right.itemOrdinal ?? right.messageIndex ?? Number.MAX_SAFE_INTEGER;
+  if (leftPos !== rightPos) return leftPos - rightPos;
+  if (left.withinRunStage !== right.withinRunStage) {
+    return left.withinRunStage - right.withinRunStage;
+  }
+  return left.seq - right.seq;
+}
+
+// Keep effective timestamps monotonic along the timeline so missing or late timestamps never reorder items across sort or time-grouping.
+function normalizeTimelineTimestamps(
+  rawTimeline: readonly RawTimelineEntry[],
+  runsById: ReadonlyMap<RunId, OrchestrationV2Run>,
+  messagesById: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>,
+  projection: OrchestrationV2ThreadProjection,
+): readonly TimelineEntry[] {
+  const lastIndexByRunId = new Map<RunId, number>();
+  rawTimeline.forEach((entry, index) => {
+    const runId = entry.kind === "turn_item" ? entry.item.runId : entry.message.runId;
+    if (runId !== null) {
+      lastIndexByRunId.set(runId, index);
+    }
+  });
+
+  const clampedOwn: Array<TimestampInfo | null> = new Array(rawTimeline.length).fill(null);
+  const upperBoundAfter: Array<TimestampInfo | null> = new Array(rawTimeline.length).fill(null);
+  let nextUpperBound: TimestampInfo | null = null;
+  for (let idx = rawTimeline.length - 1; idx >= 0; idx -= 1) {
+    upperBoundAfter[idx] = nextUpperBound;
+    const own = rawTimeline[idx]!.ownTimestamp;
+    if (own !== null) {
+      if (nextUpperBound === null || own.timestampMs <= nextUpperBound.timestampMs) {
+        nextUpperBound = own;
+      }
+      clampedOwn[idx] = nextUpperBound;
+    }
+  }
+
+  const resolved: TimelineEntry[] = [];
+  let prevTimestamp: TimestampInfo | null = null;
+  for (let idx = 0; idx < rawTimeline.length; idx += 1) {
+    const entry = rawTimeline[idx]!;
+    const upper = upperBoundAfter[idx] ?? null;
+    let timestamp = clampedOwn[idx] ?? null;
+
+    if (timestamp === null) {
+      const runId = entry.kind === "turn_item" ? entry.item.runId : entry.message.runId;
+      const run = runId !== null ? runsById.get(runId) : undefined;
+      const isLastInRun = runId !== null && lastIndexByRunId.get(runId) === idx;
+      const runCandidate = run
+        ? isLastInRun
+          ? resolveOptionalTimestamp(run.completedAt, run.startedAt, run.requestedAt)
+          : resolveOptionalTimestamp(run.startedAt, run.requestedAt)
+        : null;
+
+      if (runCandidate !== null) {
+        timestamp = clampTimestamp(runCandidate, prevTimestamp, upper);
+      } else if (prevTimestamp !== null) {
+        timestamp = prevTimestamp;
+      } else {
+        const messageRecord =
+          entry.kind === "turn_item" &&
+          (entry.item.type === "user_message" || entry.item.type === "assistant_message")
+            ? messagesById.get(entry.item.messageId)
+            : undefined;
+        const fallback = resolveTimestamp(
+          projection.thread.createdAt,
+          entry.kind === "turn_item" ? entry.item.updatedAt : entry.message.updatedAt,
+          messageRecord?.updatedAt,
+          projection.updatedAt,
+        );
+        timestamp = clampTimestamp(fallback, null, upper);
+      }
+    }
+
+    prevTimestamp = timestamp;
+    resolved.push(
+      entry.kind === "turn_item"
+        ? { kind: "turn_item", item: entry.item, timestamp }
+        : { kind: "message", message: entry.message, timestamp },
+    );
+  }
+
+  return resolved;
+}
+
+function collectOrderedTimeline(
+  projection: OrchestrationV2ThreadProjection,
+  messagesById: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>,
+  messageIndexById: ReadonlyMap<MessageId, number>,
+): readonly TimelineEntry[] {
+  const runsById = new Map<RunId, OrchestrationV2Run>();
+  for (const run of projection.runs) {
+    runsById.set(run.id, run);
+  }
+
+  const sortedRuns = projection.runs
+    .map((run, index) => ({ run, index }))
+    .sort((left, right) =>
+      left.run.ordinal !== right.run.ordinal
+        ? left.run.ordinal - right.run.ordinal
+        : left.index - right.index,
+    );
+  const runRankById = new Map<RunId, number>();
+  const monoRunTimestamps: number[] = [];
+  let maxRunTs = Number.NEGATIVE_INFINITY;
+  sortedRuns.forEach(({ run }, rank) => {
+    runRankById.set(run.id, rank);
+    const ts = resolveTimestamp(run.requestedAt, run.startedAt, run.completedAt).timestampMs;
+    maxRunTs = Math.max(maxRunTs, ts);
+    monoRunTimestamps.push(maxRunTs);
+  });
+
   const turnItemsById = new Map<string, OrchestrationV2TurnItem>();
   for (const item of projection.turnItems) {
     turnItemsById.set(item.id, item);
   }
-  const ordered: OrchestrationV2TurnItem[] = [];
-  const seen = new Set<string>();
-  for (const row of projection.visibleTurnItems) {
-    if (seen.has(row.item.id)) continue;
-    seen.add(row.item.id);
-    ordered.push(turnItemsById.get(row.item.id) ?? row.item);
+
+  const sortedVisibleRows = projection.visibleTurnItems
+    .map((row, index) => ({ row, index }))
+    .sort((left, right) =>
+      left.row.position !== right.row.position
+        ? left.row.position - right.row.position
+        : left.index - right.index,
+    );
+
+  const spine: Array<{
+    readonly item: OrchestrationV2TurnItem;
+    readonly ownTimestamp: TimestampInfo | null;
+    readonly placementTimestamp: TimestampInfo;
+    readonly runRank: number | null;
+  }> = [];
+  const seenTurnItemIds = new Set<string>();
+  const coveredMessageIds = new Set<MessageId>();
+  const runSpineIndices = new Map<RunId, number[]>();
+  let localStartIndex = 0;
+
+  for (const { row } of sortedVisibleRows) {
+    if (seenTurnItemIds.has(row.item.id)) continue;
+    seenTurnItemIds.add(row.item.id);
+    const item = turnItemsById.get(row.item.id) ?? row.item;
+    if (item.type === "user_message" || item.type === "assistant_message") {
+      coveredMessageIds.add(item.messageId);
+    }
+    const spineIndex = spine.length;
+    if (
+      row.visibility === "inherited" ||
+      (row.visibility === "synthetic" && item.type === "fork")
+    ) {
+      localStartIndex = spineIndex + 1;
+    }
+    const runRank =
+      row.visibility !== "inherited" && item.runId !== null
+        ? (runRankById.get(item.runId) ?? null)
+        : null;
+    const ownTimestamp = resolveTurnItemOwnTimestamp(item, runsById, messagesById);
+    const placementTimestamp = resolveTurnItemPlacementTimestamp(
+      item,
+      ownTimestamp,
+      runsById,
+      messagesById,
+      projection,
+    );
+    spine.push({
+      item,
+      ownTimestamp,
+      placementTimestamp,
+      runRank,
+    });
+    if (row.visibility !== "inherited" && item.runId !== null) {
+      const indices = runSpineIndices.get(item.runId);
+      if (indices) {
+        indices.push(spineIndex);
+      } else {
+        runSpineIndices.set(item.runId, [spineIndex]);
+      }
+    }
   }
+
+  const computeEffectiveRunRank = (runId: RunId | null, timestampMs: number) => {
+    const knownRunRank = runId !== null ? (runRankById.get(runId) ?? null) : null;
+    if (knownRunRank !== null) {
+      return { knownRunRank, effectiveRunRank: knownRunRank };
+    }
+    if (monoRunTimestamps.length === 0) {
+      return { knownRunRank: null, effectiveRunRank: 0 };
+    }
+    let countAtOrBefore = 0;
+    while (
+      countAtOrBefore < monoRunTimestamps.length &&
+      monoRunTimestamps[countAtOrBefore]! <= timestampMs
+    ) {
+      countAtOrBefore += 1;
+    }
+    return { knownRunRank: null, effectiveRunRank: countAtOrBefore - 0.5 };
+  };
+
+  const findGapByRunRank = (knownRunRank: number, timestampMs: number): number | null => {
+    let lastEarlierRunIdx = -1;
+    let firstLaterRunIdx = spine.length;
+    for (let idx = localStartIndex; idx < spine.length; idx += 1) {
+      const spineRunRank = spine[idx]!.runRank;
+      if (spineRunRank === null) continue;
+      if (spineRunRank > knownRunRank) {
+        firstLaterRunIdx = idx;
+        break;
+      }
+      if (spineRunRank < knownRunRank) {
+        lastEarlierRunIdx = idx;
+      }
+    }
+    if (lastEarlierRunIdx === -1 && firstLaterRunIdx === spine.length) {
+      return null;
+    }
+    const rangeStart = lastEarlierRunIdx !== -1 ? lastEarlierRunIdx + 1 : localStartIndex;
+    for (let idx = rangeStart; idx < firstLaterRunIdx; idx += 1) {
+      if (timestampMs < spine[idx]!.placementTimestamp.timestampMs) {
+        return idx;
+      }
+    }
+    return firstLaterRunIdx;
+  };
+
+  const gaps: GapTimelineEntry[][] = Array.from({ length: spine.length + 1 }, () => []);
+  let gapSeq = 0;
+
   for (const item of projection.turnItems) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
-    ordered.push(item);
+    if (seenTurnItemIds.has(item.id)) continue;
+    seenTurnItemIds.add(item.id);
+    if (item.type === "user_message" || item.type === "assistant_message") {
+      coveredMessageIds.add(item.messageId);
+    }
+
+    const ownTimestamp = resolveTurnItemOwnTimestamp(item, runsById, messagesById);
+    const placementTimestamp = resolveTurnItemPlacementTimestamp(
+      item,
+      ownTimestamp,
+      runsById,
+      messagesById,
+      projection,
+    );
+    const stage = turnItemWithinRunStage(item);
+    const { knownRunRank, effectiveRunRank } = computeEffectiveRunRank(
+      item.runId,
+      placementTimestamp.timestampMs,
+    );
+
+    let gapIndex = spine.length;
+    const sameRunIndices = item.runId !== null ? runSpineIndices.get(item.runId) : undefined;
+    if (sameRunIndices && sameRunIndices.length > 0) {
+      gapIndex = sameRunIndices[sameRunIndices.length - 1]! + 1;
+      for (const idx of sameRunIndices) {
+        const spineEntry = spine[idx]!;
+        if (item.ordinal !== spineEntry.item.ordinal) {
+          if (item.ordinal < spineEntry.item.ordinal) {
+            gapIndex = idx;
+            break;
+          }
+          continue;
+        }
+        const spineStage = turnItemWithinRunStage(spineEntry.item);
+        if (stage !== spineStage) {
+          if (stage < spineStage) {
+            gapIndex = idx;
+            break;
+          }
+          continue;
+        }
+        if (placementTimestamp.timestampMs < spineEntry.placementTimestamp.timestampMs) {
+          gapIndex = idx;
+          break;
+        }
+      }
+    } else {
+      const rankGap =
+        knownRunRank !== null
+          ? findGapByRunRank(knownRunRank, placementTimestamp.timestampMs)
+          : null;
+      if (rankGap !== null) {
+        gapIndex = rankGap;
+      } else {
+        for (let idx = localStartIndex; idx < spine.length; idx += 1) {
+          const spineEntry = spine[idx]!;
+          if (placementTimestamp.timestampMs !== spineEntry.placementTimestamp.timestampMs) {
+            if (placementTimestamp.timestampMs < spineEntry.placementTimestamp.timestampMs) {
+              gapIndex = idx;
+              break;
+            }
+            continue;
+          }
+          if (item.ordinal !== spineEntry.item.ordinal) {
+            if (item.ordinal < spineEntry.item.ordinal) {
+              gapIndex = idx;
+              break;
+            }
+            continue;
+          }
+          if (stage < turnItemWithinRunStage(spineEntry.item)) {
+            gapIndex = idx;
+            break;
+          }
+        }
+      }
+    }
+
+    const messageIndex =
+      item.type === "user_message" || item.type === "assistant_message"
+        ? (messageIndexById.get(item.messageId) ?? null)
+        : null;
+    gaps[gapIndex]!.push({
+      entry: { kind: "turn_item", item, ownTimestamp, placementTimestamp },
+      knownRunRank,
+      effectiveRunRank,
+      effectiveRunOrdinal: item.ordinal,
+      withinRunStage: stage,
+      itemOrdinal: item.ordinal,
+      messageIndex,
+      seq: gapSeq,
+    });
+    gapSeq += 1;
   }
-  return ordered;
+
+  projection.messages.forEach((message, msgIndex) => {
+    if (coveredMessageIds.has(message.id)) return;
+    if (message.role !== "user" && message.role !== "assistant") return;
+
+    const ownTimestamp = resolveUncoveredMessageOwnTimestamp(message, runsById);
+    const placementTimestamp = resolveUncoveredMessagePlacementTimestamp(
+      message,
+      ownTimestamp,
+      runsById,
+      projection,
+    );
+    const stage = message.role === "user" ? 0 : 2;
+    const { knownRunRank, effectiveRunRank } = computeEffectiveRunRank(
+      message.runId,
+      placementTimestamp.timestampMs,
+    );
+
+    let gapIndex = spine.length;
+    const sameRunIndices = message.runId !== null ? runSpineIndices.get(message.runId) : undefined;
+    if (sameRunIndices && sameRunIndices.length > 0) {
+      gapIndex = sameRunIndices[sameRunIndices.length - 1]! + 1;
+      for (const idx of sameRunIndices) {
+        const spineEntry = spine[idx]!;
+        if (message.role === "user") {
+          if (
+            spineEntry.item.type !== "user_message" ||
+            placementTimestamp.timestampMs < spineEntry.placementTimestamp.timestampMs
+          ) {
+            gapIndex = idx;
+            break;
+          }
+        } else if (placementTimestamp.timestampMs < spineEntry.placementTimestamp.timestampMs) {
+          gapIndex = idx;
+          break;
+        }
+      }
+    } else {
+      const rankGap =
+        knownRunRank !== null
+          ? findGapByRunRank(knownRunRank, placementTimestamp.timestampMs)
+          : null;
+      if (rankGap !== null) {
+        gapIndex = rankGap;
+      } else {
+        for (let idx = localStartIndex; idx < spine.length; idx += 1) {
+          const spineEntry = spine[idx]!;
+          if (placementTimestamp.timestampMs !== spineEntry.placementTimestamp.timestampMs) {
+            if (placementTimestamp.timestampMs < spineEntry.placementTimestamp.timestampMs) {
+              gapIndex = idx;
+              break;
+            }
+            continue;
+          }
+          const spineMsgIdx =
+            spineEntry.item.type === "user_message" || spineEntry.item.type === "assistant_message"
+              ? messageIndexById.get(spineEntry.item.messageId)
+              : undefined;
+          if (spineMsgIdx !== undefined && msgIndex < spineMsgIdx) {
+            gapIndex = idx;
+            break;
+          }
+        }
+      }
+    }
+
+    gaps[gapIndex]!.push({
+      entry: { kind: "message", message, ownTimestamp, placementTimestamp },
+      knownRunRank,
+      effectiveRunRank,
+      effectiveRunOrdinal: message.role === "user" ? -1 : Number.MAX_SAFE_INTEGER,
+      withinRunStage: stage,
+      itemOrdinal: null,
+      messageIndex: msgIndex,
+      seq: gapSeq,
+    });
+    gapSeq += 1;
+  });
+
+  const rawTimeline: RawTimelineEntry[] = [];
+  for (let idx = 0; idx < spine.length; idx += 1) {
+    const gap = gaps[idx]!;
+    if (gap.length > 1) gap.sort(compareGapEntries);
+    for (const gapEntry of gap) rawTimeline.push(gapEntry.entry);
+    const spineEntry = spine[idx]!;
+    rawTimeline.push({
+      kind: "turn_item",
+      item: spineEntry.item,
+      ownTimestamp: spineEntry.ownTimestamp,
+      placementTimestamp: spineEntry.placementTimestamp,
+    });
+  }
+  const trailingGap = gaps[spine.length]!;
+  if (trailingGap.length > 1) trailingGap.sort(compareGapEntries);
+  for (const gapEntry of trailingGap) rawTimeline.push(gapEntry.entry);
+
+  return normalizeTimelineTimestamps(rawTimeline, runsById, messagesById, projection);
 }
 
 function mergeAttachments(
@@ -646,10 +1260,10 @@ function sortGalleryEntries<T extends ThreadGalleryItemBase>(
       if (right.item.timestampMs !== left.item.timestampMs) {
         return right.item.timestampMs - left.item.timestampMs;
       }
-      const priorityDiff =
-        SOURCE_PRIORITY[left.item.primarySource] - SOURCE_PRIORITY[right.item.primarySource];
-      if (priorityDiff !== 0) return priorityDiff;
-      return left.order - right.order;
+      if (right.timelineSlot !== left.timelineSlot) {
+        return right.timelineSlot - left.timelineSlot;
+      }
+      return left.inSlotIndex - right.inSlotIndex;
     })
     .map((entry) => entry.item);
 }
@@ -665,20 +1279,24 @@ export function extractThreadGallery(input: {
   const mediaMap = new Map<string, IndexedEntry<ThreadGalleryMediaItem>>();
   const docsMap = new Map<string, IndexedEntry<ThreadGalleryDocItem>>();
   const linksMap = new Map<string, IndexedEntry<ThreadGalleryLinkItem>>();
-  let insertionOrder = 0;
 
-  const nextOrder = () => {
-    insertionOrder += 1;
-    return insertionOrder;
-  };
-
-  const addMedia = (item: ThreadGalleryMediaItem) => {
+  const addMedia = (item: ThreadGalleryMediaItem, origin: ExtractionOrigin) => {
+    const incomingInSlotIndex = origin.nextInSlotIndex();
     const existing = mediaMap.get(item.dedupeKey);
     if (!existing) {
-      mediaMap.set(item.dedupeKey, { item, order: nextOrder() });
+      mediaMap.set(item.dedupeKey, {
+        item,
+        timelineSlot: origin.timelineSlot,
+        inSlotIndex: incomingInSlotIndex,
+      });
       return;
     }
-    const base = mergeBaseFields(existing.item, item);
+    const incomingNewer = isIncomingMentionNewer(existing, item.timestampMs, origin.timelineSlot);
+    const base = mergeBaseFields(existing.item, item, incomingNewer);
+    if (incomingNewer) {
+      existing.timelineSlot = origin.timelineSlot;
+      existing.inSlotIndex = incomingInSlotIndex;
+    }
     existing.item = {
       ...existing.item,
       ...base,
@@ -692,13 +1310,23 @@ export function extractThreadGallery(input: {
     };
   };
 
-  const addDoc = (item: ThreadGalleryDocItem) => {
+  const addDoc = (item: ThreadGalleryDocItem, origin: ExtractionOrigin) => {
+    const incomingInSlotIndex = origin.nextInSlotIndex();
     const existing = docsMap.get(item.dedupeKey);
     if (!existing) {
-      docsMap.set(item.dedupeKey, { item, order: nextOrder() });
+      docsMap.set(item.dedupeKey, {
+        item,
+        timelineSlot: origin.timelineSlot,
+        inSlotIndex: incomingInSlotIndex,
+      });
       return;
     }
-    const base = mergeBaseFields(existing.item, item);
+    const incomingNewer = isIncomingMentionNewer(existing, item.timestampMs, origin.timelineSlot);
+    const base = mergeBaseFields(existing.item, item, incomingNewer);
+    if (incomingNewer) {
+      existing.timelineSlot = origin.timelineSlot;
+      existing.inSlotIndex = incomingInSlotIndex;
+    }
     const incomingHigherPriority =
       SOURCE_PRIORITY[item.primarySource] < SOURCE_PRIORITY[existing.item.primarySource];
     let target = existing.item.target;
@@ -744,6 +1372,7 @@ export function extractThreadGallery(input: {
   ) => {
     const parsed = parseHttpUrl(rawUrl);
     if (!parsed) return;
+    const incomingInSlotIndex = origin.nextInSlotIndex();
     const canonicalUrl = parsed.toString();
     const dedupeKey = `link:${normalizeHttpUrlForDedupe(parsed)}`;
     const host = parsed.hostname;
@@ -775,16 +1404,26 @@ export function extractThreadGallery(input: {
     if (!existing) {
       linksMap.set(dedupeKey, {
         item: incoming,
-        order: nextOrder(),
+        timelineSlot: origin.timelineSlot,
+        inSlotIndex: incomingInSlotIndex,
         explicitTitle: hasExplicitTitle,
       });
     } else {
-      const base = mergeBaseFields(existing.item, incoming);
+      const incomingNewer = isIncomingMentionNewer(
+        existing,
+        incoming.timestampMs,
+        origin.timelineSlot,
+      );
+      const base = mergeBaseFields(existing.item, incoming, incomingNewer);
+      if (incomingNewer) {
+        existing.timelineSlot = origin.timelineSlot;
+        existing.inSlotIndex = incomingInSlotIndex;
+      }
       const incomingHigherPriority =
         SOURCE_PRIORITY[incoming.primarySource] < SOURCE_PRIORITY[existing.item.primarySource];
       const samePriorityAndNewer =
         SOURCE_PRIORITY[incoming.primarySource] === SOURCE_PRIORITY[existing.item.primarySource] &&
-        incoming.timestampMs > existing.item.timestampMs;
+        incomingNewer;
 
       let mergedTitle = existing.item.title;
       let mergedExplicitTitle = existing.explicitTitle === true;
@@ -828,27 +1467,30 @@ export function extractThreadGallery(input: {
     const dedupeKey = `doc:url:${normalizeHttpUrlForDedupe(parsed)}`;
     const extension = extractExtension(name, mimeType);
     const resolvedMime = mimeType ?? EXTERNAL_DOC_MIME_BY_EXTENSION[extension] ?? null;
-    addDoc({
-      id: dedupeKey,
-      dedupeKey,
-      category: "docs",
-      primarySource: origin.source,
-      sources: [origin.source],
-      timestampMs: origin.timestampMs,
-      timestampIso: origin.timestampIso,
-      messageId: origin.messageId,
-      turnItemId: origin.turnItemId,
-      name,
-      extension,
-      subtitle: formatExternalDocSubtitle(extension, parsed.hostname, canonicalUrl),
-      mimeType: resolvedMime,
-      sizeBytes: null,
-      target: {
-        kind: "external-doc",
-        url: canonicalUrl,
+    addDoc(
+      {
+        id: dedupeKey,
+        dedupeKey,
+        category: "docs",
+        primarySource: origin.source,
+        sources: [origin.source],
+        timestampMs: origin.timestampMs,
+        timestampIso: origin.timestampIso,
+        messageId: origin.messageId,
+        turnItemId: origin.turnItemId,
         name,
+        extension,
+        subtitle: formatExternalDocSubtitle(extension, parsed.hostname, canonicalUrl),
+        mimeType: resolvedMime,
+        sizeBytes: null,
+        target: {
+          kind: "external-doc",
+          url: canonicalUrl,
+          name,
+        },
       },
-    });
+      origin,
+    );
   };
 
   const maybeAddExternalDocFromUrl = (parsed: URL, origin: ExtractionOrigin) => {
@@ -870,28 +1512,31 @@ export function extractThreadGallery(input: {
     const name = basename(normalizedPath) || normalizedPath;
     const extension = extractExtension(name, null);
     const mimeType = EXTERNAL_DOC_MIME_BY_EXTENSION[extension] ?? mediaMimeType(name);
-    addDoc({
-      id: dedupeKey,
-      dedupeKey,
-      category: "docs",
-      primarySource: origin.source,
-      sources: [origin.source],
-      timestampMs: origin.timestampMs,
-      timestampIso: origin.timestampIso,
-      messageId: origin.messageId,
-      turnItemId: origin.turnItemId,
-      name,
-      extension,
-      subtitle: formatWorkspaceFileSubtitle(normalizedPath, position?.line, position?.column),
-      mimeType,
-      sizeBytes: null,
-      target: {
-        kind: "workspace-file",
-        path: normalizedPath,
-        ...(position?.line !== undefined ? { line: position.line } : {}),
-        ...(position?.column !== undefined ? { column: position.column } : {}),
+    addDoc(
+      {
+        id: dedupeKey,
+        dedupeKey,
+        category: "docs",
+        primarySource: origin.source,
+        sources: [origin.source],
+        timestampMs: origin.timestampMs,
+        timestampIso: origin.timestampIso,
+        messageId: origin.messageId,
+        turnItemId: origin.turnItemId,
+        name,
+        extension,
+        subtitle: formatWorkspaceFileSubtitle(normalizedPath, position?.line, position?.column),
+        mimeType,
+        sizeBytes: null,
+        target: {
+          kind: "workspace-file",
+          path: normalizedPath,
+          ...(position?.line !== undefined ? { line: position.line } : {}),
+          ...(position?.column !== undefined ? { column: position.column } : {}),
+        },
       },
-    });
+      origin,
+    );
   };
 
   const addResolvedMediaPreview = (
@@ -908,25 +1553,28 @@ export function extractThreadGallery(input: {
           ? { environmentId: source.environmentId, resource: source.resource }
           : null;
       const directUri = "uri" in source ? source.uri : null;
-      addMedia({
-        id: dedupeKey,
-        dedupeKey,
-        category: "media",
-        mediaKind: "image",
-        primarySource: origin.source,
-        sources: [origin.source],
-        timestampMs: origin.timestampMs,
-        timestampIso: origin.timestampIso,
-        messageId: origin.messageId,
-        turnItemId: origin.turnItemId,
-        name: source.name ?? (basename(href) || "image"),
-        mimeType,
-        sizeBytes: null,
-        previewSource: source,
-        videoSource: null,
-        imageResource,
-        directUri,
-      });
+      addMedia(
+        {
+          id: dedupeKey,
+          dedupeKey,
+          category: "media",
+          mediaKind: "image",
+          primarySource: origin.source,
+          sources: [origin.source],
+          timestampMs: origin.timestampMs,
+          timestampIso: origin.timestampIso,
+          messageId: origin.messageId,
+          turnItemId: origin.turnItemId,
+          name: source.name ?? (basename(href) || "image"),
+          mimeType,
+          sizeBytes: null,
+          previewSource: source,
+          videoSource: null,
+          imageResource,
+          directUri,
+        },
+        origin,
+      );
       return true;
     }
 
@@ -934,25 +1582,28 @@ export function extractThreadGallery(input: {
       const dedupeKey = mediaDedupeKeyForPreview(preview, workspaceRoot);
       const source = preview.source;
       const directUri = "uri" in source ? source.uri : null;
-      addMedia({
-        id: dedupeKey,
-        dedupeKey,
-        category: "media",
-        mediaKind: "video",
-        primarySource: origin.source,
-        sources: [origin.source],
-        timestampMs: origin.timestampMs,
-        timestampIso: origin.timestampIso,
-        messageId: origin.messageId,
-        turnItemId: origin.turnItemId,
-        name: source.name,
-        mimeType: source.mimeType || mediaMimeType(href),
-        sizeBytes: null,
-        previewSource: null,
-        videoSource: source,
-        imageResource: null,
-        directUri,
-      });
+      addMedia(
+        {
+          id: dedupeKey,
+          dedupeKey,
+          category: "media",
+          mediaKind: "video",
+          primarySource: origin.source,
+          sources: [origin.source],
+          timestampMs: origin.timestampMs,
+          timestampIso: origin.timestampIso,
+          messageId: origin.messageId,
+          turnItemId: origin.turnItemId,
+          name: source.name,
+          mimeType: source.mimeType || mediaMimeType(href),
+          sizeBytes: null,
+          previewSource: null,
+          videoSource: source,
+          imageResource: null,
+          directUri,
+        },
+        origin,
+      );
       return true;
     }
 
@@ -976,25 +1627,28 @@ export function extractThreadGallery(input: {
         mimeType: resolvedMime,
       });
       const dedupeKey = `media:attachment:${attachment.id}`;
-      addMedia({
-        id: dedupeKey,
-        dedupeKey,
-        category: "media",
-        mediaKind: "image",
-        primarySource: origin.source,
-        sources: [origin.source],
-        timestampMs: origin.timestampMs,
-        timestampIso: origin.timestampIso,
-        messageId: origin.messageId,
-        turnItemId: origin.turnItemId,
-        name: attachment.name,
-        mimeType: resolvedMime || null,
-        sizeBytes: attachment.sizeBytes,
-        previewSource,
-        videoSource: null,
-        imageResource: { environmentId, resource: previewSource.resource },
-        directUri: null,
-      });
+      addMedia(
+        {
+          id: dedupeKey,
+          dedupeKey,
+          category: "media",
+          mediaKind: "image",
+          primarySource: origin.source,
+          sources: [origin.source],
+          timestampMs: origin.timestampMs,
+          timestampIso: origin.timestampIso,
+          messageId: origin.messageId,
+          turnItemId: origin.turnItemId,
+          name: attachment.name,
+          mimeType: resolvedMime || null,
+          sizeBytes: attachment.sizeBytes,
+          previewSource,
+          videoSource: null,
+          imageResource: { environmentId, resource: previewSource.resource },
+          directUri: null,
+        },
+        origin,
+      );
       return;
     }
 
@@ -1020,11 +1674,38 @@ export function extractThreadGallery(input: {
         },
       };
       const dedupeKey = `media:attachment:${attachment.id}`;
-      addMedia({
+      addMedia(
+        {
+          id: dedupeKey,
+          dedupeKey,
+          category: "media",
+          mediaKind: "video",
+          primarySource: origin.source,
+          sources: [origin.source],
+          timestampMs: origin.timestampMs,
+          timestampIso: origin.timestampIso,
+          messageId: origin.messageId,
+          turnItemId: origin.turnItemId,
+          name: attachment.name,
+          mimeType: resolvedMime || null,
+          sizeBytes: attachment.sizeBytes,
+          previewSource: null,
+          videoSource,
+          imageResource: null,
+          directUri: null,
+        },
+        origin,
+      );
+      return;
+    }
+
+    const dedupeKey = `doc:attachment:${attachment.id}`;
+    const extension = extractExtension(attachment.name, attachment.mimeType);
+    addDoc(
+      {
         id: dedupeKey,
         dedupeKey,
-        category: "media",
-        mediaKind: "video",
+        category: "docs",
         primarySource: origin.source,
         sources: [origin.source],
         timestampMs: origin.timestampMs,
@@ -1032,43 +1713,22 @@ export function extractThreadGallery(input: {
         messageId: origin.messageId,
         turnItemId: origin.turnItemId,
         name: attachment.name,
-        mimeType: resolvedMime || null,
+        extension,
+        subtitle: formatAttachmentSubtitle(extension, attachment.sizeBytes, attachment.mimeType),
+        mimeType: attachment.mimeType || null,
         sizeBytes: attachment.sizeBytes,
-        previewSource: null,
-        videoSource,
-        imageResource: null,
-        directUri: null,
-      });
-      return;
-    }
-
-    const dedupeKey = `doc:attachment:${attachment.id}`;
-    const extension = extractExtension(attachment.name, attachment.mimeType);
-    addDoc({
-      id: dedupeKey,
-      dedupeKey,
-      category: "docs",
-      primarySource: origin.source,
-      sources: [origin.source],
-      timestampMs: origin.timestampMs,
-      timestampIso: origin.timestampIso,
-      messageId: origin.messageId,
-      turnItemId: origin.turnItemId,
-      name: attachment.name,
-      extension,
-      subtitle: formatAttachmentSubtitle(extension, attachment.sizeBytes, attachment.mimeType),
-      mimeType: attachment.mimeType || null,
-      sizeBytes: attachment.sizeBytes,
-      target: {
-        kind: "attachment",
-        environmentId,
-        threadId,
-        attachmentId: attachment.id,
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.sizeBytes,
+        target: {
+          kind: "attachment",
+          environmentId,
+          threadId,
+          attachmentId: attachment.id,
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          sizeBytes: attachment.sizeBytes,
+        },
       },
-    });
+      origin,
+    );
   };
 
   const addLocalFileOrMediaPath = (
@@ -1399,32 +2059,42 @@ export function extractThreadGallery(input: {
   };
 
   const messagesById = new Map<MessageId, OrchestrationV2ConversationMessage>();
-  for (const message of projection.messages) {
+  const messageIndexById = new Map<MessageId, number>();
+  projection.messages.forEach((message, index) => {
     messagesById.set(message.id, message);
-  }
+    messageIndexById.set(message.id, index);
+  });
 
-  const orderedTurnItems = collectOrderedTurnItems(projection);
+  const orderedTimeline = collectOrderedTimeline(projection, messagesById, messageIndexById);
 
   // Track the final non-async assistant message per run so unphased messages classify accurately.
   const lastNonAsyncAssistantByRunId = new Map<
     string,
     { readonly id: string; readonly ordinal: number; readonly index: number }
   >();
-  orderedTurnItems.forEach((item, index) => {
-    if (item.type !== "assistant_message" || item.runId === null || item.delivery === "async") {
+  const lastUncoveredAssistantByRunId = new Map<string, MessageId>();
+  orderedTimeline.forEach((entry, index) => {
+    if (entry.kind === "turn_item") {
+      const { item } = entry;
+      if (item.type !== "assistant_message" || item.runId === null || item.delivery === "async") {
+        return;
+      }
+      const previous = lastNonAsyncAssistantByRunId.get(item.runId);
+      if (
+        previous === undefined ||
+        item.ordinal > previous.ordinal ||
+        (item.ordinal === previous.ordinal && index > previous.index)
+      ) {
+        lastNonAsyncAssistantByRunId.set(item.runId, {
+          id: item.id,
+          ordinal: item.ordinal,
+          index,
+        });
+      }
       return;
     }
-    const previous = lastNonAsyncAssistantByRunId.get(item.runId);
-    if (
-      previous === undefined ||
-      item.ordinal > previous.ordinal ||
-      (item.ordinal === previous.ordinal && index > previous.index)
-    ) {
-      lastNonAsyncAssistantByRunId.set(item.runId, {
-        id: item.id,
-        ordinal: item.ordinal,
-        index,
-      });
+    if (entry.message.role === "assistant" && entry.message.runId !== null) {
+      lastUncoveredAssistantByRunId.set(entry.message.runId, entry.message.id);
     }
   });
 
@@ -1443,19 +2113,46 @@ export function extractThreadGallery(input: {
     return lastNonAsyncAssistantByRunId.get(item.runId)?.id === item.id ? "final" : "intermediate";
   };
 
-  const coveredMessageIds = new Set<MessageId>();
+  orderedTimeline.forEach((entry, timelineSlot) => {
+    let slotExtractionCount = 0;
+    const nextInSlotIndex = () => {
+      const current = slotExtractionCount;
+      slotExtractionCount += 1;
+      return current;
+    };
 
-  for (const item of orderedTurnItems) {
-    const timestamp = resolveTimestamp(
-      item.completedAt,
-      item.startedAt,
-      item.updatedAt,
-      projection.updatedAt,
-    );
+    if (entry.kind === "message") {
+      const { message, timestamp } = entry;
+      const source: ThreadGallerySource =
+        message.role === "user"
+          ? "user"
+          : message.runId === null
+            ? "final"
+            : !lastNonAsyncAssistantByRunId.has(message.runId) &&
+                lastUncoveredAssistantByRunId.get(message.runId) === message.id
+              ? "final"
+              : "intermediate";
+
+      const origin: ExtractionOrigin = {
+        ...timestamp,
+        source,
+        messageId: message.id,
+        turnItemId: null,
+        timelineSlot,
+        nextInSlotIndex,
+      };
+      for (const attachment of message.attachments) addAttachmentLike(attachment, origin);
+      if (message.role === "user") {
+        extractFromMessageContext(message.context, origin);
+      }
+      extractFromMarkdown(message.text, origin);
+      return;
+    }
+
+    const { item, timestamp } = entry;
 
     switch (item.type) {
       case "user_message": {
-        coveredMessageIds.add(item.messageId);
         const messageRecord = messagesById.get(item.messageId);
         const text =
           item.textOmitted === true
@@ -1468,6 +2165,8 @@ export function extractThreadGallery(input: {
           source: "user",
           messageId: item.messageId,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         for (const attachment of attachments) addAttachmentLike(attachment, origin);
         extractFromMessageContext(context, origin);
@@ -1476,7 +2175,6 @@ export function extractThreadGallery(input: {
       }
 
       case "assistant_message": {
-        coveredMessageIds.add(item.messageId);
         const messageRecord = messagesById.get(item.messageId);
         const text =
           item.textOmitted === true
@@ -1488,6 +2186,8 @@ export function extractThreadGallery(input: {
           source: classifyAssistantTurnItem(item),
           messageId: item.messageId,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         for (const attachment of attachments) addAttachmentLike(attachment, origin);
         extractFromMarkdown(text, origin);
@@ -1500,6 +2200,8 @@ export function extractThreadGallery(input: {
           source: "thinking",
           messageId: null,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         extractFromMarkdown(item.text, origin);
         break;
@@ -1511,6 +2213,8 @@ export function extractThreadGallery(input: {
           source: "final",
           messageId: null,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         extractFromMarkdown(item.markdown, origin);
         break;
@@ -1524,6 +2228,8 @@ export function extractThreadGallery(input: {
           source: "user",
           messageId: null,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         for (const list of Object.values(attachmentsByQuestion)) {
           for (const attachment of list) addAttachmentLike(attachment, origin);
@@ -1537,6 +2243,8 @@ export function extractThreadGallery(input: {
           source: "intermediate",
           messageId: null,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         const viewedPath =
           viewedImagePreviewPath(item.viewedImagePath) ?? item.viewedImagePath?.trim();
@@ -1554,6 +2262,8 @@ export function extractThreadGallery(input: {
           source: "intermediate",
           messageId: null,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         const paths = new Set<string>();
         if (item.changes && item.changes.length > 0) {
@@ -1576,6 +2286,8 @@ export function extractThreadGallery(input: {
           source: "intermediate",
           messageId: null,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         for (const result of item.results) {
           if (!result.url) continue;
@@ -1596,6 +2308,8 @@ export function extractThreadGallery(input: {
           source: "intermediate",
           messageId: null,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         for (const url of extractBareUrls(item.output, TOOL_OUTPUT_SCAN_LIMIT)) {
           addLink(url, origin);
@@ -1611,6 +2325,8 @@ export function extractThreadGallery(input: {
           source: "intermediate",
           messageId: null,
           turnItemId: item.id,
+          timelineSlot,
+          nextInSlotIndex,
         };
         const label = item.label?.trim() || item.title?.trim() || "";
         addLink(item.url, origin, {
@@ -1624,48 +2340,7 @@ export function extractThreadGallery(input: {
       default:
         break;
     }
-  }
-
-  // Fallback pass for messages not backed by turn items (older or compact projections).
-  const lastUncoveredAssistantByRunId = new Map<string, MessageId>();
-  for (const message of projection.messages) {
-    if (
-      coveredMessageIds.has(message.id) ||
-      message.role !== "assistant" ||
-      message.runId === null
-    ) {
-      continue;
-    }
-    lastUncoveredAssistantByRunId.set(message.runId, message.id);
-  }
-
-  for (const message of projection.messages) {
-    if (coveredMessageIds.has(message.id)) continue;
-    if (message.role !== "user" && message.role !== "assistant") continue;
-
-    const timestamp = resolveTimestamp(message.createdAt, message.updatedAt, projection.updatedAt);
-    const source: ThreadGallerySource =
-      message.role === "user"
-        ? "user"
-        : message.runId === null
-          ? "final"
-          : !lastNonAsyncAssistantByRunId.has(message.runId) &&
-              lastUncoveredAssistantByRunId.get(message.runId) === message.id
-            ? "final"
-            : "intermediate";
-
-    const origin: ExtractionOrigin = {
-      ...timestamp,
-      source,
-      messageId: message.id,
-      turnItemId: null,
-    };
-    for (const attachment of message.attachments) addAttachmentLike(attachment, origin);
-    if (message.role === "user") {
-      extractFromMessageContext(message.context, origin);
-    }
-    extractFromMarkdown(message.text, origin);
-  }
+  });
 
   return {
     media: sortGalleryEntries(mediaMap.values()),

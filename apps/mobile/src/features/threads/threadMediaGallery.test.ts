@@ -10,6 +10,8 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -61,23 +63,61 @@ function makeBaseItem(id: string, ordinal: number, iso: string, runId: RunId | n
   };
 }
 
+function makeRun(
+  id: RunId,
+  ordinal: number,
+  options: {
+    readonly userMessageId?: MessageId;
+    readonly requestedAt: string;
+    readonly startedAt?: string | null;
+    readonly completedAt?: string | null;
+  },
+): OrchestrationV2Run {
+  return {
+    id,
+    threadId: THREAD_ID,
+    ordinal,
+    providerInstanceId: PROVIDER_ID,
+    modelSelection: { instanceId: PROVIDER_ID, model: "claude-sonnet-4-6" },
+    providerThreadId: null,
+    userMessageId: options.userMessageId ?? MessageId.make(`msg-${id}`),
+    rootNodeId: null,
+    activeAttemptId: null,
+    status: "completed",
+    requestedAt: dt(options.requestedAt),
+    startedAt: options.startedAt ? dt(options.startedAt) : null,
+    completedAt: options.completedAt ? dt(options.completedAt) : null,
+    checkpointId: null,
+    contextHandoffId: null,
+  };
+}
+
 function makeProjection(overrides?: {
+  readonly runs?: readonly OrchestrationV2Run[];
   readonly turnItems?: readonly OrchestrationV2TurnItem[];
+  readonly visibleTurnItems?: readonly OrchestrationV2ProjectedTurnItem[];
   readonly messages?: readonly OrchestrationV2ConversationMessage[];
   readonly includeVisibleTurnItems?: boolean;
+  readonly threadCreatedAt?: DateTime.Utc;
+  readonly updatedAt?: DateTime.Utc;
 }): OrchestrationV2ThreadProjection {
+  const runs = [...(overrides?.runs ?? [])];
   const turnItems = [...(overrides?.turnItems ?? [])];
   const messages = [...(overrides?.messages ?? [])];
   const visibleTurnItems =
-    overrides?.includeVisibleTurnItems === false
-      ? []
-      : turnItems.map((item, position) => ({
-          position,
-          visibility: "local" as const,
-          sourceThreadId: THREAD_ID,
-          sourceItemId: item.id,
-          item,
-        }));
+    overrides?.visibleTurnItems !== undefined
+      ? [...overrides.visibleTurnItems]
+      : overrides?.includeVisibleTurnItems === false
+        ? []
+        : turnItems.map((item, position) => ({
+            position,
+            visibility: "local" as const,
+            sourceThreadId: THREAD_ID,
+            sourceItemId: item.id,
+            item,
+          }));
+  const threadCreatedAt = overrides?.threadCreatedAt ?? BASE_DT;
+  const updatedAt = overrides?.updatedAt ?? BASE_DT;
 
   return {
     thread: {
@@ -95,15 +135,15 @@ function makeProjection(overrides?: {
       forkedFrom: null,
       createdBy: "user",
       creationSource: "mobile",
-      createdAt: BASE_DT,
-      updatedAt: BASE_DT,
+      createdAt: threadCreatedAt,
+      updatedAt,
       archivedAt: null,
       settledOverride: null,
       settledAt: null,
       lastVisitedAt: null,
       deletedAt: null,
     },
-    runs: [],
+    runs,
     attempts: [],
     nodes: [],
     subagents: [],
@@ -119,7 +159,7 @@ function makeProjection(overrides?: {
     contextHandoffs: [],
     contextTransfers: [],
     visibleTurnItems,
-    updatedAt: BASE_DT,
+    updatedAt,
   };
 }
 
@@ -863,6 +903,794 @@ describe("extractThreadGallery", () => {
       ],
       ["guide.md", "docs/guide.md", { kind: "workspace-file", path: "docs/guide.md" }],
     ]);
+  });
+
+  it("orders same-timestamp turns strictly reverse-chronologically across mixed sources instead of grouping by source priority", () => {
+    const sameIso = "2026-12-20T10:00:00.000Z";
+    const run1 = RunId.make("run-tie-1");
+    const run2 = RunId.make("run-tie-2");
+
+    const projection = makeProjection({
+      runs: [
+        makeRun(run1, 1, { requestedAt: sameIso, completedAt: sameIso }),
+        makeRun(run2, 2, { requestedAt: sameIso, completedAt: sameIso }),
+      ],
+      turnItems: [
+        {
+          ...makeBaseItem("u1", 1, sameIso, run1),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-u1"),
+          inputIntent: "turn_start",
+          text: "Turn 1 user ![u1](./img/1-user.png) [doc1](docs/1-user.md) https://example.com/1-user",
+          attachments: [],
+        },
+        {
+          ...makeBaseItem("r1", 2, sameIso, run1),
+          type: "reasoning",
+          text: "Turn 1 thinking ![r1](./img/2-think.png) [doc2](docs/2-think.md) https://example.com/2-think",
+          streaming: false,
+        },
+        {
+          ...makeBaseItem("t1", 3, sameIso, run1),
+          type: "dynamic_tool",
+          toolName: "view_image",
+          viewedImagePath: "/repo/img/3-tool.png",
+          input: { filePath: "docs/3-tool.md" },
+          output: { url: "https://example.com/3-tool" },
+        },
+        {
+          ...makeBaseItem("a1", 4, sameIso, run1),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-a1"),
+          text: "Turn 1 final ![a1](./img/4-final.png) [doc4](docs/4-final.md) https://example.com/4-final",
+          streaming: false,
+        },
+        {
+          ...makeBaseItem("u2", 5, sameIso, run2),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-u2"),
+          inputIntent: "turn_start",
+          text: "Turn 2 user ![u2](./img/5-user.png) [doc5](docs/5-user.md) https://example.com/5-user",
+          attachments: [],
+        },
+        {
+          ...makeBaseItem("r2", 6, sameIso, run2),
+          type: "reasoning",
+          text: "Turn 2 thinking ![r2](./img/6-think.png) [doc6](docs/6-think.md) https://example.com/6-think",
+          streaming: false,
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(gallery.media.map((item) => item.name)).toEqual([
+      "6-think.png",
+      "5-user.png",
+      "4-final.png",
+      "3-tool.png",
+      "2-think.png",
+      "1-user.png",
+    ]);
+    expect(gallery.docs.map((item) => item.name)).toEqual([
+      "6-think.md",
+      "5-user.md",
+      "4-final.md",
+      "3-tool.md",
+      "2-think.md",
+      "1-user.md",
+    ]);
+    expect(gallery.links.map((item) => item.url)).toEqual([
+      "https://example.com/6-think",
+      "https://example.com/5-user",
+      "https://example.com/4-final",
+      "https://example.com/3-tool",
+      "https://example.com/2-think",
+      "https://example.com/1-user",
+    ]);
+
+    const grouped = groupThreadGalleryItemsByTime(gallery.media, {
+      nowMs: Date.parse("2026-12-20T12:00:00.000Z"),
+      locale: "en-US",
+    });
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0]?.items.map((item) => item.name)).toEqual([
+      "6-think.png",
+      "5-user.png",
+      "4-final.png",
+      "3-tool.png",
+      "2-think.png",
+      "1-user.png",
+    ]);
+  });
+
+  it("preserves left-to-right order for multiple media items inside the same message while placing newer messages first", () => {
+    const sameIso = "2026-12-20T10:00:00.000Z";
+    const projection = makeProjection({
+      turnItems: [
+        {
+          ...makeBaseItem("msg-1", 1, sameIso),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-multi-1"),
+          inputIntent: "turn_start",
+          text: "First message",
+          attachments: [
+            {
+              type: "image",
+              id: "att-1",
+              name: "old-1.png",
+              mimeType: "image/png",
+              sizeBytes: 1_000,
+            },
+            {
+              type: "image",
+              id: "att-2",
+              name: "old-2.png",
+              mimeType: "image/png",
+              sizeBytes: 1_000,
+            },
+            {
+              type: "image",
+              id: "att-3",
+              name: "old-3.png",
+              mimeType: "image/png",
+              sizeBytes: 1_000,
+            },
+          ],
+        },
+        {
+          ...makeBaseItem("msg-2", 2, sameIso),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-multi-2"),
+          text: "![n1](./new-1.png) ![n2](./new-2.png) ![n3](./new-3.png)",
+          streaming: false,
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(gallery.media.map((item) => item.name)).toEqual([
+      "new-1.png",
+      "new-2.png",
+      "new-3.png",
+      "old-1.png",
+      "old-2.png",
+      "old-3.png",
+    ]);
+  });
+
+  it("anchors hidden turnItems and uncovered messages into their run timeline instead of dumping them after later runs", () => {
+    const sameIso = "2026-12-20T10:00:00.000Z";
+    const run1 = RunId.make("run-h1");
+    const run2 = RunId.make("run-h2");
+    const run3 = RunId.make("run-h3");
+
+    const u1: OrchestrationV2TurnItem = {
+      ...makeBaseItem("u1", 1, sameIso, run1),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "mobile",
+      messageId: MessageId.make("m-h-u1"),
+      inputIntent: "turn_start",
+      text: "![run1-user](./r1-user.png)",
+      attachments: [],
+    };
+    const hiddenToolRun1: OrchestrationV2TurnItem = {
+      ...makeBaseItem("t1-hidden", 2, sameIso, run1),
+      type: "dynamic_tool",
+      toolName: "view_image",
+      viewedImagePath: "/repo/r1-hidden-tool.png",
+      input: {},
+    };
+    const a1: OrchestrationV2TurnItem = {
+      ...makeBaseItem("a1", 3, sameIso, run1),
+      type: "assistant_message",
+      phase: "final_answer",
+      messageId: MessageId.make("m-h-a1"),
+      text: "![run1-final](./r1-final.png)",
+      streaming: false,
+    };
+    const hiddenFileChangeRun2: OrchestrationV2TurnItem = {
+      ...makeBaseItem("fc2-hidden", 4, sameIso, run2),
+      type: "file_change",
+      fileName: "/repo/r2-hidden-change.png",
+      operation: "create",
+    };
+    const u3: OrchestrationV2TurnItem = {
+      ...makeBaseItem("u3", 5, sameIso, run3),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "mobile",
+      messageId: MessageId.make("m-h-u3"),
+      inputIntent: "turn_start",
+      text: "![run3-user](./r3-user.png)",
+      attachments: [],
+    };
+    const a3: OrchestrationV2TurnItem = {
+      ...makeBaseItem("a3", 6, sameIso, run3),
+      type: "assistant_message",
+      phase: "final_answer",
+      messageId: MessageId.make("m-h-a3"),
+      text: "![run3-final](./r3-final.png)",
+      streaming: false,
+    };
+
+    const projection = makeProjection({
+      runs: [
+        makeRun(run1, 1, { requestedAt: sameIso, completedAt: sameIso }),
+        makeRun(run2, 2, { requestedAt: sameIso, completedAt: sameIso }),
+        makeRun(run3, 3, { requestedAt: sameIso, completedAt: sameIso }),
+      ],
+      turnItems: [u1, hiddenToolRun1, a1, hiddenFileChangeRun2, u3, a3],
+      visibleTurnItems: [u1, a1, u3, a3].map((item, position) => ({
+        position,
+        visibility: "local" as const,
+        sourceThreadId: THREAD_ID,
+        sourceItemId: item.id,
+        item,
+      })),
+      messages: [
+        makeMessage("m-h-uncovered-r2", "user", "![r2-msg](./r2-uncovered-user.png)", sameIso, {
+          runId: run2,
+        }),
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(gallery.media.map((item) => item.name)).toEqual([
+      "r3-final.png",
+      "r3-user.png",
+      "r2-hidden-change.png",
+      "r2-uncovered-user.png",
+      "r1-final.png",
+      "r1-hidden-tool.png",
+      "r1-user.png",
+    ]);
+  });
+
+  it("resolves missing item timestamps from message.createdAt, runs, and thread.createdAt instead of hoisting via bumped updatedAt or projection.updatedAt", () => {
+    const run1 = RunId.make("run-ts-1");
+    const run2 = RunId.make("run-ts-2");
+    const userMsg1Id = MessageId.make("m-ts-u1");
+    const threadCreatedAt = dt("2026-12-01T08:00:00.000Z");
+    const projectionUpdatedAt = dt("2026-12-20T18:00:00.000Z");
+
+    const projection = makeProjection({
+      threadCreatedAt,
+      updatedAt: projectionUpdatedAt,
+      runs: [
+        makeRun(run1, 1, {
+          userMessageId: userMsg1Id,
+          requestedAt: "2026-12-10T09:00:00.000Z",
+          startedAt: "2026-12-10T09:00:05.000Z",
+          completedAt: "2026-12-10T09:01:00.000Z",
+        }),
+        makeRun(run2, 2, {
+          requestedAt: "2026-12-15T10:00:00.000Z",
+          completedAt: "2026-12-15T10:05:00.000Z",
+        }),
+      ],
+      messages: [
+        makeMessage(
+          "m-ts-u1",
+          "user",
+          "![u1](./from-msg-created.png)",
+          "2026-12-10T08:59:00.000Z",
+          {
+            runId: run1,
+          },
+        ),
+      ],
+      turnItems: [
+        {
+          ...makeBaseItem("ts-no-time", 1, "2026-12-01T08:00:00.000Z", null),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: undefined as unknown as DateTime.Utc,
+          type: "dynamic_tool",
+          toolName: "view_image",
+          viewedImagePath: "/repo/from-thread-created.png",
+          input: {},
+        },
+        {
+          ...makeBaseItem("ts-u1", 2, "2026-12-20T17:00:00.000Z", run1),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: dt("2026-12-20T17:00:00.000Z"),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: userMsg1Id,
+          inputIntent: "turn_start",
+          text: "",
+          textOmitted: true,
+          attachments: [],
+        },
+        {
+          ...makeBaseItem("ts-tool-r1", 3, "2026-12-20T17:30:00.000Z", run1),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: dt("2026-12-20T17:30:00.000Z"),
+          type: "dynamic_tool",
+          toolName: "view_image",
+          viewedImagePath: "/repo/from-run-completed.png",
+          input: {},
+        },
+        {
+          ...makeBaseItem("ts-a2", 4, "2026-12-15T10:05:00.000Z", run2),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-ts-a2"),
+          text: "![latest](./run2-latest.png)",
+          streaming: false,
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(gallery.media.map((item) => [item.name, item.timestampIso])).toEqual([
+      ["run2-latest.png", "2026-12-15T10:05:00.000Z"],
+      ["from-run-completed.png", "2026-12-10T09:01:00.000Z"],
+      ["from-msg-created.png", "2026-12-10T08:59:00.000Z"],
+      ["from-thread-created.png", "2026-12-01T08:00:00.000Z"],
+    ]);
+  });
+
+  it("moves re-referenced media, docs, and links to the newer turn position even when timestamps tie", () => {
+    const sameIso = "2026-12-20T10:00:00.000Z";
+    const projection = makeProjection({
+      turnItems: [
+        {
+          ...makeBaseItem("turn-1", 1, sameIso),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-reref-1"),
+          inputIntent: "turn_start",
+          text: [
+            "![a](./a.png) ![b](./b.png)",
+            "[docA](docs/a.md) [docB](docs/b.md)",
+            "https://example.com/a https://example.com/b",
+          ].join("\n"),
+          attachments: [],
+        },
+        {
+          ...makeBaseItem("turn-2", 2, sameIso),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-reref-2"),
+          text: ["![c](./c.png)", "[docC](docs/c.md)", "https://example.com/c"].join("\n"),
+          streaming: false,
+        },
+        {
+          ...makeBaseItem("turn-3", 3, sameIso),
+          type: "assistant_message",
+          phase: "commentary",
+          messageId: MessageId.make("m-reref-3"),
+          text: [
+            "Re-referencing ![a](./a.png) alongside ![d](./d.png) and ![a again](./a.png)",
+            "[docA](docs/a.md) [docD](docs/d.md)",
+            "https://example.com/a https://example.com/d",
+          ].join("\n"),
+          streaming: false,
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(gallery.media.map((item) => item.name)).toEqual(["a.png", "d.png", "c.png", "b.png"]);
+    expect(gallery.media[0]).toMatchObject({
+      name: "a.png",
+      primarySource: "user",
+      sources: ["user", "intermediate"],
+    });
+
+    expect(gallery.docs.map((item) => item.name)).toEqual(["a.md", "d.md", "c.md", "b.md"]);
+    expect(gallery.docs[0]).toMatchObject({
+      name: "a.md",
+      primarySource: "user",
+      sources: ["user", "intermediate"],
+    });
+
+    expect(gallery.links.map((item) => item.url)).toEqual([
+      "https://example.com/a",
+      "https://example.com/d",
+      "https://example.com/c",
+      "https://example.com/b",
+    ]);
+    expect(gallery.links[0]).toMatchObject({
+      url: "https://example.com/a",
+      primarySource: "user",
+      sources: ["user", "intermediate"],
+    });
+  });
+
+  it("sorts out-of-order visibleTurnItems by row.position before assigning timeline slots", () => {
+    const sameIso = "2026-12-20T10:00:00.000Z";
+    const first: OrchestrationV2TurnItem = {
+      ...makeBaseItem("pos-0", 1, sameIso),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "mobile",
+      messageId: MessageId.make("m-pos-0"),
+      inputIntent: "turn_start",
+      text: "![p0](./pos-0.png)",
+      attachments: [],
+    };
+    const second: OrchestrationV2TurnItem = {
+      ...makeBaseItem("pos-1", 2, sameIso),
+      type: "assistant_message",
+      phase: "final_answer",
+      messageId: MessageId.make("m-pos-1"),
+      text: "![p1](./pos-1.png)",
+      streaming: false,
+    };
+    const third: OrchestrationV2TurnItem = {
+      ...makeBaseItem("pos-2", 3, sameIso),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "mobile",
+      messageId: MessageId.make("m-pos-2"),
+      inputIntent: "turn_start",
+      text: "![p2](./pos-2.png)",
+      attachments: [],
+    };
+
+    const projection = makeProjection({
+      turnItems: [third, first, second],
+      visibleTurnItems: [
+        {
+          position: 2,
+          visibility: "local",
+          sourceThreadId: THREAD_ID,
+          sourceItemId: third.id,
+          item: third,
+        },
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: THREAD_ID,
+          sourceItemId: first.id,
+          item: first,
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: THREAD_ID,
+          sourceItemId: second.id,
+          item: second,
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(gallery.media.map((item) => item.name)).toEqual(["pos-2.png", "pos-1.png", "pos-0.png"]);
+  });
+
+  it("keeps timestamp-less tool and file_change items below later final_answer items in the same run", () => {
+    const run1 = RunId.make("run-null-tool");
+    const projection = makeProjection({
+      runs: [
+        makeRun(run1, 1, {
+          requestedAt: "2026-12-20T10:00:00.000Z",
+          startedAt: "2026-12-20T10:00:05.000Z",
+          completedAt: "2026-12-20T10:05:00.000Z",
+        }),
+      ],
+      turnItems: [
+        {
+          ...makeBaseItem("u-null-tool", 1, "2026-12-20T10:00:00.000Z", run1),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-u-null-tool"),
+          inputIntent: "turn_start",
+          text: "Check ![user](./user.png) and [user.md](docs/user.md)",
+          attachments: [],
+        },
+        {
+          ...makeBaseItem("tool-null-ts", 2, "2026-12-20T10:05:00.000Z", run1),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: dt("2026-12-20T10:05:00.000Z"),
+          type: "dynamic_tool",
+          toolName: "view_image",
+          viewedImagePath: "/repo/tool.png",
+          input: { filePath: "docs/tool.md" },
+        },
+        {
+          ...makeBaseItem("fc-null-ts", 3, "2026-12-20T10:05:00.000Z", run1),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: dt("2026-12-20T10:05:00.000Z"),
+          type: "file_change",
+          fileName: "/repo/change.png",
+          changes: [
+            { operation: "create", path: "/repo/change.png" },
+            { operation: "edit", path: "/repo/docs/change.md" },
+          ],
+        },
+        {
+          ...makeBaseItem("final-before-run-end", 4, "2026-12-20T10:04:00.000Z", run1),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-final-before-run-end"),
+          text: "Result ![final](./final.png) and [final.md](docs/final.md)",
+          streaming: false,
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(gallery.media.map((item) => item.name)).toEqual([
+      "final.png",
+      "change.png",
+      "tool.png",
+      "user.png",
+    ]);
+    expect(gallery.docs.map((item) => item.name)).toEqual([
+      "final.md",
+      "change.md",
+      "tool.md",
+      "user.md",
+    ]);
+
+    const nowMs = Date.parse("2026-12-20T12:00:00.000Z");
+    const groupedMedia = groupThreadGalleryItemsByTime(gallery.media, { nowMs, locale: "en-US" });
+    expect(groupedMedia).toHaveLength(1);
+    expect(groupedMedia[0]?.items.map((item) => item.name)).toEqual([
+      "final.png",
+      "change.png",
+      "tool.png",
+      "user.png",
+    ]);
+
+    const groupedDocs = groupThreadGalleryItemsByTime(gallery.docs, { nowMs, locale: "en-US" });
+    expect(groupedDocs).toHaveLength(1);
+    expect(groupedDocs[0]?.items.map((item) => item.name)).toEqual([
+      "final.md",
+      "change.md",
+      "tool.md",
+      "user.md",
+    ]);
+  });
+
+  it("assigns monotonic timestamps to consecutive timestamp-less items in an imported run and clamps late earlier items", () => {
+    const importedRun = RunId.make("run-imported");
+    const lateToolRun = RunId.make("run-late-tool");
+    const projection = makeProjection({
+      runs: [
+        makeRun(importedRun, 1, {
+          requestedAt: "2026-12-20T09:00:00.000Z",
+          startedAt: null,
+          completedAt: "2026-12-20T09:05:00.000Z",
+        }),
+        makeRun(lateToolRun, 2, {
+          requestedAt: "2026-12-20T10:00:00.000Z",
+          startedAt: "2026-12-20T10:00:05.000Z",
+          completedAt: "2026-12-20T10:06:00.000Z",
+        }),
+      ],
+      turnItems: [
+        {
+          ...makeBaseItem("imp-u", 1, "2026-12-20T09:00:00.000Z", importedRun),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: dt("2026-12-20T11:00:00.000Z"),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: MessageId.make("m-imp-u"),
+          inputIntent: "turn_start",
+          text: "![1](./imp-1-user.png)",
+          attachments: [],
+        },
+        {
+          ...makeBaseItem("imp-t1", 2, "2026-12-20T11:00:00.000Z", importedRun),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: dt("2026-12-20T11:00:00.000Z"),
+          type: "dynamic_tool",
+          toolName: "view_image",
+          viewedImagePath: "/repo/imp-2-tool.png",
+          input: {},
+        },
+        {
+          ...makeBaseItem("imp-t2", 3, "2026-12-20T11:00:00.000Z", importedRun),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: dt("2026-12-20T11:00:00.000Z"),
+          type: "file_change",
+          fileName: "/repo/imp-3-change.png",
+          operation: "create",
+        },
+        {
+          ...makeBaseItem("imp-a", 4, "2026-12-20T11:00:00.000Z", importedRun),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: dt("2026-12-20T11:00:00.000Z"),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-imp-a"),
+          text: "![4](./imp-4-final.png)",
+          streaming: false,
+        },
+        {
+          ...makeBaseItem("late-t", 5, "2026-12-20T10:06:00.000Z", lateToolRun),
+          startedAt: dt("2026-12-20T10:01:00.000Z"),
+          completedAt: dt("2026-12-20T10:06:00.000Z"),
+          type: "dynamic_tool",
+          toolName: "view_image",
+          viewedImagePath: "/repo/late-5-cancelled.png",
+          input: {},
+        },
+        {
+          ...makeBaseItem("late-a", 6, "2026-12-20T10:04:00.000Z", lateToolRun),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-late-a"),
+          text: "![6](./late-6-final.png)",
+          streaming: false,
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    const expectedOrder = [
+      "late-6-final.png",
+      "late-5-cancelled.png",
+      "imp-4-final.png",
+      "imp-3-change.png",
+      "imp-2-tool.png",
+      "imp-1-user.png",
+    ];
+    expect(gallery.media.map((item) => item.name)).toEqual(expectedOrder);
+
+    for (let idx = 1; idx < gallery.media.length; idx += 1) {
+      expect(gallery.media[idx - 1]!.timestampMs).toBeGreaterThanOrEqual(
+        gallery.media[idx]!.timestampMs,
+      );
+    }
+
+    const grouped = groupThreadGalleryItemsByTime(gallery.media, {
+      nowMs: Date.parse("2026-12-20T12:00:00.000Z"),
+      locale: "en-US",
+    });
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0]?.items.map((item) => item.name)).toEqual(expectedOrder);
+  });
+
+  it("aligns messageId and turnItemId with the latest mention when re-referenced by a lower-priority source", () => {
+    const olderUserMsgId = MessageId.make("m-older-user");
+    const newerFinalMsgId = MessageId.make("m-newer-final");
+    const newerCommentaryMsgId = MessageId.make("m-newer-commentary");
+
+    const projection = makeProjection({
+      turnItems: [
+        {
+          ...makeBaseItem("item-older-user", 1, "2026-12-10T10:00:00.000Z"),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: olderUserMsgId,
+          inputIntent: "turn_start",
+          text: "See ![hero](./hero.png), [spec](docs/spec.md), and https://example.com/ref",
+          attachments: [],
+        },
+        {
+          ...makeBaseItem("item-newer-final", 2, "2026-12-20T10:00:00.000Z"),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: newerFinalMsgId,
+          text: "Updated ![hero](./hero.png) and [spec](docs/spec.md)",
+          streaming: false,
+        },
+        {
+          ...makeBaseItem("item-newer-commentary", 3, "2026-12-20T10:05:00.000Z"),
+          type: "assistant_message",
+          phase: "commentary",
+          messageId: newerCommentaryMsgId,
+          text: "Re-checking https://example.com/ref",
+          streaming: false,
+        },
+        {
+          ...makeBaseItem("item-newer-tool", 4, "2026-12-20T10:10:00.000Z"),
+          type: "dynamic_tool",
+          toolName: "view_image",
+          viewedImagePath: "/repo/hero.png",
+          input: {},
+        },
+      ],
+    });
+
+    const gallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    expect(gallery.docs[0]).toMatchObject({
+      name: "spec.md",
+      primarySource: "user",
+      sources: ["user", "final"],
+      timestampIso: "2026-12-20T10:00:00.000Z",
+      messageId: newerFinalMsgId,
+      turnItemId: TurnItemId.make("item-newer-final"),
+    });
+
+    expect(gallery.links[0]).toMatchObject({
+      url: "https://example.com/ref",
+      primarySource: "user",
+      sources: ["user", "intermediate"],
+      timestampIso: "2026-12-20T10:05:00.000Z",
+      messageId: newerCommentaryMsgId,
+      turnItemId: TurnItemId.make("item-newer-commentary"),
+    });
+
+    expect(gallery.media[0]).toMatchObject({
+      name: "hero.png",
+      primarySource: "user",
+      sources: ["user", "final", "intermediate"],
+      timestampIso: "2026-12-20T10:10:00.000Z",
+      messageId: newerFinalMsgId,
+      turnItemId: TurnItemId.make("item-newer-tool"),
+    });
   });
 });
 
