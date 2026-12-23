@@ -155,6 +155,7 @@ import {
   contextCompactionTokenCounts,
   resolveViewedImageAsset,
   viewedImageMarkdownSource,
+  workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   renderCodexInlineDirectivesAsMarkdown,
@@ -207,7 +208,11 @@ import {
 import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
-import { assetImageSource } from "../../lib/assetImageSource";
+import {
+  assetImageCacheKey,
+  buildProxyImageSource,
+  CHAT_IMAGE_PROXY_WIDTH,
+} from "../../lib/assetImageSource";
 import {
   filePreviewGallery,
   filePreviewSourceIdentifier,
@@ -376,7 +381,7 @@ import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
-import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
+import { assetEnvironment, useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
@@ -484,6 +489,104 @@ const TURN_FOLD_HEIGHT = 42;
 const REFLOW_ANCHOR_TTL_MS = 1_000;
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
+const VIEWED_IMAGES_PER_ROW = 2;
+const AUTO_PREFETCH_IMAGE_THRESHOLD = 12;
+const MARKDOWN_IMAGE_EMBED_PATTERN = /!\[[^\]]*\]\(|<img\b/gi;
+
+function countMarkdownImagesUpTo(text: string, remaining: number): number {
+  if (
+    remaining <= 0 ||
+    (!text.includes("![") && !text.includes("<img") && !text.includes("<IMG"))
+  ) {
+    return 0;
+  }
+  MARKDOWN_IMAGE_EMBED_PATTERN.lastIndex = 0;
+  let count = 0;
+  while (MARKDOWN_IMAGE_EMBED_PATTERN.exec(text) !== null) {
+    count += 1;
+    if (count >= remaining) break;
+  }
+  return count;
+}
+
+/** Splits large `viewed-images` blocks into 2-image rows so LegendList virtualizes them. */
+export function chunkViewedImagesFeedRows(
+  feed: ReadonlyArray<ThreadFeedRow>,
+  cache?: WeakMap<ThreadFeedRow, ReadonlyArray<ThreadFeedRow>>,
+): ReadonlyArray<ThreadFeedRow> {
+  let needsChunking = false;
+  for (const entry of feed) {
+    if (entry.type === "viewed-images" && entry.images.length > VIEWED_IMAGES_PER_ROW) {
+      needsChunking = true;
+      break;
+    }
+  }
+  if (!needsChunking) return feed;
+  const result: ThreadFeedRow[] = [];
+  for (const entry of feed) {
+    if (entry.type !== "viewed-images" || entry.images.length <= VIEWED_IMAGES_PER_ROW) {
+      result.push(entry);
+      continue;
+    }
+    let chunks = cache?.get(entry);
+    if (chunks === undefined) {
+      const built: ThreadFeedRow[] = [];
+      for (
+        let offset = 0, rowIndex = 0;
+        offset < entry.images.length;
+        offset += VIEWED_IMAGES_PER_ROW, rowIndex += 1
+      ) {
+        const { historyEndOrdinal, ...rest } = entry;
+        built.push({
+          ...rest,
+          ...(rowIndex === 0 && historyEndOrdinal !== undefined ? { historyEndOrdinal } : {}),
+          id: `${entry.id}:row:${rowIndex}`,
+          images: entry.images.slice(offset, offset + VIEWED_IMAGES_PER_ROW),
+        });
+      }
+      chunks = built;
+      cache?.set(entry, chunks);
+    }
+    for (const chunk of chunks) result.push(chunk);
+  }
+  return result;
+}
+
+export function hasHeavyLoadedFeedImages(
+  feed: ReadonlyArray<ThreadFeedRow>,
+  threshold = AUTO_PREFETCH_IMAGE_THRESHOLD,
+): boolean {
+  let count = 0;
+  for (const entry of feed) {
+    if (entry.type === "viewed-images") {
+      count += entry.images.length;
+    } else if (entry.type === "message") {
+      for (const attachment of entry.message.attachments) {
+        if (isImageAttachment(attachment)) count += 1;
+      }
+      if (entry.pendingMessage) {
+        for (const attachment of entry.pendingMessage.attachments) {
+          if (isImageAttachment(attachment)) count += 1;
+        }
+      }
+      const mediaSizesCount = entry.message.mediaSizes
+        ? Object.keys(entry.message.mediaSizes).length
+        : 0;
+      const remaining = threshold - count;
+      if (remaining > 0) {
+        count += Math.max(mediaSizesCount, countMarkdownImagesUpTo(entry.message.text, remaining));
+      }
+    } else if (entry.type === "sent-message") {
+      count += countMarkdownImagesUpTo(entry.text, threshold - count);
+    } else if (entry.type === "activity-group") {
+      for (const activity of entry.activities) {
+        if (workEntryViewedImagePath(activity.workEntry) !== undefined) count += 1;
+      }
+    }
+    if (count >= threshold) return true;
+  }
+  return false;
+}
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
 const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
 // Virtualization remounts old rows; only newly created content should replay an entrance.
@@ -796,6 +899,8 @@ function AssistantShareButton(props: {
 
 function MessageImage(props: {
   readonly source: ComponentPropsWithRef<typeof ExpoImage>["source"];
+  readonly recyclingKey?: string | undefined;
+  readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
   readonly className: string;
   readonly maxWidth?: number;
   readonly height?: number;
@@ -810,6 +915,7 @@ function MessageImage(props: {
   // Until it loads, assume a handed-off image is a photo larger than the bubble's caps.
   const size =
     loadedSize ??
+    props.knownSize ??
     (props.handoff ? { width: props.handoff.aspectRatio * 4096, height: 4096 } : null);
   const contentFit = props.maxWidth === undefined ? "cover" : "contain";
   const displaySize =
@@ -820,6 +926,15 @@ function MessageImage(props: {
           availableWidth: props.maxWidth,
         })
       : null;
+  const sourceRecyclingKey =
+    props.recyclingKey ??
+    (props.source && typeof props.source === "object" && !Array.isArray(props.source)
+      ? "cacheKey" in props.source && typeof props.source.cacheKey === "string"
+        ? props.source.cacheKey
+        : "uri" in props.source && typeof props.source.uri === "string"
+          ? props.source.uri
+          : undefined
+      : undefined);
   return (
     <ZoomableImagePressable
       accessibilityRole="imagebutton"
@@ -840,13 +955,16 @@ function MessageImage(props: {
     >
       <ExpoImage
         source={props.source}
+        recyclingKey={sourceRecyclingKey}
         cachePolicy="memory-disk"
+        allowDownscaling
+        enforceEarlyResizing
         style={{ width: "100%", height: "100%" }}
         contentFit={contentFit}
         placeholder={props.handoff ? { uri: props.handoff.uri } : undefined}
         placeholderContentFit={contentFit}
         onLoad={(event) => {
-          if (props.maxWidth !== undefined) setSize(event.source);
+          if (props.maxWidth !== undefined) setSize((current) => current ?? event.source);
           props.onLoad?.(event.source);
         }}
         onError={props.onError}
@@ -871,30 +989,58 @@ function MessageAttachmentImage(props: {
   const previewSource = remoteAttachmentImageSource(props.environmentId, props.attachmentId, props);
   const { resource } = previewSource;
   const sourceIdentifier = filePreviewSourceIdentifier(previewSource);
-  const uri = useAssetUrl(props.environmentId, resource);
+  const assetUrl = useImageAssetUrlState(props.environmentId, resource);
+  const uri = assetUrl._tag === "Success" ? assetUrl.url : null;
+  const knownSize = assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined;
+  const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
   const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, resource);
   const retriedImage = useRef(false);
   const { handoff } = props;
+  const cacheKey =
+    uri !== null ? assetImageCacheKey(props.environmentId, resource, fileRevision) : undefined;
   const source =
     uri !== null
-      ? assetImageSource(props.environmentId, resource, uri)
+      ? buildProxyImageSource({
+          uri,
+          cacheKey,
+          maxWidth: CHAT_IMAGE_PROXY_WIDTH,
+          mimeType: props.mimeType,
+          fileName: props.name,
+        })
       : handoff !== undefined
         ? { uri: handoff.uri }
         : null;
+  const recyclingKey =
+    source !== null
+      ? "cacheKey" in source && source.cacheKey !== undefined
+        ? source.cacheKey
+        : source.uri
+      : undefined;
 
   if (source === null) {
+    const placeholderSize =
+      props.maxWidth !== undefined && knownSize !== undefined
+        ? resolveMarkdownImageDisplaySize({
+            sourceWidth: knownSize.width,
+            sourceHeight: knownSize.height,
+            availableWidth: props.maxWidth,
+          })
+        : null;
     return (
       <View
         className={`${props.className} items-center justify-center`}
         style={
           props.maxWidth !== undefined
-            ? { width: Math.min(props.maxWidth, MARKDOWN_IMAGE_MAX_WIDTH), aspectRatio: 1.3 }
+            ? (placeholderSize ?? {
+                width: Math.min(props.maxWidth, MARKDOWN_IMAGE_MAX_WIDTH),
+                aspectRatio: 1.3,
+              })
             : props.height !== undefined
               ? { height: props.height }
               : undefined
         }
       >
-        <AppActivityIndicator />
+        <SymbolView name="photo" size={20} tintColorClassName="accent-icon-muted" />
       </View>
     );
   }
@@ -904,6 +1050,8 @@ function MessageAttachmentImage(props: {
       <MessageImage
         key={props.attachmentId}
         source={source}
+        recyclingKey={recyclingKey}
+        knownSize={knownSize}
         className={props.className}
         maxWidth={props.maxWidth}
         height={props.height}
@@ -2619,24 +2767,26 @@ function renderFeedEntry(
   if (entry.type === "viewed-images") {
     const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
     return (
-      <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
-        {entry.images.map(({ path, pending }) => (
-          <View key={path} style={{ width: thumbnailWidth }}>
-            {pending ? (
-              // The running Read may not have written the file yet, so hold its frame unrequested.
-              <ThreadMarkdownImageView
-                uri={null}
-                sourceKey={path}
-                unavailable={false}
-                alt={null}
-                onPressPreview={props.onPressPreview}
-              />
-            ) : (
-              props.renderViewedImage({ href: path, alt: null, title: null })
-            )}
-          </View>
-        ))}
-      </View>
+      <MarkdownImageAvailableWidthContext value={thumbnailWidth}>
+        <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
+          {entry.images.map(({ path, pending }) => (
+            <View key={path} style={{ width: thumbnailWidth }}>
+              {pending ? (
+                // The running Read may not have written the file yet, so hold its frame unrequested.
+                <ThreadMarkdownImageView
+                  uri={null}
+                  sourceKey={path}
+                  unavailable={false}
+                  alt={null}
+                  onPressPreview={props.onPressPreview}
+                />
+              ) : (
+                props.renderViewedImage({ href: path, alt: null, title: null })
+              )}
+            </View>
+          ))}
+        </View>
+      </MarkdownImageAvailableWidthContext>
     );
   }
 
@@ -4165,7 +4315,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       cached !== null &&
       cached.projection === projection &&
       cached.feed === feedKey &&
-      cached.queuedMessages === props.queuedMessages &&
+      (cached.queuedMessages === props.queuedMessages ||
+        (cached.queuedMessages.length === 0 && props.queuedMessages.length === 0)) &&
       cached.environmentId === props.environmentId &&
       cached.threadId === props.threadId &&
       cached.workspaceRoot === props.workspaceRoot
@@ -4828,16 +4979,26 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
+  const [viewedImagesChunkCache] = useState(
+    () => new WeakMap<ThreadFeedRow, ReadonlyArray<ThreadFeedRow>>(),
+  );
   const { presentation: basePresentedFeed, failedRunIds } = useThreadFeedPresentation(
     props,
     expandedTurnIds,
     expandedWorkGroups,
     revealedMessageId,
   );
-  const presentedFeed = appendGuestPendingMessages(
-    appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
-    guestShare,
-    m,
+  const presentedFeed = chunkViewedImagesFeedRows(
+    appendGuestPendingMessages(
+      appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
+      guestShare,
+      m,
+    ),
+    viewedImagesChunkCache,
+  );
+  const skipAutoPrefetchForHeavyImages = useMemo(
+    () => hasHeavyLoadedFeedImages(basePresentedFeed),
+    [basePresentedFeed],
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
@@ -4940,6 +5101,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       ready &&
       !jumpsToOpenAnchor &&
       !jumpToMessageId &&
+      !skipAutoPrefetchForHeavyImages &&
       historyControls?.hasMoreHistory &&
       !historyControls.loading &&
       historyControls.error === null &&

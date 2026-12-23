@@ -10,10 +10,13 @@ type Transform = [{ translateX: number }, { translateY: number }, { scale: numbe
 const harness = vi.hoisted(() => ({
   failImage: () => {},
   loadImage: (_event: { source: { width: number; height: number } }) => {},
+  imageProps: {} as Record<string, unknown>,
   Passthrough: ({ children }: { children?: unknown }) => children,
   pressable: {} as HandlerProps,
   pressablesByLabel: {} as Record<string, HandlerProps>,
   gestures: {} as Record<string, GestureHandlers>,
+  gestureBuildCounts: { pinch: 0, pan: 0 },
+  sharedValueCount: 0,
   contentStyle: () => ({}) as { transform?: Transform },
   presentationSources: [] as string[],
 }));
@@ -36,7 +39,8 @@ vi.mock("react-native", () => {
 });
 vi.mock("react-native-gesture-handler", () => {
   // Records each gesture's callbacks so a test can drive the worklets with native-shaped events.
-  const builder = (kind: string) => () => {
+  const builder = (kind: "pinch" | "pan") => () => {
+    harness.gestureBuildCounts[kind] += 1;
     const handlers: GestureHandlers = {};
     harness.gestures[kind] = handlers;
     const gesture: object = new Proxy(
@@ -67,6 +71,7 @@ vi.mock("react-native-reanimated", async () => {
     },
     useSharedValue: <T,>(initial: T) =>
       useState(() => {
+        harness.sharedValueCount += 1;
         let value = initial;
         return { get: () => value, set: (next: T) => void (value = next) };
       })[0],
@@ -76,7 +81,9 @@ vi.mock("expo-image", () => ({
   Image: (props: {
     onError: () => void;
     onLoad: (event: { source: { width: number; height: number } }) => void;
+    [key: string]: unknown;
   }) => {
+    harness.imageProps = props;
     harness.failImage = props.onError;
     harness.loadImage = props.onLoad;
     return <img alt="" />;
@@ -84,7 +91,6 @@ vi.mock("expo-image", () => ({
 }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
-vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
@@ -96,12 +102,15 @@ vi.mock("../../components/ui/NativePresentation", () => ({
   },
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
-vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
+vi.mock("../../state/assets", () => ({
+  useImageAssetUrlState: vi.fn(),
+  refreshAssetUrl: vi.fn(),
+}));
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
-import { useImageAssetUrlState } from "../../state/assets";
+import { refreshAssetUrl, useImageAssetUrlState } from "../../state/assets";
 import {
   MarkdownImageAvailableWidthContext,
   ThreadMarkdownImage,
@@ -181,6 +190,12 @@ const pinch = (phase: "onStart" | "onUpdate", focalX: number, focalY: number, sc
 const endPinch = () => act(async () => harness.gestures.pinch!.onFinalize!({}));
 const layout = (width: number, height: number) =>
   act(async () => harness.pressable.onLayout?.({ nativeEvent: { layout: { width, height } } }));
+const touchFingers = (fingers: number) =>
+  act(async () =>
+    harness.pressable.onTouchStart?.({
+      nativeEvent: { touches: Array.from({ length: fingers }, () => ({})) },
+    }),
+  );
 const markdownImage = (sourceKey: string, onPressPreview: () => void = () => {}) => (
   <MarkdownImageAvailableWidthContext value={345}>
     <ThreadMarkdownImageView
@@ -243,6 +258,8 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
     await act(async () => root.render(markdownImage("a")));
     // The frame center is (172.5, 101); the pinch is off center.
     await layout(345, 202);
+    // Multi-touch upgrades the lazy pressable into the gesture-driven zoomable view, keeping layout size.
+    await touchFingers(2);
     await pinch("onStart", 300, 150, 1);
     await pinch("onUpdate", 300, 150, 2);
     expect(zoom()).toEqual({ scale: 2, x: -127.5, y: -49 });
@@ -290,11 +307,13 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
     await pinch("onUpdate", 300, 150, 2);
     await endPinch();
     await act(async () => root.render(markdownImage("b")));
+    await touchFingers(2);
     expect(zoom()).toEqual({ scale: 1, x: 0, y: 0 });
 
     for (const panFirst of [true, false]) {
       await act(async () => root.render(markdownImage(`handoff-${panFirst}`)));
       await layout(300, 200);
+      await touchFingers(2);
       await pinch("onStart", 150, 100, 1);
       await pinch("onUpdate", 150, 100, 2);
       await endPinch();
@@ -309,6 +328,149 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
       await act(async () => harness.gestures.pan!.onUpdate!({ translationX: 20, translationY: 0 }));
       expect(zoom()).toEqual({ scale: 3, x: 10, y: 0 });
     }
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("keeps iOS inline pinch zoom active on the first pinch with compact shared value state", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.gestureBuildCounts = { pinch: 0, pan: 0 };
+  harness.sharedValueCount = 0;
+  const root = createRoot(document.createElement("div"));
+  const onPressPreview = vi.fn();
+  try {
+    await act(async () => root.render(markdownImage("compact-pinch", onPressPreview)));
+    expect(harness.gestureBuildCounts).toEqual({ pinch: 1, pan: 1 });
+    expect(harness.sharedValueCount).toBe(2);
+
+    // Single-finger tap opens fullscreen normally.
+    await touchFingers(1);
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: { identifier: 1 } }));
+    expect(onPressPreview).toHaveBeenCalledOnce();
+
+    // First pinch works immediately without needing a second touch.
+    await layout(300, 200);
+    await pinch("onStart", 150, 100, 1);
+    await pinch("onUpdate", 150, 100, 2);
+    expect(zoom()).toEqual({ scale: 2, x: 0, y: 0 });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("proxies inline thumbnails with enforceEarlyResizing and recyclingKey while tapping opens the unproxied full-res URI", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  const onPressPreview = vi.fn();
+  const originalUri = "https://example.test/api/assets/tok-123";
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={345}>
+          <ThreadMarkdownImageView
+            uri={originalUri}
+            cacheKey="t3-file:abc"
+            sourceKey="workspace:render.png"
+            unavailable={false}
+            alt="Generated render"
+            fileName="render.png"
+            onPressPreview={onPressPreview}
+          />
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    expect(harness.imageProps.source).toEqual({
+      uri: "https://example.test/api/assets/tok-123?proxy=1&w=720",
+      cacheKey: "t3-file:abc:proxy:720",
+    });
+    expect(harness.imageProps.recyclingKey).toBe("t3-file:abc:proxy:720");
+    expect(harness.imageProps.enforceEarlyResizing).toBe(true);
+    expect(harness.imageProps.allowDownscaling).toBe(true);
+
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(onPressPreview).toHaveBeenCalledWith(expect.objectContaining({ uri: originalUri }));
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("refreshes an expired asset URL at most once on error without looping", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(useImageAssetUrlState).mockReturnValue({
+    _tag: "Success",
+    url: "https://example.test/api/assets/expired-tok",
+    expiresAt: Date.now() + 60_000,
+    fileRevision: "rev-1",
+  });
+  vi.mocked(refreshAssetUrl).mockReset();
+  vi.mocked(refreshAssetUrl).mockResolvedValue("https://example.test/api/assets/fresh-tok");
+
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={345}>
+          <ThreadMarkdownImage
+            environmentId={"env" as EnvironmentId}
+            resource={{ _tag: "media-file", threadId: "thread" as ThreadId, path: "render.png" }}
+            alt={null}
+            onPressPreview={() => {}}
+          />
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    expect(harness.imageProps.source).toEqual(
+      expect.objectContaining({
+        uri: "https://example.test/api/assets/expired-tok?proxy=1&w=720",
+      }),
+    );
+
+    // First failure triggers one refresh and switches the image to the fresh URL.
+    await act(async () => {
+      harness.failImage();
+      await Promise.resolve();
+    });
+    expect(refreshAssetUrl).toHaveBeenCalledTimes(1);
+    expect(container.textContent).not.toContain("Image unavailable");
+    expect(harness.imageProps.source).toEqual(
+      expect.objectContaining({
+        uri: "https://example.test/api/assets/fresh-tok?proxy=1&w=720",
+      }),
+    );
+
+    // If the refreshed URL also fails, stop immediately without refreshing again.
+    await act(async () => {
+      harness.failImage();
+      await Promise.resolve();
+    });
+    expect(refreshAssetUrl).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("Image unavailable");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("renders a static placeholder text while waiting for an asset URI", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={345}>
+          <ThreadMarkdownImageView
+            uri={null}
+            sourceKey="pending:1"
+            unavailable={false}
+            alt={null}
+            onPressPreview={() => {}}
+          />
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    expect(container.textContent).toContain("Loading image…");
   } finally {
     await act(async () => root.unmount());
   }

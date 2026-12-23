@@ -1316,12 +1316,106 @@ export function sortThreadGalleryChronologically<T extends ThreadGalleryItemBase
   });
 }
 
+const MAX_GALLERY_CACHE_ENTRIES = 4;
+
+interface ProjectionGalleryCacheKey {
+  readonly runs: OrchestrationV2ThreadProjection["runs"];
+  readonly runsLength: number;
+  readonly turnItems: OrchestrationV2ThreadProjection["turnItems"];
+  readonly turnItemsLength: number;
+  readonly visibleTurnItems: OrchestrationV2ThreadProjection["visibleTurnItems"];
+  readonly visibleTurnItemsLength: number;
+  readonly messages: OrchestrationV2ThreadProjection["messages"];
+  readonly messagesLength: number;
+  readonly threadCreatedAt: OrchestrationV2ThreadProjection["thread"]["createdAt"];
+  readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly workspaceRoot: string | null;
+}
+
+function makeProjectionGalleryCacheKey(input: {
+  readonly projection: OrchestrationV2ThreadProjection;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly workspaceRoot: string | null | undefined;
+}): ProjectionGalleryCacheKey {
+  const { projection } = input;
+  return {
+    runs: projection.runs,
+    runsLength: projection.runs.length,
+    turnItems: projection.turnItems,
+    turnItemsLength: projection.turnItems.length,
+    visibleTurnItems: projection.visibleTurnItems,
+    visibleTurnItemsLength: projection.visibleTurnItems.length,
+    messages: projection.messages,
+    messagesLength: projection.messages.length,
+    threadCreatedAt: projection.thread.createdAt,
+    updatedAt: projection.updatedAt,
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    workspaceRoot: input.workspaceRoot ?? null,
+  };
+}
+
+function matchesProjectionGalleryCacheKey(
+  cached: ProjectionGalleryCacheKey,
+  next: ProjectionGalleryCacheKey,
+): boolean {
+  return (
+    cached.runs === next.runs &&
+    cached.runsLength === next.runsLength &&
+    cached.turnItems === next.turnItems &&
+    cached.turnItemsLength === next.turnItemsLength &&
+    cached.visibleTurnItems === next.visibleTurnItems &&
+    cached.visibleTurnItemsLength === next.visibleTurnItemsLength &&
+    cached.messages === next.messages &&
+    cached.messagesLength === next.messagesLength &&
+    cached.threadCreatedAt === next.threadCreatedAt &&
+    cached.updatedAt === next.updatedAt &&
+    cached.environmentId === next.environmentId &&
+    cached.threadId === next.threadId &&
+    cached.workspaceRoot === next.workspaceRoot
+  );
+}
+
+function createProjectionLruCache<Value>() {
+  const entries: Array<{ readonly key: ProjectionGalleryCacheKey; readonly value: Value }> = [];
+  return {
+    get(key: ProjectionGalleryCacheKey): Value | undefined {
+      const index = entries.findIndex((entry) => matchesProjectionGalleryCacheKey(entry.key, key));
+      if (index === -1) return undefined;
+      const hit = entries[index]!;
+      if (index !== entries.length - 1) {
+        entries.splice(index, 1);
+        entries.push(hit);
+      }
+      return hit.value;
+    },
+    set(key: ProjectionGalleryCacheKey, value: Value): void {
+      const existingIndex = entries.findIndex((entry) =>
+        matchesProjectionGalleryCacheKey(entry.key, key),
+      );
+      if (existingIndex !== -1) entries.splice(existingIndex, 1);
+      entries.push({ key, value });
+      if (entries.length > MAX_GALLERY_CACHE_ENTRIES) entries.shift();
+    },
+  };
+}
+
+const threadGalleryLruCache = createProjectionLruCache<ThreadGalleryCollection>();
+const chronologicalProjectionPreviewsLruCache =
+  createProjectionLruCache<readonly FilePreviewSource[]>();
+
 export function extractThreadGallery(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly workspaceRoot: string | null | undefined;
 }): ThreadGalleryCollection {
+  const cacheKey = makeProjectionGalleryCacheKey(input);
+  const cached = threadGalleryLruCache.get(cacheKey);
+  if (cached !== undefined) return cached;
   const { projection, environmentId, threadId, workspaceRoot } = input;
 
   const mediaMap = new Map<string, IndexedEntry<ThreadGalleryMediaItem>>();
@@ -2444,11 +2538,13 @@ export function extractThreadGallery(input: {
     }
   });
 
-  return {
+  const result: ThreadGalleryCollection = {
     media: sortGalleryEntries(mediaMap.values()),
     docs: sortGalleryEntries(docsMap.values()),
     links: sortGalleryEntries(linksMap.values()),
   };
+  threadGalleryLruCache.set(cacheKey, result);
+  return result;
 }
 
 export interface ThreadGalleryPendingMessageInput {
@@ -2502,6 +2598,49 @@ export function extractThreadChronologicalImagePreviews(input: {
   readonly workspaceRoot: string | null | undefined;
   readonly pendingMessages?: readonly ThreadGalleryPendingMessageInput[];
 }): FilePreviewSource[] {
+  const hasPendingMessages =
+    input.pendingMessages !== undefined && input.pendingMessages.length > 0;
+  let projectionPreviews: readonly FilePreviewSource[] = [];
+
+  if (input.projection != null) {
+    const cacheKey = makeProjectionGalleryCacheKey({
+      projection: input.projection,
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      workspaceRoot: input.workspaceRoot,
+    });
+    const cached = chronologicalProjectionPreviewsLruCache.get(cacheKey);
+    if (cached !== undefined) {
+      projectionPreviews = cached;
+    } else {
+      const seen = new Set<string>();
+      const computed: FilePreviewSource[] = [];
+      const { media } = extractThreadGallery({
+        projection: input.projection,
+        environmentId: input.environmentId,
+        threadId: input.threadId,
+        workspaceRoot: input.workspaceRoot,
+      });
+      const chronologicalImages = sortThreadGalleryChronologically(
+        media.filter((item) => item.mediaKind === "image"),
+      );
+      for (const item of chronologicalImages) {
+        const preview = resolveThreadGalleryImagePreview(item);
+        if (preview === null || preview.kind !== "image") continue;
+        const key = filePreviewKey(preview);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        computed.push(preview);
+      }
+      chronologicalProjectionPreviewsLruCache.set(cacheKey, computed);
+      projectionPreviews = computed;
+    }
+  }
+
+  if (!hasPendingMessages) {
+    return projectionPreviews.slice();
+  }
+
   const seen = new Set<string>();
   const previews: FilePreviewSource[] = [];
   const pushUnique = (item: FilePreviewItem) => {
@@ -2512,20 +2651,8 @@ export function extractThreadChronologicalImagePreviews(input: {
     previews.push(item);
   };
 
-  if (input.projection != null) {
-    const { media } = extractThreadGallery({
-      projection: input.projection,
-      environmentId: input.environmentId,
-      threadId: input.threadId,
-      workspaceRoot: input.workspaceRoot,
-    });
-    const chronologicalImages = sortThreadGalleryChronologically(
-      media.filter((item) => item.mediaKind === "image"),
-    );
-    for (const item of chronologicalImages) {
-      const preview = resolveThreadGalleryImagePreview(item);
-      if (preview !== null) pushUnique(preview);
-    }
+  for (const preview of projectionPreviews) {
+    pushUnique(preview);
   }
 
   if (input.pendingMessages && input.pendingMessages.length > 0) {

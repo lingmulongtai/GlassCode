@@ -5,12 +5,11 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
-import { createContext, useContext, useId, useState, type ReactElement } from "react";
+import { createContext, useContext, useId, useRef, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
 import { parse, SvgAst, type JsxAST } from "react-native-svg";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -18,10 +17,14 @@ import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import { useImageAssetUrlState } from "../../state/assets";
+import { refreshAssetUrl, useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
-import { assetImageCacheKey } from "../../lib/assetImageSource";
+import {
+  assetImageCacheKey,
+  buildProxyImageSource,
+  CHAT_IMAGE_PROXY_WIDTH,
+} from "../../lib/assetImageSource";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
 import {
   decodeDataUriComponent,
@@ -104,7 +107,9 @@ export function ThreadMarkdownImageView(props: {
   readonly alt: string | null;
   readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
   readonly format?: "svg";
+  readonly fileName?: string | undefined;
   readonly actionsSource?: MediaActionsSource;
+  readonly onRefreshUri?: () => Promise<string | null>;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
   const gt = useGT();
@@ -117,8 +122,15 @@ export function ThreadMarkdownImageView(props: {
     measuredWidth > 0 && contextWidth > 0
       ? Math.min(contextWidth, measuredWidth)
       : contextWidth || measuredWidth;
+  const retriedUrisRef = useRef(new Set<string>());
+  const [refreshed, setRefreshed] = useState<{
+    readonly forUri: string;
+    readonly uri: string;
+  } | null>(null);
+  const activeUri =
+    props.uri !== null && refreshed?.forUri === props.uri ? refreshed.uri : props.uri;
   const svg = useAtomValue(
-    props.format === "svg" && props.uri !== null ? svgDocumentAtom(props.uri) : noSvgDocumentAtom,
+    props.format === "svg" && activeUri !== null ? svgDocumentAtom(activeUri) : noSvgDocumentAtom,
   );
   const svgDocument = AsyncResult.isSuccess(svg) ? svg.value : null;
   // Keyed by source so a new source drops the previous image's decoded dimensions.
@@ -126,8 +138,8 @@ export function ThreadMarkdownImageView(props: {
   const decodedSize =
     svgDocument?.size ?? (decoded?.sourceKey === props.sourceKey ? decoded.size : null);
   // A failure belongs to one URI; any URI change, including through null, retries.
-  const [failure, setFailure] = useState({ uri: props.uri, failed: false });
-  if (failure.uri !== props.uri) setFailure({ uri: props.uri, failed: false });
+  const [failure, setFailure] = useState({ uri: activeUri, failed: false });
+  if (failure.uri !== activeUri) setFailure({ uri: activeUri, failed: false });
 
   const sourceSize = decodedSize ?? props.knownSize ?? null;
   const displaySize: MarkdownImageDisplaySize | null =
@@ -140,18 +152,57 @@ export function ThreadMarkdownImageView(props: {
         });
   const failed =
     props.unavailable ||
-    (props.uri !== null && failure.uri === props.uri && failure.failed) ||
+    (activeUri !== null && failure.uri === activeUri && failure.failed) ||
     AsyncResult.isFailure(svg);
   const placeholderWidth: ViewStyle["width"] =
     availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
   const frameStyle: ViewStyle = displaySize ?? { width: placeholderWidth, aspectRatio: 16 / 9 };
+  const proxiedSource =
+    activeUri !== null && props.format !== "svg"
+      ? buildProxyImageSource({
+          uri: activeUri,
+          cacheKey: props.cacheKey,
+          maxWidth: CHAT_IMAGE_PROXY_WIDTH,
+          mimeType: props.actionsSource?.mimeType,
+          fileName: props.fileName ?? props.actionsSource?.name,
+        })
+      : null;
+
+  const handleImageError = () => {
+    if (activeUri === null) return;
+    const baseUri = props.uri;
+    if (
+      props.onRefreshUri !== undefined &&
+      baseUri !== null &&
+      !retriedUrisRef.current.has(baseUri) &&
+      !retriedUrisRef.current.has(activeUri)
+    ) {
+      retriedUrisRef.current.add(baseUri);
+      retriedUrisRef.current.add(activeUri);
+      void props
+        .onRefreshUri()
+        .then((nextUri) => {
+          if (nextUri !== null && nextUri !== activeUri) {
+            retriedUrisRef.current.add(nextUri);
+            setRefreshed({ forUri: baseUri, uri: nextUri });
+          } else {
+            setFailure({ uri: activeUri, failed: true });
+          }
+        })
+        .catch(() => {
+          setFailure({ uri: activeUri, failed: true });
+        });
+      return;
+    }
+    setFailure({ uri: activeUri, failed: true });
+  };
 
   return (
     <View
       onLayout={(event) => setMeasuredWidth(event.nativeEvent.layout.width)}
       style={{ alignSelf: "stretch", gap: 6 }}
     >
-      {props.uri === null || failed ? (
+      {activeUri === null || failed ? (
         <MediaActionsMenu media={mediaActions}>
           <Pressable
             accessibilityRole="imagebutton"
@@ -169,7 +220,9 @@ export function ThreadMarkdownImageView(props: {
                   : gt`Image unavailable`}
               </Text>
             ) : (
-              <AppActivityIndicator />
+              <Text className="text-xs text-foreground-muted">
+                <T>Loading image…</T>
+              </Text>
             )}
           </Pressable>
         </MediaActionsMenu>
@@ -188,7 +241,7 @@ export function ThreadMarkdownImageView(props: {
                   props.onPressPreview(
                     withGallery({
                       kind: "image",
-                      uri: props.uri!,
+                      uri: activeUri,
                       name: props.actionsSource?.name ?? props.alt ?? gt`Image`,
                       sourceIdentifier,
                       actionsSource: props.actionsSource,
@@ -202,8 +255,8 @@ export function ThreadMarkdownImageView(props: {
                   <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
                 ) : (
                   <ThreadMarkdownImageRequest
-                    uri={props.uri}
-                    cacheKey={props.cacheKey}
+                    uri={proxiedSource!.uri}
+                    cacheKey={proxiedSource!.cacheKey}
                     onLoad={(size) =>
                       // Only the first decode counts: later loads report the bitmap
                       // downsampled for the current frame (969 vs 970 wide), so keeping
@@ -214,7 +267,7 @@ export function ThreadMarkdownImageView(props: {
                           : { sourceKey: props.sourceKey, size },
                       )
                     }
-                    onError={() => setFailure({ uri: props.uri, failed: true })}
+                    onError={handleImageError}
                   />
                 )}
               </ZoomableImagePressable>
@@ -257,9 +310,16 @@ function ThreadMarkdownImageRequest(props: {
   return (
     <>
       <Image
-        source={{ uri: props.uri, cacheKey: props.cacheKey }}
+        source={
+          props.cacheKey !== undefined
+            ? { uri: props.uri, cacheKey: props.cacheKey }
+            : { uri: props.uri }
+        }
+        recyclingKey={props.cacheKey ?? props.uri}
         contentFit="contain"
         cachePolicy="memory-disk"
+        allowDownscaling
+        enforceEarlyResizing
         accessible={false}
         onLoad={(event) => {
           setLoaded(true);
@@ -358,7 +418,14 @@ export function ThreadMarkdownImage(props: {
           : undefined
       }
       alt={props.alt}
+      fileName={
+        props.actionsSource?.name ?? ("path" in props.resource ? props.resource.path : undefined)
+      }
       actionsSource={props.actionsSource}
+      onRefreshUri={async () => {
+        const refreshedUrl = await refreshAssetUrl(props.environmentId, props.resource);
+        return refreshedUrl !== null ? refreshedUrl + (props.srcFragment ?? "") : null;
+      }}
       onPressPreview={(source) => {
         const { uri: _uri, ...rest } = source as FilePreviewSource & { uri?: string };
         props.onPressPreview(

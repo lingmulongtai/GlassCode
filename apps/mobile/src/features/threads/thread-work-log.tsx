@@ -77,6 +77,7 @@ import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { toolOutputImageBlocks } from "@t3tools/shared/toolOutput";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
 import {
@@ -149,6 +150,35 @@ import { useMcpServerIcon } from "./McpServerIconsContext";
 
 const SHIMMER_WIDTH = 72;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
+
+function readPositiveDimension(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function toolOutputImageStoredSize(
+  block: unknown,
+): { readonly width: number; readonly height: number } | undefined {
+  if (typeof block !== "object" || block === null) return undefined;
+  const candidate = block as {
+    readonly width?: unknown;
+    readonly height?: unknown;
+    readonly dimensions?: { readonly width?: unknown; readonly height?: unknown } | null;
+  };
+  const directWidth = readPositiveDimension(candidate.width);
+  const directHeight = readPositiveDimension(candidate.height);
+  if (directWidth !== null && directHeight !== null) {
+    return { width: directWidth, height: directHeight };
+  }
+  const nested = candidate.dimensions;
+  if (typeof nested === "object" && nested !== null) {
+    const nestedWidth = readPositiveDimension(nested.width);
+    const nestedHeight = readPositiveDimension(nested.height);
+    if (nestedWidth !== null && nestedHeight !== null) {
+      return { width: nestedWidth, height: nestedHeight };
+    }
+  }
+  return undefined;
+}
 export const THREAD_DISCLOSURE_TRANSITION_MS = 180;
 const WORK_LOG_LAYOUT_TRANSITION = LinearTransition.duration(THREAD_DISCLOSURE_TRANSITION_MS);
 const WORK_LOG_DETAIL_ENTER_TRANSITION = FadeIn.duration(140);
@@ -1367,6 +1397,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         : row.getFullDetail()
       : null;
   const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
+  const outputImageBlocks =
+    outputImages.length > 0 && fetchedItem?.type === "dynamic_tool"
+      ? toolOutputImageBlocks(fetchedItem.output)
+      : [];
   const viewedImagePath = workEntryViewedImagePath(row.workEntry);
   const fetchedOutput =
     !expanded || streamsOutput || reasoning !== null
@@ -1695,6 +1729,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 environmentId={props.environmentId}
                 resource={resource}
                 alt={null}
+                storedSize={toolOutputImageStoredSize(outputImageBlocks[resource.index])}
                 onPressPreview={props.onPressPreview}
               />
             </View>

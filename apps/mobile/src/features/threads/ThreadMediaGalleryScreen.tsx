@@ -15,7 +15,7 @@ import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useGT, useMessages } from "gt-react-native";
-import { memo, use, useEffect, useId, useMemo, useState } from "react";
+import { memo, use, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Linking,
   Modal,
@@ -53,7 +53,11 @@ import {
 } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { assetImageCacheKey } from "../../lib/assetImageSource";
+import {
+  assetImageCacheKey,
+  buildProxyImageSource,
+  GALLERY_TILE_PROXY_WIDTH,
+} from "../../lib/assetImageSource";
 import { useHardwareBack } from "../../lib/backHandler";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -65,7 +69,7 @@ import { useStableCallback } from "../../lib/useStableCallback";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { pulseNativeGlassBackdrop } from "../../native/T3LiquidGlass";
-import { useImageAssetUrlState } from "../../state/assets";
+import { refreshAssetUrl, useImageAssetUrlState } from "../../state/assets";
 import { useProject, useThreadShell } from "../../state/entities";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
@@ -590,12 +594,18 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
     item.imageResource?.environmentId ?? null,
     item.imageResource?.resource ?? null,
   );
-  const uri =
+  const baseUri =
     item.imageResource !== null
       ? assetUrl._tag === "Success"
         ? assetUrl.url
         : item.directUri
       : item.directUri;
+  const retriedUrisRef = useRef(new Set<string>());
+  const [refreshed, setRefreshed] = useState<{
+    readonly forUri: string;
+    readonly uri: string;
+  } | null>(null);
+  const activeUri = baseUri !== null && refreshed?.forUri === baseUri ? refreshed.uri : baseUri;
   const cacheKey =
     item.imageResource !== null && assetUrl._tag === "Success"
       ? assetImageCacheKey(
@@ -607,7 +617,50 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const unavailable =
     (item.imageResource !== null && assetUrl._tag === "Failure" && item.directUri === null) ||
-    (uri !== null && failedUri === uri);
+    (activeUri !== null && failedUri === activeUri);
+  const isSvg =
+    item.mimeType?.toLowerCase() === "image/svg+xml" || /\.svg(?:[?#]|$)/i.test(item.name);
+  const tileSource =
+    activeUri !== null
+      ? isSvg
+        ? cacheKey !== undefined
+          ? { uri: activeUri, cacheKey }
+          : { uri: activeUri }
+        : buildProxyImageSource({
+            uri: activeUri,
+            cacheKey,
+            maxWidth: GALLERY_TILE_PROXY_WIDTH,
+            mimeType: item.mimeType ?? undefined,
+            fileName: item.name,
+          })
+      : null;
+  const handleImageError = () => {
+    if (activeUri === null) return;
+    const imageResource = item.imageResource;
+    if (
+      imageResource !== null &&
+      baseUri !== null &&
+      !retriedUrisRef.current.has(baseUri) &&
+      !retriedUrisRef.current.has(activeUri)
+    ) {
+      retriedUrisRef.current.add(baseUri);
+      retriedUrisRef.current.add(activeUri);
+      void refreshAssetUrl(imageResource.environmentId, imageResource.resource)
+        .then((nextUri) => {
+          if (nextUri !== null && nextUri !== activeUri) {
+            retriedUrisRef.current.add(nextUri);
+            setRefreshed({ forUri: baseUri, uri: nextUri });
+          } else {
+            setFailedUri(activeUri);
+          }
+        })
+        .catch(() => {
+          setFailedUri(activeUri);
+        });
+      return;
+    }
+    setFailedUri(activeUri);
+  };
   const preview = resolveThreadGalleryImagePreview(item);
   const sourceIdentifier = preview !== null ? filePreviewSourceIdentifier(preview) : null;
   const isSelected = props.selectionMode && props.selected;
@@ -618,14 +671,17 @@ const GalleryImageTile = memo(function GalleryImageTile(props: {
       : "rgba(17, 17, 20, 0.08)";
   const fillColor = props.isDark ? "rgba(16, 20, 32, 0.68)" : "rgba(235, 239, 246, 0.85)";
   const tileImage =
-    uri !== null && !unavailable ? (
+    tileSource !== null && !unavailable ? (
       <Image
-        source={cacheKey !== undefined ? { uri, cacheKey } : { uri }}
+        source={tileSource}
+        recyclingKey={tileSource.cacheKey ?? tileSource.uri}
         contentFit="cover"
         cachePolicy="memory-disk"
+        allowDownscaling
+        enforceEarlyResizing
         transition={150}
         accessible={false}
-        onError={() => setFailedUri(uri)}
+        onError={handleImageError}
         style={StyleSheet.absoluteFill}
       />
     ) : (

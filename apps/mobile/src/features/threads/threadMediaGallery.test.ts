@@ -2228,4 +2228,81 @@ describe("tool-output-image extraction, sortThreadGalleryChronologically, and ex
 
     expect(previews.map((item) => item.name)).toEqual(["queued-1.png", "queued-2.png"]);
   });
+
+  it("memoizes extractThreadGallery and extractThreadChronologicalImagePreviews across repeated reads and invalidates when inputs change", () => {
+    const projection = makeProjection({
+      turnItems: [
+        {
+          ...makeBaseItem("cache-msg-1", 1, "2026-12-20T10:00:00.000Z"),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-cache-1"),
+          text: "![First](./a.png)\n\n![Second](./b.png)",
+          streaming: false,
+        },
+      ],
+    });
+
+    const firstGallery = extractThreadGallery({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+    const secondGallery = extractThreadGallery({
+      projection: { ...projection },
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+    expect(secondGallery).toBe(firstGallery);
+
+    const firstPreviews = extractThreadChronologicalImagePreviews({
+      projection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+      pendingMessages: [],
+    });
+    const secondPreviews = extractThreadChronologicalImagePreviews({
+      projection: { ...projection },
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+      pendingMessages: [],
+    });
+    expect(secondPreviews).toEqual(firstPreviews);
+    expect(secondPreviews.map((item) => item.name)).toEqual(["a.png", "b.png"]);
+
+    // Updating turnItems invalidates the cached gallery & previews.
+    const updatedProjection = makeProjection({
+      turnItems: [
+        ...projection.turnItems,
+        {
+          ...makeBaseItem("cache-msg-2", 2, "2026-12-20T10:01:00.000Z"),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("m-cache-2"),
+          text: "![Third](./c.png)",
+          streaming: false,
+        },
+      ],
+    });
+    const updatedGallery = extractThreadGallery({
+      projection: updatedProjection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+    expect(updatedGallery).not.toBe(firstGallery);
+    expect(updatedGallery.media.map((item) => item.name)).toEqual(["c.png", "a.png", "b.png"]);
+
+    const updatedPreviews = extractThreadChronologicalImagePreviews({
+      projection: updatedProjection,
+      environmentId: ENV_ID,
+      threadId: THREAD_ID,
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+    expect(updatedPreviews.map((item) => item.name)).toEqual(["a.png", "b.png", "c.png"]);
+  });
 });

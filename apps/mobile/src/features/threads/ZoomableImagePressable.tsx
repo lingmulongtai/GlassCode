@@ -38,6 +38,34 @@ export function ZoomableImagePressable(props: ZoomableImagePressableProps) {
   return <IosZoomableImagePressable {...props} />;
 }
 
+type GestureScratch = {
+  readonly width: number;
+  readonly height: number;
+  readonly pinching: boolean;
+  readonly pinchZoom: Zoom;
+  readonly focalX: number;
+  readonly focalY: number;
+  readonly pinchScale: number;
+  readonly pointers: number;
+  readonly panZoom: Zoom;
+  readonly panStartX: number;
+  readonly panStartY: number;
+};
+
+const INITIAL_SCRATCH: GestureScratch = {
+  width: 0,
+  height: 0,
+  pinching: false,
+  pinchZoom: FIT,
+  focalX: 0,
+  focalY: 0,
+  pinchScale: 1,
+  pointers: 0,
+  panZoom: FIT,
+  panStartX: 0,
+  panStartY: 0,
+};
+
 function IosZoomableImagePressable({
   children,
   onTouchStart,
@@ -47,11 +75,11 @@ function IosZoomableImagePressable({
 }: ZoomableImagePressableProps) {
   const gestured = useRef(false);
   const layoutSize = useRef<Size | null>(null);
+  // Keep GestureDetector mounted from Frame 0 so the first pinch succeeds without remounting
+  // the child image, while packing all UI-thread gesture scratchpad fields into a single
+  // SharedValue (2 SharedValues total per image instead of 5).
   const zoom = useSharedValue(FIT);
-  const size = useSharedValue<Size>({ width: 0, height: 0 });
-  const pinching = useSharedValue(false);
-  const pinchStart = useSharedValue({ zoom: FIT, focalX: 0, focalY: 0, scale: 1, pointers: 0 });
-  const panStart = useSharedValue({ zoom: FIT, translationX: 0, translationY: 0 });
+  const scratch = useSharedValue<GestureScratch>(INITIAL_SCRATCH);
 
   const markGestured = useEffectEvent(() => {
     gestured.current = true;
@@ -60,47 +88,51 @@ function IosZoomableImagePressable({
     // Focal points arrive in the untransformed frame; the transform is about its center.
     const pinch = Gesture.Pinch()
       .onStart((event) => {
-        const frame = size.get();
-        pinching.set(true);
-        pinchStart.set({
-          zoom: zoom.get(),
-          focalX: event.focalX - frame.width / 2,
-          focalY: event.focalY - frame.height / 2,
-          scale: event.scale,
+        const current = scratch.get();
+        scratch.set({
+          ...current,
+          pinching: true,
+          pinchZoom: zoom.get(),
+          focalX: event.focalX - current.width / 2,
+          focalY: event.focalY - current.height / 2,
+          pinchScale: event.scale,
           pointers: event.numberOfPointers,
         });
         runOnJS(markGestured)();
       })
       .onUpdate((event) => {
-        const frame = size.get();
-        const start = pinchStart.get();
-        const focalX = event.focalX - frame.width / 2;
-        const focalY = event.focalY - frame.height / 2;
-        if (event.numberOfPointers !== start.pointers) {
+        const current = scratch.get();
+        const focalX = event.focalX - current.width / 2;
+        const focalY = event.focalY - current.height / 2;
+        if (event.numberOfPointers !== current.pointers) {
           // A lifted or added finger jumps the focal point; continue from here instead.
-          pinchStart.set({
-            zoom: zoom.get(),
+          scratch.set({
+            ...current,
+            pinchZoom: zoom.get(),
             focalX,
             focalY,
-            scale: event.scale,
+            pinchScale: event.scale,
             pointers: event.numberOfPointers,
           });
           return;
         }
         const scale = Math.min(
-          Math.max((start.zoom.scale * event.scale) / start.scale, 1),
+          Math.max((current.pinchZoom.scale * event.scale) / current.pinchScale, 1),
           MAX_INLINE_ZOOM,
         );
         // Keep the content point that started under the fingers under them.
-        const contentX = (start.focalX - start.zoom.x) / start.zoom.scale;
-        const contentY = (start.focalY - start.zoom.y) / start.zoom.scale;
+        const contentX = (current.focalX - current.pinchZoom.x) / current.pinchZoom.scale;
+        const contentY = (current.focalY - current.pinchZoom.y) / current.pinchZoom.scale;
         zoom.set(
-          clampZoom({ scale, x: focalX - scale * contentX, y: focalY - scale * contentY }, frame),
+          clampZoom(
+            { scale, x: focalX - scale * contentX, y: focalY - scale * contentY },
+            { width: current.width, height: current.height },
+          ),
         );
       })
       .onFinalize(() => {
-        panStart.set({ ...panStart.get(), zoom: zoom.get() });
-        pinching.set(false);
+        const current = scratch.get();
+        scratch.set({ ...current, panZoom: zoom.get(), pinching: false });
       });
     const pan = Gesture.Pan()
       .minDistance(ZOOMED_PAN_MIN_DISTANCE)
@@ -109,32 +141,35 @@ function IosZoomableImagePressable({
         if (zoom.get().scale <= 1) manager.fail();
       })
       .onStart((event) => {
-        panStart.set({
-          zoom: zoom.get(),
-          translationX: event.translationX,
-          translationY: event.translationY,
+        const current = scratch.get();
+        scratch.set({
+          ...current,
+          panZoom: zoom.get(),
+          panStartX: event.translationX,
+          panStartY: event.translationY,
         });
         runOnJS(markGestured)();
       })
       .onUpdate((event) => {
-        if (pinching.get()) {
+        const current = scratch.get();
+        if (current.pinching) {
           // The pinch owns the transform; resume panning from wherever it leaves it.
-          panStart.set({
-            zoom: zoom.get(),
-            translationX: event.translationX,
-            translationY: event.translationY,
+          scratch.set({
+            ...current,
+            panZoom: zoom.get(),
+            panStartX: event.translationX,
+            panStartY: event.translationY,
           });
           return;
         }
-        const start = panStart.get();
         zoom.set(
           clampZoom(
             {
-              scale: start.zoom.scale,
-              x: start.zoom.x + event.translationX - start.translationX,
-              y: start.zoom.y + event.translationY - start.translationY,
+              scale: current.panZoom.scale,
+              x: current.panZoom.x + event.translationX - current.panStartX,
+              y: current.panZoom.y + event.translationY - current.panStartY,
             },
-            size.get(),
+            { width: current.width, height: current.height },
           ),
         );
       });
@@ -164,7 +199,8 @@ function IosZoomableImagePressable({
           if (previous?.width !== width || previous?.height !== height) {
             // The old offsets no longer fit the new frame, so a resize starts over at fit.
             layoutSize.current = { width, height };
-            size.set({ width, height });
+            const current = scratch.get();
+            scratch.set({ ...current, width, height });
             zoom.set(FIT);
           }
           onLayout?.(event);
