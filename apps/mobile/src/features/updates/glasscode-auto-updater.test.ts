@@ -12,9 +12,16 @@ const mocks = vi.hoisted(() => {
   let storedPreferences: StoredUpdatePreferences = {};
 
   let currentPlatform: "android" | "ios" = "android";
+  let currentAppVersion = "2.4.0";
 
   return {
     appStateListeners,
+    get currentAppVersion() {
+      return currentAppVersion;
+    },
+    set currentAppVersion(next: string) {
+      currentAppVersion = next;
+    },
     get currentPlatform() {
       return currentPlatform;
     },
@@ -53,7 +60,13 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock("expo-constants", () => ({
-  default: { expoConfig: { version: "2.4.0" } },
+  default: {
+    expoConfig: {
+      get version() {
+        return mocks.currentAppVersion;
+      },
+    },
+  },
 }));
 
 vi.mock("react-native", () => ({
@@ -99,7 +112,9 @@ vi.mock("./github-apk-updates", () => ({
   prepareAndroidApkDownload: mocks.prepareAndroidApkDownload,
 }));
 
+import { BUNDLED_RELEASE_NOTES } from "./bundled-release-notes";
 import type { AvailableGitHubApkUpdate } from "./github-apk-updates";
+import { parseReleaseNoteBlocks } from "./release-notes";
 import {
   hideGlassCodeWhatsNewSheet,
   checkForGlassCodeUpdate,
@@ -144,6 +159,7 @@ describe("glasscode-auto-updater", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.appStateListeners.clear();
+    mocks.currentAppVersion = "2.4.0";
     mocks.currentAppState = "active";
     mocks.storedPreferences = {};
     mocks.canRequestAndroidPackageInstalls.mockReturnValue(true);
@@ -472,6 +488,124 @@ describe("glasscode-auto-updater", () => {
     hideGlassCodeWhatsNewSheet();
 
     expect(getGlassCodeAutoUpdateState().updateSheetVisible).toBe(true);
+  });
+
+  it("shows bundled What's new immediately on launch without fetching from GitHub", async () => {
+    mocks.currentAppVersion = "2.4.64";
+    mocks.storedPreferences = { lastSeenGlassCodeVersion: "2.4.63" };
+
+    await checkForGlassCodeWhatsNewOnLaunch();
+
+    expect(mocks.fetchGitHubReleaseNotesForVersion).not.toHaveBeenCalled();
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
+      version: "2.4.64",
+      changelog: BUNDLED_RELEASE_NOTES["2.4.64"],
+      releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.64",
+      loading: false,
+      errorMessage: null,
+    });
+    expect(mocks.savePreferencesPatch).toHaveBeenCalledWith({
+      lastSeenGlassCodeVersion: "2.4.64",
+    });
+    expect(parseReleaseNoteBlocks(BUNDLED_RELEASE_NOTES["2.4.64"] ?? "")).toHaveLength(3);
+  });
+
+  it("opens bundled What's new immediately from About and still fetches on forceRefresh", async () => {
+    mocks.currentAppVersion = "2.4.64";
+
+    await openCurrentVersionWhatsNewSheet();
+
+    expect(mocks.fetchGitHubReleaseNotesForVersion).not.toHaveBeenCalled();
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
+      version: "2.4.64",
+      changelog: BUNDLED_RELEASE_NOTES["2.4.64"],
+      releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.64",
+      loading: false,
+      errorMessage: null,
+    });
+
+    mocks.fetchGitHubReleaseNotesForVersion.mockResolvedValueOnce({
+      kind: "loaded",
+      notes: {
+        version: "2.4.64",
+        tagName: "v2.4.64",
+        releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.64",
+        changelog: "- **Refreshed**: Updated notes from GitHub.",
+      },
+    });
+
+    await openCurrentVersionWhatsNewSheet({ forceRefresh: true });
+
+    expect(mocks.fetchGitHubReleaseNotesForVersion).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchGitHubReleaseNotesForVersion).toHaveBeenCalledWith("2.4.64");
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet?.changelog).toBe(
+      "- **Refreshed**: Updated notes from GitHub.",
+    );
+  });
+
+  it("ignores a late forceRefresh failure or response after instant bundled or auto What's new display", async () => {
+    mocks.currentAppVersion = "2.4.64";
+    let resolveStaleFetch!: (value: { readonly kind: "unavailable" }) => void;
+    mocks.fetchGitHubReleaseNotesForVersion.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStaleFetch = resolve;
+        }),
+    );
+
+    const staleRefresh = openCurrentVersionWhatsNewSheet({ forceRefresh: true });
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet?.loading).toBe(true);
+
+    // Instant bundled open invalidates the in-flight forceRefresh token.
+    await openCurrentVersionWhatsNewSheet();
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
+      version: "2.4.64",
+      changelog: BUNDLED_RELEASE_NOTES["2.4.64"],
+      releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.64",
+      loading: false,
+      errorMessage: null,
+    });
+
+    resolveStaleFetch({ kind: "unavailable" });
+    await staleRefresh;
+
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
+      version: "2.4.64",
+      changelog: BUNDLED_RELEASE_NOTES["2.4.64"],
+      releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.64",
+      loading: false,
+      errorMessage: null,
+    });
+
+    // Also verify presentAutoWhatsNewNotes (launch path) invalidates a pending forceRefresh.
+    resetGlassCodeAutoUpdaterForTest();
+    mocks.storedPreferences = { lastSeenGlassCodeVersion: "2.4.63" };
+    let resolveSecondStaleFetch!: (value: { readonly kind: "unavailable" }) => void;
+    mocks.fetchGitHubReleaseNotesForVersion.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSecondStaleFetch = resolve;
+        }),
+    );
+
+    const secondStaleRefresh = openCurrentVersionWhatsNewSheet({ forceRefresh: true });
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet?.loading).toBe(true);
+
+    await checkForGlassCodeWhatsNewOnLaunch();
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet?.changelog).toBe(
+      BUNDLED_RELEASE_NOTES["2.4.64"],
+    );
+
+    resolveSecondStaleFetch({ kind: "unavailable" });
+    await secondStaleRefresh;
+
+    expect(getGlassCodeAutoUpdateState().whatsNewSheet).toEqual({
+      version: "2.4.64",
+      changelog: BUNDLED_RELEASE_NOTES["2.4.64"],
+      releasePageUrl: "https://github.com/lingmulongtai/GlassCode/releases/tag/v2.4.64",
+      loading: false,
+      errorMessage: null,
+    });
   });
 
   it("prompts for TestFlight updates on iOS even when no APK artifact is attached", async () => {

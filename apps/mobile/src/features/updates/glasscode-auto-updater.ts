@@ -11,6 +11,7 @@ import {
   type ApkDownloadNotificationOptions,
 } from "../../native/T3LiquidGlass";
 import { loadPreferences, savePreferencesPatch } from "../../persistence/imperative";
+import { getBundledReleaseNotes } from "./bundled-release-notes";
 import {
   cancelPreparedAndroidApkDownload,
   checkForGitHubApkUpdate,
@@ -61,7 +62,7 @@ export interface GlassCodeAutoUpdateState {
   readonly whatsNewSheet: GlassCodeWhatsNewSheetState | null;
 }
 
-const INITIAL_WHATS_NEW_DELAY_MS = 1_500;
+const INITIAL_WHATS_NEW_DELAY_MS = 250;
 const INITIAL_LAUNCH_DELAY_MS = 4_500;
 const RECHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
 
@@ -220,6 +221,7 @@ export function promptGlassCodeUpdateChoices(update: AvailableGitHubApkUpdate): 
 
 function presentAutoWhatsNewNotes(notes: GitHubReleaseNotes): void {
   pendingWhatsNewNotes = null;
+  whatsNewRequestToken += 1;
   setState({
     whatsNewSheet: {
       version: notes.version,
@@ -257,15 +259,21 @@ export function checkForGlassCodeWhatsNewOnLaunch(): Promise<void> {
       return;
     }
 
-    const cached = cachedReleaseNotesByVersion.get(decision.version);
-    const notes =
-      cached ??
-      (await (async () => {
-        const fetched = await fetchGitHubReleaseNotesForVersion(decision.version);
-        if (fetched.kind !== "loaded") return null;
+    let notes = cachedReleaseNotesByVersion.get(decision.version) ?? null;
+    if (!notes) {
+      const bundled = getBundledReleaseNotes(decision.version);
+      if (bundled) {
+        cachedReleaseNotesByVersion.set(decision.version, bundled);
+        notes = bundled;
+      }
+    }
+    if (!notes) {
+      const fetched = await fetchGitHubReleaseNotesForVersion(decision.version);
+      if (fetched.kind === "loaded") {
         cachedReleaseNotesByVersion.set(decision.version, fetched.notes);
-        return fetched.notes;
-      })());
+        notes = fetched.notes;
+      }
+    }
 
     if (!notes || !notes.changelog) {
       // Offline, failed, or release notes not published yet: skip silently and try next launch.
@@ -292,9 +300,13 @@ export async function openCurrentVersionWhatsNewSheet(options?: {
 }): Promise<void> {
   const version = normalizeReleaseVersion(currentAppVersion()) ?? currentAppVersion();
   const fallbackReleasePageUrl = glassCodeReleaseTagPageUrl(version);
-  const cached = options?.forceRefresh ? undefined : cachedReleaseNotesByVersion.get(version);
+  const cached = options?.forceRefresh
+    ? undefined
+    : (cachedReleaseNotesByVersion.get(version) ?? getBundledReleaseNotes(version) ?? undefined);
 
   if (cached) {
+    whatsNewRequestToken += 1;
+    cachedReleaseNotesByVersion.set(version, cached);
     setState({
       updateSheetVisible: false,
       whatsNewSheet: {
