@@ -3,6 +3,7 @@ import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useStat
 import { Pressable, View, type TextInputInstance } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { SearchField } from "../../components/ui/SearchField";
 import { cn } from "../../lib/cn";
 import { formatSystemBytes, formatSystemRate, type SystemMonitorSample } from "./systemMonitor";
@@ -38,6 +39,7 @@ function formatProcRate(rate: number | null): string {
 interface ColumnHeaderProps {
   readonly label: string;
   readonly total?: string;
+  readonly totalValue?: number | null;
   readonly sortKey: ProcessSortKey;
   readonly activeSortKey: ProcessSortKey;
   readonly direction: SortDirection;
@@ -68,9 +70,13 @@ function ColumnHeader(props: ColumnHeaderProps) {
       )}
     >
       {props.total ? (
-        <Text className="text-xs font-t3-semibold tabular-nums text-foreground" numberOfLines={1}>
-          {props.total}
-        </Text>
+        <RollingNumber
+          value={props.totalValue}
+          formatted={props.total}
+          align={props.align === "right" ? "right" : "left"}
+          className="text-xs font-t3-semibold tabular-nums text-foreground"
+          numberOfLines={1}
+        />
       ) : null}
       <Text
         className={cn(
@@ -671,6 +677,7 @@ export function SystemMonitorProcesses(props: {
             <ColumnHeader
               label={gt`CPU`}
               total={`${Math.round(props.latest.cpu.total)}%`}
+              totalValue={props.latest.cpu.total}
               sortKey="cpu"
               activeSortKey={sortKey}
               direction={direction}
@@ -681,6 +688,7 @@ export function SystemMonitorProcesses(props: {
             <ColumnHeader
               label={gt`Memory`}
               total={`${memPct}%`}
+              totalValue={memPct}
               sortKey="mem"
               activeSortKey={sortKey}
               direction={direction}

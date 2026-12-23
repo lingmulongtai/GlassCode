@@ -33,6 +33,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { IosAnchoredPopoverSurface } from "../../components/ui/IosAnchoredPopoverSurface";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
@@ -487,6 +488,7 @@ function MiniBatteryGlyph(props: {
 function MetricSparklineTile(props: {
   readonly title: string;
   readonly primary: string;
+  readonly numericPrimary?: number | null;
   readonly detail: string;
   readonly accentColor: string;
   readonly series: readonly SystemMonitorChartSeries[];
@@ -520,13 +522,14 @@ function MetricSparklineTile(props: {
               {props.title}
             </Text>
           </View>
-          <Text
+          <RollingNumber
+            value={props.numericPrimary}
+            formatted={props.primary}
+            align="right"
             className="shrink-0 text-sm font-t3-semibold tabular-nums text-foreground"
             style={{ fontVariant: ["tabular-nums"] }}
             numberOfLines={1}
-          >
-            {props.primary}
-          </Text>
+          />
         </View>
         <Text
           className="text-[10px] tabular-nums text-foreground-muted"
@@ -609,12 +612,13 @@ function BatteryPowerStrip(props: {
             borderColor={props.isDark ? "rgba(255, 255, 255, 0.45)" : "rgba(15, 23, 42, 0.45)"}
           />
           <Text className="text-[11px] font-t3-medium text-foreground-muted">{gt`Battery`}</Text>
-          <Text
+          <RollingNumber
+            value={battery.percent}
+            formatted={`${battery.percent}%`}
             className="text-xs font-t3-semibold tabular-nums text-foreground"
             style={{ fontVariant: ["tabular-nums"] }}
-          >
-            {`${battery.percent}%`}
-          </Text>
+            numberOfLines={1}
+          />
         </View>
         <Text
           className="min-w-0 shrink text-right text-[10px] tabular-nums text-foreground-muted"
@@ -637,6 +641,7 @@ function BatteryPowerStrip(props: {
 function FallbackMeterRow(props: {
   readonly label: string;
   readonly percentText: string;
+  readonly numericPercent?: number | null;
   readonly detail: string;
   readonly fraction: number;
   readonly color: string;
@@ -659,12 +664,14 @@ function FallbackMeterRow(props: {
               {props.detail}
             </Text>
           ) : null}
-          <Text
+          <RollingNumber
+            value={props.numericPercent}
+            formatted={props.percentText}
+            align="right"
             className="text-xs font-t3-semibold tabular-nums text-foreground"
             style={{ fontVariant: ["tabular-nums"] }}
-          >
-            {props.percentText}
-          </Text>
+            numberOfLines={1}
+          />
         </View>
       </View>
       <AnimatedMeterBar
@@ -1113,6 +1120,7 @@ function MachinePerformancePopoverBody(props: {
             <MetricSparklineTile
               title={gt`CPU`}
               primary={summary.cpu.primary}
+              numericPrimary={summary.cpu.percent}
               detail={summary.cpu.detail}
               accentColor={palette.devices.cpu.line}
               series={cpuSeries}
@@ -1125,6 +1133,7 @@ function MachinePerformancePopoverBody(props: {
             <MetricSparklineTile
               title={gt`Memory`}
               primary={summary.memory.primary}
+              numericPrimary={summary.memory.percent}
               detail={summary.memory.detail}
               accentColor={palette.devices.mem.line}
               series={memSeries}
@@ -1140,6 +1149,11 @@ function MachinePerformancePopoverBody(props: {
             <MetricSparklineTile
               title={summary.secondary.kind === "gpu" ? gt`GPU` : gt`Network`}
               primary={summary.secondary.primary}
+              numericPrimary={
+                summary.secondary.kind === "gpu"
+                  ? summary.secondary.percent
+                  : summary.secondary.down
+              }
               detail={summary.secondary.detail}
               accentColor={
                 summary.secondary.kind === "gpu"
@@ -1159,6 +1173,7 @@ function MachinePerformancePopoverBody(props: {
             <MetricSparklineTile
               title={gt`Disk`}
               primary={summary.disk.primary}
+              numericPrimary={summary.disk.percent}
               detail={diskDetail}
               accentColor={palette.devices.disk.line}
               series={diskSeries}
@@ -1202,6 +1217,7 @@ function MachinePerformancePopoverBody(props: {
               <FallbackMeterRow
                 label={gt`CPU`}
                 percentText={`${fallbackMetrics.cpu.percent}%`}
+                numericPercent={fallbackMetrics.cpu.percent}
                 detail={
                   fallbackMetrics.cpu.cores > 0
                     ? gt`${plural(
@@ -1222,6 +1238,7 @@ function MachinePerformancePopoverBody(props: {
               <FallbackMeterRow
                 label={gt`Memory`}
                 percentText={`${fallbackMetrics.memory.percent}%`}
+                numericPercent={fallbackMetrics.memory.percent}
                 detail={fallbackMetrics.memory.summary}
                 fraction={fallbackMetrics.memory.fraction}
                 color={palette.devices.mem.line}
@@ -1232,6 +1249,7 @@ function MachinePerformancePopoverBody(props: {
               <FallbackMeterRow
                 label={gt`Disk`}
                 percentText={`${fallbackMetrics.disk.percent}%`}
+                numericPercent={fallbackMetrics.disk.percent}
                 detail={gt`${{ free: formatSystemBytes(fallbackMetrics.disk.freeBytes) }} free`}
                 fraction={fallbackMetrics.disk.fraction}
                 color={palette.devices.disk.line}

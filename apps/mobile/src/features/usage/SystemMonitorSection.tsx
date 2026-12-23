@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { View, type ViewInstance } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -78,6 +78,7 @@ export function SystemMonitorSection(props: {
   readonly active: boolean;
   readonly wide: boolean;
   readonly initialEnvironmentId?: EnvironmentId | undefined;
+  readonly onScrubActiveChange?: (active: boolean) => void;
   readonly onRevealDetail?: (detail: ViewInstance) => void;
 }) {
   const gt = useGT();
@@ -123,6 +124,27 @@ export function SystemMonitorSection(props: {
     readonly history: readonly SystemMonitorHistoryPoint[];
   } | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
+  const scrubbingRef = useRef(false);
+  const onScrubActiveChangeProp = props.onScrubActiveChange;
+  const handleScrubActiveChange = useCallback(
+    (active: boolean) => {
+      if (scrubbingRef.current === active) return;
+      scrubbingRef.current = active;
+      setScrubbing(active);
+      onScrubActiveChangeProp?.(active);
+    },
+    [onScrubActiveChangeProp],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases parent scroll lock if SystemMonitorSection unmounts mid-scrub
+  useEffect(() => {
+    return () => {
+      if (scrubbingRef.current) {
+        scrubbingRef.current = false;
+        onScrubActiveChangeProp?.(false);
+      }
+    };
+  }, [onScrubActiveChangeProp]);
 
   const isPausedForCurrent =
     paused && frozenSnapshot !== null && frozenSnapshot.environmentId === environmentId;
@@ -157,7 +179,7 @@ export function SystemMonitorSection(props: {
     setChosen(nextId);
     setPaused(false);
     setFrozenSnapshot(null);
-    setScrubbing(false);
+    handleScrubActiveChange(false);
   };
 
   const picker =
@@ -259,7 +281,7 @@ export function SystemMonitorSection(props: {
           selected={subTab}
           onSelect={(next) => {
             setSubTab(next);
-            if (next !== "performance") setScrubbing(false);
+            if (next !== "performance") handleScrubActiveChange(false);
           }}
           size="compact"
           role="tab"
@@ -274,7 +296,7 @@ export function SystemMonitorSection(props: {
             clock={clock}
             wide={props.wide}
             palette={palette}
-            onScrubActiveChange={setScrubbing}
+            onScrubActiveChange={handleScrubActiveChange}
             onRevealDetail={props.onRevealDetail}
           />
         ) : deferredSubTab === "processes" ? (

@@ -3,6 +3,7 @@ import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
 import {
@@ -262,18 +263,21 @@ export function SystemMonitorHistory(props: {
     readonly key: HistoryMetricKey;
     readonly label: string;
     readonly valueText: string | null;
+    readonly numericValue: number | null;
     readonly available: boolean;
   }[] = [
     {
       key: "cpu",
       label: gt`CPU`,
       valueText: latestPoint ? `${Math.round(latestPoint.cpu)}%` : null,
+      numericValue: latestPoint?.cpu ?? null,
       available: true,
     },
     {
       key: "mem",
       label: gt`Memory`,
       valueText: latestPoint ? `${Math.round(latestPoint.mem)}%` : null,
+      numericValue: latestPoint?.mem ?? null,
       available: true,
     },
     {
@@ -283,6 +287,7 @@ export function SystemMonitorHistory(props: {
         latestPoint?.gpu !== null && latestPoint?.gpu !== undefined
           ? `${Math.round(latestPoint.gpu)}%`
           : null,
+      numericValue: latestPoint?.gpu ?? null,
       available: hasGpu,
     },
     {
@@ -292,18 +297,21 @@ export function SystemMonitorHistory(props: {
         latestPoint && (latestPoint.cpuTemp ?? latestPoint.gpuTemp) !== null
           ? `${Math.round((latestPoint.cpuTemp ?? latestPoint.gpuTemp)!)} °C`
           : null,
+      numericValue: latestPoint ? (latestPoint.cpuTemp ?? latestPoint.gpuTemp) : null,
       available: hasAnyTemp,
     },
     {
       key: "disk",
       label: gt`Disk`,
       valueText: latestPoint ? formatCompactRate(latestPoint.read + latestPoint.write) : null,
+      numericValue: latestPoint ? latestPoint.read + latestPoint.write : null,
       available: true,
     },
     {
       key: "net",
       label: gt`Network`,
       valueText: latestPoint ? formatCompactRate(latestPoint.down + latestPoint.up) : null,
+      numericValue: latestPoint ? latestPoint.down + latestPoint.up : null,
       available: true,
     },
   ];
@@ -422,7 +430,12 @@ export function SystemMonitorHistory(props: {
                   {chip.label}
                 </Text>
                 {chip.valueText ? (
-                  <Text className="text-xs tabular-nums text-foreground">{chip.valueText}</Text>
+                  <RollingNumber
+                    value={chip.numericValue}
+                    formatted={chip.valueText}
+                    className="text-xs tabular-nums text-foreground"
+                    numberOfLines={1}
+                  />
                 ) : null}
               </Pressable>
             );

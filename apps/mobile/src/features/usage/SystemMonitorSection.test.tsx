@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-mock-soup-in-tests -- Mobile React Native component tests require jsdom stubs for native UI and state modules in Vitest. */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { act, Profiler, useRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -16,6 +17,24 @@ const mockState = vi.hoisted(() => ({
     history: [] as SystemMonitorHistoryPoint[],
   } as SystemMonitorState,
   reduceMotion: false,
+  cancelAnimationCalls: 0,
+  withTimingCalls: [] as {
+    readonly value: number;
+    readonly config?: { readonly reduceMotion?: unknown; readonly duration?: number };
+    readonly callback?: (finished: boolean) => void;
+  }[],
+  withSpringCalls: [] as {
+    readonly value: number;
+    readonly callback?: (finished: boolean) => void;
+  }[],
+  panGestures: [] as {
+    readonly enabled: boolean;
+    longPressMs?: number;
+    onStart?: (event: { readonly y: number }) => void;
+    onUpdate?: (event: { readonly y: number }) => void;
+    onEnd?: (event: { readonly y: number }, success?: boolean) => void;
+    onFinalize?: (event: { readonly y: number }, success?: boolean) => void;
+  }[],
 }));
 
 vi.mock("react-native", () => {
@@ -39,36 +58,78 @@ vi.mock("react-native", () => {
     Platform: { OS: "ios" },
     View: ({
       children,
+      style,
+      testID,
+      accessibilityRole,
+      onLayout,
       onTouchStart,
       onTouchEnd,
       onTouchCancel,
     }: {
       readonly children?: ReactNode;
+      readonly style?: unknown;
+      readonly testID?: string;
+      readonly accessibilityRole?: string;
+      readonly onLayout?: (event: {
+        readonly nativeEvent: {
+          readonly layout: { readonly width: number; readonly height: number };
+        };
+      }) => void;
       readonly onTouchStart?: () => void;
       readonly onTouchEnd?: () => void;
       readonly onTouchCancel?: () => void;
-    }) => (
-      <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}>
-        {children}
-      </div>
-    ),
+    }) => {
+      const flat = Array.isArray(style)
+        ? Object.assign({}, ...style.filter(Boolean))
+        : (style as Record<string, unknown> | undefined);
+      return (
+        <div
+          data-testid={testID}
+          role={accessibilityRole}
+          data-flex-shrink={
+            flat && typeof flat.flexShrink === "number" ? String(flat.flexShrink) : undefined
+          }
+          onClick={
+            onLayout
+              ? () => onLayout({ nativeEvent: { layout: { width: 200, height: 10 } } })
+              : undefined
+          }
+          onTouchStart={onTouchStart}
+          onTouchEnd={onTouchEnd}
+          onTouchCancel={onTouchCancel}
+        >
+          {children}
+        </div>
+      );
+    },
     Pressable: ({
       children,
+      accessibilityRole,
       accessibilityLabel,
+      accessibilityState,
       onPress,
     }: {
       readonly children?: ReactNode;
+      readonly accessibilityRole?: string;
       readonly accessibilityLabel?: string;
+      readonly accessibilityState?: { readonly selected?: boolean; readonly expanded?: boolean };
       readonly onPress?: () => void;
     }) => (
-      <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
+      <button
+        type="button"
+        role={accessibilityRole}
+        aria-label={accessibilityLabel}
+        aria-selected={accessibilityState?.selected}
+        aria-expanded={accessibilityState?.expanded}
+        onClick={onPress}
+      >
         {children}
       </button>
     ),
     TextInput: ({ placeholder }: { readonly placeholder?: string }) => (
       <input placeholder={placeholder} />
     ),
-    StyleSheet: { flatten: (s: unknown) => s },
+    StyleSheet: { flatten: (s: unknown) => s, hairlineWidth: 1 },
     Easing: {
       linear: (t: number) => t,
       out: (fn: (t: number) => number) => fn,
@@ -89,27 +150,66 @@ vi.mock("react-native", () => {
   };
 });
 
+vi.mock("expo-haptics", () => ({
+  selectionAsync: vi.fn(() => Promise.resolve()),
+}));
+
 vi.mock("react-native-reanimated", () => {
   return {
     default: {
-      View: ({ children }: { readonly children?: ReactNode }) => <div>{children}</div>,
+      View: ({ children }: { readonly children?: ReactNode }) => (
+        <div data-animated="true">{children}</div>
+      ),
+    },
+    cancelAnimation: () => {
+      mockState.cancelAnimationCalls += 1;
     },
     Easing: { out: () => () => 0, cubic: () => 0 },
+    ReduceMotion: { System: "system", Never: "never" },
     runOnJS: (fn: (...args: unknown[]) => unknown) => fn,
     useAnimatedStyle: () => ({}),
-    useSharedValue: (initial: unknown) => {
-      const sv = {
-        value: initial,
+    useDerivedValue: (fn: () => unknown) => {
+      const value = fn();
+      return {
+        value,
         get() {
-          return sv.value;
-        },
-        set(next: unknown) {
-          sv.value = next;
+          return value;
         },
       };
-      return sv;
     },
-    withTiming: (value: number) => value,
+    useReducedMotion: () => mockState.reduceMotion,
+    useSharedValue: (initial: unknown) => {
+      const svRef = useRef<{
+        value: unknown;
+        get: () => unknown;
+        set: (next: unknown) => void;
+      } | null>(null);
+      if (svRef.current === null) {
+        const sv = {
+          value: initial,
+          get() {
+            return sv.value;
+          },
+          set(next: unknown) {
+            sv.value = next;
+          },
+        };
+        svRef.current = sv;
+      }
+      return svRef.current;
+    },
+    withSpring: (value: number, _config?: unknown, callback?: (finished: boolean) => void) => {
+      mockState.withSpringCalls.push({ value, callback });
+      return value;
+    },
+    withTiming: (
+      value: number,
+      config?: { readonly reduceMotion?: unknown; readonly duration?: number },
+      callback?: (finished: boolean) => void,
+    ) => {
+      mockState.withTimingCalls.push({ value, config, callback });
+      return value;
+    },
   };
 });
 
@@ -117,14 +217,37 @@ vi.mock("react-native-gesture-handler", () => ({
   GestureDetector: ({ children }: { readonly children?: ReactNode }) => <div>{children}</div>,
   Gesture: {
     Pan: () => {
+      const record: (typeof mockState.panGestures)[number] = {
+        enabled: true,
+      };
+      mockState.panGestures.push(record);
       const chain = {
-        activateAfterLongPress: () => chain,
+        enabled: (flag: boolean) => {
+          (record as { enabled: boolean }).enabled = flag;
+          return chain;
+        },
+        activateAfterLongPress: (durationMs?: number) => {
+          record.longPressMs = durationMs;
+          return chain;
+        },
         activeOffsetX: () => chain,
         failOffsetY: () => chain,
-        onStart: () => chain,
-        onUpdate: () => chain,
-        onEnd: () => chain,
-        onFinalize: () => chain,
+        onStart: (fn: (event: { readonly y: number }) => void) => {
+          record.onStart = fn;
+          return chain;
+        },
+        onUpdate: (fn: (event: { readonly y: number }) => void) => {
+          record.onUpdate = fn;
+          return chain;
+        },
+        onEnd: (fn: (event: { readonly y: number }, success?: boolean) => void) => {
+          record.onEnd = fn;
+          return chain;
+        },
+        onFinalize: (fn: (event: { readonly y: number }, success?: boolean) => void) => {
+          record.onFinalize = fn;
+          return chain;
+        },
       };
       return chain;
     },
@@ -156,7 +279,25 @@ vi.mock("../../components/ui/AppSymbol", () => ({
   SymbolView: () => null,
 }));
 vi.mock("../../components/ui/AppText", () => ({
-  AppText: ({ children }: { readonly children?: ReactNode }) => <span>{children}</span>,
+  AppText: ({
+    children,
+    adjustsFontSizeToFit,
+    minimumFontScale,
+    testID,
+  }: {
+    readonly children?: ReactNode;
+    readonly adjustsFontSizeToFit?: boolean;
+    readonly minimumFontScale?: number;
+    readonly testID?: string;
+  }) => (
+    <span
+      data-testid={testID}
+      data-adjusts-font={adjustsFontSizeToFit ? "true" : undefined}
+      data-min-font-scale={minimumFontScale !== undefined ? String(minimumFontScale) : undefined}
+    >
+      {children}
+    </span>
+  ),
 }));
 vi.mock("../../components/ui/Chip", () => ({
   Chip: ({ label }: { readonly label: string }) => <button type="button">{label}</button>,
@@ -222,8 +363,12 @@ vi.mock("./useSystemMonitor", () => ({
   useSystemMonitor: () => mockState.monitor,
 }));
 
+import { resolveEffectiveRollingMode, RollingNumber } from "../../components/ui/RollingNumber";
+import { RollingText, splitRollingContainerLayout } from "../../components/ui/RollingText";
+import { DEVICE_RAIL_LONG_PRESS_MS } from "./systemMonitorRailMath";
 import { SystemMonitorHistory } from "./SystemMonitorHistory";
 import { getSystemMonitorPalette } from "./systemMonitorModel";
+import { AnimatedCompositionBar, AnimatedMeterBar } from "./SystemMonitorPrimitives";
 import { ProcessRow, SystemMonitorProcesses } from "./SystemMonitorProcesses";
 import { SystemMonitorSection } from "./SystemMonitorSection";
 
@@ -419,6 +564,10 @@ afterEach(() => {
     history: [],
   };
   mockState.reduceMotion = false;
+  mockState.cancelAnimationCalls = 0;
+  mockState.withTimingCalls.length = 0;
+  mockState.withSpringCalls.length = 0;
+  mockState.panGestures.length = 0;
 });
 
 function makeManyProcsSample(count: number, t = 1_700_000_020_000): SystemMonitorSample {
@@ -854,5 +1003,297 @@ describe("SystemMonitorSection component rendering", () => {
       busiestAt: false,
       busiestAround: true,
     });
+  });
+
+  it("renders wide vertical device rail tabs and Liquid Glass SegmentedControl toggles for CPU view and time window", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    mockState.monitor = {
+      status: "live",
+      phase: "live",
+      progress: null,
+      samples: [FULL_V6_SAMPLE],
+      history: [],
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+          active
+          wide
+        />,
+      );
+    });
+
+    // Wide rail exposes accessible tab entries for each monitored device.
+    const railTabs = container.querySelectorAll('button[role="tab"]');
+    expect(railTabs.length).toBeGreaterThanOrEqual(5);
+    expect(railTabs[0]?.getAttribute("aria-selected")).toBe("true");
+
+    // CPU detail exposes SegmentedControl pills for Overview/Logical and 60 s/3 min.
+    expect(container.querySelector('button[data-option="overview"]')).not.toBeNull();
+    expect(container.querySelector('button[data-option="cores"]')).not.toBeNull();
+    expect(container.querySelector('button[data-option="60"]')).not.toBeNull();
+    expect(container.querySelector('button[data-option="180"]')).not.toBeNull();
+
+    // Selecting Memory from the rail switches the detail pane cleanly.
+    const memoryTab = Array.from(railTabs).find((el) =>
+      (el.getAttribute("aria-label") ?? "").startsWith("Memory:"),
+    ) as HTMLButtonElement | undefined;
+    expect(memoryTab).toBeDefined();
+    act(() => {
+      memoryTab!.click();
+    });
+    expect(memoryTab!.getAttribute("aria-selected")).toBe("true");
+    expect(container.textContent).toContain("Memory composition");
+  });
+
+  it("memoizes the wide rail pan gesture across 1Hz ticks and guards onFinalize against non-scrub taps", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    mockState.monitor = {
+      status: "live",
+      phase: "live",
+      progress: null,
+      samples: [FULL_V6_SAMPLE],
+      history: [],
+    };
+    const scrubActiveCalls: boolean[] = [];
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+          active
+          wide
+          onScrubActiveChange={(active) => scrubActiveCalls.push(active)}
+        />,
+      );
+    });
+
+    const railGestures = () =>
+      mockState.panGestures.filter((gesture) => gesture.longPressMs === DEVICE_RAIL_LONG_PRESS_MS);
+    expect(railGestures().length).toBe(1);
+    const railGesture = railGestures()[0];
+    expect(railGesture).toBeDefined();
+
+    // Live 1Hz telemetry tick should NOT recreate the memoized rail Gesture.Pan().
+    const nextSample: SystemMonitorSample = {
+      ...FULL_V6_SAMPLE,
+      t: FULL_V6_SAMPLE.t + 1_000,
+      cpu: { ...FULL_V6_SAMPLE.cpu, total: 55 },
+    };
+    mockState.monitor = {
+      ...mockState.monitor,
+      samples: [FULL_V6_SAMPLE, nextSample],
+    };
+    act(() => {
+      root.render(
+        <SystemMonitorSection
+          environments={[{ environmentId: ENV_ID, label: "Argus Box", isConnected: true }]}
+          active
+          wide
+          onScrubActiveChange={(active) => scrubActiveCalls.push(active)}
+        />,
+      );
+    });
+    expect(railGestures().length).toBe(1);
+
+    // Normal tap (<110ms) or scroll pass-through fires onFinalize(false) without onStart -> must NOT emit onScrubActiveChange(false).
+    scrubActiveCalls.length = 0;
+    act(() => {
+      railGesture!.onFinalize?.({ y: 30 }, false);
+    });
+    expect(scrubActiveCalls).toEqual([]);
+
+    // Active scrub start -> release commits target device and toggles scroll lock true -> false once
+    // without recreating the memoized rail pan gesture during setScrubIndex re-renders.
+    act(() => {
+      railGesture!.onStart?.({ y: 31 });
+    });
+    expect(scrubActiveCalls).toEqual([true]);
+    expect(railGestures().length).toBe(1);
+
+    act(() => {
+      railGesture!.onEnd?.({ y: 93 }, true);
+      railGesture!.onFinalize?.({ y: 93 }, true);
+    });
+    expect(scrubActiveCalls).toEqual([true, false]);
+    expect(railGestures().length).toBe(1);
+    expect(container.textContent).toContain("Memory composition");
+
+    // Cancelled active scrub calls onScrubActiveChange(false) once without committing a new device.
+    scrubActiveCalls.length = 0;
+    act(() => {
+      railGesture!.onStart?.({ y: 93 });
+      railGesture!.onEnd?.({ y: 31 }, false);
+      railGesture!.onFinalize?.({ y: 31 }, false);
+    });
+    expect(scrubActiveCalls).toEqual([true, false]);
+    expect(container.textContent).toContain("Memory composition");
+  });
+
+  it("forces whole mode for adjustsFontSizeToFit, preserves shrink-0, avoids clipping wider previous text, and uses ReduceMotion.Never for reduced-motion fades", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    // Initial idle render returns plain AppText.
+    act(() => {
+      root.render(
+        <RollingNumber
+          value={100}
+          formatted="100%"
+          className="shrink-0 text-2xl text-foreground"
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+          testID="rolling-metric"
+        />,
+      );
+    });
+    expect(container.querySelector('[data-testid="rolling-metric"]')?.tagName).toBe("SPAN");
+
+    // Transition 100% -> 99% with adjustsFontSizeToFit keeps adjustsFontSizeToFit/minimumFontScale,
+    // preserves shrink-0 on the outer container, and sizes the hidden measurer with "100%".
+    act(() => {
+      root.render(
+        <RollingNumber
+          value={99}
+          formatted="99%"
+          className="shrink-0 text-2xl text-foreground"
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+          testID="rolling-metric"
+        />,
+      );
+    });
+
+    const outer = container.querySelector('[data-testid="rolling-metric"]');
+    expect(outer?.tagName).toBe("DIV");
+    expect(outer?.getAttribute("data-flex-shrink")).toBe("0");
+    const spans = [...container.querySelectorAll("span")];
+    expect(spans.length).toBe(3);
+    expect(spans[0]?.textContent).toBe("100%");
+    expect(spans.every((span) => span.getAttribute("data-adjusts-font") === "true")).toBe(true);
+    expect(spans.every((span) => span.getAttribute("data-min-font-scale") === "0.75")).toBe(true);
+
+    // Finishing the animation returns cleanly to plain idle AppText.
+    const springFinish = mockState.withSpringCalls.at(-1)?.callback;
+    expect(springFinish).toBeDefined();
+    act(() => {
+      springFinish?.(true);
+    });
+    expect(container.querySelector('[data-testid="rolling-metric"]')?.tagName).toBe("SPAN");
+    expect(container.textContent).toBe("99%");
+
+    // Reduced motion keeps the 160ms opacity crossfade via ReduceMotion.Never.
+    mockState.reduceMotion = true;
+    mockState.withTimingCalls.length = 0;
+    act(() => {
+      root.render(
+        <RollingNumber
+          value={98}
+          formatted="98%"
+          className="shrink-0 text-2xl text-foreground"
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+          testID="rolling-metric"
+        />,
+      );
+    });
+    expect(mockState.withTimingCalls.at(-1)?.config?.reduceMotion).toBe("never");
+
+    // Helper checks for mode resolution, multi-line forcing, layout extraction, and RollingText.
+    expect(resolveEffectiveRollingMode("auto", true, 1)).toBe("whole");
+    expect(resolveEffectiveRollingMode("digits", false, 2)).toBe("whole");
+    expect(resolveEffectiveRollingMode("auto", false, 1)).toBe("auto");
+    expect(splitRollingContainerLayout("shrink-0 min-w-0 text-xs")).toEqual({
+      containerStyle: { flexShrink: 0, minWidth: 0 },
+      textClassName: "text-xs",
+    });
+
+    mockState.withTimingCalls.length = 0;
+    act(() => {
+      root.render(
+        <RollingText text="Connecting..." className="shrink-0 text-sm" testID="rolling-text" />,
+      );
+    });
+    act(() => {
+      root.render(<RollingText text="Live" className="shrink-0 text-sm" testID="rolling-text" />);
+    });
+    const textOuter = container.querySelector('[data-testid="rolling-text"]');
+    expect(textOuter?.getAttribute("data-flex-shrink")).toBe("0");
+    expect(textOuter?.querySelector("span")?.textContent).toBe("Connecting...");
+    expect(mockState.withTimingCalls.at(-1)?.config?.reduceMotion).toBe("never");
+  });
+
+  it("omits pre-layout meter fill flash unless reduceMotion is enabled and cancels animations on unmount", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    // Before onLayout with reduceMotion=false: no pre-layout bar child inside progressbar or composition bar.
+    act(() => {
+      root.render(
+        <>
+          <AnimatedMeterBar fraction={0.6} color="#3b82f6" />
+          <AnimatedCompositionBar
+            segments={[
+              { id: "a", label: "In use", valueText: "8 GB", fraction: 0.5, color: "#3b82f6" },
+            ]}
+          />
+        </>,
+      );
+    });
+    const meterTrack = container.querySelector('[role="progressbar"]') as HTMLElement | null;
+    const compTrack = container.querySelector('[role="image"]') as HTMLElement | null;
+    expect(meterTrack?.children.length).toBe(0);
+    expect(compTrack?.children.length).toBe(0);
+
+    // Trigger onLayout -> animated bars mount and animate; unmounting cancels both animations.
+    act(() => {
+      meterTrack?.click();
+      compTrack?.click();
+    });
+    expect(meterTrack?.querySelectorAll('[data-animated="true"]').length).toBe(1);
+    expect(compTrack?.querySelectorAll('[data-animated="true"]').length).toBe(1);
+
+    mockState.cancelAnimationCalls = 0;
+    act(() => {
+      root.unmount();
+    });
+    expect(mockState.cancelAnimationCalls).toBeGreaterThanOrEqual(2);
+
+    // With reduceMotion=true before onLayout, static fallback bars render immediately.
+    mockState.reduceMotion = true;
+    const reducedRoot = createRoot(container);
+    roots.push(reducedRoot);
+    act(() => {
+      reducedRoot.render(
+        <>
+          <AnimatedMeterBar fraction={0.6} color="#3b82f6" />
+          <AnimatedCompositionBar
+            segments={[
+              { id: "a", label: "In use", valueText: "8 GB", fraction: 0.5, color: "#3b82f6" },
+            ]}
+          />
+        </>,
+      );
+    });
+    expect(container.querySelector('[role="progressbar"]')?.children.length).toBe(1);
+    expect(container.querySelector('[role="image"]')?.children.length).toBe(1);
   });
 });

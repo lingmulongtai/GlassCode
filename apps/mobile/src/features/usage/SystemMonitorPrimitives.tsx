@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useSharedValue,
@@ -9,6 +10,7 @@ import Animated, {
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { RollingNumber } from "../../components/ui/RollingNumber";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 
@@ -58,16 +60,20 @@ export function AnimatedMeterBar(props: {
   const reduceMotion = useReduceMotionEnabled();
   const [trackWidth, setTrackWidth] = useState(0);
   const clamped = Math.min(1, Math.max(0, Number.isFinite(props.fraction) ? props.fraction : 0));
-  const animatedFraction = useSharedValue(clamped);
+  const animatedFraction = useSharedValue(reduceMotion ? clamped : 0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Reanimated UI-thread bar width transition when the metric fraction updates
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Reanimated UI-thread bar width transition on initial reveal and sample updates
   useEffect(() => {
-    animatedFraction.set(
-      reduceMotion
-        ? clamped
-        : withTiming(clamped, { duration: 300, easing: Easing.out(Easing.cubic) }),
-    );
-  }, [animatedFraction, clamped, reduceMotion]);
+    if (reduceMotion) {
+      animatedFraction.set(clamped);
+      return;
+    }
+    if (trackWidth <= 0) return;
+    animatedFraction.set(withTiming(clamped, { duration: 300, easing: Easing.out(Easing.cubic) }));
+    return () => {
+      cancelAnimation(animatedFraction);
+    };
+  }, [animatedFraction, clamped, reduceMotion, trackWidth]);
 
   const fillStyle = useAnimatedStyle(() => {
     const width = trackWidth * animatedFraction.value;
@@ -101,7 +107,7 @@ export function AnimatedMeterBar(props: {
             fillStyle,
           ]}
         />
-      ) : (
+      ) : reduceMotion ? (
         <View
           style={{
             width: `${Math.round(clamped * 100)}%`,
@@ -110,7 +116,7 @@ export function AnimatedMeterBar(props: {
             borderRadius: barHeight / 2,
           }}
         />
-      )}
+      ) : null}
     </View>
   );
 }
@@ -119,6 +125,7 @@ export interface CompositionSegment {
   readonly id: string;
   readonly label: string;
   readonly valueText: string;
+  readonly numericValue?: number | null;
   readonly fraction: number;
   readonly color: string;
 }
@@ -131,9 +138,9 @@ function AnimatedCompositionSlice(props: {
   readonly reduceMotion: boolean;
 }) {
   const clamped = Math.min(1, Math.max(0, props.fraction));
-  const widthVal = useSharedValue(props.totalWidth * clamped);
+  const widthVal = useSharedValue(props.reduceMotion ? props.totalWidth * clamped : 0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates memory composition segment width smoothly on sample updates
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates memory composition segment width smoothly on initial reveal and sample updates
   useEffect(() => {
     const target = props.totalWidth * clamped;
     widthVal.set(
@@ -141,6 +148,9 @@ function AnimatedCompositionSlice(props: {
         ? target
         : withTiming(target, { duration: 300, easing: Easing.out(Easing.cubic) }),
     );
+    return () => {
+      cancelAnimation(widthVal);
+    };
   }, [clamped, props.reduceMotion, props.totalWidth, widthVal]);
 
   const style = useAnimatedStyle(() => ({
@@ -179,25 +189,30 @@ export function AnimatedCompositionBar(props: {
                 reduceMotion={reduceMotion}
               />
             ))
-          : props.segments.map((segment) => (
-              <View
-                key={segment.id}
-                style={{
-                  flexGrow: Math.max(0, segment.fraction),
-                  height: barHeight,
-                  backgroundColor: segment.color,
-                }}
-              />
-            ))}
+          : reduceMotion
+            ? props.segments.map((segment) => (
+                <View
+                  key={segment.id}
+                  style={{
+                    flexGrow: Math.max(0, segment.fraction),
+                    height: barHeight,
+                    backgroundColor: segment.color,
+                  }}
+                />
+              ))
+            : null}
       </View>
       <View className="flex-row flex-wrap gap-x-4 gap-y-1.5">
         {props.segments.map((segment) => (
           <View key={segment.id} className="flex-row items-center gap-1.5">
             <View className="size-2 rounded-full" style={{ backgroundColor: segment.color }} />
             <Text className="text-xs text-foreground-muted">{segment.label}</Text>
-            <Text className="text-xs font-t3-medium tabular-nums text-foreground">
-              {segment.valueText}
-            </Text>
+            <RollingNumber
+              value={segment.numericValue}
+              formatted={segment.valueText}
+              className="text-xs font-t3-medium tabular-nums text-foreground"
+              numberOfLines={1}
+            />
           </View>
         ))}
       </View>
@@ -209,26 +224,29 @@ export function AnimatedCompositionBar(props: {
 export function MetricReadout(props: {
   readonly label: string;
   readonly value: string;
+  readonly numericValue?: number | null;
   readonly unit?: string;
   readonly secondary?: string;
 }) {
   return (
-    <View className="w-1/3 gap-0.5 pr-3">
+    <View className="w-1/3 min-w-0 gap-0.5 overflow-hidden pr-2.5">
       <Text className="text-xs text-foreground-muted" numberOfLines={1}>
         {props.label}
       </Text>
-      <View className="flex-row items-baseline gap-1">
-        <Text
-          className="text-2xl font-sans tabular-nums text-foreground"
-          style={{ fontWeight: "300" }}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.75}
-        >
-          {props.value}
-        </Text>
+      <View className="min-w-0 flex-row items-baseline gap-1">
+        <View className="min-w-0 shrink">
+          <RollingNumber
+            value={props.numericValue}
+            formatted={props.value}
+            className="text-2xl font-sans tabular-nums text-foreground"
+            style={{ fontWeight: "300" }}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+          />
+        </View>
         {props.unit ? (
-          <Text className="text-xs font-sans text-foreground-muted" numberOfLines={1}>
+          <Text className="shrink-0 text-xs font-sans text-foreground-muted" numberOfLines={1}>
             {props.unit}
           </Text>
         ) : null}

@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View, type ViewInstance } from "react-native";
 import Animated, {
   Easing,
@@ -9,6 +9,8 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RollingNumber } from "../../components/ui/RollingNumber";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import {
@@ -24,6 +26,10 @@ import {
   type SystemMonitorChartSeries,
   type SystemMonitorDisplayClock,
 } from "./SystemMonitorChart";
+import {
+  SystemMonitorDeviceRail,
+  type SystemMonitorDeviceRailEntry,
+} from "./SystemMonitorDeviceRail";
 import {
   buildSystemMonitorDevices,
   chooseCoreGridColumns,
@@ -200,6 +206,7 @@ function deviceSummaryCopy(
 ): {
   readonly title: string;
   readonly primary: string;
+  readonly numericPrimary: number | null;
   readonly summary: string;
   readonly accessibilityLabel: string;
 } {
@@ -212,12 +219,14 @@ function deviceSummaryCopy(
       return {
         title,
         primary: pct,
+        numericPrimary: latest.cpu.total,
         summary: ghz ?? "",
         accessibilityLabel: `${title}: ${summary}`,
       };
     }
     case "mem": {
-      const pct = latest.mem.total > 0 ? Math.round((100 * latest.mem.used) / latest.mem.total) : 0;
+      const pctRaw = latest.mem.total > 0 ? (100 * latest.mem.used) / latest.mem.total : 0;
+      const pct = Math.round(pctRaw);
       const usedGb = formatGigabytesCompact(latest.mem.used);
       const totalGb = formatGigabytesCompact(latest.mem.total);
       const title = gt`Memory`;
@@ -225,6 +234,7 @@ function deviceSummaryCopy(
       return {
         title,
         primary: `${pct}%`,
+        numericPrimary: pctRaw,
         summary,
         accessibilityLabel: gt`${{ title }}: ${{ used: usedGb }} / ${{ total: totalGb }} GB (${{ percent: pct }}%)`,
       };
@@ -239,6 +249,7 @@ function deviceSummaryCopy(
         return {
           title,
           primary: pct,
+          numericPrimary: device.disk.active,
           summary: kind ?? "",
           accessibilityLabel: kind ? `${title}: ${kind} ${pct}` : `${title}: ${pct}`,
         };
@@ -249,6 +260,7 @@ function deviceSummaryCopy(
       return {
         title,
         primary: pct,
+        numericPrimary: latest.disk.active,
         summary: rw,
         accessibilityLabel: `${title}: ${pct}, ${rw}`,
       };
@@ -262,6 +274,7 @@ function deviceSummaryCopy(
       return {
         title,
         primary: downText,
+        numericPrimary: down,
         summary: upText,
         accessibilityLabel: `${title}: ${downText} ${upText}`,
       };
@@ -278,9 +291,11 @@ function deviceSummaryCopy(
         .join(" ");
       const primary = pct || extras || device.gpu.name;
       const summary = pct ? extras : "";
+      const numericPrimary = device.gpu.util ?? device.gpu.temp ?? device.gpu.power ?? null;
       return {
         title,
         primary,
+        numericPrimary,
         summary,
         accessibilityLabel: `${title}: ${[primary, summary].filter(Boolean).join(" ")}`,
       };
@@ -296,6 +311,7 @@ function deviceSummaryCopy(
       return {
         title,
         primary: pct,
+        numericPrimary: bat.percent,
         summary: detail,
         accessibilityLabel: `${title}: ${pct} ${detail}`,
       };
@@ -376,13 +392,13 @@ const PhoneDeviceTile = memo(function PhoneDeviceTile(props: {
             </Text>
           </View>
           <View className="flex-row items-baseline gap-1.5">
-            <Text
+            <RollingNumber
+              value={copy.numericPrimary}
+              formatted={copy.primary}
               className="shrink-0 text-lg font-sans tabular-nums text-foreground"
               style={{ fontWeight: "300" }}
               numberOfLines={1}
-            >
-              {copy.primary}
-            </Text>
+            />
             {copy.summary ? (
               <Text
                 className="min-w-0 flex-1 text-[11px] tabular-nums text-foreground-muted"
@@ -404,107 +420,6 @@ const PhoneDeviceTile = memo(function PhoneDeviceTile(props: {
     </Pressable>
   );
 });
-
-const WideRailItem = memo(function WideRailItem(props: {
-  readonly device: SystemMonitorDevice;
-  readonly latest: SystemMonitorSample;
-  readonly samples: readonly SystemMonitorSample[];
-  readonly clock: SystemMonitorDisplayClock;
-  readonly selected: boolean;
-  readonly palette: SystemMonitorPalette;
-  readonly onSelect: (id: string) => void;
-}) {
-  const gt = useGT();
-  const copy = deviceSummaryCopy(props.device, props.latest, gt);
-  const colors = props.palette.devices[props.device.colorKey];
-  const { series, maxValue } = useMemo(
-    () => seriesForDevice(props.device, props.samples, props.palette),
-    [props.device, props.palette, props.samples],
-  );
-  const peak = useMemo(() => {
-    if (maxValue !== null) return maxValue;
-    let max = 0;
-    for (const s of series) {
-      for (const p of s.samples) {
-        if (p.value !== null && p.value > max) max = p.value;
-      }
-    }
-    return updateRateScaleWithHysteresis(null, max);
-  }, [maxValue, series]);
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: props.selected }}
-      accessibilityLabel={copy.accessibilityLabel}
-      onPress={() => props.onSelect(props.device.id)}
-      className={cn(
-        "min-h-[56px] flex-row items-center gap-2.5 rounded-xl px-2.5 py-2",
-        props.selected ? "bg-subtle" : "active:bg-subtle/60",
-      )}
-    >
-      <View
-        style={{
-          width: 3,
-          height: 28,
-          borderRadius: 2,
-          backgroundColor: props.selected ? colors.line : "transparent",
-        }}
-      />
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
-          {copy.title}
-        </Text>
-        <Text className="text-xs tabular-nums text-foreground-muted" numberOfLines={1}>
-          {copy.summary ? `${copy.primary} ${copy.summary}` : copy.primary}
-        </Text>
-      </View>
-      <View style={{ width: 64 }}>
-        <SystemMonitorChart
-          series={series}
-          height={34}
-          maxValue={peak}
-          windowMs={60_000}
-          clock={props.clock}
-          framed
-          frameBorderColor={props.selected ? colors.line : props.palette.frameBorder}
-          gridColor="transparent"
-          horizontalGridLines={0}
-        />
-      </View>
-    </Pressable>
-  );
-});
-
-function InlineToggleButton(props: {
-  readonly label: string;
-  readonly selected: boolean;
-  readonly accentColor: string;
-  readonly onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: props.selected }}
-      onPress={props.onPress}
-      className={cn(
-        "min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-3 py-2",
-        props.selected ? "bg-subtle-strong" : "bg-transparent active:bg-subtle",
-      )}
-      style={props.selected ? { borderWidth: 1, borderColor: props.accentColor } : undefined}
-    >
-      <Text
-        className={cn(
-          "text-xs font-t3-medium",
-          props.selected ? "text-foreground" : "text-foreground-muted",
-        )}
-        numberOfLines={1}
-      >
-        {props.label}
-      </Text>
-    </Pressable>
-  );
-}
 
 function ChartLegend(props: {
   readonly items: readonly {
@@ -740,21 +655,61 @@ export function SystemMonitorPerformance(props: {
 
   const scrubAgoSeconds = scrub?.agoSeconds ?? null;
 
+  const railEntries = useMemo<readonly SystemMonitorDeviceRailEntry[]>(() => {
+    if (!props.wide) return [];
+    return devices.map((device) => {
+      const copy = deviceSummaryCopy(device, props.latest, gt);
+      const { series, maxValue } = seriesForDevice(device, props.samples, props.palette);
+      let peak: number;
+      if (maxValue !== null) {
+        peak = maxValue;
+      } else {
+        let max = 0;
+        for (const s of series) {
+          for (const p of s.samples) {
+            if (p.value !== null && p.value > max) max = p.value;
+          }
+        }
+        peak = updateRateScaleWithHysteresis(null, max);
+      }
+      return {
+        id: device.id,
+        colorKey: device.colorKey,
+        title: copy.title,
+        primary: copy.primary,
+        numericPrimary: copy.numericPrimary,
+        summary: copy.summary,
+        accessibilityLabel: copy.accessibilityLabel,
+        series,
+        maxValue: peak,
+      };
+    });
+  }, [devices, gt, props.latest, props.palette, props.samples, props.wide]);
+
+  const [detailCardWidth, setDetailCardWidth] = useState(0);
+  const handleDetailCardLayout = useCallback(
+    (event: { readonly nativeEvent: { readonly layout: { readonly width: number } } }) => {
+      const nextWidth = Math.round(event.nativeEvent.layout.width);
+      setDetailCardWidth((prev) => (Math.abs(prev - nextWidth) < 2 ? prev : nextWidth));
+    },
+    [],
+  );
+  const sideBySideSpecs = props.wide && detailCardWidth >= 600;
+
   const renderDetailContent = () => {
     const { latest, samples, palette } = props;
     const windowToggle = (
-      <View className="flex-row items-center gap-1 rounded-xl bg-subtle/50 p-0.5">
-        <InlineToggleButton
-          label={gt`60 s`}
-          selected={windowSec === 60}
+      <View style={{ width: 148, maxWidth: "100%", overflow: "visible" }}>
+        <SegmentedControl
+          options={[
+            { value: 60 as const, label: gt`60 s` },
+            { value: 180 as const, label: gt`3 min` },
+          ]}
+          selected={windowSec}
+          onSelect={setWindowSec}
+          variant="card"
+          size="compact"
           accentColor={deviceColors.line}
-          onPress={() => setWindowSec(60)}
-        />
-        <InlineToggleButton
-          label={gt`3 min`}
-          selected={windowSec === 180}
-          accentColor={deviceColors.line}
-          onPress={() => setWindowSec(180)}
         />
       </View>
     );
@@ -785,18 +740,20 @@ export function SystemMonitorPerformance(props: {
       metrics: readonly {
         readonly label: string;
         readonly value: string;
+        readonly numericValue?: number | null;
         readonly unit?: string;
         readonly secondary?: string;
       }[],
       specs: readonly SpecRowItem[],
     ) => (
-      <View className={cn("gap-4", props.wide && "flex-row items-start gap-6")}>
-        <View className={cn("min-w-0 flex-row flex-wrap gap-y-3", props.wide && "flex-1")}>
+      <View className={cn("gap-4", sideBySideSpecs && "flex-row items-start gap-6")}>
+        <View className={cn("min-w-0 flex-row flex-wrap gap-y-3", sideBySideSpecs && "flex-1")}>
           {metrics.map((m) => (
             <MetricReadout
               key={m.label}
               label={m.label}
               value={m.value}
+              numericValue={m.numericValue}
               unit={m.unit}
               secondary={m.secondary}
             />
@@ -804,7 +761,9 @@ export function SystemMonitorPerformance(props: {
         </View>
         {specs.length > 0 ? (
           <View
-            className={cn(props.wide ? "w-[220px] shrink-0" : "border-t border-separator pt-3")}
+            className={cn(
+              sideBySideSpecs ? "w-[220px] shrink-0" : "border-t border-separator pt-3",
+            )}
           >
             <SpecRowList rows={specs} />
           </View>
@@ -834,13 +793,24 @@ export function SystemMonitorPerformance(props: {
           });
         }
 
-        const cpuMetrics: { label: string; value: string; unit?: string }[] = [
-          { label: gt`Utilization`, value: String(Math.round(latest.cpu.total)), unit: "%" },
+        const cpuMetrics: {
+          label: string;
+          value: string;
+          numericValue?: number | null;
+          unit?: string;
+        }[] = [
+          {
+            label: gt`Utilization`,
+            value: String(Math.round(latest.cpu.total)),
+            numericValue: latest.cpu.total,
+            unit: "%",
+          },
         ];
         if (latest.cpu.mhz > 0) {
           cpuMetrics.push({
             label: gt`Speed`,
             value: (latest.cpu.mhz / 1000).toFixed(2),
+            numericValue: latest.cpu.mhz,
             unit: "GHz",
           });
         }
@@ -848,28 +818,33 @@ export function SystemMonitorPerformance(props: {
           cpuMetrics.push({
             label: gt`Temperature`,
             value: String(Math.round(latest.cpu.temp)),
+            numericValue: latest.cpu.temp,
             unit: "°C",
           });
         }
         cpuMetrics.push({
           label: gt`Processes`,
           value: latest.processes.toLocaleString(),
+          numericValue: latest.processes,
         });
         if (latest.threads !== null && latest.threads !== undefined) {
           cpuMetrics.push({
             label: gt`Threads`,
             value: latest.threads.toLocaleString(),
+            numericValue: latest.threads,
           });
         }
         if (latest.handles !== null && latest.handles !== undefined) {
           cpuMetrics.push({
             label: gt`Handles`,
             value: latest.handles.toLocaleString(),
+            numericValue: latest.handles,
           });
         }
         cpuMetrics.push({
           label: gt`Up time`,
           value: formatSystemUptime(latest.uptime),
+          numericValue: latest.uptime,
         });
 
         const cpuSpecs: SpecRowItem[] = [];
@@ -924,18 +899,20 @@ export function SystemMonitorPerformance(props: {
             </View>
             <View className="flex-row flex-wrap items-center justify-between gap-2">
               {latest.cpu.cores.length > 1 ? (
-                <View className="flex-row items-center gap-1 rounded-xl bg-subtle/50 p-0.5">
-                  <InlineToggleButton
-                    label={gt`Overview`}
-                    selected={cpuView === "overview"}
+                <View style={{ width: 208, maxWidth: "100%", overflow: "visible" }}>
+                  <SegmentedControl
+                    options={[
+                      { value: "overview" as const, label: gt`Overview` },
+                      {
+                        value: "cores" as const,
+                        label: gt`Logical (${{ count: latest.cpu.cores.length }})`,
+                      },
+                    ]}
+                    selected={cpuView}
+                    onSelect={setCpuView}
+                    variant="card"
+                    size="compact"
                     accentColor={deviceColors.line}
-                    onPress={() => setCpuView("overview")}
-                  />
-                  <InlineToggleButton
-                    label={gt`Logical (${{ count: latest.cpu.cores.length }})`}
-                    selected={cpuView === "cores"}
-                    accentColor={deviceColors.line}
-                    onPress={() => setCpuView("cores")}
                   />
                 </View>
               ) : (
@@ -1026,6 +1003,7 @@ export function SystemMonitorPerformance(props: {
             id: "in-use",
             label: gt`In use`,
             valueText: formatSystemBytes(inUseRaw),
+            numericValue: inUseRaw,
             fraction: inUseRaw / compTotal,
             color: palette.memoryComposition.inUse,
           },
@@ -1035,6 +1013,7 @@ export function SystemMonitorPerformance(props: {
             id: "compressed",
             label: gt`Compressed`,
             valueText: formatSystemBytes(mem.compressed),
+            numericValue: mem.compressed,
             fraction: mem.compressed / compTotal,
             color: palette.memoryComposition.compressed,
           });
@@ -1044,6 +1023,7 @@ export function SystemMonitorPerformance(props: {
             id: "cached",
             label: gt`Standby`,
             valueText: formatSystemBytes(cached),
+            numericValue: cached,
             fraction: cached / compTotal,
             color: palette.memoryComposition.cached,
           });
@@ -1053,15 +1033,23 @@ export function SystemMonitorPerformance(props: {
             id: "free",
             label: gt`Free`,
             valueText: formatSystemBytes(freeVal),
+            numericValue: freeVal,
             fraction: freeVal / compTotal,
             color: palette.memoryComposition.free,
           });
         }
 
-        const memMetrics: { label: string; value: string; unit?: string; secondary?: string }[] = [
+        const memMetrics: {
+          label: string;
+          value: string;
+          numericValue?: number | null;
+          unit?: string;
+          secondary?: string;
+        }[] = [
           {
             label: gt`In use`,
             value: formatGigabytesCompact(mem.used),
+            numericValue: mem.used,
             unit: "GB",
             secondary: `${pct}%`,
           },
@@ -1070,6 +1058,7 @@ export function SystemMonitorPerformance(props: {
           memMetrics.push({
             label: gt`Available`,
             value: formatGigabytesCompact(mem.available),
+            numericValue: mem.available,
             unit: "GB",
           });
         }
@@ -1077,6 +1066,7 @@ export function SystemMonitorPerformance(props: {
           memMetrics.push({
             label: gt`Committed`,
             value: formatGigabytesCompact(mem.committed),
+            numericValue: mem.committed,
             unit: "GB",
             ...(mem.commitLimit != null
               ? { secondary: `/ ${formatGigabytesCompact(mem.commitLimit)} GB` }
@@ -1087,30 +1077,35 @@ export function SystemMonitorPerformance(props: {
           memMetrics.push({
             label: gt`Cached`,
             value: formatSystemBytes(mem.cached),
+            numericValue: mem.cached,
           });
         }
         if (mem.pagedPool !== null && mem.pagedPool !== undefined) {
           memMetrics.push({
             label: gt`Paged pool`,
             value: formatSystemBytes(mem.pagedPool),
+            numericValue: mem.pagedPool,
           });
         }
         if (mem.nonPagedPool !== null && mem.nonPagedPool !== undefined) {
           memMetrics.push({
             label: gt`Non-paged pool`,
             value: formatSystemBytes(mem.nonPagedPool),
+            numericValue: mem.nonPagedPool,
           });
         }
         if (mem.wired !== null && mem.wired !== undefined) {
           memMetrics.push({
             label: gt`Wired`,
             value: formatSystemBytes(mem.wired),
+            numericValue: mem.wired,
           });
         }
         if (mem.swapUsed !== null && mem.swapUsed !== undefined) {
           memMetrics.push({
             label: gt`Swap used`,
             value: formatSystemBytes(mem.swapUsed),
+            numericValue: mem.swapUsed,
           });
         }
 
@@ -1241,15 +1236,26 @@ export function SystemMonitorPerformance(props: {
         const readVal = disk ? disk.read : latest.disk.read;
         const writeVal = disk ? disk.write : latest.disk.write;
 
-        const diskMetrics: { label: string; value: string; unit?: string }[] = [
-          { label: gt`Active time`, value: String(Math.round(activeVal)), unit: "%" },
-          { label: gt`Read speed`, value: formatSystemRate(readVal) },
-          { label: gt`Write speed`, value: formatSystemRate(writeVal) },
+        const diskMetrics: {
+          label: string;
+          value: string;
+          numericValue?: number | null;
+          unit?: string;
+        }[] = [
+          {
+            label: gt`Active time`,
+            value: String(Math.round(activeVal)),
+            numericValue: activeVal,
+            unit: "%",
+          },
+          { label: gt`Read speed`, value: formatSystemRate(readVal), numericValue: readVal },
+          { label: gt`Write speed`, value: formatSystemRate(writeVal), numericValue: writeVal },
         ];
         if (disk && disk.latencyMs !== null) {
           diskMetrics.push({
             label: gt`Response time`,
             value: disk.latencyMs.toFixed(1),
+            numericValue: disk.latencyMs,
             unit: "ms",
           });
         }
@@ -1431,8 +1437,8 @@ export function SystemMonitorPerformance(props: {
         const downVal = adapter ? adapter.down : latest.net.down;
         const upVal = adapter ? adapter.up : latest.net.up;
         const netMetrics = [
-          { label: gt`Receive`, value: formatSystemRate(downVal) },
-          { label: gt`Send`, value: formatSystemRate(upVal) },
+          { label: gt`Receive`, value: formatSystemRate(downVal), numericValue: downVal },
+          { label: gt`Send`, value: formatSystemRate(upVal), numericValue: upVal },
         ];
 
         const netSpecs: SpecRowItem[] = [];
@@ -1466,7 +1472,7 @@ export function SystemMonitorPerformance(props: {
 
         return (
           <View className="gap-3">
-            <View className="flex-row flex-wrap items-baseline justify-between gap-2">
+            <View className="flex-row flex-wrap items-center justify-between gap-2">
               <Text className="text-xl font-t3-semibold text-foreground">
                 {adapter ? adapter.name : gt`Network`}
               </Text>
@@ -1525,12 +1531,18 @@ export function SystemMonitorPerformance(props: {
           },
         ];
 
-        const gpuMetrics: { label: string; value: string; unit?: string; secondary?: string }[] =
-          [];
+        const gpuMetrics: {
+          label: string;
+          value: string;
+          numericValue?: number | null;
+          unit?: string;
+          secondary?: string;
+        }[] = [];
         if (gpu.util !== null) {
           gpuMetrics.push({
             label: gt`Utilization`,
             value: String(Math.round(gpu.util)),
+            numericValue: gpu.util,
             unit: "%",
           });
         }
@@ -1538,6 +1550,7 @@ export function SystemMonitorPerformance(props: {
           gpuMetrics.push({
             label: gt`Temperature`,
             value: String(Math.round(gpu.temp)),
+            numericValue: gpu.temp,
             unit: "°C",
           });
         }
@@ -1545,6 +1558,7 @@ export function SystemMonitorPerformance(props: {
           gpuMetrics.push({
             label: gt`Power`,
             value: gpu.power.toFixed(1),
+            numericValue: gpu.power,
             unit:
               gpu.powerLimit !== null && gpu.powerLimit !== undefined && gpu.powerLimit > 0
                 ? `/ ${Math.round(gpu.powerLimit)} W`
@@ -1555,6 +1569,7 @@ export function SystemMonitorPerformance(props: {
           gpuMetrics.push({
             label: gt`Clock`,
             value: String(Math.round(gpu.clockMhz)),
+            numericValue: gpu.clockMhz,
             unit: "MHz",
           });
         }
@@ -1562,6 +1577,7 @@ export function SystemMonitorPerformance(props: {
           gpuMetrics.push({
             label: gt`Memory utilization`,
             value: String(Math.round(gpu.memUtil)),
+            numericValue: gpu.memUtil,
             unit: "%",
           });
         }
@@ -1660,9 +1676,13 @@ export function SystemMonitorPerformance(props: {
                       <Text className="min-w-0 shrink text-xs text-foreground" numberOfLines={1}>
                         {engine.name}
                       </Text>
-                      <Text className="text-xs tabular-nums text-foreground-muted">
-                        {`${Math.round(engine.util)}%`}
-                      </Text>
+                      <RollingNumber
+                        value={engine.util}
+                        formatted={`${Math.round(engine.util)}%`}
+                        align="right"
+                        className="text-xs tabular-nums text-foreground-muted"
+                        numberOfLines={1}
+                      />
                     </View>
                     <AnimatedMeterBar
                       fraction={engine.util / 100}
@@ -1690,17 +1710,29 @@ export function SystemMonitorPerformance(props: {
           },
         ];
 
-        const batMetrics: { label: string; value: string; unit?: string }[] = [
-          { label: gt`Charge`, value: String(Math.round(bat.percent)), unit: "%" },
+        const batMetrics: {
+          label: string;
+          value: string;
+          numericValue?: number | null;
+          unit?: string;
+        }[] = [
+          {
+            label: gt`Charge`,
+            value: String(Math.round(bat.percent)),
+            numericValue: bat.percent,
+            unit: "%",
+          },
           {
             label: gt`State`,
             value: batteryStateLabel(bat, gt),
+            numericValue: null,
           },
         ];
         if (bat.watts !== null && bat.watts !== undefined) {
           batMetrics.push({
             label: bat.watts >= 0 ? gt`Charge rate` : gt`Discharge rate`,
             value: `${bat.watts >= 0 ? "+" : ""}${bat.watts.toFixed(1)}`,
+            numericValue: bat.watts,
             unit: "W",
           });
         }
@@ -1708,6 +1740,7 @@ export function SystemMonitorPerformance(props: {
           batMetrics.push({
             label: gt`Time remaining`,
             value: formatDurationShort(bat.remainingSec),
+            numericValue: bat.remainingSec,
           });
         }
 
@@ -1762,24 +1795,18 @@ export function SystemMonitorPerformance(props: {
   if (props.wide) {
     return (
       <View className="flex-row items-start gap-4">
-        <View style={{ width: 268 }}>
-          <MonitorCard className="gap-1 p-2" cornerRadius={20}>
-            {devices.map((device) => (
-              <WideRailItem
-                key={device.id}
-                device={device}
-                latest={props.latest}
-                samples={props.samples}
-                clock={props.clock}
-                selected={device.id === selectedDevice.id}
-                palette={props.palette}
-                onSelect={setSelectedId}
-              />
-            ))}
-          </MonitorCard>
+        <View style={{ width: 268, overflow: "visible" }}>
+          <SystemMonitorDeviceRail
+            entries={railEntries}
+            selectedId={selectedDevice.id}
+            clock={props.clock}
+            palette={props.palette}
+            onSelect={setSelectedId}
+            onScrubActiveChange={props.onScrubActiveChange}
+          />
         </View>
         <View className="min-w-0 flex-1">
-          <MonitorCard>
+          <MonitorCard onLayout={handleDetailCardLayout}>
             <Animated.View style={detailSettleStyle}>{renderDetailContent()}</Animated.View>
           </MonitorCard>
         </View>
