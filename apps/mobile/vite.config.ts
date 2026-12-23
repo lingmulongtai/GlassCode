@@ -70,6 +70,7 @@ const reactTests = [
   "src/features/threads/use-thread-list-now.test.tsx",
   "src/features/threads/use-visible-second-clock.test.tsx",
   "src/features/usage/SystemMonitorSection.test.tsx",
+  "src/features/usage/UsageModelPricesSheet.test.tsx",
   "src/features/usage/UsageRouteScreen.test.tsx",
   "src/features/threads/use-composer-command-menu.select.test.tsx",
   "src/features/threads/ThreadScreenHost.test.tsx",

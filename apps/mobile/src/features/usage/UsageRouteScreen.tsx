@@ -11,10 +11,10 @@ import {
 } from "@t3tools/client-runtime/state/usage-progress";
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
   splitOutputTokens,
   type DailyTotals,
   type MergedUsage,
+  type ModelTotals,
 } from "@t3tools/shared/usageMerge";
 import {
   enumerateDays,
@@ -39,7 +39,13 @@ import {
   type Msg,
 } from "gt-react-native";
 import { memo, use, useMemo, useRef, useState, type ReactNode } from "react";
-import { Platform, View, type ScrollViewInstance, type ViewInstance } from "react-native";
+import {
+  Platform,
+  Pressable,
+  View,
+  type ScrollViewInstance,
+  type ViewInstance,
+} from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -53,10 +59,12 @@ import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContex
 import { WallpaperAttributionFooter } from "../liquid-glass/WallpaperAttributionFooter";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { GlassUsageSkeleton } from "../../components/ui/GlassSkeleton";
 import { useGlassHeaderTopInset } from "../../components/ui/GlassHeaderOverlayContext";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -77,6 +85,13 @@ import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { SystemMonitorSection } from "./SystemMonitorSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
+import { UsageModelPricesSheet, useUsagePriceTargets } from "./UsageModelPricesSheet";
+import {
+  collectCustomModels,
+  describeModelPricing,
+  isUsageModelUnpriced,
+  type UsagePriceTarget,
+} from "./usagePriceOverrides";
 import type { UsageChartMetric } from "./usageChartData";
 import {
   PROVIDER_LABEL,
@@ -241,12 +256,33 @@ function UsageScreen(props: {
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
+  const [priceSheet, setPriceSheet] = useState<{
+    readonly open: boolean;
+    readonly initialModel: {
+      readonly model: string;
+      readonly provider?: UsageProviderKind;
+    } | null;
+  }>({ open: false, initialModel: null });
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
     hiddenProviders,
     !headerOnly,
   );
+  const priceTargets = useUsagePriceTargets();
+  const selectedPriceTargets =
+    selectedEnvironmentIds === null
+      ? priceTargets
+      : priceTargets.filter((target) => selectedEnvironmentIds.has(target.environmentId));
+  const unpricedModels = merged.models.filter(isUsageModelUnpriced);
+  const unpricedTokensTotal = unpricedModels.reduce((sum, entry) => sum + entry.totalTokens, 0);
+  const customModels = collectCustomModels(selectedPriceTargets);
+  const handleSelectModel = (entry: ModelTotals) => {
+    setPriceSheet({
+      open: true,
+      initialModel: { model: entry.model, provider: entry.provider },
+    });
+  };
   const isFocused = useIsFocused();
   const appActive = useAppActive();
   const limits = useRefreshLimits(
@@ -363,6 +399,37 @@ function UsageScreen(props: {
       onPress: () => setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider)),
     })),
   };
+  const pricesMenuSubtitle =
+    unpricedModels.length > 0
+      ? gt`${plural(
+          { count: unpricedModels.length },
+          {
+            one: part`${{ count: unpricedModels.length }} unpriced`,
+            other: part`${{ count: unpricedModels.length }} unpriced`,
+          },
+        )}`
+      : customModels.length > 0
+        ? gt`${plural(
+            { count: customModels.length },
+            {
+              one: part`${{ count: customModels.length }} custom`,
+              other: part`${{ count: customModels.length }} custom`,
+            },
+          )}`
+        : gt`Custom prices & mappings`;
+  const pricesGroup = {
+    id: "prices",
+    inline: true,
+    items: [
+      {
+        id: "prices:manage",
+        title: gt`Model prices`,
+        subtitle: pricesMenuSubtitle,
+        icon: "tag",
+        onPress: () => setPriceSheet({ open: true, initialModel: null }),
+      },
+    ],
+  };
   const filterMenu = {
     title: hideProviderFilter ? gt`Filter usage environments` : gt`Filters`,
     icon:
@@ -388,6 +455,7 @@ function UsageScreen(props: {
           ),
       })),
       ...(hideProviderFilter ? [] : [providerGroup]),
+      ...(!hideProviderFilter && environments.length > 0 ? [pricesGroup] : []),
     ],
   };
 
@@ -751,12 +819,95 @@ function UsageScreen(props: {
                         />
                         <BreakdownSection merged={merged} metric={metric} wide={wide} />
                         {merged.models.length > 0 ? (
-                          <SettingsSection title={gt`By model`}>
-                            <View className="p-4">
+                          <SettingsSection
+                            title={gt`By model`}
+                            trailing={
+                              environments.length > 0 &&
+                              unpricedModels.length === 0 &&
+                              customModels.length > 0 ? (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={gt`Model prices`}
+                                  hitSlop={8}
+                                  onPress={() => setPriceSheet({ open: true, initialModel: null })}
+                                  className="rounded-full bg-primary/10 px-3 py-1 active:opacity-70"
+                                >
+                                  <Text className="text-xs font-t3-medium text-primary-text">
+                                    {gt`Model prices`}
+                                  </Text>
+                                </Pressable>
+                              ) : undefined
+                            }
+                          >
+                            {unpricedModels.length > 0 && environments.length > 0
+                              ? (() => {
+                                  const unpricedTitle = gt`${plural(
+                                    { count: unpricedModels.length },
+                                    {
+                                      one: part`${{ count: unpricedModels.length }} unpriced model`,
+                                      other: part`${{ count: unpricedModels.length }} unpriced models`,
+                                    },
+                                  )}`;
+                                  const unpricedSubtitle = gt`${{
+                                    tokens: tokenLabel(
+                                      unpricedTokensTotal,
+                                      formatTokens(unpricedTokensTotal, formattingLocale),
+                                      m,
+                                    ),
+                                  }} · Tap to set prices or mappings`;
+                                  return (
+                                    <RowPressable
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`${unpricedTitle}, ${unpricedSubtitle}`}
+                                      onPress={() =>
+                                        setPriceSheet({ open: true, initialModel: null })
+                                      }
+                                      className="flex-row items-center gap-3 border-b border-border-subtle px-4 py-3 active:opacity-70"
+                                    >
+                                      <SymbolView
+                                        name="tag"
+                                        size={18}
+                                        tintColorClassName="accent-primary-text"
+                                      />
+                                      <View className="min-w-0 flex-1 gap-0.5">
+                                        <Text
+                                          className="text-sm font-t3-semibold text-foreground"
+                                          numberOfLines={1}
+                                        >
+                                          {unpricedTitle}
+                                        </Text>
+                                        <Text
+                                          className="text-xs tabular-nums text-foreground-muted"
+                                          numberOfLines={2}
+                                        >
+                                          {unpricedSubtitle}
+                                        </Text>
+                                      </View>
+                                      <View className="flex-row items-center gap-1.5">
+                                        <View className="rounded-full bg-primary/15 px-3 py-1.5">
+                                          <Text className="text-xs font-t3-semibold text-primary-text">
+                                            {gt`Fix prices`}
+                                          </Text>
+                                        </View>
+                                        <SymbolView
+                                          name="chevron.right"
+                                          size={13}
+                                          tintColorClassName="accent-primary-text"
+                                        />
+                                      </View>
+                                    </RowPressable>
+                                  );
+                                })()
+                              : null}
+                            <View className={environments.length > 0 ? "px-4 py-2.5" : "p-4"}>
                               <UsageRows
                                 entries={merged.models}
                                 metric={metric}
                                 columns={wide ? 2 : 1}
+                                onSelectModel={
+                                  environments.length > 0 ? handleSelectModel : undefined
+                                }
+                                priceTargets={selectedPriceTargets}
                               />
                             </View>
                           </SettingsSection>
@@ -771,6 +922,15 @@ function UsageScreen(props: {
           <WallpaperAttributionFooter />
         </ScrollView>
       )}
+      {!headerOnly && priceSheet.open ? (
+        <UsageModelPricesSheet
+          usage={environments}
+          models={merged.models}
+          initialSelectedEnvironmentIds={selectedEnvironmentIds}
+          initialModel={priceSheet.initialModel}
+          onClose={() => setPriceSheet({ open: false, initialModel: null })}
+        />
+      ) : null}
     </SettingsScreen>
   );
 }
@@ -998,10 +1158,14 @@ const UsageRows = memo(function UsageRows({
   entries,
   metric,
   columns = 1,
+  onSelectModel,
+  priceTargets,
 }: {
   readonly entries: MergedUsage["providers"] | MergedUsage["models"];
   readonly metric: UsageChartMetric;
   readonly columns?: 1 | 2;
+  readonly onSelectModel?: (entry: ModelTotals) => void;
+  readonly priceTargets?: readonly UsagePriceTarget[];
 }) {
   const colors = useProviderColors();
   const gt = useGT();
@@ -1019,12 +1183,26 @@ const UsageRows = memo(function UsageRows({
     [cost, entries],
   );
   if (entries.length === 0) return null;
+  const isInteractive = onSelectModel !== undefined;
   return (
-    <View className="flex-row flex-wrap gap-y-4">
+    <View className={cn("flex-row flex-wrap", isInteractive ? "gap-y-1.5" : "gap-y-4")}>
       {ordered.map((entry, index) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
+        const tappable = model && onSelectModel !== undefined;
+        const unpriced = model && isUsageModelUnpriced(entry);
+        const pricingStatus =
+          model && priceTargets !== undefined
+            ? describeModelPricing(priceTargets, entry.model)
+            : ({ kind: "automatic" } as const);
+        const pricingTag =
+          pricingStatus.kind === "alias"
+            ? gt({ context: "model pricing status" })`Mapped`
+            : pricingStatus.kind === "price"
+              ? gt({ context: "model pricing status" })`Custom`
+              : pricingStatus.kind === "mixed"
+                ? gt({ context: "model pricing status across environments" })`Mixed`
+                : null;
         const amount = unpriced
           ? gt({ context: "model with no known price" })`Unpriced`
           : formatUsd(entry.costUsd, locale);
@@ -1040,24 +1218,18 @@ const UsageRows = memo(function UsageRows({
           formatCount(entry.totalTokens, locale),
           m,
         );
-        return (
-          <View
-            key={model ? `${provider}:${entry.model}` : provider}
-            accessible
-            accessibilityLabel={[
-              name,
-              detail,
-              cost ? amount : spokenTokens,
-              share && (cost ? gt`${{ share }} of cost` : gt`${{ share }} of tokens`),
-              cost ? spokenTokens : amount,
-            ]
-              .filter(Boolean)
-              .join(", ")}
-            className={cn(
-              "flex-row items-center gap-3",
-              columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-4" : "w-1/2 pl-4",
-            )}
-          >
+        const accessibilityLabel = [
+          name,
+          detail,
+          pricingTag,
+          cost ? amount : spokenTokens,
+          share && (cost ? gt`${{ share }} of cost` : gt`${{ share }} of tokens`),
+          cost ? spokenTokens : amount,
+        ]
+          .filter(Boolean)
+          .join(", ");
+        const rowContent = (
+          <>
             <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
             <View className="min-w-0 flex-1 gap-0.5">
               <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
@@ -1071,18 +1243,71 @@ const UsageRows = memo(function UsageRows({
                   />
                 )}
                 <Text className="shrink text-sm tabular-nums text-foreground-muted">
-                  {[share, detail].filter(Boolean).join(" · ")}
+                  {[share, detail, pricingTag].filter(Boolean).join(" · ")}
                 </Text>
               </View>
             </View>
             <View className="max-w-[46%] items-end gap-0.5">
-              <Text className="text-base font-t3-medium tabular-nums text-foreground">
+              <Text
+                className={cn(
+                  "text-base font-t3-medium tabular-nums",
+                  cost && unpriced && tappable ? "text-primary-text" : "text-foreground",
+                )}
+              >
                 {cost ? amount : tokens}
               </Text>
-              <Text className="text-sm tabular-nums text-foreground-muted">
+              <Text
+                className={cn(
+                  "text-sm tabular-nums",
+                  !cost && unpriced && tappable
+                    ? "font-t3-medium text-primary-text"
+                    : "text-foreground-muted",
+                )}
+              >
                 {cost ? tokenLabel(entry.totalTokens, tokens, m) : amount}
               </Text>
             </View>
+            {tappable ? (
+              <SymbolView
+                name="chevron.right"
+                size={13}
+                tintColorClassName={unpriced ? "accent-primary-text" : "accent-foreground-tertiary"}
+              />
+            ) : null}
+          </>
+        );
+        if (model && onSelectModel !== undefined) {
+          return (
+            <View
+              key={`${provider}:${entry.model}`}
+              className={columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-2" : "w-1/2 pl-2"}
+            >
+              <RowPressable
+                accessibilityRole="button"
+                accessibilityLabel={accessibilityLabel}
+                accessibilityHint={gt`Edit model price or mapping`}
+                onPress={() => onSelectModel(entry)}
+                className={cn(
+                  "flex-row items-center gap-3 rounded-xl px-2 py-1.5 active:opacity-70",
+                  columns === 1 && "-mx-2",
+                )}
+              >
+                {rowContent}
+              </RowPressable>
+            </View>
+          );
+        }
+        return (
+          <View
+            key={model ? `${provider}:${entry.model}` : provider}
+            accessible
+            accessibilityLabel={accessibilityLabel}
+            className={cn(
+              "flex-row items-center gap-3",
+              columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-4" : "w-1/2 pl-4",
+            )}
+          >
+            {rowContent}
           </View>
         );
       })}
