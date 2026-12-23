@@ -5,6 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { readImageDimensions } from "@t3tools/shared/imageDimensions";
@@ -17,13 +18,25 @@ type ImageProxyWidthBucket = 360 | 720 | 1200;
 type ImageProxyFormat = "jpeg" | "png";
 
 export const IMAGE_PROXY_MIN_BYTES = 96 * 1024;
+const IMAGE_PROXY_CACHE_VERSION = 2;
 const IMAGE_PROXY_SMALL_DIMENSION_MAX_BYTES = 180 * 1024;
 const IMAGE_PROXY_CACHE_MAX_BYTES = 200 * 1024 * 1024;
-const IMAGE_PROXY_MAX_CONCURRENCY = 4;
+const IMAGE_PROXY_MAX_CONCURRENCY = Math.min(
+  8,
+  Math.max(
+    4,
+    typeof NodeOS.availableParallelism === "function"
+      ? Math.floor(NodeOS.availableParallelism() * 0.75)
+      : 4,
+  ),
+);
 const IMAGE_PROXY_TIMEOUT_MS = 10_000;
 
 const HEADER_READ_BYTES = 64 * 1024;
-const PNG_TRNS_SCAN_BYTES = 4 * 1024;
+const PNG_ALPHA_SCAN_MAX_PIXELS = 12_000_000;
+const PNG_ALPHA_SCAN_MAX_UNCOMPRESSED_BYTES = 48 * 1024 * 1024;
+const PNG_ALPHA_SCAN_MAX_FILE_BYTES = 64 * 1024 * 1024;
+const PNG_INFLATE_FEED_SLICE_BYTES = 64 * 1024;
 const EVICTION_MIN_INTERVAL_MS = 60_000;
 const STALE_TEMP_FILE_AGE_MS = 10 * 60_000;
 const TOUCH_THROTTLE_MS = 5 * 60_000;
@@ -122,51 +135,416 @@ export function isProxyableRasterMimeType(mimeType: string): boolean {
   return PROXYABLE_RASTER_MIME_TYPES.has(normalized);
 }
 
-function pngHasTransparency(bytes: Uint8Array): boolean {
-  if (
-    bytes.length < 26 ||
-    bytes[0] !== 0x89 ||
-    bytes[1] !== 0x50 ||
-    bytes[2] !== 0x4e ||
-    bytes[3] !== 0x47 ||
-    bytes[4] !== 0x0d ||
-    bytes[5] !== 0x0a ||
-    bytes[6] !== 0x1a ||
-    bytes[7] !== 0x0a ||
-    bytes[12] !== 0x49 ||
-    bytes[13] !== 0x48 ||
-    bytes[14] !== 0x44 ||
-    bytes[15] !== 0x52
-  ) {
-    return true;
+function hasPngIhdr(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 33 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a &&
+    bytes[8] === 0x00 &&
+    bytes[9] === 0x00 &&
+    bytes[10] === 0x00 &&
+    bytes[11] === 0x0d &&
+    bytes[12] === 0x49 &&
+    bytes[13] === 0x48 &&
+    bytes[14] === 0x44 &&
+    bytes[15] === 0x52
+  );
+}
+
+function classifyPngHeader(bytes: Uint8Array): "opaque" | "transparent" | "scan-full" {
+  if (!hasPngIhdr(bytes)) return "transparent";
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  const bitDepth = bytes[24]!;
+  const colorType = bytes[25]!;
+  const compressionMethod = bytes[26]!;
+  const filterMethod = bytes[27]!;
+  const interlaceMethod = bytes[28]!;
+  if (width === 0 || height === 0 || compressionMethod !== 0 || filterMethod !== 0) {
+    return "transparent";
   }
-  const colorType = bytes[25];
-  if (colorType !== 0 && colorType !== 2) {
-    return true;
+
+  if (colorType === 0 || colorType === 2 || colorType === 3) {
+    let offset = 8;
+    while (offset + 12 <= bytes.length) {
+      const chunkLength = view.getUint32(offset);
+      const next = offset + 12 + chunkLength;
+      if (chunkLength > 0x7fffffff || next <= offset || next > bytes.length) {
+        return "scan-full";
+      }
+      const c0 = bytes[offset + 4];
+      const c1 = bytes[offset + 5];
+      const c2 = bytes[offset + 6];
+      const c3 = bytes[offset + 7];
+      if (c0 === 0x74 && c1 === 0x52 && c2 === 0x4e && c3 === 0x53) {
+        return "transparent";
+      }
+      if (
+        (c0 === 0x49 && c1 === 0x44 && c2 === 0x41 && c3 === 0x54) ||
+        (c0 === 0x49 && c1 === 0x45 && c2 === 0x4e && c3 === 0x44)
+      ) {
+        return "opaque";
+      }
+      offset = next;
+    }
+    return "scan-full";
+  }
+
+  if (colorType === 4 || colorType === 6) {
+    const pixelCount = width * height;
+    const bpp = colorType === 4 ? 2 : 4;
+    const expectedBytes = (1 + width * bpp) * height;
+    if (
+      interlaceMethod !== 0 ||
+      bitDepth !== 8 ||
+      !Number.isSafeInteger(pixelCount) ||
+      pixelCount <= 0 ||
+      pixelCount > PNG_ALPHA_SCAN_MAX_PIXELS ||
+      !Number.isSafeInteger(expectedBytes) ||
+      expectedBytes <= 0 ||
+      expectedBytes > PNG_ALPHA_SCAN_MAX_UNCOMPRESSED_BYTES
+    ) {
+      return "transparent";
+    }
+    return "scan-full";
+  }
+
+  return "transparent";
+}
+
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  return pb <= pc ? b : c;
+}
+
+type PngAlphaScanInspection =
+  | { readonly kind: "opaque" }
+  | { readonly kind: "transparent" }
+  | {
+      readonly kind: "scan-alpha";
+      readonly width: number;
+      readonly height: number;
+      readonly bpp: 2 | 4;
+      readonly expectedBytes: number;
+      readonly idatChunks: ReadonlyArray<Uint8Array>;
+    };
+
+function inspectPngForAlphaScan(bytes: Uint8Array): PngAlphaScanInspection {
+  if (!hasPngIhdr(bytes)) {
+    return { kind: "transparent" };
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const scanLimit = Math.min(bytes.length, PNG_TRNS_SCAN_BYTES);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  const bitDepth = bytes[24]!;
+  const colorType = bytes[25]!;
+  const compressionMethod = bytes[26]!;
+  const filterMethod = bytes[27]!;
+  const interlaceMethod = bytes[28]!;
+  if (width === 0 || height === 0 || compressionMethod !== 0 || filterMethod !== 0) {
+    return { kind: "transparent" };
+  }
+
+  if (colorType === 0 || colorType === 2 || colorType === 3) {
+    let offset = 8;
+    while (offset + 12 <= bytes.length) {
+      const chunkLength = view.getUint32(offset);
+      const next = offset + 12 + chunkLength;
+      if (chunkLength > 0x7fffffff || next <= offset || next > bytes.length) {
+        return { kind: "transparent" };
+      }
+      const c0 = bytes[offset + 4];
+      const c1 = bytes[offset + 5];
+      const c2 = bytes[offset + 6];
+      const c3 = bytes[offset + 7];
+      if (c0 === 0x74 && c1 === 0x52 && c2 === 0x4e && c3 === 0x53) {
+        return { kind: "transparent" };
+      }
+      if (
+        (c0 === 0x49 && c1 === 0x44 && c2 === 0x41 && c3 === 0x54) ||
+        (c0 === 0x49 && c1 === 0x45 && c2 === 0x4e && c3 === 0x44)
+      ) {
+        return { kind: "opaque" };
+      }
+      offset = next;
+    }
+    return { kind: "transparent" };
+  }
+
+  if (colorType !== 4 && colorType !== 6) {
+    return { kind: "transparent" };
+  }
+
+  const pixelCount = width * height;
+  const bpp: 2 | 4 = colorType === 4 ? 2 : 4;
+  const expectedBytes = (1 + width * bpp) * height;
+  if (
+    interlaceMethod !== 0 ||
+    bitDepth !== 8 ||
+    !Number.isSafeInteger(pixelCount) ||
+    pixelCount <= 0 ||
+    pixelCount > PNG_ALPHA_SCAN_MAX_PIXELS ||
+    !Number.isSafeInteger(expectedBytes) ||
+    expectedBytes <= 0 ||
+    expectedBytes > PNG_ALPHA_SCAN_MAX_UNCOMPRESSED_BYTES
+  ) {
+    return { kind: "transparent" };
+  }
+
+  const idatChunks: Array<Uint8Array> = [];
+  let sawIend = false;
   let offset = 8;
-  while (offset + 8 <= scanLimit) {
+  while (offset + 12 <= bytes.length) {
     const chunkLength = view.getUint32(offset);
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + chunkLength;
+    const next = dataEnd + 4;
+    if (chunkLength > 0x7fffffff || next <= offset || next > bytes.length) {
+      return { kind: "transparent" };
+    }
     const c0 = bytes[offset + 4];
     const c1 = bytes[offset + 5];
     const c2 = bytes[offset + 6];
     const c3 = bytes[offset + 7];
-    if (c0 === 0x74 && c1 === 0x52 && c2 === 0x4e && c3 === 0x53) {
-      return true;
-    }
-    if (
-      (c0 === 0x49 && c1 === 0x44 && c2 === 0x41 && c3 === 0x54) ||
-      (c0 === 0x49 && c1 === 0x45 && c2 === 0x4e && c3 === 0x44)
-    ) {
+    if (c0 === 0x49 && c1 === 0x44 && c2 === 0x41 && c3 === 0x54) {
+      if (chunkLength > 0) {
+        idatChunks.push(bytes.subarray(dataStart, dataEnd));
+      }
+    } else if (c0 === 0x49 && c1 === 0x45 && c2 === 0x4e && c3 === 0x44) {
+      sawIend = true;
       break;
     }
-    const next = offset + 12 + chunkLength;
-    if (next <= offset || next > scanLimit) break;
     offset = next;
   }
-  return false;
+  if (!sawIend || idatChunks.length === 0) {
+    return { kind: "transparent" };
+  }
+
+  return { kind: "scan-alpha", width, height, bpp, expectedBytes, idatChunks };
+}
+
+function createPngRowAlphaScanner(width: number, height: number, bpp: 2 | 4) {
+  const stride = width * bpp;
+  const rowBytes = 1 + stride;
+  const expectedBytes = rowBytes * height;
+  let prevRow = new Uint8Array(stride);
+  let currRow = new Uint8Array(stride);
+  const pendingRow = new Uint8Array(rowBytes);
+  let pendingFill = 0;
+  let rowsCompleted = 0;
+  let totalBytes = 0;
+
+  const unfilterAndCheckRow = (src: Uint8Array, srcOffset: number): "opaque" | "transparent" => {
+    const filterType = src[srcOffset]!;
+    const pixelStart = srcOffset + 1;
+
+    if (filterType === 0) {
+      currRow.set(src.subarray(pixelStart, pixelStart + stride));
+    } else if (filterType === 1) {
+      for (let i = 0; i < stride; i += 1) {
+        const left = i >= bpp ? currRow[i - bpp]! : 0;
+        currRow[i] = (src[pixelStart + i]! + left) & 0xff;
+      }
+    } else if (filterType === 2) {
+      for (let i = 0; i < stride; i += 1) {
+        currRow[i] = (src[pixelStart + i]! + prevRow[i]!) & 0xff;
+      }
+    } else if (filterType === 3) {
+      for (let i = 0; i < stride; i += 1) {
+        const left = i >= bpp ? currRow[i - bpp]! : 0;
+        currRow[i] = (src[pixelStart + i]! + ((left + prevRow[i]!) >>> 1)) & 0xff;
+      }
+    } else if (filterType === 4) {
+      for (let i = 0; i < stride; i += 1) {
+        const a = i >= bpp ? currRow[i - bpp]! : 0;
+        const b = prevRow[i]!;
+        const c = i >= bpp ? prevRow[i - bpp]! : 0;
+        currRow[i] = (src[pixelStart + i]! + paethPredictor(a, b, c)) & 0xff;
+      }
+    } else {
+      return "transparent";
+    }
+
+    for (let i = bpp - 1; i < stride; i += bpp) {
+      if (currRow[i] !== 255) {
+        return "transparent";
+      }
+    }
+
+    const swapped = prevRow;
+    prevRow = currRow;
+    currRow = swapped;
+    rowsCompleted += 1;
+    return "opaque";
+  };
+
+  return {
+    push(chunk: Uint8Array): "continue" | "transparent" {
+      totalBytes += chunk.byteLength;
+      if (totalBytes > expectedBytes) {
+        return "transparent";
+      }
+      let pos = 0;
+      const len = chunk.byteLength;
+      while (pos < len) {
+        if (rowsCompleted >= height) {
+          return "transparent";
+        }
+        if (pendingFill > 0) {
+          const take = Math.min(rowBytes - pendingFill, len - pos);
+          pendingRow.set(chunk.subarray(pos, pos + take), pendingFill);
+          pendingFill += take;
+          pos += take;
+          if (pendingFill === rowBytes) {
+            pendingFill = 0;
+            if (unfilterAndCheckRow(pendingRow, 0) === "transparent") {
+              return "transparent";
+            }
+          }
+        } else if (len - pos >= rowBytes) {
+          if (unfilterAndCheckRow(chunk, pos) === "transparent") {
+            return "transparent";
+          }
+          pos += rowBytes;
+        } else {
+          pendingRow.set(chunk.subarray(pos, len), 0);
+          pendingFill = len - pos;
+          pos = len;
+        }
+      }
+      return "continue";
+    },
+    finish(): boolean {
+      return rowsCompleted !== height || pendingFill !== 0 || totalBytes !== expectedBytes;
+    },
+  };
+}
+
+export async function pngHasTransparencyAsync(bytes: Uint8Array): Promise<boolean> {
+  const inspection = inspectPngForAlphaScan(bytes);
+  if (inspection.kind === "opaque") return false;
+  if (inspection.kind === "transparent") return true;
+
+  const scanner = createPngRowAlphaScanner(inspection.width, inspection.height, inspection.bpp);
+  const { idatChunks } = inspection;
+
+  return new Promise<boolean>((resolve) => {
+    const inflater = NodeZlib.createInflate({ chunkSize: 16 * 1024 });
+    let settled = false;
+    let chunkIndex = 0;
+    let sliceOffset = 0;
+
+    const finish = (transparent: boolean) => {
+      if (settled) return;
+      settled = true;
+      inflater.removeAllListeners("data");
+      inflater.removeAllListeners("drain");
+      inflater.removeAllListeners("end");
+      inflater.removeAllListeners("error");
+      inflater.on("error", () => undefined);
+      if (!inflater.destroyed) {
+        inflater.destroy();
+      }
+      resolve(transparent);
+    };
+
+    const feed = () => {
+      try {
+        while (!settled && chunkIndex < idatChunks.length) {
+          const chunk = idatChunks[chunkIndex]!;
+          const end = Math.min(chunk.byteLength, sliceOffset + PNG_INFLATE_FEED_SLICE_BYTES);
+          const slice =
+            sliceOffset === 0 && end === chunk.byteLength
+              ? chunk
+              : chunk.subarray(sliceOffset, end);
+          sliceOffset = end;
+          if (sliceOffset >= chunk.byteLength) {
+            chunkIndex += 1;
+            sliceOffset = 0;
+          }
+          if (!inflater.write(slice)) {
+            return;
+          }
+        }
+        if (!settled) {
+          inflater.end();
+        }
+      } catch {
+        finish(true);
+      }
+    };
+
+    inflater.on("data", (outChunk: Buffer) => {
+      if (settled) return;
+      if (scanner.push(outChunk) === "transparent") {
+        finish(true);
+      }
+    });
+
+    inflater.on("drain", () => {
+      if (!settled) {
+        feed();
+      }
+    });
+
+    inflater.on("end", () => {
+      finish(scanner.finish());
+    });
+
+    inflater.on("error", () => {
+      finish(true);
+    });
+
+    feed();
+  });
+}
+
+export function pngHasTransparency(bytes: Uint8Array): boolean {
+  const inspection = inspectPngForAlphaScan(bytes);
+  if (inspection.kind === "opaque") return false;
+  if (inspection.kind === "transparent") return true;
+
+  const { idatChunks, expectedBytes, width, height, bpp } = inspection;
+  let compressed: Uint8Array;
+  if (idatChunks.length === 1) {
+    compressed = idatChunks[0]!;
+  } else {
+    let totalIdatBytes = 0;
+    for (const chunk of idatChunks) totalIdatBytes += chunk.byteLength;
+    compressed = new Uint8Array(totalIdatBytes);
+    let pos = 0;
+    for (const chunk of idatChunks) {
+      compressed.set(chunk, pos);
+      pos += chunk.byteLength;
+    }
+  }
+
+  let raw: Buffer;
+  try {
+    raw = NodeZlib.inflateSync(compressed, { maxOutputLength: expectedBytes });
+  } catch {
+    return true;
+  }
+  if (raw.byteLength !== expectedBytes) {
+    return true;
+  }
+
+  const scanner = createPngRowAlphaScanner(width, height, bpp);
+  if (scanner.push(raw) === "transparent") {
+    return true;
+  }
+  return scanner.finish();
 }
 
 function webpHasAlpha(bytes: Uint8Array): boolean {
@@ -193,31 +571,46 @@ function webpHasAlpha(bytes: Uint8Array): boolean {
   return false;
 }
 
-export function chooseProxyTargetFormat(
-  mimeType: string,
-  headerBytes: Uint8Array,
-): ImageProxyFormat {
+export function chooseProxyTargetFormat(mimeType: string, bytes: Uint8Array): ImageProxyFormat {
   const normalized = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (normalized === "image/png") {
-    return pngHasTransparency(headerBytes) ? "png" : "jpeg";
+    return pngHasTransparency(bytes) ? "png" : "jpeg";
   }
   if (normalized === "image/webp") {
-    return webpHasAlpha(headerBytes) ? "png" : "jpeg";
+    return webpHasAlpha(bytes) ? "png" : "jpeg";
   }
   return "jpeg";
 }
 
-function execFileQuiet(
+interface ExecFileOutcome {
+  readonly ok: boolean;
+  readonly code?: string;
+}
+
+function execFileResult(
   command: string,
   args: ReadonlyArray<string>,
   timeoutMs: number,
-): Promise<boolean> {
+  env?: NodeJS.ProcessEnv,
+): Promise<ExecFileOutcome> {
   return new Promise((resolve) => {
     NodeChildProcess.execFile(
       command,
       [...args],
-      { timeout: timeoutMs, maxBuffer: 512 * 1024, windowsHide: true },
-      (error) => resolve(error === null),
+      {
+        timeout: timeoutMs,
+        maxBuffer: 512 * 1024,
+        windowsHide: true,
+        ...(env !== undefined ? { env } : {}),
+      },
+      (error) => {
+        if (error === null) {
+          resolve({ ok: true });
+          return;
+        }
+        const code = "code" in error && typeof error.code === "string" ? error.code : undefined;
+        resolve(code !== undefined ? { ok: false, code } : { ok: false });
+      },
     );
   });
 }
@@ -232,10 +625,11 @@ async function encodeWithSips(input: ImageProxyEncodeInput): Promise<boolean> {
     args.push("-s", "formatOptions", "82");
   }
   args.push(input.inputPath, "--out", input.outputPath);
-  return execFileQuiet("/usr/bin/sips", args, input.timeoutMs);
+  const outcome = await execFileResult("/usr/bin/sips", args, input.timeoutMs);
+  return outcome.ok;
 }
 
-async function encodeWithFfmpeg(input: ImageProxyEncodeInput): Promise<boolean> {
+async function encodeWithFfmpeg(input: ImageProxyEncodeInput): Promise<ExecFileOutcome> {
   const filter = `scale='min(${input.bucketWidth},iw)':'min(${input.bucketWidth},ih)':force_original_aspect_ratio=decrease`;
   const args: Array<string> = [
     "-y",
@@ -252,7 +646,83 @@ async function encodeWithFfmpeg(input: ImageProxyEncodeInput): Promise<boolean> 
     args.push("-q:v", "4");
   }
   args.push(input.outputPath);
-  return execFileQuiet("ffmpeg", args, input.timeoutMs);
+  return execFileResult("ffmpeg", args, input.timeoutMs);
+}
+
+const WINDOWS_SYSTEM_DRAWING_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "Add-Type -AssemblyName System.Drawing",
+  "$inPath = $env:T3_IMG_IN",
+  "$outPath = $env:T3_IMG_OUT",
+  "$maxSide = [int]$env:T3_IMG_MAX_SIDE",
+  "$format = $env:T3_IMG_FORMAT",
+  "$needsResize = $env:T3_IMG_RESIZE -eq '1'",
+  "$img = [System.Drawing.Image]::FromFile($inPath)",
+  "try {",
+  "  if ($img.PropertyIdList -contains 274) {",
+  "    $prop = $img.GetPropertyItem(274)",
+  "    if ($null -ne $prop -and $null -ne $prop.Value -and $prop.Value.Length -ge 2) {",
+  "      $orientation = [BitConverter]::ToUInt16($prop.Value, 0)",
+  "      $rotateFlip = switch ($orientation) { 2 { [System.Drawing.RotateFlipType]::RotateNoneFlipX } 3 { [System.Drawing.RotateFlipType]::Rotate180FlipNone } 4 { [System.Drawing.RotateFlipType]::Rotate180FlipX } 5 { [System.Drawing.RotateFlipType]::Rotate90FlipX } 6 { [System.Drawing.RotateFlipType]::Rotate90FlipNone } 7 { [System.Drawing.RotateFlipType]::Rotate270FlipX } 8 { [System.Drawing.RotateFlipType]::Rotate270FlipNone } default { $null } }",
+  "      if ($null -ne $rotateFlip) { $img.RotateFlip($rotateFlip) }",
+  "    }",
+  "  }",
+  "  $w = $img.Width",
+  "  $h = $img.Height",
+  "  if ($needsResize -and [Math]::Max($w, $h) -gt $maxSide) {",
+  "    $scale = $maxSide / [double][Math]::Max($w, $h)",
+  "    $tw = [Math]::Max(1, [int][Math]::Round($w * $scale))",
+  "    $th = [Math]::Max(1, [int][Math]::Round($h * $scale))",
+  "  } else {",
+  "    $tw = $w",
+  "    $th = $h",
+  "  }",
+  "  $pixelFormat = if ($format -eq 'png') { [System.Drawing.Imaging.PixelFormat]::Format32bppArgb } else { [System.Drawing.Imaging.PixelFormat]::Format24bppRgb }",
+  "  $bmp = New-Object System.Drawing.Bitmap($tw, $th, $pixelFormat)",
+  "  try {",
+  "    $g = [System.Drawing.Graphics]::FromImage($bmp)",
+  "    try {",
+  "      $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic",
+  "      $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality",
+  "      $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality",
+  "      $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality",
+  "      $g.DrawImage($img, 0, 0, $tw, $th)",
+  "    } finally { $g.Dispose() }",
+  "    if ($format -eq 'jpeg') {",
+  "      $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1",
+  "      $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)",
+  "      $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]82)",
+  "      $bmp.Save($outPath, $codec, $encParams)",
+  "      $encParams.Dispose()",
+  "    } else {",
+  "      $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)",
+  "    }",
+  "  } finally { $bmp.Dispose() }",
+  "} finally { $img.Dispose() }",
+].join("; ");
+
+async function encodeWithWindowsPowerShell(input: ImageProxyEncodeInput): Promise<boolean> {
+  const outcome = await execFileResult(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-WindowStyle",
+      "Hidden",
+      "-Command",
+      WINDOWS_SYSTEM_DRAWING_SCRIPT,
+    ],
+    input.timeoutMs,
+    {
+      ...process.env,
+      T3_IMG_IN: input.inputPath,
+      T3_IMG_OUT: input.outputPath,
+      T3_IMG_MAX_SIDE: String(input.bucketWidth),
+      T3_IMG_FORMAT: input.targetFormat,
+      T3_IMG_RESIZE: input.needsResize ? "1" : "0",
+    },
+  );
+  return outcome.ok;
 }
 
 async function defaultEncodeImage(
@@ -265,7 +735,15 @@ async function defaultEncodeImage(
     }
     await NodeFSP.unlink(input.outputPath).catch(() => undefined);
   }
-  return encodeWithFfmpeg(input);
+  const ffmpegOutcome = await encodeWithFfmpeg(input);
+  if (ffmpegOutcome.ok) {
+    return true;
+  }
+  if (platform === "win32" && ffmpegOutcome.code === "ENOENT") {
+    await NodeFSP.unlink(input.outputPath).catch(() => undefined);
+    return encodeWithWindowsPowerShell(input);
+  }
+  return false;
 }
 
 async function readHeaderFromFile(filePath: string, openFile?: OpenMediaFile): Promise<Uint8Array> {
@@ -282,6 +760,29 @@ async function readHeaderFromFile(filePath: string, openFile?: OpenMediaFile): P
   } finally {
     await handle.close();
   }
+}
+
+async function readAllFromFile(
+  filePath: string,
+  expectedSize: number,
+  openFile?: OpenMediaFile,
+): Promise<Uint8Array> {
+  if (openFile === undefined) {
+    return NodeFSP.readFile(filePath);
+  }
+  const buffer = new Uint8Array(expectedSize);
+  let totalRead = 0;
+  while (totalRead < expectedSize) {
+    const { bytesRead } = await openFile.handle.read(
+      buffer,
+      totalRead,
+      expectedSize - totalRead,
+      totalRead,
+    );
+    if (bytesRead === 0) break;
+    totalRead += bytesRead;
+  }
+  return totalRead === expectedSize ? buffer : buffer.subarray(0, totalRead);
 }
 
 class AsyncSemaphore {
@@ -481,24 +982,41 @@ export function createImageProxyRuntime(options: ImageProxyRuntimeOptions = {}) 
 
     const needsResize =
       dimensions === null || Math.max(dimensions.width, dimensions.height) > input.width;
-    const targetFormat = chooseProxyTargetFormat(resolvedMimeType, headerBytes);
-    const contentType = targetFormat === "jpeg" ? "image/jpeg" : "image/png";
-    const extension = targetFormat === "jpeg" ? "jpg" : "png";
-    const hash = NodeCrypto.createHash("sha256")
-      .update(`${fileRevision}:${input.width}:${targetFormat}`)
+    const baseHash = NodeCrypto.createHash("sha256")
+      .update(`v${IMAGE_PROXY_CACHE_VERSION}:${fileRevision}:${input.width}`)
       .digest("hex");
-    const etag = `W/"p-${hash.slice(0, 32)}"`;
-    const cachePath = NodePath.join(input.cacheDir, `${hash}.${extension}`);
-    const flightKey = `${input.cacheDir}\0${hash}`;
+    const etag = `W/"p-${baseHash.slice(0, 32)}"`;
+    const flightKey = `${input.cacheDir}\0${baseHash}`;
+    const canOutputPng = resolvedMimeType === "image/png" || resolvedMimeType === "image/webp";
+
+    const cachePathForFormat = (format: ImageProxyFormat): string =>
+      NodePath.join(input.cacheDir, `${baseHash}.${format === "jpeg" ? "jpg" : "png"}`);
+
+    const findCachedArtifact = async (): Promise<ImageProxyArtifact | null> => {
+      const jpegPath = cachePathForFormat("jpeg");
+      const jpegStat = await NodeFSP.stat(jpegPath).catch(() => null);
+      if (jpegStat !== null && jpegStat.isFile() && jpegStat.size > 0) {
+        touchLazily(jpegPath);
+        return { path: jpegPath, size: jpegStat.size, contentType: "image/jpeg", etag };
+      }
+      if (canOutputPng) {
+        const pngPath = cachePathForFormat("png");
+        const pngStat = await NodeFSP.stat(pngPath).catch(() => null);
+        if (pngStat !== null && pngStat.isFile() && pngStat.size > 0) {
+          touchLazily(pngPath);
+          return { path: pngPath, size: pngStat.size, contentType: "image/png", etag };
+        }
+      }
+      return null;
+    };
 
     if (skippedKeys.has(flightKey) || isFailedRecently(flightKey)) {
       return null;
     }
 
-    const cachedStat = await NodeFSP.stat(cachePath).catch(() => null);
-    if (cachedStat !== null && cachedStat.isFile() && cachedStat.size > 0) {
-      touchLazily(cachePath);
-      return { path: cachePath, size: cachedStat.size, contentType, etag };
+    const cachedArtifact = await findCachedArtifact();
+    if (cachedArtifact !== null) {
+      return cachedArtifact;
     }
 
     const existingFlight = inFlight.get(flightKey);
@@ -513,11 +1031,37 @@ export function createImageProxyRuntime(options: ImageProxyRuntimeOptions = {}) 
         let renamed = false;
 
         try {
-          const rechecked = await NodeFSP.stat(cachePath).catch(() => null);
-          if (rechecked !== null && rechecked.isFile() && rechecked.size > 0) {
-            touchLazily(cachePath);
-            return { path: cachePath, size: rechecked.size, contentType, etag };
+          const rechecked = await findCachedArtifact();
+          if (rechecked !== null) {
+            return rechecked;
           }
+
+          let targetFormat: ImageProxyFormat;
+          if (resolvedMimeType === "image/png") {
+            const headerClass = classifyPngHeader(headerBytes);
+            if (headerClass === "opaque") {
+              targetFormat = "jpeg";
+            } else if (headerClass === "transparent") {
+              targetFormat = "png";
+            } else if (input.source.kind === "bytes") {
+              targetFormat = (await pngHasTransparencyAsync(input.source.bytes)) ? "png" : "jpeg";
+            } else if (originalSize > PNG_ALPHA_SCAN_MAX_FILE_BYTES) {
+              targetFormat = "png";
+            } else {
+              const fullBytes = await readAllFromFile(
+                input.source.path,
+                originalSize,
+                input.source.file,
+              );
+              targetFormat = (await pngHasTransparencyAsync(fullBytes)) ? "png" : "jpeg";
+            }
+          } else {
+            targetFormat = chooseProxyTargetFormat(resolvedMimeType, headerBytes);
+          }
+
+          const contentType = targetFormat === "jpeg" ? "image/jpeg" : "image/png";
+          const extension = targetFormat === "jpeg" ? "jpg" : "png";
+          const cachePath = cachePathForFormat(targetFormat);
 
           await NodeFSP.mkdir(input.cacheDir, { recursive: true });
           const randomId = NodeCrypto.randomBytes(8).toString("hex");

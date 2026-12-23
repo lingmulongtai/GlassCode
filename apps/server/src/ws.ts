@@ -36,6 +36,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -133,6 +134,8 @@ import {
   usageLimitSourceCheckStamps,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
+  type AssetCreateUrlsItemResult,
+  type AssetResource,
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -4814,6 +4817,188 @@ const layerWsRpc = (
                 resource: input.resource,
                 workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
               });
+            }),
+          [WS_METHODS.assetsCreateUrls]:
+            /* Request instrumentation already owns the span; keep this helper in that context. */
+            Effect.fnUntraced(function* (input) {
+              const path = yield* Path.Path;
+
+              type CachedThreadWorkspace =
+                | { readonly _tag: "ok"; readonly workspaceRoot: string }
+                | { readonly _tag: "not-found" }
+                | { readonly _tag: "resolution-error"; readonly cause: unknown };
+              type CachedFaviconContext =
+                | {
+                    readonly _tag: "ok";
+                    readonly projectFaviconPath?: string;
+                    readonly projectCheckout?: "pending" | "cloned";
+                  }
+                | { readonly _tag: "not-found" }
+                | { readonly _tag: "resolution-error"; readonly cause: unknown };
+
+              const threadIdsToResolve = new Set<ThreadId>();
+              const faviconCwdsToResolve = new Set<string>();
+              for (const resource of input.resources) {
+                if (resource._tag === "project-favicon") {
+                  faviconCwdsToResolve.add(resource.cwd);
+                } else if (
+                  resource._tag === "workspace-file" ||
+                  (resource._tag === "media-file" &&
+                    (!path.isAbsolute(resource.path) || isNetworkPath(resource.path)))
+                ) {
+                  threadIdsToResolve.add(resource.threadId);
+                }
+              }
+
+              const threadWorkspaceCache = new Map<ThreadId, CachedThreadWorkspace>();
+              if (threadIdsToResolve.size > 0) {
+                yield* Effect.forEach(
+                  threadIdsToResolve,
+                  (threadId) =>
+                    Effect.gen(function* () {
+                      const threadResult = yield* threadManagement
+                        .getThreadRecords(threadId, [])
+                        .pipe(Effect.result);
+                      if (Result.isFailure(threadResult)) {
+                        threadWorkspaceCache.set(threadId, {
+                          _tag: "resolution-error",
+                          cause: threadResult.failure,
+                        });
+                        return;
+                      }
+                      const projectResult = yield* projectService
+                        .getById(threadResult.success.thread.projectId)
+                        .pipe(Effect.result);
+                      if (Result.isFailure(projectResult)) {
+                        threadWorkspaceCache.set(threadId, {
+                          _tag: "resolution-error",
+                          cause: projectResult.failure,
+                        });
+                        return;
+                      }
+                      if (Option.isNone(projectResult.success)) {
+                        threadWorkspaceCache.set(threadId, { _tag: "not-found" });
+                        return;
+                      }
+                      threadWorkspaceCache.set(threadId, {
+                        _tag: "ok",
+                        workspaceRoot:
+                          threadResult.success.thread.worktreePath ??
+                          projectResult.success.value.workspaceRoot,
+                      });
+                    }),
+                  { concurrency: 4, discard: true },
+                );
+              }
+
+              const faviconContextCache = new Map<string, CachedFaviconContext>();
+              if (faviconCwdsToResolve.size > 0) {
+                yield* Effect.forEach(
+                  faviconCwdsToResolve,
+                  (cwd) =>
+                    Effect.gen(function* () {
+                      const projectResult = yield* projectStore
+                        .findActiveByWorkspaceRoot(cwd)
+                        .pipe(Effect.result);
+                      if (Result.isFailure(projectResult)) {
+                        faviconContextCache.set(cwd, {
+                          _tag: "resolution-error",
+                          cause: projectResult.failure,
+                        });
+                        return;
+                      }
+                      if (Option.isNone(projectResult.success)) {
+                        faviconContextCache.set(cwd, { _tag: "not-found" });
+                        return;
+                      }
+                      const project = projectResult.success.value;
+                      const clone = yield* projectCloneTracker.get(project.projectId);
+                      faviconContextCache.set(cwd, {
+                        _tag: "ok",
+                        ...(project.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),
+                        ...(clone !== null && clone.destinationPath === project.workspaceRoot
+                          ? { projectCheckout: clone.phase === "done" ? "cloned" : "pending" }
+                          : {}),
+                      });
+                    }),
+                  { concurrency: 4, discard: true },
+                );
+              }
+
+              const issueOne = Effect.fnUntraced(function* (resource: AssetResource) {
+                if (
+                  resource._tag === "attachment" ||
+                  resource._tag === "native-app-icon" ||
+                  resource._tag === "environment-theme-background" ||
+                  resource._tag === "tool-output-image" ||
+                  resource._tag === SOURCE_CONTROL_MEDIA_ASSET ||
+                  (resource._tag === "media-file" &&
+                    path.isAbsolute(resource.path) &&
+                    !isNetworkPath(resource.path))
+                ) {
+                  return yield* issueAssetUrl({ resource });
+                }
+                if (resource._tag === "draft-workspace-file") {
+                  return yield* issueAssetUrl({
+                    resource,
+                    workspaceRoot: resource.cwd,
+                  });
+                }
+                if (resource._tag === "project-favicon") {
+                  const cached = faviconContextCache.get(resource.cwd);
+                  if (cached === undefined || cached._tag === "not-found") {
+                    return yield* new AssetWorkspaceContextNotFoundError({ resource });
+                  }
+                  if (cached._tag === "resolution-error") {
+                    return yield* new AssetWorkspaceContextResolutionError({
+                      resource,
+                      cause: cached.cause,
+                    });
+                  }
+                  return yield* issueAssetUrl({
+                    resource,
+                    ...(cached.projectFaviconPath !== undefined
+                      ? { projectFaviconPath: cached.projectFaviconPath }
+                      : {}),
+                    ...(cached.projectCheckout !== undefined
+                      ? { projectCheckout: cached.projectCheckout }
+                      : {}),
+                  });
+                }
+                const cached = threadWorkspaceCache.get(resource.threadId);
+                if (cached === undefined || cached._tag === "not-found") {
+                  return yield* new AssetWorkspaceContextNotFoundError({ resource });
+                }
+                if (cached._tag === "resolution-error") {
+                  return yield* new AssetWorkspaceContextResolutionError({
+                    resource,
+                    cause: cached.cause,
+                  });
+                }
+                return yield* issueAssetUrl({
+                  resource,
+                  workspaceRoot: cached.workspaceRoot,
+                });
+              });
+
+              const results = yield* Effect.forEach(
+                input.resources,
+                (resource) =>
+                  issueOne(resource).pipe(
+                    Effect.result,
+                    Effect.map((outcome): AssetCreateUrlsItemResult =>
+                      Result.isSuccess(outcome)
+                        ? { ok: true, value: outcome.success }
+                        : {
+                            ok: false,
+                            error: outcome.failure.message,
+                            accessError: outcome.failure,
+                          },
+                    ),
+                  ),
+                { concurrency: 8 },
+              );
+              return { results };
             }),
           [WS_METHODS.assetsPersistChatAttachments]: (input) =>
             persistChatAttachments(input).pipe(Effect.map((attachments) => ({ attachments }))),

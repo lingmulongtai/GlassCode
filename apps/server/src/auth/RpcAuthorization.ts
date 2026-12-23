@@ -5,6 +5,8 @@ import {
   containsSecretReference,
   authScopeRequiredResponse,
   AssetCreateUrlInput,
+  AssetCreateUrlsInput,
+  type AssetResource,
   AuthAccessReadScope,
   ServerSettingsPatch,
   ProviderInstanceMutation,
@@ -218,6 +220,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.agentSessionsScan]: AuthOrchestrationReadScope,
   [WS_METHODS.agentSessionsImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.assetsCreateUrl]: AuthOrchestrationReadScope,
+  [WS_METHODS.assetsCreateUrls]: AuthOrchestrationReadScope,
   [WS_METHODS.assetsPersistChatAttachments]: AuthOrchestrationOperateScope,
   [WS_METHODS.attachmentsCreateUploadUrl]: AuthOrchestrationOperateScope,
   [WS_METHODS.attachmentsDelete]: AuthOrchestrationOperateScope,
@@ -311,6 +314,15 @@ const requiredScopesForSettingsUpdate = (payload: unknown) => {
 
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
+const decodeAssetCreateUrlsInput = Schema.decodeUnknownSync(AssetCreateUrlsInput);
+
+const requiredScopeForAssetResource = (resource: AssetResource): AuthEnvironmentScope =>
+  resource._tag === "workspace-file" ||
+  resource._tag === "media-file" ||
+  resource._tag === "draft-workspace-file" ||
+  (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
+    ? AuthFilesystemReadScope
+    : AuthOrchestrationReadScope;
 const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
 
 /**
@@ -348,14 +360,11 @@ const requiredScopesForRpcCall = (
   }
   if (method === WS_METHODS.assetsCreateUrl) {
     const { resource } = decodeAssetCreateUrlInput(payload);
-    return [
-      resource._tag === "workspace-file" ||
-      resource._tag === "media-file" ||
-      resource._tag === "draft-workspace-file" ||
-      (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
-        ? AuthFilesystemReadScope
-        : AuthOrchestrationReadScope,
-    ];
+    return [requiredScopeForAssetResource(resource)];
+  }
+  if (method === WS_METHODS.assetsCreateUrls) {
+    const { resources } = decodeAssetCreateUrlsInput(payload);
+    return [...new Set(resources.map(requiredScopeForAssetResource))];
   }
   if (method === WS_METHODS.serverUpdateSettings) return requiredScopesForSettingsUpdate(payload);
   // These send the credential they are given to a URL the caller names, as a saved setting would.

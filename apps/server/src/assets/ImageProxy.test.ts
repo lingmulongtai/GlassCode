@@ -50,6 +50,8 @@ import {
   IMAGE_PROXY_MIN_BYTES,
   isProxyableRasterMimeType,
   parseImageProxyRequest,
+  pngHasTransparency,
+  pngHasTransparencyAsync,
 } from "./ImageProxy.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
@@ -78,14 +80,29 @@ function pngChunk(type: string, data: Uint8Array): Uint8Array {
   return out;
 }
 
+function paeth(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  return pb <= pc ? b : c;
+}
+
 /** Builds a valid noisy PNG large enough to exceed proxy thresholds and compress well as JPEG. */
 function makeNoisyPng(options: {
   readonly width: number;
   readonly height: number;
   readonly colorType?: 0 | 2 | 3 | 4 | 6;
   readonly withTrns?: boolean;
+  readonly opaqueAlpha?: boolean;
+  readonly transparentPixel?: { readonly x: number; readonly y: number; readonly alpha: number };
+  readonly filterType?: 0 | 1 | 2 | 3 | 4;
+  readonly splitIdatChunks?: number;
+  readonly interlaceMethod?: 0 | 1;
 }): Uint8Array {
   const colorType = options.colorType ?? 2;
+  const filterType = options.filterType ?? 0;
   const { width, height } = options;
   const ihdr = new Uint8Array(13);
   const ihdrView = new DataView(ihdr.buffer);
@@ -93,15 +110,15 @@ function makeNoisyPng(options: {
   ihdrView.setUint32(4, height);
   ihdr[8] = 8;
   ihdr[9] = colorType;
+  ihdr[12] = options.interlaceMethod ?? 0;
 
   const bpp =
     colorType === 0 || colorType === 3 ? 1 : colorType === 2 ? 3 : colorType === 4 ? 2 : 4;
-  const rowBytes = 1 + width * bpp;
-  const raw = new Uint8Array(rowBytes * height);
+  const stride = width * bpp;
+  const rawPixels = new Uint8Array(stride * height);
   let seed = 0x12345678;
   for (let y = 0; y < height; y += 1) {
-    const rowStart = y * rowBytes;
-    raw[rowStart] = 0;
+    const rowStart = y * stride;
     for (let x = 0; x < width; x += 1) {
       // Smooth low-frequency blocks + mild noise so JPEG shrinks dramatically while PNG stays large.
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -109,21 +126,59 @@ function makeNoisyPng(options: {
       const baseR = ((x * 255) / Math.max(1, width)) | 0;
       const baseG = ((y * 255) / Math.max(1, height)) | 0;
       const baseB = (((x + y) * 127) / Math.max(1, width + height)) | 0;
-      const px = rowStart + 1 + x * bpp;
+      const px = rowStart + x * bpp;
+      const pixelAlpha =
+        options.transparentPixel !== undefined &&
+        options.transparentPixel.x === x &&
+        options.transparentPixel.y === y
+          ? options.transparentPixel.alpha
+          : options.opaqueAlpha
+            ? 255
+            : colorType === 4
+              ? 200
+              : (x + y) % 2 === 0
+                ? 180
+                : 255;
       if (bpp === 1) {
-        raw[px] = (baseR + noise) & 0xff;
+        rawPixels[px] = (baseR + noise) & 0xff;
       } else if (bpp === 2) {
-        raw[px] = (baseR + noise) & 0xff;
-        raw[px + 1] = 200;
+        rawPixels[px] = (baseR + noise) & 0xff;
+        rawPixels[px + 1] = pixelAlpha;
       } else if (bpp === 3) {
-        raw[px] = Math.min(255, baseR + noise);
-        raw[px + 1] = Math.min(255, baseG + noise);
-        raw[px + 2] = Math.min(255, baseB + noise);
+        rawPixels[px] = Math.min(255, baseR + noise);
+        rawPixels[px + 1] = Math.min(255, baseG + noise);
+        rawPixels[px + 2] = Math.min(255, baseB + noise);
       } else {
-        raw[px] = Math.min(255, baseR + noise);
-        raw[px + 1] = Math.min(255, baseG + noise);
-        raw[px + 2] = Math.min(255, baseB + noise);
-        raw[px + 3] = (x + y) % 2 === 0 ? 180 : 255;
+        rawPixels[px] = Math.min(255, baseR + noise);
+        rawPixels[px + 1] = Math.min(255, baseG + noise);
+        rawPixels[px + 2] = Math.min(255, baseB + noise);
+        rawPixels[px + 3] = pixelAlpha;
+      }
+    }
+  }
+
+  const rowBytes = 1 + stride;
+  const filtered = new Uint8Array(rowBytes * height);
+  for (let y = 0; y < height; y += 1) {
+    const outRowStart = y * rowBytes;
+    const inRowStart = y * stride;
+    const prevRowStart = (y - 1) * stride;
+    filtered[outRowStart] = filterType;
+    for (let i = 0; i < stride; i += 1) {
+      const cur = rawPixels[inRowStart + i]!;
+      const left = i >= bpp ? rawPixels[inRowStart + i - bpp]! : 0;
+      const up = y > 0 ? rawPixels[prevRowStart + i]! : 0;
+      const upLeft = y > 0 && i >= bpp ? rawPixels[prevRowStart + i - bpp]! : 0;
+      if (filterType === 0) {
+        filtered[outRowStart + 1 + i] = cur;
+      } else if (filterType === 1) {
+        filtered[outRowStart + 1 + i] = (cur - left) & 0xff;
+      } else if (filterType === 2) {
+        filtered[outRowStart + 1 + i] = (cur - up) & 0xff;
+      } else if (filterType === 3) {
+        filtered[outRowStart + 1 + i] = (cur - ((left + up) >>> 1)) & 0xff;
+      } else {
+        filtered[outRowStart + 1 + i] = (cur - paeth(left, up, upLeft)) & 0xff;
       }
     }
   }
@@ -147,8 +202,22 @@ function makeNoisyPng(options: {
       ),
     );
   }
-  const compressed = NodeZlib.deflateSync(raw, { level: 1 });
-  chunks.push(pngChunk("IDAT", compressed), pngChunk("IEND", new Uint8Array(0)));
+  const compressed = NodeZlib.deflateSync(filtered, { level: 1 });
+  const parts = Math.max(1, options.splitIdatChunks ?? 1);
+  if (parts === 1) {
+    chunks.push(pngChunk("IDAT", compressed));
+  } else {
+    const chunkSize = Math.max(1, Math.ceil(compressed.byteLength / parts));
+    for (let pos = 0; pos < compressed.byteLength; pos += chunkSize) {
+      chunks.push(
+        pngChunk(
+          "IDAT",
+          compressed.subarray(pos, Math.min(compressed.byteLength, pos + chunkSize)),
+        ),
+      );
+    }
+  }
+  chunks.push(pngChunk("IEND", new Uint8Array(0)));
   const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const out = new Uint8Array(total);
   let pos = 0;
@@ -219,10 +288,28 @@ describe("ImageProxy helpers", () => {
     ).toBe("png");
     expect(
       chooseProxyTargetFormat("image/png", makeNoisyPng({ width: 8, height: 8, colorType: 3 })),
+    ).toBe("jpeg");
+    expect(
+      chooseProxyTargetFormat(
+        "image/png",
+        makeNoisyPng({ width: 8, height: 8, colorType: 3, withTrns: true }),
+      ),
     ).toBe("png");
+    expect(
+      chooseProxyTargetFormat(
+        "image/png",
+        makeNoisyPng({ width: 8, height: 8, colorType: 4, opaqueAlpha: true }),
+      ),
+    ).toBe("jpeg");
     expect(
       chooseProxyTargetFormat("image/png", makeNoisyPng({ width: 8, height: 8, colorType: 4 })),
     ).toBe("png");
+    expect(
+      chooseProxyTargetFormat(
+        "image/png",
+        makeNoisyPng({ width: 8, height: 8, colorType: 6, opaqueAlpha: true }),
+      ),
+    ).toBe("jpeg");
     expect(
       chooseProxyTargetFormat("image/png", makeNoisyPng({ width: 8, height: 8, colorType: 6 })),
     ).toBe("png");
@@ -238,6 +325,107 @@ describe("ImageProxy helpers", () => {
 
     expect(chooseProxyTargetFormat("image/jpeg", new Uint8Array(0))).toBe("jpeg");
     expect(chooseProxyTargetFormat("image/heic", new Uint8Array(0))).toBe("jpeg");
+  });
+
+  it("accurately inspects PNG alpha across all scanline filters, multi-IDAT, and corrupt inputs (sync & streaming async)", async () => {
+    for (const filterType of [0, 1, 2, 3, 4] as const) {
+      const opaqueRgba = makeNoisyPng({
+        width: 16,
+        height: 12,
+        colorType: 6,
+        opaqueAlpha: true,
+        filterType,
+        splitIdatChunks: 3,
+      });
+      expect(pngHasTransparency(opaqueRgba)).toBe(false);
+      expect(await pngHasTransparencyAsync(opaqueRgba)).toBe(false);
+      expect(chooseProxyTargetFormat("image/png", opaqueRgba)).toBe("jpeg");
+
+      const singleSemiTransparent = makeNoisyPng({
+        width: 16,
+        height: 12,
+        colorType: 6,
+        opaqueAlpha: true,
+        transparentPixel: { x: 15, y: 11, alpha: 254 },
+        filterType,
+      });
+      expect(pngHasTransparency(singleSemiTransparent)).toBe(true);
+      expect(await pngHasTransparencyAsync(singleSemiTransparent)).toBe(true);
+      expect(chooseProxyTargetFormat("image/png", singleSemiTransparent)).toBe("png");
+
+      const singleFullyTransparent = makeNoisyPng({
+        width: 16,
+        height: 12,
+        colorType: 6,
+        opaqueAlpha: true,
+        transparentPixel: { x: 0, y: 0, alpha: 0 },
+        filterType,
+      });
+      expect(pngHasTransparency(singleFullyTransparent)).toBe(true);
+      expect(await pngHasTransparencyAsync(singleFullyTransparent)).toBe(true);
+    }
+
+    // Large multi-chunk streaming PNG spanning multiple 16 KB inflate output buffers (row-boundary splits).
+    const largeOpaqueRgba = makeNoisyPng({
+      width: 257,
+      height: 120,
+      colorType: 6,
+      opaqueAlpha: true,
+      filterType: 4,
+      splitIdatChunks: 7,
+    });
+    expect(await pngHasTransparencyAsync(largeOpaqueRgba)).toBe(false);
+
+    const largeEarlyTransparent = makeNoisyPng({
+      width: 257,
+      height: 120,
+      colorType: 6,
+      opaqueAlpha: true,
+      transparentPixel: { x: 2, y: 1, alpha: 128 },
+      filterType: 4,
+      splitIdatChunks: 7,
+    });
+    expect(await pngHasTransparencyAsync(largeEarlyTransparent)).toBe(true);
+
+    // Palette PNG without tRNS is opaque; with tRNS is transparent.
+    const paletteOpaque = makeNoisyPng({ width: 8, height: 8, colorType: 3 });
+    const paletteTrns = makeNoisyPng({ width: 8, height: 8, colorType: 3, withTrns: true });
+    expect(pngHasTransparency(paletteOpaque)).toBe(false);
+    expect(await pngHasTransparencyAsync(paletteOpaque)).toBe(false);
+    expect(pngHasTransparency(paletteTrns)).toBe(true);
+    expect(await pngHasTransparencyAsync(paletteTrns)).toBe(true);
+
+    // Interlaced (Adam7), oversized (>12M px / >48 MB), truncated, and corrupt zlib PNGs fall back safely to true.
+    const interlaced = makeNoisyPng({
+      width: 8,
+      height: 8,
+      colorType: 6,
+      opaqueAlpha: true,
+      interlaceMethod: 1,
+    });
+    expect(pngHasTransparency(interlaced)).toBe(true);
+    expect(await pngHasTransparencyAsync(interlaced)).toBe(true);
+    const valid = makeNoisyPng({ width: 8, height: 8, colorType: 6, opaqueAlpha: true });
+    expect(pngHasTransparency(valid.subarray(0, 40))).toBe(true);
+    expect(await pngHasTransparencyAsync(valid.subarray(0, 40))).toBe(true);
+    expect(pngHasTransparency(new Uint8Array([0, 1, 2, 3]))).toBe(true);
+    expect(await pngHasTransparencyAsync(new Uint8Array([0, 1, 2, 3]))).toBe(true);
+
+    // Oversized IHDR dimensions (4000x3500 = 14M > 12M cap / >48 MB) must bail without attempting inflate.
+    const oversized = new Uint8Array(valid);
+    const oversizedView = new DataView(oversized.buffer);
+    oversizedView.setUint32(16, 4000);
+    oversizedView.setUint32(20, 3500);
+    expect(pngHasTransparency(oversized)).toBe(true);
+    expect(await pngHasTransparencyAsync(oversized)).toBe(true);
+
+    // Corrupt zlib payload inside IDAT must return true without throwing.
+    const corrupt = new Uint8Array(valid);
+    const idatStart = 8 + 25;
+    corrupt[idatStart + 8] = 0xff;
+    corrupt[idatStart + 9] = 0xff;
+    expect(pngHasTransparency(corrupt)).toBe(true);
+    expect(await pngHasTransparencyAsync(corrupt)).toBe(true);
   });
 });
 
@@ -455,6 +643,26 @@ describe("ImageProxy runtime", () => {
       expect(noUpscale).not.toBeNull();
       const noUpscaleDims = readImageDimensions(await NodeFSP.readFile(noUpscale!.path));
       expect(noUpscaleDims).toEqual({ width: 320, height: 240 });
+
+      // Opaque RGBA (colorType 6 with all alpha=255, common in AI/screenshot PNGs) encodes as JPEG.
+      const opaqueRgbaPng = makeNoisyPng({
+        width: 1200,
+        height: 900,
+        colorType: 6,
+        opaqueAlpha: true,
+        filterType: 4,
+      });
+      const opaqueRgbaPath = NodePath.join(dir, "opaque-rgba.png");
+      await NodeFSP.writeFile(opaqueRgbaPath, opaqueRgbaPng);
+      const opaqueRgbaArtifact = await runtime.resolveProxy({
+        cacheDir,
+        source: { kind: "file", path: opaqueRgbaPath },
+        mimeType: "image/png",
+        width: 720,
+      });
+      expect(opaqueRgbaArtifact).not.toBeNull();
+      expect(opaqueRgbaArtifact!.contentType).toBe("image/jpeg");
+      expect(opaqueRgbaArtifact!.size).toBeLessThan(opaqueRgbaPng.byteLength / 4);
 
       // Alpha PNG stays PNG with alpha channel preserved.
       const alphaPng = makeNoisyPng({ width: 1200, height: 900, colorType: 6 });

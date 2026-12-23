@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { EnvironmentAuthorizationError } from "./auth.ts";
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
@@ -85,6 +86,16 @@ export const AssetCreateUrlInput = Schema.Struct({
   resource: AssetResource,
 });
 export type AssetCreateUrlInput = typeof AssetCreateUrlInput.Type;
+
+export const ASSET_CREATE_URLS_MAX_BATCH_SIZE = 64;
+
+export const AssetCreateUrlsInput = Schema.Struct({
+  resources: Schema.Array(AssetResource).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(ASSET_CREATE_URLS_MAX_BATCH_SIZE),
+  ),
+});
+export type AssetCreateUrlsInput = typeof AssetCreateUrlsInput.Type;
 
 export const AssetImageDimensions = Schema.Struct({
   width: NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1)),
@@ -366,3 +377,23 @@ export const AssetAccessError = Schema.Union([
   AssetSigningKeyLoadError,
 ]);
 export type AssetAccessError = typeof AssetAccessError.Type;
+
+export const AssetCreateUrlsItemResult = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    value: AssetCreateUrlResult,
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    error: Schema.String,
+    accessError: Schema.optionalKey(
+      Schema.Union([AssetAccessError, EnvironmentAuthorizationError]),
+    ),
+  }),
+]);
+export type AssetCreateUrlsItemResult = typeof AssetCreateUrlsItemResult.Type;
+
+export const AssetCreateUrlsResult = Schema.Struct({
+  results: Schema.Array(AssetCreateUrlsItemResult),
+});
+export type AssetCreateUrlsResult = typeof AssetCreateUrlsResult.Type;
