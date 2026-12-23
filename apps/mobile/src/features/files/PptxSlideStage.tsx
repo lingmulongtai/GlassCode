@@ -37,6 +37,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Defs, Ellipse, Line, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
+import { LiquidGlassVideoControls } from "../../components/LiquidGlassVideoControls";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
@@ -1157,6 +1158,12 @@ function setPlayerLoop(player: VideoPlayer, loop: boolean): void {
   player.loop = loop;
 }
 
+function setPlayerCurrentTime(player: VideoPlayer, seconds: number): void {
+  try {
+    player.currentTime = seconds;
+  } catch {}
+}
+
 function PptxInlineVideoPlayer(props: {
   readonly uri: string;
   readonly loop: boolean;
@@ -1167,6 +1174,7 @@ function PptxInlineVideoPlayer(props: {
 }) {
   const gt = useGT();
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [ended, setEnded] = useState(false);
   const player = useVideoPlayer(null, (instance) => {
     instance.staysActiveInBackground = false;
     instance.preservesPitch = true;
@@ -1174,12 +1182,14 @@ function PptxInlineVideoPlayer(props: {
   });
   const playback = useMemo(() => createAudioPlaybackSession(player, true), [player]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
+  const { isPlaying } = useEvent(player, "playingChange", { isPlaying: player.playing });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads extracted slide video into native expo-video player and starts playback cleanly
   useEffect(() => {
     let active = true;
     // oxlint-disable-next-line react/set-state-in-effect -- publishes loading state before async native media replacement
     setLoadState("loading");
+    setEnded(false);
     setPlayerLoop(player, props.loop);
     void player
       .replaceAsync({ uri: props.uri, contentType: "progressive" })
@@ -1199,11 +1209,15 @@ function PptxInlineVideoPlayer(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native player and AppState events to keep audio session lifecycle clean
   useEffect(() => {
-    const playingSub = player.addListener("playingChange", ({ isPlaying }) => {
-      playback.playingChanged(isPlaying);
+    const playingSub = player.addListener("playingChange", ({ isPlaying: nextPlaying }) => {
+      if (nextPlaying) setEnded(false);
+      playback.playingChanged(nextPlaying);
     });
     const endSub = player.addListener("playToEnd", () => {
-      if (!props.loop) playback.pause();
+      if (!props.loop) {
+        setEnded(true);
+        playback.pause();
+      }
     });
     const appSub = AppState.addEventListener("change", (nextState) => {
       if (nextState !== "active") playback.pause();
@@ -1230,18 +1244,51 @@ function PptxInlineVideoPlayer(props: {
     }
   }, [playback, props.playSignal]);
 
+  const useAndroidLiquidGlass = Platform.OS === "android";
+  const isBuffering = loadState === "loading" || status === "loading";
+  const hasError = loadState === "error" || status === "error";
+
   return (
     <View collapsable={false} style={StyleSheet.absoluteFill}>
       <VideoView
         player={player}
         style={StyleSheet.absoluteFill}
         surfaceType="textureView"
-        nativeControls
+        nativeControls={!useAndroidLiquidGlass}
         contentFit="contain"
-        fullscreenOptions={{ enable: true }}
+        fullscreenOptions={{ enable: !useAndroidLiquidGlass }}
         allowsPictureInPicture={false}
       />
-      {loadState === "loading" || status === "loading" ? (
+      {useAndroidLiquidGlass && !hasError ? (
+        <LiquidGlassVideoControls
+          player={player}
+          isPlaying={isPlaying}
+          isBuffering={isBuffering}
+          ended={ended}
+          compact
+          onPlayPausePress={() => {
+            props.onMediaInteract?.();
+            if (isPlaying || playback.requested) {
+              playback.pause();
+            } else {
+              setEnded(false);
+              void playback.play();
+            }
+          }}
+          onReplayPress={() => {
+            props.onMediaInteract?.();
+            setEnded(false);
+            void playback.play(async () => {
+              setPlayerCurrentTime(player, 0);
+            });
+          }}
+          onSeek={() => {
+            setEnded(false);
+          }}
+          onInteract={props.onMediaInteract}
+        />
+      ) : null}
+      {isBuffering ? (
         <View
           pointerEvents="none"
           style={[
@@ -1252,7 +1299,7 @@ function PptxInlineVideoPlayer(props: {
           <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
         </View>
       ) : null}
-      {loadState === "error" || status === "error" ? (
+      {hasError ? (
         <View
           style={[
             StyleSheet.absoluteFill,

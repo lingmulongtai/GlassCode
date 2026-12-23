@@ -119,8 +119,11 @@ import IconPlayerPauseFilled from "@tabler/icons-react-native/IconPlayerPauseFil
 import IconPlayerPlay from "@tabler/icons-react-native/IconPlayerPlay";
 import IconPlayerPlayFilled from "@tabler/icons-react-native/IconPlayerPlayFilled";
 import IconPlayerStopFilled from "@tabler/icons-react-native/IconPlayerStopFilled";
+import IconRewindBackward10 from "@tabler/icons-react-native/IconRewindBackward10";
+import IconRewindForward10 from "@tabler/icons-react-native/IconRewindForward10";
 import IconWaveSine from "@tabler/icons-react-native/IconWaveSine";
 import IconVolume from "@tabler/icons-react-native/IconVolume";
+import IconVolumeOff from "@tabler/icons-react-native/IconVolumeOff";
 import IconPlus from "@tabler/icons-react-native/IconPlus";
 import IconPower from "@tabler/icons-react-native/IconPower";
 import IconQrcode from "@tabler/icons-react-native/IconQrcode";
@@ -249,6 +252,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "folder.fill": IconFolder,
   gearshape: IconSettings,
   globe: IconWorld,
+  "gobackward.10": IconRewindBackward10,
+  "goforward.10": IconRewindForward10,
   hammer: IconHammer,
   headphones: IconHeadphones,
   house: IconHome,
@@ -312,6 +317,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "star.fill": IconStarFilled,
   "sun.max": IconSun,
   "stop.fill": IconPlayerStopFilled,
+  "speaker.slash": IconVolumeOff,
+  "speaker.slash.fill": IconVolumeOff,
   "speaker.wave.2": IconVolume,
   waveform: IconWaveSine,
   target: IconTarget,

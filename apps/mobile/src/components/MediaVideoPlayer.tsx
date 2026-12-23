@@ -1,14 +1,22 @@
 import { useEvent } from "expo";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { useVideoPlayer, VideoView, type VideoPlayer } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+} from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { AppText } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { VideoThumbnailImage } from "./VideoThumbnailImage";
+import type { LiquidGlassVideoControlsProps } from "./LiquidGlassVideoControls";
 import { useMediaActions } from "../state/mediaActions";
 import { fitVideoFrame } from "../lib/videoFrameFit";
 import { loadVideoThumbnail } from "../lib/videoThumbnails";
@@ -17,18 +25,50 @@ import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 import { createAudioPlaybackSession } from "../lib/audioSession";
 
+type AndroidVideoControlsModule = typeof import("./LiquidGlassVideoControls");
+
+function loadAndroidVideoControlsModule(): AndroidVideoControlsModule | null {
+  if (Platform.OS !== "android") return null;
+  return require("./LiquidGlassVideoControls") as AndroidVideoControlsModule;
+}
+
+const androidVideoControls = loadAndroidVideoControlsModule();
+const AndroidLiquidGlassVideoControls: ComponentType<LiquidGlassVideoControlsProps> | null =
+  androidVideoControls?.LiquidGlassVideoControls ?? null;
+const AndroidFullscreenModal = androidVideoControls?.AndroidFullscreenVideoModal ?? null;
+
+function setPlayerCurrentTime(player: VideoPlayer, seconds: number): void {
+  try {
+    player.currentTime = seconds;
+  } catch {}
+}
+
 function LoadedMediaVideo(props: {
   readonly uri: string;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly playRequested: boolean;
   readonly paused: boolean;
   readonly visible: boolean;
+  readonly expanded?: boolean;
+  readonly controlsTopInset?: number;
+  readonly controlsLeftInset?: number;
+  readonly controlsRightInset?: number;
+  readonly controlsBottomInset?: number;
+  readonly externalInteractionNonce?: number;
   readonly onPlaybackStart?: () => void;
+  readonly onControlsVisibilityChange?: (visible: boolean) => void;
 }) {
   const gt = useGT();
+  const isFocused = useIsFocused();
   const [attempt, setAttempt] = useState(0);
   // Expo's Android player also reports completed playback as idle.
   const [loadState, setLoadState] = useState<"pending" | "complete" | "error">("pending");
+  const [ended, setEnded] = useState(false);
+  const [inlineFullscreen, setInlineFullscreen] = useState(false);
+  const [fullscreenHudVisible, setFullscreenHudVisible] = useState(true);
+  if (inlineFullscreen && (!props.visible || !isFocused)) {
+    setInlineFullscreen(false);
+  }
   const player = useVideoPlayer(null, (player) => {
     player.staysActiveInBackground = false;
     player.preservesPitch = true;
@@ -42,6 +82,7 @@ function LoadedMediaVideo(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native video player events to keep the shared audio session in step
   useEffect(() => {
     const subscription = player.addListener("playingChange", ({ isPlaying }) => {
+      if (isPlaying) setEnded(false);
       if (isPlaying && !active.current && !fullscreen.current) playback.pause();
       else playback.playingChanged(isPlaying);
     });
@@ -56,25 +97,30 @@ function LoadedMediaVideo(props: {
         playback.playingChanged(true);
       }
     });
-    const ended = player.addListener("playToEnd", () => playback.pause());
+    const endedSub = player.addListener("playToEnd", () => {
+      setEnded(true);
+      playback.pause();
+    });
     const failed = player.addListener("statusChange", ({ status }) => {
       if (status === "error") playback.pause();
     });
     return () => {
       subscription.remove();
       requested.remove();
-      ended.remove();
+      endedSub.remove();
       failed.remove();
       playback.pause();
       previousPlaybackRequested.current = false;
     };
   }, [active, fullscreen, player, playback]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
+  const { isPlaying } = useEvent(player, "playingChange", { isPlaying: player.playing });
   const loadSource = useEffectEvent(async (signal: AbortSignal) => {
     const playIfUninterrupted = createPlayRequest();
     const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
     if (signal.aborted) return;
     if (uri === null) throw new Error("Video unavailable");
+    setEnded(false);
     playback.pause();
     previousPlaybackRequested.current = false;
     await player.replaceAsync({ uri, contentType: "progressive" });
@@ -99,40 +145,148 @@ function LoadedMediaVideo(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A play request or Retry (attempt) reloads the source into the same player.
   }, [player, props.playRequested, attempt]);
 
+  const useAndroidLiquidGlass =
+    Platform.OS === "android" && AndroidLiquidGlassVideoControls !== null;
+  const hasError = loadState === "error" || (loadState === "complete" && status === "error");
+  const isBuffering = loadState === "pending" || status === "loading";
+
+  const handlePlayPausePress = () => {
+    if (isPlaying || playback.requested) {
+      playback.pause();
+    } else {
+      setEnded(false);
+      void playback.play();
+    }
+  };
+
+  const handleReplayPress = () => {
+    setEnded(false);
+    void playback.play(async () => {
+      setPlayerCurrentTime(player, 0);
+    });
+  };
+
+  const handleSeek = () => {
+    setEnded(false);
+  };
+
+  const enterInlineFullscreen = () => {
+    setFullscreenHudVisible(true);
+    setInlineFullscreen(true);
+  };
+
+  const exitInlineFullscreen = () => {
+    setInlineFullscreen(false);
+  };
+
+  const statusOverlay = hasError ? (
+    <View className="absolute inset-0 items-center justify-center gap-2 bg-black px-4">
+      <AppText className="text-center text-sm text-white">
+        <T>Video unavailable</T>
+      </AppText>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Retry video`}
+        onPress={() => setAttempt((value) => value + 1)}
+        className="min-h-11 justify-center px-4"
+      >
+        <AppText className="text-sm text-white">
+          <T>Retry</T>
+        </AppText>
+      </Pressable>
+    </View>
+  ) : isBuffering ? (
+    <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+      <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
+    </View>
+  ) : null;
+
+  const isInlineFullscreenOpen =
+    useAndroidLiquidGlass &&
+    inlineFullscreen &&
+    props.visible &&
+    isFocused &&
+    AndroidFullscreenModal !== null;
+
   return (
     <View collapsable={false} style={{ flex: 1 }}>
-      <VideoView
-        player={player}
-        style={{ width: "100%", height: "100%" }}
-        surfaceType="textureView"
-        nativeControls
-        contentFit="contain"
-        fullscreenOptions={{ enable: true }}
-        onFullscreenEnter={onFullscreenEnter}
-        onFullscreenExit={onFullscreenExit}
-        allowsPictureInPicture={false}
-      />
-      {loadState === "error" || (loadState === "complete" && status === "error") ? (
-        <View className="absolute inset-0 items-center justify-center gap-2 bg-black px-4">
-          <AppText className="text-center text-sm text-white">
-            <T>Video unavailable</T>
-          </AppText>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Retry video`}
-            onPress={() => setAttempt((value) => value + 1)}
-            className="min-h-11 justify-center px-4"
+      {isInlineFullscreenOpen && AndroidFullscreenModal ? (
+        <>
+          <View style={{ flex: 1, backgroundColor: "#000000" }} />
+          <AndroidFullscreenModal
+            visible
+            closeButtonVisible={hasError || fullscreenHudVisible}
+            onRequestClose={exitInlineFullscreen}
           >
-            <AppText className="text-sm text-white">
-              <T>Retry</T>
-            </AppText>
-          </Pressable>
-        </View>
-      ) : loadState === "pending" || status === "loading" ? (
-        <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
-          <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
-        </View>
-      ) : null}
+            {(modalInsets) => (
+              <View collapsable={false} style={{ flex: 1 }}>
+                <VideoView
+                  player={player}
+                  style={{ width: "100%", height: "100%" }}
+                  surfaceType="textureView"
+                  nativeControls={false}
+                  contentFit="contain"
+                  fullscreenOptions={{ enable: false }}
+                  allowsPictureInPicture={false}
+                />
+                {!hasError && AndroidLiquidGlassVideoControls ? (
+                  <AndroidLiquidGlassVideoControls
+                    player={player}
+                    isPlaying={isPlaying}
+                    isBuffering={isBuffering}
+                    ended={ended}
+                    compact={false}
+                    topInset={modalInsets.top + 60}
+                    leftInset={modalInsets.left}
+                    rightInset={modalInsets.right}
+                    bottomInset={modalInsets.bottom}
+                    onPlayPausePress={handlePlayPausePress}
+                    onReplayPress={handleReplayPress}
+                    onSeek={handleSeek}
+                    onExitFullscreen={exitInlineFullscreen}
+                    onControlsVisibilityChange={setFullscreenHudVisible}
+                  />
+                ) : null}
+                {statusOverlay}
+              </View>
+            )}
+          </AndroidFullscreenModal>
+        </>
+      ) : (
+        <>
+          <VideoView
+            player={player}
+            style={{ width: "100%", height: "100%" }}
+            surfaceType="textureView"
+            nativeControls={!useAndroidLiquidGlass}
+            contentFit="contain"
+            fullscreenOptions={{ enable: !useAndroidLiquidGlass }}
+            onFullscreenEnter={onFullscreenEnter}
+            onFullscreenExit={onFullscreenExit}
+            allowsPictureInPicture={false}
+          />
+          {useAndroidLiquidGlass && !hasError && AndroidLiquidGlassVideoControls ? (
+            <AndroidLiquidGlassVideoControls
+              player={player}
+              isPlaying={isPlaying}
+              isBuffering={isBuffering}
+              ended={ended}
+              compact={!props.expanded}
+              topInset={props.controlsTopInset}
+              leftInset={props.controlsLeftInset}
+              rightInset={props.controlsRightInset}
+              bottomInset={props.controlsBottomInset}
+              externalInteractionNonce={props.externalInteractionNonce}
+              onPlayPausePress={handlePlayPausePress}
+              onReplayPress={handleReplayPress}
+              onSeek={handleSeek}
+              onRequestFullscreen={!props.expanded ? enterInlineFullscreen : undefined}
+              onControlsVisibilityChange={props.onControlsVisibilityChange}
+            />
+          ) : null}
+          {statusOverlay}
+        </>
+      )}
     </View>
   );
 }
@@ -155,6 +309,12 @@ interface MediaVideoPlayerProps {
   readonly actionsSource?: MediaActionsSource;
   readonly hideMoreActions?: boolean;
   readonly borderRadius?: number;
+  readonly controlsTopInset?: number;
+  readonly controlsLeftInset?: number;
+  readonly controlsRightInset?: number;
+  readonly controlsBottomInset?: number;
+  readonly externalInteractionNonce?: number;
+  readonly onControlsVisibilityChange?: (visible: boolean) => void;
 }
 
 function VideoActionBar(props: {
@@ -355,7 +515,14 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           playRequested={!props.expanded || props.autoPlay === true}
           paused={(props.paused ?? false) || mediaActions.sharing}
           visible={props.visible ?? true}
+          expanded={props.expanded}
+          controlsTopInset={props.controlsTopInset}
+          controlsLeftInset={props.controlsLeftInset}
+          controlsRightInset={props.controlsRightInset}
+          controlsBottomInset={props.controlsBottomInset}
+          externalInteractionNonce={props.externalInteractionNonce}
           onPlaybackStart={props.onPlaybackStart}
+          onControlsVisibilityChange={props.onControlsVisibilityChange}
         />
       ) : (
         <MediaActionsMenu media={mediaActions} inModal={props.expanded} style={{ flex: 1 }}>
@@ -391,17 +558,32 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             ) : props.uri === null ? (
               <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
             ) : (
-              <View className="size-12 items-center justify-center rounded-full bg-black/60">
-                <SymbolView name="play" size={28} tintColor="#ffffff" type="monochrome" />
+              <View
+                className="size-14 items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: "rgba(16, 20, 32, 0.58)",
+                  borderWidth: 1,
+                  borderColor: "rgba(255, 255, 255, 0.28)",
+                }}
+              >
+                <View style={{ marginLeft: 2 }}>
+                  <SymbolView name="play.fill" size={24} tintColor="#ffffff" type="monochrome" />
+                </View>
               </View>
             )}
             {props.uri !== null && !props.unavailable ? (
-              <AppText
-                className="absolute right-2 bottom-2 max-w-[75%] rounded bg-black/60 px-2 py-1 text-right text-xs text-white"
-                numberOfLines={1}
+              <View
+                className="absolute right-2.5 bottom-2.5 max-w-[75%] rounded-full px-2.5 py-1"
+                style={{
+                  backgroundColor: "rgba(16, 20, 32, 0.62)",
+                  borderWidth: 1,
+                  borderColor: "rgba(255, 255, 255, 0.22)",
+                }}
               >
-                {props.name}
-              </AppText>
+                <AppText className="font-t3-medium text-right text-xs text-white" numberOfLines={1}>
+                  {props.name}
+                </AppText>
+              </View>
             ) : null}
           </Pressable>
         </MediaActionsMenu>
